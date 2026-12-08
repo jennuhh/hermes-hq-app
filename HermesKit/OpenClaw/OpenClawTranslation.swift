@@ -653,8 +653,18 @@ nonisolated enum OpenClawTranslation {
         guard !sessionKey.isEmpty else { return nil }
         let rawQuestions = record["questions"]?.array ?? []
         guard !rawQuestions.isEmpty else { return nil }
-        // Secret-store or secret-flagged questions must be answered in the secure Questions sheet, never plain dock text.
-        if rawQuestions.contains(where: { $0["isSecret"]?.bool == true || $0["secretStore"]?.object != nil }) {
+        // Secret-store, secret-flagged, form, resource-picker, or strict closed-option questions must be answered
+        // in the full native OpenClaw Questions screen (HQ's plain Clarify dock allows arbitrary free text).
+        let recordPresentation = record["presentation"]?.string?.lowercased()
+        if recordPresentation == "form" { return nil }
+        if rawQuestions.contains(where: { q in
+            if q["isSecret"]?.bool == true || q["secretStore"]?.object != nil { return true }
+            if q["presentation"]?.string?.lowercased() == "form" { return true }
+            if q["resource"]?.object != nil { return true }
+            let opts = q["options"]?.array ?? []
+            if !opts.isEmpty && q["isOther"]?.bool != true { return true }
+            return false
+        }) {
             return nil
         }
 
@@ -891,7 +901,9 @@ nonisolated enum OpenClawTranslation {
         if let wm = RosterText.trimmed(j["wakeMode"]) { out["oc_wake_mode"] = .string(wm) }
         if let desc = RosterText.trimmed(j["description"]) { out["oc_description"] = .string(desc) }
         if let delAfter = j["deleteAfterRun"]?.bool { out["oc_delete_after_run"] = .bool(delAfter) }
-        if let rev = j["configRevision"]?.int { out["oc_config_revision"] = .number(Double(rev)) }
+        if let rev = RosterText.trimmed(j["configRevision"]) ?? j["configRevision"]?.int.map(String.init) {
+            out["oc_config_revision"] = .string(rev)
+        }
 
         // Payload (agentTurn / systemEvent / script / command)
         if let payload = j["payload"]?.object {
@@ -1135,7 +1147,7 @@ nonisolated enum OpenClawTranslation {
     /// Builds OpenClaw `cron.update` patch from HQ's `PUT /api/cron/jobs/{id}` JSON body (`{updates: {...}}`).
     /// Preserves `payload.kind` (`systemEvent` on `main` jobs; leaves `command`/`script` payloads untouched),
     /// supports explicit `model: .null` clear, and preserves `tz`/`staggerMs`/`anchorMs`.
-    static func openClawCronUpdatePatch(from body: JSONValue) -> (patch: JSONValue, expectedConfigRevision: Int?) {
+    static func openClawCronUpdatePatch(from body: JSONValue) -> (patch: JSONValue, expectedConfigRevision: String?) {
         let updates = body["updates"] ?? body
         let updatesDict = updates.object ?? [:]
         var patch: [String: JSONValue] = [:]
@@ -1223,26 +1235,38 @@ nonisolated enum OpenClawTranslation {
         if let enabled = updates["enabled"]?.bool {
             patch["enabled"] = .bool(enabled)
         }
-        let expectedRev = updates["oc_config_revision"]?.int ?? body["expectedConfigRevision"]?.int
+        let expectedRev = RosterText.trimmed(updates["oc_config_revision"]) ?? RosterText.trimmed(body["expectedConfigRevision"])
         return (.object(patch), expectedRev)
     }
 
     /// Translates OpenClaw `cron.runs` (`{entries: [...]}`) into HQ's `{runs: [...]}`.
-    /// - Builds guaranteed-unique stable IDs (includes skipped runs, never collides across shared `sessionKey`s).
+    /// - Builds guaranteed-unique stable IDs (includes skipped runs, never collides across shared `sessionKey`s,
+    ///   and does not shift IDs when newer runs are prepended).
     /// - Parses real 2026.10.2 timestamps (`runAtMs`, `ts` finish time, `durationMs`) and `usage.cache_write_tokens`.
     static func cronRunsPayload(from runsPayload: JSONValue, jobId: String = "", defaultProfile: String? = nil) -> JSONValue {
         let entries = runsPayload["entries"]?.array ?? runsPayload["runs"]?.array ?? []
-        let runs: [JSONValue] = entries.enumerated().map { idx, e in
+        var seenBaseCounts: [String: Int] = [:]
+        let runs: [JSONValue] = entries.map { e in
             let resolvedJobId = e["jobId"]?.string ?? jobId
             let runId = RosterText.trimmed(e["runId"])
             let runAtMs = e["runAtMs"]?.int
             let finishMs = e["ts"]?.int
             let durationMs = e["durationMs"]?.int
             let sessionKey = RosterText.trimmed(e["sessionKey"])
-            let tokenPart = runId ?? runAtMs.map(String.init) ?? finishMs.map(String.init) ?? String(idx)
-            let uniqueId = "ocrun:\(resolvedJobId):\(tokenPart):\(idx)"
-
             let status = e["status"]?.string ?? e["lastRunStatus"]?.string ?? ""
+            let baseId: String
+            if let runId {
+                baseId = "ocrun:\(resolvedJobId):\(runId)"
+            } else if let runAtMs {
+                baseId = "ocrun:\(resolvedJobId):at:\(runAtMs):\(status)"
+            } else if let finishMs {
+                baseId = "ocrun:\(resolvedJobId):ts:\(finishMs):\(status)"
+            } else {
+                baseId = "ocrun:\(resolvedJobId):\(status)"
+            }
+            let dupCount = seenBaseCounts[baseId, default: 0]
+            seenBaseCounts[baseId] = dupCount + 1
+            let uniqueId = dupCount == 0 ? baseId : "\(baseId)#\(dupCount)"
             let summary = RosterText.trimmed(e["summary"])
                 ?? RosterText.trimmed(e["error"])
                 ?? RosterText.trimmed(e["errorReason"])

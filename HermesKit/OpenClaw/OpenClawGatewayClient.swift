@@ -49,8 +49,10 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
     }
 
     private struct PendingApproval {
+        var id: String
         var sessionKey: String
         var kind: String // "exec" | "plugin" | "system-agent"
+        var createdAtMs: Double
         var row: JSONValue
     }
 
@@ -591,8 +593,8 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
                         "id": .string(jobId),
                         "patch": patch,
                     ]
-                    if let expectedRev {
-                        reqParams["expectedConfigRevision"] = .number(Double(expectedRev))
+                    if let expectedRev, !expectedRev.isEmpty {
+                        reqParams["expectedConfigRevision"] = .string(expectedRev)
                     }
                     let updated = try await connection.request("cron.update", params: .object(reqParams), timeout: dur)
                     let rawJob = updated["job"] ?? updated
@@ -1498,18 +1500,23 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
             handleApprovalResolved(payload)
         case "plugin.approval.requested":
             handleApprovalRequested(payload, defaultKind: "plugin")
-        case "plugin.approval.resolved":
+        case "plugin.approval.resolved", "plugin.approval.removed":
             handleApprovalResolved(payload)
         case "openclaw.approval.requested":
             handleApprovalRequested(payload, defaultKind: "system-agent")
         case "openclaw.approval.resolved":
             handleApprovalResolved(payload)
         case "session.approval":
-            let st = (payload["status"]?.string ?? payload["state"]?.string ?? "pending").lowercased()
-            if st == "pending" || st == "requested" {
-                handleApprovalRequested(payload, defaultKind: payload["kind"]?.string ?? "exec")
-            } else {
-                handleApprovalResolved(payload)
+            let phase = (payload["phase"]?.string ?? "").lowercased()
+            let nested = payload["approval"]?.object != nil ? payload["approval"]! : payload
+            var enriched = nested.object ?? [:]
+            if enriched["sessionKey"] == nil, let sk = payload["sessionKey"]?.string {
+                enriched["sessionKey"] = .string(sk)
+            }
+            if phase == "pending" {
+                handleApprovalRequested(.object(enriched), defaultKind: enriched["kind"]?.string ?? "exec")
+            } else if phase == "terminal" {
+                handleApprovalResolved(.object(enriched))
             }
         case "question.requested":
             handleQuestionRequested(payload)
@@ -1784,7 +1791,11 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
                 .filter { $0.sessionKey == sessionKey }
                 .map { JSONValue.string("ocq:\($0.id)") }
             let pendingApproval = state.pendingApprovals.values
-                .first(where: { $0.sessionKey == sessionKey })?.row
+                .filter { $0.sessionKey == sessionKey }
+                .min(by: { lhs, rhs in
+                    if lhs.createdAtMs != rhs.createdAtMs { return lhs.createdAtMs < rhs.createdAtMs }
+                    return lhs.id < rhs.id
+                })?.row
             return (ids, pendingApproval)
         }
         var payload: [String: JSONValue] = [
@@ -1805,10 +1816,15 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
 
     private func handleApprovalRequested(_ payload: JSONValue, defaultKind: String) {
         guard let mapped = OpenClawTranslation.pendingApprovalRow(from: payload, defaultKind: defaultKind) else { return }
+        let createdAtMs = payload["createdAtMs"]?.double
+            ?? payload["request"]?["createdAtMs"]?.double
+            ?? (Date().timeIntervalSince1970 * 1000.0)
         bridge.withLock {
             $0.pendingApprovals[mapped.requestId] = PendingApproval(
+                id: mapped.requestId,
                 sessionKey: mapped.sessionKey,
                 kind: mapped.kind,
+                createdAtMs: createdAtMs,
                 row: mapped.row
             )
         }

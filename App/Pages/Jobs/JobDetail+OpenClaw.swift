@@ -122,8 +122,8 @@ struct OpenClawJobDetailSections: View {
                 LabeledContent("Auto-Disabled", value: reason)
                     .foregroundStyle(Color.hqOrange)
             }
-            if let rev = job.ocConfigRevision {
-                LabeledContent("Config Revision", value: "#\(rev)")
+            if let rev = job.ocConfigRevision, !rev.isEmpty {
+                LabeledContent("Config Revision", value: rev)
             }
 
             Button {
@@ -353,6 +353,7 @@ final class OpenClawCronScratchpadModel {
 
     var content = ""
     var revision: Int?
+    var maxBytes: Int?
     var loading = false
     var saving = false
     var errorMessage: String?
@@ -364,16 +365,32 @@ final class OpenClawCronScratchpadModel {
         self.jobTitle = jobTitle
     }
 
-    func load() async {
+    func load(preserveError: Bool = false) async {
         loading = true
-        errorMessage = nil
+        if !preserveError { errorMessage = nil }
         defer { loading = false }
         do {
             let res = try await client.openClawNativeRequest("cron.scratch.get", params: .object(["id": .string(jobId)]), timeout: .seconds(15))
-            content = res["content"]?.string ?? ""
-            revision = res["revision"]?.int
+            applyScratchResult(res)
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
+        }
+    }
+
+    private func applyScratchResult(_ res: JSONValue) {
+        if let scratch = res["scratch"]?.object {
+            content = scratch["content"]?.string ?? ""
+            revision = res["currentRevision"]?.int ?? scratch["revision"]?.int
+        } else if res["scratch"] == .null {
+            content = ""
+            revision = res["currentRevision"]?.int
+        } else {
+            // Backwards-compatible fallback for older fixtures
+            content = res["content"]?.string ?? ""
+            revision = res["currentRevision"]?.int ?? res["revision"]?.int
+        }
+        if let bytes = res["maxBytes"]?.int {
+            maxBytes = bytes
         }
     }
 
@@ -389,8 +406,18 @@ final class OpenClawCronScratchpadModel {
         if let revision { params["expectedRevision"] = .number(Double(revision)) }
         do {
             let res = try await client.openClawNativeRequest("cron.scratch.set", params: .object(params), timeout: .seconds(15))
+            if res["ok"]?.bool == false {
+                let reason = res["reason"]?.string ?? "revision-conflict"
+                if let current = res["currentRevision"]?.int {
+                    errorMessage = "Scratchpad changed elsewhere (\(reason), revision \(current)). Reloaded latest version."
+                } else {
+                    errorMessage = "Scratchpad changed elsewhere (\(reason)). Reloaded latest version."
+                }
+                await load(preserveError: true)
+                return
+            }
+            applyScratchResult(res)
             if clear { content = "" }
-            if let rev = res["revision"]?.int { revision = rev }
             noticeMessage = clear ? "Scratchpad cleared." : "Scratchpad saved."
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
@@ -466,9 +493,9 @@ final class OpenClawCronAllRunsModel {
         self.client = client
     }
 
-    func load() async {
+    func load(preserveError: Bool = false) async {
         loading = true
-        errorMessage = nil
+        if !preserveError { errorMessage = nil }
         defer { loading = false }
         do {
             async let statusTask: JSONValue? = try? await client.openClawNativeRequest("cron.status", params: .object([:]), timeout: .seconds(12))

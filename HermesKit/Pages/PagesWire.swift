@@ -227,7 +227,7 @@ nonisolated struct CronJob: Codable, Sendable, Hashable, Identifiable {
     var ocDeliveryAccountId: String? = nil
     var ocDeliveryThreadId: String? = nil
     var ocDeliveryBestEffort: Bool? = nil
-    var ocConfigRevision: Int? = nil
+    var ocConfigRevision: String? = nil
     var ocConsecutiveErrors: Int? = nil
     var ocAutoDisabledReason: String? = nil
 
@@ -275,7 +275,7 @@ nonisolated struct CronJob: Codable, Sendable, Hashable, Identifiable {
         ocDeliveryAccountId = json["oc_delivery_account_id"]?.string
         ocDeliveryThreadId = json["oc_delivery_thread_id"]?.string
         ocDeliveryBestEffort = json["oc_delivery_best_effort"]?.bool
-        ocConfigRevision = json["oc_config_revision"]?.int
+        ocConfigRevision = json["oc_config_revision"]?.string ?? json["oc_config_revision"]?.int.map(String.init)
         ocConsecutiveErrors = json["oc_consecutive_errors"]?.int
         ocAutoDisabledReason = json["oc_auto_disabled_reason"]?.string
     }

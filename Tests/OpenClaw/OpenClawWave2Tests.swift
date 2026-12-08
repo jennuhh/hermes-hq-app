@@ -61,6 +61,7 @@ struct OpenClawWave2Tests {
                     "header": .string("Environment"),
                     "question": .string("Which targets?"),
                     "multiSelect": .bool(true),
+                    "isOther": .bool(true),
                     "options": .array([
                         .object(["label": .string("Staging"), "value": .string("stg")]),
                         .object(["label": .string("Prod"), "value": .string("prd")]),
@@ -77,6 +78,34 @@ struct OpenClawWave2Tests {
             valueByLabel: mapped.optionValueByLabel["env"] ?? [:]
         )
         #expect(resolved == ["stg", "prd"])
+
+        // Closed-option (isOther omitted/false), form, and resource-picker questions also defer to OpenClaw Questions view.
+        let closedOptionRecord: JSONValue = .object([
+            "id": .string("q-closed"),
+            "status": .string("pending"),
+            "sessionKey": .string("agent:main:main"),
+            "questions": .array([
+                .object([
+                    "questionId": .string("pick"),
+                    "question": .string("Choose one"),
+                    "options": .array([.object(["label": .string("A")]), .object(["label": .string("B")])]),
+                ]),
+            ]),
+        ])
+        #expect(OpenClawTranslation.clarifyParams(fromQuestionRecord: closedOptionRecord) == nil)
+        let parsedClosed = try #require(OpenClawQuestionRecord.parse(closedOptionRecord))
+        #expect(parsedClosed.questions.first?.isOther == false)
+
+        let formRecord: JSONValue = .object([
+            "id": .string("q-form"),
+            "status": .string("pending"),
+            "sessionKey": .string("agent:main:main"),
+            "presentation": .string("form"),
+            "questions": .array([
+                .object(["questionId": .string("f1"), "question": .string("Token"), "options": .array([])]),
+            ]),
+        ])
+        #expect(OpenClawTranslation.clarifyParams(fromQuestionRecord: formRecord) == nil)
 
         // Secret-store questions must NOT enter plain clarify dock
         let secretRecord: JSONValue = .object([
@@ -98,13 +127,13 @@ struct OpenClawWave2Tests {
         #expect(parsed.questions.first?.isSecret == true)
         #expect(parsed.questions.first?.secretStore?.name == "DEMO_API_KEY")
 
-        // Verify OpenClawQuestionsModel submits secretStoreAllowedHosts on resolve
+        // Verify OpenClawQuestionsModel preserves secret whitespace, sends secretStoreAllowedHosts, and clears drafts on submit
         let fake = FakeOpenClawNativeClient()
         fake.on("question.list") { _, _ in .object(["questions": .array([secretRecord])]) }
         fake.on("question.get") { _, _ in .object(["question": secretRecord]) }
         fake.on("question.resolve") { params, _ in
             #expect(params["id"]?.string == "q-sec")
-            #expect(params["answers"]?["answers"]?["k1"]?.array?.first?.string == "demo-val")
+            #expect(params["answers"]?["answers"]?["k1"]?.array?.first?.string == " demo-val ")
             #expect(params["secretStoreAllowedHosts"]?.array?.compactMap(\.string) == ["api.example.com", "alt.example.com"])
             return .object(["ok": .bool(true)])
         }
@@ -118,10 +147,12 @@ struct OpenClawWave2Tests {
         let first = try #require(await MainActor.run { model.records.first })
         await model.openRecord(first)
         await MainActor.run {
-            model.textDrafts["k1"] = "demo-val"
+            model.textDrafts["k1"] = " demo-val "
             model.allowedHostsDraft = "api.example.com, alt.example.com"
         }
         await model.submitSelected()
+        let remainingDrafts = await MainActor.run { model.textDrafts }
+        #expect(remainingDrafts.isEmpty)
         #expect(await MainActor.run { model.errorMessage } == nil)
     }
 
@@ -276,16 +307,27 @@ struct OpenClawWave2Tests {
 
     @Test("Cron patch preserves main/systemEvent, supports explicit model: null clear, and cronRunsPayload gives unique IDs")
     func cronPatchAndRunsParity() throws {
-        // Main-target job edit MUST send payload.kind == "systemEvent" + text, NEVER agentTurn
+        // Main-target job edit MUST send payload.kind == "systemEvent" + text, NEVER agentTurn, and preserve string configRevision
+        let rawJob: JSONValue = .object([
+            "id": .string("j1"),
+            "name": .string("Check inbox"),
+            "configRevision": .string("rev-abc123"),
+            "sessionTarget": .string("main"),
+            "payload": .object(["kind": .string("systemEvent"), "text": .string("Check inbox")]),
+        ])
+        let mappedJob = try #require(OpenClawTranslation.cronJobObject(from: rawJob))
+        let parsedJob = try #require(CronJob(json: mappedJob))
+        #expect(parsedJob.ocConfigRevision == "rev-abc123")
+
         let (mainPatch, rev) = OpenClawTranslation.openClawCronUpdatePatch(from: .object([
             "updates": .object([
                 "prompt": .string("Check inbox"),
                 "oc_session_target": .string("main"),
                 "oc_payload_kind": .string("systemEvent"),
-                "oc_config_revision": .number(4),
+                "oc_config_revision": .string("rev-abc123"),
             ]),
         ]))
-        #expect(rev == 4)
+        #expect(rev == "rev-abc123")
         #expect(mainPatch["payload"]?["kind"]?.string == "systemEvent")
         #expect(mainPatch["payload"]?["text"]?.string == "Check inbox")
         #expect(mainPatch["payload"]?["message"] == nil)
@@ -301,21 +343,69 @@ struct OpenClawWave2Tests {
         #expect(clearPatch["payload"]?["kind"]?.string == "agentTurn")
         #expect(clearPatch["payload"]?["model"]?.isNull == true)
 
-        // Runs with shared sessionKey and skipped runs with no sessionKey must ALL get unique IDs & timestamps
-        let rawRuns: JSONValue = .object([
-            "entries": .array([
-                .object(["jobId": .string("j1"), "sessionKey": .string("agent:main:main"), "runAtMs": .number(1_700_000_000_000), "ts": .number(1_700_000_005_000), "durationMs": .number(5000), "status": .string("ok"), "usage": .object(["cache_write_tokens": .number(120), "total_tokens": .number(500)])]),
-                .object(["jobId": .string("j1"), "sessionKey": .string("agent:main:main"), "runAtMs": .number(1_700_000_060_000), "ts": .number(1_700_000_062_000), "durationMs": .number(2000), "status": .string("ok")]),
-                .object(["jobId": .string("j1"), "ts": .number(1_700_000_120_000), "status": .string("skipped"), "summary": .string("Already running")]),
-            ]),
-        ])
-        let mapped = OpenClawTranslation.cronRunsPayload(from: rawRuns, jobId: "j1")
+        // Runs with shared sessionKey and skipped runs must get unique, index-independent stable IDs & timestamps
+        let entry1: JSONValue = .object(["jobId": .string("j1"), "sessionKey": .string("agent:main:main"), "runAtMs": .number(1_700_000_000_000), "ts": .number(1_700_000_005_000), "durationMs": .number(5000), "status": .string("ok"), "usage": .object(["cache_write_tokens": .number(120), "total_tokens": .number(500)])])
+        let entry2: JSONValue = .object(["jobId": .string("j1"), "sessionKey": .string("agent:main:main"), "runAtMs": .number(1_700_000_060_000), "ts": .number(1_700_000_062_000), "durationMs": .number(2000), "status": .string("ok")])
+        let entry3: JSONValue = .object(["jobId": .string("j1"), "ts": .number(1_700_000_120_000), "status": .string("skipped"), "summary": .string("Already running")])
+        let entryNew: JSONValue = .object(["jobId": .string("j1"), "runId": .string("run-newest"), "runAtMs": .number(1_700_000_180_000), "ts": .number(1_700_000_181_000), "status": .string("ok")])
+
+        let mapped = OpenClawTranslation.cronRunsPayload(from: .object(["entries": .array([entry1, entry2, entry3])]), jobId: "j1")
         let runs = CronRun.list(mapped)
         #expect(runs.count == 3)
         #expect(Set(runs.map(\.id)).count == 3)
         #expect(runs[0].ocCacheWriteTokens == 120)
         #expect(runs[0].endedAt != nil)
         #expect(runs[2].ocStatus == "skipped")
+
+        // Prepending a newer run must keep older run IDs completely stable
+        let mappedAfterPrepend = OpenClawTranslation.cronRunsPayload(from: .object(["entries": .array([entryNew, entry1, entry2, entry3])]), jobId: "j1")
+        let runsAfter = CronRun.list(mappedAfterPrepend)
+        #expect(runsAfter.count == 4)
+        #expect(runsAfter[1].id == runs[0].id)
+        #expect(runsAfter[2].id == runs[1].id)
+        #expect(runsAfter[3].id == runs[2].id)
+    }
+
+    @Test("OpenClawCronScratchpadModel parses nested scratch + currentRevision and reloads on revision-conflict")
+    func cronScratchpadWireAndConflict() async throws {
+        let fake = FakeOpenClawNativeClient()
+        let loadCalls = Locked(0)
+        fake.on("cron.scratch.get") { params, _ in
+            #expect(params["id"]?.string == "j1")
+            let count = loadCalls.mutate { c -> Int in c += 1; return c }
+            return .object([
+                "scratch": .object([
+                    "content": .string(count == 1 ? "Initial note" : "Updated on another device"),
+                    "revision": .number(Double(count == 1 ? 3 : 4)),
+                    "updatedAtMs": .number(1_700_000_000_000),
+                ]),
+                "currentRevision": .number(Double(count == 1 ? 3 : 4)),
+                "maxBytes": .number(262_144),
+            ])
+        }
+        fake.on("cron.scratch.set") { params, _ in
+            #expect(params["expectedRevision"]?.int == 3)
+            return .object([
+                "ok": .bool(false),
+                "reason": .string("revision-conflict"),
+                "currentRevision": .number(4),
+            ])
+        }
+
+        let model = await MainActor.run { OpenClawCronScratchpadModel(client: fake, jobId: "j1", jobTitle: "Digest") }
+        await model.load()
+        let initial = await MainActor.run { (model.content, model.revision, model.maxBytes) }
+        #expect(initial.0 == "Initial note")
+        #expect(initial.1 == 3)
+        #expect(initial.2 == 262_144)
+
+        await MainActor.run { model.content = "Local edit" }
+        await model.save(clear: false)
+        let afterConflict = await MainActor.run { (model.content, model.revision, model.errorMessage, model.noticeMessage) }
+        #expect(afterConflict.0 == "Updated on another device")
+        #expect(afterConflict.1 == 4)
+        #expect(afterConflict.2?.contains("revision-conflict") == true)
+        #expect(afterConflict.3 == nil)
     }
 
     // MARK: - Usage & Quotas

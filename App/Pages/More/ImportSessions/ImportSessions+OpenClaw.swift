@@ -75,7 +75,7 @@ struct OpenClawImportPreviewActions: View {
     }
 
     private func locatorParams(_ handle: OpenClawTranslation.CatalogHandle) -> [String: JSONValue] {
-        var p: [String: JSONValue] = [
+        let p: [String: JSONValue] = [
             "catalogId": .string(handle.catalogId),
             "hostId": .string(handle.hostId),
             "threadId": .string(handle.threadId),
@@ -113,7 +113,7 @@ struct OpenClawImportPreviewActions: View {
 
     private func startTerminal(_ handle: OpenClawTranslation.CatalogHandle, cwd: String) async {
         busy = true; errorMessage = nil; notice = nil; defer { busy = false }
-        var p: [String: JSONValue] = [
+        let p: [String: JSONValue] = [
             "catalogId": .string(handle.catalogId),
             "hostId": .string(handle.hostId),
             "agentId": .string(profile.isEmpty || profile == "all" ? "main" : profile),

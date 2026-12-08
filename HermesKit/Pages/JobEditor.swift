@@ -414,8 +414,8 @@ final class JobEditorModel {
                 // jobs are never corrupted into `agentTurn`.
                 let effectiveKind = form.ocSessionTarget == "main" ? "systemEvent" : (job?.ocPayloadKind ?? form.ocPayloadKind)
                 out["oc_payload_kind"] = .string(effectiveKind)
-                if let rev = job?.ocConfigRevision {
-                    out["oc_config_revision"] = .number(Double(rev))
+                if let rev = job?.ocConfigRevision, !rev.isEmpty {
+                    out["oc_config_revision"] = .string(rev)
                 }
             }
         }

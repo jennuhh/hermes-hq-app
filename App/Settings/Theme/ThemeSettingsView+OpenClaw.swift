@@ -212,7 +212,7 @@ struct OpenClawThemeSyncSection: View {
                 HQSectionLabel { Text("Gateway Theme Sync") }
             } footer: {
                 HQSectionFooter {
-                    Text("Off by default. Turn on to mirror OpenClaw Control UI theme changes automatically across devices.")
+                    Text("Off by default. Turn on to sync with your OpenClaw Control UI theme while Theme Settings is open, or use Pull/Push manually.")
                 }
             }
             .task { await model.load() }

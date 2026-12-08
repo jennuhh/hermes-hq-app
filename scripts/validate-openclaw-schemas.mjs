@@ -94,6 +94,8 @@ const cases = goldenPath
 
       // Wave 2 — Cron Jobs
       { validator: "validateCronGetParams", expectValid: true, params: { id: "job-1" } },
+      { validator: "validateCronUpdateParams", expectValid: true, params: { id: "job-1", expectedConfigRevision: "rev-abc123", patch: { payload: { kind: "systemEvent", text: "Check inbox" } } } },
+      { validator: "validateCronUpdateParams", expectValid: false, params: { id: "job-1", expectedConfigRevision: 4, patch: { enabled: true } } },
       { validator: "validateCronHistoryParams", expectValid: true, params: { id: "job-1", runId: "run-1", limit: 100 } },
       { validator: "validateCronScratchGetParams", expectValid: true, params: { id: "job-1" } },
       { validator: "validateCronScratchSetParams", expectValid: true, params: { id: "job-1", content: "notes", expectedRevision: 2 } },

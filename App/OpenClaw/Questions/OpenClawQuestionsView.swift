@@ -51,6 +51,7 @@ nonisolated struct OpenClawQuestionItem: Identifiable, Equatable, Sendable {
     var defaultAnswers: [String]
     var isOther: Bool
     var isSecret: Bool
+    var presentation: String?
     var secretStore: OpenClawQuestionSecretStore?
 }
 
@@ -101,8 +102,9 @@ nonisolated struct OpenClawQuestionRecord: Identifiable, Equatable, Sendable {
                 isLinesFormat: q["answerFormat"]?.string == "lines",
                 allowEmpty: q["allowEmpty"]?.bool == true,
                 defaultAnswers: (q["defaultAnswers"]?.array ?? []).compactMap(\.string),
-                isOther: q["isOther"]?.bool ?? true,
+                isOther: q["isOther"]?.bool ?? false,
                 isSecret: q["isSecret"]?.bool == true || secretStore != nil,
+                presentation: q["presentation"]?.string ?? obj["presentation"]?.string,
                 secretStore: secretStore
             )
         }
@@ -232,10 +234,14 @@ final class OpenClawQuestionsModel {
             } else if let picked = selectedSingle[q.id], !picked.isEmpty {
                 values = [picked]
             } else {
-                let typed = (textDrafts[q.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let raw = textDrafts[q.id] ?? ""
+                let preserveWhitespace = q.isSecret || q.presentation?.lowercased() == "form"
+                let typed = preserveWhitespace ? raw : raw.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !typed.isEmpty {
-                    if q.isLinesFormat {
+                    if q.isLinesFormat && !preserveWhitespace {
                         values = typed.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                    } else if q.isLinesFormat {
+                        values = typed.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.isEmpty }
                     } else {
                         values = [typed]
                     }
@@ -264,12 +270,20 @@ final class OpenClawQuestionsModel {
 
         do {
             _ = try await client.openClawNativeRequest("question.resolve", params: .object(params), timeout: .seconds(25))
+            clearDrafts()
             selected = nil
             noticeMessage = "Answer submitted."
             await load()
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
         }
+    }
+
+    func clearDrafts() {
+        selectedSingle = [:]
+        selectedMulti = [:]
+        textDrafts = [:]
+        allowedHostsDraft = ""
     }
 
     func cancelSelected() async {
@@ -282,6 +296,7 @@ final class OpenClawQuestionsModel {
                 "id": .string(rec.id),
                 "cancel": .bool(true),
             ]), timeout: .seconds(20))
+            clearDrafts()
             selected = nil
             noticeMessage = "Question skipped."
             await load()
@@ -542,7 +557,10 @@ private struct OpenClawQuestionResponderSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { model.selected = nil }
+                    Button("Close") {
+                        model.clearDrafts()
+                        model.selected = nil
+                    }
                 }
             }
         }
