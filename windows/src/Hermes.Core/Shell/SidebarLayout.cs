@@ -161,7 +161,7 @@ public static class SidebarToolGroups
 
     private static readonly (string Key, string Title, string[] Ids)[] Definitions =
     [
-        ("tools:work", "Productivity", ["quick-actions", "tasks", "kanban", "tiles"]),
+        ("tools:work", "Productivity", ["quick-actions", "briefs", "tasks", "kanban", "tiles"]),
         ("tools:workspace", "Workspace", ["files", "review", "terminal", "coding-pipeline", "project-repo"]),
         ("tools:monitor", "Monitor", ["command-center", "usage", "spawn-tree", "star-map"]),
         ("tools:setup", "Integrations", ["marketplace", "profiles", "messaging", "capabilities", "webhooks", "phone-calls", "import-sessions"]),
