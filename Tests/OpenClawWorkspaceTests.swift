@@ -97,9 +97,9 @@ struct OpenClawWorkspaceTests {
         #expect(OpenClawWorkspaceParser.fallbackDisplayName(forKey: "agent:main:discord:group:guild-9") == "Discord Group")
     }
 
-    @Test("MainTabController uses unified Home tab inside native tab bar on OpenClaw accounts")
+    @Test("MainTabController uses native HQ SessionsViewController (Chats) with no separate Bots tab on OpenClaw")
     @MainActor
-    func mainTabControllerUsesUnifiedHomeTab() {
+    func mainTabControllerUsesNativeHQChatsTab() {
         let openClawAccount = GatewayAccount(
             id: "oc-test-1",
             baseURL: URL(string: "https://example.com")!,
@@ -113,16 +113,14 @@ struct OpenClawWorkspaceTests {
         tabs.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         tabs.view.layoutIfNeeded()
 
-        #expect(tabs.openClawHomeController != nil)
-        // Native tab bar stays intact (not hidden), with unified Home (tag 0) and no separate Sessions tab (tag 1).
+        // Native tab bar stays intact, with HQ's real SessionsViewController as "Chats" (tag 1) and no separate Bots tab (tag 0).
         #expect(tabs.isTabBarHidden == false)
         let tags = (tabs.viewControllers ?? []).map(\.tabBarItem.tag)
-        #expect(tags.contains(0))
-        #expect(!tags.contains(1))
-        let homeNav = tabs.viewControllers?.first(where: { $0.tabBarItem.tag == 0 }) as? UINavigationController
-        #expect(homeNav?.viewControllers.first === tabs.openClawHomeController)
-        #expect(homeNav?.tabBarItem.title == "Home")
-        tabs.openClawHomeController?.store.stop()
+        #expect(!tags.contains(0))
+        #expect(tags.contains(1))
+        let chatsNav = tabs.viewControllers?.first(where: { $0.tabBarItem.tag == 1 }) as? UINavigationController
+        #expect(chatsNav?.viewControllers.first === tabs.sessionsViewController)
+        #expect(chatsNav?.tabBarItem.title == "Chats")
     }
 }
 

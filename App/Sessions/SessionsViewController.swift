@@ -195,7 +195,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         self.services = services
         self.makeChat = makeChat
         super.init(nibName: nil, bundle: nil)
-        title = "Sessions"
+        title = services.account?.isOpenClaw == true ? "Chats" : "Sessions"
         // Inline: the large title sits on the bar row beside its buttons (owner: the separate title row put the list too low).
         navigationItem.largeTitleDisplayMode = .inline
     }

@@ -191,10 +191,11 @@ nonisolated enum OpenClawTranslation {
             "profile": .string(agentId),
             "is_default_profile": .bool(agentId == defaultAgentId),
             "source": .string(sessionSource(row, key: key)),
-            "hidden": .bool(isBotChat),
+            "hidden": .bool(false),
+            "pinned": .bool(isBotChat || (row["pinned"]?.bool == true)),
         ]
         if isBotChat {
-            out["title"] = .string(RosterRules.botChatTitle)
+            out["title"] = .string("Main chat")
         } else if let title = sessionTitle(row) {
             out["title"] = .string(title)
         }

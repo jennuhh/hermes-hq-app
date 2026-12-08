@@ -27,8 +27,8 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
 
     /// [customtabs] Every tab built, shown or not: the bar shows the ones Settings › Tabs keeps, in its order.
     private(set) var builtTabs: [UIViewController] = []
-    /// Unified OpenClaw Home + Side Chats tab controller when signed into an OpenClaw gateway (nil for Hermes).
-    private(set) var openClawHomeController: OpenClawHomeTabViewController?
+    /// Cached OpenClaw Side Chat (/btw) models per session key, opened as a sheet from chat.
+    private var openClawSideChatModels: [String: OpenClawSideChatModel] = [:]
 
     override func setViewControllers(_ viewControllers: [UIViewController]?, animated: Bool) {
         // [taborder] Every set goes in the owner's order (Settings › Tabs), whoever builds the list.
@@ -213,21 +213,16 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         // [m2/pages] Jobs, Kanban/Artifacts and More follow Bots and Sessions; cold launch reopens the last tab. A gateway
         // switch makes them again for the new account (the old PagesTabs cancels its work when released).
         pages = PagesTabs(services: services, makeChat: makeChat, host: self)
-        openClawHomeController?.store.stop()
-        openClawHomeController = nil
-        let primaryTabs: [UIViewController]
-        if let account = services.account, account.isOpenClaw, let client = (services as? PagesServices)?.gateway {
-            let store = OpenClawWorkspaceStore(client: client, account: account)
-            let homeVC = OpenClawHomeTabViewController(store: store, services: services, makeChat: makeChat)
-            openClawHomeController = homeVC
-            let homeNav = Self.navigation(homeVC)
-            homeNav.tabBarItem = UITabBarItem(title: "Home", image: TabIcons.barSymbol("house"), tag: 0)
-            homeNav.tabBarItem.accessibilityIdentifier = "tab-openclaw-home"
-            primaryTabs = [homeNav]
-        } else {
-            primaryTabs = [bots, sessions]
+        let isOpenClaw = services.account?.isOpenClaw == true
+        if isOpenClaw {
+            sessions.tabBarItem = UITabBarItem(title: "Chats", image: TabIcons.barSymbol("bubble.left.and.bubble.right"), tag: 1)
+            sessions.tabBarItem.accessibilityIdentifier = "tab-sessions"
         }
+        let primaryTabs: [UIViewController] = isOpenClaw ? [sessions] : [bots, sessions]
         setViewControllers(primaryTabs + (pages?.tabs ?? []), animated: false)
+        if isOpenClaw {
+            botsViewController.loadViewIfNeeded()
+        }
         if !fresh { pages?.restoreSelection() }
         if fresh {
             pages?.skipRestore()
@@ -546,6 +541,7 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         view.backgroundColor = HQPalette.panePage
         applyTabBarAppearance()
         NotificationCenter.default.addObserver(self, selector: #selector(themeDidChange), name: Theme.didChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleOpenClawSideChat(_:)), name: .hqOpenClawOpenSideChat, object: nil)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitAccessibilityContrast.self]) { (self: MainTabController, _) in
             self.applyTabBarAppearance()
         }
@@ -562,6 +558,34 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
 
     @objc private func themeDidChange() {
         applyTabBarAppearance()
+    }
+
+    @objc private func handleOpenClawSideChat(_ note: Notification) {
+        guard let account = services.account, account.isOpenClaw,
+              let client = (services as? PagesServices)?.gateway,
+              let info = note.userInfo,
+              let key = info["sessionKey"] as? String else { return }
+        let title = (info["title"] as? String) ?? "Chat"
+        let model: OpenClawSideChatModel
+        if let existing = openClawSideChatModels[key] {
+            model = existing
+        } else {
+            model = OpenClawSideChatModel(client: client, sessionKey: key, sessionTitle: title)
+            openClawSideChatModels[key] = model
+        }
+        if let quote = info["quote"] as? String, !quote.isEmpty { model.stageSelection(quote) }
+        if let q = (info["question"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty {
+            Task { await model.ask(q) }
+        }
+        var presenter: UIViewController = split ?? self
+        while let next = presenter.presentedViewController { presenter = next }
+        let vc = OpenClawSideChatViewController(model: model) { [weak presenter] in
+            presenter?.dismiss(animated: true)
+        }
+        vc.modalPresentationStyle = .pageSheet
+        vc.sheetPresentationController?.detents = [.large()]
+        vc.sheetPresentationController?.prefersGrabberVisible = true
+        presenter.present(vc, animated: true)
     }
 
     override func viewIsAppearing(_ animated: Bool) {

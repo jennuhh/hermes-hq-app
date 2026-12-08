@@ -238,7 +238,8 @@ struct OpenClawTests {
         #expect(sidebar.recents.rows?.count == 3)
         #expect(sidebar.cron.rows?.count == 1)
         #expect(sidebar.messaging.rows?.isEmpty == true)
-        #expect(sidebar.recents.rows?.first(where: { $0.id == "agent:otto:main" })?.hidden == true)
+        #expect(sidebar.recents.rows?.first(where: { $0.id == "agent:otto:main" })?.hidden == false)
+        #expect(sidebar.recents.rows?.first(where: { $0.id == "agent:otto:main" })?.pinned == true)
         #expect(sidebar.recents.rows?.first(where: { $0.id == "agent:otto:hq-1" })?.title == "Fix Build")
         #expect(sidebar.recents.rows?.first(where: { $0.id == "agent:otto:tg-1" })?.source == "telegram")
     }

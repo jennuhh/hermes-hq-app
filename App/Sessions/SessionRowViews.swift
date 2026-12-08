@@ -96,6 +96,16 @@ struct SessionRowView: View {
         return preview.isEmpty ? "Untitled Chat" : preview
     }
 
+    /// On OpenClaw, pair the agent's name with "Main chat" (e.g. "Otto · Main chat") so pinned main chats
+    /// identify their agent at a glance.
+    private var displayTitle: String {
+        let base = Self.title(session)
+        if base == "Main chat", !ownerName.isEmpty {
+            return "\(ownerName) · Main chat"
+        }
+        return base
+    }
+
     var body: some View {
         Group {
             if onMore != nil {
@@ -161,7 +171,7 @@ struct SessionRowView: View {
                             PlatformMark(source: origin, size: desk ? 14 : 16)
                                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
                         }
-                        Text(Self.title(session))
+                        Text(displayTitle)
                             .font(desk ? Font.hq(DesktopRows.titleStyle).weight(session.unread ? .semibold : .regular) : titleFont)
                             .foregroundStyle(Color.hqLabel)
                             .lineLimit(large ? 3 : 1)
@@ -278,7 +288,7 @@ struct SessionRowView: View {
                             PlatformMark(source: origin, size: desk ? 14 : 16)
                                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
                         }
-                        Text(Self.title(session))
+                        Text(displayTitle)
                             .font(grokNested ? Font.hq(.subheadline).weight(emphasized ? .semibold : .medium)
                                   : nested && !large ? Font.hq(.subheadline).weight(emphasized ? .semibold : .regular)
                                   : desk ? Font.hq(DesktopRows.titleStyle).weight(emphasized ? .semibold : .regular) : titleFont)
@@ -520,7 +530,7 @@ struct SessionRowView: View {
                     PlatformMark(source: origin, size: desk ? 14 : 16)
                         .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
                 }
-                Text(Self.title(session))
+                Text(displayTitle)
                     .font(desk ? Font.hq(DesktopRows.titleStyle).weight(.semibold) : titleFont)
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
@@ -548,7 +558,7 @@ struct SessionRowView: View {
                                 PlatformMark(source: origin, size: desk ? 14 : 16)
                                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
                             }
-                            Text(Self.title(session))
+                            Text(displayTitle)
                                 .font(desk ? Font.hq(DesktopRows.titleStyle).weight(.semibold) : titleFont)
                                 .foregroundStyle(Color.hqLabel)
                                 .lineLimit(large ? 3 : titleLines)
