@@ -159,13 +159,13 @@ nonisolated enum OpenClawTranslation {
             }
             return nil
         }
-        var subagentsWorkingFor: Set<String> = []
+        var helpersWorkingFor: [String: Int] = [:]
         for row in rows {
             guard let key = row["key"]?.string ?? row["sessionKey"]?.string, !key.isEmpty,
                   isSubByKey[key] == true else { continue }
-            let running = (row["isRunning"]?.bool ?? row["running"]?.bool ?? false) || (row["subagentsWorking"]?.bool ?? false)
+            let running = isRunningRow(row) || (row["subagentsWorking"]?.bool ?? false)
             if running, let ancestor = nearestNonSubagentAncestor(for: key) {
-                subagentsWorkingFor.insert(ancestor)
+                helpersWorkingFor[ancestor, default: 0] += 1
             }
         }
 
@@ -194,7 +194,7 @@ nonisolated enum OpenClawTranslation {
                 agentId: aid,
                 defaultAgentId: defaultAgentId,
                 isBotChat: isMain,
-                subagentsWorking: subagentsWorkingFor.contains(key)
+                helpersWorking: helpersWorkingFor[key] ?? 0
             )
             let kind = sessionBucket(key: key, row: row)
             switch kind {
@@ -216,8 +216,7 @@ nonisolated enum OpenClawTranslation {
                     row: .object([:]),
                     agentId: aid,
                     defaultAgentId: defaultAgentId,
-                    isBotChat: true,
-                    subagentsWorking: false
+                    isBotChat: true
                 ))
             }
         }
@@ -262,7 +261,7 @@ nonisolated enum OpenClawTranslation {
     }
 
     private static func sidebarRow(key: String, row: JSONValue, agentId: String, defaultAgentId: String,
-                                   isBotChat: Bool, subagentsWorking: Bool = false) -> JSONValue {
+                                   isBotChat: Bool, helpersWorking: Int = 0) -> JSONValue {
         let isSub = !isBotChat && OpenClawWorkspaceParser.isSubagentKey(key, row: row)
         let isPinned = !isBotChat && (row["pinned"]?.bool ?? row["isPinned"]?.bool ?? false)
         let isArchived = !isBotChat && (row["archived"]?.bool ?? row["isArchived"]?.bool
@@ -281,6 +280,8 @@ nonisolated enum OpenClawTranslation {
         ]
         if isBotChat {
             out["title"] = .string("Main chat")
+        } else if zone == .messages, let person = personName(row) {
+            out["title"] = .string(person)
         } else if let title = sessionTitle(row) {
             out["title"] = .string(title)
         } else {
@@ -325,15 +326,46 @@ nonisolated enum OpenClawTranslation {
         if let count = row["messageCount"]?.int { out["message_count"] = .number(Double(count)) }
         if let inputTokens = row["inputTokens"]?.int { out["input_tokens"] = .number(Double(inputTokens)) }
         if let outputTokens = row["outputTokens"]?.int { out["output_tokens"] = .number(Double(outputTokens)) }
-        let running = (row["isRunning"]?.bool ?? row["running"]?.bool ?? false)
+        let running = isRunningRow(row)
         if running { out["is_active"] = .bool(true) }
-        if subagentsWorking || row["subagentsWorking"]?.bool == true {
+        if helpersWorking > 0 || row["subagentsWorking"]?.bool == true {
             out["oc_subagents_working"] = .bool(true)
         }
-        if let parent = RosterText.trimmed(row["parentSessionKey"] ?? row["spawnedBy"]) {
+        if helpersWorking > 0 { out["oc_helpers_working"] = .number(Double(helpersWorking)) }
+        // [openclaw-from] A spawned side chat's parent, else the chat a fork was made from.
+        if let parent = RosterText.trimmed(row["parentSessionKey"] ?? row["spawnedBy"])
+            ?? RosterText.trimmed(row["forkedFrom"] ?? row["forkedFromSessionKey"] ?? row["forkOf"]) {
             out["parent_session_id"] = .string(parent)
         }
         return .object(out)
+    }
+
+    /// A turn is running: OpenClaw 2026.10+ says `hasActiveRun` (older builds and the stand-in, `isRunning`/`running`).
+    static func isRunningRow(_ row: JSONValue) -> Bool {
+        row["hasActiveRun"]?.bool ?? row["isRunning"]?.bool ?? row["running"]?.bool ?? false
+    }
+
+    /// [openclaw-messages] A channel's display name without its handle and id: "Alex Rivera (@alexr) id:5550100" →
+    /// "Alex Rivera"; a name that is nothing but those keeps them.
+    static func tidyPersonName(_ raw: String) -> String {
+        var name = raw.replacingOccurrences(of: #"\s+id:\S+\s*$"#, with: "", options: .regularExpression)
+        name = name.replacingOccurrences(of: #"\s*\(@[^)]*\)\s*$"#, with: "", options: .regularExpression)
+        name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? raw : name
+    }
+
+    /// [openclaw-messages] Who a direct channel chat is with (Telegram, WhatsApp, iMessage…): the name the channel
+    /// gives, never a derived first-message title or a raw peer id.
+    private static func personName(_ row: JSONValue?) -> String? {
+        guard let row else { return nil }
+        let raw = RosterText.trimmed(row["customName"])
+            ?? RosterText.trimmed(row["label"])
+            ?? RosterText.trimmed(row["displayName"])
+            ?? RosterText.trimmed(row["origin"]?["label"])
+            ?? RosterText.trimmed(row["origin"]?["name"])
+            ?? RosterText.trimmed(row["peerName"])
+            ?? RosterText.trimmed(row["senderName"])
+        return raw.map(tidyPersonName)
     }
 
     private static func sessionTitle(_ row: JSONValue?) -> String? {

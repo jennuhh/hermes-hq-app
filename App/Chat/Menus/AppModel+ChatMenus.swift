@@ -135,6 +135,25 @@ extension AppModel: ChatMenuHosting {
         refreshSessions()
     }
 
+    /// [openclaw-from] An OpenClaw side chat's ⋯ › Open Main chat (or the chat it came from), in place of `screen`:
+    /// Back still returns to the list.
+    func openOpenClawParent(of chat: LiveChatSession, replacing screen: UIViewController) {
+        guard let parentId = chat.openClawParentId else { return }
+        var parent = sessions.first { $0.id == parentId }
+            ?? SessionSummary(id: parentId, profile: chat.profile, title: chat.openClawParentTitle ?? "Main chat",
+                              preview: nil, lastActive: nil, source: nil, unread: false, isRunning: false)
+        if parent.title == "Main chat" || OpenClawWorkspaceParser.isMainSessionKey(parentId) { parent.isMainChat = true }
+        let next = makeChatScreen(self.chat(for: parent))
+        next.hidesBottomBarWhenPushed = true
+        next.navigationItem.largeTitleDisplayMode = .never
+        guard let navigation = screen.navigationController else { return }
+        var stack = navigation.viewControllers
+        if let index = stack.firstIndex(where: { $0 === screen }) { stack.remove(at: index) }
+        stack.append(next)
+        navigation.setViewControllers(stack, animated: true)
+        Self.markPane(navigation)
+    }
+
     /// [macpass-chat r4] A chat put in place of another in the right pane (Branch, /new) is set on the pane's own stack,
     /// which the split never hears: the Sessions list, the sidebar and the inspector kept following the old chat. They
     /// follow the new one once it is in place (the old one stays first on the stack until the change has played).

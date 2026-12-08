@@ -129,6 +129,14 @@ struct SessionRowView: View {
         return "Snoozed until \(ListTime.string(wake))"
     }
 
+    /// [openclaw-from] A side chat names the chat it branched from before its preview: "↳ Main chat · …".
+    private func openClawFromText(_ preview: String?) -> Text? {
+        guard !session.isMainChat, let parent = session.openClawParentTitle, !parent.isEmpty else { return nil }
+        let from = Text("\(Image(systemName: "arrow.turn.down.right")) \(parent)").fontWeight(.medium).foregroundStyle(Color.hqLabel2)
+        guard let preview, !preview.isEmpty else { return from }
+        return Text("\(from)\(Text(" · ").foregroundStyle(Color.hqLabel3))\(Text(preview).foregroundStyle(Color.hqLabel2))")
+    }
+
     var body: some View {
         Group {
             if onMore != nil {
@@ -365,6 +373,12 @@ struct SessionRowView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .padding(.bottom, dp(1))
+                } else if fresh == .recent, let fromLine = openClawFromText(previewLine) {
+                    fromLine
+                        .font(Font.hq(desk ? DesktopRows.previewStyle : SessionRowView.secondStyle))
+                        .lineLimit(large ? 3 : 1)
+                        .truncationMode(.tail)
+                        .padding(.bottom, dp(2))
                 } else if fresh == .recent, let previewLine {
                     if botOnLine2 {
                         HStack(spacing: dp(4)) {

@@ -126,6 +126,8 @@ nonisolated struct SessionsDeviceState: Codable, Sendable, Hashable {
     var projectLooks: [String: ProjectLook] = [:]
     /// [project-branch-rows] Coding projects whose rows start with the chat's branch (key → on).
     var projectBranchRows: [String: Bool] = [:]
+    /// [openclaw-from] Chats this device forked (new key → the chat it came from), for gateways whose rows don't say.
+    var openClawForkParents: [String: String] = [:]
 
     init() {}
 
@@ -136,6 +138,7 @@ nonisolated struct SessionsDeviceState: Codable, Sendable, Hashable {
         case botConfigFolders, projectBots, codingProjects, projectPinsLocal, projectPins, projectSorts
         case botChatShortcuts, botThreads
         case projectKeep, projectAutoDone, projectNotify, projectNewChat, projectLooks, projectBranchRows
+        case openClawForkParents
     }
 
     init(from decoder: Decoder) throws {
@@ -171,6 +174,7 @@ nonisolated struct SessionsDeviceState: Codable, Sendable, Hashable {
         projectNewChat = (try? c.decodeIfPresent([String: ProjectNewChat].self, forKey: .projectNewChat)) ?? [:]
         projectLooks = (try? c.decodeIfPresent([String: ProjectLook].self, forKey: .projectLooks)) ?? [:]
         projectBranchRows = (try? c.decodeIfPresent([String: Bool].self, forKey: .projectBranchRows)) ?? [:]
+        openClawForkParents = (try? c.decodeIfPresent([String: String].self, forKey: .openClawForkParents)) ?? [:]
     }
 }
 
@@ -440,6 +444,8 @@ final class SessionStore {
     }
     var isPRRouteUnsupported: Bool { prRouteMissing }
     @ObservationIgnored private var prPollTask: Task<Void, Never>?
+    /// [openclaw-snooze] Reads the list again when the next snooze ends, so the chat comes back without a pull.
+    @ObservationIgnored private var snoozeWakeTask: Task<Void, Never>?
     @ObservationIgnored private var prFocusedRow: SessionSummary?
     @ObservationIgnored let timing: SessionStoreTiming
     @ObservationIgnored private let routingProfile: String
@@ -649,6 +655,7 @@ final class SessionStore {
         AppLog.trace("sessions", "store stop")
         stopped = true
         prPollTask?.cancel(); prPollTask = nil
+        snoozeWakeTask?.cancel(); snoozeWakeTask = nil
         prGeneration &+= 1
         prInFlight.removeAll()
         prKeyVersion.removeAll()
@@ -1679,6 +1686,10 @@ final class SessionStore {
         let earlier = Dictionary((prior.recents + prior.cron + prior.messaging).map { (Self.writeKey(id: $0.id, profile: $0.profile), $0) },
                                  uniquingKeysWith: { first, _ in first })
         device.unread.absorbGatewayReads(recentPool + cron + messaging, previous: earlier)
+        if account.isOpenClaw {
+            device.unread.wakeSnoozed(recents + messaging, now: Date().timeIntervalSince1970)
+            scheduleSnoozeWake()
+        }
         absorbSelected()
         shareOnScreenRead()
         sendOwedReads()
@@ -2216,6 +2227,25 @@ final class SessionStore {
         }
     }
 
+    /// [openclaw-snooze] One timer for the soonest snooze still running: when it ends the list is read again, and the
+    /// row comes back at the top with a dot (`SessionUnreadState.wakeSnoozed`).
+    private func scheduleSnoozeWake() {
+        snoozeWakeTask?.cancel()
+        snoozeWakeTask = nil
+        let now = Date().timeIntervalSince1970
+        guard let next = (recents + messaging).compactMap({ row -> Double? in
+            guard row.archived != true, let until = row.openClawSnoozedUntil, until > now else { return nil }
+            return until
+        }).min() else { return }
+        let wait = min(max(next - now + 1, 1), 6 * 3600)
+        snoozeWakeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled, let self, !self.stopped else { return }
+            AppLog.trace("sessions", "snooze ended: reading the list again")
+            await self.refresh()
+        }
+    }
+
     /// Recognizes an OpenClaw canonical Main chat even in stale disk caches written before `oc_main` existed.
     private static func isOpenClawMainRow(_ row: SidebarSessionRow) -> Bool {
         row.openClawMain == true
@@ -2246,9 +2276,34 @@ final class SessionStore {
         summary.openClawSnoozedUntil = row.openClawSnoozedUntil.map { Date(timeIntervalSince1970: $0) }
         summary.openClawRepo = row.openClawRepo
         summary.openClawNodeHost = row.openClawNodeHost
+        summary.openClawParentId = isMain ? nil : row.parentSessionId
+        if account.isOpenClaw, !isMain, summary.openClawParentId == nil {
+            summary.openClawParentId = device.openClawForkParents[row.id]
+        }
+        if account.isOpenClaw, !isMain, let parentId = summary.openClawParentId {
+            if let parent = rowsById[parentId] {
+                summary.openClawParentTitle = Self.isOpenClawMainRow(parent) ? "Main chat"
+                    : parent.title.flatMap { RosterText.nonBlank($0) }
+            } else if OpenClawWorkspaceParser.isMainSessionKey(parentId) {
+                summary.openClawParentTitle = "Main chat"
+            }
+        }
         if row.openClawSubagentsWorking == true, summary.status != .needsInput {
             summary.isRunning = true
             summary.status = .working
+            let helpers = row.openClawHelpersWorking ?? 0
+            summary.openClawHelpers = helpers
+            if helpers > 0, summary.step == nil {
+                summary.step = helpers == 1 ? "1 helper working" : "\(helpers) helpers working"
+            }
+        }
+        // [openclaw-snooze] A snooze that ended brings the chat back to the top (its dot is the wake's marker).
+        if account.isOpenClaw, let until = row.openClawSnoozedUntil, row.archived != true {
+            let wake = Date(timeIntervalSince1970: until)
+            if wake <= Date() {
+                summary.openClawWoke = true
+                if (summary.lastActive ?? .distantPast) < wake { summary.lastActive = wake }
+            }
         }
         return summary
     }

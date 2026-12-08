@@ -308,20 +308,21 @@ struct OpenClawTests {
             return s
         }
 
-        // Default Option A (.zones): untitled Main Chat -> Pinned -> Work -> Sessions -> Groups -> Coding (collapsed). Snoozed hidden.
+        // Default Option A (.zones): untitled Main Chat -> Pinned -> Work -> Messages -> Groups -> Coding (collapsed). Snoozed hidden.
+        // (The Telegram chat is the only plain side chat, and it is a chat with a person: Messages, not Sessions.)
         let groups = SessionListPipeline.groups(SessionListInput(
             live: summaries,
             openClaw: true,
             openClawGroups: sidebar.openClawGroups,
             now: now
         ))
-        #expect(groups.map(\.id) == ["oc-main", "pinned", "oc-group-work", "oc-zone-other", "oc-zone-groups", "oc-zone-coding"])
+        #expect(groups.map(\.id) == ["oc-main", "pinned", "oc-group-work", "oc-zone-messages", "oc-zone-groups", "oc-zone-coding"])
         #expect(groups[0].title == "")
         #expect(!SessionListPipeline.folds(groups[0]))
         #expect(groups[1].title == "Pinned")
         #expect(groups[1].sessions.map(\.id) == ["agent:otto:hq-pin"])
         #expect(groups[2].title == "Work")
-        #expect(groups[3].title == "Sessions")
+        #expect(groups[3].title == "Messages")
         #expect(groups[4].title == "Groups")
         #expect(groups[5].title == "Coding")
         #expect(groups[5].collapsed == true)
@@ -344,7 +345,11 @@ struct OpenClawTests {
         #expect(expanded.last?.sessions.map(\.id) == ["agent:otto:hq-snooze"])
 
         // Adaptive simplification: when only Main Chat + normal side sessions exist, Option A simplifies to just [oc-main, Sessions].
-        let simple = summaries.filter { $0.id == "agent:otto:main" || $0.id == "agent:otto:tg-1" }
+        let simple = summaries.filter { $0.id == "agent:otto:main" || $0.id == "agent:otto:hq-work" }.map { s -> SessionSummary in
+            var copy = s
+            copy.openClawGroupId = nil
+            return copy
+        }
         let simpleGroups = SessionListPipeline.groups(SessionListInput(live: simple, openClaw: true, now: now))
         #expect(simpleGroups.map(\.id) == ["oc-main", "oc-zone-other"])
         #expect(simpleGroups[0].title == "")
@@ -361,6 +366,74 @@ struct OpenClawTests {
         #expect(allIDs.contains("sessions.filter.ocgroup.agent"))
         #expect(allIDs.contains("sessions.filter.snoozed"))
         #expect(allIDs.contains("sessions.filter.archived"))
+    }
+
+    @Test("Main chat counts its helpers, side chats know where they came from, people chats go to Messages by name")
+    func openClawMainAndSideChats() throws {
+        let sessions: JSONValue = [
+            "sessions": [
+                ["key": "agent:otto:main", "agentId": "otto", "updatedAt": 1_774_000_900_000],
+                ["key": "agent:otto:subagent:a", "agentId": "otto", "spawnedBy": "agent:otto:main", "isRunning": true, "updatedAt": 1_774_000_950_000],
+                ["key": "agent:otto:subagent:b", "agentId": "otto", "parentSessionKey": "agent:otto:main", "running": true, "updatedAt": 1_774_000_960_000],
+                ["key": "agent:otto:subagent:c", "agentId": "otto", "spawnedBy": "agent:otto:main", "isRunning": false, "updatedAt": 1_774_000_970_000],
+                ["key": "agent:otto:hq-side", "agentId": "otto", "label": "Trip ideas", "parentSessionKey": "agent:otto:main", "updatedAt": 1_774_000_800_000],
+                ["key": "agent:otto:hq-fork", "agentId": "otto", "label": "Trip ideas (fork)", "forkedFrom": "agent:otto:hq-side", "updatedAt": 1_774_000_700_000],
+                ["key": "agent:otto:telegram:direct:5550100", "agentId": "otto", "channel": "telegram",
+                 "derivedTitle": "hey are you there", "displayName": "Alex Rivera (@alexr) id:5550100", "updatedAt": 1_774_000_600_000],
+                ["key": "agent:otto:hq-busy", "agentId": "otto", "label": "Busy", "hasActiveRun": true, "kind": "direct", "updatedAt": 1_774_000_400_000],
+                ["key": "agent:otto:hq-web", "agentId": "otto", "channel": "webchat", "label": "Notes", "updatedAt": 1_774_000_500_000],
+            ],
+        ]
+        let sidebar = try SidebarPayload.decode(OpenClawTranslation.sidebarPayload(sessionsPayload: sessions, defaultAgentId: "otto"))
+        let rows = try #require(sidebar.recents.rows)
+        let main = try #require(rows.first { $0.id == "agent:otto:main" })
+        #expect(main.openClawSubagentsWorking == true)
+        #expect(main.openClawHelpersWorking == 2)
+        #expect(rows.first { $0.id == "agent:otto:hq-side" }?.parentSessionId == "agent:otto:main")
+        #expect(rows.first { $0.id == "agent:otto:hq-fork" }?.parentSessionId == "agent:otto:hq-side")
+        let person = try #require(rows.first { $0.id == "agent:otto:telegram:direct:5550100" })
+        #expect(person.title == "Alex Rivera")
+        #expect(person.openClawZone == "messages")
+        #expect(person.source == "telegram")
+        #expect(rows.first { $0.id == "agent:otto:hq-web" }?.openClawZone == "other")
+        // OpenClaw 2026.10 says `hasActiveRun`; `kind: "direct"` alone is an ordinary side chat, not Messages.
+        let busy = try #require(rows.first { $0.id == "agent:otto:hq-busy" })
+        #expect(busy.isActive == true)
+        #expect(busy.openClawZone == "other")
+        #expect(OpenClawTranslation.tidyPersonName("Sam (@sam) id:42") == "Sam")
+        #expect(OpenClawTranslation.tidyPersonName("id:42") == "id:42")
+    }
+
+    @Test("A snooze that ended brings its chat back unread once; opening it clears the dot for good")
+    func openClawSnoozeWake() throws {
+        let now = 1_774_001_000.0
+        var past = SidebarSessionRow(id: "agent:otto:later", profile: "otto", title: "Later")
+        past.openClawSnoozedUntil = now - 60
+        past.messageCount = 4
+        var future = SidebarSessionRow(id: "agent:otto:tomorrow", profile: "otto", title: "Tomorrow")
+        future.openClawSnoozedUntil = now + 3600
+        var state = SessionUnreadState()
+        state.observe([past, future])
+        #expect(!state.isUnread(past))
+        let woke1 = state.wakeSnoozed([past, future], now: now)
+        #expect(woke1)
+        #expect(state.isUnread(past))
+        #expect(!state.isUnread(future))
+        // Once per snooze: a second read changes nothing, and opening the chat keeps it read.
+        let woke2 = state.wakeSnoozed([past, future], now: now + 5)
+        #expect(!woke2)
+        state.opened(past, clearServerLocally: false)
+        #expect(!state.isUnread(past))
+        let woke3 = state.wakeSnoozed([past, future], now: now + 10)
+        #expect(!woke3)
+        #expect(!state.isUnread(past))
+        // Snoozed again later: that new snooze wakes it once more.
+        past.openClawSnoozedUntil = now + 20
+        state.wakeSnoozed([past, future], now: now + 15)
+        #expect(!state.isUnread(past))
+        let woke4 = state.wakeSnoozed([past, future], now: now + 30)
+        #expect(woke4)
+        #expect(state.isUnread(past))
     }
 
     @Test("Stale build-1578 cache with pinned Main chat never renders under Pinned; sessions.list omits includeArchived on normal reads")

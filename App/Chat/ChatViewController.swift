@@ -1163,6 +1163,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         titleView.title = shownTitle
         let owner = botName.trimmingCharacters(in: .whitespaces)
         titleView.subtitle = titleOverride != nil || owner.isEmpty || owner == shownTitle.trimmingCharacters(in: .whitespaces) ? nil : owner
+        if titleOverride == nil, let line = (session as? LiveChatSession)?.headerSubtitle { titleView.subtitle = line }   // [openclaw-from]
         titleView.onTap = onTitleTap
         syncTitleMenu()
         titleView.onSizeChange = { [weak self] in self?.sizeTitle() }
@@ -3250,6 +3251,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         var subtitle = projectSubtitle != nil ? nil
             : (owner.isEmpty || owner == shownTitle.trimmingCharacters(in: .whitespaces) ? nil : owner)
         if let room = session as? ChatRoomSurface { subtitle = room.roomStatusLine }   // [groups] who is replying, else the members
+        if projectSubtitle == nil, let line = (session as? LiveChatSession)?.headerSubtitle { subtitle = line }   // [openclaw-from]
         var modelBadge: ChatModelBadge?
         #if targetEnvironment(macCatalyst)
         // [mac-layout] The Mac's bar says what the bot is up to under its name: Working… while a turn runs, otherwise

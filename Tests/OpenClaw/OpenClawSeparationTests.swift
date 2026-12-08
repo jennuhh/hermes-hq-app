@@ -332,7 +332,7 @@ struct OpenClawSeparationTests {
         #expect(!pages.tabs.contains(where: { $0.tabBarItem.tag == HQTab.workspace.rawValue }))
     }
 
-    @Test("SessionFilterMenuModel hides Hermes Projects, Outside Chats, and Archived on OpenClaw")
+    @Test("SessionFilterMenuModel hides Hermes Projects and Outside Chats on OpenClaw; Show › Archived stays (Option A)")
     func sessionFilterMenuSeparatedByEngine() {
         func flattenIDs(_ nodes: [SessionFilterNode]) -> Set<String> {
             var out = Set<String>()
@@ -353,7 +353,7 @@ struct OpenClawSeparationTests {
         #expect(!ocIDs.contains("sessions.filter.projects"))
         #expect(!ocIDs.contains("sessions.filter.projectchats"))
         #expect(!ocIDs.contains("sessions.filter.outside"))
-        #expect(!ocIDs.contains("sessions.filter.archived"))
+        #expect(ocIDs.contains("sessions.filter.archived"))   // build 1580 (Option A): Archive has its Show › Archived way back
         #expect(ocIDs.contains("sessions.filter.status"))
         #expect(ocIDs.contains("sessions.filter.runs"))
         #expect(!SessionFilterWords.groupOptions(ocState).contains(.project))

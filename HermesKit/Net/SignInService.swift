@@ -356,6 +356,10 @@ import UIKit
     /// to the Mac app's executable). Never arguments or files.
     func debugSignInFromEnvironment() async throws -> GatewayAccount? {
         let env = ProcessInfo.processInfo.environment
+        // [openclaw] `HQN_SIGNIN_URL` + `HQN_SIGNIN_OPENCLAW_TOKEN`: an OpenClaw gateway (screenshots, the stand-in).
+        if let url = env["HQN_SIGNIN_URL"], let token = env["HQN_SIGNIN_OPENCLAW_TOKEN"], !token.isEmpty {
+            return try await signInWithOpenClaw(address: url, token: token, password: nil, label: env["HQN_SIGNIN_LABEL"])
+        }
         guard let url = env["HQN_SIGNIN_URL"], let user = env["HQN_SIGNIN_USERNAME"], let password = env["HQN_SIGNIN_PASSWORD"] else { return nil }
         return try await signInWithPassword(address: url, username: user, password: password)
     }

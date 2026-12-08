@@ -472,14 +472,58 @@ def handle_client(conn: socket.socket, state: FixtureState):
             pass
 
 
+def add_side_chats(state: FixtureState):
+    """[openclaw-from] Invented demo rows: no real names, numbers or chats."""
+    now_ms = int(time.time() * 1000)
+    rows = [
+        {"key": "agent:otto:subagent:research-1", "agentId": "otto", "kind": "direct", "classification": "subagent",
+         "spawnedBy": "agent:otto:main", "hasActiveRun": True, "label": "Compare flights", "updatedAt": now_ms - 3_000},
+        {"key": "agent:otto:subagent:research-2", "agentId": "otto", "kind": "direct", "classification": "subagent",
+         "spawnedBy": "agent:otto:main", "hasActiveRun": True, "label": "Hotel shortlist", "updatedAt": now_ms - 4_000},
+        {"key": "agent:otto:hq-trip", "agentId": "otto", "kind": "direct", "label": "Lisbon trip plan",
+         "parentSessionKey": "agent:otto:main", "lastMessagePreview": "Three neighbourhoods worth a look.",
+         "updatedAt": now_ms - 60_000, "messageCount": 6},
+        {"key": "agent:otto:hq-trip-fork", "agentId": "otto", "kind": "direct", "label": "Lisbon on a budget",
+         "forkedFrom": "agent:otto:hq-trip", "lastMessagePreview": "Cheaper picks for the same dates.",
+         "updatedAt": now_ms - 240_000, "messageCount": 4},
+        {"key": "agent:otto:telegram:direct:5550101", "agentId": "otto", "kind": "direct", "channel": "telegram",
+         "displayName": "Sam Rivera (@samr) id:5550101", "lastMessagePreview": "Can you send the agenda?",
+         "updatedAt": now_ms - 900_000, "messageCount": 3},
+        {"key": "agent:otto:whatsapp:direct:5550102", "agentId": "otto", "kind": "direct", "channel": "whatsapp",
+         "displayName": "Jo Park", "lastMessagePreview": "Thanks, see you Friday.",
+         "updatedAt": now_ms - 3_600_000, "messageCount": 5},
+        {"key": "agent:otto:hq-woke", "agentId": "otto", "kind": "direct", "label": "Renew passport",
+         "snoozedUntil": now_ms - 120_000, "lastMessagePreview": "Reminder: the form needs a photo.",
+         "updatedAt": now_ms - 86_400_000, "messageCount": 2},
+        {"key": "agent:otto:hq-later", "agentId": "otto", "kind": "direct", "label": "Quarterly taxes",
+         "snoozedUntil": now_ms + 86_400_000, "updatedAt": now_ms - 7_200_000, "messageCount": 2},
+    ]
+    with state.lock:
+        for row in rows:
+            state.sessions[row["key"]] = row
+        main = state.sessions.get("agent:otto:main")
+        if main:
+            main["lastMessagePreview"] = "Two helpers are checking flights and hotels."
+        state.history["agent:otto:hq-trip"] = [
+            {"role": "user", "content": "Plan three days in Lisbon in May.", "timestamp": now_ms - 120_000},
+            {"role": "assistant", "content": "Three neighbourhoods worth a look: Alfama, Chiado and Belém.",
+             "timestamp": now_ms - 60_000},
+        ]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=9981)
     parser.add_argument("--token", default=DEMO_TOKEN)
     parser.add_argument("--require-pairing", action="store_true")
+    parser.add_argument("--side-chats", action="store_true",
+                        help="screenshots: Main chat with helpers at work, side chats that came from it, a fork, "
+                             "chats with people on Telegram and WhatsApp, and a snooze that has ended")
     args = parser.parse_args()
 
     state = FixtureState(token=args.token, require_pairing=args.require_pairing)
+    if args.side_chats:
+        add_side_chats(state)
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("127.0.0.1", args.port))

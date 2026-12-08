@@ -257,3 +257,9 @@ struct OpenClawSideChatView: View {
         .padding(12)
     }
 }
+
+extension Notification.Name {
+    /// Posted when `/btw`, `/side`, or "Side Chat" is picked in an OpenClaw chat; MainTabController presents the sheet.
+    /// `userInfo`: `["sessionKey": String, "title": String, "question": String?, "quote": String?]`.
+    static let hqOpenClawOpenSideChat = Notification.Name("hq.openClaw.openSideChat")
+}

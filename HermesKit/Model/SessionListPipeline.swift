@@ -147,6 +147,7 @@ nonisolated enum SessionListPipeline {
     // OpenClaw-native Chats section identifiers.
     static let openClawMainId = "oc-main"
     static let openClawSessionsId = "oc-zone-other"
+    static let openClawMessagesId = "oc-zone-messages"
     static let openClawGroupsId = "oc-zone-groups"
     static let openClawCodingId = "oc-zone-coding"
     static let openClawSnoozedId = "oc-snoozed"
@@ -154,7 +155,7 @@ nonisolated enum SessionListPipeline {
     static let openClawRepoPrefix = "oc-repo-"
 
     static func isOpenClawSideSection(_ groupId: String) -> Bool {
-        groupId == openClawSessionsId || groupId == openClawGroupsId || groupId == openClawCodingId
+        groupId == openClawSessionsId || groupId == openClawMessagesId || groupId == openClawGroupsId || groupId == openClawCodingId
             || groupId == openClawSnoozedId || groupId.hasPrefix(openClawGroupPrefix)
             || groupId.hasPrefix(openClawRepoPrefix)
     }
@@ -899,10 +900,15 @@ nonisolated enum SessionListPipeline {
                 }
                 let remaining = rest.filter { !assigned.contains(key($0)) }
                 let otherRows = remaining.filter { ($0.openClawZone ?? "other") == "other" }
+                let messageRows = remaining.filter { $0.openClawZone == "messages" }
                 let groupRows = remaining.filter { $0.openClawZone == "groups" }
                 let codingRows = remaining.filter { $0.openClawZone == "coding" }
                 if !otherRows.isEmpty {
                     out.append(SessionGroup(id: openClawSessionsId, title: "Sessions", sessions: otherRows))
+                }
+                // [openclaw-messages] Chats with people on Telegram, WhatsApp, iMessage…, only when there are some.
+                if !messageRows.isEmpty {
+                    out.append(SessionGroup(id: openClawMessagesId, title: "Messages", sessions: messageRows))
                 }
                 if !groupRows.isEmpty {
                     out.append(SessionGroup(id: openClawGroupsId, title: "Groups", sessions: groupRows))

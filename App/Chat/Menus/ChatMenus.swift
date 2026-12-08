@@ -8,7 +8,7 @@ final class ChatMenus: NSObject, ModelSwitchUI {
     /// The ⋯ rows in their fixed order (spec 1x §4.1). Later streams fill their slot through `slotItems` without moving
     /// the others.
     enum Slot: Int, CaseIterable {
-        case tiles = 0, model = 10, tools = 15, pin = 20, unread = 30, rename = 40, phone = 45, readAloud = 50, more = 60, danger = 70, browser = 80, screen = 90
+        case tiles = 0, model = 10, openClaw = 12, tools = 15, pin = 20, unread = 30, rename = 40, phone = 45, readAloud = 50, more = 60, danger = 70, browser = 80, screen = 90
     }
 
     private(set) weak var screen: ChatViewController?
@@ -144,6 +144,7 @@ final class ChatMenus: NSObject, ModelSwitchUI {
                 if let row = newChatRow() { out.append(row) }
                 if let row = modelRow() { out.append(row) }
             case .tools: out += toolRows()
+            case .openClaw: out += openClawRows()
             case .pin: if actions != nil, let row = rows.first(where: { $0.id == .pin }) { out.append(menuAction(row)) }
             case .unread: if actions != nil, let row = rows.first(where: { $0.id == .unread }) { out.append(menuAction(row)) }
             case .rename: if session is ChatSessionActions, let row = rows.first(where: { $0.id == .rename }) { out.append(menuAction(row)) }
@@ -184,6 +185,7 @@ final class ChatMenus: NSObject, ModelSwitchUI {
             UIMenu(title: "", options: .displayInline, preferredElementSize: .medium, children: menu.tiles.map(menuAction)),
         ]
         out += bySlot[.model] ?? []
+        out += bySlot[.openClaw] ?? []   // [openclaw-from] Side Chat, and the chat a side chat came from
         // Owner 2026-11-15, round 2: "so that More doesn't have to scroll": Prompts, Usage & Limits and Model Prices
         // sit under Model (their subtitles read the model), which leaves More ▸ short enough to show whole.
         out += bySlot[.tools] ?? []
@@ -233,11 +235,38 @@ final class ChatMenus: NSObject, ModelSwitchUI {
             }
             return children.isEmpty ? nil : UIMenu(title: "", options: .displayInline, children: children)
         }
-        let groups = [section([.model, .pin, .unread, .rename]), section([.readAloud, .browser, .screen, .phone]), section([.tools, .more]),
+        let groups = [section([.model, .openClaw, .pin, .unread, .rename]), section([.readAloud, .browser, .screen, .phone]), section([.tools, .more]),
                       section([.danger])]
         return (bySlot[.tiles] ?? []) + groups.compactMap { $0 }
     }
     #endif
+
+    /// [openclaw-from] OpenClaw chats: Side Chat (/btw) asks about this chat without interrupting it, and a side chat
+    /// opens the chat it came from. Nothing on Hermes accounts.
+    private func openClawRows() -> [UIMenuElement] {
+        guard let live, live.client.account.isOpenClaw, !isTaskChat, !(session is ChatRoomSurface) else { return [] }
+        var out: [UIMenuElement] = []
+        let side = UIAction(title: "Side Chat", subtitle: "Ask without interrupting (/btw)",
+                            image: UIImage(systemName: "bubble.left.and.text.bubble.right")) { [weak live] _ in
+            guard let live else { return }
+            let key = live.readSessionId ?? live.storedSessionId ?? live.runtimeSessionId ?? ""
+            guard !key.isEmpty else { return }
+            NotificationCenter.default.post(name: .hqOpenClawOpenSideChat, object: nil,
+                                            userInfo: ["sessionKey": key, "title": live.title])
+        }
+        side.accessibilityIdentifier = "chat.more.sideChat"
+        out.append(side)
+        if live.openClawParentId != nil, let screen, let app = host as? AppModel {
+            let title = live.openClawParentTitle ?? "Main chat"
+            let back = UIAction(title: "Open \(title)", image: UIImage(systemName: "arrow.turn.up.left")) { [weak live, weak screen, weak app] _ in
+                guard let live, let screen, let app else { return }
+                app.openOpenClawParent(of: live, replacing: screen)
+            }
+            back.accessibilityIdentifier = "chat.more.openParent"
+            out.append(back)
+        }
+        return out
+    }
 
     /// Reuses /new's navigation and focus path; opening a menu never creates a session.
     private func newChatRow() -> UIAction? {

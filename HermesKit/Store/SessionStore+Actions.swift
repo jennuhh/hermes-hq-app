@@ -826,6 +826,12 @@ extension SessionStore {
         guard let newKey = RosterText.trimmed(res["key"] ?? res["sessionKey"]), !newKey.isEmpty else {
             throw BotWriteError(title: "Couldn’t Fork Chat", reason: "The gateway did not return a new session key.")
         }
+        device.openClawForkParents[newKey] = session.id
+        if device.openClawForkParents.count > 200 {
+            let live = Set(rowsById.keys)
+            device.openClawForkParents = device.openClawForkParents.filter { live.contains($0.key) || $0.key == newKey }
+        }
+        persistState()
         readInFull()
         return newKey
     }

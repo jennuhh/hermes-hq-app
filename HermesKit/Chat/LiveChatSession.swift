@@ -241,6 +241,13 @@ final class LiveChatSession: ChatSessionModel {
     var openedAsRunningInbox: Bool = false
     /// The model answering ("Waiting for <model>"), from the roster; nil when unknown.
     var modelName: String?
+    /// [openclaw-from] An OpenClaw side chat: the header's line under its title ("↳ Main chat · Otto", "Side chat · Otto")
+    /// in place of the bot's name; nil everywhere else.
+    var headerSubtitle: String?
+    /// [openclaw-from] The chat this side chat came from (its key), for the ⋯'s "Open Main chat"; nil for none.
+    var openClawParentId: String?
+    /// [openclaw-from] What that chat is called ("Main chat", a side chat's title).
+    var openClawParentTitle: String?
     /// The screen began (true) or stopped (false) observing this chat.
     var onObservingChange: ((Bool) -> Void)?
     /// The open finished: `true` when fresh history from the gateway was applied (a cached paint alone is `false`).

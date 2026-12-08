@@ -568,6 +568,14 @@ nonisolated struct SessionSummary: Identifiable, Hashable, Sendable {
     var openClawSnoozedUntil: Date? = nil
     var openClawRepo: String? = nil
     var openClawNodeHost: String? = nil
+    /// The chat this side chat branched from (OpenClaw `parentSessionKey` / `spawnedBy`, or a fork's source).
+    var openClawParentId: String? = nil
+    /// What the parent is called on its row ("Main chat", a side chat's title); nil when it isn't listed.
+    var openClawParentTitle: String? = nil
+    /// Helper (subagent) runs working for this chat right now: its row says "2 helpers working".
+    var openClawHelpers: Int = 0
+    /// A snooze that ended: the row came back to the top with a dot.
+    var openClawWoke: Bool = false
 
     func isSnoozed(at now: Date = Date()) -> Bool {
         guard let until = openClawSnoozedUntil else { return false }

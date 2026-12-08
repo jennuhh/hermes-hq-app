@@ -316,6 +316,9 @@ final class ThreadStore {
 
     /// True when the app already knows `parent` is unavailable and sends should route straight into a thread (0 ms wait).
     func shouldRouteToBusyThread(for parent: LiveChatSession, now: Date = Date()) -> Bool {
+        // OpenClaw queues words sent during a run on the session itself (as its own app does), and its helpers run
+        // as their own sessions, so a busy Main chat never hands the next send to an HQ thread.
+        if parent.client.account.isOpenClaw { return false }
         let scope = Self.scopeKey(for: parent)
         guard !optedOutScopes.contains(scope) else { return false }
         if parent.externalWorking { return true }

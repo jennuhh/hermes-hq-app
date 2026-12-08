@@ -7,12 +7,15 @@ import Foundation
 
 nonisolated enum OpenClawSessionZone: String, CaseIterable, Codable, Sendable, Hashable {
     case other
+    /// [openclaw-messages] Direct chats with a person on a channel (Telegram, WhatsApp, iMessage…).
+    case messages
     case groups
     case coding
 
     var title: String {
         switch self {
         case .other: "Other"
+        case .messages: "Messages"
         case .groups: "Groups"
         case .coding: "Coding"
         }
@@ -21,6 +24,7 @@ nonisolated enum OpenClawSessionZone: String, CaseIterable, Codable, Sendable, H
     var systemImage: String {
         switch self {
         case .other: "bubble.left.and.bubble.right"
+        case .messages: "message"
         case .groups: "person.3"
         case .coding: "chevron.left.forwardslash.chevron.right"
         }
@@ -386,6 +390,7 @@ nonisolated enum OpenClawWorkspaceParser {
         let low = key.lowercased()
         if low.contains(":subagent:") || low.hasPrefix("subagent:") { return true }
         if row?["isSubagent"]?.bool == true { return true }
+        if row?["classification"]?.string?.lowercased() == "subagent" { return true }   // OpenClaw 2026.10+
         let kind = row?["kind"]?.string?.lowercased() ?? ""
         return kind == "subagent"
     }
@@ -415,6 +420,18 @@ nonisolated enum OpenClawWorkspaceParser {
             || low.contains(":group:") || low.contains(":room:")
             || RosterText.trimmed(row["room"]) != nil {
             return .groups
+        }
+        // Messages: a direct chat with a person on a channel (agent:<id>:<channel>:direct:<peer>, or a row whose
+        // channel is a messaging app). The app's own chats (webchat, ui, cli) stay in Sessions.
+        // (`kind: "direct"` alone says nothing: OpenClaw calls every one-to-one chat direct, the app's own too.)
+        let appChannels: Set<String> = ["webchat", "ui", "gateway", "cli", "main", "desktop", "tui"]
+        let parts = low.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        if parts.count >= 5, parts[0] == "agent", parts[3] == "direct" || parts[3] == "dm", !appChannels.contains(parts[2]) {
+            return .messages
+        }
+        if let channel = RosterText.trimmed(row["channel"] ?? row["origin"]?["provider"])?.lowercased(),
+           !appChannels.contains(channel), ChatSource.messaging.contains(channel) || channelLabels[channel] != nil {
+            return .messages
         }
         return .other
     }
@@ -482,7 +499,7 @@ nonisolated enum OpenClawWorkspaceParser {
             let nodeHost = RosterText.trimmed(row["nodeHost"]) ?? RosterText.trimmed(row["execNode"])
 
             let unread = row["unreadCount"]?.int ?? (row["unread"]?.bool == true ? 1 : 0)
-            let isRunning = row["isRunning"]?.bool ?? row["running"]?.bool ?? false
+            let isRunning = OpenClawTranslation.isRunningRow(row)
             let isQueued = row["isQueued"]?.bool ?? row["queued"]?.bool ?? false
             let subagentsWorking = row["subagentsWorking"]?.bool ?? false
             let isPinned = row["pinned"]?.bool ?? row["isPinned"]?.bool ?? false

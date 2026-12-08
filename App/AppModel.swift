@@ -336,6 +336,13 @@ final class AppModel: AppServices {
     func chat(for session: SessionSummary) -> ChatSessionModel {
         let owner = botStore?.bot(named: session.profile)
         guard let client, let account else { return UnavailableChat(title: session.title, profile: session.profile, head: owner?.head) }
+        // [openclaw-main] OpenClaw's Main chat is the agent's own chat: it opens the way a Bot Chat does (the agent's
+        // name as the title, Bot Info on a tap, no Rename), through the same path the Bots tab used.
+        if account.isOpenClaw, session.isMainChat, let owner,
+           owner.canonicalSessionId == nil || owner.canonicalSessionId == session.id {
+            sessionStore?.markOpened(session)
+            return chat(for: owner)
+        }
         if let away = awayChats.first(where: { $0.storedSessionId == session.id }) {   // verify round 3
             if let source = session.source { away.sessionSource = source }
             away.openedAsRunningInbox = session.source == CronInboxAPI.sessionSource && session.isRunning
@@ -352,6 +359,14 @@ final class AppModel: AppServices {
         chat.modelName = botStore?.profile(named: session.profile)?.model
         if let cwd = session.cwd?.trimmingCharacters(in: .whitespacesAndNewlines), !cwd.isEmpty {
             chat.menus.cwd = cwd
+        }
+        if account.isOpenClaw, !session.isMainChat {
+            // [openclaw-from] A side chat says so under its title, and where it came from when known.
+            let agent = chat.botName.trimmingCharacters(in: .whitespaces)
+            let from = session.openClawParentTitle.map { "↳ \($0)" } ?? "Side chat"
+            chat.headerSubtitle = agent.isEmpty ? from : "\(from) · \(agent)"
+            chat.openClawParentId = session.openClawParentId
+            chat.openClawParentTitle = session.openClawParentTitle
         }
         if threadStore.isThreadSession(storedId: session.id, profile: session.profile) {
             chat.menus.isThread = true

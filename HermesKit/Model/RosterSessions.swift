@@ -54,6 +54,8 @@ nonisolated struct SidebarSessionRow: Codable, Sendable, Hashable, Identifiable 
     var openClawRepo: String?
     var openClawNodeHost: String?
     var openClawSubagentsWorking: Bool?
+    /// How many helper (subagent) runs are working for this chat right now; nil when none or unknown.
+    var openClawHelpersWorking: Int?
 
     init(id: String, profile: String, title: String? = nil, preview: String? = nil, source: String? = nil,
          lastActive: Double? = nil, messageCount: Int? = nil, pinned: Bool? = nil, unread: Bool? = nil, hidden: Bool? = nil) {
@@ -104,6 +106,7 @@ nonisolated struct SidebarSessionRow: Codable, Sendable, Hashable, Identifiable 
         openClawRepo = RosterText.trimmed(o["oc_repo"])
         openClawNodeHost = RosterText.trimmed(o["oc_node_host"])
         openClawSubagentsWorking = o["oc_subagents_working"]?.bool
+        openClawHelpersWorking = RosterText.count(o["oc_helpers_working"]).flatMap { $0 > 0 ? $0 : nil }
     }
 
     /// Live work can still be keyed by a previous segment after compaction. An ordinary fork's parent is not an alias.
@@ -372,6 +375,9 @@ nonisolated struct SessionUnreadState: Codable, Sendable, Hashable {
     /// the activity a read covered (server seconds), or -1 for a Mark as Unread. Sent again when the link is back.
     /// Optional so older state files still decode.
     var owed: [String: Double]?
+    /// [openclaw-snooze] Session id → the snooze end (server seconds) whose wake-up already marked the chat unread, so a
+    /// snooze that ended comes back with a dot once and opening it clears that dot for good. Optional for older files.
+    var snoozeWakes: [String: Double]?
 
     static let maxSeenPerProfile = 2000
     static let maxOwed = 200
@@ -411,6 +417,30 @@ nonisolated struct SessionUnreadState: Codable, Sendable, Hashable {
         if selected { return false }
         if let count = row.messageCount, let watermark = seen[row.profile]?[row.id], count > watermark { return true }
         return false
+    }
+
+    /// [openclaw-snooze] A snooze that has ended brings its chat back unread, once per snooze: the same marker Mark as
+    /// Unread sets, so opening the chat clears it. True when anything changed.
+    @discardableResult
+    mutating func wakeSnoozed(_ rows: [SidebarSessionRow], now: Double) -> Bool {
+        var wakes = snoozeWakes ?? [:]
+        var changed = false
+        for row in rows {
+            guard let until = row.openClawSnoozedUntil, until <= now, row.archived != true, wakes[row.id] != until else { continue }
+            wakes[row.id] = until
+            var bucket = markers[row.profile] ?? []
+            if !bucket.contains(row.id) { bucket.append(row.id) }
+            markers[row.profile] = bucket
+            changed = true
+        }
+        // Forget wakes for chats that are gone, unsnoozed or snoozed again, so the map stays small.
+        let live = Dictionary(rows.map { ($0.id, $0.openClawSnoozedUntil) }, uniquingKeysWith: { first, _ in first })
+        for (id, until) in wakes where (live[id] ?? nil) != until {
+            wakes[id] = nil
+            changed = true
+        }
+        if changed { snoozeWakes = wakes.isEmpty ? nil : wakes }
+        return changed
     }
 
     /// Opening a row clears its local state.
