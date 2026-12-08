@@ -194,7 +194,7 @@ extension SessionStore {
         func apply(_ rows: inout [SidebarSessionRow]) {
             for index in rows.indices where rows[index].id == session.id && rows[index].profile == session.profile { change(&rows[index]) }
         }
-        apply(&recents); apply(&cron); apply(&messaging); apply(&archivedRows)
+        apply(&recents); apply(&unreadRows); apply(&cron); apply(&messaging); apply(&archivedRows)
         lastFingerprint = nil
         writeCache()
         rebuild()
@@ -204,7 +204,7 @@ extension SessionStore {
 
     /// The row as listed (any slice or the Archived view).
     func storedRow(_ session: SessionSummary) -> SidebarSessionRow? {
-        (recents + cron + messaging + archivedRows).first { $0.id == session.id && $0.profile == session.profile }
+        (recents + unreadRows + cron + messaging + archivedRows).first { $0.id == session.id && $0.profile == session.profile }
     }
 
     // MARK: - Pin
@@ -280,6 +280,7 @@ extension SessionStore {
             forgetBotShortcutRow(id: session.id, profile: session.profile, deleting: false)
             startedRows[key] = nil                      // [#440]
             recents.removeAll { $0.id == session.id && $0.profile == session.profile }
+            unreadRows.removeAll { $0.id == session.id && $0.profile == session.profile }
             if var row {
                 row.archived = true
                 archivedRows.removeAll { $0.id == row.id && $0.profile == row.profile }
@@ -368,7 +369,7 @@ extension SessionStore {
         forgetBotShortcutRow(id: session.id, profile: session.profile, deleting: true)
         forgetBotThread(id: session.id, profile: session.profile)
         func drop(_ rows: inout [SidebarSessionRow]) { rows.removeAll { $0.id == session.id && $0.profile == session.profile } }
-        drop(&recents); drop(&cron); drop(&messaging); drop(&archivedRows)
+        drop(&recents); drop(&unreadRows); drop(&cron); drop(&messaging); drop(&archivedRows)
         startedRows[Self.writeKey(id: session.id, profile: session.profile)] = nil   // [#440]
         leaving.remove(Self.writeKey(id: session.id, profile: session.profile))       // [undo-delete]
         onDeleted?(session.profile, session.id)         // [sessions-m9] its "Not Delivered:" words go with it

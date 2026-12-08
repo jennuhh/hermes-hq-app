@@ -581,7 +581,7 @@ extension SessionStore {
 
     /// The chats Mark All as Read and its enabled state speak for: every recents row that is not a bot's own chat,
     /// background runs the list hides included.
-    var listedRows: [SidebarSessionRow] { recents.filter { !SessionRules.isBotChat($0) } }
+    var listedRows: [SidebarSessionRow] { recentPool.filter { !SessionRules.isBotChat($0) } }
 
     /// Either unread source holds a Sessions chat (`anyUnread`, `filter-apply.ts:53`).
     var anyUnread: Bool { listedRows.contains(where: isUnreadNow) }

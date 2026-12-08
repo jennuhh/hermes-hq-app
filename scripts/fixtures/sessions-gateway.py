@@ -313,6 +313,21 @@ def seed():
     BOTS[:] = DEFAULT_BOTS; BOT_NAMES.clear(); BOT_NAMES.update({name: title for name, title, _ in BOTS})
     if SEED == 'big': return seed_big()
     if SEED == 'everyday': return seed_everyday()
+    if SEED == 'unread':
+        base = int(now()) - 60
+        BOTS[:] = [('default', 'Otto', 'Planning and notes')]
+        BOT_NAMES.clear(); BOT_NAMES['default'] = 'Otto'
+        for i in range(75):
+            add_session(f'recent-{i:03d}', 'default', f'Planning note {i + 1}', [
+                {'role': 'user', 'content': 'Review the next step.'}, {'role': 'assistant', 'content': 'The next step is ready.'}], base - i * 60)
+        for i in range(3):
+            add_session(f'old-unread-{i}', 'default', f'Earlier unread note {i + 1}', [
+                {'role': 'user', 'content': 'Keep this note for later.'}, {'role': 'assistant', 'content': 'The earlier note is ready to review.'}],
+                base - 86400 * (i + 7), unread=True)
+        add_session(bot_chat_id('default'), 'default', 'Bot Chat', [
+            {'role': 'user', 'content': 'Anything to review?'},
+            {'role': 'assistant', 'content': 'Your planning notes are ready.'}], base - 7200, hidden=True)
+        return
     if SEED == 'demo': return seed_demo()
     base = int(now()) - 60
     for index, (name, title, _) in enumerate(BOTS):
@@ -812,6 +827,21 @@ def handler(gateway):
         def route(self, method, body):
             url = urlparse(self.path); path, query = url.path, parse_qs(url.query)
             one = lambda key: (query.get(key) or [''])[0]
+            if path == '/api/plugins/hermes-hq-push/status' and method == 'GET':
+                return 200, {'sessionUnread': not MODE.get('oldUnreadAddon', False)}
+            if path == '/api/plugins/hermes-hq-push/sessions/unread' and method == 'GET':
+                if MODE.get('oldUnreadAddon'): return 404, {'detail': 'Not Found'}
+                only = one('profile') or 'all'
+                excluded = set(filter(None, one('exclude_sources').split(',')))
+                with lock:
+                    rows = [session_row(sid) for sid, s in SESSIONS.items()
+                            if unread_of(s) and not s['hidden'] and not s['archived'] and s['messages']
+                            and not sid.startswith('cron_') and s['source'] != 'cron' and s['source'] not in excluded
+                            and (only == 'all' or s['profile'] == only)]
+                rows.sort(key=lambda r: (r['last_active'], r['profile'], r['id']), reverse=True)
+                offset, limit = max(0, int(one('offset') or 0)), min(200, max(1, int(one('limit') or 200)))
+                return 200, {'count': len(rows), 'sessions': rows[offset:offset+limit], 'offset': offset,
+                             'limit': limit, 'has_more': offset + limit < len(rows)}
             if path == '/api/plugins/hermes-hq-push/sessions/pr-status' and method == 'POST' and 'prStatus' in MODE:
                 # Opt-in synthetic statuses; ordinary chats have no repo or branch and are not a "no PR" match.
                 statuses = MODE['prStatus']
@@ -1166,7 +1196,7 @@ def main():
     parser.add_argument('--credentials', required=True)
     parser.add_argument('--keep-credentials', action='store_true')
     parser.add_argument('--unfenced', action='store_true', help='session edits as Hermes 0.22.2 (no revision fence)')
-    parser.add_argument('--seed', choices=['default', 'big', 'everyday', 'demo'], default='default', help='big: 2,000 chats over 12 bots (load); demo: generic bots and chats for pictures to share')
+    parser.add_argument('--seed', choices=['default', 'big', 'everyday', 'demo', 'unread'], default='default', help='big: 2,000 chats over 12 bots (load); demo: generic bots and chats for pictures to share')
     args = parser.parse_args()
     global SEED
     SEED = args.seed

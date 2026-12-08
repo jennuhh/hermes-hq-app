@@ -448,6 +448,10 @@ final class SessionStore {
     @ObservationIgnored private(set) var syncStartedEmpty = false
     // Internal for the row actions (SessionStore+Actions.swift).
     @ObservationIgnored var recents: [SidebarSessionRow] = []
+    /// All-history unread rows from the optional HQ endpoint, separate from the recent page.
+    @ObservationIgnored var unreadRows: [SidebarSessionRow] = []
+    @ObservationIgnored var unreadCapability: Bool?
+    @ObservationIgnored var unreadCapabilityAt: ContinuousClock.Instant?
     @ObservationIgnored var cron: [SidebarSessionRow] = []
     @ObservationIgnored var messaging: [SidebarSessionRow] = []
     @ObservationIgnored private(set) var rowsById: [String: SidebarSessionRow] = [:]
@@ -669,7 +673,10 @@ final class SessionStore {
         // [phone-logs] Only a return from the background counts: on a cold launch the first active comes after the
         // launch's own read started, and the connect's refresh cancelled that read every launch (logged as a failed
         // read, 1–3 s of work thrown away while the gateway was busiest).
-        if wentToBackground { backgroundEpoch &+= 1 }
+        if wentToBackground {
+            backgroundEpoch &+= 1
+            if started, !stopped { refreshAfterReconnect() }
+        }
         wentToBackground = false
         throttle?.pump()
         schedulePoll()
@@ -782,7 +789,7 @@ final class SessionStore {
     /// read state (no row says `unread`) or a read-only one gets nothing; a chat already read on the gateway neither.
     func trackStartedChat(id: String, profile: String) {
         guard !id.isEmpty, started, !stopped, !readOnlyGateway,
-              (recents + cron + messaging).contains(where: \.sharesReads) else { return }
+              (recentPool + cron + messaging).contains(where: \.sharesReads) else { return }
         if let row = listedRow(id: id, profile: profile), row.profile == profile, row.lastReadAt != nil { return }
         AppLog.trace("sessions", "read sync: new chat \(AppLog.tag(id)) is read from the start")
         let client = self.client
@@ -857,7 +864,7 @@ final class SessionStore {
     /// per page), nor for activity a write was already refused for.
     private func shareOnScreenRead() {
         guard let id = seenSessionId, !stopped,
-              let row = (recents + cron + messaging).first(where: { $0.id == id }), row.unread == true, !isRunning(row),
+              let row = (recentPool + cron + messaging).first(where: { $0.id == id }), row.unread == true, !isRunning(row),
               (row.lastReadAt ?? 0) > 0, !markedUnread(row), sharesRead(row) else { return }
         let key = Self.writeKey(id: row.id, profile: row.profile)
         if let refused = readRefused[key], refused >= row.recency { return }
@@ -876,7 +883,7 @@ final class SessionStore {
             if let write = unreadWrites[key], write.ackAt == nil { continue }
             let parts = key.split(separator: "\u{0}", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             let row = parts.count == 2
-                ? (recents + cron + messaging + archivedRows).first { $0.id == parts[1] && $0.profile == parts[0] } : nil
+                ? (recentPool + cron + messaging + archivedRows).first { $0.id == parts[1] && $0.profile == parts[0] } : nil
             // `writeUnread` takes the entry over (and owes it again if it fails again); anything else is dropped: the
             // chat left the lists, was read elsewhere, lost its mark, or moved on since it was read.
             if let row, through < 0, device.unread.markers[row.profile]?.contains(row.id) == true {
@@ -1177,11 +1184,12 @@ final class SessionStore {
         let shortcutChanged = forgetBotShortcutRow(id: id, profile: profile, deleting: deleting)
         let threadChanged = deleting ? forgetBotThread(id: id, profile: profile) : false
         startedRows[Self.writeKey(id: id, profile: profile)] = nil   // [#440]
-        let before = recents.count + cron.count + messaging.count
+        let before = recents.count + unreadRows.count + cron.count + messaging.count
+        unreadRows.removeAll { $0.id == id && $0.profile == profile }
         recents.removeAll { $0.id == id && $0.profile == profile }
         cron.removeAll { $0.id == id && $0.profile == profile }
         messaging.removeAll { $0.id == id && $0.profile == profile }
-        guard recents.count + cron.count + messaging.count != before || shortcutChanged || threadChanged else { return }
+        guard recents.count + unreadRows.count + cron.count + messaging.count != before || shortcutChanged || threadChanged else { return }
         if selectedSessionId == id { selectedSessionId = nil; selectedLineage = nil }
         if onScreenSessionId == id { onScreenSessionId = nil }
         lastFingerprint = nil
@@ -1198,7 +1206,7 @@ final class SessionStore {
                 rows[index].lastReadAt = readAt                       // [read-sync]
             }
         }
-        update(&recents); update(&cron); update(&messaging); update(&archivedRows)
+        update(&recents); update(&cron); update(&messaging); update(&archivedRows); update(&unreadRows)
     }
 
     /// The gateway refused the write (SessionWrite's maintenance refusal, Hermes before 0.22.3) and has no other way to
@@ -1219,8 +1227,14 @@ final class SessionStore {
         persistState()
     }
 
+    /// Profile-qualified union, shared by badges, filters and read-state actions.
+    var recentPool: [SidebarSessionRow] {
+        let known = Set(recents.map { Self.writeKey(id: $0.id, profile: $0.profile) })
+        return recents + unreadRows.filter { !known.contains(Self.writeKey(id: $0.id, profile: $0.profile)) }
+    }
+
     func listedRow(id: String, profile: String) -> SidebarSessionRow? {
-        (recents + cron + messaging).first { $0.id == id && $0.profile == profile } ?? rowsById[id]
+        (recentPool + cron + messaging).first { $0.id == id && $0.profile == profile } ?? rowsById[id]
     }
 
     /// [sessions-m9] Either unread source says this listed chat is unread (the row's own rule, §5.6 `anyUnread`).
@@ -1250,7 +1264,7 @@ final class SessionStore {
             // Never guess a runtime's owner, particularly where two profiles share a stored id.
             if let id = event.payload["session_key"]?.nonEmptyString ?? event.payload["stored_session_id"]?.nonEmptyString {
                 let profile = event.payload["profile"]?.nonEmptyString
-                let candidates = (recents + cron + messaging + archivedRows).filter {
+                let candidates = (recentPool + cron + messaging + archivedRows).filter {
                     $0.id == id && (profile == nil || $0.profile == profile)
                 }
                 resultBindings[event.sessionId] = candidates.count == 1 ? (candidates[0].profile, id) : nil
@@ -1270,6 +1284,7 @@ final class SessionStore {
             changeEvents = event.payload["change_events"]?.bool ?? false
             // A gateway reconnect may bring an updated add-on or newly reachable GitHub state.
             prRouteMissingSince = nil
+            unreadCapability = nil
             if device.codingProjects.values.contains(true) {
                 if prReposState != .loaded { Task { [weak self] in await self?.loadPRRepos() } }
                 schedulePRDiscovery()
@@ -1325,6 +1340,71 @@ final class SessionStore {
         readTask(probeFirst: false)
     }
 
+    /// Refresh even when the sidebar's limit-1 probe matches: an old chat's read mark may
+    /// change without moving that probe. Missing capability preserves the legacy page-only path.
+    func refreshUnreadMembership() async {
+        let began = ContinuousClock.now
+        do {
+            if unreadCapability == nil || unreadCapabilityAt.map({ began - $0 >= .seconds(600) }) == true {
+                let data = try await client.rest("GET", PushPolicy.route + "/status", query: [], body: nil)
+                unreadCapability = try JSONValue.parse(data)["sessionUnread"]?.bool == true
+                unreadCapabilityAt = began
+            }
+            guard unreadCapability == true else {
+                if !unreadRows.isEmpty { unreadRows = []; rebuild() }
+                return
+            }
+            var rows: [SidebarSessionRow] = []
+            var offset = 0
+            while true {
+                let data = try await client.rest("GET", PushPolicy.route + "/sessions/unread", query: [
+                    URLQueryItem(name: "profile", value: allBots ? "all" : routingProfile),
+                    URLQueryItem(name: "exclude_sources", value: Self.recentsExclude),
+                    URLQueryItem(name: "offset", value: String(offset)), URLQueryItem(name: "limit", value: "200")], body: nil)
+                let json = try JSONValue.parse(data)
+                guard let page = json["sessions"]?.array, let count = json["count"]?.int, count >= 0 else {
+                    throw SidebarPayload.DecodeError.notASidebar
+                }
+                let parsed = page.compactMap(SidebarSessionRow.init(json:))
+                guard parsed.count == page.count else { throw SidebarPayload.DecodeError.notASidebar }
+                rows += parsed
+                offset += page.count
+                if json["has_more"]?.bool != true {
+                    guard offset == count else { throw SidebarPayload.DecodeError.notASidebar }
+                    break
+                }
+                guard !page.isEmpty, offset < count, !Task.isCancelled else { throw CancellationError() }
+            }
+            guard !stopped, !Task.isCancelled else { return }
+            var keys = Set<String>()
+            guard rows.allSatisfy({ keys.insert(Self.writeKey(id: $0.id, profile: $0.profile)).inserted }) else {
+                throw SidebarPayload.DecodeError.notASidebar
+            }
+            for i in rows.indices {
+                let key = Self.writeKey(id: rows[i].id, profile: rows[i].profile)
+                if let write = unreadWrites[key], write.ackAt.map({ began < $0 }) ?? true {
+                    rows[i].unread = write.value; rows[i].lastReadAt = write.readAt
+                }
+            }
+            let priorUnread = Dictionary((recents + unreadRows).map { (Self.writeKey(id: $0.id, profile: $0.profile), $0) },
+                                         uniquingKeysWith: { first, _ in first })
+            unreadRows = rows
+            // Reconcile loaded rows too when a read elsewhere did not move the newest row.
+            for i in recents.indices where recents[i].sharesReads && recents[i].archived != true && !SessionRules.isBotChat(recents[i]) {
+                let key = Self.writeKey(id: recents[i].id, profile: recents[i].profile)
+                if let write = unreadWrites[key], write.ackAt.map({ began < $0 }) ?? true { continue }
+                recents[i].unread = keys.contains(key)
+            }
+            if device.unread.absorbGatewayReads(rows, previous: priorUnread) { persistState() }
+            rebuild()
+        } catch let error as HTTPError where error.status == 404 || error.status == 501 {
+            unreadCapability = false; unreadCapabilityAt = began
+            unreadRows = []; rebuild()
+        } catch {
+            // An unavailable or partial scan is not an authoritative empty set.
+        }
+    }
+
     @discardableResult
     private func readTask(probeFirst: Bool) -> Task<Void, Never> {
         if let running = readInFlight { return running }
@@ -1335,6 +1415,8 @@ final class SessionStore {
         let task = Task { [weak self] in
             guard let self else { return }
             await self.performRead(probeFirst: probeFirst, token: token)
+            guard self.readToken == token, !self.stopped, !Task.isCancelled else { return }
+            await self.refreshUnreadMembership()
             guard self.readToken == token else { return }      // stopped (and maybe restarted) meanwhile
             self.readInFlight = nil
             self.readInFlightProbes = false
@@ -1568,7 +1650,7 @@ final class SessionStore {
         // [read-sync] What another device read (the gateway's watermark covers the chat's newest activity) is read here.
         let earlier = Dictionary((prior.recents + prior.cron + prior.messaging).map { (Self.writeKey(id: $0.id, profile: $0.profile), $0) },
                                  uniquingKeysWith: { first, _ in first })
-        device.unread.absorbGatewayReads(recents + cron + messaging, previous: earlier)
+        device.unread.absorbGatewayReads(recentPool + cron + messaging, previous: earlier)
         absorbSelected()
         shareOnScreenRead()
         sendOwedReads()
@@ -1630,7 +1712,7 @@ final class SessionStore {
     /// selection follows it, or the chat on screen would count as one never opened and take a dot at its next row.
     private func absorbSelected() {
         guard let id = selectedSessionId else { return }
-        let rows = recents + cron + messaging
+        let rows = recentPool + cron + messaging
         if let row = rows.first(where: { $0.id == id }) {
             selectedLineage = Self.durableId(row)
         } else if let lineage = selectedLineage, let moved = rows.first(where: { $0.lineageRootId == lineage }) {
@@ -2193,7 +2275,7 @@ final class SessionStore {
 
     func rebuild(notify: Bool = true, force: Bool = false) {
         var byId: [String: SidebarSessionRow] = [:]
-        for row in recents + cron + messaging + archivedRows where byId[row.id] == nil { byId[row.id] = row }
+        for row in recentPool + cron + messaging + archivedRows where byId[row.id] == nil { byId[row.id] = row }
         rowsById = byId
         let showRuns = device.showBackgroundRuns
         var nextWords: [String: RowWords] = [:]
@@ -2201,7 +2283,7 @@ final class SessionStore {
         // [archived-pins] Owner 2026-11-23 ("chats that I have archived in a project are showing here"): the gateway's
         // recents back-fill every pinned chat, archived ones too (a pin is a keep there). An archived chat is not a live
         // one, pinned or not: it is listed with the archived (Show › Archived, a project's Done), never in the list.
-        let visible = recents.filter { !SessionRules.isBotChat($0) && $0.archived != true
+        let visible = recentPool.filter { !SessionRules.isBotChat($0) && $0.archived != true
             && (showRuns || $0.pinned == true || !SessionRules.isBackgroundRun($0))
             && !leaving.contains(Self.writeKey(id: $0.id, profile: $0.profile)) }
         let archivedPool: [SidebarSessionRow] = {
