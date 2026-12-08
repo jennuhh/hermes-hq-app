@@ -477,12 +477,7 @@ public abstract record PluginAction
         return o;
     }
 
-    public TimeSpan Timeout => this switch
-    {
-        Update => TimeSpan.FromSeconds(180),
-        Install or InstallCatalog => TimeSpan.FromSeconds(120),
-        _ => TimeSpan.FromSeconds(60),
-    };
+    public TimeSpan Timeout => this is Install or InstallCatalog ? TimeSpan.FromSeconds(120) : TimeSpan.FromSeconds(60);
 }
 
 public sealed record PluginResult(bool Ok, string? Name, bool RestartRequired, bool GatewayReloaded, IReadOnlyList<string> MissingEnv,

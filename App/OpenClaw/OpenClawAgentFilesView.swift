@@ -92,7 +92,7 @@ final class OpenClawAgentFilesModel {
                 )
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
 
         await loadWorkspaceDir(currentPath)
@@ -137,7 +137,7 @@ final class OpenClawAgentFilesModel {
                 readOnly: false
             )
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -161,7 +161,7 @@ final class OpenClawAgentFilesModel {
                 readOnly: !isIdentity
             )
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -184,7 +184,7 @@ final class OpenClawAgentFilesModel {
             editing = nil
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 }

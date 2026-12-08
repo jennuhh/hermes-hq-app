@@ -79,7 +79,7 @@ final class OpenClawCustodianModel {
             }
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 }
@@ -232,7 +232,7 @@ final class OpenClawMeetingsLogbookModel {
             selectedSummaryTitle = row.title
             selectedSummaryMarkdown = res["summary"]?["markdown"]?.string ?? res["summary"]?["overview"]?.string ?? "No summary available."
             showingSummary = true
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func loadStandup() async {
@@ -240,7 +240,7 @@ final class OpenClawMeetingsLogbookModel {
         do {
             let res = try await client.call("logbook.standup", .object(["refresh": .bool(true)]), timeout: .seconds(30))
             standupText = res["text"]?.string ?? ""
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func askLogbook() async {
@@ -250,7 +250,7 @@ final class OpenClawMeetingsLogbookModel {
         do {
             let res = try await client.call("logbook.ask", .object(["question": .string(q)]), timeout: .seconds(30))
             askAnswer = res["answer"]?.string ?? ""
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 }
 
@@ -439,7 +439,7 @@ final class OpenClawProfileActivityModel {
             ]), timeout: .seconds(15))
             personalFileHash = res["hash"]?.string
             noticeMessage = "Saved profile & personal instructions."
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 }
 

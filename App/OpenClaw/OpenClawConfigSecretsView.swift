@@ -117,7 +117,7 @@ final class OpenClawConfigModel {
                 }
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -131,7 +131,7 @@ final class OpenClawConfigModel {
             _ = try await client.call("config.patch", .object(params), timeout: .seconds(20))
             noticeMessage = "Updated \(field.title)."
             await load()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func save(apply: Bool) async {
@@ -149,7 +149,7 @@ final class OpenClawConfigModel {
             noticeMessage = apply ? "Configuration saved and applied." : "Configuration saved."
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -354,7 +354,7 @@ final class OpenClawSecretsModel {
                 )
             }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -374,7 +374,7 @@ final class OpenClawSecretsModel {
             noticeMessage = "Saved \(name)."
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -385,7 +385,7 @@ final class OpenClawSecretsModel {
             noticeMessage = "Deleted \(entry.name)."
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -396,7 +396,7 @@ final class OpenClawSecretsModel {
             noticeMessage = "Secrets reloaded on OpenClaw gateway."
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 }
@@ -594,7 +594,7 @@ final class OpenClawExecApprovalsModel {
             askFallback = defaults["askFallback"]?.string ?? "deny"
             autoAllowSkills = defaults["autoAllowSkills"]?.bool ?? false
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
         if let g = try? await client.call("exec.approval.grants.list", .object(["limit": .number(100)]), timeout: .seconds(15)) {
             grants = (g["grants"]?.array ?? []).compactMap { row in
@@ -627,7 +627,7 @@ final class OpenClawExecApprovalsModel {
             _ = try await client.call("exec.approval.grants.revoke", .object(["grantId": .string(grant.id)]), timeout: .seconds(15))
             noticeMessage = "Revoked standing grant."
             await load()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func save() async {
@@ -653,7 +653,7 @@ final class OpenClawExecApprovalsModel {
             exists = true
             noticeMessage = "Exec approval policy saved."
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 }

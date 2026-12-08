@@ -355,7 +355,6 @@ final class LiveChatSession: ChatSessionModel {
         set { statusGrace.grace = newValue }
     }
     var statusRecheck: Task<Void, Never>?
-    private var statusRecheckDeadline: ContinuousClock.Instant?
     var resumeStartedAt: ContinuousClock.Instant?
     /// "Waking up…" becomes "Still waking up…" after this long.
     var stillWakingAfter: Duration = .seconds(20)
@@ -2486,32 +2485,14 @@ final class LiveChatSession: ChatSessionModel {
         // [external-turn] A turn of ours started: its own state says what runs from here.
         if externalWork != nil, turn.busy, turn.waitingForOwner == nil { endExternalWork("a turn of ours started") }
         // [transcript] A word that only says "wait" shows after a grace period (§6.4), so a short blip shows nothing.
-        let now = ContinuousClock.Instant.now
-        let graced = statusGrace.next(raw: computeStatus(), now: now)
+        let graced = statusGrace.next(raw: computeStatus(), now: .now)
         let status = graced.shown
-        if let wait = graced.recheckAfter {
-            let target = now + wait + .milliseconds(20)
-            let needsReschedule: Bool
-            if let existing = statusRecheckDeadline {
-                let delta = existing.duration(to: target)
-                needsReschedule = delta < .milliseconds(-25) || delta > .milliseconds(25)
-            } else {
-                needsReschedule = true
+        statusRecheck?.cancel()
+        statusRecheck = graced.recheckAfter.map { wait in
+            Task { [weak self] in
+                try? await Task.sleep(for: wait + .milliseconds(20))
+                if !Task.isCancelled { self?.scheduleFlush() }
             }
-            if needsReschedule {
-                statusRecheck?.cancel()
-                statusRecheckDeadline = target
-                statusRecheck = Task { [weak self] in
-                    try? await Task.sleep(for: wait + .milliseconds(20))
-                    guard let self, !Task.isCancelled else { return }
-                    self.statusRecheckDeadline = nil
-                    self.scheduleFlush()
-                }
-            }
-        } else if statusRecheck != nil {
-            statusRecheck?.cancel()
-            statusRecheck = nil
-            statusRecheckDeadline = nil
         }
         if status != statusText {
             statusText = status
@@ -2526,10 +2507,7 @@ final class LiveChatSession: ChatSessionModel {
         onTaskActivity?()  // [tasks] the task view observes running/message updates without 1 Hz polling
         onThreadChange?()  // [threads]
         guard !changes.isEmpty else { return }
-        // Only scan recent messages for doubled replies on structural changes or when idle — never on 30 Hz token deltas.
-        if changes.reset || !changes.appended.isEmpty || !changes.removed.isEmpty || !turn.busy {
-            watchForDoubledReply()                                   // [doubled-reply]
-        }
+        watchForDoubledReply()                                   // [doubled-reply]
         let emitted = changes.emissions()
         changes = ChangeSet()
         guard let onChange else { return }

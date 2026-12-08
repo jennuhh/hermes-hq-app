@@ -149,7 +149,6 @@ final class MacThinkingSteps: UIControl {
         knob.layer.shadowOffset = CGSize(width: 0, height: 1)
         knob.layer.shadowRadius = dp(3)
         knob.layer.shadowOpacity = 0.35
-        knob.layer.shadowPath = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: Self.knobSide, height: Self.knobSide), transform: nil)
         addSubview(knob)
         ring.isUserInteractionEnabled = false
         ring.isHidden = true

@@ -705,10 +705,10 @@ nonisolated final class GatewayUiPreferencesChannel: UiPreferencesChannel, @unch
         self.client = client
     }
 
-    @concurrent func read() async throws -> UiPreferencesSnapshot {
+    func read() async throws -> UiPreferencesSnapshot {
         do {
             let data = try await client.rest("GET", "/api/ui-preferences", query: [], body: nil)
-            let parsed = try JSONValue.parseFast(data)
+            let parsed = try JSONValue.parse(data)
             guard let snap = UiPreferencesSnapshot(json: parsed) else {
                 throw UiPreferencesChannelError.failed("invalid snapshot")
             }
@@ -718,7 +718,7 @@ nonisolated final class GatewayUiPreferencesChannel: UiPreferencesChannel, @unch
         }
     }
 
-    @concurrent func patch(values: [String: String?], seed: Bool) async throws -> UiPreferencesSnapshot {
+    func patch(values: [String: String?], seed: Bool) async throws -> UiPreferencesSnapshot {
         var encodedValues: [String: JSONValue] = [:]
         for (k, v) in values {
             encodedValues[k] = v.map(JSONValue.string) ?? .null
@@ -727,7 +727,7 @@ nonisolated final class GatewayUiPreferencesChannel: UiPreferencesChannel, @unch
         let body = try payload.encoded()
         do {
             let data = try await client.rest("PATCH", "/api/ui-preferences", query: [], body: body)
-            let parsed = try JSONValue.parseFast(data)
+            let parsed = try JSONValue.parse(data)
             guard let snap = UiPreferencesSnapshot(json: parsed) else {
                 throw UiPreferencesChannelError.failed("invalid snapshot")
             }
@@ -763,11 +763,11 @@ nonisolated final class LocalUiPreferencesChannel: UiPreferencesChannel, @unchec
         self.access = { work in try bookmark.withStoreFile(work) }
     }
 
-    @concurrent func quickStat() async -> UiPreferencesFileStore.FileStat? {
+    func quickStat() async -> UiPreferencesFileStore.FileStat? {
         try? access { file in UiPreferencesFileStore.stat(at: file) as Any } as? UiPreferencesFileStore.FileStat
     }
 
-    @concurrent func read() async throws -> UiPreferencesSnapshot {
+    func read() async throws -> UiPreferencesSnapshot {
         do {
             guard let snap = try access({ file in try UiPreferencesFileStore.read(at: file) }) as? UiPreferencesSnapshot else {
                 throw UiPreferencesChannelError.unsupported
@@ -782,7 +782,7 @@ nonisolated final class LocalUiPreferencesChannel: UiPreferencesChannel, @unchec
         }
     }
 
-    @concurrent func patch(values: [String: String?], seed: Bool) async throws -> UiPreferencesSnapshot {
+    func patch(values: [String: String?], seed: Bool) async throws -> UiPreferencesSnapshot {
         do {
             guard let snap = try access({ file in try UiPreferencesFileStore.write(changes: values, seed: seed, at: file) }) as? UiPreferencesSnapshot else {
                 throw UiPreferencesChannelError.unsupported
@@ -990,7 +990,6 @@ nonisolated final class LocalUiPreferencesChannel: UiPreferencesChannel, @unchec
 
     private func pollLocalIfChanged() async {
         guard !closed, !inFlight, let local = localChannel else { return }
-        if localPollInterval >= 1, AppVisibility.shared.isOccludedOrAway { return }
         let stat = await local.quickStat()
         if localStatChecked && stat == lastLocalStat && !pendingPush { return }
         await syncChannels(pushLocal: pendingPush, forceHTTP: false)

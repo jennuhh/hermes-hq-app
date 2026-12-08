@@ -309,29 +309,13 @@ extension UITableViewCell {
         stroke.actions = ["path": NSNull(), "position": NSNull(), "bounds": NSNull(), "strokeColor": NSNull()]
         list.layer.addSublayer(stroke)
         watches = [
-            list.observe(\.contentSize, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.invalidateAndSchedule() } },
-            list.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.offsetChanged() } },
-            list.observe(\.bounds, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.invalidateAndSchedule() } },
+            list.observe(\.contentSize, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.schedule() } },
+            list.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.update() } },
+            list.observe(\.bounds, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.schedule() } },
         ]
         list.registerForTraitChanges([GlassSheetTrait.self, UITraitUserInterfaceStyle.self]) { [weak self] (_: UIScrollView, _) in
-            self?.invalidateAndSchedule()
+            self?.schedule()
         }
-    }
-
-    private var coveredRect: CGRect = .null
-    private var lastContentSize: CGSize = .zero
-
-    private func invalidateAndSchedule() {
-        coveredRect = .null
-        schedule()
-    }
-
-    private func offsetChanged() {
-        guard let list else { return }
-        if !coveredRect.isNull, list.contentSize == lastContentSize, coveredRect.contains(list.bounds) {
-            return
-        }
-        schedule()
     }
 
     /// Attaches (once) to a table or a SwiftUI list on a glass sheet; again later only redraws.
@@ -362,8 +346,6 @@ extension UITableViewCell {
             return
         }
         let visible = list.bounds.insetBy(dx: 0, dy: -dp(400))
-        coveredRect = list.bounds.insetBy(dx: 0, dy: -dp(250))
-        lastContentSize = list.contentSize
         let path = UIBezierPath()
         for section in sections(of: list) where section.card && section.box.intersects(visible) && section.box.height > 1 {
             path.append(Self.outline(section.box.insetBy(dx: 0.5, dy: 0.5), radius: max(0, radius - 0.5)))

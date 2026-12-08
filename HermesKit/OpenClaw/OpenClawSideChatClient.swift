@@ -124,7 +124,7 @@ final class OpenClawSideChatModel {
             ]), timeout: .seconds(10))
         } catch {
             // Best-effort clear on older gateways that keep side chat client-local.
-            if previousTurns.isEmpty { errorMessage = error.localizedDescription }
+            if previousTurns.isEmpty { errorMessage = OpenClawErrors.message(for: error) }
         }
     }
 
@@ -156,7 +156,7 @@ final class OpenClawSideChatModel {
             let isErr = res["isError"]?.bool ?? false
             updateTurn(id: turnId, answer: text, isPending: false, isError: isErr)
         } catch {
-            updateTurn(id: turnId, answer: error.localizedDescription, isPending: false, isError: true)
+            updateTurn(id: turnId, answer: OpenClawErrors.message(for: error), isPending: false, isError: true)
         }
     }
 

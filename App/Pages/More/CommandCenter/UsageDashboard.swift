@@ -250,14 +250,10 @@ struct UsageDashChart: View {
                         switch phase {
                         case .active(let point):
                             guard let frame = proxy.plotFrame.map({ box[$0] }),
-                                  let date: Date = proxy.value(atX: point.x - frame.minX) else {
-                                if hovered != nil { hovered = nil }
-                                return
-                            }
-                            let next = report.daily.first { Calendar.current.isDate($0.date, inSameDayAs: date) }
-                            if next?.id != hovered?.id { hovered = next }
+                                  let date: Date = proxy.value(atX: point.x - frame.minX) else { hovered = nil; return }
+                            hovered = report.daily.first { Calendar.current.isDate($0.date, inSameDayAs: date) }
                         case .ended:
-                            if hovered != nil { hovered = nil }
+                            hovered = nil
                         }
                     }
             }

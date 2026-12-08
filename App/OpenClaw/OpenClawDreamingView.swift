@@ -103,7 +103,7 @@ final class OpenClawDreamingModel {
             let status = try await client.call("doctor.memory.status", .object(params), timeout: .seconds(20))
             applyStatus(status)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
 
         if let diary = try? await client.call("doctor.memory.dreamDiary", .object(params), timeout: .seconds(15)) {
@@ -165,7 +165,7 @@ final class OpenClawDreamingModel {
             banner = enabled ? "Dreaming enabled." : "Dreaming paused."
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -204,7 +204,7 @@ final class OpenClawDreamingModel {
             banner = "Saved Dreaming schedule."
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -228,7 +228,7 @@ final class OpenClawDreamingModel {
             }
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 

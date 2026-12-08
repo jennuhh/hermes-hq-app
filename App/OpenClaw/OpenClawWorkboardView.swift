@@ -165,7 +165,7 @@ final class OpenClawWorkboardModel {
                 await loadSessionsBoard(boardId: selectedBoardId)
             }
         } catch {
-            let msg = error.localizedDescription
+            let msg = OpenClawErrors.message(for: error)
             let lower = msg.lowercased()
             if lower.contains("unknown method") || lower.contains("not found") || lower.contains("disabled") || lower.contains("unavailable") || lower.contains("workboard") {
                 pluginDisabled = true
@@ -189,7 +189,7 @@ final class OpenClawWorkboardModel {
             try? await Task.sleep(for: .milliseconds(800))
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -224,7 +224,7 @@ final class OpenClawWorkboardModel {
                 return SessionsColumn(id: id, label: label, description: desc, sessions: tiles)
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -241,7 +241,7 @@ final class OpenClawWorkboardModel {
             banner = "Moved session to column."
             await loadSessionsBoard(boardId: selectedBoardId)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -274,7 +274,7 @@ final class OpenClawWorkboardModel {
                 await loadSessionsBoard(boardId: id)
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -303,7 +303,7 @@ final class OpenClawWorkboardModel {
             banner = "Created card \"\(title)\"."
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -319,7 +319,7 @@ final class OpenClawWorkboardModel {
             banner = dispatched > 0 ? "Dispatched \(dispatched) ready card(s)." : "Dispatch checked (no ready cards started)."
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -333,7 +333,7 @@ final class OpenClawWorkboardModel {
             await load()
             selectedCard = cards.first { $0.id == card.id }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -352,7 +352,7 @@ final class OpenClawWorkboardModel {
             await load()
             selectedCard = cards.first { $0.id == card.id }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -378,7 +378,7 @@ final class OpenClawWorkboardModel {
             await load()
             selectedCard = cards.first { $0.id == card.id }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -397,7 +397,7 @@ final class OpenClawWorkboardModel {
             await load()
             selectedCard = cards.first { $0.id == card.id }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -416,7 +416,7 @@ final class OpenClawWorkboardModel {
             selectedCard = nil
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -432,7 +432,7 @@ final class OpenClawWorkboardModel {
             selectedCard = nil
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 

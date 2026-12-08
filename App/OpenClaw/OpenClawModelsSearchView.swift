@@ -1,290 +1,10 @@
 // OpenClaw-native Model Providers & Setup (`models.authStatus`, `models.authSetApiKey`, `models.authLogout`,
 // `models.probe`, `wizard.*`) and Web Search Settings (`webSearch.status`, `webSearch.test`, `config.patch`).
+// Shared `OpenClawWizardModel` & `OpenClawWizardSheet` live in `App/OpenClaw/Shared/OpenClawWizard.swift`.
 
 import Observation
 import SwiftUI
 import UIKit
-
-// MARK: - Interactive OpenClaw Wizard Sheet (shared by Model Setup & Channel Setup)
-
-@MainActor @Observable
-final class OpenClawWizardModel {
-    struct Option: Identifiable, Hashable {
-        var id: String
-        var label: String
-        var hint: String?
-        var rawValue: JSONValue
-    }
-
-    struct Step: Identifiable {
-        var id: String
-        var type: String
-        var title: String
-        var message: String
-        var options: [Option]
-        var placeholder: String
-        var sensitive: Bool
-        var externalUrl: String?
-        var deviceCode: String?
-        var deviceCodeMessage: String?
-    }
-
-    @ObservationIgnored let client: any GatewayClient
-    let flow: String
-    let channel: String?
-
-    var sessionId: String?
-    var step: Step?
-    var done = false
-    var status = "idle"
-    var textDraft = ""
-    var selectedOptionId = ""
-    var multiSelectedIds: Set<String> = []
-    var busy = false
-    var errorMessage: String?
-    var summaryMessage: String?
-
-    init(client: any GatewayClient, flow: String = "setup", channel: String? = nil) {
-        self.client = client
-        self.flow = flow
-        self.channel = channel
-    }
-
-    func start() async {
-        busy = true; errorMessage = nil; done = false; defer { busy = false }
-        var params: [String: JSONValue] = ["flow": .string(flow)]
-        if let channel, !channel.isEmpty { params["channel"] = .string(channel) }
-        do {
-            let res = try await client.call("wizard.start", .object(params), timeout: .seconds(30))
-            sessionId = res["sessionId"]?.string
-            applyResult(res)
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    func submit(value: JSONValue? = nil) async {
-        guard let sessionId, let current = step else { return }
-        busy = true; errorMessage = nil; defer { busy = false }
-        var answer: [String: JSONValue] = ["stepId": .string(current.id)]
-        if let value {
-            answer["value"] = value
-        } else {
-            switch current.type {
-            case "text":
-                answer["value"] = .string(textDraft)
-            case "select":
-                if let opt = current.options.first(where: { $0.id == selectedOptionId }) {
-                    answer["value"] = opt.rawValue
-                }
-            case "multiselect":
-                let vals = current.options.filter { multiSelectedIds.contains($0.id) }.map(\.rawValue)
-                answer["value"] = .array(vals)
-            case "confirm":
-                answer["value"] = .bool(true)
-            default:
-                break
-            }
-        }
-        do {
-            let res = try await client.call("wizard.next", .object([
-                "sessionId": .string(sessionId),
-                "answer": .object(answer),
-            ]), timeout: .seconds(30))
-            applyResult(res)
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    func cancel() async {
-        guard let sessionId else { return }
-        _ = try? await client.call("wizard.cancel", .object(["sessionId": .string(sessionId)]), timeout: .seconds(10))
-    }
-
-    private func applyResult(_ res: JSONValue) {
-        done = res["done"]?.bool ?? false
-        status = res["status"]?.string ?? (done ? "done" : "running")
-        if let err = res["error"]?.string, !err.isEmpty { errorMessage = err }
-        if done {
-            step = nil
-            if let ref = res["preparedModelRef"]?.string {
-                summaryMessage = "Configured model: \(ref)"
-            } else if let chs = res["channels"]?.array?.compactMap(\.string), !chs.isEmpty {
-                summaryMessage = "Configured channels: \(chs.joined(separator: ", "))"
-            } else {
-                summaryMessage = "Setup complete."
-            }
-            return
-        }
-        guard let s = res["step"]?.object, let id = s["id"]?.string else {
-            step = nil
-            return
-        }
-        let opts: [Option] = (s["options"]?.array ?? []).enumerated().compactMap { idx, o in
-            guard let label = o["label"]?.string else { return nil }
-            let raw = o["value"] ?? .string(label)
-            let oid = raw.string ?? "\(idx)-\(label)"
-            return Option(id: oid, label: label, hint: o["hint"]?.string, rawValue: raw)
-        }
-        let next = Step(
-            id: id,
-            type: s["type"]?.string ?? "note",
-            title: s["title"]?.string ?? "Setup",
-            message: s["message"]?.string ?? "",
-            options: opts,
-            placeholder: s["placeholder"]?.string ?? "",
-            sensitive: s["sensitive"]?.bool ?? false,
-            externalUrl: s["externalUrl"]?.string,
-            deviceCode: s["deviceCode"]?["code"]?.string,
-            deviceCodeMessage: s["deviceCode"]?["message"]?.string
-        )
-        step = next
-        textDraft = s["initialValue"]?.string ?? ""
-        selectedOptionId = opts.first?.id ?? ""
-        multiSelectedIds = []
-    }
-}
-
-struct OpenClawWizardSheet: View {
-    @Bindable var model: OpenClawWizardModel
-    var onClose: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                if let err = model.errorMessage {
-                    Section {
-                        Label(err, systemImage: "exclamationmark.triangle.fill")
-                            .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqRed)
-                    }
-                }
-                if model.done {
-                    Section {
-                        Label(model.summaryMessage ?? "Setup finished.", systemImage: "checkmark.circle.fill")
-                            .font(Font.hq(.body))
-                            .foregroundStyle(Color.hqGreen)
-                    }
-                } else if let step = model.step {
-                    Section {
-                        if !step.message.isEmpty {
-                            Text(step.message)
-                                .font(Font.hq(.subheadline))
-                                .foregroundStyle(Color.hqLabel)
-                        }
-                        if let code = step.deviceCode, !code.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(code)
-                                    .font(Font.hqSystem(.title3, design: .monospaced).weight(.semibold))
-                                    .foregroundStyle(Color.hqTint)
-                                    .textSelection(.enabled)
-                                if let msg = step.deviceCodeMessage, !msg.isEmpty {
-                                    Text(msg).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                                }
-                                Button("Copy Code") { UIPasteboard.general.string = code }
-                                    .font(Font.hq(.footnote))
-                            }
-                        }
-                        if let urlStr = step.externalUrl, let url = URL(string: urlStr) {
-                            Link("Open Sign-In Page", destination: url)
-                                .font(Font.hq(.body))
-                        }
-                        if step.type == "text" {
-                            if step.sensitive {
-                                SecureField(step.placeholder.isEmpty ? "Enter value" : step.placeholder, text: $model.textDraft)
-                                    .font(Font.hq(.body))
-                            } else {
-                                TextField(step.placeholder.isEmpty ? "Enter value" : step.placeholder, text: $model.textDraft)
-                                    .font(Font.hq(.body))
-                                    .autocorrectionDisabled()
-                            }
-                        } else if step.type == "select" {
-                            ForEach(step.options) { opt in
-                                Button {
-                                    model.selectedOptionId = opt.id
-                                } label: {
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(opt.label).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
-                                            if let hint = opt.hint, !hint.isEmpty {
-                                                Text(hint).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                                            }
-                                        }
-                                        Spacer()
-                                        if model.selectedOptionId == opt.id {
-                                            Image(systemName: "checkmark").foregroundStyle(Color.hqTint)
-                                        }
-                                    }
-                                }
-                            }
-                        } else if step.type == "multiselect" {
-                            ForEach(step.options) { opt in
-                                Button {
-                                    if model.multiSelectedIds.contains(opt.id) {
-                                        model.multiSelectedIds.remove(opt.id)
-                                    } else {
-                                        model.multiSelectedIds.insert(opt.id)
-                                    }
-                                } label: {
-                                    HStack {
-                                        Text(opt.label).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
-                                        Spacer()
-                                        Image(systemName: model.multiSelectedIds.contains(opt.id) ? "checkmark.circle.fill" : "circle")
-                                            .foregroundStyle(model.multiSelectedIds.contains(opt.id) ? Color.hqTint : Color.hqLabel3)
-                                    }
-                                }
-                            }
-                        }
-                    } header: {
-                        HQSectionLabel { Text(step.title) }
-                    }
-
-                    Section {
-                        if step.type == "confirm" {
-                            Button(model.busy ? "Working…" : "Yes, Continue") {
-                                Task { await model.submit(value: .bool(true)) }
-                            }
-                            .disabled(model.busy)
-                            Button("No") {
-                                Task { await model.submit(value: .bool(false)) }
-                            }
-                            .disabled(model.busy)
-                        } else {
-                            Button(model.busy ? "Working…" : "Continue") {
-                                Task { await model.submit() }
-                            }
-                            .disabled(model.busy)
-                        }
-                    }
-                } else {
-                    Section {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("Starting OpenClaw setup wizard…")
-                                .font(Font.hq(.subheadline))
-                                .foregroundStyle(Color.hqLabel2)
-                        }
-                    }
-                }
-            }
-            .hqGroupedPage()
-            .navigationTitle(model.flow == "channels" ? "Channel Setup" : "OpenClaw Setup")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(model.done ? "Done" : "Cancel") {
-                        Task {
-                            if !model.done { await model.cancel() }
-                            onClose()
-                        }
-                    }
-                }
-            }
-            .task { await model.start() }
-        }
-    }
-}
 
 // MARK: - Model Providers & Setup
 
@@ -404,7 +124,7 @@ final class OpenClawModelsModel {
                 )
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -421,7 +141,7 @@ final class OpenClawModelsModel {
                 error: res["error"]?.string
             )
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -439,7 +159,7 @@ final class OpenClawModelsModel {
             noticeMessage = "Saved API key for \(provider.displayName)."
             await load(refresh: true)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -456,7 +176,7 @@ final class OpenClawModelsModel {
             noticeMessage = "Signed out of \(provider.displayName)."
             await load(refresh: true)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 }
@@ -719,7 +439,7 @@ final class OpenClawWebSearchModel {
                 )
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -744,7 +464,7 @@ final class OpenClawWebSearchModel {
             noticeMessage = "Updated search provider to \(providerId ?? "Automatic")."
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -768,7 +488,7 @@ final class OpenClawWebSearchModel {
             }
             noticeMessage = "Search test succeeded" + (testLatencyMs.map { " (\($0) ms)." } ?? ".")
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 }

@@ -6,12 +6,16 @@
 import Foundation
 import Synchronization
 
-nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
+nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, Sendable {
     let account: GatewayAccount
     let capabilities: GatewayCapabilities = .openClawStock
 
     private let connection: OpenClawConnection
     private let eventHub = Broadcast<GatewayEvent>()
+    private let openClawEventHub = Broadcast<OpenClawServerEvent>()
+    private let terminalDataHub = OpenClawTerminalDataHub()
+    private let handshakeInfo = Locked<OpenClawHandshakeInfo>(.empty)
+    private let handshakeHub = Broadcast<OpenClawHandshakeInfo>()
     private let stateHub = StateHub(.connecting)
     private let readyPayload = Locked<JSONValue?>(nil)
     private let failure = Locked<GatewayFailure?>(nil)
@@ -76,6 +80,8 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
         )
 
         let events = eventHub
+        let handshakeLock = handshakeInfo
+        let handshakes = handshakeHub
         let states = stateHub
         let readyLock = readyPayload
         let failureLock = failure
@@ -88,6 +94,9 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
 
         let callbacks = OpenClawConnection.Callbacks(
             onReady: { hello in
+                let info = hello.info
+                handshakeLock.set(info)
+                handshakes.yield(info)
                 let syntheticReady = JSONValue.object([
                     "engine": .string("openclaw"),
                     "version": .string(hello.serverVersion),
@@ -183,18 +192,42 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
         }
         guard !already else { return }
         eventHub.finish()
+        openClawEventHub.finish()
+        terminalDataHub.finish()
+        handshakeHub.finish()
         stateHub.finish()
         retryHub.finish()
         Task { await connection.shutdown() }
     }
 
-    // MARK: Native OpenClaw RPC helper
+    // MARK: OpenClawNativeRPC
+
+    var openClawHandshake: OpenClawHandshakeInfo { handshakeInfo.value }
+
+    func handshakeUpdates() -> AsyncStream<OpenClawHandshakeInfo> {
+        handshakeHub.subscribe(first: handshakeInfo.value)
+    }
+
+    func openClawEvents(matching names: Set<String>) -> AsyncStream<OpenClawServerEvent> {
+        if names.isEmpty {
+            return openClawEventHub.subscribe()
+        }
+        return openClawEventHub.subscribe(where: { names.contains($0.name) })
+    }
+
+    func terminalDataStream() -> AsyncStream<OpenClawTerminalDataChunk> {
+        terminalDataHub.subscribe()
+    }
+
+    func openClawRecentEvents() -> [JSONValue] {
+        bridge.withLock { $0.recentEvents }
+    }
 
     /// Sends a raw OpenClaw Protocol v4 WebSocket RPC directly (used by OpenClaw-native screens).
     func openClawRequest(_ method: String, params: JSONValue = .object([:]),
-                         timeout: Duration = .seconds(30)) async throws -> JSONValue {
+                         timeout: Duration = .seconds(30), requestId: String? = nil) async throws -> JSONValue {
         if closed.value { throw RPCError.notSent(.connectionChanged) }
-        return try await connection.request(method, params: params, timeout: timeout)
+        return try await connection.request(method, params: params, timeout: timeout, requestId: requestId)
     }
 
     private func defaultAgent() -> String {
@@ -1039,7 +1072,7 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
             "worktrees.", "projects.", "environments.", "crabbox.", "backup.", "storage.",
             "portal.", "board.", "workboard.", "canvas.", "transcripts.", "logbook.", "users.",
             "audit.", "artifacts.", "terminal.", "browser.", "desktop.", "wizard.",
-            "commands.", "codex.", "taskSuggestions.", "themes.", "push.web.", "controlUi.",
+            "commands.", "codex.", "taskSuggestions.", "themes.", "controlUi.",
             "claws.", "fs.", "a2a.", "geolocation.", "reef.", "policy.",
         ]
         if prefixes.contains(where: { method.hasPrefix($0) }) { return true }
@@ -1139,13 +1172,70 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
         }
     }
 
+    /// Active native OpenClaw server event names forwarded onto `eventHub` under the `openclaw.event.<name>`
+    /// namespace (never colliding with Hermes bare event names like `skills.changed`).
+    private static let forwardedOpenClawEvents: Set<String> = [
+        "config.changed",
+        "plugin.approval.requested",
+        "plugin.approval.resolved",
+        "openclaw.approval.requested",
+        "openclaw.approval.resolved",
+        "question.requested",
+        "question.resolved",
+        "skills.changed",
+        "plugins.changed",
+        "plugins.install.progress",
+        "plugins.controlUi.changed",
+        "plugin.workboard.changed",
+        "board.changed",
+        "board.command",
+        "progressCard.changed",
+        "task.suggestion",
+        "terminal.exit",
+        "portal.changed",
+        "device.pair.requested",
+        "device.pair.resolved",
+        "device.pair.changed",
+        "node.pair.requested",
+        "node.pair.resolved",
+        "node.presence",
+        "node.hostStats",
+        "update.available",
+        "update.run.changed",
+        "models.snapshot",
+        "talk.mode",
+        "talk.event",
+        "talk.voice.change",
+        "voicewake.changed",
+        "voicewake.routing.changed",
+        "users.prefs.changed",
+        "presence",
+        "health",
+        "shutdown",
+        "gateway.suspension",
+    ]
+
     private func handleOpenClawEvent(name: String, payload: JSONValue, seq: Int?) {
-        // Record raw event into the Debug console ring buffer (capped at 100 entries).
+        // A6: High-volume `terminal.data` goes ONLY to the dedicated bounded terminal sink — never into
+        // the 100-entry Debug ring, `openclaw.raw_event`, or AppLog.
+        if name == "terminal.data" {
+            let sid = payload["sessionId"]?.string ?? payload["id"]?.string ?? ""
+            let text = payload["data"]?.string ?? payload["chunk"]?.string ?? ""
+            let chunkSeq = payload["seq"]?.int ?? seq
+            if !sid.isEmpty || !text.isEmpty {
+                terminalDataHub.yield(OpenClawTerminalDataChunk(sessionId: sid, data: text, seq: chunkSeq))
+            }
+            return
+        }
+
+        // A6: Redact sensitive keys BEFORE storing in the Debug ring or broadcasting to subscribers.
+        let safePayload = OpenClawSafetyPolicy.redact(payload)
+        let now = Date()
         let debugEntry: JSONValue = .object([
-            "ts": .number(Date().timeIntervalSince1970 * 1000),
+            "ts": .number(now.timeIntervalSince1970 * 1000),
             "event": .string(name),
             "seq": seq.map { .number(Double($0)) } ?? .null,
-            "payload": payload,
+            "payload": safePayload,
         ])
         bridge.withLock { b in
             b.recentEvents.append(debugEntry)
@@ -1154,6 +1244,12 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
             }
         }
         eventHub.yield(GatewayEvent(type: "openclaw.raw_event", sessionId: "", seq: seq, payload: debugEntry))
+        openClawEventHub.yield(OpenClawServerEvent(name: name, payload: safePayload, seq: seq, receivedAt: now))
+
+        if Self.forwardedOpenClawEvents.contains(name) {
+            let sessionKey = safePayload["sessionKey"]?.string ?? ""
+            eventHub.yield(GatewayEvent(type: "openclaw.event.\(name)", sessionId: sessionKey, seq: seq, payload: safePayload))
+        }
 
         switch name {
         case "chat":
@@ -1165,13 +1261,13 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
         case "exec.approval.resolved":
             handleExecApprovalResolved(payload)
         case "sessions.changed":
-            eventHub.yield(GatewayEvent(type: "sessions.changed", sessionId: "", seq: nil, payload: payload))
+            eventHub.yield(GatewayEvent(type: "sessions.changed", sessionId: "", seq: nil, payload: safePayload))
         case "cron", "cron.changed":
-            eventHub.yield(GatewayEvent(type: "cron.changed", sessionId: "", seq: nil, payload: payload))
+            eventHub.yield(GatewayEvent(type: "cron.changed", sessionId: "", seq: nil, payload: safePayload))
         case "channels", "channel", "channels.changed":
-            eventHub.yield(GatewayEvent(type: "platforms.changed", sessionId: "", seq: nil, payload: payload))
+            eventHub.yield(GatewayEvent(type: "platforms.changed", sessionId: "", seq: nil, payload: safePayload))
         case "agents", "agents.changed":
-            eventHub.yield(GatewayEvent(type: "profiles.changed", sessionId: "", seq: nil, payload: payload))
+            eventHub.yield(GatewayEvent(type: "profiles.changed", sessionId: "", seq: nil, payload: safePayload))
         default:
             break
         }

@@ -100,7 +100,7 @@ final class OpenClawActivityModel {
                 return AuditEvent(id: id, kind: kind, title: title, detail: detail, status: status, runId: runId, sessionKey: sessionKey, timestamp: ts)
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
 
         if let sug = try? await client.call("taskSuggestions.list", .object([:]), timeout: .seconds(12)) {
@@ -145,7 +145,7 @@ final class OpenClawActivityModel {
             inspectedRunId = runId
             showRunSheet = true
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -160,7 +160,7 @@ final class OpenClawActivityModel {
             banner = accept ? "Accepted \"\(suggestion.title)\"." : "Dismissed \"\(suggestion.title)\"."
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 }
@@ -400,7 +400,7 @@ final class OpenClawDashboardsModel {
                 await loadBoard(sessionKey: selectedSessionKey)
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -426,7 +426,7 @@ final class OpenClawDashboardsModel {
         } catch {
             widgets = []
             tabNames = []
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -448,7 +448,7 @@ final class OpenClawDashboardsModel {
             banner = allow ? "Granted widget \"\(widget.title)\"." : "Rejected widget \"\(widget.title)\"."
             await loadBoard(sessionKey: selectedSessionKey)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 }
@@ -620,7 +620,7 @@ final class OpenClawLabsModel {
             hostDesktop = root["desktop"]?["host"]?["enabled"]?.bool ?? false
             workerDesktop = root["cloudWorkers"]?["desktop"]?.bool ?? false
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -643,7 +643,7 @@ final class OpenClawLabsModel {
             banner = "Updated \(note)."
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 }

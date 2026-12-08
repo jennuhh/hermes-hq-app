@@ -800,33 +800,17 @@ nonisolated private struct BlockBuilder {
         // Insert at Swift grapheme-cluster boundaries so surrogate pairs and combining marks are never split.
         // It carries no kern, so the stacked limits' and italic correction's spacing stays where MathStyle put it.
         let string = out.string
-        let joined: NSMutableAttributedString
-        if string.count > 1 {
-            // [perf] Single O(N) forward pass instead of O(N²) `out.insert(at:)` attribute-run shifting.
-            joined = NSMutableAttributedString()
-            var utf16Pos = 0
-            var idx = string.startIndex
-            while idx < string.endIndex {
-                let next = string.index(after: idx)
-                let len = string[idx..<next].utf16.count
-                let range = NSRange(location: utf16Pos, length: len)
-                joined.append(out.attributedSubstring(from: range))
-                utf16Pos += len
-                if next < string.endIndex && utf16Pos > 0 {
-                    var joinerAttrs = out.attributes(at: utf16Pos - 1, effectiveRange: nil)
-                    joinerAttrs[.kern] = nil
-                    joined.append(NSAttributedString(string: "\u{2060}", attributes: joinerAttrs))
-                }
-                idx = next
-            }
-        } else {
-            joined = out
+        let boundaries = string.indices.dropFirst().map { NSRange($0..<$0, in: string).location }
+        for at in boundaries.reversed() where at > 0 && at < out.length {
+            var attrs = out.attributes(at: at - 1, effectiveRange: nil)
+            attrs[.kern] = nil
+            out.insert(NSAttributedString(string: "\u{2060}", attributes: attrs), at: at)
         }
-        let full = NSRange(location: 0, length: joined.length)
-        joined.addAttribute(.mathFormula, value: true, range: full)
-        if let link = ctx.link { joined.addAttribute(.chatLink, value: link, range: full) }
-        if ctx.strike { joined.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: full) }
-        return joined
+        let full = NSRange(location: 0, length: out.length)
+        out.addAttribute(.mathFormula, value: true, range: full)
+        if let link = ctx.link { out.addAttribute(.chatLink, value: link, range: full) }
+        if ctx.strike { out.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: full) }
+        return out
     }
 
     /// A formula outside the subset: shown as its TeX source in the same card type fenced code uses (`appendCode`), so
@@ -899,8 +883,7 @@ nonisolated private struct BlockBuilder {
         }
         // [transcript] The same text the Table sheet copies (tabs and line breaks inside a cell become spaces).
         // [transcript] F17: a cell's formula tokens back to their written TeX (Copy, the Table sheet's search text).
-        let plainBody = bodyRows.map { $0.map(plain) }
-        let tsv = MathText.restore(TableText.text([headCells.map(plain)] + plainBody), formulas)
+        let tsv = MathText.restore(TableText.text([headCells.map(plain)] + bodyRows.map { $0.map(plain) }), formulas)
         let flat = NSMutableAttributedString()
         for (i, line) in ([header] + rows).enumerated() {
             if i > 0 { flat.append(NSAttributedString(string: "\n")) }
@@ -910,7 +893,7 @@ nonisolated private struct BlockBuilder {
             }
         }
         var made = MarkdownTable(header: header, rows: rows, alignments: aligns, plain: tsv, flat: flat)
-        made.numeric = TableData.numericColumns(plainBody, columns: columns)
+        made.numeric = TableData.numericColumns(bodyRows.map { $0.map(plain) }, columns: columns)
         if case .text(let before)? = out.last, before.length > 0 {
             // A heading's font is larger than the body's.
             let font = before.attribute(.font, at: before.length - 1, effectiveRange: nil) as? UIFont

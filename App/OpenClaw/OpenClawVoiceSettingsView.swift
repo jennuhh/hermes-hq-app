@@ -89,7 +89,7 @@ final class OpenClawVoiceModel {
             ttsEnabled = on
             noticeMessage = on ? "Gateway TTS enabled." : "Gateway TTS disabled."
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -107,7 +107,7 @@ final class OpenClawVoiceModel {
             wakeTriggersText = updated.joined(separator: ", ")
             noticeMessage = "Saved voice wake triggers."
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -119,7 +119,7 @@ final class OpenClawVoiceModel {
             let res = try await client.call("tts.speak", .object(["text": .string(text)]), timeout: .seconds(25))
             let prov = res["provider"]?.string ?? "gateway"
             noticeMessage = "Synthesized speech via \(prov)."
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func toggleRealtimeTalk() async {
@@ -134,7 +134,7 @@ final class OpenClawVoiceModel {
                 talkActiveSessionId = res["sessionId"]?.string ?? res["id"]?.string ?? "active"
                 noticeMessage = "Started realtime Talk session."
             }
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 }
 

@@ -89,7 +89,7 @@ final class OpenClawChannelsModel {
             let status = try await client.call("channels.status", .object(["probe": .bool(probe)]), timeout: .seconds(20))
             parseStatus(status)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
         if let pairing = try? await client.call("channels.pairing.list", .object([:]), timeout: .seconds(15)) {
             parsePairing(pairing)
@@ -173,7 +173,7 @@ final class OpenClawChannelsModel {
             noticeMessage = "Started \(channel.capitalized)."
             await load(probe: true)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -189,7 +189,7 @@ final class OpenClawChannelsModel {
             noticeMessage = "Stopped \(channel.capitalized)."
             await load(probe: true)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -205,7 +205,7 @@ final class OpenClawChannelsModel {
             noticeMessage = "Logged out \(channel.capitalized)."
             await load(probe: true)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -223,7 +223,7 @@ final class OpenClawChannelsModel {
             noticeMessage = "Approved \(req.senderLabel) on \(req.channelLabel)."
             await load(probe: false)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -240,7 +240,7 @@ final class OpenClawChannelsModel {
             noticeMessage = "Dismissed request from \(req.senderLabel)."
             await load(probe: false)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -263,7 +263,7 @@ final class OpenClawChannelsModel {
                 await load(probe: true)
             }
         } catch {
-            qrStatusMessage = error.localizedDescription
+            qrStatusMessage = OpenClawErrors.message(for: error)
         }
     }
 

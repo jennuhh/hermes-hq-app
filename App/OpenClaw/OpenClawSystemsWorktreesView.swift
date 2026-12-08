@@ -194,7 +194,7 @@ final class OpenClawSystemsWorktreesModel {
             _ = try await client.call("environments.destroy", .object(["environmentId": .string(env.id)]), timeout: .seconds(25))
             noticeMessage = "Destroyed worker \(env.label)."
             await loadAll()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func removeWorktree(_ wt: WorktreeItem) async {
@@ -203,7 +203,7 @@ final class OpenClawSystemsWorktreesModel {
             _ = try await client.call("worktrees.remove", .object(["id": .string(wt.id)]), timeout: .seconds(25))
             noticeMessage = "Removed worktree \(wt.name)."
             await loadAll()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func gcWorktrees() async {
@@ -213,7 +213,7 @@ final class OpenClawSystemsWorktreesModel {
             let removed = res["removed"]?.array?.count ?? 0
             noticeMessage = "Worktree GC finished (\(removed) removed)."
             await loadAll()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func addProject() async {
@@ -228,7 +228,7 @@ final class OpenClawSystemsWorktreesModel {
             showingAddProject = false; gitUrlDraft = ""; projectNameDraft = ""
             noticeMessage = "Added project repository."
             await loadAll()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func closePortal(_ portal: PortalItem) async {
@@ -237,7 +237,7 @@ final class OpenClawSystemsWorktreesModel {
             _ = try await client.call("portal.close", .object(["id": .string(portal.id)]), timeout: .seconds(15))
             noticeMessage = "Closed portal \(portal.title)."
             await loadAll()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 }
 

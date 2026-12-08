@@ -49,16 +49,38 @@ nonisolated enum MoreSearch {
     /// The web's extra words for More's pages (`S/settings-ios-list.tsx:327-331`), by More row id. [status-page] The web's
     /// Command Center words split between Status & Maintenance (its old name still finds it) and Usage.
     static let pageKeywords: [String: [String]] = [
-        "files": ["files", "browse", "folder", "documents"],
+        "files": ["files", "browse", "folder", "documents", "agent", "soul", "memory", "workspace"],
         // [quick-actions] [favorites-retired] Favorites' words find the page that replaced it.
         "quick-actions": ["quick actions", "shortcuts", "launcher", "action button", "favorites", "favourites", "quick access"],
         "review": ["review", "changes", "diff", "git"],
-        "command-center": ["command center", "system", "status", "maintenance"],
-        "usage": ["usage", "tokens", "cost"],
+        "command-center": ["command center", "system", "status", "maintenance", "updates", "logs", "devices", "nodes"],
+        "usage": ["usage", "tokens", "cost", "quotas", "spend"],
         "passwords": ["passwords", "logins", "cards", "addresses", "keys", "vault", "keychain", "1password", "bitwarden"],   // [passwords-page]
         "composio": ["composio", "connect apps", "api key", "gmail", "slack", "apps"],   // [composio-row]
         "webhooks": ["webhooks", "hooks", "triggers"],
         "import-sessions": ["import", "claude", "codex", "conversation", "sessions"],
+        "openclaw-workboard": ["workboard", "kanban", "board", "cards", "tasks", "sessions board"],
+        "openclaw-dashboards": ["dashboards", "widgets", "boards", "progress cards"],
+        "openclaw-live": ["terminal", "browser", "desktop", "shell", "screencast", "live workspace"],
+        "openclaw-systems": ["systems", "cloud workers", "crabbox", "worktrees", "backup", "storage", "portals", "environments"],
+        "openclaw-custodian": ["custodian", "ask openclaw", "system agent", "assistant", "changes"],
+        "openclaw-dreaming": ["dreaming", "dreams", "dream diary", "sleep", "consolidate", "memory health", "embeddings"],
+        "openclaw-activity": ["activity", "audit", "runs", "suggestions", "timeline"],
+        "openclaw-memory": ["memory", "wiki", "dreaming", "backfill", "import", "search", "embeddings"],
+        "openclaw-meetings": ["meetings", "transcripts", "logbook", "standup", "timeline"],
+        "openclaw-skills": ["skills", "clawhub", "library", "tools", "catalog"],
+        "openclaw-skill-workshop": ["workshop", "skill workshop", "proposals", "self-learning"],
+        "openclaw-plugins": ["plugins", "extensions", "marketplace", "add-ons"],
+        "openclaw-mcp": ["mcp", "servers", "apps", "connectors", "oauth"],
+        "openclaw-models": ["models", "providers", "api key", "oauth", "openai", "anthropic", "claude", "gemini", "ollama"],
+        "openclaw-search": ["search", "web search", "brave", "perplexity", "tavily", "exa"],
+        "openclaw-config": ["config", "json", "json5", "gateway config", "schema", "security", "automation"],
+        "openclaw-secrets": ["secrets", "env", "environment", "api keys", "credentials", "dotenv", "vault"],
+        "openclaw-approvals": ["approvals", "exec", "allowlist", "grants", "security", "permissions"],
+        "openclaw-voice": ["voice", "speech", "tts", "talk", "voice wake", "audio"],
+        "openclaw-labs": ["labs", "experimental", "code mode", "tool search", "feature flags"],
+        "openclaw-profile": ["profile", "github", "artifacts", "users", "avatar", "display name"],
+        "openclaw-debug": ["debug", "diagnostics", "rpc", "lanes", "events", "presence"],
     ]
 
     static func normalize(_ text: String) -> String { SettingsSearch.normalize(text) }
@@ -156,8 +178,9 @@ nonisolated enum MoreSearch {
         var out: [Item] = []
         if facts.writable {
             out.append(Item(id: "new-chat", title: "New Chat", keywords: ["chat", "message", "start", "compose"], symbol: "square.and.pencil"))
+            out.append(Item(id: "new-bot", title: facts.openClaw ? "New Agent" : "New Bot",
+                            keywords: ["bot", "agent", "profile", "create", "add"], symbol: "plus.circle"))
             if !facts.openClaw {
-                out.append(Item(id: "new-bot", title: "New Bot", keywords: ["bot", "profile", "create", "add"], symbol: "plus.circle"))
                 if facts.kanban {
                     out.append(Item(id: "new-task", title: "New Kanban Task", keywords: ["kanban", "task", "card", "add"], symbol: "plus.rectangle.on.rectangle"))
                 }

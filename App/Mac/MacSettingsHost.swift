@@ -1241,9 +1241,20 @@ private struct MacSettingsSidebarView: View {
         if model.configStore != nil, !model.isOpenClaw {
             sectionGroup(.accounts, items: [.passwords, .providers, .keys, .billing])
         }
-        // OpenClaw (Mac-only OpenClaw gateway management & setup pages)
+        // OpenClaw (grouped to match iOS Settings categories instead of one flat 26-row wall)
         if model.isOpenClaw, !state.moreRows.isEmpty {
-            sectionGroup(.channels, title: "OpenClaw", items: state.moreRows.map { .more($0.id) })
+            let openClawCore = state.moreRows.filter { SettingsRootView.openClawSettingsGroupTitle(forMoreRowID: $0.id) == "OpenClaw" }
+            let openClawAccount = state.moreRows.filter { SettingsRootView.openClawSettingsGroupTitle(forMoreRowID: $0.id) == "Secrets & Profile" }
+            let openClawWorkspace = state.moreRows.filter { SettingsRootView.openClawSettingsGroupTitle(forMoreRowID: $0.id) == "Extensions & Workspace" }
+            if !openClawCore.isEmpty {
+                sectionGroup(.hermes, title: "OpenClaw", items: openClawCore.map { .more($0.id) })
+            }
+            if !openClawAccount.isEmpty {
+                sectionGroup(.accounts, title: "Secrets & Profile", items: openClawAccount.map { .more($0.id) })
+            }
+            if !openClawWorkspace.isEmpty {
+                sectionGroup(.channels, title: "Extensions & Workspace", items: openClawWorkspace.map { .more($0.id) })
+            }
         }
         // Bots & Channels (Mac-only dissolved More pages on Hermes)
         if !model.isOpenClaw, !state.moreRows.isEmpty {

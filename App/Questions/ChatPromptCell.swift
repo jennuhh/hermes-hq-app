@@ -88,7 +88,6 @@ final class ChatPromptCell: ChatBaseCell {
     private var toggleRowId: String?                         // [calm-chat] rowId targeted by `draftToggle`
     private let draftBrandTile = AppBrandTileView()          // [asks] real app icon on Draft cards (sibling congruence)
     private var usesDecisionSurface = false                  // [asks] Ask & Draft cards share elevated decision surface
-    private var flatDecisionSurface = false                  // [alerts] an alert card is news, not a decision: same surface, no shadow
     private let threadToggle = UIControl()
     private var settled: SettledClarifyCard?                 // [questions] a settled question card
     private let answerNow = UIButton(type: .system).hqPad()
@@ -199,7 +198,6 @@ final class ChatPromptCell: ChatBaseCell {
         approval = nil
         draft = nil
         usesDecisionSurface = false
-        flatDecisionSurface = false
         draftBrandTile.cancel()
         draftBrandTile.isHidden = true
         toggleRowId = nil
@@ -234,7 +232,6 @@ final class ChatPromptCell: ChatBaseCell {
             }
         }
         usesDecisionSurface = (l.ask != nil || l.draft != nil || l.alert != nil)
-        flatDecisionSurface = l.alert != nil
         if let frame = l.cardFrame {
             card.isHidden = false
             card.frame = frame
@@ -418,7 +415,7 @@ final class ChatPromptCell: ChatBaseCell {
             card.layer.borderColor = edge.cgColor
             card.layer.borderWidth = edge.cgColor.alpha > 0 ? (highContrast ? max(hair, 1) : hair) : 0
             // Soft Grok-style ambient elevation in Light Mode (iOS look only); dark & Desktop Look use hairline alone.
-            let showShadow = !card.isHidden && traitCollection.userInterfaceStyle != .dark && !Theme.isDesktop && !highContrast && !flatDecisionSurface
+            let showShadow = !card.isHidden && traitCollection.userInterfaceStyle != .dark && !Theme.isDesktop && !highContrast
             if showShadow, !card.bounds.isEmpty {
                 card.layer.shadowColor = UIColor(hex: 0x1F2328).cgColor
                 card.layer.shadowOpacity = 0.075

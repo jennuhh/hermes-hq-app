@@ -497,7 +497,29 @@ struct TabOrderPage: View {
                                                   "kanban": ("Kanban", "rectangle.split.3x1"), "pinned": ("Tiles", "rectangle.3.group"),
                                                   "marketplace": ("Marketplace", "bag"), "passwords": ("Passwords", "key"),
                                                   ComposioRow.id: (ComposioRow.title, ComposioRow.outline),
-                                                  QuickTileStore.rowID: (IntentsText.quickActions, "star.circle")]   // [quick-actions]
+                                                  QuickTileStore.rowID: (IntentsText.quickActions, "star.circle"),
+                                                  "openclaw-workboard": ("Workboard", "rectangle.split.3x1"),
+                                                  "openclaw-dashboards": ("Dashboards", "rectangle.3.group"),
+                                                  "openclaw-live": ("Terminal, Browser & Desktop", "apple.terminal"),
+                                                  "openclaw-systems": ("Systems & Worktrees", "server.rack"),
+                                                  "openclaw-custodian": ("Ask OpenClaw", "wand.and.stars"),
+                                                  "openclaw-dreaming": ("Dreaming", "moon.stars"),
+                                                  "openclaw-activity": ("Activity", "waveform.path.ecg"),
+                                                  "openclaw-memory": ("Memory & Wiki", "brain.head.profile"),
+                                                  "openclaw-meetings": ("Meetings & Logbook", "text.bubble"),
+                                                  "openclaw-skills": ("Skills & Tools", "sparkles"),
+                                                  "openclaw-skill-workshop": ("Skill Workshop", "hammer"),
+                                                  "openclaw-plugins": ("Plugins", "puzzlepiece.extension"),
+                                                  "openclaw-mcp": ("MCP Servers", "powerplug"),
+                                                  "openclaw-models": ("Model Providers", "cpu"),
+                                                  "openclaw-search": ("Web Search", "globe"),
+                                                  "openclaw-config": ("Gateway Config", "slider.horizontal.3"),
+                                                  "openclaw-secrets": ("Secrets & Env", "key"),
+                                                  "openclaw-approvals": ("Exec Approvals", "checkmark.shield"),
+                                                  "openclaw-voice": ("Voice & Speech", "waveform"),
+                                                  "openclaw-labs": ("Labs", "flask"),
+                                                  "openclaw-profile": ("Profile & Artifacts", "person.crop.square"),
+                                                  "openclaw-debug": ("Debug & Diagnostics", "ant")]   // [quick-actions]
         let (title, symbol) = known[id] ?? (id.capitalized, "square.dashed")
         return PageChoice(id: id, title: title, symbol: symbol)
     }

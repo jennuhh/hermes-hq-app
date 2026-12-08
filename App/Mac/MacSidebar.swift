@@ -786,9 +786,10 @@ final class MacSidebar: UIView {
     /// rows, the second reads their new height and moves the lists. One pass left the lists to a later one, outside
     /// the animation, so the places jumped while the bots' rows glided.
     private func settleLayout() {
-        setNeedsLayout()
-        layoutIfNeeded()
-        setNeedsLayout()
+        for _ in 0..<2 {
+            setNeedsLayout()
+            layoutIfNeeded()
+        }
         layoutIfNeeded()
     }
 
@@ -2092,13 +2093,12 @@ final class MacSidebar: UIView {
     }
 
     /// [mac] Stress test 2026-10-28 #54: the open tab's mark is the accent while the sidebar has the focus.
-    /// Only marked (selected) rows change appearance on pane focus changes; unmarked rows are untouched.
     func focusChanged() {
-        for row in rows where row.isMarked { row.recolor() }
-        for row in sessionsProjectRows where row.isMarked { row.recolor() }
-        if foldedTools?.isMarked == true { foldedTools?.recolor() }
-        for head in heads.values where head.isMarked { head.recolor() }   // [bots-rail]
-        for chat in chatRows.values where chat.isMarked { chat.recolor() }   // [chats-under]
+        rows.forEach { $0.recolor() }
+        sessionsProjectRows.forEach { $0.recolor() }
+        foldedTools?.recolor()
+        heads.values.forEach { $0.recolor() }   // [bots-rail]
+        chatRows.values.forEach { $0.recolor() }   // [chats-under]
         updateSettingsButtonHighlight(active: tabs?.split?.isShowingMacSettings == true)
     }
 
@@ -2188,23 +2188,15 @@ final class MacSidebar: UIView {
         // Owner 2026-11-09 on Mac 915: the Tools list "can scroll left to right a little - not just up and down".
         // The sidebar's lists only ever move up and down: a sideways nudge from the trackpad is put straight back.
         for list in [scroll, footScroll] where list.contentOffset.x != 0 { list.contentOffset.x = 0 }
-        let scrollOverflows = scroll.contentOffset.y + scroll.contentInset.top > 1
-            || scroll.contentSize.height + scroll.contentInset.bottom - (scroll.contentOffset.y + scroll.bounds.height) > 1
-        if scrollOverflows || scroll.layer.mask != nil {
-            let scrollRows = rowFrames(in: scroll)
-            let scrollFoot = peekFade(of: scroll, frames: scrollRows)
-            let scrollHead = peekHeadFade(of: scroll, frames: scrollRows)
-            let scrollHeading = loneHeading() ?? railCutFace(frames: scrollRows, footFade: scrollFoot)
-            Self.fadeEdges(of: scroll, with: fade, lastKey: &lastBotsFadeKey, heading: scrollHeading, foot: scrollFoot, head: scrollHead)
-        }
-        let footOverflows = footScroll.contentOffset.y + footScroll.contentInset.top > 1
-            || footScroll.contentSize.height + footScroll.contentInset.bottom - (footScroll.contentOffset.y + footScroll.bounds.height) > 1
-        if footOverflows || footScroll.layer.mask != nil {
-            let footRows = rowFrames(in: footScroll)
-            Self.fadeEdges(of: footScroll, with: footFade, lastKey: &lastFootFadeKey,
-                           foot: peekFade(of: footScroll, frames: footRows),
-                           head: peekHeadFade(of: footScroll, frames: footRows))
-        }
+        let scrollRows = rowFrames(in: scroll)
+        let scrollFoot = peekFade(of: scroll, frames: scrollRows)
+        let scrollHead = peekHeadFade(of: scroll, frames: scrollRows)
+        let scrollHeading = loneHeading() ?? railCutFace(frames: scrollRows, footFade: scrollFoot)
+        Self.fadeEdges(of: scroll, with: fade, lastKey: &lastBotsFadeKey, heading: scrollHeading, foot: scrollFoot, head: scrollHead)
+        let footRows = rowFrames(in: footScroll)
+        Self.fadeEdges(of: footScroll, with: footFade, lastKey: &lastFootFadeKey,
+                       foot: peekFade(of: footScroll, frames: footRows),
+                       head: peekHeadFade(of: footScroll, frames: footRows))
     }
 
     /// [Mac AAA 2026-11-16] The folded rail: a face cut by the line under the faces is drawn not at all (a dim smudge
@@ -2448,39 +2440,19 @@ final class MacSidebar: UIView {
             return "\(pill.key):\(pill.label):\(c.total):\(c.needs):\(c.busy):\(c.ready):\(look.emoji ?? ""):\(look.color.map(String.init) ?? "")"
         }.joined(separator: ";")
         if !force, sig == lastSessionsProjectsSignature {
+            selectionChanged()
             return
         }
         lastSessionsProjectsSignature = sig
+        sessionsProjectsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        sessionsProjectRows = []
         sessionsProjectsStack.isHidden = hidden
         if let sessionsRow = rows.first(where: { $0.item.tag == HQTab.sessions.rawValue }) {
             sessionsRow.setDisclosure(open: !sessionsProjectsFolded, hidden: !hasProjects) { [weak self] in
                 self?.toggleSessionsProjectsFold()
             }
         }
-        guard !hidden else {
-            if !sessionsProjectRows.isEmpty {
-                sessionsProjectsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-                sessionsProjectRows = []
-            }
-            return
-        }
-
-        // Fast path: when the ordered list of project keys is unchanged (e.g. a busy/ready count flip on Send or
-        // every 250 ms step tick), update existing rows in place instead of destroying and recreating every view.
-        let expectedKinds: [MacSidebarProjectRow.Kind] = [.allChats] + pills.map { .project($0.key) } + [.newProject]
-        if !force, sessionsProjectRows.count == expectedKinds.count,
-           zip(sessionsProjectRows, expectedKinds).allSatisfy({ $0.kind == $1 }) {
-            sessionsProjectRows[0].update(title: "All Chats", look: ProjectLook(), total: totalChats, needs: 0, busy: 0, ready: 0)
-            for (idx, pill) in pills.enumerated() {
-                let c = countsByProject[pill.key] ?? (0, 0, 0, 0)
-                sessionsProjectRows[idx + 1].update(title: pill.label, look: store.projectLook(pill.key),
-                                                    total: c.total, needs: c.needs, busy: c.busy, ready: c.ready)
-            }
-            return
-        }
-
-        sessionsProjectsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        sessionsProjectRows = []
+        guard !hidden else { return }
 
         let allRow = MacSidebarProjectRow(kind: .allChats, title: "All Chats", projectKey: nil, look: ProjectLook(),
                                           total: totalChats, needs: 0, busy: 0, ready: 0)
@@ -2932,8 +2904,8 @@ private final class Row: UIControl {
     private let shortcut: Int?
     /// [cmd-hold] Its ⌘ number while ⌘ is held (`MacCommandHold`), made the first time.
     private var numberBadge: MacCommandNumberBadge?
-    var badge: String? { didSet { if badge != oldValue { showBadge() } } }
-    var badgeColor: UIColor? { didSet { if badgeColor != oldValue { recolor() } } }
+    var badge: String? { didSet { showBadge() } }
+    var badgeColor: UIColor? { didSet { recolor() } }
     private var disclosureButton: UIButton?
     private var disclosureAction: (() -> Void)?
     /// [mac-sidebar] The place this row shows (one of `MainTabController.placedTabs`).
@@ -3219,12 +3191,11 @@ private final class MacSidebarProjectRow: UIControl {
 
     let kind: Kind
     private let projectKey: String?
-    private var look: ProjectLook
-    private var total: Int
-    private var needs: Int
-    private var busy: Int
-    private var ready: Int
-    private var currentTitle: String
+    private let look: ProjectLook
+    private let total: Int
+    private let needs: Int
+    private let busy: Int
+    private let ready: Int
     private let glyphView = UIImageView()
     private let emojiLabel = UILabel()
     private let titleLabel = UILabel()
@@ -3240,7 +3211,6 @@ private final class MacSidebarProjectRow: UIControl {
         self.needs = needs
         self.busy = busy
         self.ready = ready
-        self.currentTitle = title
         super.init(frame: .zero)
         isAccessibilityElement = true
         accessibilityLabel = title
@@ -3302,20 +3272,6 @@ private final class MacSidebarProjectRow: UIControl {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    func update(title: String, look: ProjectLook, total: Int, needs: Int, busy: Int, ready: Int) {
-        guard currentTitle != title || self.look != look || self.total != total
-                || self.needs != needs || self.busy != busy || self.ready != ready else { return }
-        currentTitle = title
-        self.look = look
-        self.total = total
-        self.needs = needs
-        self.busy = busy
-        self.ready = ready
-        if titleLabel.text != title { titleLabel.text = title }
-        accessibilityLabel = title
-        recolor()
-    }
 
     override var isHighlighted: Bool { didSet { recolor() } }
 

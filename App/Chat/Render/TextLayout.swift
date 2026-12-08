@@ -489,17 +489,6 @@ nonisolated struct TextPiece: @unchecked Sendable {
     /// [tables] The width this piece's words wrap at, when it is not its block's (`PlacedBlock.layoutWidth`): a table
     /// cell narrowed to fit the card wraps at its column's width.
     var wrap: CGFloat? = nil
-    /// Precomputed off-main so Mac pointer hover skips `NSLayoutManager` hit-testing on link-free pieces.
-    var hasLink: Bool = false
-
-    static func containsLink(_ text: NSAttributedString) -> Bool {
-        guard text.length > 0 else { return false }
-        var found = false
-        text.enumerateAttribute(.chatLink, in: NSRange(location: 0, length: text.length), options: []) { value, _, stop in
-            if value != nil { found = true; stop.pointee = true }
-        }
-        return found
-    }
 }
 
 nonisolated struct PlacedBlock: @unchecked Sendable {
@@ -736,7 +725,7 @@ nonisolated enum TextLayout {
         guard case .bubble(let b) = layout.content else { return [] }
         var keys = Set<TextKitPool.Key>()
         for block in b.blocks {
-            for piece in block.pieces { keys.insert(TextKitPool.Key(id: ObjectIdentifier(piece.text), width: piece.wrap ?? block.layoutWidth)) }
+            for piece in block.pieces { keys.insert(TextKitPool.Key(id: ObjectIdentifier(piece.text), width: block.layoutWidth)) }
         }
         return keys
     }
@@ -1026,8 +1015,7 @@ nonisolated enum TextLayout {
             if i > 0 { y += part.gapBefore }
             let tk = TextKitLayout(part.text, width: width)
             if keep { TextKitPool.offer(tk, width: width) }
-            out.append(TextPiece(text: part.text, frame: CGRect(x: 0, y: y, width: tk.size.width, height: tk.size.height),
-                                 hasLink: TextPiece.containsLink(part.text)))
+            out.append(TextPiece(text: part.text, frame: CGRect(x: 0, y: y, width: tk.size.width, height: tk.size.height)))
             baseline = y + tk.lastBaseline
             y += tk.size.height
             w = max(w, tk.size.width)
@@ -1537,7 +1525,7 @@ nonisolated enum TextLayout {
                 let shift = align == .right ? free : align == .center ? (free / 2).rounded() : 0
                 pieces.append(TextPiece(text: tk.text, frame: CGRect(x: xs[c] + padH + shift, y: ys[r] + padV,
                                                                      width: tk.size.width, height: tk.size.height),
-                                        wrap: wraps[c], hasLink: TextPiece.containsLink(tk.text)))
+                                        wrap: wraps[c]))
             }
         }
         return (pieces, TableGrid(columns: xs, rows: ys))

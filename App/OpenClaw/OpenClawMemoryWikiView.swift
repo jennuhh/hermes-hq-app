@@ -163,7 +163,7 @@ final class OpenClawMemoryWikiModel {
                 return SearchResult(id: "\(idx)-\(title)", title: title, snippet: text, score: r["score"]?.double)
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -174,7 +174,7 @@ final class OpenClawMemoryWikiModel {
             dreamDiaryText = res["content"]?.string ?? (res["found"]?.bool == true ? "" : "No dream diary entries yet.")
             showingDiary = true
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -185,7 +185,7 @@ final class OpenClawMemoryWikiModel {
             noticeMessage = "\(label) completed."
             await loadStatus()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -200,7 +200,7 @@ final class OpenClawMemoryWikiModel {
             openedWikiContent = res["content"]?.string ?? ""
             showingWikiPage = true
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -219,7 +219,7 @@ final class OpenClawMemoryWikiModel {
             noticeMessage = "Imported \(migrated) memory item(s) from \(provider.label)."
             await loadStatus()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -234,7 +234,7 @@ final class OpenClawMemoryWikiModel {
             let cand = res["candidates"]?.int ?? 0
             backfillPreviewSummary = "\(cand) candidate memory item(s) across \(days) day(s)."
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -249,7 +249,7 @@ final class OpenClawMemoryWikiModel {
             noticeMessage = "Staged \(staged) session backfill item(s)."
             await loadStatus()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 }

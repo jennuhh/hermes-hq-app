@@ -890,8 +890,6 @@ extension MoreViewController: KeySearchable {}
 
     /// [macpass] The plain arrow walks a chat list now (see `keyCommands`).
     static func arrowsWalk(forward: Bool) -> Bool {
-        // [perf] Fast path while typing in any input field: never walk arrows or probe windows/lists.
-        if ChatFirstResponder.current()?.hqTypingInput != nil { return false }
         if let tasksWin = tasksInFront {
             guard presented(tasksWin) == nil, tasksWin.view.window?.hqFirstResponder?.hqTypingInput == nil else { return false }
             return !tasksWin.tasksController.walkOrder.isEmpty
@@ -900,13 +898,6 @@ extension MoreViewController: KeySearchable {}
               root.view.window?.isKeyWindow == true, !typing(root) else { return false }
         return walkStops(root) || walkTarget(root, forward: forward) != nil
     }
-
-    #if targetEnvironment(macCatalyst)
-    /// Prebuilt `alternates` without plain ↑ / ↓ (returned with zero allocation while typing or when arrows don't walk).
-    static let alternatesWithoutPlainArrows: [UIKeyCommand] = alternates.filter { command in
-        !(command.modifierFlags.isEmpty && (command.action == nextChat || command.action == previousChat))
-    }
-    #endif
 
     /// [Mac AAA 2026-11-17] The plain arrows at either end of a list they walk: they stay theirs and do nothing (a list's
     /// first and last row stop the walk, as before). Passed on, the press moved the system's own grey focus mark down
@@ -1519,9 +1510,10 @@ extension AppDelegate {
         // only when they walk something: not while a field holds the caret, nor over a list they don't walk (Files,
         // Artifacts, Kanban, a pick panel keep their own arrows; Jobs and Tasks walk since owner's call Q3, 2026-11-17),
         // nor under a sheet or with another window in front.
-        // [perf] `arrowsWalk(forward: true)` and `false` have identical truth values (`walkTarget != nil` implies
-        // `walkStops`), so evaluate once and return a prebuilt array without filtering on every keystroke.
-        let alternates = KeyCommands.arrowsWalk(forward: true) ? KeyCommands.alternates : KeyCommands.alternatesWithoutPlainArrows
+        let alternates = KeyCommands.alternates.filter { command in
+            guard command.modifierFlags.isEmpty, command.action == KeyCommands.nextChat || command.action == KeyCommands.previousChat else { return true }
+            return KeyCommands.arrowsWalk(forward: command.action == KeyCommands.nextChat)
+        }
         #else
         let alternates = KeyCommands.alternates
         #endif
@@ -2173,15 +2165,13 @@ extension KanbanBoardListController: ListPaneContent {}
 
     /// True when the AppKit key event is Escape's (or ⌘.'s) in a sheet's window and was handled here.
     private static func take(_ event: NSObject) -> Bool {
-        guard let type = (event.value(forKey: "type") as? NSNumber)?.uintValue else { return false }
+        guard let code = (event.value(forKey: "keyCode") as? NSNumber)?.uint16Value,
+              let type = (event.value(forKey: "type") as? NSNumber)?.uintValue else { return false }
         if type == 11 {   // key up
-            guard let takenCode = taken,
-                  let code = (event.value(forKey: "keyCode") as? NSNumber)?.uint16Value,
-                  takenCode == code else { return false }
+            guard taken == code else { return false }
             taken = nil
             return true
         }
-        guard let code = (event.value(forKey: "keyCode") as? NSNumber)?.uint16Value else { return false }
         let flags = (event.value(forKey: "modifierFlags") as? NSNumber)?.uintValue ?? 0
         let mods = flags & (1 << 17 | 1 << 18 | 1 << 19 | 1 << 20)   // shift, control, option, command
         // [mac-session-tabs] AppKit swallows ⌃Tab / ⌃⇧Tab before UIKit sees them; with no Terminal, sheet or other
@@ -2199,10 +2189,9 @@ extension KanbanBoardListController: ListPaneContent {}
                 return true
             }
         }
-        // [perf] Only read `charactersIgnoringModifiers` when ⌘ alone is held (skip on plain typing keystrokes).
-        let isEscape = code == 53 && mods == 0
-        let commandPeriod = !isEscape && mods == 1 << 20 && (event.value(forKey: "charactersIgnoringModifiers") as? String) == "."
-        guard isEscape || commandPeriod, (event.value(forKey: "isARepeat") as? Bool) != true else { return false }
+        let characters = event.value(forKey: "charactersIgnoringModifiers") as? String
+        let commandPeriod = characters == "." && mods == 1 << 20
+        guard (code == 53 && mods == 0) || commandPeriod, (event.value(forKey: "isARepeat") as? Bool) != true else { return false }
         guard let window = sheetWindow(), sheetPage(in: window) != nil else {
             // [keys] Round 3: ⌘. never reached UIKit in the app's own windows either (AppKit keeps it as its Cancel):
             // the photo viewer, a reply running, a search, all ignored it while Escape worked. It goes where the menu's

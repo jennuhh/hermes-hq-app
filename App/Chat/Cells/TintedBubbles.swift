@@ -110,11 +110,6 @@ import UIKit
         return soft
     }
 
-    private nonisolated static let sharedCIContext = CIContext(options: [
-        .cacheIntermediates: false,
-        .outputColorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any,
-    ])
-
     /// Shrunk to `longSide`, blurred by `blurPart` of it and saturated `saturation` times (Telegram's 64 px, blurred
     /// twice, 1.7).
     nonisolated static func makeSoft(_ image: CGImage, blurPart: Double = blurPart) -> Soft? {
@@ -133,7 +128,7 @@ import UIKit
         let input = CIImage(cgImage: shrunk)
         let blurred = input.clampedToExtent().applyingGaussianBlur(sigma: Double(longSide) / blurPart)
         let soft = blurred.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: saturation]).cropped(to: input.extent)
-        let ci = sharedCIContext
+        let ci = CIContext(options: [.cacheIntermediates: false, .outputColorSpace: space])
         func read(_ made: CGImage) -> [RGBA]? {
             guard let read = context() else { return nil }
             read.draw(made, in: CGRect(x: 0, y: 0, width: w, height: h))

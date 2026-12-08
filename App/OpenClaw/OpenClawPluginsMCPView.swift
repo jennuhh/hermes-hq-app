@@ -120,7 +120,7 @@ final class OpenClawPluginsModel {
                 )
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
 
         if let ui = try? await client.call("plugins.uiDescriptors", .object([:]), timeout: .seconds(15)) {
@@ -169,7 +169,7 @@ final class OpenClawPluginsModel {
                 )
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -184,7 +184,7 @@ final class OpenClawPluginsModel {
             noticeMessage = "\(enabled ? "Enabled" : "Disabled") \(plugin.name)\(restart)."
             await loadInstalled()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -197,7 +197,7 @@ final class OpenClawPluginsModel {
             noticeMessage = "Uninstalled \(plugin.name)."
             await loadInstalled()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -215,7 +215,7 @@ final class OpenClawPluginsModel {
             await loadInstalled()
             await browseCatalog()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -237,7 +237,7 @@ final class OpenClawPluginsModel {
                 readme: res["overview"]?["readme"]?.string
             )
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 }
@@ -543,7 +543,7 @@ final class OpenClawMCPModel {
                 )
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
 
         let key = sessionKey ?? "agent:main:main"
@@ -597,7 +597,7 @@ final class OpenClawMCPModel {
             ]), timeout: .seconds(20))
             noticeMessage = "Started OAuth login flow for \(server.id)."
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -612,7 +612,7 @@ final class OpenClawMCPModel {
             ]), timeout: .seconds(25))
             noticeMessage = "Launched \(ep.title)."
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -626,7 +626,7 @@ final class OpenClawMCPModel {
             noticeMessage = message
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 }

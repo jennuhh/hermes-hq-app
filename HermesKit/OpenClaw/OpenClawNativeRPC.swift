@@ -1,0 +1,183 @@
+// Native OpenClaw Protocol v4 RPC seam, safety denylist, event/terminal streams, and secret redaction.
+// Detected via `as? OpenClawNativeRPC` so `GatewayClient` gains zero new requirements and existing fakes stay intact.
+
+import Foundation
+import Synchronization
+
+/// Redacted server-sent OpenClaw WebSocket event (excluding high-volume `terminal.data`).
+nonisolated struct OpenClawServerEvent: Sendable {
+    var name: String
+    var payload: JSONValue
+    var seq: Int?
+    var receivedAt: Date
+}
+
+/// Bounded streaming chunk for `terminal.data`, kept off `Broadcast`, the Debug event ring, and `AppLog`.
+nonisolated struct OpenClawTerminalDataChunk: Sendable, Equatable {
+    var sessionId: String
+    var data: String
+    var seq: Int?
+    var utf16Length: Int { data.utf16.count }
+}
+
+/// Central client-side safety guardrails enforced before any OpenClaw WebSocket RPC frame is sent or logged.
+nonisolated enum OpenClawSafetyPolicy {
+    /// Returns a human-readable denial reason when a method/params pair is hard-blocked on mobile/desktop clients.
+    /// Enforced inside `OpenClawConnection.request` so BOTH `openClawRequest` and `call()` pass through it.
+    static func denylistedReason(method: String, params: JSONValue) -> String? {
+        let trimmed = method.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed == "gateway.stop.request" {
+            return "Stopping the OpenClaw gateway host process is disabled from Hermes HQ."
+        }
+        if trimmed.hasPrefix("gateway.suspend.") {
+            return "Suspending the OpenClaw gateway host process is disabled from Hermes HQ."
+        }
+        if trimmed.hasPrefix("push.web.") {
+            return "Browser Web Push subscriptions are not supported on native Apple clients."
+        }
+        if trimmed == "environments.destroy", params["force"]?.bool == true {
+            return "Force-destroying cloud worker environments with attached sessions is disabled from Hermes HQ."
+        }
+        return nil
+    }
+
+    /// Lowercased JSON object keys whose values are always replaced with `"[REDACTED]"` before entering the Debug
+    /// event ring, `openclaw.raw_event`, or `openclaw.event.*` streams.
+    static let sensitiveKeys: Set<String> = [
+        "token",
+        "password",
+        "vncpassword",
+        "bootstraptoken",
+        "devicetoken",
+        "apikey",
+        "secret",
+        "setupcode",
+        "viewticket",
+    ]
+
+    /// Recursively redacts sensitive keys from `value` so credentials never leak into Debug logs or event streams.
+    static func redact(_ value: JSONValue) -> JSONValue {
+        switch value {
+        case .object(let dict):
+            var out: [String: JSONValue] = [:]
+            out.reserveCapacity(dict.count)
+            for (key, child) in dict {
+                if sensitiveKeys.contains(key.lowercased()) {
+                    out[key] = .string("[REDACTED]")
+                } else {
+                    out[key] = redact(child)
+                }
+            }
+            return .object(out)
+        case .array(let arr):
+            return .array(arr.map(redact))
+        default:
+            return value
+        }
+    }
+}
+
+/// Bounded lock-protected multicast hub for high-volume `terminal.data` chunks (`bufferingNewest` prevents unbounded growth).
+nonisolated final class OpenClawTerminalDataHub: Sendable {
+    private struct State {
+        var next = 0
+        var subscribers: [Int: AsyncStream<OpenClawTerminalDataChunk>.Continuation] = [:]
+        var finished = false
+    }
+
+    private let state = Mutex(State())
+    private let bufferLimit: Int
+
+    init(bufferLimit: Int = 256) {
+        self.bufferLimit = max(16, bufferLimit)
+    }
+
+    func subscribe() -> AsyncStream<OpenClawTerminalDataChunk> {
+        let (stream, continuation) = AsyncStream.makeStream(
+            of: OpenClawTerminalDataChunk.self,
+            bufferingPolicy: .bufferingNewest(bufferLimit)
+        )
+        let id: Int? = state.withLock { s in
+            guard !s.finished else { return nil }
+            let id = s.next
+            s.next += 1
+            s.subscribers[id] = continuation
+            return id
+        }
+        guard let id else {
+            continuation.finish()
+            return stream
+        }
+        continuation.onTermination = { [weak self] _ in
+            _ = self?.state.withLock { $0.subscribers.removeValue(forKey: id) }
+        }
+        return stream
+    }
+
+    func yield(_ chunk: OpenClawTerminalDataChunk) {
+        state.withLock { s in
+            for continuation in s.subscribers.values {
+                continuation.yield(chunk)
+            }
+        }
+    }
+
+    func finish() {
+        let continuations = state.withLock { s -> [AsyncStream<OpenClawTerminalDataChunk>.Continuation] in
+            s.finished = true
+            defer { s.subscribers.removeAll() }
+            return Array(s.subscribers.values)
+        }
+        continuations.forEach { $0.finish() }
+    }
+}
+
+/// Optional native OpenClaw Protocol v4 capability adopted by `OpenClawGatewayClient` (and `FakeOpenClawNativeClient`).
+/// Views detect this with `as? OpenClawNativeRPC` or via the `GatewayClient.openClawNativeRequest` helper.
+nonisolated protocol OpenClawNativeRPC: GatewayClient {
+    /// Sends a raw OpenClaw Protocol v4 RPC bypassing Hermes translation adapters (enforcing `OpenClawSafetyPolicy`).
+    /// Pass a caller-generated `requestId` when correlating progress events (e.g. `plugins.install.progress`) before sending.
+    func openClawRequest(_ method: String, params: JSONValue, timeout: Duration, requestId: String?) async throws -> JSONValue
+
+    /// Current parsed `hello-ok` snapshot (methods, scopes, capabilities, policy limits, controlUiUrl).
+    var openClawHandshake: OpenClawHandshakeInfo { get }
+
+    /// Multicast stream yielding the current `OpenClawHandshakeInfo` immediately and again on every reconnect.
+    func handshakeUpdates() -> AsyncStream<OpenClawHandshakeInfo>
+
+    /// Multicast stream of redacted OpenClaw server events matching `names` (empty set = all non-terminal events).
+    func openClawEvents(matching names: Set<String>) -> AsyncStream<OpenClawServerEvent>
+
+    /// Dedicated bounded stream of `terminal.data` chunks (excluded from Debug ring and `openclaw.raw_event`).
+    func terminalDataStream() -> AsyncStream<OpenClawTerminalDataChunk>
+
+    /// Snapshot of the bounded (<=100), redacted Debug ring buffer (excludes `terminal.data`).
+    func openClawRecentEvents() -> [JSONValue]
+}
+
+nonisolated extension OpenClawNativeRPC {
+    func openClawRequest(_ method: String, params: JSONValue = .object([:]),
+                         timeout: Duration = .seconds(30), requestId: String? = nil) async throws -> JSONValue {
+        try await openClawRequest(method, params: params, timeout: timeout, requestId: requestId)
+    }
+}
+
+nonisolated extension GatewayClient {
+    /// Routes through `OpenClawNativeRPC.openClawRequest` when supported, falling back to `call` for generic test fakes.
+    func openClawNativeRequest(_ method: String, params: JSONValue = .object([:]),
+                               timeout: Duration = .seconds(30), requestId: String? = nil) async throws -> JSONValue {
+        if let native = self as? any OpenClawNativeRPC {
+            return try await native.openClawRequest(method, params: params, timeout: timeout, requestId: requestId)
+        }
+        if let blocked = OpenClawSafetyPolicy.denylistedReason(method: method, params: params) {
+            throw RPCError(code: -32601, message: blocked, data: nil,
+                           openClaw: OpenClawErrorMeta(code: "CLIENT_BLOCKED", detailCode: "CLIENT_BLOCKED"))
+        }
+        return try await call(method, params, timeout: timeout)
+    }
+
+    /// Current OpenClaw handshake metadata when connected via `OpenClawNativeRPC`.
+    var openClawHandshakeInfo: OpenClawHandshakeInfo? {
+        (self as? any OpenClawNativeRPC)?.openClawHandshake
+    }
+}

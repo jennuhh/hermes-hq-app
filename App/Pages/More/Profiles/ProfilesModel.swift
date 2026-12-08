@@ -85,9 +85,8 @@ final class ProfilesModel {
         guard watch == nil else { return }
         watch = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(250))
+                try? await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled else { return }
-                guard AppVisibility.shared.isVisible else { continue }
                 self.sync()
             }
         }

@@ -210,7 +210,7 @@ final class OpenClawGatewayControlModel {
             logFile = tail["file"]?.string ?? "openclaw-gateway.log"
             logLines = tail["lines"]?.array?.compactMap(\.string) ?? []
         } catch {
-            if tab == .logs { errorMessage = error.localizedDescription }
+            if tab == .logs { errorMessage = OpenClawErrors.message(for: error) }
         }
     }
 
@@ -231,7 +231,7 @@ final class OpenClawGatewayControlModel {
             _ = try await client.call("device.pair.approve", .object(["requestId": .string(d.id)]), timeout: .seconds(15))
             noticeMessage = "Approved \(d.displayName)."
             await loadAll()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func rejectDevice(_ d: PendingDevice) async {
@@ -240,7 +240,7 @@ final class OpenClawGatewayControlModel {
             _ = try await client.call("device.pair.reject", .object(["requestId": .string(d.id)]), timeout: .seconds(15))
             noticeMessage = "Rejected \(d.displayName)."
             await loadAll()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func removeDevice(_ d: PairedDevice) async {
@@ -249,7 +249,7 @@ final class OpenClawGatewayControlModel {
             _ = try await client.call("device.pair.remove", .object(["deviceId": .string(d.id)]), timeout: .seconds(15))
             noticeMessage = "Removed \(d.label)."
             await loadAll()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func renameDevice(_ d: PairedDevice, to label: String) async {
@@ -262,7 +262,7 @@ final class OpenClawGatewayControlModel {
             renamingDevice = nil
             noticeMessage = "Renamed device to \(label)."
             await loadAll()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func runUpdate() async {
@@ -271,7 +271,7 @@ final class OpenClawGatewayControlModel {
             let res = try await client.call("update.run", .object([:]), timeout: .seconds(60))
             noticeMessage = res["message"]?.string ?? res["acknowledgement"]?.string ?? "OpenClaw update started."
             await loadAll()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func holdUpdate() async {
@@ -280,7 +280,7 @@ final class OpenClawGatewayControlModel {
             _ = try await client.call("update.hold", .object([:]), timeout: .seconds(15))
             noticeMessage = "Postponed scheduled OpenClaw update."
             await loadAll()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func approveNode(_ n: PendingDevice) async {
@@ -289,7 +289,7 @@ final class OpenClawGatewayControlModel {
             _ = try await client.call("node.pair.approve", .object(["requestId": .string(n.id)]), timeout: .seconds(15))
             noticeMessage = "Approved node \(n.displayName)."
             await loadAll()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func rejectNode(_ n: PendingDevice) async {
@@ -298,7 +298,7 @@ final class OpenClawGatewayControlModel {
             _ = try await client.call("node.pair.reject", .object(["requestId": .string(n.id)]), timeout: .seconds(15))
             noticeMessage = "Rejected node \(n.displayName)."
             await loadAll()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func removeNode(_ n: NodeRow) async {
@@ -307,7 +307,7 @@ final class OpenClawGatewayControlModel {
             _ = try await client.call("node.pair.remove", .object(["nodeId": .string(n.id)]), timeout: .seconds(15))
             noticeMessage = "Removed node \(n.name)."
             await loadAll()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func rotateDeviceToken(_ d: PairedDevice) async {
@@ -318,7 +318,7 @@ final class OpenClawGatewayControlModel {
                 "role": .string("operator"),
             ]), timeout: .seconds(15))
             noticeMessage = "Rotated token for \(d.label)."
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func generateSetupCode() async {
@@ -332,7 +332,7 @@ final class OpenClawGatewayControlModel {
                 generatedQRImage = nil
             }
             showingSetupQR = true
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 }
 

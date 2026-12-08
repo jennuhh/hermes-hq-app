@@ -177,7 +177,7 @@ final class OpenClawWorkspaceStore {
             self.hasLoadedOnce = true
             self.errorMessage = nil
         } catch {
-            if !silent { errorMessage = error.localizedDescription }
+            if !silent { errorMessage = OpenClawErrors.message(for: error) }
         }
     }
 

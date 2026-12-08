@@ -814,8 +814,6 @@ final class ChatTitleView: UIView {
 /// The status line under the title (spec 06 §4.1): a small glass capsule with three working dots and the words.
 /// The transcript reserves its height whether or not it shows, so it never moves anything.
 final class ChatStatusPill: UIView {
-    /// Weak registry of status pills currently attached to a window (lets `ConnectionBanner` check in O(1) instead of walking the full UIWindow tree).
-    static let activePills = NSHashTable<ChatStatusPill>.weakObjects()
     private let glass: UIVisualEffectView = {
         let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
         view.cornerConfiguration = .capsule()
@@ -877,11 +875,6 @@ final class ChatStatusPill: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil {
-            Self.activePills.add(self)
-        } else {
-            Self.activePills.remove(self)
-        }
         syncDots()
     }
 

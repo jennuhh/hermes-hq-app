@@ -44,6 +44,7 @@ enum SettingsNavigator {
     /// [Mac UI check 2026-11-13] The category column's section a root page belongs to (the rows that open it are in
     /// that section of `SettingsRootView`); nil for a page with no one section (the gateway card heads the column).
     static func category(of id: String) -> SettingsCategory? {
+        if id.hasPrefix("openclaw:") { return openClawCategory(of: id) }
         if id.hasPrefix("more:") { return .tools }
         if id.hasPrefix("config:") || id.hasPrefix("background:") { return id.hasPrefix("config:") ? .gateway : .appearance }
         switch id {
@@ -75,6 +76,7 @@ enum SettingsNavigator {
             return
         }
         #endif
+        if id.hasPrefix("openclaw:"), openOpenClawRoot(id, router: router) { return }
         if id.hasPrefix("config:"), let section = ConfigCatalog.section(String(id.dropFirst("config:".count))) {
             ConfigScreens.open(section: section, router: router)
             return

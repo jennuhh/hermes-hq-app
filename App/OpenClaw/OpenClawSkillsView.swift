@@ -128,7 +128,7 @@ final class OpenClawSkillsModel {
             let status = try await client.call("skills.status", .object(params), timeout: .seconds(20))
             parseSkills(status)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
 
         if let tools = try? await client.call("tools.catalog", .object(params), timeout: .seconds(20)) {
@@ -172,7 +172,7 @@ final class OpenClawSkillsModel {
             _ = try await client.call(method, .object(params), timeout: .seconds(30))
             noticeMessage = "\(label) “\(prop.title)”."
             await loadAll()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func searchHub() async {
@@ -197,7 +197,7 @@ final class OpenClawSkillsModel {
                 )
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -215,7 +215,7 @@ final class OpenClawSkillsModel {
                 skills[idx].enabled = enabled
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -234,7 +234,7 @@ final class OpenClawSkillsModel {
             apiKeyDraft = ""
             await loadAll()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -253,7 +253,7 @@ final class OpenClawSkillsModel {
             noticeMessage = res["message"]?.string ?? "Installed \(skill.name)."
             await loadAll()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -273,7 +273,7 @@ final class OpenClawSkillsModel {
             noticeMessage = res["message"]?.string ?? "Installed \(item.displayName)."
             await loadAll()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 

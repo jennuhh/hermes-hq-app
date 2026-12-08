@@ -153,7 +153,7 @@ final class OpenClawDebugModel {
             let res = try await client.call(method, params, timeout: .seconds(30))
             rpcOutput = Self.prettyJSON(res)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -420,7 +420,7 @@ final class OpenClawSessionWorkspaceModel {
             } else {
                 noticeMessage = res["message"]?.string ?? "PR publication status: \(res["status"]?.string ?? "ok")"
             }
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func askCompanion() async {
@@ -436,7 +436,7 @@ final class OpenClawSessionWorkspaceModel {
             if let ans = res["answer"]?.string {
                 exchanges.append(Exchange(id: UUID().uuidString, question: q, answer: ans))
             }
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func resetCompanion() async {
@@ -454,7 +454,7 @@ final class OpenClawSessionWorkspaceModel {
             ]), timeout: .seconds(15))
             noticeMessage = "Switched active conversation branch."
             await loadAll()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func forkAt(_ branch: BranchRow) async {
@@ -466,7 +466,7 @@ final class OpenClawSessionWorkspaceModel {
             ]), timeout: .seconds(20))
             let newKey = res["sessionKey"]?.string ?? "new session"
             noticeMessage = "Forked into \(newKey)."
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func rewindTo(_ branch: BranchRow) async {
@@ -478,7 +478,7 @@ final class OpenClawSessionWorkspaceModel {
             ]), timeout: .seconds(20))
             noticeMessage = "Rewound session to selected turn."
             await loadAll()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func runStorageMaintenance() async {
@@ -487,7 +487,7 @@ final class OpenClawSessionWorkspaceModel {
             _ = try await client.call("sessions.storage.run", .object([:]), timeout: .seconds(30))
             noticeMessage = "Session storage maintenance started."
             await loadAll()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 }
 
@@ -710,7 +710,7 @@ final class OpenClawLiveWorkspaceModel {
             attachedTitle = t.title
             attachedBuffer = res["buffer"]?.string ?? "(empty buffer)"
             showingBuffer = true
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func closeTerminal(_ t: TerminalRow) async {
@@ -719,7 +719,7 @@ final class OpenClawLiveWorkspaceModel {
             _ = try await client.call("terminal.close", .object(["sessionId": .string(t.id)]), timeout: .seconds(15))
             noticeMessage = "Closed terminal \(t.title)."
             await loadAll()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func toggleBrowser(start: Bool) async {
@@ -732,7 +732,7 @@ final class OpenClawLiveWorkspaceModel {
             browserRunning = start
             browserStatusText = start ? "Running" : "Stopped"
             noticeMessage = start ? "Started OpenClaw browser." : "Stopped OpenClaw browser."
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func observeDesktop() async {
@@ -746,7 +746,7 @@ final class OpenClawLiveWorkspaceModel {
             desktopAuthMode = res["auth"]?.string
             desktopHasAudio = res["audio"] != nil
             noticeMessage = "Host desktop RFB session ready."
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
     func releaseDesktop() async {
@@ -756,7 +756,7 @@ final class OpenClawLiveWorkspaceModel {
             _ = try await client.call("desktop.release", .object(["wsPath": .string(wsPath)]), timeout: .seconds(15))
             desktopWsPath = nil
             noticeMessage = "Released desktop session."
-        } catch { errorMessage = error.localizedDescription }
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 }
 

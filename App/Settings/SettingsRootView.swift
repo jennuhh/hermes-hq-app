@@ -248,23 +248,28 @@ final class SettingsRootModel {
                 && (($0.id != "app:plugin-update-checks" && $0.id != "app:check-plugin-updates") || canUpdatePlugins)
         }
         let status = SettingsHooks.commandCenter?() != nil ? [SettingsSearch.statusEntry] : []   // [macpass-settings2]
-        let moved = Self.movedFromMoreEntries()
-        return SettingsSearch.results(query, in: index + status + moved)
+        let moved = Self.movedFromMoreEntries(isOpenClaw: openClaw)
+        let openClawExtra: [SettingsSearchEntry] = (openClaw && !DeviceWord.isMac && (services as? AppModel)?.gateway != nil)
+            ? SettingsSearch.openClawPages
+            : []
+        return SettingsSearch.results(query, in: index + status + moved + openClawExtra)
     }
 
     /// [macpass-settings2] The Mac's Bots & Tools rows that More holds on the iPhone (Bot Profiles, Messaging,
     /// Webhooks, Import Sessions) as results: "webhook" found nothing although the row is on that page.
-    private static func movedFromMoreEntries() -> [SettingsSearchEntry] {
+    private static func movedFromMoreEntries(isOpenClaw: Bool) -> [SettingsSearchEntry] {
         #if targetEnvironment(macCatalyst)
         let words: [String: [String]] = [
-            "profiles": ["bots", "personas", "profiles"],
-            "messaging": ["telegram", "discord", "slack", "whatsapp", "signal", "email", "sms", "platforms", "gateway"],
+            "profiles": ["bots", "personas", "profiles", "agents"],
+            "messaging": ["telegram", "discord", "slack", "whatsapp", "signal", "email", "sms", "platforms", "gateway", "channels", "pairing"],
             "webhooks": ["webhook", "hooks", "http", "events"],
             "import-sessions": ["import", "history", "claude code", "codex", "chats"],
         ]
-        return SettingsRootView.movedFromMore().map {
-            SettingsSearchEntry(id: "more:\($0.id)", label: $0.title, context: "Bots & Channels", keywords: words[$0.id] ?? [],
-                                target: .root("more:\($0.id)"), isPage: true)
+        return SettingsRootView.movedFromMore().map { row in
+            let rowWords = (words[row.id] ?? []) + (MoreSearch.pageKeywords[row.id] ?? [])
+            let context = isOpenClaw ? SettingsRootView.openClawSettingsGroupTitle(forMoreRowID: row.id) : "Bots & Channels"
+            return SettingsSearchEntry(id: "more:\(row.id)", label: row.title, context: context, keywords: rowWords,
+                                       target: .root("more:\(row.id)"), isPage: true)
         }
         #else
         return []
@@ -926,6 +931,19 @@ struct SettingsRootView: View {
         let rows = MainTabController.current?.pages?.moreSections().flatMap { $0.rows() } ?? []
         return ids.compactMap { id in rows.first { $0.id == id && !$0.dimmed } }
     }
+
+    /// Groups OpenClaw Mac Settings rows into the same three categories as iOS Settings instead of one flat list.
+    static func openClawSettingsGroupTitle(forMoreRowID id: String) -> String {
+        switch id {
+        case "openclaw-models", "openclaw-search", "openclaw-config", "openclaw-approvals",
+             "openclaw-voice", "openclaw-labs", "command-center", "openclaw-debug":
+            return "OpenClaw"
+        case "openclaw-secrets", "openclaw-profile", "profiles", "import-sessions":
+            return "Secrets & Profile"
+        default:
+            return "Extensions & Workspace"
+        }
+    }
     #endif
 
     private func open(_ target: SettingsSearchEntry.Target) {
@@ -1342,6 +1360,10 @@ struct SettingsRootView: View {
                         router.push(OpenClawGatewayControlScreen.make(client: client, account: account, initialTab: .status))
                     }
                     .accessibilityIdentifier("settings.openclaw.status")
+                    NavRow(title: "Labs", systemImage: "flask") {
+                        router.push(OpenClawLabsScreen.make(client: client, account: account))
+                    }
+                    .accessibilityIdentifier("settings.openclaw.labs")
                     NavRow(title: "Debug & Diagnostics", systemImage: "ant") {
                         router.push(OpenClawDebugScreen.make(client: client, account: account))
                     }
@@ -1373,6 +1395,10 @@ struct SettingsRootView: View {
                     router.push(OpenClawSkillsScreen.make(client: client, account: account))
                 }
                 .accessibilityIdentifier("settings.openclaw.skills")
+                NavRow(title: "Skill Workshop", systemImage: "hammer") {
+                    router.push(OpenClawSkillWorkshopScreen.make(client: client, account: account, bots: app.bots))
+                }
+                .accessibilityIdentifier("settings.openclaw.skill-workshop")
                 NavRow(title: "Plugins", systemImage: "puzzlepiece.extension") {
                     router.push(OpenClawPluginsScreen.make(client: client, account: account))
                 }
@@ -1385,10 +1411,26 @@ struct SettingsRootView: View {
                     router.push(OpenClawChannelsScreen.make(client: client, account: account))
                 }
                 .accessibilityIdentifier("settings.openclaw.channels")
+                NavRow(title: "Dreaming", systemImage: "moon.stars") {
+                    router.push(OpenClawDreamingScreen.make(client: client, account: account, bots: app.bots))
+                }
+                .accessibilityIdentifier("settings.openclaw.dreaming")
                 NavRow(title: "Memory, Dreaming & Wiki", systemImage: "brain.head.profile") {
                     router.push(OpenClawMemoryWikiScreen.make(client: client, account: account, bots: app.bots))
                 }
                 .accessibilityIdentifier("settings.openclaw.memory")
+                NavRow(title: "Workboard", systemImage: "rectangle.split.3x1") {
+                    router.push(OpenClawWorkboardScreen.make(client: client, account: account, bots: app.bots))
+                }
+                .accessibilityIdentifier("settings.openclaw.workboard")
+                NavRow(title: "Dashboards", systemImage: "rectangle.3.group") {
+                    router.push(OpenClawDashboardsScreen.make(client: client, account: account))
+                }
+                .accessibilityIdentifier("settings.openclaw.dashboards")
+                NavRow(title: "Activity", systemImage: "waveform.path.ecg") {
+                    router.push(OpenClawActivityScreen.make(client: client, account: account))
+                }
+                .accessibilityIdentifier("settings.openclaw.activity")
                 NavRow(title: "Systems, Workers & Worktrees", systemImage: "server.rack") {
                     router.push(OpenClawSystemsWorktreesScreen.make(client: client, account: account))
                 }

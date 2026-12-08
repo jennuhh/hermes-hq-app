@@ -298,12 +298,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// ios app", then, of Mac 1008's frost that faded out below the bar: "that doesn't look like the hard banner type
     /// that we have on the ios app". It is the iPhone's hard top edge (Theme › Top Edge › Hard): a frosted band of the
     /// transcript the bar's height, cut off on a straight line at the bar's foot. Over a Chat Background too.
-    private let barBlur = UIVisualEffectView(effect: nil)
-    private var barBlurActive = false
+    private let barBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
     private var barBackingWatch: NSKeyValueObservation?
     /// Keeps an active notice or status legible when the transcript scrolls underneath it.
     private let noticeBacking = UIView()
-    private var noticeBackingStyled = false
     #endif
 
     // MARK: Rows
@@ -311,13 +309,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// Built rows and how many the table shows (see `ChatRowModel`).
     private(set) var model = ChatRowModel()
     /// The table's rows (newest first) and their layouts.
-    private(set) var rows: [ChatRow] = [] { didSet { rowIndexesDirty = true } }
-    private var rowIndexesDirty = true
-    private var cachedApprovalIndex: Int?
-    private var cachedWaitingAskIndex: Int?
-    private static let approvalRowId = "\(PromptRows.tailMessageId)|approval"
-    /// Cached immutable inline diffs for completed edit tools so `input()` doesn't re-parse history every delta.
-    private var cachedEditDiffs: [String: String] = [:]
+    private(set) var rows: [ChatRow] = []
     private var layouts: [RowLayout] = []
     private(set) var expanded: Set<String> = []
     private var style: ChatStyle
@@ -364,29 +356,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     var proactiveDecksShown = ProactiveDeckRowsInput()
     /// [questions] The later answers to skipped questions the rows were last built with (ChatViewController+Prompts).
     var clarifyLateShown: [String: ClarifyLate.Found] = [:]
-    /// [perf] Incrementally maintained bitset of special card/tool/system features present in `session.messages`.
-    /// Eliminates 15+ full-history O(N) scans per Send and 30 Hz streaming frame in chats that don't contain those cards.
-    private struct MessageFeatures: OptionSet {
-        let rawValue: UInt16
-        static let drafts         = MessageFeatures(rawValue: 1 << 0)
-        static let shopping       = MessageFeatures(rawValue: 1 << 1)
-        static let travel         = MessageFeatures(rawValue: 1 << 2)
-        static let asks           = MessageFeatures(rawValue: 1 << 3)
-        static let alerts         = MessageFeatures(rawValue: 1 << 4)
-        static let proactiveDecks = MessageFeatures(rawValue: 1 << 5)
-        static let clarifyLate    = MessageFeatures(rawValue: 1 << 6)
-        static let editTools      = MessageFeatures(rawValue: 1 << 7)
-        static let systemMessages = MessageFeatures(rawValue: 1 << 8)
-    }
-    private var messageFeaturesValid = false
-    private var presentFeatures: MessageFeatures = []
-    private var featureMessageCount = 0
-    private var featureLastMessageId: String?
-    private var featureLastStreaming = false
-    private var featureLastPartsCount = 0
-    private var pendingCardRebuilds = false
-    /// Cached output of the 5 display-time resolve passes (`DeliveryMessages`..`TurnErrors`) for the streaming prefix.
-    private var resolvedCache: (count: Int, lastId: String?, rosterCount: Int, found: Bool, messages: [ChatMessage])?
     private var pendingNewest = false
     private var flushScheduled = false
     private var lastApplyTime: CFTimeInterval = 0
@@ -679,126 +648,29 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         following = true
     }
 
-    /// Scans one message into `presentFeatures` (O(parts) per message).
-    private static func scanFeatures(of m: ChatMessage, into features: inout MessageFeatures) {
-        switch m.role {
-        case .system:
-            features.insert(.systemMessages)
-            if m.pluginCard != nil { features.insert(.alerts) }
-        case .assistant:
-            for part in m.parts {
-                guard case .tool(let call) = part else { continue }
-                let name = call.name
-                if name == DraftCards.tool { features.insert(.drafts) }
-                if ShoppingCards.tools.contains(name) { features.insert(.shopping) }
-                if TravelCards.tools.contains(name) { features.insert(.travel) }
-                if name == AskCards.tool { features.insert(.asks) }
-                if MessageAlertCards.tools.contains(name) { features.insert(.alerts) }
-                if name == ProactiveDeckCards.tool { features.insert(.proactiveDecks) }
-                if name == "clarify" { features.insert(.clarifyLate) }
-                if call.state == .done && ChangedFiles.isEditTool(name) { features.insert(.editTools) }
-            }
-            if !m.isStreaming && !features.contains(.alerts) && !MessageAlertCards.alerts(in: m).isEmpty {
-                features.insert(.alerts)
-            }
-        case .user:
-            break
-        }
-    }
-
-    private func ensureMessageFeatures(for messages: [ChatMessage]) {
-        let last = messages.last
-        if messageFeaturesValid,
-           messages.count == featureMessageCount,
-           last?.id == featureLastMessageId,
-           (last?.isStreaming ?? false) == featureLastStreaming,
-           (last?.parts.count ?? 0) == featureLastPartsCount {
-            return
-        }
-        var next: MessageFeatures = []
-        for m in messages { Self.scanFeatures(of: m, into: &next) }
-        presentFeatures = next
-        featureMessageCount = messages.count
-        featureLastMessageId = last?.id
-        featureLastStreaming = last?.isStreaming ?? false
-        featureLastPartsCount = last?.parts.count ?? 0
-        messageFeaturesValid = true
-    }
-
-    private func absorbTouchedFeatures(ids: [String]) {
-        guard messageFeaturesValid else { return }
-        let messages = session.messages
-        for id in ids {
-            if let m = messages.last(where: { $0.id == id }) {
-                Self.scanFeatures(of: m, into: &presentFeatures)
-            }
-        }
-        let last = messages.last
-        featureMessageCount = messages.count
-        featureLastMessageId = last?.id
-        featureLastStreaming = last?.isStreaming ?? false
-        featureLastPartsCount = last?.parts.count ?? 0
-    }
-
-    private func collectPendingCardRebuilds() -> [String] {
-        ensureMessageFeatures(for: session.messages)
-        var out: [String] = []
-        if presentFeatures.contains(.drafts) { out += draftMessagesToRebuild() } else if !draftAnswersShown.isEmpty { draftAnswersShown = [:] }
-        if presentFeatures.contains(.clarifyLate) { out += clarifyLateMessagesToRebuild() } else if !clarifyLateShown.isEmpty { clarifyLateShown = [:] }
-        if presentFeatures.contains(.shopping) { out += shoppingMessagesToRebuild() } else if shoppingAnswersShown != ShoppingCards.Answers() { shoppingAnswersShown = ShoppingCards.Answers() }
-        if presentFeatures.contains(.travel) { out += travelMessagesToRebuild() } else if travelAnswersShown != TravelCards.Answers() { travelAnswersShown = TravelCards.Answers() }
-        if presentFeatures.contains(.asks) { out += askMessagesToRebuild() } else if !askAnswersShown.isEmpty { askAnswersShown = [:] }
-        if presentFeatures.contains(.alerts) { out += alertMessagesToRebuild() } else if !alertRepliesShown.isEmpty { alertRepliesShown = [:] }
-        if presentFeatures.contains(.proactiveDecks) { out += proactiveDeckMessagesToRebuild() } else if proactiveDecksShown != ProactiveDeckRowsInput() { proactiveDecksShown = ProactiveDeckRowsInput() }
-        return out
-    }
-
     func input() -> ChatRowBuilder.Input {
         // [groups] A delivery from another bot draws as that bot's incoming bubble (docs/spec/3x-groups.md §7.12).
         var messages = session.messages
-        ensureMessageFeatures(for: messages)
         #if DEBUG
         messages = HostileContent.lengthen(messages)   // [Mac glass 2026-11-17] -HQDebugHostile: long own messages
         #endif
         if !(session is ChatRoomSurface) {
-            let roster = DeliveryRoster.seats
-            if let cached = resolvedCache,
-               cached.count == messages.count,
-               cached.rosterCount == roster.count,
-               let last = messages.last,
-               last.id == cached.lastId,
-               last.role == .assistant,
-               last.isStreaming,
-               last.error == nil,
-               last.sender == nil {
-                // [perf] Streaming update to the active assistant message: none of DeliveryMessages, BotDMs,
-                // CronDeliveries, TimelineNotes or TurnErrors modify a live streaming assistant bubble or earlier rows.
-                var updated = cached.messages
-                updated[updated.count - 1] = last
-                messages = updated
-                showsDeliveries = cached.found
-                resolvedCache = (messages.count, last.id, roster.count, cached.found, updated)
-            } else {
-                let resolved = DeliveryMessages.resolve(messages, roster: roster)
-                messages = resolved.messages
-                showsDeliveries = resolved.found
-                // [transcript] Cron deliveries speak as the job's bot, timeline notes read in words, one card per failed
-                // turn (docs/spec/3x-transcript.md §2.1, §2.2, §2.20). Display-time only: positions are kept.
-                let own = roster.first { $0.profile == session.profile }
-                    ?? DeliveryMessages.Seat(profile: session.profile, name: botName, head: session.head)
-                // [botdm] A message this bot sent another comes back as that bot's reply, not a background process note.
-                let dms = BotDMs.resolve(messages, roster: roster)
-                let cron = CronDeliveries.resolve(dms.messages, roster: roster, own: own)
-                messages = TurnErrors.withoutDuplicateTurnErrors(TimelineNotes.resolve(cron.messages))
-                showsDeliveries = showsDeliveries || cron.found || dms.found
-                resolvedCache = (messages.count, messages.last?.id, roster.count, showsDeliveries, messages)
-            }
+            let resolved = DeliveryMessages.resolve(messages, roster: DeliveryRoster.seats)
+            messages = resolved.messages
+            showsDeliveries = resolved.found
+            // [transcript] Cron deliveries speak as the job's bot, timeline notes read in words, one card per failed
+            // turn (docs/spec/3x-transcript.md §2.1, §2.2, §2.20). Display-time only: positions are kept.
+            let own = DeliveryRoster.seats.first { $0.profile == session.profile }
+                ?? DeliveryMessages.Seat(profile: session.profile, name: botName, head: session.head)
+            // [botdm] A message this bot sent another comes back as that bot's reply, not a background process note.
+            let dms = BotDMs.resolve(messages, roster: DeliveryRoster.seats)
+            let cron = CronDeliveries.resolve(dms.messages, roster: DeliveryRoster.seats, own: own)
+            messages = TurnErrors.withoutDuplicateTurnErrors(TimelineNotes.resolve(cron.messages))
+            showsDeliveries = showsDeliveries || cron.found || dms.found
         }
         // A /btw answer is what was asked for: its row opens as it lands (SideTasks.swift).
-        if presentFeatures.contains(.systemMessages) {
-            for m in messages where m.role == .system && SideTaskRow.opensByItself(m) && openedAsides.insert(m.id).inserted {
-                expanded.insert("\(m.id)|bg")
-            }
+        for m in messages where m.role == .system && SideTaskRow.opensByItself(m) && openedAsides.insert(m.id).inserted {
+            expanded.insert("\(m.id)|bg")
         }
         // [owner-wait] A send waiting for another Hermes run hasn't reached the model: no "Waiting for <model>" row.
         let ownerWaiting = (session as? ChatComposerNotices)?.ownerWaitKind != nil
@@ -833,29 +705,15 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
         input.activity = activity.rowsInput()                                                  // [activity]
         input.bots = DeliveryRoster.seats                                                      // [botdm]
-        if presentFeatures.contains(.drafts) {
-            input.drafts = DraftEdits.shared.rowsInput(messages, queued: draftQueuedTexts, scope: scope)                  // [drafts]
-        }
-        if presentFeatures.contains(.shopping) {
-            input.shopping = ShoppingCards.answers(messages, queued: shoppingQueuedTexts)                                 // [shopping]
-        }
-        if presentFeatures.contains(.travel) {
-            input.travel = TravelCards.answers(messages, queued: travelQueuedTexts)                                       // [travel]
-        }
-        if presentFeatures.contains(.asks) {
-            input.asks = AskAnswering.shared.rowsInput(messages, queued: askQueuedTexts, scope: scope)                    // [asks]
-        }
-        if presentFeatures.contains(.alerts) {
-            input.alerts = AlertReplying.shared.rowsInput(messages, queued: alertQueuedTexts, scope: scope)               // [alerts]
-        }
-        if presentFeatures.contains(.proactiveDecks) {
-            input.proactiveDecks = ProactiveDeckStore.shared.rowsInput(messages, queued: proactiveDeckQueuedTexts, scope: proactiveDeckScope)   // [proactive-deck]
-        }
-        if presentFeatures.contains(.clarifyLate) {
-            input.clarifyLate = ClarifyLate.answers(messages, queued: clarifyLateQueuedTexts)                             // [questions]
-        }
+        input.drafts = DraftEdits.shared.rowsInput(messages, queued: draftQueuedTexts, scope: scope)                      // [drafts]
+        input.shopping = ShoppingCards.answers(messages, queued: shoppingQueuedTexts)                                    // [shopping]
+        input.travel = TravelCards.answers(messages, queued: travelQueuedTexts)                                          // [travel]
+        input.asks = AskAnswering.shared.rowsInput(messages, queued: askQueuedTexts, scope: scope)                      // [asks]
+        input.alerts = AlertReplying.shared.rowsInput(messages, queued: alertQueuedTexts, scope: scope)                 // [alerts]
+        input.proactiveDecks = ProactiveDeckStore.shared.rowsInput(messages, queued: proactiveDeckQueuedTexts, scope: proactiveDeckScope)   // [proactive-deck]
+        input.clarifyLate = ClarifyLate.answers(messages, queued: clarifyLateQueuedTexts)                                // [questions]
         input.externalWorking = externalWorking && !ownerWaiting                                // [external-turn]
-        if presentFeatures.contains(.systemMessages), let source = session as? ChatBackgroundResultSource {
+        if let source = session as? ChatBackgroundResultSource {
             for m in messages where m.role == .system {
                 if let shown = backgroundResultCache[m.id] { input.backgroundResults[m.id] = shown; continue }
                 guard let report = source.backgroundResult(m.id), !ChatText.trimmed(report).isEmpty else { continue }
@@ -864,7 +722,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                 input.backgroundResults[m.id] = shown
             }
         }
-        if presentFeatures.contains(.systemMessages), let slashSource = session as? ChatSlashMetaSource {
+        if let slashSource = session as? ChatSlashMetaSource {
             for m in messages where SlashOutputRow.isSlashRow(m) && slashSource.isExtensionSlash(m.id) {
                 input.extensionSlashIds.insert(m.id)
             }
@@ -874,16 +732,12 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
         // [transcript] An edit call's diff, for the files card and its inline preview (§12, n20 F10); not kept on the
         // message itself, so it's read fresh off the session each build (as the step sheet's own Changes panel does).
-        if presentFeatures.contains(.editTools), let tools = session as? ChatToolDetails {
+        if let tools = session as? ChatToolDetails {
             for m in messages where m.role == .assistant {
                 for part in m.parts {
-                    guard case .tool(let call) = part, call.state == .done, ChangedFiles.isEditTool(call.name) else { continue }
-                    if let cached = cachedEditDiffs[call.id] {
-                        input.diffs[call.id] = cached
-                    } else if let diff = tools.toolDetail(messageId: m.id, toolId: call.id)?.inlineDiff, !diff.isEmpty {
-                        cachedEditDiffs[call.id] = diff
-                        input.diffs[call.id] = diff
-                    }
+                    guard case .tool(let call) = part, call.state == .done, ChangedFiles.isEditTool(call.name),
+                          let diff = tools.toolDetail(messageId: m.id, toolId: call.id)?.inlineDiff, !diff.isEmpty else { continue }
+                    input.diffs[call.id] = diff
                 }
             }
         }
@@ -1063,7 +917,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         #if targetEnvironment(macCatalyst)
         barBlur.isUserInteractionEnabled = false
         barBlur.alpha = 0
-        barBlur.isHidden = true
         barBlur.accessibilityIdentifier = "chat.barBlur"
         view.insertSubview(barBlur, aboveSubview: edgeHost)
         barBackingWatch = tableView.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
@@ -1839,26 +1692,22 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let show = !Theme.isDesktop && !Backdrop.chats.shows && activeBounds.height > 80
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if topScrollFade.isHidden == show { topScrollFade.isHidden = !show }
-        if bottomScrollFade.isHidden == show { bottomScrollFade.isHidden = !show }
+        topScrollFade.isHidden = !show
+        bottomScrollFade.isHidden = !show
         if show {
+            let page = ChatPalette.page.resolvedColor(with: traitCollection)
+            let solid = page.cgColor
+            let clear = page.withAlphaComponent(0).cgColor
             let w = activeBounds.width
             let h = activeBounds.height
             let topH: CGFloat = 22
             let botH: CGFloat = 30
-            let topRect = CGRect(x: 0, y: 0, width: w, height: topH)
-            let botRect = CGRect(x: 0, y: h - botH, width: w, height: botH)
-            if topScrollFade.frame != topRect { topScrollFade.frame = topRect }
-            if bottomScrollFade.frame != botRect { bottomScrollFade.frame = botRect }
-            if !live || topScrollFade.colors == nil {
-                let page = ChatPalette.page.resolvedColor(with: traitCollection)
-                let solid = page.cgColor
-                let clear = page.withAlphaComponent(0).cgColor
-                topScrollFade.colors = [solid, clear]
-                bottomScrollFade.colors = [clear, solid]
-                topScrollFade.zPosition = 20
-                bottomScrollFade.zPosition = 20
-            }
+            topScrollFade.frame = CGRect(x: 0, y: 0, width: w, height: topH)
+            topScrollFade.colors = [solid, clear]
+            bottomScrollFade.frame = CGRect(x: 0, y: h - botH, width: w, height: botH)
+            bottomScrollFade.colors = [clear, solid]
+            topScrollFade.zPosition = 20
+            bottomScrollFade.zPosition = 20
         }
         CATransaction.commit()
     }
@@ -1905,9 +1754,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     private func startComposerMaskLink() {
         guard composerMaskLink == nil else { return }
-        let proxy = HQDisplayLinkProxy(owner: self) { vc, link in vc.composerMaskStep(link) }
-        let link = CADisplayLink(target: proxy, selector: #selector(HQDisplayLinkProxy.tick(_:)))   // motion-ok: only started when !HQMotion.reduced
-        link.preferredFrameRateRange = HQMotion.interactiveFrameRate
+        let link = CADisplayLink(target: self, selector: #selector(composerMaskStep(_:)))   // motion-ok: only started when !HQMotion.reduced
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         composerMaskLink = link
     }
@@ -2277,7 +2125,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             endLift()
             stopGlide()
             stopStreamGlide()
-            stopComposerExpandAnimation(finish: true)
             throttledApply?.invalidate()
             throttledApply = nil
             activity.setAttached(false)
@@ -2332,7 +2179,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         endLift()
         stopGlide()
         stopStreamGlide()
-        stopComposerExpandAnimation(finish: true)
         throttledApply?.invalidate()
         throttledApply = nil
         trimTimer?.invalidate()
@@ -3113,27 +2959,15 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         switch change {
         case .reset, .removed:
             pendingReset = true
-            messageFeaturesValid = false
-            resolvedCache = nil
             if awaitingReply, let u = session.messages.lastIndex(where: { $0.role == .user }) { awaitFromIndex = u }
         case .updated(let ids):
             pendingTouched += ids
-            absorbTouchedFeatures(ids: ids)
-            if let cached = resolvedCache,
-               !(ids.count == 1 && ids[0] == cached.lastId && session.messages.last?.role == .assistant
-                 && session.messages.last?.isStreaming == true && session.messages.last?.error == nil && session.messages.last?.sender == nil) {
-                resolvedCache = nil
-            }
         case .appended(let ids):
             noteAppended(ids)
             pendingTouched += ids
-            absorbTouchedFeatures(ids: ids)
-            resolvedCache = nil
         case .prependedOlder(let count):
             ChatPerf.mark("chat.prependedOlder \(count)")
             awaitFromIndex += count
-            messageFeaturesValid = false
-            resolvedCache = nil
             // Indices shift now; pending touches resolve by id at the flush.
             model.rebuildOldest(input(), added: count)
         case .state:
@@ -3141,18 +2975,22 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             // The waiting capsule depends on isRunning.
             pendingNewest = true
         }
-        // [perf] Coalesce card-answer scans to once per flush instead of running 7 full-history scans on both `.appended` and `.state`.
+        // [drafts] A draft answered some other way than its card's buttons: that card is drawn again.
         switch change {
-        case .appended, .state, .removed, .reset:
-            pendingCardRebuilds = true
+        case .appended, .state, .removed: pendingTouched += draftMessagesToRebuild() + clarifyLateMessagesToRebuild() + shoppingMessagesToRebuild()   // [shopping]
+            + travelMessagesToRebuild()   // [travel]
+            + askMessagesToRebuild()   // [asks]
+            + alertMessagesToRebuild()   // [alerts]
+            + proactiveDeckMessagesToRebuild()   // [proactive-deck]
+        case .reset: _ = draftMessagesToRebuild(); _ = clarifyLateMessagesToRebuild(); _ = shoppingMessagesToRebuild()   // everything is rebuilt; only the answers are noted
+            _ = travelMessagesToRebuild()   // [travel]
+            _ = askMessagesToRebuild()   // [asks]
+            _ = alertMessagesToRebuild()   // [alerts]
+            _ = proactiveDeckMessagesToRebuild()   // [proactive-deck]
         default: break
         }
         // [threads] A thread folds once the main reply under it is finished, and moves when its message is replaced.
-        if case .reset = change {
-            _ = threadMessagesToRebuild()
-        } else if threadsHost != nil {
-            pendingTouched += threadMessagesToRebuild()
-        }
+        if case .reset = change { _ = threadMessagesToRebuild() } else { pendingTouched += threadMessagesToRebuild() }
         activity.sessionChanged()        // [activity] the live Steps sheet, an open step sheet
         refreshUpdatesSheet()            // [updates] an open group's sheet
         voice.talkSessionChanged()       // [talk] Read Replies Aloud reads a reply that completes on screen
@@ -3206,11 +3044,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let span = MainTrail.begin(pendingReset ? "chat.flush.reset" : "chat.flush")   // [diagnostics] build 292
         defer { MainTrail.end(span) }
         let reset = pendingReset
-        if pendingCardRebuilds {
-            pendingCardRebuilds = false
-            let cardTouched = collectPendingCardRebuilds()
-            if !reset { pendingTouched += cardTouched }
-        }
         #if DEBUG
         let started = CACurrentMediaTime()
         defer {
@@ -3254,7 +3087,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// title, its subtitle, the field's "Message <name>" and the empty chat's intro follow now (1x-settings §7.5; the
     /// head itself is the title accessory, redrawn by its owner). Verify round 2: they waited for the chat to reopen.
     func botIdentityChanged() {
-        resolvedCache = nil
         guard isViewLoaded else { return }
         noteTitleHead()
         applyState()
@@ -3859,7 +3691,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             stopStreamGlide()
             return
         }
-        let t = min(1, streamClock.tick(link.targetTimestamp) / streamDuration)
+        let t = min(1, streamClock.tick() / streamDuration)
         let remaining = streamFrom * (1 - CGFloat(streamCurve.solve(t)))
         tableView.contentOffset.y = (streamTarget ?? minOffset) + remaining
         if Self.traceScroll {
@@ -3911,7 +3743,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// flies above the composer (the field's glass would blur the real row) and hands over to the row at the end.
     private struct Lift {
         var rowId: String
-        var rowIndex: Int
         var layoutKey: TextLayoutKey?
         var standIn: ChatBubbleCell
         /// The start minus the real row's live place when the lift began (screen points, the rows' rise included): the
@@ -3923,13 +3754,13 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         var drivesOffset = true
         /// The tight shape around the text, inside the bubble (pad 6), opening to 24 pt beyond it.
         var startInsets: UIEdgeInsets
-        var clock = LiftClock()
+        var start: CFTimeInterval?
+        var last: CFTimeInterval = 0
     }
     private var lift: Lift?
     private var liftLink: CADisplayLink?
-    private var drivingLiftOffset = false
-    static let liftDuration: CFTimeInterval = DeviceWord.isMac ? 0.24 : 0.34
-    private static let liftCurve = DeviceWord.isMac ? UnitBezier(0.16, 1, 0.3, 1) : UnitBezier(0.22, 0.8, 0.25, 1)
+    static let liftDuration: CFTimeInterval = 0.34
+    private static let liftCurve = UnitBezier(0.22, 0.8, 0.25, 1)
 
     /// Starting offset from the lifting row's live top to its stand-in at progress 0. Clamping y ≥ 0 ensures a
     /// multiline send (after the composer shrinks) or a back-to-back send with carry-over growth never lifts through
@@ -3966,13 +3797,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         guard let text = target, view.window != nil, !HQMotion.reduced,
               !(hasMedia && layouts[index].height > view.bounds.height * 0.6),
               layouts[index].height < (composer.frame.minY - view.safeAreaInsets.top) * 0.7 else { return false }
-        let indexPath = IndexPath(row: index, section: 0)
-        var foundCell = tableView.cellForRow(at: indexPath) as? ChatBubbleCell
-        if foundCell == nil {
-            tableView.layoutIfNeeded()
-            foundCell = tableView.cellForRow(at: indexPath) as? ChatBubbleCell
-        }
-        guard let cell = foundCell else { return false }
+        tableView.layoutIfNeeded()
+        guard let cell = tableView.cellForRow(at: IndexPath(row: index, section: 0)) as? ChatBubbleCell else { return false }
         let rest = cell.contentView.convert(cell.contentView.bounds, to: view)
         let source = pending.source
         // `rest` is the row at the end (offset at its minimum); the lift starts with the rows `growth` lower.
@@ -3990,7 +3816,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let standIn = ChatBubbleCell.liftStandIn(rows[index], layout: layouts[index], width: rest.width, host: view, above: composer)
         cell.contentView.isHidden = true
         stopStreamGlide()
-        lift = Lift(rowId: rows[index].id, rowIndex: index, layoutKey: layouts[index].key, standIn: standIn, delta: delta, growth: growth, startInsets: startInsets)
+        lift = Lift(rowId: rows[index].id, layoutKey: layouts[index].key, standIn: standIn, delta: delta, growth: growth, startInsets: startInsets)
         ensureHeadroom(for: minOffset + growth)
         renderLift(progress: 0)
         let proxy = HQDisplayLinkProxy(owner: self) { vc, link in vc.liftStep(link) }
@@ -4009,22 +3835,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private func renderLift(progress e: CGFloat) {
         guard let l = lift else { return }
         let r = 1 - e
-        if l.drivesOffset {
-            drivingLiftOffset = true
-            tableView.contentOffset.y = minOffset + l.growth * r
-            drivingLiftOffset = false
-        }
-        let index: Int
-        if l.rowIndex < rows.count && rows[l.rowIndex].id == l.rowId {
-            index = l.rowIndex
-        } else if let found = rows.firstIndex(where: { $0.id == l.rowId }) {
-            lift?.rowIndex = found
-            index = found
-        } else {
-            endLift()
-            return
-        }
-        guard let cell = tableView.cellForRow(at: IndexPath(row: index, section: 0)) else {
+        if l.drivesOffset { tableView.contentOffset.y = minOffset + l.growth * r }
+        guard let index = rows.firstIndex(where: { $0.id == l.rowId }),
+              let cell = tableView.cellForRow(at: IndexPath(row: index, section: 0)) else {
             endLift()
             return
         }
@@ -4044,13 +3857,15 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     @objc private func liftStep(_ link: CADisplayLink) {
-        if AppVisibility.shared.isOccludedOrAway {
-            endLift()
-            return
-        }
         guard var l = lift else { link.invalidate(); liftLink = nil; return }
-        let t = l.clock.progress(timestamp: link.timestamp, targetTimestamp: link.targetTimestamp, duration: Self.liftDuration)
+        let now = link.timestamp
+        if l.start == nil { l.start = now; l.last = now }
+        // Start on the first calm frame (spec 06 §5.2): a long frame early on doesn't eat into the motion.
+        let gap = now - l.last
+        if gap > link.duration * 1.5, now - (l.start ?? now) < 0.25 { l.start = (l.start ?? now) + gap - link.duration }
+        l.last = now
         lift = l
+        let t = min(1, max(0, (link.targetTimestamp - (l.start ?? now)) / Self.liftDuration))
         renderLift(progress: CGFloat(Self.liftCurve.solve(t)))
         if Self.traceScroll {
             print(String(format: "[Lift] t=%.2f offset=%.1f min=%.1f standIn=%.1f", t, tableView.contentOffset.y, minOffset,
@@ -4618,56 +4433,30 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private func updateBarBacking() {
         #if targetEnvironment(macCatalyst)
         guard barBlur.superview != nil else { return }
-        let desktop = Theme.isDesktop
-        let statusShown = statusPill.text != nil
-        let noticeShown = noticeToast.isShowing
-        let earlierShown = !earlierPill.isHidden && earlierPill.alpha > 0.01
-        let findShown = findInset > 0
-        // Fast path: Native look with no floating banners under the bar — nothing to cover.
-        if !desktop && !statusShown && !noticeShown && !earlierShown && !findShown {
-            if barBlurActive {
-                barBlurActive = false
-                barBlur.effect = nil
-                barBlur.alpha = 0
-                barBlur.isHidden = true
-            }
-            if noticeBacking.alpha != 0 {
-                HQMotion.animate(0.3, options: [.beginFromCurrentState], changes: { self.noticeBacking.alpha = 0 })
-            }
-            return
-        }
         let barBottom = view.safeAreaInsets.top
         // The table is flipped: the end of its content is the transcript's top on screen.
         let contentTop = tableView.convert(CGPoint(x: 0, y: tableView.contentSize.height), to: view).y
         let under = barBottom - contentTop
         // [soft-chat-bar] The Desktop Look's alone: the iOS look's bar is clear and the rows stop at its foot.
-        let alpha = desktop ? min(max(under / 10, 0), 1) : 0
-        let wantBlur = desktop && alpha > 0.001
-        if wantBlur != barBlurActive {
-            barBlurActive = wantBlur
-            barBlur.effect = wantBlur ? UIBlurEffect(style: .systemThinMaterial) : nil
-            barBlur.isHidden = !wantBlur
+        let alpha = Theme.isDesktop ? min(max(under / 10, 0), 1) : 0
+        // Straight across at the bar's foot, no fade (the hard edge).
+        let blurFrame = CGRect(x: 0, y: 0, width: view.bounds.width, height: barBottom)
+        if barBlur.frame != blurFrame {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            barBlur.frame = blurFrame
+            CATransaction.commit()
         }
-        if wantBlur {
-            let blurFrame = CGRect(x: 0, y: 0, width: view.bounds.width, height: barBottom)
-            if barBlur.frame != blurFrame {
-                CATransaction.begin(); CATransaction.setDisableActions(true)
-                barBlur.frame = blurFrame
-                CATransaction.commit()
-            }
-            if barBlur.alpha != alpha { barBlur.alpha = alpha }
-        } else if barBlur.alpha != 0 {
-            barBlur.alpha = 0
-        }
+        if barBlur.alpha != alpha { barBlur.alpha = alpha }
         // The notice's backing: from the top down past the notice, in at the notice's pace and out at its fade.
+        // [Mac AAA 2026-11-17] Past the LOWEST thing showing under the bar (the status capsule, the notice, the Find
+        // bar, the Search Earlier pill) and the floats' 8 pt gap beyond it: a message scrolled up there stops 8 pt
+        // short of the capsule, as everything in that stack does, instead of touching it.
+        let statusShown = statusPill.text != nil
         var lowest: CGFloat = 0
         if statusShown { lowest = max(lowest, statusPill.frame.maxY) }
-        if noticeShown { lowest = max(lowest, noticeToast.frame.maxY) }
-        if earlierShown { lowest = max(lowest, earlierPill.frame.maxY) }
-        if findShown {
-            for under in view.subviews where under is ChatFindBar && !under.isHidden && under.alpha > 0.01 {
-                lowest = max(lowest, under.frame.maxY)
-            }
+        if noticeToast.isShowing { lowest = max(lowest, noticeToast.frame.maxY) }
+        for under in view.subviews where (under is ChatFindBar || under === earlierPill) && !under.isHidden && under.alpha > 0.01 {
+            lowest = max(lowest, under.frame.maxY)
         }
         let showing = lowest > 0
         let noticeBottom = (showing ? lowest : noticeToast.frame.maxY) + ChatMetrics.macFloatGap
@@ -4680,10 +4469,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             noticeBacking.frame = noticeFrame
             CATransaction.commit()
         }
-        if !noticeBackingStyled {
-            noticeBackingStyled = true
-            noticeBacking.backgroundColor = ChatPalette.page
-        }
+        noticeBacking.backgroundColor = ChatPalette.page
         let covers: CGFloat = showing && contentTop < noticeBottom ? 1 : 0
         if noticeBacking.alpha != covers {
             HQMotion.animate(covers > 0 ? 0.2 : 0.3, options: [.beginFromCurrentState], changes: { self.noticeBacking.alpha = covers })
@@ -4692,10 +4478,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if drivingLiftOffset {
-            updateBarBacking()
-            return
-        }
         if scrollView.isDecelerating { lastMomentum = CACurrentMediaTime() }
         updateBarBacking()
         let y = scrollView.contentOffset.y
@@ -4861,30 +4643,12 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     // MARK: Jump to waiting ask ([asks])
 
-    /// Recomputes cached prompt row indices in a single pass whenever `rows` changes, turning 3× O(N) scans per
-    /// `scrollViewDidScroll` frame into O(1) reads.
-    private func syncPromptRowIndexes() {
-        guard rowIndexesDirty else { return }
-        rowIndexesDirty = false
-        var approval: Int?
-        var waitingAsk: Int?
-        for (i, row) in rows.enumerated() {
-            if approval == nil && row.id == Self.approvalRowId {
-                approval = i
-            }
-            if waitingAsk == nil, case .prompt(let p) = row.kind, case .ask(let card) = p.kind, card.waiting {
-                waitingAsk = i
-            }
-            if approval != nil && waitingAsk != nil { break }
-        }
-        cachedApprovalIndex = approval
-        cachedWaitingAskIndex = waitingAsk
-    }
-
     /// Index of the newest active waiting ask row (lowest index in the inverted table).
     private var waitingAskIndex: Int? {
-        syncPromptRowIndexes()
-        return cachedWaitingAskIndex
+        rows.firstIndex { row in
+            guard case .prompt(let p) = row.kind, case .ask(let card) = p.kind else { return false }
+            return card.waiting
+        }
     }
 
     /// Returns `true` if the waiting ask is scrolled above the viewport, `false` if below, or `nil` if wholly visible
@@ -4925,10 +4689,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     // MARK: Jump to approval (L422)
 
-    private var approvalIndex: Int? {
-        syncPromptRowIndexes()
-        return cachedApprovalIndex
-    }
+    private var approvalIndex: Int? { rows.firstIndex { $0.id == "\(PromptRows.tailMessageId)|approval" } }
 
     /// The approval's Run / Reject row, in this view's coordinates; nil when its cell is not on screen.
     private func approvalActionsRect() -> CGRect? {
@@ -5119,16 +4880,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     @objc private func glideStep(_ link: CADisplayLink) {
-        if AppVisibility.shared.isOccludedOrAway {
-            tableView.contentOffset.y = minOffset
-            stopGlide()
-            following = true
-            holdReplyTopIfNeeded()
-            updateJumpButton()
-            scheduleTrim()
-            return
-        }
-        let t = min(1, glideStart.clock.tick(link.targetTimestamp) / 0.32)
+        let t = min(1, glideStart.clock.tick() / 0.32)
         let eased = 1 - pow(1 - t, 3)
         tableView.contentOffset.y = glideStart.offset + (minOffset - glideStart.offset) * eased
         if Self.traceScroll {
@@ -6781,57 +6533,15 @@ nonisolated struct UncheckedSendable<Value>: @unchecked Sendable {
     init(_ value: Value) { self.value = value }
 }
 
-/// Pure timing clock for the send lift animation (`ChatViewController.liftStep`).
-/// Uses the display link's actual frame interval (`targetTimestamp - timestamp`) rather than hardware minimum
-/// `duration` (which stays 8.33 ms on ProMotion Macs even when ticking at 60 Hz), absorbs at most one bounded
-/// early commit hitch (`maxEarlyShift`) so frame 0 isn't eaten, and enforces a wall-clock deadline so the lift
-/// never stretches into slow motion.
-nonisolated struct LiftClock {
-    static let maxEarlyShift: CFTimeInterval = 0.08
-    private(set) var start: CFTimeInterval?
-    private(set) var wallStart: CFTimeInterval?
-    private(set) var last: CFTimeInterval = 0
-    private(set) var shifted: CFTimeInterval = 0
-
-    mutating func progress(timestamp now: CFTimeInterval, targetTimestamp: CFTimeInterval,
-                           duration: CFTimeInterval) -> Double {
-        if start == nil {
-            start = now
-            wallStart = now
-            last = now
-        }
-        let expected = max(1.0 / 120.0, targetTimestamp - now)
-        let gap = now - last
-        if gap > max(expected * 1.6, 0.028),
-           shifted < Self.maxEarlyShift,
-           let s = start, now - s < 0.12 {
-            let credit = min(gap - expected, Self.maxEarlyShift - shifted)
-            if credit > 0 {
-                start = s + credit
-                shifted += credit
-            }
-        }
-        last = now
-        let safeDuration = max(0.001, duration)
-        // Because `shifted` is strictly bounded by `maxEarlyShift`, `start <= wallStart + maxEarlyShift`,
-        // so `logical` is mathematically guaranteed to reach 1.0 by `wallStart + safeDuration + maxEarlyShift`
-        // without jumping forward on frame 1 after an absorbed early commit hitch.
-        let logical = (targetTimestamp - (start ?? now)) / safeDuration
-        return min(1, max(0, logical))
-    }
-}
-
 /// A display-link glide's own clock (verify round 3): a frame counts its real length, but a gap longer than `hitch` (a
 /// main-thread hitch) counts as one ordinary frame, so the glide pauses for it instead of skipping the rest of its way in
-/// one frame. Cumulative hitch dilation is bounded by `maxDilation` so sustained slow frames never drag a glide into
-/// multi-second slow motion.
+/// one frame. After the question dock left, the keyboard's teardown held the main thread ~200 ms and the reply's
+/// wall-clock glide jumped its last 24-37 pt. Ordinary long frames (load, 30-50 ms) keep the glide's own duration.
 struct GlideClock {
     static let hitch: CFTimeInterval = 0.05
     static let pausedFrame: CFTimeInterval = 1.0 / 60
-    static let maxDilation: CFTimeInterval = 0.25
     private(set) var elapsed: CFTimeInterval = 0
     private var last: CFTimeInterval = 0
-    private var dilated: CFTimeInterval = 0
 
     static func started(_ now: CFTimeInterval = CACurrentMediaTime()) -> GlideClock {
         var clock = GlideClock()
@@ -6842,28 +6552,23 @@ struct GlideClock {
     mutating func start(_ now: CFTimeInterval = CACurrentMediaTime()) {
         elapsed = 0
         last = now
-        dilated = 0
     }
 
-    private static func step(_ gap: CFTimeInterval, remainingDilation: CFTimeInterval) -> (advance: CFTimeInterval, saved: CFTimeInterval) {
+    private static func step(_ gap: CFTimeInterval) -> CFTimeInterval {
         let dt = max(0, gap)
-        guard dt > hitch, remainingDilation > 0 else { return (dt, 0) }
-        let saved = min(dt - pausedFrame, remainingDilation)
-        return (dt - saved, saved)
+        return dt > hitch ? pausedFrame : dt
     }
 
     /// Advances to `now` and returns the time elapsed on this clock.
     mutating func tick(_ now: CFTimeInterval = CACurrentMediaTime()) -> CFTimeInterval {
-        let s = Self.step(now - last, remainingDilation: max(0, Self.maxDilation - dilated))
-        elapsed += s.advance
-        dilated += s.saved
+        elapsed += Self.step(now - last)
         last = now
         return elapsed
     }
 
     /// What `tick` would return now, without advancing.
     func peek(_ now: CFTimeInterval = CACurrentMediaTime()) -> CFTimeInterval {
-        elapsed + Self.step(now - last, remainingDilation: max(0, Self.maxDilation - dilated)).advance
+        elapsed + Self.step(now - last)
     }
 }
 

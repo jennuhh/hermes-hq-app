@@ -128,7 +128,7 @@ final class OpenClawSkillWorkshopModel {
                 )
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
 
         if let scan = try? await client.call("skills.proposals.historyStatus", .object(baseParams()), timeout: .seconds(10)) {
@@ -180,7 +180,7 @@ final class OpenClawSkillWorkshopModel {
             revisionInstructions = ""
             showDetailSheet = true
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -196,7 +196,7 @@ final class OpenClawSkillWorkshopModel {
             inspectedSkillContent = res["content"]?.string ?? ""
             showSkillReaderSheet = true
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -210,7 +210,7 @@ final class OpenClawSkillWorkshopModel {
             banner = "Started session history scan for skill proposals."
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -240,7 +240,7 @@ final class OpenClawSkillWorkshopModel {
             banner = "Created proposal for \"\(name)\"."
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -261,7 +261,7 @@ final class OpenClawSkillWorkshopModel {
             showDetailSheet = false
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 }
