@@ -91,7 +91,10 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     private let headerModel = SessionsHeaderModel()
     private var headerHost: UIHostingController<SessionsHeaderView>?
     private var pageBackdrop: PageBackdrop?   // [backdrop]
+    private var headerTop: NSLayoutConstraint?
     private var headerHeight: NSLayoutConstraint?
+    /// Suppresses implicit `layoutHeader()` height animations while `slide(_:_:)` drives a transition synchronously.
+    private var suppressHeaderAnimation = false
     /// [sessions-m9] Filter › Project's entries as the open menu last drew them.
     fileprivate var menuProjects: [SessionProjectEntry] = []
     /// Cached project display names by key for quiet inline attribution on mixed-project Chats rows.
@@ -415,6 +418,15 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     /// fold's motion). `-HQDebugSessionsToggleWait` seconds before the first (default 6).
     private var debugToggling = false
     private func debugToggleLoop() {
+        if !debugToggling, UserDefaults.standard.bool(forKey: "HQDebugSessionsSlideTour"), !groups.isEmpty {
+            debugToggling = true
+            markAllRead()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.pickPills(.projects) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { [weak self] in self?.openProjectPage("/home/hermes/app") }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in self?.pickProject(nil) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.4) { [weak self] in self?.pickPills(.bots) }
+            return
+        }
         guard !debugToggling, let key = UserDefaults.standard.string(forKey: "HQDebugSessionsToggle"), !key.isEmpty else { return }
         // "projects": the Projects caption's own fold (not a group of the list).
         let id = groups.contains { $0.id == key } || key == SessionListPipeline.projectsId ? key : SessionListPipeline.projectPrefix + key
@@ -1760,7 +1772,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         // [sessions-m9] A section gains or loses its header: the layout is read again.
         let flags = groups.map { !searching && !$0.title.isEmpty }
         let openCards = groups.indices.map(isOpenCard)
-        if flags != headerFlags || openCards != openCardFlags {
+        let structureChanged = flags != headerFlags || openCards != openCardFlags
+        if structureChanged {
             headerFlags = flags
             openCardFlags = openCards
             collectionView.collectionViewLayout.invalidateLayout()
@@ -1910,7 +1923,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         if motion, let id = unfoldGroup, let group = groups.first(where: { $0.id == id }) {
             unfold(group, to: snapshot)
         } else {
-            dataSource.apply(snapshot, animatingDifferences: motion)
+            // Avoid UIKit's compositional-layout overlap glitch when section headers/structure change alongside a diffable move.
+            dataSource.apply(snapshot, animatingDifferences: motion && !structureChanged)
             refreshVisibleHeaders()
         }
         unfoldGroup = nil
@@ -2693,9 +2707,8 @@ extension SessionsViewController {
         state.prefs.projectFilter = [key]
         // [sessions-motion] Owner 2026-11-17: a project tapped in the list "should like transition to the project": its
         // page slides in from the right, one step deeper.
-        slide(.intoProject) {
+        slide(.intoProject, resetTop: true) {
             self.apply(state, animated: false)
-            self.collectionView.setContentOffset(CGPoint(x: 0, y: -self.collectionView.adjustedContentInset.top), animated: false)
         }
     }
 
@@ -2728,11 +2741,14 @@ extension SessionsViewController {
         } else {
             motion = wasPage ? .outOfProject : nil
         }
-        let change = {
-            self.apply(state, animated: false)
-            self.collectionView.setContentOffset(CGPoint(x: 0, y: -self.collectionView.adjustedContentInset.top), animated: false)
+        if let motion {
+            slide(motion, resetTop: true) { self.apply(state, animated: false) }
+        } else {
+            crossfade {
+                self.apply(state, animated: false)
+                self.collectionView.setContentOffset(CGPoint(x: 0, y: -self.collectionView.adjustedContentInset.top), animated: false)
+            }
         }
-        if let motion { slide(motion, change) } else { crossfade(change) }
     }
 
     #if DEBUG
@@ -2805,28 +2821,108 @@ extension SessionsViewController {
     ///   (a pager), so they never overlap either.
     /// The pills dissolve from their old look under the new one rather than blinking out. Under Reduce Motion, the
     /// cross-fade alone.
-    private func slide(_ motion: SessionsSlide, _ change: () -> Void) {
+    private func slide(_ motion: SessionsSlide, resetTop: Bool = false, _ change: () -> Void) {
         finishSlide?()   // a slide still running settles first: a picture of a half-moved list would be taken
         guard view.window != nil, !HQMotion.reduced, let list = collectionView, let superview = list.superview,
               let oldList = list.snapshotView(afterScreenUpdates: false) else {
-            crossfade(change); return
+            crossfade {
+                change()
+                if resetTop {
+                    self.collectionView.setContentOffset(CGPoint(x: 0, y: -self.collectionView.adjustedContentInset.top), animated: false)
+                }
+            }
+            return
         }
         let rail = headerHost?.view
+        let oldRailFrame = rail.map { superview.convert($0.frame, from: $0.superview) } ?? .zero
+        let oldRailHeight = oldRailFrame.height
         let oldRail = rail.flatMap { $0.bounds.height > 0 ? $0.snapshotView(afterScreenUpdates: false) : nil }
         oldList.frame = list.frame
         oldList.isUserInteractionEnabled = false
         superview.insertSubview(oldList, aboveSubview: list)
-        if let rail, let oldRail {
-            oldRail.frame = rail.frame
-            oldRail.isUserInteractionEnabled = false
-            rail.superview?.insertSubview(oldRail, aboveSubview: rail)
+
+        // Apply state + header height synchronously without a competing height animation so Row 1 (`[Chats | Projects]`)
+        // never shifts vertically, never doubles, and never clips behind the navigation bar.
+        suppressHeaderAnimation = true
+        UIView.performWithoutAnimation {
+            change()
+            headerHost?.view.setNeedsLayout()
+            headerHost?.view.layoutIfNeeded()
+            layoutHeader()
+            view.layoutIfNeeded()
+            if resetTop {
+                list.setContentOffset(CGPoint(x: 0, y: -list.adjustedContentInset.top), animated: false)
+            }
+            list.layoutIfNeeded()
         }
-        change()
-        view.layoutIfNeeded()
+        suppressHeaderAnimation = false
+
+        let newRailFrame = rail.map { superview.convert($0.frame, from: $0.superview) } ?? .zero
+        let newRailHeight = newRailFrame.height
         let width = list.bounds.width
         let path = motion.path(width: width)
+        let isPager = motion == .toProjects || motion == .toBots
+
+        // Optional auxiliary header slices so Row 2 moves with its list in a pager switch and `oldRail` pushes cleanly
+        // beneath an incoming Project Page instead of floating ghosted on top.
+        var oldRow2: UIView?
+        var newRow2: UIView?
+        var pushingOldRail: UIView?
+        var railRevealCut: UIView?
+
+        if isPager {
+            if let oldRail, oldRailHeight > newRailHeight + 0.5 {
+                // Shrinking (e.g. Chats -> Projects): Row 1 stays locked in place; slide only the outgoing Row 2
+                // attached to `oldList` so it never overlaps the incoming `Projects` header/rows.
+                let sliceH = oldRailHeight - newRailHeight
+                let box = UIView(frame: CGRect(x: oldRailFrame.minX, y: oldRailFrame.minY + newRailHeight, width: oldRailFrame.width, height: sliceH))
+                box.clipsToBounds = true
+                box.isUserInteractionEnabled = false
+                oldRail.frame = CGRect(x: 0, y: -newRailHeight, width: oldRailFrame.width, height: oldRailHeight)
+                box.addSubview(oldRail)
+                superview.insertSubview(box, aboveSubview: oldList)
+                oldRow2 = box
+            } else if let rail, newRailHeight > oldRailHeight + 0.5, let newSnap = rail.snapshotView(afterScreenUpdates: true) {
+                // Growing (e.g. Projects -> Chats): keep live Row 1 locked in place and slide the incoming Row 2 in
+                // side-by-side with `list` while masking `rail` below Row 1 until the slide finishes.
+                let sliceH = newRailHeight - oldRailHeight
+                let box = UIView(frame: CGRect(x: newRailFrame.minX, y: newRailFrame.minY + oldRailHeight, width: newRailFrame.width, height: sliceH))
+                box.clipsToBounds = true
+                box.isUserInteractionEnabled = false
+                newSnap.frame = CGRect(x: 0, y: -oldRailHeight, width: newRailFrame.width, height: newRailHeight)
+                box.addSubview(newSnap)
+                box.transform = CGAffineTransform(translationX: path.newFrom, y: 0)
+                superview.insertSubview(box, aboveSubview: list)
+                newRow2 = box
+                let mask = UIView(frame: CGRect(x: 0, y: 0, width: newRailFrame.width, height: oldRailHeight))
+                mask.backgroundColor = .black
+                rail.mask = mask
+            }
+        } else if path.layering == .newOnTop {
+            // Pushing into a Project Page: keep `oldRail` underneath the incoming page so it drifts away cleanly.
+            if let oldRail, oldRailHeight > 0.5, newRailHeight < 0.5 {
+                oldRail.frame = oldRailFrame
+                oldRail.isUserInteractionEnabled = false
+                superview.insertSubview(oldRail, belowSubview: list)
+                pushingOldRail = oldRail
+            }
+        } else if path.layering == .oldOnTop {
+            // Popping out of a Project Page: `rail` lives in `self.view` above `list.superview` and does not shift left,
+            // so reveal `rail` from 0 -> width in screen coordinates right behind the popping page's leading edge.
+            if let rail, newRailHeight > 0.5 {
+                let mask = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: rail.bounds.height))
+                mask.backgroundColor = .black
+                rail.mask = mask
+                railRevealCut = mask
+            }
+        }
+
         // The view going deeper is on top; the one beneath is cut at its leading edge as it moves.
         if path.layering == .newOnTop { superview.insertSubview(oldList, belowSubview: list) }
+        if let pushingOldRail {
+            // Keep `oldRail` above `oldList`'s opaque top inset while still underneath the incoming Project Page (`list`).
+            superview.insertSubview(pushingOldRail, aboveSubview: oldList)
+        }
         let under: UIView? = switch path.layering {
         case .sideBySide: nil
         case .newOnTop: oldList
@@ -2842,14 +2938,23 @@ extension SessionsViewController {
             under.mask = cut
             return cut
         }
+        let railCut = pushingOldRail.map { pushed -> UIView in
+            let mask = UIView(frame: CGRect(x: 0, y: 0, width: path.underShown(atStart: true), height: pushed.bounds.height))
+            mask.backgroundColor = .black
+            pushed.mask = mask
+            return mask
+        }
         list.transform = CGAffineTransform(translationX: path.newFrom, y: 0)
         var settled = false
         let finish = { [weak self] in
             guard !settled else { return }
             settled = true
             oldList.removeFromSuperview()
-            oldRail?.removeFromSuperview()
+            oldRow2?.removeFromSuperview()
+            newRow2?.removeFromSuperview()
+            pushingOldRail?.removeFromSuperview()
             list.mask = nil
+            rail?.mask = nil
             list.transform = .identity
             list.alpha = 1
             rail?.alpha = 1
@@ -2857,23 +2962,27 @@ extension SessionsViewController {
         }
         finishSlide = {
             list.layer.removeAllAnimations()
+            oldList.layer.removeAllAnimations()
+            oldRow2?.layer.removeAllAnimations()
+            newRow2?.layer.removeAllAnimations()
+            pushingOldRail?.layer.removeAllAnimations()
             cut?.layer.removeAllAnimations()
+            railCut?.layer.removeAllAnimations()
+            railRevealCut?.layer.removeAllAnimations()
             finish()
         }
-        // One spring moves every piece, so the page's edge and the cut beneath it stay together to the pixel.
+        // One spring moves every piece, so the page's edge, Row 2, and the cut beneath stay together to the pixel.
         UIView.animate(withDuration: motion.duration, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0,   // motion-ok: guarded above (Reduce Motion: crossfade)
                        options: [.allowUserInteraction, .beginFromCurrentState]) {
             list.transform = .identity
             oldList.transform = CGAffineTransform(translationX: path.oldTo, y: 0)
+            oldRow2?.transform = CGAffineTransform(translationX: path.oldTo, y: 0)
+            newRow2?.transform = .identity
+            pushingOldRail?.transform = CGAffineTransform(translationX: path.oldTo, y: 0)
             if let cut { cut.frame.size.width = path.underShown(atStart: false) }
+            if let railCut { railCut.frame.size.width = path.underShown(atStart: false) }
+            if let railRevealCut { railRevealCut.frame.size.width = width }
         } completion: { _ in finish() }
-        // The old pills fade off the new ones, which are drawn in full beneath from the start: what both show stays
-        // put, only what changed dissolves.
-        if let oldRail {
-            UIView.animate(withDuration: motion.duration * 0.6, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {   // motion-ok: guarded above
-                oldRail.alpha = 0
-            }
-        }
     }
 
     /// [switch-sides] The side already shown, tapped: that view's main page. Chats: every bot, no New or Working, from the
@@ -2896,12 +3005,18 @@ extension SessionsViewController {
         }
         Haptics.play(.selection)
         AppLog.trace("sessions", "switch: \(projects ? "projects" : "chats") home")
-        let change = {
-            store.statusChip = nil
-            self.apply(state, animated: false)
-            top()
+        if isProjectPage {
+            slide(.outOfProject, resetTop: true) {
+                store.statusChip = nil
+                self.apply(state, animated: false)
+            }
+        } else {
+            crossfade {
+                store.statusChip = nil
+                self.apply(state, animated: false)
+                top()
+            }
         }
-        if isProjectPage { slide(.outOfProject, change) } else { crossfade(change) }
     }
 
     /// [sessions-fresh] All: every bot, and no status chip. [project-pills] With project pills, every project too.
@@ -3245,7 +3360,7 @@ extension SessionsViewController {
             return
         }
         // The same kind of state again keeps its view (a button in it is not swapped out under a finger).
-        if var shown = collectionView.backgroundView as? (any UIView & UIContentView), shown.supports(emptyState) {
+        if let shown = collectionView.backgroundView as? (any UIView & UIContentView), shown.supports(emptyState) {
             shown.configuration = emptyState
         } else {
             collectionView.backgroundView = emptyState.makeContentView()
@@ -3318,17 +3433,27 @@ extension SessionsViewController {
             edge.edge = .top
             host.view.addInteraction(edge)
         }
+        let top = host.view.topAnchor.constraint(equalTo: view.topAnchor, constant: max(0, view.safeAreaInsets.top - additionalSafeAreaInsets.top))
         let height = host.view.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            host.view.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            top,
             height,
         ])
         host.didMove(toParent: self)
         host.view.clipsToBounds = true
         headerHost = host
+        headerTop = top
         headerHeight = height
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        let navBottom = max(0, view.safeAreaInsets.top - additionalSafeAreaInsets.top)
+        if let headerTop, abs(headerTop.constant - navBottom) > 0.5 {
+            headerTop.constant = navBottom
+        }
     }
 
     /// The list starts under the header: the page's safe area grows by the header's height (re-applied only when it
@@ -3361,7 +3486,7 @@ extension SessionsViewController {
         let band = DesktopPillBand.color
         if headerHost.view.backgroundColor != band { headerHost.view.backgroundColor = band }
         guard abs(additionalSafeAreaInsets.top - height) > 0.5 else { return }
-        let animated = view.window != nil && !HQMotion.reduced && headerLaidOut
+        let animated = !suppressHeaderAnimation && view.window != nil && !HQMotion.reduced && headerLaidOut
         headerLaidOut = true
         let change = {
             headerHeight.constant = height

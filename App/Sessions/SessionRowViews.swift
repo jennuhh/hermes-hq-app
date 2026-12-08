@@ -90,13 +90,9 @@ struct SessionRowView: View {
     /// of 12.5 pt preview, 60 pt tall (phone-ui-desktop.css:205-213, 272-276).
     private var desk: Bool { Theme.isDesktop && !large }
 
-    /// `title.trim() || preview.trim() || "Untitled Chat"` (`V/lib/chat-runtime.ts:64-66`, which says "Untitled session";
-    /// UX study 2026-10-19 #31: the Sessions tab says Chat everywhere else).
+    /// `title.trim() || preview.trim() || "Untitled Chat"`, hiding raw `MEDIA:` file paths (`ShortTitle.isFileLine`).
     static func title(_ session: SessionSummary) -> String {
-        let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !title.isEmpty { return title }
-        let preview = session.preview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return preview.isEmpty ? "Untitled Chat" : preview
+        SessionListPipeline.displayTitle(session)
     }
 
     var body: some View {
@@ -229,8 +225,9 @@ struct SessionRowView: View {
         let emphasized = isNeedsInput || isUnread
         let dark = colorScheme == .dark
         let faceSize: CGFloat = desk ? HQFont.scaled(DesktopRows.roomy ? 24 : 20) : Density.ios(26, 20)
-        return HStack(alignment: .top, spacing: dp(8)) {
-            // Dedicated 12pt status rail (aligned with line 1) — never overlaps the bot avatar.
+        return HStack(alignment: .top, spacing: 0) {
+            // Dedicated 12pt status rail tucked into the leading margin (x = 4..16) so avatars align cleanly with
+            // section headers when quiet while active marks sit crisply left of the avatar without overlap.
             Group {
                 if isNeedsInput {
                     StatusDiamond(size: dp(6.5), color: Color.hqOrange)
@@ -243,11 +240,13 @@ struct SessionRowView: View {
                 }
             }
             .frame(width: dp(12), height: line)
+            .padding(.trailing, dp(2))
             .accessibilityHidden(true)
             if showAvatar {
                 HeadImage(raw: ownerHead, profile: session.profile, size: faceSize, working: session.isRunning,
                           moods: session.isRunning)
                     .frame(width: faceSize, height: line)
+                    .padding(.trailing, dp(10))
             }
             VStack(alignment: .leading, spacing: 2) {
                 SessionTitleLine(spacing: ProjectCard.titleGap) {
@@ -309,7 +308,7 @@ struct SessionRowView: View {
         }
         .padding(.top, grokNested ? nestedTopPad : fresh == .pinned ? (desk ? dp(4) : Self.macTight(8, 4, mac: 6)) : (desk ? dp(6) : Self.macTight(10, 6, mac: 6)))
         .padding(.bottom, grokNested ? nestedBottomPad : fresh == .pinned ? (desk ? dp(4) : Self.macTight(8, 4, mac: 6)) : (desk ? dp(6) : Self.macTight(10, 6, mac: 6)))
-        .padding(.leading, grokNested ? ProjectCard.grokNestedAvatarLead : ProjectCard.gutter)
+        .padding(.leading, grokNested ? ProjectCard.grokNestedAvatarLead : (ProjectCard.soft ? ProjectCard.gutter : dp(4)))
         .padding(.trailing, grokNested ? ProjectCard.pageTrailing : ProjectCard.gutter)
         .frame(maxWidth: .infinity, minHeight: grokNested ? dp(40) : fresh == .pinned ? (desk ? HQFont.scaled(DesktopRows.roomy ? 40 : 32) : Self.macTight(40, 32, mac: 36)) : (desk ? HQFont.scaled(DesktopRows.roomy ? 48 : 40) : Self.macTight(48, 36, mac: 40)),
                alignment: grokNested ? .topLeading : .leading)

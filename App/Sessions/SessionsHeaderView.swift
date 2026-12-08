@@ -203,7 +203,7 @@ struct SessionsHeaderView: View {
                     .transition(.opacity)
             }
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(uiColor: DesktopPillBand.color))   // [desktop-hard-edge] the hard band shows through on the iPhone
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.strip)
     }
@@ -510,9 +510,10 @@ struct SessionsHeaderView: View {
                 .hqPickGlassRow()
             }
         }
+        .frame(height: dp(40))
         .padding(.horizontal, Theme.isDesktop ? DesktopRows.gutter : 16)
         .padding(.top, DesktopRows.underBar)
-        .padding(.bottom, hasFaceRow ? dp(2) : dp(6))
+        .padding(.bottom, dp(4))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -527,9 +528,10 @@ struct SessionsHeaderView: View {
                 iosBotScopeDropdown
             }
         }
+        .frame(height: dp(40))
         .padding(.horizontal, Theme.isDesktop ? DesktopRows.gutter : 16)
         .padding(.top, DesktopRows.underBar)
-        .padding(.bottom, hasTriageRow ? dp(2) : dp(6))
+        .padding(.bottom, dp(4))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 

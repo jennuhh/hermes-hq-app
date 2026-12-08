@@ -1380,4 +1380,22 @@ extension SessionListPipelineTests {
         }
         #expect(Self.ids(done) == ["arch"])
     }
+
+    @Test func displayTitleHidesRawMediaFileLines() {
+        let memo = SessionSummary(id: "m", profile: "default", title: "MEDIA:\"/Users/me/.hermes/voice-1.m4a\"",
+                                  preview: nil, lastActive: nil, source: nil, unread: false, isRunning: false)
+        #expect(SessionListPipeline.displayTitle(memo) == "Voice Memo")
+
+        let imageWithWords = SessionSummary(id: "i", profile: "default", title: "MEDIA:\"/Users/me/photo.png\"",
+                                            preview: "Receipt for January", lastActive: nil, source: nil, unread: false, isRunning: false)
+        #expect(SessionListPipeline.displayTitle(imageWithWords) == "Receipt for January")
+
+        let fileOnly = SessionSummary(id: "f", profile: "default", title: "MEDIA:\"/Users/me/report.pdf\"",
+                                      preview: nil, lastActive: nil, source: nil, unread: false, isRunning: false)
+        #expect(SessionListPipeline.displayTitle(fileOnly) == "Attachment")
+
+        let normal = SessionSummary(id: "n", profile: "default", title: "Kitchen layout",
+                                    preview: "Three quotes", lastActive: nil, source: nil, unread: false, isRunning: false)
+        #expect(SessionListPipeline.displayTitle(normal) == "Kitchen layout")
+    }
 }

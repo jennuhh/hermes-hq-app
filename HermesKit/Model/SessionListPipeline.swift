@@ -902,12 +902,30 @@ nonisolated enum SessionListPipeline {
         return session.unread || session.status == .needsInput || keep.contains(key(session))
     }
 
+    /// A chat's display title as its row and project digest draw it, replacing raw `MEDIA:` / attachment file lines
+    /// with readable words (`Voice Memo`, `Attachment`, or cleaned preview text) so filesystem paths never leak into rows.
+    static func displayTitle(_ session: SessionSummary) -> String {
+        let rawTitle = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !rawTitle.isEmpty, !ShortTitle.isFileLine(rawTitle) { return rawTitle }
+        let rawPreview = session.preview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !rawPreview.isEmpty, !ShortTitle.isFileLine(rawPreview) {
+            let cleaned = RosterPreview.cleanPreviewText(rawPreview).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty, !ShortTitle.isFileLine(cleaned) { return cleaned }
+        }
+        if ShortTitle.isFileLine(rawTitle) || ShortTitle.isFileLine(rawPreview) {
+            let probe = (rawTitle.isEmpty ? rawPreview : rawTitle).lowercased()
+            let audioExts = [".m4a", ".ogg", ".mp3", ".wav", ".aac", ".opus"]
+            if probe.contains("/voice") || audioExts.contains(where: { probe.contains($0) }) {
+                return "Voice Memo"
+            }
+            return "Attachment"
+        }
+        return "Untitled Chat"
+    }
+
     /// A chat's title as its row draws it (the summary row's newest chat).
     private static func title(_ session: SessionSummary) -> String {
-        let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !title.isEmpty { return title }
-        let preview = session.preview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return preview.isEmpty ? "Untitled Chat" : preview
+        displayTitle(session)
     }
 
     /// One folder per platform with a chat that passes the chip and status filter (pinned ones and rows already
