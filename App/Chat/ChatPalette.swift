@@ -38,22 +38,17 @@ nonisolated struct PillInkTrait: UITraitDefinition {
 nonisolated enum ChatPalette {
     static let page = ThemedColor.make(\.page)
     static let label = ThemedColor.make(\.label)
-    /// [type-mac-light] Bot reply prose ink: softens near-pure white halation on dark Mac bubbles and heavy inkiness on
-    /// light ones (default skins at normal contrast), keeping >= 14:1 contrast. Custom skins, High Contrast, and iOS keep `label`.
-    static let replyText: UIColor = {
-        #if targetEnvironment(macCatalyst)
-        UIColor { @Sendable traits in
-            let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
-            let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
-            guard !high, set.isDefaultSkin, !set.state.highContrast else {
-                return label.resolvedColor(with: traits)
-            }
-            return traits.userInterfaceStyle == .dark ? UIColor(hex: 0xE3E3E3) : UIColor(hex: 0x262626)
+    /// [type-mac-light] Bot reply prose ink: softens near-pure white halation on dark bubbles and heavy inkiness on
+    /// light ones (default skins at normal contrast), keeping >= 14:1 contrast across iOS, iPad, and Mac. Custom skins
+    /// and High Contrast keep `label`.
+    static let replyText: UIColor = UIColor { @Sendable traits in
+        let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+        let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
+        guard !high, set.isDefaultSkin, !set.state.highContrast else {
+            return label.resolvedColor(with: traits)
         }
-        #else
-        label
-        #endif
-    }()
+        return traits.userInterfaceStyle == .dark ? UIColor(hex: 0xE3E3E3) : UIColor(hex: 0x262626)
+    }
     static let label2 = ThemedColor.make(\.label2)
     static let label3 = ThemedColor.make(\.label3)
     /// [backdrop] A line's grey words drawn straight on the page (a day, a notice, a caption): label 2, and the primary
@@ -64,6 +59,16 @@ nonisolated enum ChatPalette {
     static let tintText = ThemedColor.make(\.tintText)
     static let onTint = ThemedColor.make(\.onTint)
     static let botBubble = ThemedColor.make(\.botBubble)
+    /// [type-mac-light] Whisper-light neutral reply bubble fill on default skins at normal contrast (`#1B1B1B` dark
+    /// over `#161616`, `#F7F7F7` light over `#FFFFFF`), matching Mac's lightened bot bubbles without heavy grey slabs.
+    static let whisperBotBubble: UIColor = UIColor { @Sendable traits in
+        let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+        let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
+        guard !high, set.isDefaultSkin, !set.state.highContrast else {
+            return botBubble.resolvedColor(with: traits)
+        }
+        return traits.userInterfaceStyle == .dark ? UIColor(hex: 0x1B1B1B) : UIColor(hex: 0xF7F7F7)
+    }
     /// [paper-cards] `ThemeTokens.promptCard` / `promptEdge`.
     static let promptCard = ThemedColor.make(\.promptCard)
     static let promptEdge = ThemedColor.make(\.promptEdge)

@@ -42,8 +42,8 @@ final class MermaidSheetController: UIViewController, UIScrollViewDelegate, UICo
         scroll.delegate = self
         scroll.minimumZoomScale = 0.5
         scroll.maximumZoomScale = 5.0
-        scroll.showsHorizontalScrollIndicator = true
-        scroll.showsVerticalScrollIndicator = true
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.showsVerticalScrollIndicator = false
         view.addSubview(scroll)
 
         imageView.contentMode = .scaleAspectFit

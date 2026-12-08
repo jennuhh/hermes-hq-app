@@ -62,7 +62,7 @@ public class ReplyRowTests
             var lane = Assert.IsType<ChatBubbleLane>(rows[i]);
             var near = i > 0 && rows[i - 1] is ChatBubbleLane;
             Assert.Equal((near ? 2 : 6) * Dip, lane.Margin.Top, 6);
-            Assert.Equal(ThemeResolver.Resolve(ThemeState.Default).Light.BotBubble, Box(lane).Background?.Color);
+            Assert.Equal(Rgba.Hex(0xF7F7F7).Alpha(0.92), Box(lane).Background?.Color);
         }
     }
 
@@ -212,8 +212,10 @@ public class ReplyRowTests
         var colors = GroupRoomChrome.NameColor(sender.ColorHex)!.Value;
         var c = dark ? colors.Dark : colors.Light;
         Assert.Equal(Rgba.C((byte)c.R, (byte)c.G, (byte)c.B), name.Foreground?.Color);
+        var expectedFill = skin is SkinCatalog.DefaultId or SkinCatalog.IosId
+            ? (dark ? Rgba.Hex(0x1B1B1B).Alpha(0.80) : Rgba.Hex(0xF7F7F7).Alpha(0.92)) : t.BotBubble;
         foreach (var row in rows) {
-            var b = Box(row); Assert.Equal(t.BotBubble, b.Background?.Color);
+            var b = Box(row); Assert.Equal(expectedFill, b.Background?.Color);
             Assert.Equal(t.OwnLook?.ReplyEdge ?? Rgba.Clear, b.BorderBrush?.Color ?? Rgba.Clear);
             Assert.Equal(21 * Dip, b.CornerRadius.TopLeft, 6);
         }

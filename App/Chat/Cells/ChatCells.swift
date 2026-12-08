@@ -581,19 +581,29 @@ final class BubbleShapeView: UIView {
         let dark = traitCollection.userInterfaceStyle == .dark
         let isBot = fill == ChatPalette.botBubble
         let isUser = fill == ChatPalette.meBubble
+        let highContrast = traitCollection.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+        let themeSet = ThemeTable.set(generation: traitCollection[ThemeGenerationTrait.self])
         #if targetEnvironment(macCatalyst)
         // [mac-inside-glass] [type-mac-light] On Mac default/glass canvases, bot replies take a whisper-light fill with
         // no heavy box outline (Increase Contrast falls through below to keep its accessibility edge).
-        let highContrast = traitCollection.accessibilityContrast == .high || HQAccessibility.overrides.contrast
-        let macDefaultBot = isBot && !highContrast && (
+        let macDefaultBot = isBot && !highContrast && !themeSet.state.highContrast && (
             (traitCollection[MacGlassCanvasTrait.self] && MacGlassShell.clearCanvas(traitCollection))
-            || ThemeTable.set(generation: traitCollection[ThemeGenerationTrait.self]).isDefaultSkin
+            || themeSet.isDefaultSkin
         )
         if macDefaultBot {
             shapeLayer.fillColor = MacGlassShell.replyFrostColor.resolvedColor(with: traitCollection).cgColor
             let edge = MacGlassShell.replyFrostEdge.resolvedColor(with: traitCollection)
             shapeLayer.lineWidth = edge.cgColor.alpha > 0.001 ? HQShape.pixel(traitCollection.displayScale) : 0
             shapeLayer.strokeColor = edge.cgColor.alpha > 0.001 ? edge.cgColor : nil
+            return
+        }
+        #else
+        // [type-mac-light] On iOS/iPad default skins at normal contrast, bot replies use the same whisper-light
+        // borderless fill as Mac (Increase Contrast falls through below to keep its accessibility edge).
+        if isBot && !highContrast && !themeSet.state.highContrast && themeSet.isDefaultSkin {
+            shapeLayer.fillColor = ChatPalette.whisperBotBubble.resolvedColor(with: traitCollection).cgColor
+            shapeLayer.lineWidth = 0
+            shapeLayer.strokeColor = nil
             return
         }
         #endif
@@ -616,7 +626,7 @@ final class BubbleShapeView: UIView {
                 : botEdge).cgColor : nil
             #else
             shapeLayer.lineWidth = HQShape.pixel(traitCollection.displayScale)
-            let botEdge = ChatPalette.strokeSecondary.resolvedColor(with: traitCollection)
+            let botEdge = ChatPalette.strokeTertiary.resolvedColor(with: traitCollection)
             shapeLayer.strokeColor = (isUser
                 ? UIColor(white: 1, alpha: dark ? 0.11 : 0.15)
                 : botEdge).cgColor

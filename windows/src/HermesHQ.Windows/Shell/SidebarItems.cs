@@ -174,7 +174,7 @@ public static class SidebarRowView
     private static UIElement Header(SidebarHeader h)
     {
         var g = new Grid { Padding = new Thickness(2, 6, 4, 2) };
-        g.Children.Add(new TextBlock { Text = h.Title, FontSize = Tokens.SidebarSmall, FontWeight = FontWeights.SemiBold, Foreground = Res("TextFillColorSecondaryBrush") });
+        g.Children.Add(new TextBlock { Text = h.Title, FontSize = Tokens.SidebarSmall, FontWeight = FontWeights.Medium, Foreground = Res("TextFillColorSecondaryBrush") });
         g.Children.Add(new FontIcon
         {
             Glyph = h.Collapsed ? "" : "", FontSize = 9, HorizontalAlignment = HorizontalAlignment.Right,
@@ -441,7 +441,7 @@ public static class SidebarRowView
         var title = new TextBlock
         {
             Text = c.Chat.Title, FontSize = z.ChatTitle, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
-            FontWeight = c.Chat.Unread ? FontWeights.SemiBold : FontWeights.Normal,
+            FontWeight = c.Chat.Unread ? FontWeights.Medium : FontWeights.Normal,
         };
         if (c.ShowsPin)
         {
@@ -547,7 +547,7 @@ public static class SidebarRowView
     private static TextBlock RowName(ListViewItem row, string title, double size, bool unread = false)
     {
         var name = new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = size };
-        void Paint() => name.FontWeight = new Windows.UI.Text.FontWeight { Weight = unread || row.IsSelected ? Tokens.Semibold : Tokens.Regular };
+        void Paint() => name.FontWeight = new Windows.UI.Text.FontWeight { Weight = unread || row.IsSelected ? Tokens.Medium : Tokens.Regular };
         Paint();
         long? subscription = null;
         name.Loaded += (_, _) => { Paint(); subscription ??= row.RegisterPropertyChangedCallback(ListViewItem.IsSelectedProperty, (_, _) => Paint()); };

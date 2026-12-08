@@ -161,7 +161,7 @@ final class ChatQueueCard: UIView {
             rest.spacing = stack.spacing
             rest.translatesAutoresizingMaskIntoConstraints = false
             let scroll = UIScrollView()
-            scroll.showsVerticalScrollIndicator = true
+            scroll.showsVerticalScrollIndicator = false
             scroll.addSubview(rest)
             let fit = scroll.heightAnchor.constraint(equalTo: rest.heightAnchor)
             fit.priority = .defaultHigh

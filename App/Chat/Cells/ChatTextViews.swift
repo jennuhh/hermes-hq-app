@@ -524,9 +524,8 @@ final class BlockView: UIView, UIScrollViewDelegate {
         }
         // Sideways for wide tables and unwrapped code; up and down inside an opened code clamp.
         scroll.isScrollEnabled = placed.contentWidth > tf.width + 0.5 || (placed.codeOpen == true && placed.contentHeight > tf.height + 0.5)
-        // A table's edge fades say it goes on; the system's bar would sit on its last row.
-        let isTable: Bool = { if case .table = placed.block { return true } else { return false } }()
-        scroll.showsHorizontalScrollIndicator = !isTable && scroll.isScrollEnabled && placed.contentWidth > tf.width + 0.5
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.showsVerticalScrollIndicator = false
         scroll.contentOffset = CGPoint(x: max(0, min(offset.x, scroll.contentSize.width - scroll.bounds.width)),
                                        y: placed.codeOpen == true ? max(0, min(offset.y, scroll.contentSize.height - scroll.bounds.height)) : 0)
         setPieces(placed.pieces, width: placed.layoutWidth)

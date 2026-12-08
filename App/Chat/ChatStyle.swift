@@ -130,10 +130,9 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         table = HQFont.monoDigitFace(ofSize: chatFootnote.pointSize, weight: w(.regular))
         tableBold = HQFont.monoDigitFace(ofSize: chatFootnote.pointSize, weight: w(DeviceWord.isMac ? .medium : .semibold))
         tableLineHeight = (chatFootnote.pointSize * 1.4).rounded(.up)
-        // [type] Flatter headings on Mac (1.18× / 1.08× / 1.0×): with font smoothing off, semibold anchors headings
-        // cleanly without looking heavy while inline bold stays at medium.
-        let headingScales: [CGFloat] = DeviceWord.isMac ? [1.18, 1.08, 1.0] : [1.2, 1.1, 1.0]
-        headings = headingScales.map { HQFont.face(ofSize: (body.pointSize * $0).rounded(), weight: w(.semibold)) }
+        // [type] Flatter headings across iOS, iPad, and Mac (1.18× / 1.08× / 1.0×): semibold anchors headings cleanly
+        // without dominating prose.
+        headings = [1.18, 1.08, 1.0].map { HQFont.face(ofSize: (body.pointSize * $0).rounded(), weight: w(.semibold)) }
         time = capped(.caption2, 20, tabular: true)
         timeBold = capped(.caption2, 20, weight: .semibold)
         timeLineHeight = (time.pointSize * 1.15).rounded(.up)
