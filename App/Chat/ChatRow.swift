@@ -725,27 +725,10 @@ nonisolated enum ChatRowBuilder {
             }
             if m.job != nil, text.hasSuffix(Hydration.silentRunText) { return }   // [updates] a silent scheduled run
             if let sender = m.sender, let job = m.job {
-                // [alerts] Scheduled watcher deliveries (Slack, email, GitHub, calendar, ops, …) render as rich alert cards,
-                // keeping any bot commentary paired on the card alongside the actual message preview.
-                if let batch = MessageAlertCards.extractPlainTextBatch(text) {
-                    if batch.alerts.count == 1 {
-                        var alert = batch.alerts[0]
-                        let extraNote = [batch.before, batch.after].filter { !$0.isEmpty }.joined(separator: "\n\n")
-                        if !extraNote.isEmpty && alert.note.isEmpty { alert.note = extraNote }
-                        rows.append(PromptRows.alertRow(alert,
-                                                        rowId: MessageAlertCards.rowId(messageId: m.id, suffix: "cron"),
-                                                        messageId: m.id, input: input))
-                    } else {
-                        for (j, alert) in batch.alerts.enumerated() {
-                            rows.append(PromptRows.alertRow(alert,
-                                                            rowId: MessageAlertCards.rowId(messageId: m.id, suffix: "cron_\(j)"),
-                                                            messageId: m.id, input: input))
-                        }
-                    }
-                    return
-                }
                 // [transcript] A cron run: one line, "Inbox watch: 1 new inbound email", that opens on the whole report,
                 // as a delivery's row. Drawn as a bubble its report filled the chat (owner, 2026-10-23).
+                // Never expand cron hand-off inputs into rich alert cards: the bot's own reply right below is what
+                // renders the alert card (or stays [SILENT]), preventing duplicate cards with differing wording.
                 let id = "\(m.id)|cr"
                 let expanded = input.expanded.contains(id)
                 let title = DeliveryRows.title(sender: CronDeliveries.jobName(job, bot: sender.name),
