@@ -46,6 +46,8 @@ nonisolated struct SidebarSessionRow: Codable, Sendable, Hashable, Identifiable 
     /// The sign-in Hermes stamped on the chat (`user_id`: "nous:<id>", "basic:<username>" for the old password sign-in),
     /// so a refused edit can say whose it is (SessionActionText.refused(owner:)). Optional: older caches lack it.
     var userId: String?
+    /// [v1.0.0] Explicit project id returned on `StoredSessionRow` / `ProjectTreeSession` (`project_id`).
+    var projectId: String? = nil
 
     init(id: String, profile: String, title: String? = nil, preview: String? = nil, source: String? = nil,
          lastActive: Double? = nil, messageCount: Int? = nil, pinned: Bool? = nil, unread: Bool? = nil, hidden: Bool? = nil) {
@@ -89,6 +91,7 @@ nonisolated struct SidebarSessionRow: Codable, Sendable, Hashable, Identifiable 
         handoffState = RosterText.trimmed(o["handoff_state"])
         // [/sessions-m9]
         userId = RosterText.trimmed(o["user_id"])
+        projectId = RosterText.trimmed(o["project_id"])
     }
 
     /// Live work can still be keyed by a previous segment after compaction. An ordinary fork's parent is not an alias.

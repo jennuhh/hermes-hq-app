@@ -64,6 +64,33 @@ public sealed class WorkingLedgerWatch : IDisposable
     /// Stored session IDs the gateway runs a turn in right now, as last read.
     public IReadOnlySet<string> StoredIds { get { lock (_gate) return new HashSet<string>(_storedIds, StringComparer.Ordinal); } }
 
+    /// [v1.0.0] Live task descriptor inside `SubagentRosterEntry.tasks`.
+    public sealed record SubagentRosterTask(string SubagentId, string Goal, string Status, double StartedAt)
+    {
+        public static SubagentRosterTask? Read(JsonNode? node)
+        {
+            var id = node?.Text("subagent_id");
+            if (string.IsNullOrEmpty(id)) return null;
+            return new SubagentRosterTask(
+                id,
+                node?.Str("goal") ?? "",
+                node?.Text("status") ?? "running",
+                node?.Num("started_at") ?? 0);
+        }
+    }
+
+    /// [v1.0.0] Per-session counts and live subagent tasks returned by `subagent.roster`.
+    public sealed record RosterWorkEntry(int Subagents, int Background, IReadOnlyList<SubagentRosterTask> Tasks);
+
+    private Dictionary<string, Dictionary<string, RosterWorkEntry>> _rosterWorkByProfile = new(StringComparer.Ordinal);
+    private Dictionary<string, RosterWorkEntry> _rosterWork = new(StringComparer.Ordinal);
+
+    /// [v1.0.0] Snapshot of live subagent counts & tasks by stored session id.
+    public IReadOnlyDictionary<string, RosterWorkEntry> RosterWork
+    {
+        get { lock (_gate) return new Dictionary<string, RosterWorkEntry>(_rosterWork, StringComparer.Ordinal); }
+    }
+
     /// Stored session IDs holding a running background command or helper, by `subagent.roster`.
     /// Not cut by `TurnEnded`: a turn's end doesn't end its background work.
     public IReadOnlySet<string> BackgroundIds { get { lock (_gate) return new HashSet<string>(_backgroundIds, StringComparer.Ordinal); } }
@@ -174,11 +201,13 @@ public sealed class WorkingLedgerWatch : IDisposable
             _wanted = false;
             toCancel = _loopCts;
             _loopCts = null;
-            changed = _storedIds.Count > 0 || _backgroundIds.Count > 0;
+            changed = _storedIds.Count > 0 || _backgroundIds.Count > 0 || _rosterWork.Count > 0;
             _storedIds.Clear();
             _storedByProfile.Clear();
             _backgroundIds.Clear();
             _backgroundByProfile.Clear();
+            _rosterWork.Clear();
+            _rosterWorkByProfile.Clear();
             _lastByRoute.Clear();
         }
         CancelQuietly(toCancel);
@@ -312,13 +341,17 @@ public sealed class WorkingLedgerWatch : IDisposable
         if (names.Count == 0) return;
 
         Dictionary<string, HashSet<string>> next;
+        Dictionary<string, Dictionary<string, RosterWorkEntry>> nextWork;
         lock (_gate)
         {
             next = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            nextWork = new Dictionary<string, Dictionary<string, RosterWorkEntry>>(StringComparer.Ordinal);
             foreach (var name in names)
             {
                 if (_backgroundByProfile.TryGetValue(name, out var existing))
                     next[name] = new HashSet<string>(existing, StringComparer.Ordinal);
+                if (_rosterWorkByProfile.TryGetValue(name, out var work))
+                    nextWork[name] = new Dictionary<string, RosterWorkEntry>(work, StringComparer.Ordinal);
             }
         }
 
@@ -330,12 +363,15 @@ public sealed class WorkingLedgerWatch : IDisposable
             {
                 var answer = await _rpcCall("subagent.roster", parameters, ct).ConfigureAwait(false);
                 lock (_gate) _rosterMissingSince = null;
-                next[name] = ParseRosterIds(answer);
+                var parsedWork = ParseRosterWork(answer);
+                nextWork[name] = parsedWork;
+                next[name] = new HashSet<string>(parsedWork.Keys, StringComparer.Ordinal);
             }
             catch (GatewayException e) when (BackgroundProcessesApi.IsMethodNotFound(e))
             {
                 lock (_gate) _rosterMissingSince = Now();
                 next.Clear();
+                nextWork.Clear();
                 break;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -352,14 +388,40 @@ public sealed class WorkingLedgerWatch : IDisposable
         if (ct.IsCancellationRequested) return;
 
         var union = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var set in next.Values) union.UnionWith(set);
+        var mergedWork = new Dictionary<string, RosterWorkEntry>(StringComparer.Ordinal);
+        foreach (var perProfile in nextWork.Values)
+        {
+            foreach (var (sid, entry) in perProfile)
+            {
+                union.Add(sid);
+                if (mergedWork.TryGetValue(sid, out var cur))
+                {
+                    var tasks = new List<SubagentRosterTask>(cur.Tasks);
+                    var seen = new HashSet<string>(tasks.Select(t => t.SubagentId), StringComparer.Ordinal);
+                    foreach (var task in entry.Tasks)
+                        if (seen.Add(task.SubagentId)) tasks.Add(task);
+                    mergedWork[sid] = new RosterWorkEntry(cur.Subagents + entry.Subagents, cur.Background + entry.Background, tasks);
+                }
+                else
+                {
+                    mergedWork[sid] = entry;
+                }
+            }
+        }
 
         bool changed;
         lock (_gate)
         {
             _backgroundByProfile = next;
-            changed = !union.SetEquals(_backgroundIds);
-            if (changed) _backgroundIds = union;
+            _rosterWorkByProfile = nextWork;
+            var workChanged = _rosterWork.Count != mergedWork.Count
+                || mergedWork.Any(kv => !_rosterWork.TryGetValue(kv.Key, out var cur)
+                    || cur.Subagents != kv.Value.Subagents
+                    || cur.Background != kv.Value.Background
+                    || !cur.Tasks.SequenceEqual(kv.Value.Tasks));
+            _rosterWork = mergedWork;
+            changed = !union.SetEquals(_backgroundIds) || workChanged;
+            if (!union.SetEquals(_backgroundIds)) _backgroundIds = union;
         }
         if (changed) Changed?.Invoke();
     }
@@ -374,6 +436,24 @@ public sealed class WorkingLedgerWatch : IDisposable
             if (row?.Text("id") is { } id) outSet.Add(id);
         }
         return outSet;
+    }
+
+    /// [v1.0.0] Parses `{"sessions": [{"session_id", "subagents", "background", "tasks": [...]}]}` into per-session entries.
+    public static Dictionary<string, RosterWorkEntry> ParseRosterWork(JsonNode? json)
+    {
+        var outMap = new Dictionary<string, RosterWorkEntry>(StringComparer.Ordinal);
+        if (json.Get("sessions") is not JsonArray rows) return outMap;
+        foreach (var row in rows)
+        {
+            var id = row?.Text("session_id");
+            if (string.IsNullOrEmpty(id)) continue;
+            var tasks = (row.Arr("tasks") ?? []).Select(SubagentRosterTask.Read).OfType<SubagentRosterTask>().ToList();
+            var subagents = Math.Max((int)Math.Max(0, row?.Int("subagents") ?? 0), tasks.Count);
+            var background = (int)Math.Max(0, row?.Int("background") ?? 0);
+            if (subagents > 0 || background > 0 || tasks.Count > 0)
+                outMap[id] = new RosterWorkEntry(subagents, background, tasks);
+        }
+        return outMap;
     }
 
     /// `{"sessions": [{"session_id", "subagents", "background"}]}` → stored IDs with either count > 0.

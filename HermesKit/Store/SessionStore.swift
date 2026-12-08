@@ -533,7 +533,7 @@ final class SessionStore {
     @ObservationIgnored private var lastReadDuration: Duration = .zero
     /// The gateway 404s the batched route: read the three slices instead (remembered for this store's life).
     @ObservationIgnored private var sidebarRouteMissing = false
-    @ObservationIgnored private var throttle: ChangeThrottle?
+    @ObservationIgnored var throttle: ChangeThrottle?
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var readInFlight: Task<Void, Never>?
     /// The read in flight may end at the probe without a full read.
@@ -554,6 +554,11 @@ final class SessionStore {
     /// [perf] A pull always ends with a notify (it ends the spinner), even when the answer matches the last one; a
     /// reconnect, poll or event read with the same answer stays quiet.
     @ObservationIgnored private var forceNextNotify = false
+    /// [v1.0.0] Broadcast deduplication & sequence tracking for delta `sessions.changed` / `projects.changed`.
+    @ObservationIgnored var lastSessionsBroadcastId: String?
+    @ObservationIgnored var lastProjectsBroadcastId: String?
+    @ObservationIgnored var profileSessionsSeq: [String: Int] = [:]
+    @ObservationIgnored var profileProjectsSeq: [String: Int] = [:]
 
     private struct UnreadWrite {
         var token: Int
@@ -623,7 +628,7 @@ final class SessionStore {
         AppLog.trace("sessions", "store start: \(recents.count) recents, \(cron.count) cron, \(messaging.count) messaging from cache")
         let client = self.client
         eventsTask = Task { [weak self] in
-            for await event in client.events(matching: ["sessions.changed", "session.info", "message.complete", "gateway.ready"]) {
+            for await event in client.events(matching: ["sessions.changed", "projects.changed", "session.info", "message.complete", "gateway.ready"]) {
                 guard let self else { return }
                 self.handle(event)
             }
@@ -1258,7 +1263,9 @@ final class SessionStore {
         guard !stopped else { return }
         switch event.type {
         case "sessions.changed":
-            throttle?.mark()
+            handleSessionsChanged(event.payload)
+        case "projects.changed":
+            handleProjectsChanged(event.payload)
         case "session.info":
             guard !event.replayed, !event.sessionId.isEmpty else { break }
             // Never guess a runtime's owner, particularly where two profiles share a stored id.

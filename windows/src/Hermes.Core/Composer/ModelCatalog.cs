@@ -10,7 +10,26 @@ public sealed record ModelChoice(string Id, string Name, string Provider, string
     public string Key => ModelPrefs.Key(Provider, Id);
 }
 
-public sealed record ModelCapabilities(bool? Fast, bool? Reasoning, bool? CanDisableReasoning);
+public sealed record ModelCapabilities(
+    bool? Fast,
+    bool? Reasoning,
+    bool? CanDisableReasoning,
+    bool? Ultrafast = null,
+    bool? Daybreak = null,
+    int? ContextWindow = null,
+    IReadOnlyList<string>? ReasoningEfforts = null)
+{
+    /// Normalized non-empty reasoning efforts when advertised by the gateway (null when absent).
+    public IReadOnlyList<string>? SupportedReasoningEfforts
+    {
+        get
+        {
+            if (ReasoningEfforts is null) return null;
+            var cleaned = ReasoningEfforts.Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
+            return cleaned.Count == 0 ? null : cleaned;
+        }
+    }
+}
 
 /// One provider of the gateway's model catalog (`model.options`, spec 1x §3.1; HermesKit/Chat/ModelCatalog.swift).
 public sealed record ModelProviderRow
@@ -60,7 +79,19 @@ public sealed record ModelOptions(IReadOnlyList<ModelProviderRow> Providers, str
             if (row.Str("slug") is not { } slug) continue;
             var caps = new Dictionary<string, ModelCapabilities>();
             foreach (var (id, v) in row.Obj("capabilities") ?? [])
-                caps[id] = new ModelCapabilities(v.Bool("fast"), v.Bool("reasoning"), v.Bool("can_disable_reasoning"));
+            {
+                var ctx = v.Int("context_window") is { } cw and > 0 ? (int)cw : (int?)null;
+                IReadOnlyList<string>? efforts = v.Arr("reasoning_efforts") is { } ea
+                    ? [.. ea.Select(J.AsString).OfType<string>()] : null;
+                caps[id] = new ModelCapabilities(
+                    v.Bool("fast"),
+                    v.Bool("reasoning"),
+                    v.Bool("can_disable_reasoning"),
+                    v.Bool("ultrafast"),
+                    v.Bool("daybreak"),
+                    ctx,
+                    efforts);
+            }
             var pricing = new Dictionary<string, ModelPrice>();
             foreach (var (id, v) in row.Obj("pricing") ?? [])
                 if (ModelPrice.Parse(v) is { } price) pricing[id] = price;

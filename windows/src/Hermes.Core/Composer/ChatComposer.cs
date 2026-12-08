@@ -110,6 +110,7 @@ public sealed partial class ChatComposer : IQueueHost, IDisposable
     string IQueueHost.BeginSteer(string shown) => Session.BeginSteer(shown);
     Task<(SteerOutcome Outcome, bool Unsupported)> IQueueHost.FinishSteerAsync(string localId, string text) =>
         Session.RedirectAsync(localId, text);
+    Task IQueueHost.ResumeServerQueueAsync() => Session.ResumeQueueAsync();
 
     // ------------------------------------------------------------------ sending
 

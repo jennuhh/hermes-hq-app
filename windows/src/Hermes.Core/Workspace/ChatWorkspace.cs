@@ -37,6 +37,11 @@ public interface IWorkspaceRest
     /// GET `path` into `file`, streamed, up to `ceiling` bytes. Throws GatewayException ("http", "too-large") on failure.
     Task DownloadToFileAsync(string path, IReadOnlyList<KeyValuePair<string, string>> query, string file, long ceiling,
         CancellationToken ct);
+
+    /// [v1.0.0] POST JSON `body` to `path` with `query` (used by `/api/fs/rename`).
+    Task<(int Status, string Body)> PostJsonAsync(string path, IReadOnlyList<KeyValuePair<string, string>> query,
+        JsonNode body, CancellationToken ct) =>
+        Task.FromResult((501, """{"code":"rename_backend_unsupported","detail":"POST not supported by this rest transport."}"""));
 }
 
 /// The gateway's REST lane for the pages.
@@ -51,6 +56,13 @@ public sealed class SessionWorkspaceRest(GatewaySession session) : IWorkspaceRes
 
     public Task DownloadToFileAsync(string path, IReadOnlyList<KeyValuePair<string, string>> query, string file, long ceiling,
         CancellationToken ct) => session.DownloadToFileAsync(path, query, file, ceiling, null, ct);
+
+    public async Task<(int Status, string Body)> PostJsonAsync(string path, IReadOnlyList<KeyValuePair<string, string>> query,
+        JsonNode body, CancellationToken ct)
+    {
+        var a = await session.SendAsync(HttpMethod.Post, path, query, body, null, ct: ct);
+        return (a.Status, a.Body);
+    }
 }
 
 /// The chat's folder reads, over REST with the bot's profile (HermesKit/Chat/ChatWorkspace.swift, plus the More pages'
@@ -140,6 +152,37 @@ public sealed class ChatWorkspace(IWorkspaceRest rest, string? profile)
         var json = await ReadAsync("/api/git/review/diff",
             [("path", directory), ("file", file.Path), ("scope", "uncommitted"), ("staged", file.Staged ? "true" : "false")], ct);
         return json.Str("diff") ?? "";
+    }
+
+    /// [v1.0.0] Renames a workspace file or directory in place (`POST /api/fs/rename`).
+    public async Task<string> RenameAsync(string path, string newName, CancellationToken ct = default)
+    {
+        var body = new JsonObject { ["path"] = path, ["name"] = newName };
+        var (status, text) = await rest.PostJsonAsync("/api/fs/rename", Query(), body, ct);
+        if (status == 501)
+            throw new WorkspaceReadException(Detail(text) ?? "Renaming files isn’t supported on this workspace filesystem.");
+        if (status is < 200 or >= 300)
+            throw new GatewayException("http", Detail(text) ?? "The gateway couldn’t do that.", status, text);
+        var json = J.Parse(text);
+        if (json.Bool("ok") == false && Detail(text) is { } err) throw new WorkspaceReadException(err);
+        return json.Text("path") ?? path;
+    }
+
+    /// [v1.0.0] Lightweight file change metadata without reading bytes (`GET /api/fs/stat`).
+    public async Task<FsStatResult?> StatAsync(string path, string? sessionId = null, CancellationToken ct = default)
+    {
+        var items = string.IsNullOrWhiteSpace(sessionId)
+            ? new (string, string)[] { ("path", path) }
+            : new (string, string)[] { ("path", path), ("session_id", sessionId) };
+        try { return FsStatResult.Read(await ReadAsync("/api/fs/stat", items, ct)); }
+        catch (GatewayException e) when (e.Status == 404) { return null; }
+    }
+
+    /// [v1.0.0] Reads `fs_rename` / `fs_rename_pending` capability flags from `GET /api/status`.
+    public async Task<FsRenameCapability> RenameCapabilityAsync(CancellationToken ct = default)
+    {
+        try { return FsRenameCapability.Read(await ReadAsync("/api/status", [], ct)); }
+        catch (Exception e) when (e is not OperationCanceledException) { return FsRenameCapability.Unsupported; }
     }
 
     /// The gateway's own default folder (`GET /api/fs/default-cwd`), the root's last choice.

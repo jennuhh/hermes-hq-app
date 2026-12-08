@@ -47,8 +47,14 @@ public sealed class RpcConnection : IAsyncDisposable
     private int _socketEpoch;
     private long _capabilitiesId = -1;
     private long _identityCapabilitiesId = -1;
+    private long _helloId = -1;
+    private List<string> _helloSessions = [];
+    private int _helloEpoch;
     private volatile bool _declinesNotShown;
     private volatile bool _supportsClientActivity;
+    private volatile bool _supportsProjectSessionsPaging;
+    private volatile bool _supportsDeviceBridge;
+    private string? _skinEtag;
     private volatile bool _socketReady;
     private volatile bool _heartbeatLapsed;
     // [authority] This socket's gateway.ready named the session authority; each session's latest turn.
@@ -103,6 +109,14 @@ public sealed class RpcConnection : IAsyncDisposable
     public bool DeclinesNotShown => _declinesNotShown;
     /// The current socket's client.capabilities answer said client_activity: true (Hermes 0.23.4+).
     public bool SupportsClientActivity => _supportsClientActivity;
+    /// [v1.0.0] The current socket's client.capabilities / client.hello answer said project_sessions_paging: true.
+    public bool SupportsProjectSessionsPaging => _supportsProjectSessionsPaging;
+    /// [v1.0.0] The current socket's client.capabilities / client.hello answer said device_bridge: true.
+    public bool SupportsDeviceBridge => _supportsDeviceBridge;
+    /// [v1.0.0] Latest skin_etag from gateway.ready or client.hello.
+    public string? SkinEtag => _skinEtag;
+    /// [v1.0.0] Optional Windows local execution descriptor advertised in client.capabilities / client.hello (`device`).
+    public Func<JsonObject?>? DeviceDescriptorProvider { get; set; }
 
     /// Reports active-session visibility via `client.activity` when supported by the connected gateway.
     public async Task ReportClientActivityAsync(ClientActivityReport report, CancellationToken ct = default)
@@ -332,6 +346,10 @@ public sealed class RpcConnection : IAsyncDisposable
     private void MarkSocketGone()
     {
         _socketReady = false;
+        Interlocked.Exchange(ref _helloId, -1);
+        _helloSessions = [];
+        _supportsProjectSessionsPaging = false;
+        _supportsDeviceBridge = false;
         lock (_readyGate)
             if (_ready.Task.IsCompleted) _ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -400,37 +418,50 @@ public sealed class RpcConnection : IAsyncDisposable
                             (restarted, toReplay) = _replayBook.Ready(epoch);
                             _epoch = epoch;
                         }
+                        if (ev.Payload.Text("skin_etag") is { } readyEtag) _skinEtag = readyEtag;
                         if (ev.Payload.Bool("heartbeat") == true) heartbeat ??= HeartbeatAsync(ws, socketLife);
-                        // [questions] client.capabilities first, before the replay and before any caller may send.
-                        if (ServerRequestsEnabled)
-                        {
-                            var capId = Interlocked.Increment(ref _nextId);
-                            Interlocked.Exchange(ref _capabilitiesId, capId);
-                            try
-                            {
-                                await SendFrameAsync(new JsonObject
-                                {
-                                    ["jsonrpc"] = "2.0", ["id"] = capId, ["method"] = "client.capabilities",
-                                    ["params"] = new JsonObject { ["server_requests"] = true },
-                                }, socketLife.Token);
-                            }
-                            catch (GatewayException) { }
-                        }
-                        // [v0.23.4] Separate client identity announcement so older gateways rejecting `client` keep server_requests active.
-                        {
-                            var idCapId = Interlocked.Increment(ref _nextId);
-                            Interlocked.Exchange(ref _identityCapabilitiesId, idCapId);
-                            try
-                            {
-                                await SendFrameAsync(new JsonObject
-                                {
-                                    ["jsonrpc"] = "2.0", ["id"] = idCapId, ["method"] = "client.capabilities",
-                                    ["params"] = new JsonObject { ["client"] = ClientIdentity.Current().ToJson() },
-                                }, socketLife.Token);
-                            }
-                            catch (GatewayException) { }
-                        }
                         var currentEpoch = Volatile.Read(ref _socketEpoch);
+                        var resumedHandshake = ev.Payload.Bool("resumed_handshake") == true;
+                        if (resumedHandshake && ServerRequestsEnabled)
+                        {
+                            // [v1.0.0] Single-RTT `client.hello` folds capabilities + watermarks + deduped open_requests.
+                            var watermarks = new Dictionary<string, long>(StringComparer.Ordinal);
+                            var epochs = new Dictionary<string, string>(StringComparer.Ordinal);
+                            foreach (var s in toReplay)
+                            {
+                                if (_replayBook.CursorFor(s) is { } seq) watermarks[s] = seq;
+                                if (!string.IsNullOrEmpty(epoch)) epochs[s] = epoch;
+                            }
+                            var helloId = Interlocked.Increment(ref _nextId);
+                            _helloSessions = toReplay;
+                            _helloEpoch = currentEpoch;
+                            Interlocked.Exchange(ref _helloId, helloId);
+                            var helloParams = ClientHelloWire.BuildParams(
+                                serverRequests: true,
+                                device: DeviceDescriptorProvider?.Invoke(),
+                                replayEpoch: epoch,
+                                watermarks: watermarks,
+                                sessionEpochs: epochs);
+                            try
+                            {
+                                await SendFrameAsync(new JsonObject
+                                {
+                                    ["jsonrpc"] = "2.0", ["id"] = helloId, ["method"] = "client.hello",
+                                    ["params"] = helloParams,
+                                }, socketLife.Token);
+                            }
+                            catch (GatewayException) { }
+                            _socketReady = true;
+                            onReady();
+                            EverOpen = true;
+                            FailedDials = 0;
+                            LastFailure = null;
+                            SetState(ConnectionState.Open);
+                            _ready.TrySetResult();
+                            Deliver(Reconnected, restarted, nameof(Reconnected));
+                            continue;
+                        }
+                        await SendLegacyCapabilitiesAsync(socketLife.Token);
                         _socketReady = true;
                         onReady();
                         EverOpen = true;
@@ -481,16 +512,66 @@ public sealed class RpcConnection : IAsyncDisposable
                 // A response to one of ours (numeric id). Other string ids are heartbeat answers.
                 if (obj.Get("id") is JsonValue idv && idv.TryGetValue(out long id))
                 {
+                    if (Interlocked.CompareExchange(ref _helloId, -1, id) == id)
+                    {
+                        var sessions = _helloSessions;
+                        var hEpoch = _helloEpoch;
+                        _helloSessions = [];
+                        if (obj.Obj("error") == null && ClientHelloResult.Parse(obj.Get("result")) is { } hello)
+                        {
+                            ApplyCapabilities(hello.Capabilities);
+                            if (hello.SkinEtag is { Length: > 0 } etag) _skinEtag = etag;
+                            var handled = new HashSet<string>(StringComparer.Ordinal);
+                            lock (_deliverGate)
+                            {
+                                if (Volatile.Read(ref _socketEpoch) == hEpoch)
+                                {
+                                    foreach (var w in hello.PerSessionReplay)
+                                    {
+                                        handled.Add(w.SessionId);
+                                        foreach (var evNode in w.Events)
+                                        {
+                                            var ev = new RpcEvent(evNode.Str("type") ?? "", evNode.Str("session_id") ?? w.SessionId, evNode.Get("payload"), evNode.Int("seq"))
+                                                { Generation = AuthorityWire.Generation(evNode) };
+                                            if (_replayBook.Replayed(ev) is not { } accepted) continue;
+                                            NoteGeneration(accepted.Generation, accepted.SessionId);
+                                            Deliver(Event, accepted, nameof(Event));
+                                        }
+                                        if (w.Truncated || w.SnapshotRequired)
+                                            Deliver(Event, new RpcEvent("hq.replay_truncated", w.SessionId, null, null), nameof(Event));
+                                        DrainParkedLocked(w.SessionId);
+                                    }
+                                    foreach (var s in sessions)
+                                        if (!handled.Contains(s)) DrainParkedLocked(s);
+                                }
+                            }
+                            foreach (var req in hello.OpenRequests)
+                            {
+                                if (req.Text("id") is not { } reqId || req.Text("method") is not { } reqMethod) continue;
+                                var reqParams = req.Obj("params") ?? new JsonObject();
+                                var reqSid = reqParams.Str("session_id") ?? req.Str("session_id") ?? "";
+                                Deliver(ServerRequest, new ServerRequest(reqId, reqMethod, reqParams, reqSid, true, hEpoch), nameof(ServerRequest));
+                            }
+                        }
+                        else
+                        {
+                            // Same-socket fallback when gateway returns -32601 or rejects client.hello
+                            await SendLegacyCapabilitiesAsync(socketLife.Token);
+                            if (sessions.Count > 0) _ = ReplayAsync(sessions, hEpoch);
+                        }
+                        continue;
+                    }
                     if (Interlocked.CompareExchange(ref _capabilitiesId, -1, id) == id)
                     {
-                        var res = obj.Obj("result");
-                        _declinesNotShown = res.Bool("declines_not_shown") == true; // -32601: stays false
-                        if (res.Bool("client_activity") == true) _supportsClientActivity = true;
+                        ApplyCapabilities(ClientCapabilitiesSummary.Parse(obj.Obj("result")));
                         continue;
                     }
                     if (Interlocked.CompareExchange(ref _identityCapabilitiesId, -1, id) == id)
                     {
-                        if (obj.Obj("result").Bool("client_activity") == true) _supportsClientActivity = true;
+                        var summary = ClientCapabilitiesSummary.Parse(obj.Obj("result"));
+                        if (summary.ClientActivity) _supportsClientActivity = true;
+                        if (summary.ProjectSessionsPaging) _supportsProjectSessionsPaging = true;
+                        if (summary.DeviceBridge) _supportsDeviceBridge = true;
                         continue;
                     }
                     // Taken out first (GatewayConnection.swift `settle`): the close's sweep can't fail it after this.
@@ -629,6 +710,47 @@ public sealed class RpcConnection : IAsyncDisposable
             {
                 if (!started[i]) ReleaseParked(sessions[i], socketEpoch);
             }
+        }
+    }
+
+    private void ApplyCapabilities(ClientCapabilitiesSummary summary)
+    {
+        _declinesNotShown = summary.DeclinesNotShown;
+        if (summary.ClientActivity) _supportsClientActivity = true;
+        if (summary.ProjectSessionsPaging) _supportsProjectSessionsPaging = true;
+        if (summary.DeviceBridge) _supportsDeviceBridge = true;
+    }
+
+    private async Task SendLegacyCapabilitiesAsync(CancellationToken ct)
+    {
+        if (ServerRequestsEnabled)
+        {
+            var capId = Interlocked.Increment(ref _nextId);
+            Interlocked.Exchange(ref _capabilitiesId, capId);
+            try
+            {
+                await SendFrameAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0", ["id"] = capId, ["method"] = "client.capabilities",
+                    ["params"] = new JsonObject { ["server_requests"] = true },
+                }, ct);
+            }
+            catch (GatewayException) { }
+        }
+        {
+            var idCapId = Interlocked.Increment(ref _nextId);
+            Interlocked.Exchange(ref _identityCapabilitiesId, idCapId);
+            var idParams = new JsonObject { ["client"] = ClientIdentity.Current().ToJson() };
+            if (DeviceDescriptorProvider?.Invoke() is { } dev) idParams["device"] = dev.DeepClone();
+            try
+            {
+                await SendFrameAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0", ["id"] = idCapId, ["method"] = "client.capabilities",
+                    ["params"] = idParams,
+                }, ct);
+            }
+            catch (GatewayException) { }
         }
     }
 

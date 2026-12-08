@@ -328,6 +328,9 @@ struct BillingPageView: View {
         } else {
             Section {
                 if let org = RosterText.trimmed(state["org_name"]) { InfoRow("Account", value: org) }
+                if let planState = SubscriptionPlanState.parse(state), let paid = planState.paidPlan {
+                    InfoRow("Plan Type", value: paid ? "Paid" : "Free")
+                }
                 if let balance = RosterText.trimmed(state["balance_display"]) {
                     InfoRow("Balance", value: BillingText.money(balance)).accessibilityIdentifier("billing.balance")
                 }

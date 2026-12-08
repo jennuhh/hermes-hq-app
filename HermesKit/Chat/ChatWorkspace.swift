@@ -107,4 +107,41 @@ nonisolated struct ChatWorkspace: Sendable {
                                                           ("staged", file.staged ? "true" : "false")])
         return json["diff"]?.string ?? ""
     }
+
+    /// [v1.0.0] Renames a workspace file or directory in place (`POST /api/fs/rename`).
+    /// Returns the renamed path; throws `MenusError` on 501 unsupported backend/filesystem or 4xx errors.
+    func rename(path: String, to newName: String) async throws -> String {
+        let body = try JSONValue.object(["path": .string(path), "name": .string(newName)]).encoded()
+        do {
+            let data = try await client.rest("POST", "/api/fs/rename", query: query([]), body: body)
+            let json = try ChatJSON.parse(data)
+            if let error = json["detail"]?.nonEmptyString ?? json["error"]?.nonEmptyString, json["ok"]?.bool == false {
+                throw MenusError(error)
+            }
+            return json["path"]?.nonEmptyString ?? path
+        } catch let http as HTTPError where http.status == 501 {
+            if let raw = http.body?.data(using: .utf8), let json = try? ChatJSON.parse(raw),
+               let detail = json["detail"]?.nonEmptyString {
+                throw MenusError(detail)
+            }
+            throw MenusError("Renaming files isn’t supported on this workspace filesystem.")
+        }
+    }
+
+    /// [v1.0.0] Lightweight file change metadata without reading bytes (`GET /api/fs/stat`).
+    func stat(_ path: String, sessionId: String? = nil) async throws -> FsStatResult? {
+        var items = [("path", path)]
+        if let sessionId, !sessionId.isEmpty { items.append(("session_id", sessionId)) }
+        do {
+            return FsStatResult.read(try await read("/api/fs/stat", items))
+        } catch let http as HTTPError where http.status == 404 {
+            return nil
+        }
+    }
+
+    /// [v1.0.0] Reads `fs_rename` / `fs_rename_pending` capability flags from `GET /api/status`.
+    func renameCapability() async -> FsRenameCapability {
+        guard let json = try? await read("/api/status", []) else { return .unsupported }
+        return FsRenameCapability.read(json)
+    }
 }

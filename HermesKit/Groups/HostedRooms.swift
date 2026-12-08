@@ -649,6 +649,27 @@ nonisolated enum HostedRoomLog {
         }
     }
 
+    /// [v1.0.0] Replaces the local roster of an idle hosted room while preserving the room and its history
+    /// (`groups.members.update { profile, room_id, event_id, expected_revision, members }`).
+    @discardableResult
+    func updateMembers(_ key: String, expectedRevision: Int, members: [JSONValue], eventId: String? = nil) async throws -> JSONValue {
+        guard let room = store.room(key), let ref = room.hosted else { return .null }
+        let params: JSONValue = [
+            "profile": .string(ref.owner),
+            "room_id": .string(ref.roomId),
+            "event_id": .string(eventId ?? Self.cancelId()),
+            "expected_revision": .number(Double(expectedRevision)),
+            "members": .array(members),
+        ]
+        do {
+            let result = try await client.call("groups.members.update", params, timeout: .seconds(20))
+            _ = await readState(key)
+            return result
+        } catch let error as RPCError {
+            throw BotWriteError(title: "Couldn’t Update Members of \(room.name)", reason: Self.words(error))
+        }
+    }
+
     func disband(_ key: String) async throws {
         guard let room = store.room(key), let ref = room.hosted else { return }
         do {

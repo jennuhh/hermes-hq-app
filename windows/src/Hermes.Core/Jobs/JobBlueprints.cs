@@ -31,7 +31,8 @@ public sealed record BlueprintField(string Name, string Type = "text", string La
     public override int GetHashCode() => HashCode.Combine(Name, Type, Label);
 }
 
-public sealed record Blueprint(string Key, string Title, string Description = "", string Category = "", IReadOnlyList<BlueprintField>? FieldList = null)
+public sealed record Blueprint(string Key, string Title, string Description = "", string Category = "",
+    IReadOnlyList<BlueprintField>? FieldList = null, IReadOnlyDictionary<string, string>? Prefill = null)
 {
     public IReadOnlyList<BlueprintField> Fields => FieldList ?? [];
 
@@ -41,10 +42,19 @@ public sealed record Blueprint(string Key, string Title, string Description = ""
         if (json is not JsonObject || JobJson.PgString(json.Get("key"))?.Trim() is not { Length: > 0 } key) return null;
         var named = JobJson.PgString(json.Get("title"))?.Trim() ?? "";
         var seen = new HashSet<string>();
+        Dictionary<string, string>? prefill = null;
+        if (json.Obj("prefill") is { } pf)
+        {
+            prefill = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (k, v) in pf)
+                if (JobJson.PgString(v) is { } s) prefill[k] = s;
+            if (prefill.Count == 0) prefill = null;
+        }
         return new Blueprint(key, named.Length == 0 ? JobWords.TitleCase(key) : named,
             JobJson.PgString(json.Get("description"))?.Trim() ?? "",
             JobJson.PgString(json.Get("category")) ?? "",
-            [.. (json.Arr("fields") ?? []).Select(BlueprintField.Parse).OfType<BlueprintField>().Where(f => seen.Add(f.Name))]);
+            [.. (json.Arr("fields") ?? []).Select(BlueprintField.Parse).OfType<BlueprintField>().Where(f => seen.Add(f.Name))],
+            prefill);
     }
 
     public static List<Blueprint> List(JsonNode? json)
@@ -84,13 +94,18 @@ public static partial class JobBlueprints
     /// A text default that describes what to type ("a product URL or exact flight/hotel/listing description").
     public static bool IsExampleDefault(BlueprintField field) => field.Type == "text" && ExampleDefault().IsMatch((field.DefaultValue ?? "").Trim());
 
-    /// The form's first values: each field's default, except the deliver slot's '' or 'origin' → 'local', and an example
-    /// default → ''.
+    /// The form's first values: server `Prefill` (v1.0.0) when supplied, else each field's default — except the deliver
+    /// slot's '' or 'origin' → 'local', and an example default → ''.
     public static Dictionary<string, string> InitialValues(Blueprint blueprint)
     {
         var out_ = new Dictionary<string, string>();
         foreach (var field in blueprint.Fields)
         {
+            if (blueprint.Prefill != null && blueprint.Prefill.TryGetValue(field.Name, out var prefilled))
+            {
+                out_[field.Name] = field.Name == DeliverField && (prefilled.Length == 0 || prefilled == "origin") ? "local" : prefilled;
+                continue;
+            }
             var seeded = field.DefaultValue ?? "";
             if (field.Name == DeliverField && (seeded.Length == 0 || seeded == "origin")) out_[field.Name] = "local";
             else if (IsExampleDefault(field)) out_[field.Name] = "";

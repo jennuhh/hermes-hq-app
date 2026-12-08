@@ -92,6 +92,77 @@ nonisolated struct HermesUpdateReceipt: Sendable, Equatable {
     }
 }
 
+// MARK: - Active work & structured control (v1.0.0)
+
+/// [v1.0.0] One in-flight work item reported by `GET /api/hermes/update/active-work` or
+/// `GET /api/actions/hermes-update/status` (`active_work`).
+nonisolated struct HermesUpdateActiveWorkItem: Sendable, Equatable, Identifiable {
+    var id: String
+    var profile: String?
+    var label: String
+    var kind: String?
+    var sessionId: String?
+    var detail: String?
+
+    init(id: String, profile: String? = nil, label: String, kind: String? = nil, sessionId: String? = nil, detail: String? = nil) {
+        self.id = id; self.profile = profile; self.label = label; self.kind = kind; self.sessionId = sessionId; self.detail = detail
+    }
+
+    init?(json: JSONValue) {
+        if let str = json.string?.trimmingCharacters(in: .whitespacesAndNewlines), !str.isEmpty {
+            self.init(id: str, label: str)
+            return
+        }
+        guard json.object != nil else { return nil }
+        let profile = json["profile"]?.pgString.flatMap { $0.isEmpty ? nil : $0 }
+        let sessionId = json["session_id"]?.pgString.flatMap { $0.isEmpty ? nil : $0 }
+        let kind = json["kind"]?.pgString.flatMap { $0.isEmpty ? nil : $0 }
+        let detail = (json["detail"]?.string ?? json["summary"]?.string ?? json["description"]?.string)
+            .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        let label = (json["label"]?.string ?? json["title"]?.string ?? detail ?? profile ?? sessionId ?? kind)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !label.isEmpty else { return nil }
+        let id = json["id"]?.pgString.flatMap { $0.isEmpty ? nil : $0 }
+            ?? [profile ?? "", kind ?? "", sessionId ?? "", label].filter { !$0.isEmpty }.joined(separator: ":")
+        self.init(id: id, profile: profile, label: label, kind: kind, sessionId: sessionId, detail: detail)
+    }
+}
+
+/// [v1.0.0] Snapshot from `GET /api/hermes/update/active-work`.
+nonisolated struct HermesUpdateActiveWork: Sendable, Equatable {
+    var items: [HermesUpdateActiveWorkItem]
+    var count: Int
+
+    static let empty = HermesUpdateActiveWork(items: [], count: 0)
+
+    init(items: [HermesUpdateActiveWorkItem], count: Int? = nil) {
+        self.items = items
+        self.count = count ?? items.count
+    }
+
+    init(json: JSONValue) {
+        let items = (json["active_work"]?.array ?? []).compactMap(HermesUpdateActiveWorkItem.init(json:))
+        self.items = items
+        self.count = json["count"]?.int ?? items.count
+    }
+
+    var isBusy: Bool { count > 0 || !items.isEmpty }
+}
+
+/// [v1.0.0] Structured reply from `POST /api/hermes/update`.
+nonisolated struct HermesUpdateStartResult: Sendable, Equatable {
+    var name: String
+    var actionId: String?
+    var alreadyRunning: Bool
+    var forced: Bool
+}
+
+/// [v1.0.0] Structured reply from `POST /api/hermes/update/cancel`.
+nonisolated struct HermesUpdateCancelResult: Sendable, Equatable {
+    var cancelled: Bool
+    var pendingExit: Bool
+}
+
 // MARK: - Refusals
 
 /// `POST /api/hermes/update` answered `ok:false`: the gateway won't update itself here. `command` is what to run instead
@@ -266,26 +337,45 @@ nonisolated struct HermesUpdateProgress: Sendable, Equatable {
     private(set) var finished = false
     private(set) var receipt: HermesUpdateReceipt?
     private(set) var lines: [String] = []
+    /// [v1.0.0] Structured update wait/cancel state from `GET /api/actions/hermes-update/status`.
+    private(set) var actionId: String?
+    private(set) var waitingForIdle = false
+    private(set) var canCancel = false
+    private(set) var cancelling = false
+    private(set) var cancelled = false
+    private(set) var waitRemainingSeconds: Int?
+    private(set) var activeWork: [HermesUpdateActiveWorkItem] = []
 
     init() {}
 
     mutating func read(_ status: GatewayActionStatus, at now: Date = Date()) {
         if !status.lines.isEmpty { lines = status.lines }
         if let receipt = status.receipt { self.receipt = receipt }
+        if let id = status.actionId { self.actionId = id }
+        waitingForIdle = status.waitingForIdle
+        canCancel = status.canCancel
+        cancelling = status.cancelling
+        cancelled = status.cancelled
+        waitRemainingSeconds = status.waitRemainingSeconds
+        activeWork = status.activeWork
         var next = HermesUpdateLog.stage(lines)
+        if status.waitingForIdle { next = max(next, .drain) }
         if let found = HermesUpdateLog.drain(lines) {
             if drain == nil || drain?.budget != found.budget || drain?.profiles != found.profiles { drainSeenAt = now; drainDeadline = now.addingTimeInterval(Double(found.budget)) }
             if let left = found.left, left != drain?.left { drainDeadline = now.addingTimeInterval(Double(left)) }
             drain = found
         }
+        if let remaining = status.waitRemainingSeconds {
+            drainDeadline = now.addingTimeInterval(Double(max(0, remaining)))
+        }
         // Back after a gap the install had started: the restart happened.
         if sawGap, next >= .install || stage >= .install { next = max(next, .restart) }
-        if !status.running, status.exitCode != nil || status.receipt?.outcome.map({ $0 != "running" }) == true {
+        if !status.running, status.exitCode != nil || status.cancelled || status.receipt?.outcome.map({ $0 != "running" }) == true {
             finished = true
-            exitCode = status.exitCode ?? (status.receipt?.succeeded == true ? 0 : 1)
+            exitCode = status.exitCode ?? (status.cancelled ? 1 : (status.receipt?.succeeded == true ? 0 : 1))
             // [macpass-tools] Mac full pass 2026-11-14 (round 3): a failed run stays on the step it stopped on (the sheet
             // marks that one failed); it used to jump to the end, ticking Install and Restart for an install that broke.
-            if exitCode == 0, receipt?.failed != true { next = .done }
+            if exitCode == 0, !status.cancelled, receipt?.failed != true { next = .done }
         }
         stage = max(stage, next)
     }
@@ -441,19 +531,56 @@ nonisolated struct HermesUpdateAPI: Sendable {
         return check
     }
 
+    /// [v1.0.0] Pre-flight check for active turns/tasks that would hold an in-place update (`GET /api/hermes/update/active-work`).
+    /// Returns `.empty` on older gateways (404).
+    func activeWork() async throws -> HermesUpdateActiveWork {
+        do {
+            return HermesUpdateActiveWork(json: try await endpoint.json("GET", "/api/hermes/update/active-work", query: [], body: nil, timeout: 15))
+        } catch let error as HTTPError where error.status == 404 {
+            return .empty
+        }
+    }
+
     /// `POST /api/hermes/update` → the action's name; throws `HermesUpdateRefusal` for `ok:false`.
-    func start() async throws -> String {
-        let answer = try await endpoint.json("POST", "/api/hermes/update", query: [], body: nil, timeout: 30)
+    func start(force: Bool = false, escalate: Bool = false, actionId: String? = nil) async throws -> String {
+        try await startDetailed(force: force, escalate: escalate, actionId: actionId).name
+    }
+
+    /// [v1.0.0] `POST /api/hermes/update` with structured options (`force`, `escalate`, `action_id`).
+    func startDetailed(force: Bool = false, escalate: Bool = false, actionId: String? = nil) async throws -> HermesUpdateStartResult {
+        var payload: [String: JSONValue] = [:]
+        if force { payload["force"] = .bool(true) }
+        if escalate { payload["escalate"] = .bool(true) }
+        if let actionId, !actionId.isEmpty { payload["action_id"] = .string(actionId) }
+        let body: JSONValue? = payload.isEmpty ? nil : .object(payload)
+        let answer = try await endpoint.json("POST", "/api/hermes/update", query: [], body: body, timeout: 30)
         if let refusal = HermesUpdateRefusal(json: answer) {
             AppLog.note("config", "update flow: refused (\(refusal.code)): \(refusal.message)")
             throw refusal
         }
-        return answer["name"]?.string ?? "hermes-update"
+        return HermesUpdateStartResult(
+            name: answer["name"]?.string ?? "hermes-update",
+            actionId: answer["action_id"]?.pgString.flatMap { $0.isEmpty ? nil : $0 },
+            alreadyRunning: answer["already_running"]?.bool ?? false,
+            forced: answer["forced"]?.bool ?? false
+        )
     }
 
-    func status(_ name: String = "hermes-update", lines: Int = 200) async throws -> GatewayActionStatus {
+    /// [v1.0.0] Cancels an in-flight update through the pre-commit cancel gate (`POST /api/hermes/update/cancel`).
+    func cancel(actionId: String? = nil) async throws -> HermesUpdateCancelResult {
+        let body: JSONValue? = actionId.flatMap { $0.isEmpty ? nil : .object(["action_id": .string($0)]) }
+        let answer = try await endpoint.json("POST", "/api/hermes/update/cancel", query: [], body: body, timeout: 25)
+        return HermesUpdateCancelResult(
+            cancelled: answer["cancelled"]?.bool ?? (answer["ok"]?.bool ?? false),
+            pendingExit: answer["pending_exit"]?.bool ?? false
+        )
+    }
+
+    func status(_ name: String = "hermes-update", lines: Int = 200, actionId: String? = nil) async throws -> GatewayActionStatus {
+        var query = [URLQueryItem(name: "lines", value: String(lines))]
+        if let actionId, !actionId.isEmpty { query.append(URLQueryItem(name: "action_id", value: actionId)) }
         let answer = try await endpoint.json("GET", "/api/actions/\(PagesREST.segment(name))/status",
-                                             query: [URLQueryItem(name: "lines", value: String(lines))], body: nil, timeout: 10)
+                                             query: query, body: nil, timeout: 10)
         return GatewayActionStatus(json: answer, fallbackName: name)
     }
 

@@ -40,6 +40,10 @@ public sealed class SessionStore
     private readonly SemaphoreSlim _readGate = new(1, 1);
     private readonly HashSet<string> _leaving = [];
     private readonly Dictionary<string, DateTimeOffset> _projectsReadAt = [];
+    private readonly Dictionary<string, long> _profileSessionsSeq = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _profileProjectsSeq = new(StringComparer.Ordinal);
+    private string? _lastSessionsBroadcastId;
+    private string? _lastProjectsBroadcastId;
     private List<SidebarSessionRow> _recents = [];
     private List<SidebarSessionRow> _messaging = [];
     private List<SidebarSessionRow> _archived = [];
@@ -235,7 +239,11 @@ public sealed class SessionStore
     }
 
     /// `projects.tree {preview_limit:3, profile}` for each bot that owns a listed chat, at most once a minute each.
-    public async Task LoadProjectsAsync(bool force = false, CancellationToken ct = default)
+    /// [v1.0.0] Sends `per_project_limit` / `pinned_ids` ONLY when `_gw.SupportsProjectSessionsPaging` is true.
+    public Task LoadProjectsAsync(bool force = false, CancellationToken ct = default) =>
+        LoadProjectsAsync(force, null, null, ct);
+
+    public async Task LoadProjectsAsync(bool force, int? perProjectLimit, IReadOnlyList<string>? pinnedIds, CancellationToken ct = default)
     {
         if (ProjectsUnsupported && !force) return;
         var profiles = RowsListed().Select(r => r.Profile).Concat(BotOrder).Distinct().ToList();
@@ -247,7 +255,13 @@ public sealed class SessionStore
             _projectsReadAt[profile] = DateTimeOffset.UtcNow;
             try
             {
-                var tree = await _gw.CallAsync("projects.tree", new JsonObject { ["preview_limit"] = 3, ["profile"] = profile }, TimeSpan.FromSeconds(20), ct);
+                var p = new JsonObject { ["preview_limit"] = 3, ["profile"] = profile };
+                if (_gw.SupportsProjectSessionsPaging)
+                {
+                    if (perProjectLimit is > 0) p["per_project_limit"] = perProjectLimit.Value;
+                    if (pinnedIds is { Count: > 0 }) p["pinned_ids"] = new JsonArray([.. pinnedIds.Select(id => (JsonNode)JsonValue.Create(id)!)]);
+                }
+                var tree = await _gw.CallAsync("projects.tree", p, TimeSpan.FromSeconds(20), ct);
                 ct.ThrowIfCancellationRequested();
                 lock (_gate) ProjectsByProfile[profile] = SessionProject.DecodeTree(tree);
                 changed = true;
@@ -257,6 +271,95 @@ public sealed class SessionStore
         }
         ct.ThrowIfCancellationRequested();
         if (changed) Raise();
+    }
+
+    /// [v1.0.0] Cursor-paged lanes/sessions for one project (`projects.project_sessions`).
+    public async Task<ProjectSessionsPageResult> LoadProjectSessionsAsync(string profile, string projectId, int? limit = null,
+        string? cursor = null, IReadOnlyList<string>? pinnedIds = null, CancellationToken ct = default)
+    {
+        var p = new JsonObject { ["profile"] = profile, ["project_id"] = projectId };
+        if (_gw.SupportsProjectSessionsPaging)
+        {
+            if (limit is > 0) p["limit"] = limit.Value;
+            if (!string.IsNullOrEmpty(cursor)) p["cursor"] = cursor;
+            if (pinnedIds is { Count: > 0 }) p["pinned_ids"] = new JsonArray([.. pinnedIds.Select(id => (JsonNode)JsonValue.Create(id)!)]);
+        }
+        var answer = await _gw.CallAsync("projects.project_sessions", p, TimeSpan.FromSeconds(20), ct);
+        return ProjectSessionsPageResult.Read(answer, projectId, profile);
+    }
+
+    /// [v1.0.0] Applies a `sessions.changed` delta payload (or empty legacy `{}`).
+    /// Returns true when the event is new and callers should schedule a refresh (false for duplicate `broadcast_id`).
+    public bool ApplySessionsChangedDelta(JsonNode? payload)
+    {
+        var delta = SessionsChangedDelta.Read(payload);
+        var droppedAny = false;
+        lock (_gate)
+        {
+            if (delta.BroadcastId != null && delta.BroadcastId == _lastSessionsBroadcastId) return false;
+            if (delta.BroadcastId != null) _lastSessionsBroadcastId = delta.BroadcastId;
+            foreach (var (profile, deletedIds) in delta.DeletedByProfile)
+            {
+                droppedAny |= _recents.RemoveAll(r => r.Profile == profile && deletedIds.Contains(r.Id)) > 0;
+                droppedAny |= _messaging.RemoveAll(r => r.Profile == profile && deletedIds.Contains(r.Id)) > 0;
+                droppedAny |= _archived.RemoveAll(r => r.Profile == profile && deletedIds.Contains(r.Id)) > 0;
+            }
+            foreach (var change in delta.Changes ?? [])
+            {
+                if (!_profileSessionsSeq.TryGetValue(change.Profile, out var prev) || change.Seq > prev)
+                    _profileSessionsSeq[change.Profile] = change.Seq;
+            }
+            if (delta.AffectsTree)
+            {
+                if (delta.TreeAffectedProfiles is { } affected)
+                    foreach (var prof in affected) _projectsReadAt.Remove(prof);
+                else
+                    _projectsReadAt.Clear();
+            }
+        }
+        if (droppedAny) Raise();
+        return true;
+    }
+
+    /// [v1.0.0] Applies a `projects.changed` delta payload (or empty legacy `{}`).
+    /// Invalidates cached project trees for affected profiles and returns true if callers should refresh.
+    public bool ApplyProjectsChangedDelta(JsonNode? payload)
+    {
+        var delta = ProjectsChangedDelta.Read(payload);
+        lock (_gate)
+        {
+            if (delta.BroadcastId != null && delta.BroadcastId == _lastProjectsBroadcastId) return false;
+            if (delta.BroadcastId != null) _lastProjectsBroadcastId = delta.BroadcastId;
+            if (delta.ProfileSeqs != null)
+            {
+                foreach (var (profile, seq) in delta.ProfileSeqs)
+                    if (!_profileProjectsSeq.TryGetValue(profile, out var prev) || seq > prev)
+                        _profileProjectsSeq[profile] = seq;
+            }
+            if (delta.AffectedProfiles is { } affected)
+                foreach (var prof in affected) _projectsReadAt.Remove(prof);
+            else
+                _projectsReadAt.Clear();
+        }
+        return true;
+    }
+
+    /// [v1.0.0] Explicit project membership assignment or detach (`PATCH /api/sessions/{id}` `project_membership`).
+    public async Task SetProjectMembershipAsync(SessionSummary s, string? projectMembership)
+    {
+        RefuseWhenReadOnly();
+        var before = Row(s.Profile, s.Id)?.ProjectId;
+        Update(s.Profile, s.Id, r => r with { ProjectId = projectMembership });
+        try
+        {
+            var fields = new JsonObject { ["project_membership"] = projectMembership is null ? null : JsonValue.Create(projectMembership) };
+            await SessionWrite.PatchAsync(_gw, s.Id, s.Profile, fields);
+        }
+        catch (GatewayException)
+        {
+            Update(s.Profile, s.Id, r => r with { ProjectId = before });
+            throw;
+        }
     }
 
     public async Task<bool> ReadLiveAsync(CancellationToken ct = default)
@@ -307,6 +410,7 @@ public sealed class SessionStore
             Outside = ChatSource.IsMessaging(row.Source), Tokens = row.TotalTokens, Cost = row.CostUsd,
             Metadata = SessionRules.Metadata(row.GitBranch, row.Model, row.MessageCount, row.ToolCallCount),
             Branch = row.GitBranch, Cwd = row.Cwd, Model = row.Model, MessageCount = row.MessageCount, Owner = row.UserId,
+            ProjectId = row.ProjectId,
             Pending = pending,
             Status = waiting ? SessionStatus.NeedsInput : running ? SessionStatus.Working : unread ? SessionStatus.Unread
                 : pending is { Failed: false } ? SessionStatus.Draft : SessionStatus.Idle,
@@ -616,12 +720,26 @@ public sealed class SessionStore
     }
 
     /// Compose: a new chat in `profile` (`session.create`, the profile's own settings); its stored id to open.
-    public async Task<string> NewChatAsync(string profile, string? folder = null, CancellationToken ct = default)
+    /// [v1.0.0] `projectId`: optional explicit project assignment (retried without `project_id` on RPC 4000).
+    public Task<string> NewChatAsync(string profile, string? folder = null, CancellationToken ct = default) =>
+        NewChatAsync(profile, folder, null, ct);
+
+    public async Task<string> NewChatAsync(string profile, string? folder, string? projectId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         RefuseWhenReadOnly();
         var p = new JsonObject { ["profile"] = profile, ["follow_profile_config"] = true };
-        var made = await Hermes.Core.Settings.SessionCreate.CallAsync(_gw.CallAsync, p, profile, TimeSpan.FromSeconds(30), folder, ct);
+        if (!string.IsNullOrWhiteSpace(projectId)) p["project_id"] = projectId;
+        JsonNode made;
+        try
+        {
+            made = await Hermes.Core.Settings.SessionCreate.CallAsync(_gw.CallAsync, p, profile, TimeSpan.FromSeconds(30), folder, ct);
+        }
+        catch (GatewayException e) when (!string.IsNullOrWhiteSpace(projectId) && e.RpcCode == 4000)
+        {
+            p.Remove("project_id");
+            made = await Hermes.Core.Settings.SessionCreate.CallAsync(_gw.CallAsync, p, profile, TimeSpan.FromSeconds(30), folder, ct);
+        }
         ct.ThrowIfCancellationRequested();
         var id = RosterText.Trimmed(made["stored_session_id"]) ?? RosterText.Trimmed(made["session_id"])
             ?? throw new BotWriteException("", "The gateway didn’t make the new chat.");

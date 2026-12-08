@@ -10,13 +10,32 @@ namespace Hermes.Core.Insights;
 public sealed record GatewayActionStatus(string Name, bool Running, int? ExitCode, IReadOnlyList<string> Lines,
     HermesUpdateReceipt? Receipt = null)
 {
+    /// [v1.0.0] Structured update wait/cancel state from `GET /api/actions/hermes-update/status`.
+    public string? ActionId { get; init; }
+    public bool WaitingForIdle { get; init; }
+    public bool CanCancel { get; init; }
+    public bool Cancelling { get; init; }
+    public bool Cancelled { get; init; }
+    public int? WaitRemainingSeconds { get; init; }
+    public IReadOnlyList<HermesUpdateActiveWorkItem> ActiveWork { get; init; } = [];
+
     /// Lenient: a missing `running` reads as finished only when an exit code is there.
     public static GatewayActionStatus Parse(JsonNode? json, string fallbackName)
     {
         int? exit = json.Num("exit_code") is { } d ? (int)d : null;
         var running = json.Get("running") is JsonValue rv && rv.TryGetValue(out bool r) ? r : exit == null;
         var lines = (json.Arr("lines") ?? []).Select(J.AsString).OfType<string>().ToList();
-        return new GatewayActionStatus(json.Str("name") ?? fallbackName, running, exit, lines, HermesUpdateReceipt.Parse(json.Get("receipt")));
+        var actionId = json.Str("action_id");
+        return new GatewayActionStatus(json.Str("name") ?? fallbackName, running, exit, lines, HermesUpdateReceipt.Parse(json.Get("receipt")))
+        {
+            ActionId = string.IsNullOrWhiteSpace(actionId) ? null : actionId,
+            WaitingForIdle = json.Bool("waiting_for_idle") ?? false,
+            CanCancel = json.Bool("can_cancel") ?? false,
+            Cancelling = json.Bool("cancelling") ?? false,
+            Cancelled = json.Bool("cancelled") ?? false,
+            WaitRemainingSeconds = json.Num("wait_remaining_s") is { } w ? (int)w : null,
+            ActiveWork = [.. (json.Arr("active_work") ?? []).Select(HermesUpdateActiveWorkItem.Parse).OfType<HermesUpdateActiveWorkItem>()],
+        };
     }
 
     public string? LastLine => Lines.LastOrDefault(l => l.Trim().Length > 0);

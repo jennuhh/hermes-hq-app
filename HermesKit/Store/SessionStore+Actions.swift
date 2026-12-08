@@ -33,6 +33,11 @@ nonisolated struct SessionProject: Sendable, Hashable, Identifiable, Codable {  
     /// [repo-pickers] The git repositories Hermes found in it (each repo's root, not its worktree lanes): what its
     /// Repository… page offers. nil in a copy saved before they were kept.
     var repos: [String]? = nil
+    /// [v1.0.0] Paged project tree metadata from `ProjectTreeNode` (`hasMore`, `nextCursor`, `shelfSessions`, `sessionCount`).
+    var hasMore: Bool? = nil
+    var nextCursor: String? = nil
+    var shelfSessionIds: [String]? = nil
+    var sessionCount: Int? = nil
 
     /// The tree's projects a chat can move to: every project with a folder (not the folder-less "Home" bucket).
     static func decodeTree(_ json: JSONValue) -> [SessionProject] {
@@ -45,9 +50,16 @@ nonisolated struct SessionProject: Sendable, Hashable, Identifiable, Codable {  
             let repoPaths = repos.compactMap { RosterText.trimmed($0["path"]) }
             let lanes = repos.flatMap { ($0["groups"]?.array ?? []).compactMap { RosterText.trimmed($0["path"]) } }
             guard let root = own ?? repoPaths.first else { return nil }
+            let shelfIds: [String]? = node["shelfSessions"]?.array.map { arr in
+                arr.compactMap { RosterText.trimmed($0["id"]) ?? RosterText.trimmed($0) }
+            }
             return SessionProject(id: id, label: label, root: root, paths: [own].compactMap { $0 } + repoPaths + lanes,
                                   isAuto: node["isAuto"]?.bool == true || node["is_auto"]?.bool == true ? true : nil,
-                                  repos: repoPaths.isEmpty ? nil : repoPaths)
+                                  repos: repoPaths.isEmpty ? nil : repoPaths,
+                                  hasMore: node["hasMore"]?.bool ?? node["has_more"]?.bool,
+                                  nextCursor: RosterText.trimmed(node["nextCursor"]) ?? RosterText.trimmed(node["next_cursor"]),
+                                  shelfSessionIds: shelfIds,
+                                  sessionCount: node["sessionCount"]?.int ?? node["session_count"]?.int)
         }
     }
 
@@ -426,11 +438,22 @@ extension SessionStore {
 
     // MARK: - Projects
 
+    /// Whether the connected gateway advertised `ClientCapabilitiesResult.project_sessions_paging`.
+    var supportsProjectSessionsPaging: Bool {
+        (client as? ProjectSessionsPagingCapable)?.supportsProjectSessionsPaging ?? false
+    }
+
     /// The projects a chat of `profile` can move to (`projects.tree`), cached per profile.
-    func projects(for profile: String, refresh: Bool = true) async throws -> [SessionProject] {
+    /// [v1.0.0] Sends `per_project_limit` and `pinned_ids` ONLY when `project_sessions_paging` is advertised.
+    func projects(for profile: String, refresh: Bool = true, perProjectLimit: Int? = nil, pinnedIds: [String]? = nil) async throws -> [SessionProject] {
         if !refresh, let cached = projectsByProfile[profile] { return cached }
         do {
-            let answer = try await client.call("projects.tree", ["preview_limit": 3, "profile": .string(profile)], timeout: .seconds(20))
+            var params: [String: JSONValue] = ["preview_limit": 3, "profile": .string(profile)]
+            if supportsProjectSessionsPaging {
+                if let perProjectLimit, perProjectLimit > 0 { params["per_project_limit"] = .number(Double(perProjectLimit)) }
+                if let pinnedIds, !pinnedIds.isEmpty { params["pinned_ids"] = .array(pinnedIds.map(JSONValue.string)) }
+            }
+            let answer = try await client.call("projects.tree", .object(params), timeout: .seconds(20))
             let found = SessionProject.decodeTree(answer)
             // [own-folder] [own-folder-everywhere] Where the bot works is read first, so that no group on a bot's own
             // folder is ever kept as one of its projects, not even for a moment.
@@ -445,6 +468,92 @@ extension SessionStore {
             dropGoneBot(profile)
             throw error
         }
+    }
+
+    /// [v1.0.0] Cursor-paged lanes/sessions for one project (`projects.project_sessions`).
+    /// Only sends `limit` / `cursor` / `pinned_ids` when `supportsProjectSessionsPaging` is true.
+    func projectSessions(profile: String, projectId: String, limit: Int? = nil, cursor: String? = nil,
+                         pinnedIds: [String]? = nil) async throws -> ProjectSessionsPageResult {
+        var params: [String: JSONValue] = ["profile": .string(profile), "project_id": .string(projectId)]
+        if supportsProjectSessionsPaging {
+            if let limit, limit > 0 { params["limit"] = .number(Double(limit)) }
+            if let cursor, !cursor.isEmpty { params["cursor"] = .string(cursor) }
+            if let pinnedIds, !pinnedIds.isEmpty { params["pinned_ids"] = .array(pinnedIds.map(JSONValue.string)) }
+        }
+        let answer = try await client.call("projects.project_sessions", .object(params), timeout: .seconds(20))
+        return ProjectSessionsPageResult.read(answer, projectId: projectId, profile: profile)
+    }
+
+    /// [v1.0.0] Explicit project membership assignment or detach (`PATCH /api/sessions/{id}` `project_membership`).
+    func setProjectMembership(_ session: SessionSummary, projectMembership: String?) async throws {
+        try refuseWhenReadOnly()
+        let before = storedRow(session)?.projectId
+        update(session) { $0.projectId = projectMembership }
+        do {
+            _ = try await patch(session, ["project_membership": projectMembership.map(JSONValue.string) ?? .null])
+        } catch {
+            update(session) { $0.projectId = before }
+            throw error
+        }
+    }
+
+    /// [v1.0.0] Applies a `sessions.changed` delta payload (or empty legacy `{}`).
+    /// Returns true if a list refresh was queued (false when duplicate `broadcast_id` was skipped).
+    @discardableResult
+    func handleSessionsChanged(_ payload: JSONValue) -> Bool {
+        let delta = SessionsChangedDelta.read(payload)
+        if let bid = delta.broadcastId, bid == lastSessionsBroadcastId { return false }
+        if let bid = delta.broadcastId { lastSessionsBroadcastId = bid }
+
+        var droppedAny = false
+        for (profile, deletedIds) in delta.deletedByProfile {
+            func drop(_ rows: inout [SidebarSessionRow]) {
+                let before = rows.count
+                rows.removeAll { $0.profile == profile && deletedIds.contains($0.id) }
+                if rows.count != before { droppedAny = true }
+            }
+            drop(&recents); drop(&unreadRows); drop(&cron); drop(&messaging); drop(&archivedRows)
+        }
+        for change in delta.changes ?? [] {
+            let prev = profileSessionsSeq[change.profile] ?? -1
+            if change.seq > prev { profileSessionsSeq[change.profile] = change.seq }
+        }
+        if delta.affectsTree {
+            if let affected = delta.treeAffectedProfiles {
+                for profile in affected { projectsReadAt.removeValue(forKey: profile) }
+            } else {
+                projectsReadAt.removeAll()
+            }
+        }
+        if droppedAny {
+            lastFingerprint = nil
+            writeCache()
+            rebuild(force: true)
+        }
+        throttle?.mark()
+        return true
+    }
+
+    /// [v1.0.0] Applies a `projects.changed` delta payload (or empty legacy `{}`).
+    /// Invalidates affected profile project trees so the next read fetches fresh trees without waiting on the 1-minute cache.
+    @discardableResult
+    func handleProjectsChanged(_ payload: JSONValue) -> Bool {
+        let delta = ProjectsChangedDelta.read(payload)
+        if let bid = delta.broadcastId, bid == lastProjectsBroadcastId { return false }
+        if let bid = delta.broadcastId { lastProjectsBroadcastId = bid }
+        if let seqs = delta.profileSeqs {
+            for (profile, seq) in seqs {
+                let prev = profileProjectsSeq[profile] ?? -1
+                if seq > prev { profileProjectsSeq[profile] = seq }
+            }
+        }
+        if let affected = delta.affectedProfiles {
+            for profile in affected { projectsReadAt.removeValue(forKey: profile) }
+        } else {
+            projectsReadAt.removeAll()
+        }
+        throttle?.mark()
+        return true
     }
 
     /// `4064 Profile '<name>' does not exist.`: the bot was deleted; its projects (kept across launches) go too.
@@ -659,13 +768,17 @@ extension SessionStore {
     /// Compose: a new chat in `profile` (`session.create`, the profile's own model settings); its stored id, else its
     /// runtime id, to open.
     /// [project-new-chat-model] `start`: a project's own model, provider and reasoning level, when it chose any.
-    func newChat(profile: String, folder: String? = nil, start: [String: JSONValue] = [:]) async throws -> SessionBranch {
+    /// [v1.0.0] `projectId`: explicit project membership on `session.create` (retried without `project_id` on RPC 4000).
+    func newChat(profile: String, folder: String? = nil, projectId: String? = nil, start: [String: JSONValue] = [:]) async throws -> SessionBranch {
         try refuseWhenReadOnly()
+        var merged = start.merging(["profile": .string(profile), "follow_profile_config": true]) { _, own in own }
+        if let projectId, !projectId.isEmpty { merged["project_id"] = .string(projectId) }
         let made: JSONValue
         do {
-            made = try await SessionCreate.call(client, profile: profile,
-                                                start.merging(["profile": .string(profile), "follow_profile_config": true]) { _, own in own },
-                                                folder: folder, timeout: .seconds(30))
+            made = try await SessionCreate.call(client, profile: profile, merged, folder: folder, timeout: .seconds(30))
+        } catch let error as RPCError where projectId != nil && error.code == 4000 {
+            merged.removeValue(forKey: "project_id")
+            made = try await SessionCreate.call(client, profile: profile, merged, folder: folder, timeout: .seconds(30))
         } catch {
             AppLog.note("sessions", "new chat (\(profile)): failed, \(SessionActionText.reason(error))")
             throw error

@@ -9,8 +9,21 @@ namespace Hermes.Core;
 
 /// [WIN-EXTERNAL-TURN] NewestStoredAt / NewestRowId: the newest stored row's time and id among the rows read (a folded
 /// turn carries its first row's time, so the messages alone understate them).
+/// [v1.0.0] NextCursor (`pagination.next_cursor`) & ForkAfterRowId (`fork_after_row_id`).
 public sealed record HistoryPage(IReadOnlyList<ChatMessage> Messages, long NextOffset, bool PossiblyTruncated,
-    DateTimeOffset? NewestStoredAt = null, long? NewestRowId = null);
+    DateTimeOffset? NewestStoredAt = null, long? NewestRowId = null, string? NextCursor = null, long? ForkAfterRowId = null);
+
+/// [v1.0.0] Decoded RPC `session.history` answer (`SessionHistoryResult`), including `fork_after_row_id`.
+public sealed record SessionHistorySnapshot(int Count, IReadOnlyList<JsonNode> Messages, long? ForkAfterRowId)
+{
+    public static SessionHistorySnapshot Parse(JsonNode? json)
+    {
+        var messages = (json.Arr("messages") ?? []).OfType<JsonNode>().ToList();
+        var count = (int)(json.Int("count") ?? messages.Count);
+        var fork = json.Int("fork_after_row_id") is { } f and > 0 ? f : (long?)null;
+        return new SessionHistorySnapshot(count, messages, fork);
+    }
+}
 
 /// Everything for one signed-in account: REST, the socket, bots, sessions, history.
 public sealed class HermesClient : IAsyncDisposable, IDisposable
@@ -24,7 +37,16 @@ public sealed class HermesClient : IAsyncDisposable, IDisposable
     /// [questions] The account's open approvals, questions and password prompts (spec 1x §3.2). Wired before the socket
     /// starts, so nothing the gateway asks arrives before it listens.
     public QuestionCenter Questions { get; }
+    /// [v1.0.0] Optional Windows-only opt-in `device.*` execution bridge attached via `AttachDeviceBridge`.
+    public Device.DeviceBridge? DeviceBridge { get; private set; }
     public string AccountId => Session.Account.Key;
+
+    public void AttachDeviceBridge(Device.DeviceBridge bridge)
+    {
+        DeviceBridge?.Detach();
+        DeviceBridge = bridge;
+        bridge.Attach(Rpc, Questions);
+    }
 
     public HermesClient(GatewaySession session, ITranscriptCache? cache = null)
     {
@@ -108,11 +130,17 @@ public sealed class HermesClient : IAsyncDisposable, IDisposable
     }
 
     /// GET /api/sessions/{id}/messages, newest first page, always with order and include_compacted.
+    public Task<HistoryPage> HistoryAsync(string profile, string storedId, int limit, long offset,
+        CancellationToken ct = default) =>
+        HistoryAsync(profile, storedId, limit, offset, null, ct);
+
+    /// [v1.0.0] Cursor-paged history read (`before_cursor` omits `offset` as required by v1.0.0).
     public async Task<HistoryPage> HistoryAsync(string profile, string storedId, int limit, long offset,
-        CancellationToken ct = default)
+        string? beforeCursor, CancellationToken ct = default)
     {
         var q = new List<KeyValuePair<string, string>> { new("profile", profile), new("limit", limit.ToString()) };
-        if (offset > 0) q.Add(new("offset", offset.ToString()));
+        if (!string.IsNullOrWhiteSpace(beforeCursor)) q.Add(new("before_cursor", beforeCursor));
+        else if (offset > 0) q.Add(new("offset", offset.ToString()));
         q.Add(new("order", "latest"));
         q.Add(new("include_compacted", "true"));
         var j = await Session.GetJsonAsync($"/api/sessions/{Uri.EscapeDataString(storedId)}/messages", q, ct: ct);
@@ -123,6 +151,8 @@ public sealed class HermesClient : IAsyncDisposable, IDisposable
         var truncated = j.Bool("has_more") ?? p.Bool("has_more")
             ?? ((j.Int("total") ?? p.Int("total")) is { } total ? off + returned < total : returned * 2 >= limit);
         var next = j.Int("next_offset") ?? p.Int("next_offset") ?? off + rows.Count;
+        var nextCursor = p.Text("next_cursor") ?? j.Text("next_cursor");
+        var forkAfter = j.Int("fork_after_row_id") is { } f and > 0 ? f : (long?)null;
         DateTimeOffset? newest = null;
         long? newestRow = null;
         foreach (var row in rows)
@@ -130,7 +160,23 @@ public sealed class HermesClient : IAsyncDisposable, IDisposable
             if (row.UnixTime("timestamp") is { } at && (newest is not { } n || at > n)) newest = at;
             if ((row.Int("row_id") ?? row.Int("id")) is { } id && (newestRow is not { } r || id > r)) newestRow = id;
         }
-        return new HistoryPage(HistoryFold.Fold(rows, Interlocked.Increment(ref _pageSeq)), next, truncated, newest, newestRow);
+        return new HistoryPage(HistoryFold.Fold(rows, Interlocked.Increment(ref _pageSeq)), next, truncated, newest, newestRow, nextCursor, forkAfter);
+    }
+
+    /// [v1.0.0] Fetches one display-visible message row with full, untruncated content
+    /// (`GET /api/sessions/{session_id}/messages/{message_id}`). Returns null on HTTP 404.
+    public async Task<JsonNode?> FetchMessageAsync(string profile, string storedId, long messageId,
+        bool inlineImages = true, CancellationToken ct = default)
+    {
+        if (messageId < 1) return null;
+        var q = new List<KeyValuePair<string, string>>();
+        if (!string.IsNullOrWhiteSpace(profile)) q.Add(new("profile", profile));
+        if (!inlineImages) q.Add(new("inline_images", "false"));
+        var answer = await Session.SendAsync(HttpMethod.Get,
+            $"/api/sessions/{Uri.EscapeDataString(storedId)}/messages/{messageId}", q, ct: ct).ConfigureAwait(false);
+        if (answer.Status == 404) return null;
+        if (!answer.Ok) throw GatewaySession.HttpError(answer);
+        return answer.Json?.Get("message")?.DeepClone();
     }
 
     /// [WIN-MEMO-SEND-WIRE] The memo pipeline's REST over this account's session (the Mac's chat `client` as
@@ -151,6 +197,7 @@ public sealed class HermesClient : IAsyncDisposable, IDisposable
 
     public async ValueTask DisposeAsync()
     {
+        DeviceBridge?.Dispose();
         Questions.Dispose();
         await Rpc.DisposeAsync();
         await Session.SettleRenewalAsync();
@@ -161,6 +208,7 @@ public sealed class HermesClient : IAsyncDisposable, IDisposable
     /// transport so a rotated refresh token is never lost mid-flight (LiveGatewayClient.swift `shutdown`).
     public void Dispose()
     {
+        DeviceBridge?.Dispose();
         Questions.Dispose();
         _ = DisposeBackgroundAsync();
     }

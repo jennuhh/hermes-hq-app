@@ -22,6 +22,8 @@ nonisolated enum AuthorityWire {
         guard var object = params.object else { return (method, params) }
         guard authority else {
             if method == "prompt.submit", object["submission_id"] != nil { object["submission_id"] = nil; return (method, .object(object)) }
+            // [v1.0.0] Non-authority sidecar `SessionInterruptParams` forbids unknown keys (4000); strip `hold_queue`.
+            if method == "session.interrupt", object["hold_queue"] != nil { object["hold_queue"] = nil; return (method, .object(object)) }
             return (method, params)
         }
         switch method {

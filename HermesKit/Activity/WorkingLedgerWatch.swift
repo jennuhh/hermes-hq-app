@@ -29,9 +29,30 @@ import Foundation
     private(set) var storedIds: Set<String> = []
     /// [roster-working] The bots whose chats `subagent.roster` is asked about ("" or "default" = the default bot).
     var profiles: () -> [String] = { [] }
+    /// [v1.0.0] One live task inside `SubagentRosterEntry.tasks`.
+    nonisolated struct SubagentRosterTask: Equatable, Hashable, Sendable, Identifiable {
+        var subagentId: String
+        var goal: String
+        var status: String
+        var startedAt: Double
+        var id: String { subagentId }
+
+        static func read(_ value: JSONValue) -> SubagentRosterTask? {
+            guard let id = value["subagent_id"]?.string, !id.isEmpty else { return nil }
+            return SubagentRosterTask(
+                subagentId: id,
+                goal: value["goal"]?.string ?? "",
+                status: value["status"]?.string ?? "running",
+                startedAt: value["started_at"]?.double ?? 0
+            )
+        }
+    }
+
     nonisolated struct RosterWork: Equatable, Sendable {
         var subagents: Int
         var background: Int
+        /// [v1.0.0] Active subagent task descriptors (`SubagentRosterEntry.tasks`).
+        var tasks: [SubagentRosterTask] = []
     }
 
     /// [roster-working] Stored ids of chats holding a running background command or helper, by `subagent.roster`
@@ -181,6 +202,10 @@ import Foundation
                 if var existing = merged[sid] {
                     existing.subagents += counts.subagents
                     existing.background += counts.background
+                    var seen = Set(existing.tasks.map(\.subagentId))
+                    for task in counts.tasks where seen.insert(task.subagentId).inserted {
+                        existing.tasks.append(task)
+                    }
                     merged[sid] = existing
                 } else {
                     merged[sid] = counts
@@ -195,7 +220,7 @@ import Foundation
         onChange?()
     }
 
-    /// `{"sessions": [{"session_id", "subagents", "background"}]}` → stored ids with live helper/background counts.
+    /// `{"sessions": [{"session_id", "subagents", "background", "tasks": [...]}]}` → stored ids with live counts & tasks.
     nonisolated static func rosterCounts(_ json: JSONValue) -> [String: RosterWork] {
         var out: [String: RosterWork] = [:]
         for row in json["sessions"]?.array ?? [] {
@@ -204,10 +229,11 @@ import Foundation
                 if case .number(let n)? = row[key], n.isFinite, n > 0 { return Int(n.rounded(.down)) }
                 return 0
             }
-            let subagents = count("subagents")
+            let tasks = (row["tasks"]?.array ?? []).compactMap(SubagentRosterTask.read)
+            let subagents = max(count("subagents"), tasks.count)
             let background = count("background")
-            if subagents > 0 || background > 0 {
-                out[id] = RosterWork(subagents: subagents, background: background)
+            if subagents > 0 || background > 0 || !tasks.isEmpty {
+                out[id] = RosterWork(subagents: subagents, background: background, tasks: tasks)
             }
         }
         return out
