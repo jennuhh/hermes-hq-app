@@ -66,6 +66,53 @@ struct TodoViewsTests {
         ]
     }
 
+    @Test(arguments: ["me", "together", "bot"])
+    func futureStartsGateEveryTodaySection(who: String) {
+        for status in ["open", "working", "ready"] {
+            for due in [Optional<String>.none, "2026-11-03", "2026-11-04"] {
+                var item = task("Paper kite", who: who, bot: "default", status: status, due: due, section: "home")
+                item.starts = "2026-11-05"
+                #expect(groups([item], .today).isEmpty)
+                #expect(!TodoViews.waitsOnYou(item, now: Self.now, calendar: Self.calendar))
+                #expect(TodoViews.openCount([item], view: .today, now: Self.now, calendar: Self.calendar) == 0)
+                #expect(groups([item], .list("home")).first?.1 == [item.id])
+                #expect(groups([item], who == "bot" ? .bots : .upcoming).first?.1 == [item.id])
+            }
+        }
+    }
+
+    @Test(arguments: ["2026-11-03", "2026-11-04", "2026-11-04T23:59:00+09:00"])
+    func startTodayOrEarlierRestoresReadyTasks(start: String) {
+        for who in ["me", "together", "bot"] {
+            var item = task("Paper boat", who: who, bot: "default", status: "ready")
+            item.starts = start
+            #expect(!groups([item], .today).isEmpty)
+            #expect(TodoViews.openCount([item], view: .today, now: Self.now, calendar: Self.calendar) == 1)
+            #expect(TodoViews.waitsOnYou(item, now: Self.now, calendar: Self.calendar))
+        }
+    }
+
+    @Test(arguments: ["me", "together", "bot"])
+    func aFutureStartNeverHidesNeedsYou(who: String) {
+        // needs_you is the question signal, even with no choices/note (a free-text or incomplete ask).
+        for note in ["Which colour?", ""] {
+            var item = task("Paper star", who: who, bot: "default", status: "needs_you", note: note, due: "2026-11-03")
+            item.starts = "2026-11-05"
+            item.nextCheck = "2026-11-06"
+            #expect(groups([item], .today).first?.0 == .waiting)
+            #expect(TodoViews.waitsOnYou(item, now: Self.now, calendar: Self.calendar))
+            #expect(TodoViews.openCount([item], view: .today, now: Self.now, calendar: Self.calendar) == 1)
+        }
+    }
+
+    @Test func aStartDayDoesNotOverrideTheBotsOwnLaterCheck() {
+        var item = task("Paper lantern", who: "bot", bot: "default", status: "ready")
+        item.starts = "2026-11-04"
+        item.nextCheck = "2026-11-06"
+        #expect(groups([item], .today).isEmpty)
+        #expect(groups([item], .bots).first?.1 == [item.id])
+    }
+
     // MARK: Views
 
     @Test(arguments: ["2026-11-04T15:41:01Z", "2026-11-05", "2026-11-05T01:00:00+09:00"])

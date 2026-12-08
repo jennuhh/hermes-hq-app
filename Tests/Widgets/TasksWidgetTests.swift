@@ -220,6 +220,25 @@ struct TasksWidgetLockTests {
 }
 
 struct TasksWidgetTimelineTests {
+    @Test(arguments: ["me", "together", "bot"])
+    func aDeferredTaskReturnsAtLocalStartOfDay(who: String) {
+        var item = task("Paper windmill", who: who, bot: "default", status: "ready")
+        item.starts = "2026-11-05"
+        let start = TodoDates.day("2026-11-05", calendar: calendar)!
+        let before = frame(.today, [item])
+        #expect(before.count == 0 && before.waiting == 0 && before.sections.isEmpty)
+        let view = TasksWidgetWriter.view(.today, name: "Today", input: input([item]), botName: name, now: now, calendar: calendar)
+        #expect(TasksWidgetWriter.moments([item], now: now, calendar: calendar).contains(start))
+        #expect(view.frame(at: start.addingTimeInterval(-1))?.count == 0)
+        #expect(view.frame(at: start)?.count == 1)
+        #expect(view.frame(at: start)?.waiting == 1)
+        #expect(view.frame(at: start)?.sections.flatMap(\.rows).map(\.id) == [item.id])
+        item.status = "needs_you"
+        let question = frame(.today, [item])
+        #expect(question.count == 1 && question.waiting == 1)
+        #expect(question.sections.first?.title == "Waiting on You")
+    }
+
     /// The moments the page's words change by the clock: each midnight, each due time, a bot's task growing stale.
     @Test func theTimelineMovesWhenTheWordsDo() {
         let stale = task("old", updated: "2026-10-21T11:00:00-05:00", created: "2026-10-21T11:00:00-05:00", by: "default")

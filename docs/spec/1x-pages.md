@@ -922,6 +922,15 @@ later today is not a future day. `needs_you`, `ready` with choices, shared tasks
 check or due day keep their existing placement. Today's count, widget waiting counts, and Favorites' task
 attention/badge use the same rule; widget timelines update when a scheduled check becomes due.
 
+A future `starts` day defers every kind of task (mine, shared, bot-owned) from all Today sections and its count,
+widget rows/counts, and Favorites' attention/badge until the start of that day in the device's calendar/timezone.
+Start today or earlier is not deferred; a timestamp-shaped `starts` still names a calendar day. `needs_you` is
+itself the open-question signal and stays in Waiting on You even before its start, including free-text asks with
+no choices or status note. `ready` with choices does not bypass a future start. After the start day, the bot-owned
+scheduled-check rule above still applies. Deferred mine/shared tasks remain in Upcoming on their start day and
+in their list/Inbox; bot-owned tasks remain in Bots and their list. Widget timelines include the local start-of-day
+transition, so they reappear without opening the app.
+
 1. **The widget.** Kind `ai.hermes.hq.tile`, "Tile", "One of your Tiles from Hermes HQ." Small, Medium, Large and
    Extra Large (iPad); no Lock Screen families (a page does not read that small). An `AppIntentConfiguration` with one
    parameter, **Tile** (`TileEntity`, `HomeWidgetsKit/TileWidgetIntent.swift`: the tile's name, its bot as the subtitle, in the Tiles page's order, Main

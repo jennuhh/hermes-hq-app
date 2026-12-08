@@ -122,12 +122,24 @@ nonisolated enum TodoViews {
     /// A bot finished its part, or has a question: the task waits on you. A bot's own scheduled check
     /// stays in Bots instead: it has nothing for you to answer yet.
     static func waitsOnYou(_ task: TodoTask, now: Date = Date(), calendar: Calendar = .current) -> Bool {
+        guard !deferredUntilStart(task, now: now, calendar: calendar) else { return false }
         guard task.status == "ready" else { return task.status == "needs_you" }
         guard botsOwn(task), task.choices.isEmpty else { return true }
         if let check = TodoDates.due(task.nextCheck, calendar: calendar), check.date > now { return false }
         if let due = TodoDates.due(task.due, calendar: calendar),
            calendar.startOfDay(for: due.date) > calendar.startOfDay(for: now) { return false }
         return true
+    }
+
+    /// `starts` is a local calendar day, not an instant. `needs_you` itself signals an open question,
+    /// including free-text questions with no choices or status note; never hide a blocked bot's ask.
+    static func deferredUntilStart(_ task: TodoTask, now: Date, calendar: Calendar = .current) -> Bool {
+        guard task.status != "needs_you", let start = startDay(task, calendar: calendar) else { return false }
+        return start > calendar.startOfDay(for: now)
+    }
+
+    static func startDay(_ task: TodoTask, calendar: Calendar = .current) -> Date? {
+        task.starts.flatMap { TodoDates.day(String($0.prefix(10)), calendar: calendar) }
     }
 
     /// Bot-authored links from `made` that should be surfaced directly as action buttons inside the top ask card
@@ -189,7 +201,7 @@ nonisolated enum TodoViews {
         func dueDay(_ task: TodoTask) -> Date? { TodoDates.due(task.due, calendar: calendar).map { calendar.startOfDay(for: $0.date) } }
         // [tasks-first] A start day (0.9.53): until then the task waits under Upcoming on that day; from then on it
         // is in your day, under Today, until it is due (then by its due date as any task).
-        func startDay(_ task: TodoTask) -> Date? { task.starts.flatMap { TodoDates.day(String($0.prefix(10)), calendar: calendar) } }
+        func startDay(_ task: TodoTask) -> Date? { Self.startDay(task, calendar: calendar) }
         func waits(_ task: TodoTask) -> Bool { startDay(task).map { $0 > today } ?? false }
         func started(_ task: TodoTask) -> Bool { startDay(task).map { $0 <= today } ?? false }
         func due(_ task: TodoTask) -> Date { TodoDates.due(task.due, calendar: calendar)?.date ?? .distantFuture }
@@ -226,7 +238,10 @@ nonisolated enum TodoViews {
 
         switch view {
         case .today:
-            let mine = open.filter { inYourDay($0, now: now, calendar: calendar) }
+            // Classify before assigning any section: a future start also gates Waiting on You.
+            let mine = open.filter {
+                !deferredUntilStart($0, now: now, calendar: calendar) && inYourDay($0, now: now, calendar: calendar)
+            }
             let overdue = mine.filter { !waits($0) && (dueDay($0).map { $0 < today } ?? false) }
             let todays = mine.filter { task in
                 guard !waits(task) else { return false }
@@ -251,7 +266,7 @@ nonisolated enum TodoViews {
                 out.append(TodoGroup(kind: .next(section.id), tasks: Array(rest.prefix(nextCount)),
                                      more: max(0, rest.count - nextCount)))
             }
-            add(.done, newestDone(done.filter { !botsOwn($0) && calendar.isDate(finished($0), inSameDayAs: now) }))
+            add(.done, newestDone(done.filter { !botsOwn($0) && !deferredUntilStart($0, now: now, calendar: calendar) && calendar.isDate(finished($0), inSameDayAs: now) }))
         case .upcoming:
             // Its day: the day it starts while that is still ahead, else the day it's due (one that has started and
             // isn't due yet is in Today).

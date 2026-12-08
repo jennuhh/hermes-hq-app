@@ -367,8 +367,8 @@ final class TasksWidgetWriter {
         for task in tasks where !task.isDone {
             if let check = TodoDates.due(task.nextCheck, calendar: calendar) { out.insert(check.date.addingTimeInterval(1)) }
             if let due = TodoDates.due(task.due, calendar: calendar), due.hasTime { out.insert(due.date.addingTimeInterval(1)) }
-            if let rawStart = task.starts, let startDay = TodoDates.day(String(rawStart.prefix(10)), calendar: calendar) {
-                out.insert(startDay.addingTimeInterval(1))
+            if let startDay = TodoViews.startDay(task, calendar: calendar) {
+                out.insert(startDay)
             }
             if task.status == "open", task.due == nil,
                let touched = TodoDates.moment(task.updatedAt) ?? TodoDates.moment(task.createdAt) {
