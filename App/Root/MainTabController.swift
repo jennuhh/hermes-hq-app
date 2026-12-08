@@ -189,6 +189,7 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
             // [chats-under] The Mac's are under the sidebar's bot rows.
             if let self, let split = self.split, split.isViewLoaded {
                 if self.botsViewController.listsChatsUnderBots || split.macSidebar.hasChatRows { split.macSidebar.botsChanged() }
+                split.macSidebar.sessionsProjectsChanged()
                 split.macWorkspaceBar.sync()
             }
             #endif
@@ -578,14 +579,22 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     func updateBadges() {
         var bots = BotList.unreadCount(services.bots)
         var sessions = SessionList.unreadCount(services.sessions)
+        var needsYou = SessionList.needsYouCount(services.sessions)
         #if DEBUG
         // `-HQDebugTabBadges "<bots>,<sessions>"`: fixed counts for screenshots of the badges in the bars.
         if let forced = UserDefaults.standard.string(forKey: "HQDebugTabBadges")?.split(separator: ",").compactMap({ Int($0) }), forced.count == 2 {
-            (bots, sessions) = (forced[0], forced[1])
+            (bots, sessions, needsYou) = (forced[0], forced[1], 0)
         }
         #endif
         controller(for: .bots)?.tabBarItem.badgeValue = BadgeMath.backTitle(bots)
-        controller(for: .sessions)?.tabBarItem.badgeValue = BadgeMath.backTitle(sessions)
+        let sessionsItem = controller(for: .sessions)?.tabBarItem
+        if needsYou > 0 {
+            sessionsItem?.badgeValue = BadgeMath.backTitle(needsYou)
+            sessionsItem?.badgeColor = HQPalette.orange
+        } else {
+            sessionsItem?.badgeValue = BadgeMath.backTitle(sessions)
+            sessionsItem?.badgeColor = nil
+        }
         badgeOverlay?.refresh()
         setBackCount(bots + sessions)
         updateIssueBadge()

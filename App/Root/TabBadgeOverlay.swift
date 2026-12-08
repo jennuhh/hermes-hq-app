@@ -392,6 +392,9 @@ final class TabBadgeOverlay: UIView {
             }
             badge.isHidden = false
             badge.text = value
+            let bg = items[index].badgeColor ?? .systemRed
+            badge.backgroundColor = bg
+            badge.textColor = items[index].badgeColor != nil ? .black : .white
             let height = TabBadgeLayout.badgeHeight
             let width = max(height, ceil(badge.intrinsicContentSize.width) + dp(8))
             badge.frame = TabBadgeLayout.frame(for: slots[index], badgeSize: CGSize(width: width, height: height))

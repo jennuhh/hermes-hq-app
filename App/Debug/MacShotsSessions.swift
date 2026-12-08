@@ -22,12 +22,21 @@ extension MacShots {
             log += "no Sessions list\n"
             return
         }
+        // Option 1A: open the first live chat in the right pane so wide & narrow Mac shots prove real 3-column Console layout.
+        if let firstChat = list.paneOrder.first {
+            list.open(firstChat)
+            await wait(1.5)
+        }
         for (pass, width) in [(1, CGFloat(1500)), (2, CGFloat(1100))] {
             let frame = window.windowScene?.effectiveGeometry.systemFrame ?? CGRect(x: 60, y: 40, width: 1280, height: 800)
             window.windowScene?.requestGeometryUpdate(.Mac(systemFrame: CGRect(x: frame.minX, y: frame.minY, width: width, height: 820))) { _ in }
             await wait(2)
             list.pickPills(.bots)
             await wait(1.5)
+            if let firstChat = list.paneOrder.first {
+                list.open(firstChat)
+                await wait(1.0)
+            }
             snap("\(pass)a-bots")
             if pass == 1 { drawScopeMenu(list, window: window, to: folder.appending(path: "\(name)-menu-bots.png")) }
             if let bot = tabs.services.bots.dropFirst(2).first?.id {

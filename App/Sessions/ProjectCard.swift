@@ -67,9 +67,8 @@ enum ProjectCardSlice {
     static var lead: CGFloat { soft ? gutter + BackdropCards.side : gutter }
     /// [projects-tidy] The list's side margin (`ListGutter`: 14 pt on the Mac).
     static var gutter: CGFloat { ListGutter.side }
-    /// Grok Bot / Sand project row metrics: 34 pt rounded tile on iOS (`dp(36)` on Mac), `14 pt` nested card radius,
-    /// `1.5 pt` curved `r = 8 pt` tree branch dropping straight down from the tile's horizontal center.
-    static var grokTileSize: CGFloat { DeviceWord.isMac ? dp(36) : 34 }
+    /// Compact Option 2A project tile size (28pt on iOS, 28pt on Mac) so 7-10 projects fit cleanly above the fold.
+    static var grokTileSize: CGFloat { dp(28) }
     static let grokCardRadius: CGFloat = 14
     static let grokTreeRadius: CGFloat = 8
     static let grokTreeWidth: CGFloat = 1.5
@@ -347,34 +346,44 @@ struct ProjectNestedCardSlice: UIViewRepresentable {
     }
 }
 
-/// Deterministic subtle tint palette for default project folder tiles so projects are instantly distinguishable in
-/// both the Projects list and the Project Page hero without requiring manual icon customization.
+/// Deterministic status-safe muted folder palette (plum, teal, rose, sage, mauve, slate — strictly excluding
+/// amber/orange and system blue so project folder icons never collide with `Needs You` or `New` status markers).
+/// Shared identically across Projects list (`2A`), Project Page (`3B`), and Mac Sidebar (`1A`).
 enum ProjectTileTint {
-    private static let darkColors: [Color] = [
-        Color(red: 0.94, green: 0.40, blue: 0.32),   // coral
-        Color(red: 0.65, green: 0.49, blue: 1.00),   // purple
-        Color(red: 0.96, green: 0.62, blue: 0.04),   // amber
-        Color(red: 0.23, green: 0.56, blue: 1.00),   // blue
-        Color(red: 0.20, green: 0.78, blue: 0.40),   // green
-        Color(red: 0.51, green: 0.55, blue: 0.97),   // indigo
+    private static let darkRGB: [(r: Double, g: Double, b: Double)] = [
+        (0.66, 0.50, 0.86),   // plum
+        (0.34, 0.72, 0.70),   // teal
+        (0.84, 0.46, 0.56),   // rose
+        (0.48, 0.72, 0.56),   // sage
+        (0.76, 0.52, 0.78),   // mauve
+        (0.58, 0.65, 0.74),   // slate
     ]
-    private static let lightColors: [Color] = [
-        Color(red: 0.85, green: 0.28, blue: 0.23),   // coral
-        Color(red: 0.49, green: 0.23, blue: 0.93),   // purple
-        Color(red: 0.79, green: 0.42, blue: 0.02),   // amber
-        Color(red: 0.09, green: 0.47, blue: 0.95),   // blue
-        Color(red: 0.08, green: 0.50, blue: 0.24),   // green
-        Color(red: 0.31, green: 0.27, blue: 0.90),   // indigo
+    private static let lightRGB: [(r: Double, g: Double, b: Double)] = [
+        (0.48, 0.30, 0.72),   // plum
+        (0.14, 0.52, 0.50),   // teal
+        (0.68, 0.28, 0.38),   // rose
+        (0.26, 0.52, 0.35),   // sage
+        (0.58, 0.32, 0.62),   // mauve
+        (0.36, 0.44, 0.54),   // slate
     ]
 
-    static func color(for key: String, dark: Bool) -> Color {
+    private static func index(for key: String) -> Int {
         var hash: UInt64 = 14_695_981_039_346_656_037
         for byte in key.lowercased().utf8 {
             hash ^= UInt64(byte)
             hash &*= 1_099_511_628_211
         }
-        let palette = dark ? darkColors : lightColors
-        return palette[Int(hash % UInt64(palette.count))]
+        return Int(hash % UInt64(darkRGB.count))
+    }
+
+    static func color(for key: String, dark: Bool) -> Color {
+        let rgb = (dark ? darkRGB : lightRGB)[index(for: key)]
+        return Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+    }
+
+    static func uiColor(for key: String, dark: Bool) -> UIColor {
+        let rgb = (dark ? darkRGB : lightRGB)[index(for: key)]
+        return UIColor(red: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
     }
 }
 
@@ -996,13 +1005,13 @@ struct ProjectCardHeader: View {
     private var boxSize: CGFloat { grokTwoLine ? ProjectCard.grokTileSize : ProjectCard.face }
     /// An open card's folder stands a little lower than a row's face, clear of the card's rounded top.
     private var topPad: CGFloat {
-        if showsNestedCard { return dp(9) }
-        if grokTwoLine { return dp(7) }
+        if showsNestedCard { return dp(10) }
+        if grokTwoLine { return dp(8) }
         return Self.topPad(open: open)
     }
     private var bottomPad: CGFloat {
-        if showsNestedCard { return dp(5) }
-        if grokTwoLine { return dp(7) }
+        if showsNestedCard { return dp(6) }
+        if grokTwoLine { return dp(8) }
         return ProjectCard.rowPad
     }
     static func topPad(open: Bool) -> CGFloat { ProjectCard.rowPad + (open ? ProjectCard.cardTop : 0) }
@@ -1079,6 +1088,22 @@ struct ProjectCardHeader: View {
             }
         }
         .background {
+            if grokTwoLine && summary.needs > 0 && !carded && !showsNestedCard {
+                let dark = colorScheme == .dark
+                HStack(spacing: 0) {
+                    Rectangle()
+                        .fill(Color.hqOrange)
+                        .frame(width: dp(2.5))   // scale-ok: crisp 2.5pt Needs You leading accent rail
+                    LinearGradient(
+                        colors: [Color.hqOrange.opacity(dark ? 0.10 : 0.06), Color.hqOrange.opacity(0)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                }
+                .accessibilityHidden(true)
+            }
+        }
+        .background {
             if showsNestedCard {
                 ProjectNestedCardSlice(slice: .top, hovered: over)
             } else {
@@ -1092,21 +1117,69 @@ struct ProjectCardHeader: View {
         .animation(HQMotion.reduced ? nil : .snappy(duration: 0.2), value: dropTarget)
     }
 
-    /// Grok Bot / Sand 2-line row body: crisp semibold title + single blue unread badge (omitting duplicate timestamp
-    /// when nested children already show theirs below), and calm count + latest chat (or unified spinning working line).
+    /// Option 2A Compact 2-Line Live-Digest Project Row (~56-60pt tall, fitting 7-10 projects above the fold):
+    /// - Line 1: Project name + favorite star + right-aligned non-zero triage badges (`◆ N`, `◌ N`, `N`, or calm grey time) + 1-tap `+` quick-start.
+    /// - Line 2: Tappable live digest (amber prompt / live step / latest unread title + `· BotName`, or `N chats · latest` if quiet)
+    ///           jumping straight to the top active chat in 1 tap.
     private var grokTwoLineBody: some View {
-        let latest = summary.latestTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let digest = summary.digestSubtitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let latest = digest.isEmpty ? (summary.latestTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") : digest
         let countText = summary.total == 1 ? "1 chat" : "\(summary.total) chats"
+        let hasActiveBadge = summary.needs > 0 || summary.busy > 0 || summary.ready > 0
+        let dark = colorScheme == .dark
         return VStack(alignment: .leading, spacing: dp(2)) {
-            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
-                Text(title)
-                    .font(nameFont)
-                    .foregroundStyle(dropTarget ? Color.hqTint : Color.hqLabel)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+            HStack(alignment: .center, spacing: dp(6)) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(4)) {
+                    Text(title)
+                        .font(nameFont)
+                        .foregroundStyle(dropTarget ? Color.hqTint : Color.hqLabel)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if favorite {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: dp(10), weight: .semibold))   // a11y-font-ok: compact favorite mark
+                            .foregroundStyle(Color.hqLabel3)
+                            .accessibilityHidden(true)
+                    }
+                }
                 Spacer(minLength: dp(6))
-                if summary.unread > 0 { ProjectCountBadge(count: summary.unread) }
-                if !summary.hasNested && !summary.time.isEmpty {
+                if summary.needs > 0 {
+                    HStack(spacing: dp(4)) {
+                        StatusDiamond(size: dp(5.5), color: Color.hqOrange)
+                        Text(BadgeMath.badge(summary.needs))
+                            .font(Font.hq(.caption2).weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.hqOrange)
+                    }
+                    .padding(.horizontal, dp(6))
+                    .frame(minHeight: dp(20))
+                    .background(Capsule().fill(Color.hqOrange.opacity(dark ? 0.18 : 0.12)))
+                    .accessibilityHidden(true)
+                }
+                if summary.busy > 0 {
+                    HStack(spacing: dp(4)) {
+                        StatusWorkingRing(size: dp(9.5), lineWidth: dp(1.5), neutral: true)
+                        Text(BadgeMath.badge(summary.busy))
+                            .font(Font.hq(.caption2).weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.hqLabel2)
+                    }
+                    .padding(.horizontal, dp(6))
+                    .frame(minHeight: dp(20))
+                    .background(Capsule().fill(Color.hqFill3))
+                    .accessibilityHidden(true)
+                }
+                if summary.ready > 0 {
+                    Text(BadgeMath.badge(summary.ready))
+                        .font(Font.hq(.caption2).weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.hqTintText)
+                        .padding(.horizontal, dp(6))
+                        .frame(minWidth: dp(20), minHeight: dp(20))
+                        .background(Capsule().fill(Color.hqTint.opacity(dark ? 0.18 : 0.12)))
+                        .accessibilityHidden(true)
+                }
+                if !hasActiveBadge, !summary.time.isEmpty {
                     Text(summary.time)
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel3)
@@ -1114,49 +1187,77 @@ struct ProjectCardHeader: View {
                         .lineLimit(1)
                         .fixedSize()
                 }
-            }
-            if summary.working && !summary.hasNested && summary.collapsed {
-                HStack(spacing: dp(6)) {
-                    StatusWorkingRing(size: dp(10), lineWidth: dp(1.5))
-                    Text(latest.isEmpty ? "Working…" : "\(latest) · Working…")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqTintText)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                if let onQuickNewChat = summary.onQuickNewChat {
+                    quickNewChatButton(onTap: onQuickNewChat, onPickBot: summary.onPickBotNewChat)
                 }
-                .accessibilityHidden(true)
-            } else if summary.total == 0 {
-                Text("No Chats Yet")
-                    .font(Font.hq(.footnote))
+            }
+            liveDigestLine(latest: latest, countText: countText)
+        }
+    }
+
+    /// 1-tap `+` quick-start button on a compact project row (long-press picks bot).
+    @ViewBuilder
+    private func quickNewChatButton(onTap: @escaping () -> Void, onPickBot: (() -> Void)?) -> some View {
+        let icon = Image(systemName: "plus")
+            .font(.system(size: dp(12), weight: .semibold))   // a11y-font-ok: compact quick-start action
+            .foregroundStyle(Color.hqLabel2)
+            .frame(width: dp(26), height: dp(26))
+            .background(Circle().fill(Color.hqFill3))
+            .contentShape(Rectangle())
+        if let onPickBot {
+            Button(action: onTap) { icon }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button(action: onTap) { Label("New Chat in \(title)", systemImage: "square.and.pencil") }
+                    Button(action: onPickBot) { Label("New Chat With…", systemImage: "person.2") }
+                }
+                .accessibilityLabel("New Chat in \(title)")
+                .accessibilityIdentifier("sessions.project.quickNew.\(title)")
+        } else {
+            Button(action: onTap) { icon }
+                .buttonStyle(.plain)
+                .accessibilityLabel("New Chat in \(title)")
+                .accessibilityIdentifier("sessions.project.quickNew.\(title)")
+        }
+    }
+
+    @ViewBuilder
+    private func liveDigestLine(latest: String, countText: String) -> some View {
+        let botSuffix: String = summary.digestBotName.flatMap { $0.isEmpty ? nil : " · \($0)" } ?? ""
+        let content = Group {
+            if summary.total == 0 {
+                Text("No chats yet")
                     .foregroundStyle(Color.hqLabel3)
-                    .lineLimit(1)
-                    .accessibilityHidden(true)
-            } else if summary.hasNested || !summary.collapsed || latest.isEmpty {
+            } else if summary.digestState == .needsYou {
+                let lead = latest.isEmpty ? "Needs Your Input" : latest
+                Text("\(Text(lead).fontWeight(.medium).foregroundStyle(Color.hqOrange))\(Text(botSuffix).foregroundStyle(Color.hqLabel3))")
+            } else if summary.digestState == .working {
+                let lead = latest.isEmpty ? "Working…" : latest
+                Text("\(Text(lead).foregroundStyle(Color.hqLabel2))\(Text(botSuffix).foregroundStyle(Color.hqLabel3))")
+            } else if summary.digestState == .ready {
+                Text("\(Text(latest).foregroundStyle(Color.hqLabel2))\(Text(botSuffix).foregroundStyle(Color.hqLabel3))")
+            } else if latest.isEmpty {
                 Text(countText)
-                    .font(Font.hq(.footnote))
                     .monospacedDigit()
                     .foregroundStyle(Color.hqLabel3)
-                    .lineLimit(1)
-                    .accessibilityHidden(true)
             } else {
-                HStack(spacing: dp(4)) {
-                    Text(countText)
-                        .font(Font.hq(.footnote))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.hqLabel3)
-                        .fixedSize()
-                    Text("·")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqLabel3)
-                        .fixedSize()
-                    Text(latest)
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqLabel2)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .accessibilityHidden(true)
+                Text("\(Text("\(countText) · ").monospacedDigit().foregroundStyle(Color.hqLabel3))\(Text(latest).foregroundStyle(Color.hqLabel2))")
             }
+        }
+        .font(Font.hq(.footnote))
+        .lineLimit(1)
+        .truncationMode(.tail)
+        if let onOpenDigest = summary.onOpenDigest, summary.digestState != .quiet {
+            Button(action: onOpenDigest) {
+                content
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open \(latest)")
+            .accessibilityHint("Jumps directly into the top active chat in \(title)")
+        } else {
+            content.accessibilityHidden(true)
         }
     }
 
@@ -1213,19 +1314,17 @@ struct ProjectCardHeader: View {
         }
     }
 
-    /// A folder (Home: a house) in a small box, where a chat row has its face.
+    /// A folder (Home: a house) in a status-safe muted tinted tile (clean, with no overlaid cutout dots).
     @ViewBuilder private var folder: some View {
-        let showsWorkingBadge = grokRow && !ProjectCard.slim && summary.working && !summary.hasNested && summary.collapsed
-        let showsFavoriteBadge = grokRow && !ProjectCard.slim && !showsWorkingBadge && favorite
         if grokRow && !ProjectCard.slim {
             ProjectFolderTile(
                 key: summary.key.isEmpty ? title : summary.key,
                 look: summary.look,
                 home: summary.home,
                 size: boxSize,
-                cornerRadius: grokTwoLine ? dp(10) : dp(8),
-                showsWorkingBadge: showsWorkingBadge,
-                showsFavoriteBadge: showsFavoriteBadge
+                cornerRadius: dp(8),
+                showsWorkingBadge: false,
+                showsFavoriteBadge: false
             )
         } else {
             let look = summary.home ? ProjectLook() : summary.look

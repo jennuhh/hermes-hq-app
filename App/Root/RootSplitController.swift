@@ -44,7 +44,10 @@ final class RootSplitController: UIViewController {
         if let dragWidth { return dragWidth }
         let narrow = window < Self.narrowWindow
         let saved = UserDefaults.standard.double(forKey: narrow ? Self.narrowListWidthKey : Self.listWidthKey)
-        return saved > 0 ? saved : narrow ? PaneLayout.narrowSidebar : MacIdiom.pt(440)   // [mac-idiom] window points (MacSavedWidth)
+        // Keep the 3-column Sessions Queue comfortably legible (320-360pt on Mac) instead of collapsing to 246pt.
+        let floor: CGFloat = MacIdiom.on ? 320 : PaneLayout.narrowSidebar
+        let fallback: CGFloat = narrow ? floor : (MacIdiom.on ? 360 : MacIdiom.pt(440))
+        return saved > 0 ? max(floor, saved) : fallback
     }
     /// [mac] The tabs, down the window's leading edge (App/Mac/MacSidebar.swift); the panes share what is left.
     private(set) lazy var macSidebar = MacSidebar(tabs: tabs)
@@ -1016,9 +1019,7 @@ final class RootSplitController: UIViewController {
     private static let wholePages: Set<String> = ["more-usage.page", "spawn-tree.page", "starmap.page", "command-center.page"]
     private static func isWholePage(_ page: UIViewController) -> Bool {
         switch page {
-        // Sessions uses the browsing area until a conversation opens. The saved divider width is
-        // used again by the split view as soon as it has a detail to display.
-        case is SessionsViewController: true
+        // Option 1A: Sessions stays in the 3-column split (MacSidebar | Sessions Queue | Live Chat) instead of stretching full-width.
         case is PluginWebPageController, is TerminalViewController: true
         case let kanban as KanbanViewController: kanban.isBoard   // [mac-tools] the board of columns
         case let files as MoreWorkspaceController: files.isTable  // [mac-tools] Files' and Changes' table, until a file opens beside it

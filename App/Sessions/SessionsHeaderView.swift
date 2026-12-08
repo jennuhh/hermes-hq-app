@@ -43,6 +43,9 @@ final class SessionsHeaderModel {
     var pickedProjects: Set<String> = []
     /// [project-pills] A bot picked another way (Filter › All Bots off) keeps All from lighting.
     var botPicked = false
+    /// Show › Bot Names in Bar: label each bot pill (`[face] Name`) in the horizontal Chats strip instead of compact faces-only.
+    var botStripNames = false
+    @ObservationIgnored var onToggleBotStripNames: () -> Void = {}
     /// [mac-top] The Mac shows a project's page: its header carries the counts, so the row under the bar leaves them out.
     var onPage = false
     /// Wide-window reading-column padding computed by `SessionsViewController.layoutHeader()` so Mac header controls
@@ -76,17 +79,22 @@ final class SessionsHeaderModel {
     @ObservationIgnored var onPickAll: () -> Void = {}
     @ObservationIgnored var onClearStrip: () -> Void = {}
 
-    /// The status chips drawn, in order.
+    /// The live status chips drawn, in strict triage order (Needs You, Working, New).
     var shownStatus: [SessionStatusChip] {
-        SessionStatusChip.allCases.filter { (statusChips[$0] ?? 0) > 0 || status == $0 }
+        SessionStatusChip.liveChips.filter { (statusChips[$0] ?? 0) > 0 || status == $0 }
     }
 
     var isEmpty: Bool { !hasRail && strip == nil }
     /// When true on Mac (no Projects switch shown), the scope picker lives inline in the navigation bar beside Filter
     /// and Search instead of occupying a mostly-empty sub-row beneath the bar.
     var macBarHoldsScope = false
-    /// The rail shows with a second bot, a status chip, or the Chats | Projects switch (unless hosted inline in the Mac bar).
-    var hasRail: Bool { !macBarHoldsScope && (hasPills || !shownStatus.isEmpty || showsSwitch) }
+    /// Option 3B hides the header rail on iPhone Project Page (reclaiming ~86pt); Mac keeps its compact 1-row queue
+    /// triage bar off a Project Page (`1A`).
+    var hasRail: Bool {
+        if DeviceWord.isMac { return !onPage }
+        if onPage { return false }
+        return hasPills || !shownStatus.isEmpty || showsSwitch
+    }
     /// [projects-switch] Owner 2026-11-15: the project view was three taps into Filter. With projects to show, the rail
     /// starts with a Bots | Projects switch (one tap; Group By follows it).
     var showsSwitch = false
@@ -204,31 +212,13 @@ struct SessionsHeaderView: View {
         if DeviceWord.isMac { macRow } else { pillRail }
     }
 
-    /// [mac-pane] Owner 2026-11-18: the Mac's list keeps the iPhone's order and words, but not its controls ("where we
-    /// have the pills that you can scroll over that works very well on an iPhone I don't know if that's best practice on
-    /// a Mac app"; he took the drawing with the menu). The row under the bar is the Bots | Projects switch, the view's
-    /// "All Bots" / "All Projects" menu, and New and Working as counts at its end: nothing scrolls sideways or is cut at
-    /// the pane's edge. It reverses his 2026-11-17 pick of the iPhone's pill row for the Mac ([mac-switch]).
+    /// [1A] Mac 3-column Sessions Queue header: crisp 1-row triage bar (`[◆ N Needs] [◌ N Work] [● N New] [Done]`)
+    /// plus a compact bot scope menu when multiple bots exist, fitting cleanly down to 320pt with zero clipping.
     private var macRow: some View {
-        // [mac-top] Owner 2026-11-19 (a screenshot of a project's page: "the top section feels so messy", then "I just
-        // want to redo what we have to be better suited"): the same three things in the same places, drawn as one set of
-        // Mac controls: one height, one corner, one type size, their left edge on the rows' text. In a narrow pane the
-        // row had run past both edges (the switch cut at the left, the menu down to its arrows, "1 new" cut at the right);
-        // the menu's name now gives way first and keeps its room ahead of the counts. On a project's page the counts are
-        // the header's (that project's, and they narrow it), so the row doesn't say them a second time.
-        // A pane too narrow for it all says the counts as a mark and a number ("● 5"), then the switch's words without
-        // its glyphs, before the menu's name is cut. The switch always says its two views' names (owner 2026-11-19: "The
-        // toggle should have Bots and Projects written in it just like it has on iOS"; Chats and Projects since
-        // [chats-switch]).
-        // [projects-tidy] Owner 2026-11-22: the menu's name could shrink to nothing, so the first choice always "fit"
-        // and the menu read "…" beside "5 new" and "2 working" in full. Each choice now keeps the start of the name
-        // (`ScopeNameKeep`), so the counts and the glyphs give way first, as the note above says; only a pane too
-        // narrow for every one of them cuts the name further (the last choice, as before).
         ViewThatFits(in: .horizontal) {
-            macRowContent(switchIcons: false, countWords: true)
-            macRowContent(switchIcons: false, countWords: false)
-            macRowContent(switchIcons: false, countWords: false, menuPicture: false)   // [mac-scope-button] words over faces
-            macRowContent(switchIcons: false, countWords: false, menuPicture: false, keepName: false)
+            macTriageRow(words: true, showScope: !model.bots.isEmpty)
+            macTriageRow(words: false, showScope: !model.bots.isEmpty)
+            macTriageRow(words: false, showScope: false)
         }
         .frame(height: SessionsMacControl.height)
         .padding(.leading, ProjectCard.lead + model.macLeadingPad)
@@ -238,14 +228,62 @@ struct SessionsHeaderView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func macTriageRow(words: Bool, showScope: Bool) -> some View {
+        HStack(spacing: dp(6)) {
+            ForEach(SessionStatusChip.liveChips, id: \.self) { chip in
+                if (model.statusChips[chip] ?? 0) > 0 || model.status == chip {
+                    macStatus(chip, words: words)
+                }
+            }
+            macStatus(.done, words: true)
+            Spacer(minLength: dp(4))
+            if showScope {
+                macBotScopeButton(compact: !words)
+            }
+        }
+    }
+
+    /// Compact `[All Bots ⌄]` scope menu for the Mac Sessions Queue header (always picks bots, since projects live in the sidebar).
+    private func macBotScopeButton(compact: Bool) -> some View {
+        let dark = colorScheme == .dark
+        let pickedName = model.picked.flatMap { id in model.bots.first { $0.id == id }?.name }
+        let title = pickedName ?? (compact ? "Bots" : "All Bots")
+        let side = HQFont.scaled(14)
+        return HStack(spacing: dp(4)) {
+            if let id = model.picked, let face = model.face(id, side, dark, displayScale) {
+                Image(uiImage: face).resizable().frame(width: side, height: side)
+            }
+            Text(title)
+                .font(Font.hq(.footnote).weight(.medium))
+                .foregroundStyle(Color.hqLabel)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: dp(96), alignment: .leading)
+            Image(systemName: "chevron.down")
+                .font(MacGlyph.accessoryFont(weight: .semibold))
+                .foregroundStyle(Color.hqLabel2)
+                .fixedSize()
+        }
+        .padding(.horizontal, dp(8))
+        .frame(height: SessionsMacControl.height)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: SessionsMacControl.radius, style: .continuous)
+            shape.fill(scopeHover ? Color.hqLabel.opacity(0.18) : Color.clear)
+                .overlay { shape.strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline) }
+        }
+        .fixedSize()
+        .accessibilityHidden(true)
+        .overlay {
+            SessionsScopeMenuButton(model: model, title: pickedName ?? "All Bots", botsOnly: true) { scopeHover = $0 }
+        }
+    }
+
     /// [popup-room] The menu's box ends the row (no New / Working counts after it).
     private var menuEndsRow: Bool { model.hasPills && (model.onPage || model.shownStatus.isEmpty) }
 
     private func macRowContent(switchIcons: Bool, countWords: Bool, menuPicture: Bool = true, keepName: Bool = true) -> some View {
         HStack(spacing: countWords ? dp(8) : dp(6)) {
             if model.showsSwitch { SessionsPillsSwitch(model: model, macIcons: switchIcons).fixedSize() }
-            // [popup-room] Owner 2026-11-21: "the project dropdown should be right aligned": the switch keeps the left,
-            // the menu (and the counts after it) the right.
             Spacer(minLength: 0)
             if model.hasPills { scopeMenu(picture: menuPicture, keepName: keepName).layoutPriority(1) }
             if !model.onPage {
@@ -254,35 +292,70 @@ struct SessionsHeaderView: View {
         }
     }
 
-    /// New's or Working's count ("5 new"): a click narrows the list to those chats, another brings every chat back.
+    /// Triage chip in the Mac Queue bar (`◆ N Needs`, `◌ N Work`, `● N New`, `Done`).
     private func macStatus(_ chip: SessionStatusChip, words: Bool = true) -> some View {
         let count = model.statusChips[chip] ?? 0
-        let word = chip == .new ? "new" : "working"
         let picked = model.status == chip
+        let shortWord: String = switch chip {
+        case .needsYou: "Needs"
+        case .working: "Work"
+        case .new: "New"
+        case .done: "Done"
+        }
+        let spokenWord: String = switch chip {
+        case .needsYou: "Needs You"
+        case .working: "Working"
+        case .new: "New"
+        case .done: "Done"
+        }
+        let helpText: String = switch chip {
+        case .needsYou: "Chats waiting for your input or approval"
+        case .working: "Chats a bot is actively working in"
+        case .new: "Chats with an unread reply"
+        case .done: "Archived and completed chats"
+        }
+        let activeFill: Color = switch chip {
+        case .needsYou: Color.hqOrange.opacity(picked ? 0.24 : 0.12)
+        case .new: picked ? Color.hqTint.opacity(0.18) : Color.hqFill3
+        case .working, .done: picked ? Color.hqLabel.opacity(0.18) : Color.hqFill3
+        }
+        let activeStroke: Color = switch chip {
+        case .needsYou: Color.hqOrange.opacity(picked ? 0.56 : 0.32)
+        case .new: picked ? Color.hqTint.opacity(0.40) : Color.hqStroke.opacity(0.56)
+        case .working, .done: picked ? Color.hqLabel.opacity(0.32) : Color.hqStroke.opacity(0.56)
+        }
+        let ink: Color = switch chip {
+        case .needsYou: Color.hqOrange
+        case .new: picked ? Color.hqTintText : Color.hqLabel2
+        case .working, .done: picked ? Color.hqLabel : Color.hqLabel2
+        }
+        let text: String = chip == .done ? (count > 0 ? "Done \(count)" : "Done") : (words ? "\(count) \(shortWord)" : "\(count)")
         return Button { model.onPickStatus(picked ? nil : chip) } label: {
-            HStack(spacing: dp(6)) {
-                StatusChipMark(chip: chip, picked: false)
-                Text(words ? "\(count) \(word)" : "\(count)")
+            HStack(spacing: dp(4)) {
+                if chip != .done {
+                    StatusChipMark(chip: chip, picked: false)
+                }
+                Text(text)
                     .monospacedDigit()
                     .lineLimit(1)
             }
-            .font(Font.hq(.footnote).weight(picked ? .semibold : .medium))
-            .foregroundStyle(picked ? Color.hqTintText : Color.hqLabel2)
-            .padding(.horizontal, words ? dp(10) : dp(8))
+            .font(Font.hq(.footnote).weight(picked || chip == .needsYou ? .semibold : .medium))
+            .foregroundStyle(ink)
+            .padding(.horizontal, dp(8))
             .frame(height: SessionsMacControl.height)
             .background {
                 Capsule()
-                    .fill(picked ? Color.hqTint.opacity(0.18) : Color.hqFill3)
+                    .fill(activeFill)
                     .overlay {
-                        Capsule().strokeBorder(picked ? Color.hqTint.opacity(0.32) : Color.hqStroke.opacity(0.56), lineWidth: HQShape.hairline)
+                        Capsule().strokeBorder(activeStroke, lineWidth: HQShape.hairline)
                     }
             }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .help(chip == .new ? "Chats with a reply you haven’t read" : "Chats a bot is working in")
-        .accessibilityLabel("\(chip == .new ? "New" : "Working"), \(count) \(count == 1 ? "chat" : "chats")")
+        .help(helpText)
+        .accessibilityLabel(chip == .done ? "Done" : "\(spokenWord), \(count) \(count == 1 ? "chat" : "chats")")
         .accessibilityAddTraits(picked ? .isSelected : [])
         .accessibilityIdentifier("sessions.chip.status.\(chip.rawValue)")
     }
@@ -398,76 +471,407 @@ struct SessionsHeaderView: View {
         }
     }
 
-    /// Two-row iOS header: Row 1 holds the fixed `[Chats | Projects]` switch + labeled status filter pills
-    /// (`● 5 new`, `◌ 2 working`); Row 2 is a dedicated horizontal entity rail (`All` + bots or projects) with zero
-    /// clipping on first paint.
+    /// iOS header (`C` on Chats, `2A` on Projects):
+    /// - Chats (`C`): Row 1 = `[Chats | Projects]` neutral switch + compact triage counters (`◆ N`, `◌ N`, `● N`);
+    ///                Row 2 = `[All]` neutral pill + urgency-sorted avatar face strip (selected bot expands to `[face] Name ×`).
+    /// - Projects (`2A`): Row 1 = `[Chats | Projects]` neutral switch + composable `[All Bots ⌄]` menu (preserves bot scope);
+    ///                    Row 2 = adaptive triage strip (`◆ N Needs`, `◌ N Work`, `● N New`; collapses to 0pt at Inbox Zero; NO project pill rail).
     private var pillRail: some View {
-        let hasTopRow = model.showsSwitch || !model.shownStatus.isEmpty
+        let isProjects = model.pills == .projects
         return VStack(spacing: 0) {
-            if hasTopRow { iosPrimaryBar(hasEntityRow: model.hasPills) }
-            if model.hasPills {
-                if model.pills == .projects { projectRail(underTopRow: hasTopRow) } else { botRail(underTopRow: hasTopRow) }
+            if isProjects {
+                iosProjectsPrimaryBar(hasTriageRow: !model.shownStatus.isEmpty)
+                if !model.shownStatus.isEmpty {
+                    iosProjectsTriageBar
+                }
+            } else {
+                let hasTopRow = model.showsSwitch || !model.shownStatus.isEmpty
+                if hasTopRow { iosChatsPrimaryBar(hasFaceRow: !model.bots.isEmpty) }
+                if !model.bots.isEmpty {
+                    iosBotFaceStrip(underTopRow: hasTopRow)
+                }
             }
         }
     }
 
-    private func iosPrimaryBar(hasEntityRow: Bool) -> some View {
-        ViewThatFits(in: .horizontal) {
-            iosPrimaryBarContent(words: true)
-            iosPrimaryBarContent(words: false)
-        }
-        .padding(.horizontal, Theme.isDesktop ? DesktopRows.gutter : 16)
-        .padding(.top, DesktopRows.underBar)
-        .padding(.bottom, hasEntityRow ? dp(2) : dp(4))
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func iosPrimaryBarContent(words: Bool) -> some View {
+    private func iosChatsPrimaryBar(hasFaceRow: Bool) -> some View {
         HStack(spacing: dp(8)) {
             if model.showsSwitch {
-                SessionsPillsSwitch(model: model, phoneIcons: false, neutralThumb: model.hasPills)
-                    .id("sessions.chip.all")
+                SessionsPillsSwitch(model: model, phoneIcons: false, neutralThumb: true)
+                    .id("sessions.chip.switch")
             }
             Spacer(minLength: dp(6))
             if !model.shownStatus.isEmpty {
                 HStack(spacing: dp(6)) {
                     ForEach(model.shownStatus, id: \.self) { chip in
-                        iosStatusPill(chip, words: words)
+                        iosStatusPill(chip, words: false)
                     }
                 }
                 .hqPickGlassRow()
             }
         }
+        .padding(.horizontal, Theme.isDesktop ? DesktopRows.gutter : 16)
+        .padding(.top, DesktopRows.underBar)
+        .padding(.bottom, hasFaceRow ? dp(2) : dp(6))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func iosProjectsPrimaryBar(hasTriageRow: Bool) -> some View {
+        HStack(spacing: dp(8)) {
+            if model.showsSwitch {
+                SessionsPillsSwitch(model: model, phoneIcons: false, neutralThumb: true)
+                    .id("sessions.chip.switch")
+            }
+            Spacer(minLength: dp(6))
+            if !model.bots.isEmpty {
+                iosBotScopeDropdown
+            }
+        }
+        .padding(.horizontal, Theme.isDesktop ? DesktopRows.gutter : 16)
+        .padding(.top, DesktopRows.underBar)
+        .padding(.bottom, hasTriageRow ? dp(2) : dp(6))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Composable `[All Bots ⌄]` scope dropdown on iPhone Projects (`2A`) — switching Chats <-> Projects keeps the picked bot.
+    private var iosBotScopeDropdown: some View {
+        let dark = colorScheme == .dark
+        let pickedBot = model.picked.flatMap { id in model.bots.first { $0.id == id } }
+        let title = pickedBot?.name ?? "All Bots"
+        let side = HQFont.scaled(16)
+        let active = pickedBot != nil
+        return HStack(spacing: dp(6)) {
+            if let pickedBot, let face = model.face(pickedBot.id, side, dark, displayScale) {
+                Image(uiImage: face).resizable().frame(width: side, height: side)
+            }
+            Text(title)
+                .font(Font.hq(.footnote).weight(active ? .semibold : .medium))
+                .foregroundStyle(Color.hqLabel)
+                .lineLimit(1)
+            Image(systemName: "chevron.down")
+                .font(Font.hqSystem(size: HQFont.scaled(10), weight: .semibold))
+                .foregroundStyle(Color.hqLabel2)
+        }
+        .padding(.horizontal, dp(10))
+        .frame(minHeight: HQFont.scaled(30))
+        .background {
+            Capsule()
+                .fill(active ? (dark ? Color.hqLabel.opacity(0.18) : Color(uiColor: ChatPalette.elevated)) : Color.hqFill3)
+                .overlay {
+                    Capsule().strokeBorder(active ? Color(uiColor: ChatPalette.strokePrimary) : Color(uiColor: ChatPalette.strokeSecondary),
+                                           lineWidth: HQShape.pixel(displayScale))
+                }
+        }
+        .frame(minHeight: dp(40))
+        .contentShape(Rectangle())
+        .accessibilityHidden(true)
+        .overlay {
+            SessionsScopeMenuButton(model: model, title: title, botsOnly: true)
+        }
+    }
+
+    /// Adaptive triage strip on iPhone Projects (`2A`): hides zero counts and collapses completely at Inbox Zero.
+    private var iosProjectsTriageBar: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: dp(6)) {
+                ForEach(model.shownStatus, id: \.self) { chip in
+                    iosStatusPill(chip, words: true)
+                }
+            }
+            .padding(.horizontal, Theme.isDesktop ? DesktopRows.gutter : 16)
+            .padding(.bottom, dp(4))
+            .hqPickGlassRow()
+        }
+        .scrollIndicators(.never)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Option C — iPhone Chats Avatar Face Strip:
+    /// `[All]` neutral raised pill + bots sorted by urgency (`Needs You -> Working -> New -> Quiet`).
+    /// Unselected bots appear as clean bot silhouettes with a minimal corner status badge (`◆` / `◌` / `●`), or as
+    /// labeled `[face] Name` pills when `Show › Bot Names in Bar` is enabled; tapping a bot expands it to `[face] Name ×`.
+    private func iosBotFaceStrip(underTopRow: Bool) -> some View {
+        let sortedBots = Self.urgencySorted(model.bots, counts: model.botCounts)
+        let allPicked = model.picked == nil && model.status == nil
+        let dark = colorScheme == .dark
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: model.botStripNames ? dp(8) : dp(10)) {
+                    // Neutral raised `[All]` pill (NEVER solid bright blue!)
+                    Button { model.onPickAll() } label: {
+                        Text("All")
+                            .font(Font.hq(.footnote).weight(allPicked ? .semibold : .medium))
+                            .foregroundStyle(allPicked ? Color.hqLabel : Color.hqLabel2)
+                            .padding(.horizontal, dp(12))
+                            .frame(height: HQFont.scaled(32))
+                            .background {
+                                Capsule()
+                                    .fill(allPicked ? (dark ? Color.hqLabel.opacity(0.18) : Color(uiColor: ChatPalette.elevated)) : Color.hqFill3.opacity(0.68))
+                                    .overlay {
+                                        Capsule().strokeBorder(allPicked ? Color(uiColor: ChatPalette.strokePrimary) : Color(uiColor: ChatPalette.strokeSecondary),
+                                                               lineWidth: HQShape.pixel(displayScale))
+                                    }
+                            }
+                            .frame(minHeight: dp(44))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        ForEach(sortedBots) { bot in
+                            let subtitle = SessionsHeaderModel.countWords(model.botCounts[bot.id] ?? [:])
+                            Button {
+                                model.onPick(bot.id)
+                            } label: {
+                                Text(bot.name)
+                                if let subtitle {
+                                    Text(subtitle)
+                                }
+                                if model.picked == bot.id {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                        Divider()
+                        Button {
+                            model.onToggleBotStripNames()
+                        } label: {
+                            Label(model.botStripNames ? "Compact Bot Faces" : "Show Bot Names",
+                                  systemImage: model.botStripNames ? "face.smiling" : "person.text.rectangle")
+                        }
+                    }
+                    .accessibilityLabel("All Bots")
+                    .accessibilityAddTraits(allPicked ? .isSelected : [])
+                    .accessibilityIdentifier("sessions.chip.all")
+                    .id("sessions.chip.all")
+
+                    ForEach(sortedBots) { bot in
+                        let _ = BotFaces.shared.version
+                        let counts = model.botCounts[bot.id] ?? [:]
+                        let needs = counts[.needsYou] ?? 0
+                        let working = (counts[.working] ?? 0) > 0 || bot.isWorking
+                        let unread = counts[.new] ?? 0
+                        let picked = model.picked == bot.id
+                        botFaceItem(bot, picked: picked, needs: needs, working: working, unread: unread, dark: dark)
+                            .id(bot.id)
+                    }
+                }
+                .padding(.horizontal, Theme.isDesktop ? DesktopRows.gutter : 16)
+                .padding(.top, underTopRow ? 0 : DesktopRows.underBar)
+                .padding(.bottom, dp(4))
+            }
+            .scrollIndicators(.never)
+            .hqScrollEdgeFade(width: dp(20), preservesGlass: true)
+            .onChange(of: model.picked) { _, picked in
+                guard let picked else { return }
+                if reduceMotion { proxy.scrollTo(picked, anchor: .center) }
+                else { withAnimation(.easeInOut(duration: HQMotion.pane)) { proxy.scrollTo(picked, anchor: .center) } }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Bots")
+        .accessibilityIdentifier("sessions.chips")
+    }
+
+    @ViewBuilder
+    private func botFaceItem(_ bot: SessionChipBot, picked: Bool, needs: Int, working: Bool, unread: Int, dark: Bool) -> some View {
+        let statusValue: String = {
+            var parts: [String] = []
+            if needs > 0 { parts.append("\(needs) needs you") }
+            if working { parts.append("working") }
+            if unread > 0 { parts.append("\(unread) new") }
+            return parts.joined(separator: ", ")
+        }()
+        Button {
+            model.onPick(picked ? nil : bot.id)
+        } label: {
+            Group {
+                if picked {
+                    // Expanded labeled pill `[face] Name ×` so the selected bot scope is crystal clear.
+                    HStack(spacing: dp(6)) {
+                        HeadImage(head: bot.head, profile: bot.id, size: HQFont.scaled(22),
+                                  working: bot.isWorking, phase: HeadView.phase(for: bot.id))
+                        Text(bot.name)
+                            .font(Font.hq(.footnote).weight(.semibold))
+                            .foregroundStyle(Color.hqLabel)
+                            .lineLimit(1)
+                            .fixedSize()
+                        Image(systemName: "xmark")
+                            .font(.system(size: dp(9), weight: .bold))   // a11y-font-ok: compact pill clear glyph
+                            .foregroundStyle(Color.hqLabel2)
+                    }
+                    .padding(.leading, dp(4))
+                    .padding(.trailing, dp(10))
+                    .frame(height: HQFont.scaled(32))
+                    .background {
+                        Capsule()
+                            .fill(dark ? Color.hqLabel.opacity(0.18) : Color(uiColor: ChatPalette.elevated))
+                            .overlay {
+                                Capsule().strokeBorder(needs > 0 ? Color.hqOrange.opacity(0.68) : Color(uiColor: ChatPalette.strokePrimary),
+                                                       lineWidth: dp(1.5))
+                            }
+                    }
+                } else if model.botStripNames {
+                    // Show › Bot Names in Bar: compact `[face] Name [mark]` pill at the exact same 32pt height (+0pt header cost).
+                    let hasMark = needs > 0 || working || unread > 0
+                    HStack(spacing: dp(6)) {
+                        HeadImage(head: bot.head, profile: bot.id, size: HQFont.scaled(22),
+                                  working: bot.isWorking, phase: HeadView.phase(for: bot.id))
+                        Text(bot.name)
+                            .font(Font.hq(.footnote).weight(needs > 0 ? .semibold : .medium))
+                            .foregroundStyle(Color.hqLabel)
+                            .lineLimit(1)
+                            .fixedSize()
+                        if needs > 0 {
+                            StatusDiamond(size: dp(6.5), color: Color.hqOrange)
+                        } else if working {
+                            StatusWorkingRing(size: dp(10.5), lineWidth: dp(1.4), neutral: true)
+                        } else if unread > 0 {
+                            Circle()
+                                .fill(Color.hqTint)
+                                .frame(width: dp(6.5), height: dp(6.5))
+                        }
+                    }
+                    .padding(.leading, dp(4))
+                    .padding(.trailing, hasMark ? dp(8) : dp(10))
+                    .frame(height: HQFont.scaled(32))
+                    .background {
+                        Capsule()
+                            .fill(needs > 0 ? Color.hqOrange.opacity(dark ? 0.14 : 0.10) : Color.hqFill3.opacity(0.68))
+                            .overlay {
+                                Capsule().strokeBorder(needs > 0 ? Color.hqOrange.opacity(0.40) : Color(uiColor: ChatPalette.strokeSecondary),
+                                                       lineWidth: HQShape.pixel(displayScale))
+                            }
+                    }
+                } else {
+                    // Clean bot silhouette with minimal corner status badge only (no circle rings around custom shapes).
+                    let outer: CGFloat = HQFont.scaled(32)
+                    let face: CGFloat = HQFont.scaled(28)
+                    HeadImage(head: bot.head, profile: bot.id, size: face,
+                              working: bot.isWorking, phase: HeadView.phase(for: bot.id))
+                        .frame(width: outer, height: outer)
+                        .overlay(alignment: .bottomTrailing) {
+                            if needs > 0 {
+                                StatusDiamond(size: dp(7), color: Color.hqOrange)
+                                    .padding(dp(2))
+                                    .background(Circle().fill(Color.hqPage))
+                                    .offset(x: dp(2), y: dp(2))
+                            } else if working {
+                                StatusWorkingRing(size: dp(10), lineWidth: dp(1.5), neutral: true)
+                                    .padding(dp(2))
+                                    .background(Circle().fill(Color.hqPage))
+                                    .offset(x: dp(2), y: dp(2))
+                            } else if unread > 0 {
+                                Circle()
+                                    .fill(Color.hqTint)
+                                    .frame(width: dp(7.5), height: dp(7.5))
+                                    .padding(dp(2))
+                                    .background(Circle().fill(Color.hqPage))
+                                    .offset(x: dp(2), y: dp(2))
+                            }
+                        }
+                }
+            }
+            .frame(minHeight: dp(44))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                model.onPick(picked ? nil : bot.id)
+            } label: {
+                Text(picked ? "Show All Bots" : "Filter by \(bot.name)")
+                if !statusValue.isEmpty {
+                    Text(statusValue)
+                }
+            }
+            Divider()
+            Button {
+                model.onToggleBotStripNames()
+            } label: {
+                Label(model.botStripNames ? "Compact Bot Faces" : "Show Bot Names",
+                      systemImage: model.botStripNames ? "face.smiling" : "person.text.rectangle")
+            }
+        }
+        .animation(HQMotion.reduced ? nil : .snappy(duration: 0.2), value: picked)
+        .animation(HQMotion.reduced ? nil : .snappy(duration: 0.2), value: model.botStripNames)
+        .accessibilityLabel(bot.name)
+        .accessibilityValue(statusValue)
+        .accessibilityAddTraits(picked ? .isSelected : [])
+        .accessibilityIdentifier("sessions.chip.\(bot.id)")
+    }
+
+    /// Sorts bots by urgency (`Needs You -> Working -> New -> Quiet`), preserving roster order inside each tier.
+    nonisolated static func urgencySorted(_ bots: [SessionChipBot], counts: [String: [SessionStatusChip: Int]]) -> [SessionChipBot] {
+        func tier(_ bot: SessionChipBot) -> Int {
+            let c = counts[bot.id] ?? [:]
+            if (c[.needsYou] ?? 0) > 0 { return 0 }
+            if (c[.working] ?? 0) > 0 || bot.isWorking { return 1 }
+            if (c[.new] ?? 0) > 0 { return 2 }
+            return 3
+        }
+        return bots.enumerated().sorted { a, b in
+            let ta = tier(a.element), tb = tier(b.element)
+            return ta != tb ? ta < tb : a.offset < b.offset
+        }.map(\.element)
     }
 
     private func iosStatusPill(_ chip: SessionStatusChip, words: Bool) -> some View {
         let count = model.statusChips[chip] ?? 0
-        let word = chip == .new ? "new" : "working"
-        let spokenWord = chip == .new ? "New" : "Working"
+        let dark = colorScheme == .dark
+        let shortWord: String = switch chip {
+        case .needsYou: "Needs"
+        case .working: "Work"
+        case .new: "New"
+        case .done: "Done"
+        }
+        let spokenWord: String = switch chip {
+        case .needsYou: "Needs You"
+        case .working: "Working"
+        case .new: "New"
+        case .done: "Done"
+        }
         let picked = model.status == chip
         let pillHeight: CGFloat = Theme.isDesktop ? HQFont.scaled(26) : HQFont.scaled(30)
+        let fill: Color = {
+            if chip == .needsYou {
+                return picked ? Color.hqOrange : Color.hqOrange.opacity(dark ? 0.18 : 0.12)
+            }
+            if picked {
+                return chip == .new ? Color.hqTint : (dark ? Color.hqLabel.opacity(0.24) : Color(uiColor: ChatPalette.elevated))
+            }
+            return Color.hqFill3
+        }()
+        let stroke: Color = {
+            if chip == .needsYou { return Color.hqOrange.opacity(picked ? 0.80 : 0.32) }
+            if picked { return chip == .new ? Color.hqTint : Color(uiColor: ChatPalette.strokePrimary) }
+            return Color(uiColor: ChatPalette.strokeSecondary)
+        }()
+        let ink: Color = {
+            if chip == .needsYou { return picked ? Color.black : Color.hqOrange }
+            if picked { return chip == .new ? Theme.pickedPillInk : Color.hqLabel }
+            return Color.hqLabel
+        }()
         return Button {
             model.onPickStatus(picked ? nil : chip)
         } label: {
-            HStack(spacing: dp(6)) {
-                StatusChipMark(chip: chip, picked: picked)
-                Text(words ? "\(count) \(word)" : "\(count)")
-                    .font(Font.hq(.footnote).weight(picked ? .semibold : .medium))
+            HStack(spacing: dp(4)) {
+                StatusChipMark(chip: chip, picked: picked && chip != .working)
+                Text(words ? "\(count) \(shortWord)" : "\(count)")
+                    .font(Font.hq(.footnote).weight(picked || chip == .needsYou ? .semibold : .medium))
                     .monospacedDigit()
-                    .foregroundStyle(picked ? Theme.pickedPillInk : Color.hqLabel)
+                    .foregroundStyle(ink)
                     .lineLimit(1)
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .fixedSize()
             }
-            .padding(.horizontal, words ? dp(10) : dp(10))
+            .padding(.horizontal, words ? dp(10) : dp(8))
             .padding(.vertical, dp(4))
             .frame(minHeight: pillHeight)
             .background {
-                if Theme.isDesktop {
-                    RoundedRectangle(cornerRadius: DesktopRows.radius, style: .continuous).fill(picked ? Color.hqTint : Color.hqFill3)
-                }
+                Capsule()
+                    .fill(fill)
+                    .overlay { Capsule().strokeBorder(stroke, lineWidth: HQShape.pixel(displayScale)) }
             }
-            .hqPickGlass(picked, in: Capsule(), prominent: true)
             .frame(minHeight: dp(40))
             .contentShape(Rectangle())
         }
@@ -782,32 +1186,54 @@ private struct PillPress: ViewModifier {
     }
 }
 
-/// Unified spinning accent ring for all working states across Sessions (status chips, row badges, subtitles,
-/// project cards, and project page counts). Backed by `ProjectWorkingRing` so rotation runs on Core Animation and
-/// freezes cleanly under Reduce Motion.
+/// Crisp rotated diamond mark reserved exclusively for `Needs You` (approval / user input required).
+struct StatusDiamond: View {
+    var size: CGFloat = dp(6.5)
+    var color: Color = Color.hqOrange
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: dp(2), style: .continuous)
+            .fill(color)
+            .frame(width: size, height: size)
+            .rotationEffect(.degrees(45))
+            .accessibilityHidden(true)
+    }
+}
+
+/// Unified spinning ring for all working states across Sessions (status chips, 12pt status rail, subtitles,
+/// project rows, and project page counts). `neutral: true` draws in calm secondary ink (`HQPalette.label2`) so
+/// Working never visually collides with New/Unread system blue.
 struct StatusWorkingRing: View {
     var size: CGFloat = dp(11)
     var lineWidth: CGFloat = dp(1.6)
     var picked = false
+    var neutral = false
 
     var body: some View {
-        ProjectWorkingRing(diameter: size, picked: picked, lineWidth: lineWidth)
+        ProjectWorkingRing(diameter: size, picked: picked, neutral: neutral, lineWidth: lineWidth)
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
 }
 
-/// [sessions-fresh] A status chip's mark: New's accent dot, Working's unified spinning accent ring.
+/// [sessions-fresh] Strict encoding grammar marks: amber diamond (Needs You), neutral hollow spinning arc (Working),
+/// blue dot (New), and archive glyph (Done).
 struct StatusChipMark: View {
     var chip: SessionStatusChip
     var picked: Bool
 
     var body: some View {
         switch chip {
-        case .new:
-            Circle().fill(picked ? Theme.pickedPillInk : Color.hqTint).frame(width: dp(7.5), height: dp(7.5))
+        case .needsYou:
+            StatusDiamond(size: dp(6.5), color: picked ? Color.black : Color.hqOrange)
         case .working:
-            StatusWorkingRing(size: dp(11.5), lineWidth: dp(1.65), picked: picked)
+            StatusWorkingRing(size: dp(11), lineWidth: dp(1.6), picked: picked, neutral: !picked)
+        case .new:
+            Circle().fill(picked ? Theme.pickedPillInk : Color.hqTint).frame(width: dp(7), height: dp(7))
+        case .done:
+            Image(systemName: "archivebox")
+                .font(.system(size: dp(10), weight: .medium))   // a11y-font-ok: compact chip glyph
+                .foregroundStyle(picked ? Theme.pickedPillInk : Color.hqLabel2)
         }
     }
 }
@@ -918,6 +1344,7 @@ struct ProjectPillMark: View {
 struct ProjectWorkingRing: UIViewRepresentable {
     var diameter: CGFloat
     var picked: Bool
+    var neutral = false
     var lineWidth: CGFloat = ProjectPillMark.orbitLineWidth
 
     func makeUIView(context: Context) -> ProjectWorkingRingView { ProjectWorkingRingView() }
@@ -925,6 +1352,7 @@ struct ProjectWorkingRing: UIViewRepresentable {
     func updateUIView(_ view: ProjectWorkingRingView, context: Context) {
         let _ = Theme.touch()
         view.picked = picked
+        view.neutral = neutral
         view.softPaperPicked = Theme.paperPills == .soft
         view.lineWidth = lineWidth
         view.paint()
@@ -943,6 +1371,7 @@ final class ProjectWorkingRingView: UIView {
     static let arcSweep: CGFloat = 0.30
 
     var picked = false { didSet { if picked != oldValue { paint() } } }
+    var neutral = false { didSet { if neutral != oldValue { paint() } } }
     var softPaperPicked = false { didSet { if softPaperPicked != oldValue { paint() } } }
     var lineWidth: CGFloat = 1.75 { didSet { if lineWidth != oldValue { setNeedsLayout() } } }
 
@@ -1020,9 +1449,9 @@ final class ProjectWorkingRingView: UIView {
 
     func paint() {
         let high = traitCollection.accessibilityContrast == .high
-        let base: UIColor = picked ? (softPaperPicked ? HQPalette.label : HQPalette.onTint) : HQPalette.tint
+        let base: UIColor = picked ? (softPaperPicked ? HQPalette.label : HQPalette.onTint) : (neutral ? HQPalette.label2 : HQPalette.tint)
         let resolved = base.resolvedColor(with: traitCollection)
-        let trackAlpha: CGFloat = picked ? (high ? 0.45 : 0.32) : (high ? 0.36 : 0.22)
+        let trackAlpha: CGFloat = picked ? (high ? 0.40 : 0.32) : (high ? 0.32 : 0.24)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         trackLayer.strokeColor = resolved.withAlphaComponent(trackAlpha).cgColor
@@ -1166,6 +1595,8 @@ struct ChipPaging: ScrollTargetBehavior {
 struct SessionsScopeMenuButton: UIViewRepresentable {
     var model: SessionsHeaderModel
     var title: String
+    /// Forces the menu to list bots even when `model.pills == .projects` (for `2A` composable bot scope & Mac queue).
+    var botsOnly = false
     /// The pointer came over the button, or left it.
     var onHover: (Bool) -> Void = { _ in }
 
@@ -1195,12 +1626,15 @@ struct SessionsScopeMenuButton: UIViewRepresentable {
     func updateUIView(_ button: UIButton, context: Context) {
         context.coordinator.onHover = onHover
         let model = model
+        let botsOnly = botsOnly
         button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak button] done in
             let traits = button?.traitCollection ?? .current
-            done(model.scopeMenuElements(dark: traits.userInterfaceStyle == .dark, scale: traits.displayScale))
+            let dark = traits.userInterfaceStyle == .dark
+            let scale = traits.displayScale
+            done(botsOnly ? model.botMenuElements(dark: dark, scale: scale) : model.scopeMenuElements(dark: dark, scale: scale))
         }])
         button.accessibilityLabel = title
-        button.accessibilityHint = model.pills == .projects ? "Picks a project" : "Picks a bot"
+        button.accessibilityHint = (!botsOnly && model.pills == .projects) ? "Picks a project" : "Picks a bot"
         #if targetEnvironment(macCatalyst)
         button.toolTip = title
         #endif
@@ -1208,9 +1642,10 @@ struct SessionsScopeMenuButton: UIViewRepresentable {
 }
 
 extension SessionsHeaderModel {
-    /// "2 working · 1 new"; nil when nothing is going on.
+    /// "1 needs · 2 working · 1 new"; nil when nothing is going on.
     nonisolated static func countWords(_ counts: [SessionStatusChip: Int]) -> String? {
         var parts: [String] = []
+        if let needs = counts[.needsYou], needs > 0 { parts.append("\(needs) needs you") }
         if let working = counts[.working], working > 0 { parts.append("\(working) working") }
         if let new = counts[.new], new > 0 { parts.append("\(new) new") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -1255,6 +1690,11 @@ extension SessionsHeaderModel {
             }
             return out
         }
+        return botMenuElements(dark: dark, scale: scale)
+    }
+
+    /// Always builds the bots scope menu (used by `2A` iPhone Projects `[All Bots ⌄]` and Mac Queue `[All Bots ⌄]`).
+    func botMenuElements(dark: Bool, scale: CGFloat) -> [UIMenuElement] {
         let all = UIAction(title: "All Bots", image: UIImage(systemName: "person.2"), state: picked == nil ? .on : .off) { [weak self] _ in
             self?.onPick(nil)
         }
