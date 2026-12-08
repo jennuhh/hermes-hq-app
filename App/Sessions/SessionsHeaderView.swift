@@ -339,7 +339,9 @@ struct SessionsHeaderView: View {
                     .monospacedDigit()
                     .lineLimit(1)
             }
-            .font(Font.hq(.footnote).weight(picked || chip == .needsYou ? .semibold : .medium))
+            .font(Font.hq(.footnote).weight(DeviceWord.isMac
+                                            ? (picked || chip == .needsYou ? .medium : .regular)
+                                            : (picked || chip == .needsYou ? .semibold : .medium)))
             .foregroundStyle(ink)
             .padding(.horizontal, dp(8))
             .frame(height: SessionsMacControl.height)
@@ -859,7 +861,9 @@ struct SessionsHeaderView: View {
             HStack(spacing: dp(4)) {
                 StatusChipMark(chip: chip, picked: picked && chip != .working)
                 Text(words ? "\(count) \(shortWord)" : "\(count)")
-                    .font(Font.hq(.footnote).weight(picked || chip == .needsYou ? .semibold : .medium))
+                    .font(Font.hq(.footnote).weight(DeviceWord.isMac
+                                            ? (picked || chip == .needsYou ? .medium : .regular)
+                                            : (picked || chip == .needsYou ? .semibold : .medium)))
                     .monospacedDigit()
                     .foregroundStyle(ink)
                     .lineLimit(1)

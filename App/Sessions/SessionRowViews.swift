@@ -728,11 +728,12 @@ struct SessionRowView: View {
         // [density] Through the font factory on the iPhone too (it was the system body there), so UI Scale reaches it.
         // [type] Mac: callout, the row title of every Mac list (Jobs, Tasks, Artifacts, Files; the Desktop Look's own).
         let body: Font = Font.hq(Density.compact || DeviceWord.isMac ? .callout : .body)
+        let emphasizedWeight: Font.Weight = DeviceWord.isMac ? .medium : .semibold
         if codingProject {
             let bucket = CodingPipeline.bucket(for: session)
-            return (session.unread || session.status == .needsInput || bucket == .ready || bucket == .needsYou) ? body.weight(.semibold) : body
+            return (session.unread || session.status == .needsInput || bucket == .ready || bucket == .needsYou) ? body.weight(emphasizedWeight) : body
         }
-        return (session.unread || session.status == .needsInput) ? body.weight(.semibold) : body
+        return (session.unread || session.status == .needsInput) ? body.weight(emphasizedWeight) : body
     }
 
     private func trailingWords(_ words: String) -> some View {
@@ -1198,7 +1199,7 @@ struct SessionDateHeaderView: View {
             // Text.font(nil) is still a font of the Text's own (the body font), so the look's branch sets none at all.
             let titleInk: Color = dropTarget ? Color.hqTint : (title == "Needs You" ? Color.hqOrange : ink(over && fold != nil))
             Group {
-                if Theme.isDesktop { Text(title) } else { Text(title).font(Font.hq(Self.captionStyle).weight(.semibold)) }
+                if Theme.isDesktop { Text(title) } else { Text(title).font(Font.hq(Self.captionStyle).weight(DeviceWord.isMac ? .medium : .semibold)) }
             }
             .foregroundStyle(titleInk)
             .hqDesktopLabel(color: titleInk)   // [desktoplook2] EARLIER TODAY, as the desktop's group label
@@ -1255,7 +1256,7 @@ struct SessionDateHeaderView: View {
             HStack(spacing: dp(6)) {
                 Group {
                     if Theme.isDesktop { Text(caption) }
-                    else if grokCaption { Text(caption).font(Font.hq(Self.captionStyle).weight(.medium)) }
+                    else if grokCaption || DeviceWord.isMac { Text(caption).font(Font.hq(Self.captionStyle).weight(.medium)) }
                     else { Text(caption).font(Font.hq(Self.captionStyle).weight(.semibold)) }
                 }
                 .foregroundStyle(ink(overCaption && onFoldCaption != nil))

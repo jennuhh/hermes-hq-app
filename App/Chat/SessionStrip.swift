@@ -1373,10 +1373,10 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         config.contentInsets = tabs ? NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: dp(6))
             : NSDirectionalEdgeInsets(top: dp(4), leading: dp(6), bottom: dp(4), trailing: dp(8))
         let words = !tabs ? "All \(count)" : more > 0 ? "\(more) more" : "All"
-        config.attributedTitle = AttributedString(words, attributes: AttributeContainer([.font: tabs ? macFont(weight: .medium) : phoneFont(weight: .medium)]))
+        config.attributedTitle = AttributedString(words, attributes: AttributeContainer([.font: tabs ? macFont(weight: .regular) : phoneFont(weight: .medium)]))
         let chevronSize: CGFloat = tabs ? (9.5 * max(MacIdiom.design, ChatTitleView.macChrome)).rounded() : 9.5
         config.image = UIImage(systemName: "chevron.right",
-                               withConfiguration: UIImage.SymbolConfiguration(pointSize: chevronSize, weight: .semibold))
+                               withConfiguration: UIImage.SymbolConfiguration(pointSize: chevronSize, weight: tabs ? .medium : .semibold))
         config.imagePlacement = .trailing
         config.imagePadding = 3
         config.baseForegroundColor = ChatPalette.label2
@@ -1439,7 +1439,8 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(12), bottom: 0, trailing: dp(12))   // [strip-breathe]
         config.imagePadding = dp(7)
         config.titleLineBreakMode = .byTruncatingTail
-        let weight: UIFont.Weight = (entry.current || live) ? .medium : .regular
+        // [type-mac-light] On Mac, only the current tab steps up to medium; status dots mark working/unread tabs.
+        let weight: UIFont.Weight = entry.current ? .medium : .regular
         let face = macFont(weight: weight)
         config.attributedTitle = AttributedString(entry.title, attributes: AttributeContainer([.font: face]))
         let iconInk: UIColor = entry.current ? ChatPalette.label : ChatPalette.label2

@@ -643,8 +643,8 @@ final class ChatTitleView: UIView {
             let room: CGFloat = Self.rowHeight - 4, lines = (size + sub) * 1.2
             if lines > room { size *= room / lines; sub *= room / lines }
         }
-        nameLabel.font = HQFont.face(ofSize: size, weight: .semibold)
-        subtitleLabel.font = HQFont.face(ofSize: sub, weight: subtitleModel != nil ? .medium : .regular)
+        nameLabel.font = HQFont.face(ofSize: size, weight: DeviceWord.isMac ? .medium : .semibold)
+        subtitleLabel.font = HQFont.face(ofSize: sub, weight: subtitleModel != nil && !DeviceWord.isMac ? .medium : .regular)
         if muted || pullRequest != nil || (menu != nil && showsMenuChevron) { setName() }
         if subtitleProject != nil || subtitleModel != nil { updateSubtitle() }
         invalidateIntrinsicContentSize()

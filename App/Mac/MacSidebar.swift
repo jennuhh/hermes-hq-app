@@ -3152,10 +3152,10 @@ private final class Row: UIControl {
         icon.tintColor = isMarked ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.62 : 0.58)
         label.textColor = isTool && !isMarked && !folded && MacSidebar.tidy ? HQPalette.label.withAlphaComponent(Self.toolInk) : HQPalette.label
         let type = MacSidebar.scheme
-        label.font = MacSidebar.font(named ? type.railPlace : MacSidebar.placeSize, weight: .medium)
+        label.font = MacSidebar.font(named ? type.railPlace : MacSidebar.placeSize, weight: isMarked ? .medium : .regular)
         label.minimumScaleFactor = MacSidebar.shrink(label.font, least: named ? type.railPlaceLeast / type.railPlace : 0.85)
         let isUrgent = badgeColor != nil
-        count.font = MacSidebar.font(MacSidebar.sized(15, MacSidebar.scheme.count), weight: isUrgent ? .semibold : .regular)
+        count.font = MacSidebar.font(MacSidebar.sized(15, MacSidebar.scheme.count), weight: isUrgent ? .medium : .regular)
         count.textColor = isUrgent ? HQPalette.orange : HQPalette.label.withAlphaComponent(dark ? 0.56 : 0.52)
         dot.backgroundColor = badgeColor ?? tintColor
         disclosureButton?.tintColor = MacSidebar.quietInk
@@ -3291,7 +3291,7 @@ private final class MacSidebarProjectRow: UIControl {
             glyphView.isHidden = false
             glyphView.image = UIImage(systemName: "tray.full", withConfiguration: cfg)
             glyphView.tintColor = isMarked ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.68 : 0.56)
-            titleLabel.font = MacSidebar.font(MacSidebar.placeSize - dp(1), weight: isMarked ? .semibold : .medium)
+            titleLabel.font = MacSidebar.font(MacSidebar.placeSize - dp(1), weight: isMarked ? .medium : .regular)
             titleLabel.textColor = HQPalette.label
         case .project(let key):
             if let emoji = look.emoji {
@@ -3307,7 +3307,7 @@ private final class MacSidebarProjectRow: UIControl {
                 glyphView.image = UIImage(systemName: symbol, withConfiguration: cfg)
                 glyphView.tintColor = key == SessionProjects.homeKey ? HQPalette.label2 : folderColor
             }
-            titleLabel.font = MacSidebar.font(MacSidebar.placeSize - dp(1), weight: isMarked || needs > 0 ? .semibold : .medium)
+            titleLabel.font = MacSidebar.font(MacSidebar.placeSize - dp(1), weight: isMarked || needs > 0 ? .medium : .regular)
             titleLabel.textColor = HQPalette.label
         case .newProject:
             emojiLabel.isHidden = true
@@ -3321,17 +3321,17 @@ private final class MacSidebarProjectRow: UIControl {
         if needs > 0 {
             badgeLabel.isHidden = false
             badgeLabel.text = "◆ \(needs)"
-            badgeLabel.font = MacSidebar.font(dp(12), weight: .semibold)
+            badgeLabel.font = MacSidebar.font(dp(12), weight: .medium)
             badgeLabel.textColor = HQPalette.orange
         } else if busy > 0 {
             badgeLabel.isHidden = false
             badgeLabel.text = "◌ \(busy)"
-            badgeLabel.font = MacSidebar.font(dp(12), weight: .medium)
+            badgeLabel.font = MacSidebar.font(dp(12), weight: .regular)
             badgeLabel.textColor = HQPalette.label2
         } else if ready > 0 {
             badgeLabel.isHidden = false
             badgeLabel.text = "\(ready)"
-            badgeLabel.font = MacSidebar.font(dp(12), weight: .semibold)
+            badgeLabel.font = MacSidebar.font(dp(12), weight: .medium)
             badgeLabel.textColor = HQPalette.tint
         } else if total > 0 {
             badgeLabel.isHidden = false
