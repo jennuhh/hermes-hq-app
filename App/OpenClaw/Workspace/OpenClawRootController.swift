@@ -100,6 +100,9 @@ final class OpenClawRootController: UIViewController {
             }
         )
         sidebarVC = OpenClawSidebarViewController(store: store, actions: actions)
+        #if targetEnvironment(macCatalyst)
+        sidebarVC.additionalSafeAreaInsets.top = 36
+        #endif
 
         addChild(primaryNav)
         view.addSubview(primaryNav.view)
@@ -408,6 +411,11 @@ final class OpenClawRootController: UIViewController {
             action: #selector(toggleSideChatCommand)
         )
         sideChatBtn.accessibilityLabel = "Side Chat (BTW)"
+
+        if let chat = vc as? ChatViewController {
+            chat.openClawLeadingItem = sidebarBtn
+            chat.openClawTrailingItem = sideChatBtn
+        }
 
         var rightItems = vc.navigationItem.rightBarButtonItems ?? []
         if !rightItems.contains(where: { $0.accessibilityLabel == "Side Chat (BTW)" }) {

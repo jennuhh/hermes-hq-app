@@ -227,6 +227,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             activity.coverChanged()   // [tasks-first] the shelf stands on the cover's own message box
         }
     }
+    /// OpenClaw-native workspace chrome items preserved across `ChatViewController` nav bar rebuilds.
+    var openClawLeadingItem: UIBarButtonItem?
+    var openClawTrailingItem: UIBarButtonItem?
     /// [tasks-first] The room the activity shelf takes over the box it stands on (0 with no chips): a task's or goal's
     /// view leaves that much at its foot so its last lines scroll clear of the chips.
     var onShelfRoom: ((CGFloat) -> Void)? { didSet { onShelfRoom?(activity.lastShelfRoom) } }   // chips already up count
@@ -2292,6 +2295,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private func updateMoreButton() {
         guard isViewLoaded else { return }
         barButtonsChrome = ChatTitleView.macChrome
+        let ocTrailing = openClawTrailingItem.map { [$0] } ?? []
+        if let ocLeading = openClawLeadingItem {
+            navigationItem.leftBarButtonItem = ocLeading
+        }
         if let moreMenu {
             let item = UIBarButtonItem(image: Self.headerImage("ellipsis"), menu: moreMenu)
             item.accessibilityLabel = session is ChatRoomSurface ? "Group chat actions" : "Chat Actions"   // [groups]
@@ -2302,13 +2309,13 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             #if targetEnvironment(macCatalyst)
             readAloudButtonShown = showsReadAloudButton
             let browserItem = onToggleInAppBrowser != nil ? [makeInAppBrowserButton()] : []
-            navigationItem.rightBarButtonItems = [makeInspectorButton()] + browserItem + items + (readAloudButtonShown ? [makeReadAloudButton()] : [])
+            navigationItem.rightBarButtonItems = [makeInspectorButton()] + browserItem + items + ocTrailing + (readAloudButtonShown ? [makeReadAloudButton()] : [])
             tipHeader()
             #else
-            navigationItem.rightBarButtonItems = items
+            navigationItem.rightBarButtonItems = items + ocTrailing
             #endif
         } else {
-            navigationItem.rightBarButtonItems = nil
+            navigationItem.rightBarButtonItems = ocTrailing.isEmpty ? nil : ocTrailing
             filesButtonShown = false
             #if targetEnvironment(macCatalyst)
             readAloudButtonShown = false

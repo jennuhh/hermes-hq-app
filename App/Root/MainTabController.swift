@@ -161,6 +161,7 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
             oc.view.frame = view.bounds
             view.bringSubviewToFront(oc.view)
             if !isTabBarHidden { setTabBarHidden(true, animated: false) }
+            desktopTabBar.isHidden = true
         }
     }
 
@@ -256,6 +257,8 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
                 openClawRoot = nil
                 #if !targetEnvironment(macCatalyst)
                 if isTabBarHidden { setTabBarHidden(false, animated: false) }
+                desktopTabBar.isHidden = false
+                desktopTabBar.sync()
                 #endif
                 split?.syncOpenClawRoot()
             }
@@ -298,6 +301,7 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
             view.addSubview(root.view)
             root.didMove(toParent: self)
             if !isTabBarHidden { setTabBarHidden(true, animated: false) }
+            desktopTabBar.isHidden = true
         }
     }
 
@@ -608,6 +612,7 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         if !isTabBarHidden { setTabBarHidden(true, animated: false) }
         #else
         desktopTabBar.sync()                 // [desktoplook] shows only with the look on; follows Theme.didChange itself
+        if openClawRoot != nil { desktopTabBar.isHidden = true }
         #endif
         // Both lists listen from the start, so the tab badges are right before Sessions is first opened.
         botsViewController.loadViewIfNeeded()
