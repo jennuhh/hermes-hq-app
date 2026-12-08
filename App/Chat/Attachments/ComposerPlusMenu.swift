@@ -101,14 +101,39 @@ import UniformTypeIdentifiers
         return [favoritesSection, openAll]
     }
 
+    /// [compact-composer] Summary for the "Chats with <Bot>" entry in the Top Bot Pill glass menu (and ⋯ menu).
+    struct BotChatsItem: Equatable {
+        var title: String
+        var subtitle: String?
+
+        static func summary(botName: String, chats: [SessionSummary]) -> BotChatsItem {
+            let trimmed = botName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = trimmed.isEmpty ? "Chats" : "Chats with \(trimmed)"
+            let total = chats.count
+            guard total > 0 else { return BotChatsItem(title: title, subtitle: nil) }
+            let needsInput = chats.filter { $0.status == .needsInput }.count
+            let working = chats.filter { $0.status != .needsInput && ($0.isRunning || $0.status == .working) }.count
+            let unread = chats.filter { $0.unread && $0.status != .needsInput && !($0.isRunning || $0.status == .working) }.count
+            var parts: [String] = []
+            if needsInput > 0 { parts.append("\(needsInput) needs input") }
+            if working > 0 { parts.append("\(working) working") }
+            if unread > 0 { parts.append("\(unread) unread") }
+            parts.append(total == 1 ? "1 chat" : "\(total) chats")
+            return BotChatsItem(title: title, subtitle: parts.joined(separator: " · "))
+        }
+    }
+
     /// [compact-composer] Builds the iOS/iPad top header pill's native glass menu: 1-tap Favorite Models (with proper
-    /// provider logos) + All Models… (direct 2-tap catalog search), followed by Thinking & Controls… and Bot/Chat Info.
+    /// provider logos) + All Models… (direct 2-tap catalog search), followed by Chats with <Bot> (in bot chats),
+    /// Thinking & Controls…, and Bot/Chat Info.
     static func titleMenuItems(card: ComposerModelCard?,
                                infoTitle: String,
+                               botChats: BotChatsItem? = nil,
                                inlineLimit: Int = 6,
                                traits: UITraitCollection = .current,
                                pick: @escaping (ModelChoice) -> Void,
                                openAllModels: @escaping () -> Void,
+                               openBotChats: (() -> Void)? = nil,
                                openModel: @escaping () -> Void,
                                openInfo: @escaping () -> Void) -> [UIMenuElement] {
         var sections: [UIMenuElement] = []
@@ -125,6 +150,13 @@ import UniformTypeIdentifiers
             }
         }
         var footer: [UIMenuElement] = []
+        if let botChats, let openBotChats {
+            let chatsAction = UIAction(title: botChats.title,
+                                       subtitle: botChats.subtitle,
+                                       image: UIImage(systemName: "bubble.left.and.bubble.right")) { _ in openBotChats() }
+            chatsAction.accessibilityIdentifier = "chat.title.botChats"
+            footer.append(chatsAction)
+        }
         if let card {
             let summary = card.controlsSummary
             let modelAction = UIAction(title: "Thinking & Controls…",

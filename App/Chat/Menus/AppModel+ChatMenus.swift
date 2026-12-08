@@ -149,6 +149,11 @@ extension AppModel: ChatMenuHosting {
     /// `/new` (docs/spec/3x-composer.md §8.2): the chat Bots › New Chat starts (`newChat(for:)`, made on the gateway as
     /// it opens), put where this one was, as /resume and Branch put theirs (Back returns to the list it came from).
     func openNewChat(like chat: any ChatSessionModel, draft: String, replacing screen: UIViewController) -> Bool {
+        let keepBot = !DeviceWord.isMac && SessionStripPref.isOn && (chat as? LiveChatSession)?.isBotChat == true
+        return openNewChat(like: chat, draft: draft, replacing: screen, keepBot: keepBot)
+    }
+
+    func openNewChat(like chat: any ChatSessionModel, draft: String, replacing screen: UIViewController, keepBot: Bool) -> Bool {
         let profile = !DeviceWord.isMac && chat.profile.isEmpty ? "default" : chat.profile
         guard let bot = botStore?.bot(named: profile) ?? bots.first(where: { $0.id == profile }),
               let navigation = screen.navigationController else {
@@ -160,7 +165,6 @@ extension AppModel: ChatMenuHosting {
         // strip's +): the screen it would replace has already left the stack, so a second new chat was made and pushed
         // over the first, with a Back between them.
         // A kept bot is still in the stack after the first tap; don't push a duplicate over its new chat.
-        let keepBot = !DeviceWord.isMac && SessionStripPref.isOn && (chat as? LiveChatSession)?.isBotChat == true
         guard let index = stack.firstIndex(where: { $0 === screen }), !keepBot || navigation.topViewController === screen else { return false }
         Haptics.play(.soft)
         let next = makeChatScreen(newChat(for: bot))
