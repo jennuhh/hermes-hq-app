@@ -293,6 +293,12 @@ struct ChatModelBadge: Equatable {
     var providerSlug: String
     var modelId: String
     var name: String
+
+    init(providerSlug: String, modelId: String, name: String) {
+        self.providerSlug = providerSlug
+        self.modelId = modelId
+        self.name = ModelNames.spacesInsteadOfDashes(name)
+    }
 }
 
 /// The title in the bar (spec 06 §4.1): a full-capsule glass pill (44 pt tall) holding the head (left of the

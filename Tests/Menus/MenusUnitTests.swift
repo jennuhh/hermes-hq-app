@@ -12,7 +12,7 @@ struct MenusModelNameTests {
     @Test(arguments: [
         ("claude-opus-4-5-20251101", "Opus 4.5", "Opus 4.5"),
         ("claude-sonnet-5[1m]", "Sonnet 5 1M", "Sonnet 5"),
-        ("gpt-5.5-fast", "GPT-5.5 Fast", "GPT-5.5 · Fast"),
+        ("gpt-5.5-fast", "GPT 5.5 Fast", "GPT 5.5 · Fast"),
         ("gemini-2.5-pro", "Gemini 2.5 Pro", "Gemini 2.5 Pro"),
         ("glm-5.2", "GLM 5.2", "GLM 5.2"),
         ("deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "DeepSeek V4.1 · Flash"),
