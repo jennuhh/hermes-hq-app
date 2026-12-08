@@ -25,6 +25,6 @@ nonisolated enum ThemeContrast {
 
     /// What the skin grid's note adds in the iOS look: a picked skin does not follow Increase Contrast.
     static func skinGridNote(_ state: ThemeState, increaseContrast: Bool) -> String? {
-        increaseContrast && !state.desktopLook && state.skinID != SkinCatalog.defaultID ? skinNote : nil
+        increaseContrast && !state.desktopLook && !SkinCatalog.isDefault(state.skinID) ? skinNote : nil
     }
 }

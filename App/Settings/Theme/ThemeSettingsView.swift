@@ -50,11 +50,6 @@ struct ThemeSettingsView: View {
     @Environment(\.colorSchemeContrast) private var systemContrast
     private var theme: Theme { Theme.shared }
 
-    static var lookNote: String {
-        // [openclaw-themes] On OpenClaw's side the look is OpenClaw's Control UI's.
-        let like = ThemeSide.current == .openClaw ? "OpenClaw’s Control UI" : "the Hermes desktop app"
-        return "Draws Hermes HQ like \(like): your theme’s own colors on every screen, square corners and solid bars instead of glass. \(DeviceWord.onlyHere)"
-    }
     static let contrastNote = "Sets your messages, boxes, lines and secondary text further apart from the page, in your theme’s own colors. For themes that look flat."
     /// [density] Both looks on the iPhone and iPad too (it was the Desktop Look's only, the iOS look staying at 100 %).
     static var scaleNote: String { DeviceWord.isMac ? macScaleNote : "Makes text, faces and rows larger or smaller, in both looks, on top of the text size set in \(DeviceWord.settingsApp). \(DeviceWord.onlyHere)" }
@@ -930,7 +925,13 @@ private struct SkinCard: View {
     var isSelected: Bool
     var action: () -> Void
 
-    private var spokenLabel: String { [skin.label, skin.onlyModeTag, skin.description].compactMap { $0 }.joined(separator: ", ") }
+    /// [openclaw-themes] Claw draws the app's standard look in Native (`SkinCatalog.isDefault`), so its card says so
+    /// there rather than promising coral it doesn't paint.
+    static let clawNativeNote = "The standard look; coral and teal in the OpenClaw Look"
+    private var blurb: String {
+        skin.id == SkinCatalog.openClawDefaultID && !Theme.shared.state.desktopLook ? Self.clawNativeNote : skin.description
+    }
+    private var spokenLabel: String { [skin.label, skin.onlyModeTag, blurb].compactMap { $0 }.joined(separator: ", ") }
 
     private var name: some View { Text(skin.label).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel) }
 
@@ -984,7 +985,7 @@ private struct SkinCard: View {
                             .accessibilityHidden(true)
                     }
                 }
-                Text(skin.description).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                Text(blurb).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     .lineLimit(3).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             }
             .padding(dp(12))

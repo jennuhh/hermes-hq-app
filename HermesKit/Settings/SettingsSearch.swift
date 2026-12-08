@@ -114,7 +114,7 @@ nonisolated enum SettingsSearch {
             var row = row
             if row.id == "app:desktop-look" { row.label = side.lookName }
             if row.id == "app:theme" { row.keywords = themeKeywords(for: side) }
-            row.keywords = row.keywords.map { $0 == "hermes look" ? "openclaw look" : $0 }
+            row.keywords = row.keywords.map { $0 == "hermes look" ? "openclaw look" : $0 == "desktop app" ? "control ui" : $0 }
             return row
         }
     }

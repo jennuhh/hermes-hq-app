@@ -235,7 +235,7 @@ enum MacGlassShell {
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
         // [mac-ui-audit 2026-12-04] Owner: the Hermes look is "all see-through, like Native" too. Its replies are
         // plain words, so its card keeps a little more body (`canvasSurfaceColor`).
-        let noSkin = set.state.skinID == SkinCatalog.defaultID || set.state.skinID == SkinCatalog.iosID
+        let noSkin = SkinCatalog.isDefault(set.state.skinID) || set.state.skinID == SkinCatalog.iosID
         return noSkin && (set.state.desktopLook || !set.state.appliedPlainReplies)
     }
 

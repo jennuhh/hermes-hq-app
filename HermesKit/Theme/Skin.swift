@@ -117,6 +117,9 @@ nonisolated enum SkinCatalog {
     /// [openclaw-themes] The skins the theme picker offers on that side.
     static func list(for side: ThemeSide) -> [Skin] { side == .openClaw ? openClaw : all }
     static func defaultID(for side: ThemeSide) -> String { side == .openClaw ? openClawDefaultID : defaultID }
+    /// [openclaw-themes] A side's default skin is the app's standard look in Native, as Nous is: an OpenClaw user who
+    /// never picked a theme keeps the app they had (review 2026-12-07); Claw paints only in the OpenClaw Look.
+    static func isDefault(_ id: String) -> Bool { id == defaultID || id == openClawDefaultID }
     /// The side whose list holds this id, nil for an id in neither.
     static func side(of id: String) -> ThemeSide? {
         if all.contains(where: { $0.id == id }) { return .hermes }
