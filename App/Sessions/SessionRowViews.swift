@@ -731,7 +731,8 @@ struct SessionRowView: View {
                 prMark
                 if showsWorkingDots { workingDots }   // [working-ring]
                 // [sessions-layout] Pinned's own rows need no pin; [page-pinned-no-pin] nor a project page's Pinned pile.
-                if Self.drawsPin(pinned: session.pinned || session.projectPinned, compact: compact, fresh: fresh, pinnedPile: pinnedPile) {
+                if !session.isMainChat,
+                   Self.drawsPin(pinned: session.pinned || session.projectPinned, compact: compact, fresh: fresh, pinnedPile: pinnedPile) {
                     Image(systemName: "pin.fill")
                         .font(Self.markFont)
                         .foregroundStyle(Color.hqLabel3)
@@ -829,6 +830,11 @@ struct SessionRowView: View {
             rest = Text("\(prefix) \(Text(pending.text).foregroundStyle(Color.hqLabel2))")
         } else if let words = SessionRowWords.detailText(session, detail: detail) {
             rest = Text(words).foregroundStyle(Color.hqLabel2)
+        } else if session.isMainChat {
+            return Text("No messages yet").foregroundStyle(Color.hqLabel3)
+                .font(Font.hq(desk ? DesktopRows.previewStyle : SessionRowView.secondStyle))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             return Text("\(owner)").font(Font.hq(desk ? DesktopRows.previewStyle : SessionRowView.secondStyle)).lineLimit(desk || ((DeviceWord.isMac || shortPreview) && !large) ? 1 : large ? 4 : 2).frame(maxWidth: .infinity, alignment: .leading)
         }

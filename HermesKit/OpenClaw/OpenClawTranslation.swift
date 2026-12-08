@@ -134,6 +134,7 @@ nonisolated enum OpenClawTranslation {
                                archivedOnly: Bool = false,
                                synthesizedMainAgentIds: [String] = []) -> JSONValue {
         let rows = sessionsPayload["sessions"]?.array ?? []
+        let effectiveMainKey = RosterText.trimmed(sessionsPayload["defaults"]?["mainKey"] ?? sessionsPayload["mainKey"]) ?? mainKey
         var recents: [JSONValue] = []
         var cron: [JSONValue] = []
         var messaging: [JSONValue] = []
@@ -169,17 +170,24 @@ nonisolated enum OpenClawTranslation {
         }
 
         var seenMainKeys: Set<String> = []
+        var seenMainAgentIds: Set<String> = []
         for row in rows {
             guard let key = row["key"]?.string ?? row["sessionKey"]?.string, !key.isEmpty else { continue }
             let aid = row["agentId"]?.string ?? agentId(fromSessionKey: key, fallback: defaultAgentId)
-            let isMain = key == canonicalSessionKey(agentId: aid, mainKey: mainKey)
-                || OpenClawWorkspaceParser.isMainSessionKey(key, mainKey: mainKey)
+            let isMain = key == canonicalSessionKey(agentId: aid, mainKey: effectiveMainKey)
+                || OpenClawWorkspaceParser.isMainSessionKey(key, mainKey: effectiveMainKey)
+                || row["isMain"]?.bool == true
+                || row["isPrimary"]?.bool == true
+                || row["kind"]?.string?.lowercased() == "main"
             let archived = row["archived"]?.bool ?? row["isArchived"]?.bool
                 ?? (row["status"]?.string?.lowercased() == "archived")
             if archivedOnly {
                 guard archived && !isMain else { continue }
             }
-            if isMain { seenMainKeys.insert(key) }
+            if isMain {
+                seenMainKeys.insert(key)
+                seenMainAgentIds.insert(aid)
+            }
             let translated = sidebarRow(
                 key: key,
                 row: row,
@@ -199,9 +207,10 @@ nonisolated enum OpenClawTranslation {
         // Guarantee every known agent always has a canonical Main chat row even before its first message.
         if !archivedOnly {
             for aid in synthesizedMainAgentIds where !aid.isEmpty {
-                let canonical = canonicalSessionKey(agentId: aid, mainKey: mainKey)
-                guard !seenMainKeys.contains(canonical) else { continue }
+                let canonical = canonicalSessionKey(agentId: aid, mainKey: effectiveMainKey)
+                guard !seenMainKeys.contains(canonical), !seenMainAgentIds.contains(aid) else { continue }
                 seenMainKeys.insert(canonical)
+                seenMainAgentIds.insert(aid)
                 recents.append(sidebarRow(
                     key: canonical,
                     row: .object([:]),
@@ -339,8 +348,16 @@ nonisolated enum OpenClawTranslation {
 
     private static func sessionPreview(_ row: JSONValue?) -> String? {
         guard let row else { return nil }
-        return RosterText.trimmed(row["lastMessagePreview"])
-            ?? RosterText.trimmed(row["preview"])
+        if let direct = RosterText.trimmed(row["lastMessagePreview"]) ?? RosterText.trimmed(row["preview"]) {
+            return direct
+        }
+        for key in ["lastAssistantMessage", "lastMessage"] {
+            guard let val = row[key] else { continue }
+            if let text = RosterText.trimmed(val) { return text }
+            let extracted = extractText(val["content"] ?? val["text"] ?? val).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !extracted.isEmpty { return extracted }
+        }
+        return nil
     }
 
     private static func sessionSource(_ row: JSONValue?, key: String) -> String {

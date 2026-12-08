@@ -864,8 +864,13 @@ nonisolated enum SessionListPipeline {
             manual ? SessionManualOrder.ordered(items, id: key, by: input.chatOrder) : items
         }
 
-        let mainChats = sort(rows.filter(\.isMainChat), by: .updated)
-        let sideChats = rows.filter { !$0.isMainChat }
+        func isMain(_ session: SessionSummary) -> Bool {
+            session.isMainChat
+                || OpenClawWorkspaceParser.isMainSessionKey(session.id)
+                || session.title.trimmingCharacters(in: .whitespacesAndNewlines) == "Main chat"
+        }
+        let mainChats = sort(rows.filter(isMain), by: .updated)
+        let sideChats = rows.filter { !isMain($0) }
         let snoozed = sort(sideChats.filter { $0.isSnoozed(at: input.now) }, by: prefs.sortBy)
         let unsnoozed = sideChats.filter { !$0.isSnoozed(at: input.now) }
         let pinned = ranked(sort(unsnoozed.filter { $0.pinned && !$0.archived }, by: prefs.sortBy))

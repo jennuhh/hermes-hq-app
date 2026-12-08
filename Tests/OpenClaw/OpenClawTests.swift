@@ -363,6 +363,93 @@ struct OpenClawTests {
         #expect(allIDs.contains("sessions.filter.archived"))
     }
 
+    @Test("Stale build-1578 cache with pinned Main chat never renders under Pinned; sessions.list omits includeArchived on normal reads")
+    @MainActor
+    func staleCacheAndSessionsListParams() throws {
+        // 1. Normal tier-0 sessions.list params must NOT send includeArchived (OpenClaw schema has additionalProperties: false).
+        let normalParams = OpenClawGatewayClient.sessionsListParams(tier: 0, archivedOnly: false)
+        #expect(normalParams["includeArchived"] == nil)
+        #expect(normalParams["includeLastMessage"]?.bool == true)
+        #expect(normalParams["includeDerivedTitles"]?.bool == true)
+        let archivedParams = OpenClawGatewayClient.sessionsListParams(tier: 0, archivedOnly: true)
+        #expect(archivedParams["includeArchived"]?.bool == true)
+        // Tier 2 keeps previews without rowMode; tier 3 falls back to compact params guaranteed on all OpenClaw gateways.
+        let noRowModeParams = OpenClawGatewayClient.sessionsListParams(tier: 2, archivedOnly: false)
+        #expect(noRowModeParams["rowMode"] == nil)
+        #expect(noRowModeParams["includeLastMessage"]?.bool == true)
+        let fallbackParams = OpenClawGatewayClient.sessionsListParams(tier: 3, archivedOnly: false)
+        #expect(fallbackParams["rowMode"]?.string == "compact")
+        #expect(fallbackParams["includeGlobal"] == nil)
+
+        // 2. Custom defaults.mainKey, shorthand "main" dedup, lastAssistantMessage preview, and pinned:true on Main chat.
+        let customPayload: JSONValue = [
+            "defaults": ["mainKey": "primary"],
+            "sessions": [
+                [
+                    "key": "agent:otto:primary",
+                    "agentId": "otto",
+                    "pinned": true,
+                    "lastAssistantMessage": ["text": "Ready when you are."],
+                    "updatedAt": 1_774_000_900_000,
+                ],
+            ],
+        ]
+        let translated = try SidebarPayload.decode(OpenClawTranslation.sidebarPayload(
+            sessionsPayload: customPayload,
+            defaultAgentId: "otto",
+            synthesizedMainAgentIds: ["otto"]
+        ))
+        #expect(translated.recents.rows?.count == 1)
+        let mainRow = try #require(translated.recents.rows?.first)
+        #expect(mainRow.openClawMain == true)
+        #expect(mainRow.pinned == false)
+        #expect(mainRow.preview == "Ready when you are.")
+
+        // Shorthand "main" key must not produce a duplicate synthesized agent:main:main row.
+        let shorthandPayload: JSONValue = [
+            "sessions": [
+                ["key": "main", "agentId": "main", "pinned": true, "updatedAt": 1_774_000_900_000],
+            ],
+        ]
+        let shorthandTranslated = try SidebarPayload.decode(OpenClawTranslation.sidebarPayload(
+            sessionsPayload: shorthandPayload,
+            defaultAgentId: "main",
+            synthesizedMainAgentIds: ["main"]
+        ))
+        #expect(shorthandTranslated.recents.rows?.count == 1)
+        #expect(shorthandTranslated.recents.rows?.first?.openClawMain == true)
+        #expect(shorthandTranslated.recents.rows?.first?.pinned == false)
+
+        // 3. Stale build-1578 disk cache (pinned: true, openClawMain: nil, title: "Main chat") + stale device.pins loads into oc-main, NEVER Pinned.
+        let account = GatewayAccount(
+            id: "oc-stale-cache-\(UUID().uuidString.prefix(6))",
+            baseURL: URL(string: "https://example.com")!,
+            kind: .openclaw,
+            username: nil,
+            label: "Stale Cache OpenClaw"
+        )
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("oc-stale-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let staleMain = SidebarSessionRow(id: "agent:otto:main", profile: "otto", title: "Main chat", preview: "Hi", source: "desktop", lastActive: 1_774_000_900, pinned: true, unread: false, hidden: false)
+        let staleSide = SidebarSessionRow(id: "agent:otto:hq-1", profile: "otto", title: "Side thread", preview: "Hey", source: "desktop", lastActive: 1_774_000_800, pinned: false, unread: false, hidden: false)
+        let cacheURL = RosterDisk.url(dir, RosterDisk.sessionsKind, account)
+        try JSONEncoder().encode(SessionsCacheFile(at: 1_774_000_900_000, recents: [staleMain, staleSide], cron: [], messaging: [])).write(to: cacheURL)
+        var staleState = SessionsDeviceState()
+        staleState.pins["otto\u{0}agent:otto:main"] = true
+        let stateURL = RosterDisk.url(dir, RosterDisk.sessionStateKind, account)
+        try JSONEncoder().encode(staleState).write(to: stateURL)
+
+        let fakeClient = PagesFakeClient { _ in .object([:]) }
+        let store = SessionStore(client: fakeClient, account: account, cacheDirectory: dir, autoStart: false)
+        let groups = store.listGroups(order: ["otto"], botNames: ["otto": "Otto"])
+        #expect(groups.map(\.id) == ["oc-main", "oc-zone-other"])
+        #expect(!groups.contains(where: { $0.id == "pinned" }))
+        #expect(groups[0].title == "")
+        #expect(groups[0].sessions.first?.isMainChat == true)
+        #expect(groups[0].sessions.first?.pinned == false)
+    }
+
     @Test("chat.history translates text, thinking, toolCall, and toolResult blocks cleanly for HistoryAPI")
     func translateHistory() throws {
         let payload: JSONValue = [

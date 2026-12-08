@@ -604,9 +604,19 @@ final class SessionStore {
                                                 title: Self.cachedWord(mark.title, limit: PRFacts.titleLimit), base: Self.cachedWord(mark.base))
         }
         if let cached = RosterDisk.read(SessionsCacheFile.self, from: cacheURL) {
-            recents = cached.recents; cron = cached.cron; messaging = cached.messaging
+            recents = account.isOpenClaw ? cached.recents.map(Self.normalizeOpenClawRow) : cached.recents
+            cron = cached.cron
+            messaging = cached.messaging
             if let groups = cached.openClawGroups { openClawGroups = groups }
             lastUpdated = Date(timeIntervalSince1970: cached.at / 1000)
+        }
+        if account.isOpenClaw, !device.pins.isEmpty {
+            let mainKeys = Set(recents.filter(Self.isOpenClawMainRow).map { Self.writeKey(id: $0.id, profile: $0.profile) })
+            device.pins = device.pins.filter { key, _ in
+                if mainKeys.contains(key) { return false }
+                let id = key.split(separator: "\u{0}", maxSplits: 1).last.map(String.init) ?? key
+                return !OpenClawWorkspaceParser.isMainSessionKey(id)
+            }
         }
         changeEvents = client.latestReady?["change_events"]?.bool
         rebuild(notify: false)
@@ -1227,6 +1237,10 @@ final class SessionStore {
 
     /// The same for Pin / Unpin: kept here and laid over every page until the gateway agrees (`SessionsDeviceState.pins`).
     func keepPinOnDevice(_ pinned: Bool, id: String, profile: String) {
+        if account.isOpenClaw,
+           OpenClawWorkspaceParser.isMainSessionKey(id) || listedRow(id: id, profile: profile).map(Self.isOpenClawMainRow) == true {
+            return
+        }
         device.pins[Self.writeKey(id: id, profile: profile)] = pinned
         persistState()
     }
@@ -1620,8 +1634,14 @@ final class SessionStore {
                     rows[index].lastReadAt = write.readAt             // [read-sync]
                 }
                 if let pinned = device.pins[key] {
-                    // The gateway agrees now (it took a later write, or another client's): the device copy is done.
-                    if (rows[index].pinned == true) == pinned { device.pins[key] = nil } else { rows[index].pinned = pinned }
+                    if account.isOpenClaw && Self.isOpenClawMainRow(rows[index]) {
+                        device.pins[key] = nil
+                    } else if (rows[index].pinned == true) == pinned {
+                        // The gateway agrees now (it took a later write, or another client's): the device copy is done.
+                        device.pins[key] = nil
+                    } else {
+                        rows[index].pinned = pinned
+                    }
                 }
             }
             return rows
@@ -1630,7 +1650,9 @@ final class SessionStore {
             guard let rows = fenced(rows) else { return nil }
             return limit.map { SidebarTopPage.merge(old, page: rows, limit: $0) } ?? rows
         }
-        if let rows = placed(payload.recents.rows, into: recents, limit: topLimits?.0) { recents = rows }
+        if let rows = placed(payload.recents.rows, into: recents, limit: topLimits?.0) {
+            recents = account.isOpenClaw ? rows.map(Self.normalizeOpenClawRow) : rows
+        }
         if let rows = placed(payload.cron.rows, into: cron, limit: topLimits?.1) { cron = rows }
         if let rows = placed(payload.messaging.rows, into: messaging, limit: topLimits?.2) { messaging = rows }
         let groupsMoved = account.isOpenClaw && payload.openClawGroups != openClawGroups
@@ -2194,14 +2216,31 @@ final class SessionStore {
         }
     }
 
+    /// Recognizes an OpenClaw canonical Main chat even in stale disk caches written before `oc_main` existed.
+    private static func isOpenClawMainRow(_ row: SidebarSessionRow) -> Bool {
+        row.openClawMain == true
+            || OpenClawWorkspaceParser.isMainSessionKey(row.id)
+            || row.title?.trimmingCharacters(in: .whitespacesAndNewlines) == "Main chat"
+    }
+
+    private static func normalizeOpenClawRow(_ row: SidebarSessionRow) -> SidebarSessionRow {
+        guard isOpenClawMainRow(row) else { return row }
+        var copy = row
+        copy.openClawMain = true
+        copy.pinned = false
+        if copy.openClawZone == nil { copy.openClawZone = "other" }
+        return copy
+    }
+
     private func summary(_ row: SidebarSessionRow, messaging: Bool, words: inout [String: RowWords]) -> SessionSummary {
         var summary = baseSummary(row, messaging: messaging, words: &words)
-        summary.pinned = row.pinned == true
-        summary.archived = row.archived == true
+        let isMain = account.isOpenClaw && Self.isOpenClawMainRow(row)
+        summary.pinned = !isMain && (row.pinned == true)
+        summary.archived = !isMain && (row.archived == true)
         summary.color = device.colors[Self.durableId(row)]
         summary.outside = messaging
         summary.origin = ChatSource.origin(source: row.source, handoffPlatform: row.handoffPlatform, handoffState: row.handoffState)
-        summary.isMainChat = row.openClawMain == true
+        summary.isMainChat = isMain
         summary.openClawZone = row.openClawZone
         summary.openClawGroupId = row.openClawGroupId
         summary.openClawSnoozedUntil = row.openClawSnoozedUntil.map { Date(timeIntervalSince1970: $0) }

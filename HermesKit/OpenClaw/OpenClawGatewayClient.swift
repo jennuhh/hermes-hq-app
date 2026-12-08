@@ -27,6 +27,8 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
         var defaultAgentId: String = "main"
         var mainKey: String = "main"
         var knownAgentIds: [String] = []
+        /// Highest compatible `sessions.list` parameter tier supported by this gateway (0 = rich, 1 = standard+previews, 2 = compact, 3 = minimal).
+        var sessionsListTier: Int = 0
         var seqBySession: [String: Int] = [:]
         /// runId -> (sessionKey, emittedStart, streamedText)
         var runs: [String: RunTracker] = [:]
@@ -282,15 +284,17 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
         // GET /api/profiles/sessions/sidebar or /api/profiles/sessions
         if verb == "GET", path == "/api/profiles/sessions/sidebar" || path == "/api/profiles/sessions" {
             let archivedOnly = query.first(where: { $0.name == "archived" })?.value == "only"
-            async let sessionsTask = connection.request("sessions.list", params: .object([
-                "rowMode": .string("compact"),
-                "limit": .number(300),
-                "includeGlobal": .bool(true),
-                "includeArchived": .bool(archivedOnly),
-            ]), timeout: dur)
+            let needsAgents = bridge.withLock { $0.knownAgentIds.isEmpty }
+            async let agentsTask: JSONValue? = needsAgents
+                ? (try? await connection.request("agents.list", params: .object([:]), timeout: .seconds(6)))
+                : nil
+            async let sessionsTask = fetchOpenClawSessions(archivedOnly: archivedOnly, timeout: dur)
             async let groupsTask: JSONValue? = path == "/api/profiles/sessions/sidebar"
                 ? (try? await connection.request("sessions.groups.list", params: .object([:]), timeout: .seconds(6)))
                 : nil
+            if let agentsPayload = await agentsTask {
+                recordAgentsMetadata(from: agentsPayload)
+            }
             let sessions = try await sessionsTask
             let groups = await groupsTask
             let (defId, mainKey, knownAgents) = bridge.withLock { ($0.defaultAgentId, $0.mainKey, $0.knownAgentIds) }
@@ -694,10 +698,7 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
             return .object(["ok": .bool(true)])
 
         case "session.list":
-            let sessions = try await connection.request("sessions.list", params: .object([
-                "rowMode": .string("compact"),
-                "limit": .number(Double(params["limit"]?.int ?? 200)),
-            ]), timeout: timeout)
+            let sessions = try await fetchOpenClawSessions(archivedOnly: false, timeout: timeout)
             let (defId, mainKey) = bridge.withLock { ($0.defaultAgentId, $0.mainKey) }
             return OpenClawTranslation.sessionListRPC(
                 sessionsPayload: sessions,
@@ -1047,8 +1048,7 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
 
     // MARK: Internal helpers
 
-    private func fetchProfilesList(includeSessions: Bool = true, timeout: Duration) async throws -> JSONValue {
-        let agents = try await connection.request("agents.list", params: .object([:]), timeout: timeout)
+    private func recordAgentsMetadata(from agents: JSONValue) {
         let defId = agents["defaultId"]?.string ?? bridge.withLock { $0.defaultAgentId }
         let visibleAgents: [String] = (agents["agents"]?.array ?? []).compactMap { raw in
             guard let id = raw["id"]?.string, !id.isEmpty else { return nil }
@@ -1060,11 +1060,73 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
             if let m = agents["mainKey"]?.string, !m.isEmpty { $0.mainKey = m }
             if !visibleAgents.isEmpty { $0.knownAgentIds = visibleAgents }
         }
-        let sessions: JSONValue? = includeSessions
-            ? (try? await connection.request("sessions.list", params: .object([
+    }
+
+    /// Builds `sessions.list` parameters for compatibility tier 0..4. OpenClaw's `SessionsListParamsSchema` uses
+    /// `additionalProperties: false`, so older/stock gateways reject unknown optional keys like `includeArchived`.
+    static func sessionsListParams(tier: Int, archivedOnly: Bool) -> JSONValue {
+        switch tier {
+        case 0:
+            var p: [String: JSONValue] = [
                 "rowMode": .string("compact"),
-                "limit": .number(100),
-            ]), timeout: timeout))
+                "limit": .number(300),
+                "includeGlobal": .bool(true),
+                "includeDerivedTitles": .bool(true),
+                "includeLastMessage": .bool(true),
+            ]
+            if archivedOnly { p["includeArchived"] = .bool(true) }
+            return .object(p)
+        case 1:
+            return .object([
+                "rowMode": .string("compact"),
+                "limit": .number(200),
+                "includeDerivedTitles": .bool(true),
+                "includeLastMessage": .bool(true),
+            ])
+        case 2:
+            return .object([
+                "limit": .number(200),
+                "includeDerivedTitles": .bool(true),
+                "includeLastMessage": .bool(true),
+            ])
+        case 3:
+            return .object([
+                "rowMode": .string("compact"),
+                "limit": .number(200),
+            ])
+        default:
+            return .object([
+                "limit": .number(200),
+            ])
+        }
+    }
+
+    private func fetchOpenClawSessions(archivedOnly: Bool, timeout: Duration) async throws -> JSONValue {
+        let startTier = bridge.withLock { $0.sessionsListTier }
+        var lastError: Error?
+        for tier in startTier...4 {
+            do {
+                let params = Self.sessionsListParams(tier: tier, archivedOnly: archivedOnly)
+                let res = try await connection.request("sessions.list", params: params, timeout: timeout)
+                if tier != startTier, !archivedOnly {
+                    bridge.withLock { $0.sessionsListTier = max($0.sessionsListTier, tier) }
+                }
+                return res
+            } catch let error as RPCError where !error.isTimeout && !error.isConnectionLost && tier < 4 {
+                lastError = error
+                continue
+            } catch {
+                throw error
+            }
+        }
+        throw lastError ?? RPCError(code: -32602, message: "sessions.list rejected", data: nil)
+    }
+
+    private func fetchProfilesList(includeSessions: Bool = true, timeout: Duration) async throws -> JSONValue {
+        let agents = try await connection.request("agents.list", params: .object([:]), timeout: timeout)
+        recordAgentsMetadata(from: agents)
+        let sessions: JSONValue? = includeSessions
+            ? (try? await fetchOpenClawSessions(archivedOnly: false, timeout: timeout))
             : nil
         return OpenClawTranslation.profilesList(agentsPayload: agents, sessionsPayload: sessions)
     }
