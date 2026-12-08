@@ -215,7 +215,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         collectionView.contentInset.bottom = Self.bottomRoom
         ListBarAppearance.apply(to: navigationItem)        // the same bar as the Bots tab
         if let settings = services as? SettingsServices {   // settings stream: the gateway switcher (1x-settings §4.6)
-            titleSwitcher = GatewayTitleSwitcher(host: self, services: services, settings: settings, baseTitle: "Sessions")
+            titleSwitcher = GatewayTitleSwitcher(host: self, services: services, settings: settings,
+                                                 baseTitle: services.account?.isOpenClaw == true ? "Chats" : "Sessions")
         }
         if let sessionsServices = services as? SessionsServices {
             organizer = SessionsOrganizer(host: self, services: services, sessionsServices: sessionsServices)
@@ -454,6 +455,16 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 var separator = separator
                 separator.topSeparatorVisibility = .hidden
                 separator.bottomSeparatorVisibility = .hidden   // [sessionsminimal] no rules in either look, as on Bots
+                // OpenClaw: draw a subtle rule below the untitled Main Chat top slot when sections follow it.
+                if let self, !self.searching,
+                   indexPath.section < self.groups.count,
+                   self.groups[indexPath.section].id == SessionListPipeline.openClawMainId,
+                   indexPath.section + 1 < self.groups.count,
+                   indexPath.item == self.groups[indexPath.section].sessions.count - 1 {
+                    separator.bottomSeparatorVisibility = .visible
+                    separator.bottomSeparatorInsets = NSDirectionalEdgeInsets(top: 0, leading: ProjectCard.gutter, bottom: 0, trailing: ProjectCard.gutter)
+                    return separator
+                }
                 // A working row's ring stands clear of the hairlines.
                 if WorkingArc.ringHidesSeparator(indexPath, ringed: { self?.ringed($0) == true }) {
                     separator.bottomSeparatorVisibility = .hidden
@@ -556,7 +567,9 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             let busy = self.busy.contains(Self.realKey(id))
             let coding = self.codingProjectPage
             let branchLead = self.branchLead(for: session)   // [project-branch-rows]
-            let detail = coding ? self.rowDetail.subtracting([.time, .tokens, .cost]) : self.rowDetail
+            let isOpenClaw = self.services.account?.isOpenClaw == true
+            let baseDetail = coding ? self.rowDetail.subtracting([.time, .tokens, .cost]) : self.rowDetail
+            let detail = session.isMainChat ? baseDetail.union([.preview]) : baseDetail
             let muted = BotMuteCenter.shared.isMuted(session.profile)   // UX study #248
             let origin = session.origin          // where it came from: the platform's mark before the title
             let compact = self.compactKeys.contains(id)   // [sessions-layout] Pinned: one line
@@ -570,7 +583,12 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             let prHasRowMark = session.pullRequest.map { $0.drawsMark && !($0.state == .unknown && $0.unknownReason == .unmatched) } ?? false
             let onPR: (() -> Void)? = coding && prHasRowMark
                 ? { [weak self] in self?.presentPRCard(session) } : nil
-            let faces = !(self.freshLayout || self.projectLayout) || (self.store?.view.botFaces ?? true)   // [projects-switch]
+            let faces: Bool
+            if isOpenClaw, fresh != nil, self.chipBots.count <= 1 {
+                faces = false
+            } else {
+                faces = !(self.freshLayout || self.projectLayout) || (self.store?.view.botFaces ?? true)   // [projects-switch]
+            }
             let time: String
             if self.yesterdayKeys.contains(id), let date = session.lastActive {
                 time = ListTime.formatter("h:mm a", calendar: .current).string(from: date)
@@ -583,7 +601,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             }
             let nested = self.nestedKeys.contains(id)
             let nestedLast = self.nestedLastKeys.contains(id)
-            let showOwnerInline = self.store?.botFilter == nil
+            let showOwnerInline = self.store?.botFilter == nil && (!isOpenClaw || self.chipBots.count > 1)
             let row = UIHostingConfiguration {
                 SessionRowView(session: session, ownerName: owner.name, ownerHead: owner.head,
                                time: time, busy: busy, detail: detail, muted: muted,
@@ -1683,6 +1701,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 redrawOpenMenu()
             }
         }
+        let isOpenClaw = services.account?.isOpenClaw == true
         let sessions: [SessionSummary]
         if searching {
             let scope = searchScope()
@@ -1699,6 +1718,12 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             if paneKeepsSelection { store.keepNew.formIntersection(onShowKey.map { [$0] } ?? []) }
             store.holdNew()
             groups = store.listGroups(order: chipBots.map(\.id), botNames: names)
+            sessions = groups.flatMap(\.sessions)
+        } else if isOpenClaw {
+            let deduped = base.filter { seen.insert(Self.key($0)).inserted }
+            let names = Dictionary(Set(deduped.map(\.profile)).map { ($0, owners[$0]?.name ?? Self.readableProfileName($0)) },
+                                   uniquingKeysWith: { first, _ in first })
+            groups = SessionListPipeline.groups(SessionListInput(live: deduped, botNames: names, openClaw: true))
             sessions = groups.flatMap(\.sessions)
         } else {
             sessions = base.filter { seen.insert(Self.key($0)).inserted }
@@ -1718,12 +1743,12 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             collectionView.collectionViewLayout.invalidateLayout()
         }
         sessionsByID = Dictionary(sessions.map { (Self.key($0), $0) }, uniquingKeysWith: { first, _ in first })
-        let fresh = !searching && freshLayout
+        let fresh = !searching && (freshLayout || isOpenClaw)
         // [card-gutters] Group By Recent's narrower face column: every row is drawn again as the grouping flips.
         // [slim-rail] And Bot Faces off's slimmer one.
         let columnWas = ProjectCard.column
-        ProjectCard.fresh = freshLayout || projectLayout      // [projects-switch] Group By Project's rows are Recent's
-        ProjectCard.facesOff = !(store?.view.botFaces ?? true)
+        ProjectCard.fresh = freshLayout || projectLayout || isOpenClaw      // [projects-switch] Group By Project's rows are Recent's
+        ProjectCard.facesOff = isOpenClaw && chipBots.count <= 1 ? true : !(store?.view.botFaces ?? true)
         let columnFlipped = ProjectCard.column != columnWas
         let pinnedKeys = searching ? [] : Set(groups.first { $0.id == "pinned" }?.sessions.map(Self.key) ?? [])
         compactKeys = fresh ? [] : pinnedKeys
@@ -1759,7 +1784,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             }
             if card { for item in items { cardKeys[item] = group.title } }
             if !searching, group.id == SessionListPipeline.statePrefix + "pinned" { pagePinnedKeys.formUnion(items) }   // [page-pinned-no-pin]
-            if !searching && ((fresh && recent) || group.id == SessionListPipeline.chipId || (projectLayout && !card)) { freshKeys.formUnion(items) }
+            let openClawSide = isOpenClaw && (SessionListPipeline.isOpenClawSideSection(group.id) || group.id.hasPrefix(SessionListPipeline.botPrefix))
+            if !searching && ((fresh && recent) || openClawSide || group.id == SessionListPipeline.chipId || (projectLayout && !card)) { freshKeys.formUnion(items) }
             if !searching, group.id == "yesterday" || group.id == SessionListPipeline.recentId + "-yesterday" {
                 yesterdayKeys.formUnion(items)
             }
@@ -1807,7 +1833,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         }
         let coding = codingProjectPage
         let branchRows = branchRowsPage   // [project-branch-rows]
-        let showOwnerInline = store?.botFilter == nil
+        let showOwnerInline = store?.botFilter == nil && (!isOpenClaw || chipBots.count > 1)
         var next: [String: Int] = [:]
         for id in snapshot.itemIdentifiers {
             guard let session = sessionsByID[id] else { continue }
@@ -2426,6 +2452,7 @@ extension SessionsViewController {
             case .allBots: item.state = state.botFilter == nil ? .on : .off
             case .runs: item.state = state.showBackgroundRuns ? .on : .off
             case .outside: item.state = state.showOutsideChats ? .on : .off
+            case .snoozed: item.state = state.prefs.showSnoozed ? .on : .off
             case .archived: item.state = state.prefs.showArchived ? .on : .off
             case .botFaces: item.state = state.prefs.botFaces ? .on : .off
             case .projectChatsInRecent: item.state = state.prefs.projectChatsInRecent ? .on : .off
@@ -2440,7 +2467,7 @@ extension SessionsViewController {
     private func apply(_ state: SessionFilterState, animated: Bool = true) {
         guard let store else { return }
         let previousSearchScope = searchScope()
-        let regroup = store.view.groupBy != state.prefs.groupBy
+        let regroup = store.view.groupBy != state.prefs.groupBy || store.view.openClawGrouping != state.prefs.openClawGrouping
         store.apply(state)
         if searching, searchScope() != previousSearchScope { rerunSearch() }
         if regroup, animated, view.window != nil, !HQMotion.reduced {
@@ -3215,7 +3242,12 @@ extension SessionsViewController {
             return !self.searching
         }, rows: { [weak self] in
             guard let self else { return [] }
-            return self.collectionView.indexPathsForVisibleItems.sorted().compactMap { self.collectionView.cellForItem(at: $0) as? UICollectionViewListCell }
+            let paths = self.collectionView.indexPathsForVisibleItems.sorted()
+            let eligible = paths.filter { path in
+                guard path.section < self.groups.count else { return true }
+                return self.groups[path.section].id != SessionListPipeline.openClawMainId
+            }
+            return (eligible.isEmpty ? paths : eligible).compactMap { self.collectionView.cellForItem(at: $0) as? UICollectionViewListCell }
         })
     }
 }

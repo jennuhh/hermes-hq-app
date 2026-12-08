@@ -239,9 +239,128 @@ struct OpenClawTests {
         #expect(sidebar.cron.rows?.count == 1)
         #expect(sidebar.messaging.rows?.isEmpty == true)
         #expect(sidebar.recents.rows?.first(where: { $0.id == "agent:otto:main" })?.hidden == false)
-        #expect(sidebar.recents.rows?.first(where: { $0.id == "agent:otto:main" })?.pinned == true)
+        #expect(sidebar.recents.rows?.first(where: { $0.id == "agent:otto:main" })?.openClawMain == true)
+        #expect(sidebar.recents.rows?.first(where: { $0.id == "agent:otto:main" })?.pinned == false)
         #expect(sidebar.recents.rows?.first(where: { $0.id == "agent:otto:hq-1" })?.title == "Fix Build")
         #expect(sidebar.recents.rows?.first(where: { $0.id == "agent:otto:tg-1" })?.source == "telegram")
+    }
+
+    @Test("Option A OpenClaw sidebar translation & SessionListPipeline: untitled Main Chat, real Pinned, Zones, Coding collapsed by default, Snoozed")
+    func openClawOptionAPipeline() throws {
+        let now = Date(timeIntervalSince1970: 1_774_001_000)
+        let futureSnoozeMs = (now.timeIntervalSince1970 + 3600) * 1000
+        let sessions: JSONValue = [
+            "sessions": [
+                ["key": "agent:otto:main", "agentId": "otto", "lastMessagePreview": "Gateway ready.", "updatedAt": 1_774_000_900_000],
+                ["key": "agent:otto:hq-pin", "agentId": "otto", "label": "Q2 Launch", "pinned": true, "updatedAt": 1_774_000_800_000],
+                ["key": "agent:otto:hq-work", "agentId": "otto", "label": "Release checklist", "category": "work", "updatedAt": 1_774_000_700_000],
+                ["key": "agent:otto:tg-1", "agentId": "otto", "channel": "telegram", "label": "Telegram · Alex", "updatedAt": 1_774_000_600_000],
+                ["key": "agent:otto:discord:group:design", "agentId": "otto", "channel": "discord", "kind": "group", "label": "Design Room", "updatedAt": 1_774_000_500_000],
+                ["key": "agent:otto:acp:fix-ws", "agentId": "otto", "label": "Fix WS jitter", "worktree": ["repo": "api-server", "branch": "fix/ws-backoff"], "nodeHost": "mac-mini", "updatedAt": 1_774_000_400_000],
+                ["key": "agent:otto:hq-snooze", "agentId": "otto", "label": "Later task", "snoozedUntil": .number(futureSnoozeMs), "updatedAt": 1_774_000_300_000],
+                ["key": "agent:otto:subagent:child1", "agentId": "otto", "spawnedBy": "agent:otto:tg-1", "isRunning": true, "updatedAt": 1_774_000_950_000],
+            ],
+        ]
+        let customGroups: JSONValue = [
+            "groups": [
+                ["id": "work", "name": "Work", "order": 0],
+            ],
+        ]
+        let raw = OpenClawTranslation.sidebarPayload(
+            sessionsPayload: sessions,
+            defaultAgentId: "otto",
+            groupsPayload: customGroups,
+            synthesizedMainAgentIds: ["otto", "ivy"]
+        )
+        let sidebar = try SidebarPayload.decode(raw)
+        #expect(sidebar.openClawGroups.count == 1)
+        #expect(sidebar.openClawGroups.first?.name == "Work")
+
+        let rows = try #require(sidebar.recents.rows)
+        // Synthesized canonical main chat for ivy should be included too.
+        #expect(rows.contains(where: { $0.id == "agent:ivy:main" && $0.openClawMain == true }))
+        // Subagent running state bubbled to parent tg-1 and subagent classified as background run.
+        let tg = try #require(rows.first(where: { $0.id == "agent:otto:tg-1" }))
+        #expect(tg.openClawSubagentsWorking == true)
+        #expect(rows.first(where: { $0.id == "agent:otto:subagent:child1" })?.source == "subagent")
+        // Coding metadata decoded cleanly.
+        let coding = try #require(rows.first(where: { $0.id == "agent:otto:acp:fix-ws" }))
+        #expect(coding.openClawZone == "coding")
+        #expect(coding.openClawRepo == "api-server")
+        #expect(coding.gitBranch == "fix/ws-backoff")
+        #expect(coding.openClawNodeHost == "mac-mini")
+
+        // Convert non-subagent rows into SessionSummary and feed SessionListPipeline.
+        let summaries: [SessionSummary] = rows.filter { $0.source != "subagent" }.map { r in
+            var s = SessionSummary(
+                id: r.id, profile: r.profile, title: r.title ?? "", preview: r.preview,
+                lastActive: r.lastActive.map { Date(timeIntervalSince1970: $0) },
+                source: r.source, unread: r.unread == true, isRunning: r.isActive == true || r.openClawSubagentsWorking == true
+            )
+            s.pinned = r.pinned == true
+            s.branch = r.gitBranch
+            s.isMainChat = r.openClawMain == true
+            s.openClawZone = r.openClawZone
+            s.openClawGroupId = r.openClawGroupId
+            s.openClawSnoozedUntil = r.openClawSnoozedUntil.map { Date(timeIntervalSince1970: $0) }
+            s.openClawRepo = r.openClawRepo
+            s.openClawNodeHost = r.openClawNodeHost
+            return s
+        }
+
+        // Default Option A (.zones): untitled Main Chat -> Pinned -> Work -> Sessions -> Groups -> Coding (collapsed). Snoozed hidden.
+        let groups = SessionListPipeline.groups(SessionListInput(
+            live: summaries,
+            openClaw: true,
+            openClawGroups: sidebar.openClawGroups,
+            now: now
+        ))
+        #expect(groups.map(\.id) == ["oc-main", "pinned", "oc-group-work", "oc-zone-other", "oc-zone-groups", "oc-zone-coding"])
+        #expect(groups[0].title == "")
+        #expect(!SessionListPipeline.folds(groups[0]))
+        #expect(groups[1].title == "Pinned")
+        #expect(groups[1].sessions.map(\.id) == ["agent:otto:hq-pin"])
+        #expect(groups[2].title == "Work")
+        #expect(groups[3].title == "Sessions")
+        #expect(groups[4].title == "Groups")
+        #expect(groups[5].title == "Coding")
+        #expect(groups[5].collapsed == true)
+        #expect(groups[5].total == 1)
+
+        // Opening Coding expands it cleanly, and enabling showSnoozed adds Snoozed at the end.
+        var prefs = SessionsViewPrefs()
+        prefs.showSnoozed = true
+        let expanded = SessionListPipeline.groups(SessionListInput(
+            live: summaries,
+            prefs: prefs,
+            openGroups: [SessionListPipeline.openClawCodingId],
+            openClaw: true,
+            openClawGroups: sidebar.openClawGroups,
+            now: now
+        ))
+        #expect(expanded.first(where: { $0.id == "oc-zone-coding" })?.collapsed == false)
+        #expect(expanded.first(where: { $0.id == "oc-zone-coding" })?.sessions.count == 1)
+        #expect(expanded.last?.id == "oc-snoozed")
+        #expect(expanded.last?.sessions.map(\.id) == ["agent:otto:hq-snooze"])
+
+        // Adaptive simplification: when only Main Chat + normal side sessions exist, Option A simplifies to just [oc-main, Sessions].
+        let simple = summaries.filter { $0.id == "agent:otto:main" || $0.id == "agent:otto:tg-1" }
+        let simpleGroups = SessionListPipeline.groups(SessionListInput(live: simple, openClaw: true, now: now))
+        #expect(simpleGroups.map(\.id) == ["oc-main", "oc-zone-other"])
+        #expect(simpleGroups[0].title == "")
+        #expect(simpleGroups[1].title == "Sessions")
+
+        // Filter menu on OpenClaw exposes Zones/Sessions/Recent/Repo/Agent + Snoozed/Archived/Background Runs.
+        let filterState = SessionFilterState(botCount: 2, openClaw: true, anyOpenClawRepo: true)
+        let menuNodes = SessionFilterMenuModel.nodes(filterState)
+        let allIDs = menuNodes.flatMap { [$0.id] + $0.children.flatMap { [$0.id] + $0.children.map(\.id) } }
+        #expect(allIDs.contains("sessions.filter.ocgroup.zones"))
+        #expect(allIDs.contains("sessions.filter.ocgroup.flat"))
+        #expect(allIDs.contains("sessions.filter.ocgroup.recent"))
+        #expect(allIDs.contains("sessions.filter.ocgroup.repo"))
+        #expect(allIDs.contains("sessions.filter.ocgroup.agent"))
+        #expect(allIDs.contains("sessions.filter.snoozed"))
+        #expect(allIDs.contains("sessions.filter.archived"))
     }
 
     @Test("chat.history translates text, thinking, toolCall, and toolResult blocks cleanly for HistoryAPI")

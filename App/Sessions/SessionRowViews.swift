@@ -96,14 +96,37 @@ struct SessionRowView: View {
         return preview.isEmpty ? "Untitled Chat" : preview
     }
 
-    /// On OpenClaw, pair the agent's name with "Main chat" (e.g. "Otto · Main chat") so pinned main chats
+    /// On OpenClaw, pair the agent's name with "Main chat" (e.g. "Otto · Main chat") so main chats
     /// identify their agent at a glance.
     private var displayTitle: String {
         let base = Self.title(session)
-        if base == "Main chat", !ownerName.isEmpty {
+        if (session.isMainChat || base == "Main chat"), !ownerName.isEmpty {
             return "\(ownerName) · Main chat"
         }
         return base
+    }
+
+    /// Monospaced `repo ⎇ branch` subtitle for OpenClaw coding-zone side sessions.
+    private var openClawCodingLine: String? {
+        guard session.openClawZone == "coding" else { return nil }
+        var parts: [String] = []
+        if let repo = session.openClawRepo, !repo.isEmpty {
+            if let branch = session.branch, !branch.isEmpty {
+                parts.append("\(repo) ⎇ \(Self.branchShown(branch))")
+            } else {
+                parts.append(repo)
+            }
+        } else if let branch = session.branch, !branch.isEmpty {
+            parts.append("⎇ \(Self.branchShown(branch))")
+        }
+        if let host = session.openClawNodeHost, !host.isEmpty { parts.append(host) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// Snooze wake subtitle when an OpenClaw session is snoozed and idle.
+    private var openClawSnoozedLine: String? {
+        guard session.isSnoozed(), let wake = session.openClawSnoozedUntil else { return nil }
+        return "Snoozed until \(ListTime.string(wake))"
     }
 
     var body: some View {
@@ -328,6 +351,20 @@ struct SessionRowView: View {
                         }
                     }
                     .padding(.bottom, dp(1))
+                } else if fresh == .recent, let codingMeta = openClawCodingLine {
+                    Text(codingMeta)
+                        .font(Font.hq(.caption).monospaced())
+                        .foregroundStyle(Color.hqLabel3)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .padding(.bottom, dp(1))
+                } else if fresh == .recent, let snoozedLine = openClawSnoozedLine {
+                    Text(snoozedLine)
+                        .font(Font.hq(desk ? DesktopRows.previewStyle : .footnote))
+                        .foregroundStyle(Color.hqLabel3)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .padding(.bottom, dp(1))
                 } else if fresh == .recent, let previewLine {
                     if botOnLine2 {
                         HStack(spacing: dp(4)) {
@@ -700,6 +737,12 @@ struct SessionRowView: View {
                         .foregroundStyle(Color.hqLabel3)
                         .accessibilityHidden(true)
                 }
+                if session.isSnoozed() {
+                    Image(systemName: "moon.zzz.fill")
+                        .font(Self.markFont)
+                        .foregroundStyle(Color.hqLabel3)
+                        .accessibilityHidden(true)
+                }
                 if session.archived {
                     // Show › Archived lists these with the rest: the mark tells them apart.
                     Image(systemName: "archivebox.fill")
@@ -750,7 +793,7 @@ struct SessionRowView: View {
             let bucket = CodingPipeline.bucket(for: session)
             return (session.unread || session.status == .needsInput || bucket == .ready || bucket == .needsYou) ? body.weight(.semibold) : body
         }
-        return (session.unread || session.status == .needsInput) ? body.weight(.semibold) : body
+        return (session.isMainChat || session.unread || session.status == .needsInput) ? body.weight(.semibold) : body
     }
 
     private func trailingWords(_ words: String) -> some View {
@@ -793,6 +836,12 @@ struct SessionRowView: View {
         // [toolnow] A step's line stays one line too, so the row keeps its height as the steps change.
         let stepLine = session.step != nil && (session.isRunning || session.status == .working) && session.searchSnippet == nil
             && session.status != .needsInput
+        if session.isMainChat {
+            return rest
+                .font(Font.hq(desk ? DesktopRows.previewStyle : SessionRowView.secondStyle))
+                .lineLimit(desk || ((DeviceWord.isMac || stepLine || shortPreview) && !large) ? 1 : large ? 4 : 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
         return Text("\(owner)\(Text(" · ").foregroundStyle(Color.hqLabel2))\(rest)")
             .font(Font.hq(desk ? DesktopRows.previewStyle : SessionRowView.secondStyle))
             .lineLimit(desk || ((DeviceWord.isMac || stepLine || shortPreview) && !large) ? 1 : large ? 4 : 2)

@@ -35,7 +35,9 @@ extension SessionStore {
     /// Everything the menu, the button and the strip read.
     func filterState(order: [String], botCount: Int) -> SessionFilterState {
         SessionFilterState(prefs: view, showBackgroundRuns: showBackgroundRuns, showOutsideChats: showOutsideChats, botFilter: botFilter,
-                           projects: projectEntries(order: order, bot: botFilter), botCount: botCount, anySpend: anySpend, hasUnread: anyUnread)
+                           projects: projectEntries(order: order, bot: botFilter), botCount: botCount, anySpend: anySpend, hasUnread: anyUnread,
+                           openClaw: account.isOpenClaw,
+                           anyOpenClawRepo: account.isOpenClaw && sessions.contains { ($0.openClawRepo?.isEmpty == false) })
     }
 
     /// Takes the menu's (or the strip's, or a chip's) new choices: kept on the device, the list redrawn, and the page
@@ -382,7 +384,9 @@ extension SessionStore {
                                                     codingProjects: Set(device.codingProjects.filter(\.value).keys),
                                                     projectPRState: projectPRFilter.flatMap { view.projectFilter == [$0.key] && isCodingProject($0.key) ? $0.state : nil },
                                                     projectPipelineBucket: projectPipelineFilter.flatMap { view.projectFilter == [$0.key] && isCodingProject($0.key) ? $0.bucket : nil },
-                                                    liveUnderProjects: projectRowsOpenPages, now: now, calendar: calendar))
+                                                    liveUnderProjects: projectRowsOpenPages,
+                                                    openClaw: account.isOpenClaw, openClawGroups: openClawGroups,
+                                                    now: now, calendar: calendar))
     }
 
     // MARK: - Hand-picked orders [manual-order]
@@ -511,7 +515,7 @@ extension SessionStore {
             onChange?()
             return
         }
-        if SessionListPipeline.isPageSection(id) || id == SessionListPipeline.recentOlderId {
+        if SessionListPipeline.isPageSection(id) || id == SessionListPipeline.recentOlderId || id == SessionListPipeline.openClawCodingId {
             // [project-sections] A project page's pile, [sessions-shape] and Recent's Older: one that starts closed, so
             // both are kept: closed by the user, and opened by the user.
             var closed = collapsedGroups, opened = openGroups

@@ -46,6 +46,14 @@ nonisolated struct SidebarSessionRow: Codable, Sendable, Hashable, Identifiable 
     /// The sign-in Hermes stamped on the chat (`user_id`: "nous:<id>", "basic:<username>" for the old password sign-in),
     /// so a refused edit can say whose it is (SessionActionText.refused(owner:)). Optional: older caches lack it.
     var userId: String?
+    // OpenClaw-native session metadata (nil on Hermes accounts and older cache files).
+    var openClawMain: Bool?
+    var openClawZone: String?
+    var openClawGroupId: String?
+    var openClawSnoozedUntil: Double?
+    var openClawRepo: String?
+    var openClawNodeHost: String?
+    var openClawSubagentsWorking: Bool?
 
     init(id: String, profile: String, title: String? = nil, preview: String? = nil, source: String? = nil,
          lastActive: Double? = nil, messageCount: Int? = nil, pinned: Bool? = nil, unread: Bool? = nil, hidden: Bool? = nil) {
@@ -89,6 +97,13 @@ nonisolated struct SidebarSessionRow: Codable, Sendable, Hashable, Identifiable 
         handoffState = RosterText.trimmed(o["handoff_state"])
         // [/sessions-m9]
         userId = RosterText.trimmed(o["user_id"])
+        openClawMain = o["oc_main"]?.bool
+        openClawZone = RosterText.trimmed(o["oc_zone"])
+        openClawGroupId = RosterText.trimmed(o["oc_group_id"])
+        openClawSnoozedUntil = RosterText.number(o["oc_snoozed_until"]).flatMap { $0 > 0 ? $0 : nil }
+        openClawRepo = RosterText.trimmed(o["oc_repo"])
+        openClawNodeHost = RosterText.trimmed(o["oc_node_host"])
+        openClawSubagentsWorking = o["oc_subagents_working"]?.bool
     }
 
     /// Live work can still be keyed by a previous segment after compaction. An ordinary fork's parent is not an alias.
@@ -138,6 +153,8 @@ nonisolated struct SidebarPayload: Sendable, Hashable {
     var failedProfiles: [String]
     /// What a limit-1 probe can compare (`S/sidebar-probe.ts`); nil for an unhealthy answer.
     var fingerprint: String?
+    /// OpenClaw custom session groups (`sessions.groups.list`); empty on Hermes gateways.
+    var openClawGroups: [OpenClawCustomGroup] = []
 
     nonisolated enum DecodeError: Error, CustomStringConvertible {
         case notASidebar
@@ -151,8 +168,9 @@ nonisolated struct SidebarPayload: Sendable, Hashable {
             return Slice(rows: rows.compactMap(SidebarSessionRow.init(json:)), total: RosterText.count(o["total"]))
         }
         let failed = (json["errors"]?.array ?? []).compactMap { RosterText.trimmed($0["profile"]) }
+        let groups = json["openclaw_groups"].map { OpenClawWorkspaceParser.parseCustomGroups(from: $0) } ?? []
         return SidebarPayload(recents: slice("recents"), cron: slice("cron"), messaging: slice("messaging"),
-                              failedProfiles: failed, fingerprint: SidebarFingerprint.of(json))
+                              failedProfiles: failed, fingerprint: SidebarFingerprint.of(json), openClawGroups: groups)
     }
 
     /// Decode raw bytes off the main thread (the owner's answer is ~570 KB).
@@ -286,6 +304,7 @@ nonisolated enum SessionRules {
 
     /// Bot Chats never show on Sessions (§9.2): the gateway hides them; a row that still says so is dropped.
     static func isBotChat(_ row: SidebarSessionRow) -> Bool {
+        if row.openClawMain == true { return false }
         // [groups] A group chat member's hidden session (`Group: …`) is plumbing too, should an older gateway list it.
         let title = row.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // [tile-chats] A tile's own chat opens from its tile alone (owner 2026-11-21), one an older app made in the open too.

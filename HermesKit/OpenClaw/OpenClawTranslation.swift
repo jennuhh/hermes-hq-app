@@ -130,17 +130,64 @@ nonisolated enum OpenClawTranslation {
 
     /// Translates OpenClaw's `sessions.list` payload into HQ's `/api/profiles/sessions/sidebar` JSON structure.
     static func sidebarPayload(sessionsPayload: JSONValue, defaultAgentId: String = "main",
-                               mainKey: String = "main") -> JSONValue {
+                               mainKey: String = "main", groupsPayload: JSONValue? = nil,
+                               archivedOnly: Bool = false,
+                               synthesizedMainAgentIds: [String] = []) -> JSONValue {
         let rows = sessionsPayload["sessions"]?.array ?? []
         var recents: [JSONValue] = []
         var cron: [JSONValue] = []
         var messaging: [JSONValue] = []
 
+        // First pass: index keys & parents so running subagents bubble their active state to their nearest non-subagent ancestor.
+        var parentByKey: [String: String] = [:]
+        var isSubByKey: [String: Bool] = [:]
+        for row in rows {
+            guard let key = row["key"]?.string ?? row["sessionKey"]?.string, !key.isEmpty else { continue }
+            isSubByKey[key] = OpenClawWorkspaceParser.isSubagentKey(key, row: row)
+            if let parent = RosterText.trimmed(row["parentSessionKey"] ?? row["spawnedBy"]) {
+                parentByKey[key] = parent
+            }
+        }
+        func nearestNonSubagentAncestor(for key: String) -> String? {
+            var seen: Set<String> = [key]
+            var cursor = parentByKey[key]
+            while let parent = cursor, !seen.contains(parent) {
+                seen.insert(parent)
+                if isSubByKey[parent] != true { return parent }
+                cursor = parentByKey[parent]
+            }
+            return nil
+        }
+        var subagentsWorkingFor: Set<String> = []
+        for row in rows {
+            guard let key = row["key"]?.string ?? row["sessionKey"]?.string, !key.isEmpty,
+                  isSubByKey[key] == true else { continue }
+            let running = (row["isRunning"]?.bool ?? row["running"]?.bool ?? false) || (row["subagentsWorking"]?.bool ?? false)
+            if running, let ancestor = nearestNonSubagentAncestor(for: key) {
+                subagentsWorkingFor.insert(ancestor)
+            }
+        }
+
+        var seenMainKeys: Set<String> = []
         for row in rows {
             guard let key = row["key"]?.string ?? row["sessionKey"]?.string, !key.isEmpty else { continue }
             let aid = row["agentId"]?.string ?? agentId(fromSessionKey: key, fallback: defaultAgentId)
             let isMain = key == canonicalSessionKey(agentId: aid, mainKey: mainKey)
-            let translated = sidebarRow(key: key, row: row, agentId: aid, defaultAgentId: defaultAgentId, isBotChat: isMain)
+                || OpenClawWorkspaceParser.isMainSessionKey(key, mainKey: mainKey)
+            let archived = row["archived"]?.bool ?? row["isArchived"]?.bool
+                ?? (row["status"]?.string?.lowercased() == "archived")
+            if archivedOnly {
+                guard archived && !isMain else { continue }
+            }
+            if isMain { seenMainKeys.insert(key) }
+            let translated = sidebarRow(
+                key: key,
+                row: row,
+                agentId: aid,
+                defaultAgentId: defaultAgentId,
+                isBotChat: isMain,
+                subagentsWorking: subagentsWorkingFor.contains(key)
+            )
             let kind = sessionBucket(key: key, row: row)
             switch kind {
             case .cron: cron.append(translated)
@@ -149,11 +196,32 @@ nonisolated enum OpenClawTranslation {
             }
         }
 
-        return .object([
+        // Guarantee every known agent always has a canonical Main chat row even before its first message.
+        if !archivedOnly {
+            for aid in synthesizedMainAgentIds where !aid.isEmpty {
+                let canonical = canonicalSessionKey(agentId: aid, mainKey: mainKey)
+                guard !seenMainKeys.contains(canonical) else { continue }
+                seenMainKeys.insert(canonical)
+                recents.append(sidebarRow(
+                    key: canonical,
+                    row: .object([:]),
+                    agentId: aid,
+                    defaultAgentId: defaultAgentId,
+                    isBotChat: true,
+                    subagentsWorking: false
+                ))
+            }
+        }
+
+        var payload: [String: JSONValue] = [
             "recents": .object(["sessions": .array(recents), "total": .number(Double(recents.count))]),
             "cron": .object(["sessions": .array(cron), "total": .number(Double(cron.count))]),
             "messaging": .object(["sessions": .array(messaging), "total": .number(Double(messaging.count))]),
-        ])
+        ]
+        if let groupsPayload {
+            payload["openclaw_groups"] = groupsPayload
+        }
+        return .object(payload)
     }
 
     /// Translates OpenClaw's `sessions.list` payload into HQ's `session.list` RPC response (`{sessions: [...]}`).
@@ -185,19 +253,29 @@ nonisolated enum OpenClawTranslation {
     }
 
     private static func sidebarRow(key: String, row: JSONValue, agentId: String, defaultAgentId: String,
-                                   isBotChat: Bool) -> JSONValue {
+                                   isBotChat: Bool, subagentsWorking: Bool = false) -> JSONValue {
+        let isSub = !isBotChat && OpenClawWorkspaceParser.isSubagentKey(key, row: row)
+        let isPinned = !isBotChat && (row["pinned"]?.bool ?? row["isPinned"]?.bool ?? false)
+        let isArchived = !isBotChat && (row["archived"]?.bool ?? row["isArchived"]?.bool
+            ?? (row["status"]?.string?.lowercased() == "archived"))
+        let zone = OpenClawWorkspaceParser.classifyZone(key: key, row: row)
         var out: [String: JSONValue] = [
             "id": .string(key),
             "profile": .string(agentId),
             "is_default_profile": .bool(agentId == defaultAgentId),
-            "source": .string(sessionSource(row, key: key)),
+            "source": .string(isSub ? "subagent" : sessionSource(row, key: key)),
             "hidden": .bool(false),
-            "pinned": .bool(isBotChat || (row["pinned"]?.bool == true)),
+            "pinned": .bool(isPinned),
+            "archived": .bool(isArchived),
+            "oc_main": .bool(isBotChat),
+            "oc_zone": .string(zone.rawValue),
         ]
         if isBotChat {
             out["title"] = .string("Main chat")
         } else if let title = sessionTitle(row) {
             out["title"] = .string(title)
+        } else {
+            out["title"] = .string(OpenClawWorkspaceParser.fallbackDisplayName(forKey: key))
         }
         if let preview = sessionPreview(row) { out["preview"] = .string(preview) }
         if let started = unixSeconds(row["createdAt"] ?? row["startedAt"]) {
@@ -206,20 +284,54 @@ nonisolated enum OpenClawTranslation {
         if let active = unixSeconds(row["lastInteractionAt"] ?? row["updatedAt"] ?? row["createdAt"]) {
             out["last_active"] = .number(active)
         }
+        if let unreadBool = row["unread"]?.bool {
+            out["unread"] = .bool(unreadBool)
+        } else if let unreadCount = row["unreadCount"]?.int {
+            out["unread"] = .bool(unreadCount > 0)
+        }
         if let model = RosterText.trimmed(row["model"]) { out["model"] = .string(model) }
-        if let cwd = RosterText.trimmed(row["cwd"] ?? row["workspace"]) { out["cwd"] = .string(cwd) }
+        let worktree = row["worktree"]
+        let cwd = RosterText.trimmed(row["worktreePath"])
+            ?? RosterText.trimmed(worktree?["path"])
+            ?? RosterText.trimmed(row["cwd"])
+            ?? RosterText.trimmed(row["workspace"])
+        if let cwd { out["cwd"] = .string(cwd) }
+        if let branch = RosterText.trimmed(row["branch"] ?? worktree?["branch"]) {
+            out["git_branch"] = .string(branch)
+        }
+        if let repo = RosterText.trimmed(row["repoName"] ?? worktree?["repo"])
+            ?? (zone == .coding ? cwd.map { URL(fileURLWithPath: $0).lastPathComponent } : nil),
+           !repo.isEmpty {
+            out["oc_repo"] = .string(repo)
+        }
+        if let nodeHost = RosterText.trimmed(row["nodeHost"] ?? row["execNode"]) {
+            out["oc_node_host"] = .string(nodeHost)
+        }
+        if let groupId = RosterText.trimmed(row["category"] ?? row["groupId"] ?? row["group"]) {
+            out["oc_group_id"] = .string(groupId)
+        }
+        if let snoozed = unixSeconds(row["snoozedUntil"] ?? row["wakeAt"]) {
+            out["oc_snoozed_until"] = .number(snoozed)
+        }
         if let count = row["messageCount"]?.int { out["message_count"] = .number(Double(count)) }
         if let inputTokens = row["inputTokens"]?.int { out["input_tokens"] = .number(Double(inputTokens)) }
         if let outputTokens = row["outputTokens"]?.int { out["output_tokens"] = .number(Double(outputTokens)) }
-        if let active = row["isRunning"]?.bool ?? row["running"]?.bool { out["is_active"] = .bool(active) }
-        if let parent = RosterText.trimmed(row["spawnedBy"]) { out["parent_session_id"] = .string(parent) }
+        let running = (row["isRunning"]?.bool ?? row["running"]?.bool ?? false)
+        if running { out["is_active"] = .bool(true) }
+        if subagentsWorking || row["subagentsWorking"]?.bool == true {
+            out["oc_subagents_working"] = .bool(true)
+        }
+        if let parent = RosterText.trimmed(row["parentSessionKey"] ?? row["spawnedBy"]) {
+            out["parent_session_id"] = .string(parent)
+        }
         return .object(out)
     }
 
     private static func sessionTitle(_ row: JSONValue?) -> String? {
         guard let row else { return nil }
-        return RosterText.trimmed(row["derivedTitle"])
+        return RosterText.trimmed(row["customName"])
             ?? RosterText.trimmed(row["label"])
+            ?? RosterText.trimmed(row["derivedTitle"])
             ?? RosterText.trimmed(row["displayName"])
             ?? RosterText.trimmed(row["subject"])
             ?? RosterText.trimmed(row["title"])

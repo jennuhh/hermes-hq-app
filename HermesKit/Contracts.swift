@@ -561,6 +561,18 @@ nonisolated struct SessionSummary: Identifiable, Hashable, Sendable {
     var owner: String? = nil
     /// nil means not coding, not yet known, or unavailable; `.none` is a confirmed absence.
     var pullRequest: SessionPRStatus? = nil
+    // OpenClaw-native session metadata (nil/false on Hermes accounts).
+    var isMainChat: Bool = false
+    var openClawZone: String? = nil
+    var openClawGroupId: String? = nil
+    var openClawSnoozedUntil: Date? = nil
+    var openClawRepo: String? = nil
+    var openClawNodeHost: String? = nil
+
+    func isSnoozed(at now: Date = Date()) -> Bool {
+        guard let until = openClawSnoozedUntil else { return false }
+        return until > now && !archived
+    }
 }
 
 // MARK: - Chat (owner: Data/Chat)

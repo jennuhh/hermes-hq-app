@@ -26,6 +26,7 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
     private struct BridgeState {
         var defaultAgentId: String = "main"
         var mainKey: String = "main"
+        var knownAgentIds: [String] = []
         var seqBySession: [String: Int] = [:]
         /// runId -> (sessionKey, emittedStart, streamedText)
         var runs: [String: RunTracker] = [:]
@@ -280,12 +281,27 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
 
         // GET /api/profiles/sessions/sidebar or /api/profiles/sessions
         if verb == "GET", path == "/api/profiles/sessions/sidebar" || path == "/api/profiles/sessions" {
-            let sessions = try await connection.request("sessions.list", params: .object([
+            let archivedOnly = query.first(where: { $0.name == "archived" })?.value == "only"
+            async let sessionsTask = connection.request("sessions.list", params: .object([
                 "rowMode": .string("compact"),
-                "limit": .number(200),
+                "limit": .number(300),
+                "includeGlobal": .bool(true),
+                "includeArchived": .bool(archivedOnly),
             ]), timeout: dur)
-            let (defId, mainKey) = bridge.withLock { ($0.defaultAgentId, $0.mainKey) }
-            let sidebar = OpenClawTranslation.sidebarPayload(sessionsPayload: sessions, defaultAgentId: defId, mainKey: mainKey)
+            async let groupsTask: JSONValue? = path == "/api/profiles/sessions/sidebar"
+                ? (try? await connection.request("sessions.groups.list", params: .object([:]), timeout: .seconds(6)))
+                : nil
+            let sessions = try await sessionsTask
+            let groups = await groupsTask
+            let (defId, mainKey, knownAgents) = bridge.withLock { ($0.defaultAgentId, $0.mainKey, $0.knownAgentIds) }
+            let sidebar = OpenClawTranslation.sidebarPayload(
+                sessionsPayload: sessions,
+                defaultAgentId: defId,
+                mainKey: mainKey,
+                groupsPayload: groups,
+                archivedOnly: archivedOnly,
+                synthesizedMainAgentIds: archivedOnly ? [] : knownAgents
+            )
             if path == "/api/profiles/sessions" {
                 return try (sidebar["recents"] ?? .object(["sessions": .array([])])).encoded()
             }
@@ -328,13 +344,28 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
             return try page.encoded()
         }
 
-        // PATCH /api/sessions/{id} (rename / label)
+        // PATCH /api/sessions/{id} (rename / pin / archive / unread / snooze / custom group)
         if verb == "PATCH", path.hasPrefix("/api/sessions/") {
             let rawId = String(path.dropFirst("/api/sessions/".count))
             let sessionKey = rawId.removingPercentEncoding ?? rawId
             let bodyJSON = body.flatMap { try? JSONValue.parseFast($0) }
             var params: [String: JSONValue] = ["key": .string(sessionKey)]
-            if let title = bodyJSON?["title"]?.string { params["label"] = .string(title) }
+            if let title = bodyJSON?["title"] {
+                params["label"] = title.isNull ? .null : .string(title.string ?? "")
+            }
+            if let pinned = bodyJSON?["pinned"]?.bool { params["pinned"] = .bool(pinned) }
+            if let archived = bodyJSON?["archived"]?.bool { params["archived"] = .bool(archived) }
+            if let unread = bodyJSON?["unread"]?.bool { params["unread"] = .bool(unread) }
+            if let snoozed = bodyJSON?["snoozed_until"] {
+                if snoozed.isNull {
+                    params["snoozedUntil"] = .null
+                } else if let secs = snoozed.double {
+                    params["snoozedUntil"] = .number(secs * 1000.0)
+                }
+            }
+            if let category = bodyJSON?["category"] {
+                params["category"] = category.isNull ? .null : .string(category.string ?? "")
+            }
             _ = try await connection.request("sessions.patch", params: .object(params), timeout: dur)
             eventHub.yield(GatewayEvent(type: "sessions.changed", sessionId: "", seq: nil, payload: .object([:])))
             return Data("{\"ok\":true}".utf8)
@@ -1018,11 +1049,16 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
 
     private func fetchProfilesList(includeSessions: Bool = true, timeout: Duration) async throws -> JSONValue {
         let agents = try await connection.request("agents.list", params: .object([:]), timeout: timeout)
-        if let defId = agents["defaultId"]?.string, !defId.isEmpty {
-            bridge.withLock { $0.defaultAgentId = defId }
+        let defId = agents["defaultId"]?.string ?? bridge.withLock { $0.defaultAgentId }
+        let visibleAgents: [String] = (agents["agents"]?.array ?? []).compactMap { raw in
+            guard let id = raw["id"]?.string, !id.isEmpty else { return nil }
+            if raw["kind"]?.string == "system", id != defId { return nil }
+            return id
         }
-        if let mainKey = agents["mainKey"]?.string, !mainKey.isEmpty {
-            bridge.withLock { $0.mainKey = mainKey }
+        bridge.withLock {
+            if let d = agents["defaultId"]?.string, !d.isEmpty { $0.defaultAgentId = d }
+            if let m = agents["mainKey"]?.string, !m.isEmpty { $0.mainKey = m }
+            if !visibleAgents.isEmpty { $0.knownAgentIds = visibleAgents }
         }
         let sessions: JSONValue? = includeSessions
             ? (try? await connection.request("sessions.list", params: .object([

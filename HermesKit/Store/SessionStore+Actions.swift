@@ -784,4 +784,49 @@ extension SessionStore {
         AppLog.trace("sessions", "search: \(owners.count) profiles, \(ranked.count) hits, failed=\(failed)")
         return (ranked, failed)
     }
+
+    // MARK: - OpenClaw native session actions
+
+    /// Snooze (or unsnooze when `wakeDate == nil`) an OpenClaw session via `sessions.patch`.
+    func setSnoozed(_ session: SessionSummary, until wakeDate: Date?) async throws {
+        try refuseWhenReadOnly()
+        let before = storedRow(session)?.openClawSnoozedUntil
+        let next = wakeDate?.timeIntervalSince1970
+        update(session) {
+            $0.openClawSnoozedUntil = next
+            if next != nil { $0.pinned = false }
+        }
+        do {
+            let value: JSONValue = next.map { .number($0) } ?? .null
+            _ = try await patch(session, ["snoozed_until": value])
+        } catch {
+            update(session) { $0.openClawSnoozedUntil = before }
+            throw error
+        }
+    }
+
+    /// Move an OpenClaw session into (or out of) a custom group (`category`) via `sessions.patch`.
+    func setOpenClawGroup(_ session: SessionSummary, groupId: String?) async throws {
+        try refuseWhenReadOnly()
+        let before = storedRow(session)?.openClawGroupId
+        update(session) { $0.openClawGroupId = groupId }
+        do {
+            let value: JSONValue = groupId.map(JSONValue.string) ?? .null
+            _ = try await patch(session, ["category": value])
+        } catch {
+            update(session) { $0.openClawGroupId = before }
+            throw error
+        }
+    }
+
+    /// Fork an OpenClaw session via native `sessions.fork` RPC, returning the new session key.
+    func forkOpenClawSession(_ session: SessionSummary) async throws -> String {
+        try refuseWhenReadOnly()
+        let res = try await client.call("sessions.fork", .object(["key": .string(session.id)]), timeout: .seconds(15))
+        guard let newKey = RosterText.trimmed(res["key"] ?? res["sessionKey"]), !newKey.isEmpty else {
+            throw BotWriteError(title: "Couldn’t Fork Chat", reason: "The gateway did not return a new session key.")
+        }
+        readInFull()
+        return newKey
+    }
 }

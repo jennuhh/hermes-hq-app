@@ -213,8 +213,10 @@ nonisolated struct SessionFilterState: Hashable, Sendable {
     var anySpend = false
     /// Either unread source holds a Sessions chat.
     var hasUnread = false
-    /// Stock OpenClaw gateway: hides Hermes-only Projects, Outside Chats, and Archived controls.
+    /// Stock OpenClaw gateway: hides Hermes-only Projects, Outside Chats, and enables OpenClaw-native Zones/Snoozed controls.
     var openClaw = false
+    /// OpenClaw gateway currently has coding/worktree sessions with repository metadata (enables Group By › Repo).
+    var anyOpenClawRepo = false
 }
 
 nonisolated enum SessionFilterWords {
@@ -329,7 +331,11 @@ nonisolated enum SessionFilterWords {
     /// never named.
     static func showSubtitle(_ state: SessionFilterState) -> String {
         if state.openClaw {
-            return state.showBackgroundRuns ? "Background Runs" : "Chats"
+            let on = [state.prefs.showSnoozed ? "Snoozed" : nil,
+                      state.prefs.showArchived ? "Archived" : nil,
+                      state.showBackgroundRuns ? "Background Runs" : nil].compactMap { $0 }
+            guard on.count > 1 else { return on.first ?? "Active" }
+            return on.map { $0.components(separatedBy: " ")[0] }.joined(separator: ", ")
         }
         let on = [state.showOutsideChats ? "Outside Chats" : nil, state.showBackgroundRuns ? "Background Runs" : nil,
                   state.prefs.showArchived ? "Archived" : nil].compactMap { $0 }
@@ -339,7 +345,19 @@ nonisolated enum SessionFilterWords {
 
     /// "None" while the list is one run without headers (Sort By Tokens or Cost), else the choice (C-10).
     static func groupSubtitle(_ state: SessionFilterState) -> String {
-        SessionListPipeline.isFlat(state.prefs) ? "None" : name(state.prefs.groupBy)
+        if SessionListPipeline.isFlat(state.prefs) { return "None" }
+        if state.openClaw { return state.prefs.openClawGrouping.title }
+        return name(state.prefs.groupBy)
+    }
+
+    static func openClawGroupOptions(_ state: SessionFilterState) -> [OpenClawChatsGrouping] {
+        OpenClawChatsGrouping.allCases.filter { option in
+            switch option {
+            case .repo: state.anyOpenClawRepo || state.prefs.openClawGrouping == .repo
+            case .agent: state.botCount > 1 || state.prefs.openClawGrouping == .agent
+            default: true
+            }
+        }
     }
 
     /// Cost is offered only once some chat reports spend, or while it is the choice.
@@ -378,6 +396,7 @@ nonisolated enum SessionFilterWords {
 nonisolated enum SessionFilterAction: Hashable, Sendable {
     case sort(SessionSortBy)
     case group(SessionGroupBy)
+    case openClawGroup(OpenClawChatsGrouping)
     case detail(SessionRowDetail)
     case status(SessionStatus)
     case project(String)
@@ -387,6 +406,7 @@ nonisolated enum SessionFilterAction: Hashable, Sendable {
     case allBots
     case runs
     case outside
+    case snoozed
     case archived
     /// [sessions-fresh] Show › Bot Faces.
     case botFaces
@@ -437,16 +457,25 @@ nonisolated enum SessionFilterMenuModel {
             children: W.sortOptions(state).map {
                 SessionFilterNode(id: "sessions.filter.sort.\($0.rawValue)", title: W.name($0), checked: $0 == prefs.sortBy, kind: .action(.sort($0)))
             })
-        var groupRows = W.groupOptions(state).map {
-            // Parked while the list is flat: a pick would move the check and change nothing.
-            SessionFilterNode(id: "sessions.filter.group.\($0.rawValue)", title: W.name($0), checked: $0 == prefs.groupBy,
-                              disabled: SessionListPipeline.isFlat(prefs), kind: .action(.group($0)))
-        }
-        if let reorder = W.reorderTitle(state) {
-            groupRows.append(SessionFilterNode(id: "sessions.filter.group.reorder-section", title: "", kind: .inline, children: [
-                SessionFilterNode(id: "sessions.filter.group.reorder", title: reorder, symbol: "line.3.horizontal",
-                                  kind: .action(.reorderGroups)),
-            ]))
+        var groupRows: [SessionFilterNode]
+        if state.openClaw {
+            groupRows = W.openClawGroupOptions(state).map {
+                SessionFilterNode(id: "sessions.filter.ocgroup.\($0.rawValue)", title: $0.title,
+                                  checked: $0 == prefs.openClawGrouping,
+                                  disabled: SessionListPipeline.isFlat(prefs), kind: .action(.openClawGroup($0)))
+            }
+        } else {
+            groupRows = W.groupOptions(state).map {
+                // Parked while the list is flat: a pick would move the check and change nothing.
+                SessionFilterNode(id: "sessions.filter.group.\($0.rawValue)", title: W.name($0), checked: $0 == prefs.groupBy,
+                                  disabled: SessionListPipeline.isFlat(prefs), kind: .action(.group($0)))
+            }
+            if let reorder = W.reorderTitle(state) {
+                groupRows.append(SessionFilterNode(id: "sessions.filter.group.reorder-section", title: "", kind: .inline, children: [
+                    SessionFilterNode(id: "sessions.filter.group.reorder", title: reorder, symbol: "line.3.horizontal",
+                                      kind: .action(.reorderGroups)),
+                ]))
+            }
         }
         let group = SessionFilterNode(
             id: "sessions.filter.group", title: "Group By", subtitle: W.groupSubtitle(state), symbol: "rectangle.grid.1x2",
@@ -500,7 +529,9 @@ nonisolated enum SessionFilterMenuModel {
             }
         }
         let showRows: [SessionFilterNode] = state.openClaw
-            ? faces + [check("sessions.filter.runs", "Background Runs", state.showBackgroundRuns, .runs, symbol: "gearshape.2")]
+            ? faces + [check("sessions.filter.snoozed", "Snoozed", prefs.showSnoozed, .snoozed, symbol: "moon.zzz"),
+                       check("sessions.filter.archived", "Archived", prefs.showArchived, .archived, symbol: "archivebox"),
+                       check("sessions.filter.runs", "Background Runs", state.showBackgroundRuns, .runs, symbol: "gearshape.2")]
             : faces + [check("sessions.filter.outside", "Outside Chats", state.showOutsideChats, .outside,
                              symbol: "bubble.left.and.bubble.right"),
                        check("sessions.filter.runs", "Background Runs", state.showBackgroundRuns, .runs, symbol: "gearshape.2"),
@@ -544,6 +575,8 @@ nonisolated enum SessionFilterApply {
             if state.prefs.pills != was {
                 if state.prefs.pills == .projects { state.botFilter = nil } else { state.prefs.projectFilter = [] }
             }
+        case .openClawGroup(let value):
+            state.prefs.openClawGrouping = value
         case .detail(.preview) where state.prefs.recentRows: state.prefs.recentPreview.toggle()
         case .detail(let value): state.prefs.rowDetail.formSymmetricDifference([value])
         case .status(let value): state.prefs.statusFilter.formSymmetricDifference([value])
@@ -551,6 +584,7 @@ nonisolated enum SessionFilterApply {
         case .allBots: state.botFilter = state.botFilter == nil ? homeBot : nil
         case .runs: state.showBackgroundRuns.toggle()
         case .outside: state.showOutsideChats.toggle()
+        case .snoozed: state.prefs.showSnoozed.toggle()
         case .archived: state.prefs.showArchived.toggle()
         case .botFaces: state.prefs.botFaces.toggle()
         case .projectChatsInRecent: state.prefs.projectChatsInRecent.toggle()

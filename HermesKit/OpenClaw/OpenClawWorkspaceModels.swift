@@ -259,7 +259,7 @@ nonisolated struct OpenClawAgentSummary: Identifiable, Equatable, Hashable, Send
     }
 }
 
-nonisolated struct OpenClawCustomGroup: Identifiable, Equatable, Hashable, Sendable {
+nonisolated struct OpenClawCustomGroup: Identifiable, Codable, Equatable, Hashable, Sendable {
     var id: String
     var name: String
     var order: Int
