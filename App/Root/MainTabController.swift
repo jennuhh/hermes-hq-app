@@ -27,21 +27,12 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
 
     /// [customtabs] Every tab built, shown or not: the bar shows the ones Settings › Tabs keeps, in its order.
     private(set) var builtTabs: [UIViewController] = []
-    /// OpenClaw-native workspace shell (Home + side chats + Chip/Team Mode + Side Chat + Home Dock)
-    /// active whenever the signed-in account is an OpenClaw gateway. Nil for Hermes accounts.
-    private(set) var openClawRoot: OpenClawRootController?
+    /// Unified OpenClaw Home + Side Chats tab controller when signed into an OpenClaw gateway (nil for Hermes).
+    private(set) var openClawHomeController: OpenClawHomeTabViewController?
 
     override func setViewControllers(_ viewControllers: [UIViewController]?, animated: Bool) {
         // [taborder] Every set goes in the owner's order (Settings › Tabs), whoever builds the list.
         builtTabs = viewControllers ?? []
-        if let oc = openClawRoot, split == nil {
-            super.setViewControllers([oc], animated: false)
-            if isViewLoaded {
-                if !isTabBarHidden { setTabBarHidden(true, animated: false) }
-                desktopTabBar.isHidden = true
-            }
-            return
-        }
         let shown = TabOrder.arranged(builtTabs, tabs: TabOrder.tabs) { $0.tabBarItem.tag }
         lendHiddenLists(shown: shown)
         #if targetEnvironment(macCatalyst)
@@ -160,13 +151,6 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         badgeOverlay?.refresh()
-        if let oc = openClawRoot, split == nil {
-            if super.viewControllers?.count != 1 || super.viewControllers?.first !== oc {
-                super.setViewControllers([oc], animated: false)
-            }
-            if !isTabBarHidden { setTabBarHidden(true, animated: false) }
-            desktopTabBar.isHidden = true
-        }
     }
 
     /// [jobs-badge] A tab's badge set from elsewhere (the Jobs tab's count, `PagesTabs`): the iPhone's drawn badges
@@ -229,7 +213,21 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         // [m2/pages] Jobs, Kanban/Artifacts and More follow Bots and Sessions; cold launch reopens the last tab. A gateway
         // switch makes them again for the new account (the old PagesTabs cancels its work when released).
         pages = PagesTabs(services: services, makeChat: makeChat, host: self)
-        setViewControllers([bots, sessions] + (pages?.tabs ?? []), animated: false)
+        openClawHomeController?.store.stop()
+        openClawHomeController = nil
+        let primaryTabs: [UIViewController]
+        if let account = services.account, account.isOpenClaw, let client = (services as? PagesServices)?.gateway {
+            let store = OpenClawWorkspaceStore(client: client, account: account)
+            let homeVC = OpenClawHomeTabViewController(store: store, services: services, makeChat: makeChat)
+            openClawHomeController = homeVC
+            let homeNav = Self.navigation(homeVC)
+            homeNav.tabBarItem = UITabBarItem(title: "Home", image: TabIcons.barSymbol("house"), tag: 0)
+            homeNav.tabBarItem.accessibilityIdentifier = "tab-openclaw-home"
+            primaryTabs = [homeNav]
+        } else {
+            primaryTabs = [bots, sessions]
+        }
+        setViewControllers(primaryTabs + (pages?.tabs ?? []), animated: false)
         if !fresh { pages?.restoreSelection() }
         if fresh {
             pages?.skipRestore()
@@ -245,83 +243,6 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
             sessionsViewController.loadViewIfNeeded()
             updateBadges()
             split?.tabsRebuilt()         // [m9/ipad] the right pane's chat belonged to the old gateway
-        }
-        syncOpenClawWorkspaceShell()
-    }
-
-    /// Mounts or tears down the OpenClaw-native workspace shell based on the active account.
-    func syncOpenClawWorkspaceShell() {
-        guard let account = services.account, account.isOpenClaw,
-              let client = (services as? PagesServices)?.gateway else {
-            if let existing = openClawRoot {
-                existing.store.stop()
-                if existing.parent === split {
-                    existing.willMove(toParent: nil)
-                    existing.view.removeFromSuperview()
-                    existing.removeFromParent()
-                }
-                openClawRoot = nil
-                if split == nil {
-                    setViewControllers(builtTabs, animated: false)
-                    #if !targetEnvironment(macCatalyst)
-                    if isTabBarHidden { setTabBarHidden(false, animated: false) }
-                    desktopTabBar.isHidden = false
-                    desktopTabBar.sync()
-                    #endif
-                }
-                split?.syncOpenClawRoot()
-            }
-            return
-        }
-
-        if openClawRoot?.store.account.id == account.id {
-            if let oc = openClawRoot, split == nil {
-                if super.viewControllers?.count != 1 || super.viewControllers?.first !== oc {
-                    super.setViewControllers([oc], animated: false)
-                }
-                if isViewLoaded {
-                    if !isTabBarHidden { setTabBarHidden(true, animated: false) }
-                    desktopTabBar.isHidden = true
-                }
-            } else {
-                split?.syncOpenClawRoot()
-            }
-            return
-        }
-
-        if let existing = openClawRoot {
-            existing.store.stop()
-            if existing.parent === split {
-                existing.willMove(toParent: nil)
-                existing.view.removeFromSuperview()
-                existing.removeFromParent()
-            }
-        }
-
-        let store = OpenClawWorkspaceStore(client: client, account: account)
-        let root = OpenClawRootController(store: store, services: services, makeChat: makeChat)
-        root.onRequestSettings = { [weak self] in
-            guard let self else { return }
-            SettingsScreens.presentSettings(from: self.split ?? self, services: self.services)
-        }
-        root.onRequestGatewaySwitcher = { [weak self] in
-            guard let self else { return }
-            SettingsScreens.presentSettings(from: self.split ?? self, services: self.services) { nav in
-                if let settingsRoot = nav.viewControllers.first as? SettingsRootController {
-                    settingsRoot.router.openGateway?()
-                }
-            }
-        }
-        openClawRoot = root
-
-        if split != nil {
-            split?.syncOpenClawRoot()
-        } else {
-            super.setViewControllers([root], animated: false)
-            if isViewLoaded {
-                if !isTabBarHidden { setTabBarHidden(true, animated: false) }
-                desktopTabBar.isHidden = true
-            }
         }
     }
 
@@ -632,7 +553,6 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         if !isTabBarHidden { setTabBarHidden(true, animated: false) }
         #else
         desktopTabBar.sync()                 // [desktoplook] shows only with the look on; follows Theme.didChange itself
-        if openClawRoot != nil { desktopTabBar.isHidden = true }
         #endif
         // Both lists listen from the start, so the tab badges are right before Sessions is first opened.
         botsViewController.loadViewIfNeeded()

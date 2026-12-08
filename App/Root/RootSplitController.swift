@@ -190,7 +190,6 @@ final class RootSplitController: UIViewController {
         #endif
         tabs.didMove(toParent: self)
         detail.didMove(toParent: self)
-        syncOpenClawRoot()
         #if targetEnvironment(macCatalyst)
         addChild(inspector)
         inspector.view.autoresizingMask = []
@@ -259,76 +258,6 @@ final class RootSplitController: UIViewController {
         super.viewWillLayoutSubviews()
         // In the same pass as the size change, before the children lay out: no frame shows a half state.
         applyLayout()
-        layoutOpenClawRoot()
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        layoutOpenClawRoot()
-    }
-
-    /// Mounts or removes the OpenClaw-native workspace root over the split shell when the active
-    /// gateway is OpenClaw, leaving Hermes gateways completely untouched.
-    func syncOpenClawRoot() {
-        guard isViewLoaded else { return }
-        for child in children where child is OpenClawRootController && child !== tabs.openClawRoot {
-            child.willMove(toParent: nil)
-            child.view.removeFromSuperview()
-            child.removeFromParent()
-        }
-        guard let oc = tabs.openClawRoot else {
-            restoreHermesPanesVisibility()
-            return
-        }
-        if oc.parent !== self {
-            if oc.parent != nil {
-                oc.willMove(toParent: nil)
-                oc.view.removeFromSuperview()
-                oc.removeFromParent()
-            }
-            addChild(oc)
-            view.addSubview(oc.view)
-            oc.didMove(toParent: self)
-        }
-        layoutOpenClawRoot()
-    }
-
-    private func restoreHermesPanesVisibility() {
-        tabs.view.isHidden = false
-        detail.view.isHidden = false
-        hairline.isHidden = false
-        #if targetEnvironment(macCatalyst)
-        macSidebar.isHidden = false
-        macWorkspaceBar.isHidden = false
-        macCanvasShadow.isHidden = false
-        macCanvas.isHidden = false
-        #endif
-    }
-
-    private func layoutOpenClawRoot() {
-        guard let oc = tabs.openClawRoot, oc.parent === self else { return }
-        #if targetEnvironment(macCatalyst)
-        let hiddenForSettings = isShowingMacSettings
-        oc.view.isHidden = hiddenForSettings
-        tabs.view.isHidden = !hiddenForSettings
-        detail.view.isHidden = !hiddenForSettings
-        hairline.isHidden = !hiddenForSettings
-        macSidebar.isHidden = !hiddenForSettings
-        macWorkspaceBar.isHidden = !hiddenForSettings
-        macCanvasShadow.isHidden = !hiddenForSettings
-        macCanvas.isHidden = !hiddenForSettings
-        if !hiddenForSettings {
-            oc.view.frame = view.bounds
-            view.bringSubviewToFront(oc.view)
-        }
-        #else
-        tabs.view.isHidden = true
-        detail.view.isHidden = true
-        hairline.isHidden = true
-        oc.view.isHidden = false
-        oc.view.frame = view.bounds
-        view.bringSubviewToFront(oc.view)
-        #endif
     }
 
     #if targetEnvironment(macCatalyst)
@@ -862,7 +791,6 @@ final class RootSplitController: UIViewController {
     /// The tabs were made again for another gateway (`MainTabController.installTabs(fresh:)`): a chat belonged to the
     /// old one; Settings pages read the current gateway and stay (a switch lands on the page it was made from).
     func tabsRebuilt() {
-        syncOpenClawRoot()
         #if targetEnvironment(macCatalyst)
         if let currentSettings = macSettings {
             let section = currentSettings.state.selected
