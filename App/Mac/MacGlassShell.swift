@@ -57,6 +57,17 @@ enum MacGlassShell {
     private static var effectViewKey: UInt8 = 0
     private static var configuredKey: UInt8 = 0
     private static var nsWindowCacheKey: UInt8 = 0
+    private static var trafficMetricsCacheKey: UInt8 = 0
+
+    private final class TrafficMetricsCache {
+        var windowSize: CGSize
+        var scale: CGFloat
+        var midY: CGFloat
+        var maxX: CGFloat
+        init(windowSize: CGSize, scale: CGFloat, midY: CGFloat, maxX: CGFloat) {
+            self.windowSize = windowSize; self.scale = scale; self.midY = midY; self.maxX = maxX
+        }
+    }
 
     private final class WeakNSObjectBox {
         weak var value: NSObject?
@@ -109,10 +120,17 @@ enum MacGlassShell {
     static let didAttachWindow = Notification.Name("hq.macGlassShell.didAttachWindow")
 
     /// Queries the exact vertical midpoint and trailing edge of the native macOS traffic-light buttons in `window` points.
+    /// Cached per window for a given `(bounds.size, displayScale)` so `layoutSubviews()` on top bars never runs 3× AppKit KVC lookups per frame.
     static func trafficLightsMetrics(in window: UIWindow?) -> (midY: CGFloat, maxX: CGFloat) {
-        guard let window, let nsWindow = nsWindow(for: window),
+        guard let window, window.bounds.width > 0 else { return (25, 92) }
+        let displayScale = window.traitCollection.displayScale
+        if let cached = objc_getAssociatedObject(window, &trafficMetricsCacheKey) as? TrafficMetricsCache,
+           cached.windowSize == window.bounds.size, abs(cached.scale - displayScale) < 0.01 {
+            return (cached.midY, cached.maxX)
+        }
+        guard let nsWindow = nsWindow(for: window),
               let frame = (nsWindow.value(forKey: "frame") as? NSValue)?.cgRectValue,
-              frame.width > 0, window.bounds.width > 0 else {
+              frame.width > 0 else {
             return (25, 92)
         }
         let buttonSel = NSSelectorFromString("standardWindowButton:")
@@ -136,7 +154,14 @@ enum MacGlassShell {
         }
         guard !midYs.isEmpty else { return (25, 92) }
         let avgMidY = midYs.reduce(0, +) / CGFloat(midYs.count)
-        return (avgMidY, max(84, maxX))
+        let resultMaxX = max(84, maxX)
+        objc_setAssociatedObject(
+            window,
+            &trafficMetricsCacheKey,
+            TrafficMetricsCache(windowSize: window.bounds.size, scale: displayScale, midY: avgMidY, maxX: resultMaxX),
+            .OBJC_ASSOCIATION_RETAIN_NONATOMIC
+        )
+        return (avgMidY, resultMaxX)
     }
 
     /// [mac-crisp] The vertical middle the top chrome's buttons and tabs share, in `view`'s points: the window buttons'

@@ -81,6 +81,11 @@ final class AppModel: AppServices {
     private var macOccluded = false
     /// [battery] Fingerprint of bot identity fields so status/loadState flips don't trigger redundant Share/Intents/Sweep work.
     private var lastBotExportKey: String = ""
+    private var lastSessionIntentsKey: String = ""
+    private var chromeBroadcastScheduled = false
+    private var chromeBroadcastNeedsProjects = false
+    private var chromeBroadcastNeedsIntents = false
+    private var chromeBroadcastNeedsThreads = false
     private var lastBotIdsKey: [String] = []
     /// The chat on screen (between its `start()` and `stopObserving()`).
     weak var focusedChat: LiveChatSession?
@@ -798,20 +803,17 @@ final class AppModel: AppServices {
         #endif
         // [/sessions-m9]
         sessions.onChange = { [weak self] in
-            self?.onSessionsChange?()
-            for entry in self?.openChatScreens ?? [] {
+            guard let self else { return }
+            self.onSessionsChange?()
+            for entry in self.openChatScreens {
                 if let screen = entry.screen.value {
-                    self?.updatePRTitle(screen)
-                    self?.updateProjectBadge(screen)
+                    self.updatePRTitle(screen)
+                    self.updateProjectBadge(screen)
                 }
             }
-            NotificationCenter.default.post(name: SessionStrip.listChanged, object: nil)   // [session-strip]
-            self?.threadStore.sessionsChanged()       // [threads] a thread started elsewhere, or one that moved
-            self?.onLaunchListsChange?()              // [restore]
-            self?.onLaunchReadinessChange?()          // [restore]
-            self?.refreshNotificationDirectory()      // [notifications]
-            if let sessions = self?.sessionStore { ProjectMuteCenter.shared.update(sessions.projectMuteLevels) }   // [project-mute]
-            self?.intentsListsChanged()               // [intents]
+            self.onLaunchListsChange?()              // [restore]
+            self.onLaunchReadinessChange?()          // [restore]
+            self.scheduleChromeBroadcast(projects: true, intents: true, threads: true)
         }
         botStore = bots
         sessionStore = sessions
@@ -962,6 +964,7 @@ final class AppModel: AppServices {
         awayChats.forEach { $0.abandonAwayDrain() }
         awayChats = []
         lastBotExportKey = ""
+        lastSessionIntentsKey = ""
         lastBotIdsKey = []
         client = nil
         account = nil
@@ -1053,6 +1056,39 @@ final class AppModel: AppServices {
 
     // MARK: - Store and connection changes
 
+    /// Coalesces cross-app broadcasts (SessionStrip, NotificationDirectory, ThreadStore, ProjectMuteCenter, App Intents)
+    /// to once per run-loop turn so a Send or 250 ms step tick never runs the whole chain 2–3× synchronously.
+    private func scheduleChromeBroadcast(projects: Bool = false, intents: Bool = false, threads: Bool = false) {
+        if projects { chromeBroadcastNeedsProjects = true }
+        if intents { chromeBroadcastNeedsIntents = true }
+        if threads { chromeBroadcastNeedsThreads = true }
+        guard !chromeBroadcastScheduled else { return }
+        chromeBroadcastScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.chromeBroadcastScheduled = false
+            let runProjects = self.chromeBroadcastNeedsProjects
+            let runIntents = self.chromeBroadcastNeedsIntents
+            let runThreads = self.chromeBroadcastNeedsThreads
+            self.chromeBroadcastNeedsProjects = false
+            self.chromeBroadcastNeedsIntents = false
+            self.chromeBroadcastNeedsThreads = false
+            NotificationCenter.default.post(name: SessionStrip.listChanged, object: nil)   // [session-strip]
+            if runThreads { self.threadStore.sessionsChanged() }       // [threads]
+            self.refreshNotificationDirectory()                        // [notifications]
+            if runProjects, let sessions = self.sessionStore {
+                ProjectMuteCenter.shared.update(sessions.projectMuteLevels)   // [project-mute]
+            }
+            if runIntents, let sessions = self.sessionStore {
+                let key = (self.account?.id ?? "") + "|" + sessions.projectEntries().map(\.key).joined(separator: "\u{1e}")
+                if key != self.lastSessionIntentsKey {
+                    self.lastSessionIntentsKey = key
+                    self.intentsListsChanged()               // [intents]
+                }
+            }
+        }
+    }
+
     private func botsChanged() {
         let currentBots = bots
         sessionStore?.profileDisplayNames = Self.displayNames(currentBots)
@@ -1063,10 +1099,9 @@ final class AppModel: AppServices {
         groupsHub.rosterChanged()                     // [groups] membership and the mirror ride on the roster
         syncHub.rosterChanged()                       // [sync] another device's pins, orders and settings ride on it too
         onBotsChange?()
-        NotificationCenter.default.post(name: SessionStrip.listChanged, object: nil)   // [session-strip]
-        refreshNotificationDirectory()                // [notifications]
         onLaunchListsChange?()                        // [restore]
         onLaunchReadinessChange?()                    // [restore]
+        scheduleChromeBroadcast()
         // [battery] Deduplicate expensive Share/Intents/Sweep side effects when only bot status/loadState changed.
         let exportKey = (account?.id ?? "") + "|" + currentBots.map {
             "\($0.id)\u{1f}\($0.name)\u{1f}\($0.head ?? "")\u{1f}\($0.hidden ? 1 : 0)\u{1f}\($0.canonicalSessionId ?? "")"
@@ -1083,8 +1118,10 @@ final class AppModel: AppServices {
             ComposioReconciler.shared.rosterChanged()
         }
         offlineHub.rosterChanged()                    // [offline] §3.2 the launch screen leaves once a list has content; §6.10 warm-ups
+        #if !targetEnvironment(macCatalyst)
         LiveActivityCenter.shared.botsChanged(currentBots)   // [live] a turn that ended ends its Lock Screen progress
         liveSideChatsChanged()                        // [live-chats] a side chat's bot name follows a rename
+        #endif
     }
 
     /// Chat screens made here, with their header head (weak: a screen that went away drops out).
@@ -1415,13 +1452,12 @@ final class AppModel: AppServices {
 
     private func setWorking(profile: String, storedId: String?, _ running: Bool) {
         turnWorking.set(profile: profile, storedId: storedId, running: running)
+        if let storedId {
+            if running { runningSessions.insert(storedId) } else { runningSessions.remove(storedId) }
+        }
         // [moods] A turn began: its face thinks till its events say more; none runs: a step it was on ends.
         if running { BotMoods.shared.started(profile) } else if turnWorking.isIdle(profile) { BotMoods.shared.settle(profile) }
         refreshWorking(profile)
-        if let storedId {
-            if running { runningSessions.insert(storedId) } else { runningSessions.remove(storedId) }
-            pushRunning()                             // [activity] §8.4, [working-ledger]
-        }
     }
 
     /// [toolnow] The steps go to the lists on the next quarter second (LiveSteps): each by its chat's bot and stored id.
@@ -1468,7 +1504,9 @@ final class AppModel: AppServices {
         }
         botStore?.setSteps(byBot)
         sessionStore?.setSteps(bySession)
+        #if !targetEnvironment(macCatalyst)
         liveSideChatsChanged()
+        #endif
     }
 
     /// [live-chats] The bots' other chats running a turn go to the Lock Screen's rules too, each with its bot's name,

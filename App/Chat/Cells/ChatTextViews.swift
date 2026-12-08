@@ -118,6 +118,8 @@ final class BlockView: UIView, UIScrollViewDelegate {
     private var pieceViews: [Int: TextDrawView] = [:]
     private var spareViews: [TextDrawView] = []
     private var pieces: [TextPiece] = []
+    private var hasLinks = false
+    private var copyGlyphDone = false
     private var layoutWidth: CGFloat?
     /// [mac] Mac audit #11: each piece's selected range (by piece index) and its colour, kept while a piece has no view
     /// (scrolled far off, or not drawn yet) so the highlight is there again when it comes back.
@@ -508,7 +510,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
         if case .table = placed.block { expandButton.isHidden = false } else { expandButton.isHidden = true }
         bar.isHidden = !showsBar
         alertIcon.isHidden = !showsAlert
-        setCopyGlyph(done: false)
+        if showsCopy && copyGlyphDone { setCopyGlyph(done: false) }
 
         let tf = placed.textFrame
         let contentSize = CGSize(width: max(tf.width, placed.contentWidth), height: max(tf.height, placed.contentHeight))
@@ -578,6 +580,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
         let oldWidth = layoutWidth
         let same = new.count == old.count && width == oldWidth && zip(new, old).allSatisfy { $0.text === $1.text && $0.frame == $1.frame && $0.wrap == $1.wrap }
         pieces = new
+        hasLinks = new.contains(where: \.hasLink)
         layoutWidth = width
         if !same {
             findMarks = [:]
@@ -585,12 +588,20 @@ final class BlockView: UIView, UIScrollViewDelegate {
             cachedDrawnPieces = nil
             if width == oldWidth {
                 // Streaming deltas typically append to the last piece only: preserve unchanged earlier pieces'
-                // rasterized TextDrawViews so CoreText never re-draws already-finished paragraphs.
+                // rasterized TextDrawViews so CoreText never re-draws already-finished paragraphs, and update
+                // active tail pieces in place instead of parking/clearing contents and immediately unparking.
                 let shared = min(old.count, new.count)
                 for (i, view) in pieceViews {
-                    if i < shared,
-                       old[i].frame == new[i].frame, old[i].wrap == new[i].wrap,
-                       old[i].text === new[i].text || old[i].text.isEqual(to: new[i].text) {
+                    if i < shared {
+                        let piece = new[i]
+                        if old[i].frame == piece.frame, old[i].wrap == piece.wrap,
+                           old[i].text === piece.text || old[i].text.isEqual(to: piece.text) {
+                            view.findHighlights = []
+                            view.selection = nil
+                            continue
+                        }
+                        view.frame = piece.frame
+                        view.set(piece.text, width: piece.wrap ?? width)
                         view.findHighlights = []
                         view.selection = nil
                         continue
@@ -724,7 +735,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
                 view.findHighlights = findMarks[i] ?? []
                 view.selectionColor = selectionTint
                 view.selection = selectionMarks[i]   // after `set`, which drops a selection
-                view.setNeedsDisplay()
+                if view.layer.contents == nil { view.setNeedsDisplay() }
                 pieceViews[i] = view
                 cachedDrawnPieces = nil
             } else if !wanted, let view = pieceViews[i] {
@@ -804,6 +815,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
     }
 
     private func setCopyGlyph(done: Bool, animated: Bool = false) {
+        copyGlyphDone = done
         let apply = {
             var config = self.copyButton.configuration
             config?.image = UIImage(systemName: done ? "checkmark" : "doc.on.doc",
@@ -843,7 +855,8 @@ final class BlockView: UIView, UIScrollViewDelegate {
 
     /// A link under a point in this block's coordinates.
     func link(at point: CGPoint) -> URL? {
-        for (_, view) in pieceViews where !view.isHidden {
+        guard hasLinks else { return nil }
+        for (i, view) in pieceViews where !view.isHidden && i < pieces.count && pieces[i].hasLink {
             let p = convert(point, to: view)
             if view.bounds.insetBy(dx: -dp(6), dy: -dp(6)).contains(p), let url = view.link(at: p) { return url }
         }

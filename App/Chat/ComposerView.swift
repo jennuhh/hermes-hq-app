@@ -166,6 +166,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         return barMode ? leadingAccessories + commands : commands + leadingAccessories
     }
     private let glassContainer: UIVisualEffectView = {
+        if ComposerView.oneBox { return UIVisualEffectView(effect: nil) }
         let container = UIGlassContainerEffect()
         container.spacing = ChatMetrics.glassSpacing
         return UIVisualEffectView(effect: container)
@@ -508,17 +509,25 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// the same model panel as the iPhone's bubble. Not while the recorder or a draft memo has the box.
     private var macBoxChip: Bool { DeviceWord.isMac && Self.oneBox && recorderContent == nil && memoChip == nil }
     private static let macChipHeight: CGFloat = MacIdiom.pt(28)
+    private var macChipWidthCache: (title: ModelChip.Title?, fieldW: CGFloat, micInset: CGFloat, fontSize: CGFloat, width: CGFloat)?
+
     /// The Mac chip's width in a field `fieldW` wide (0 when it doesn't show or has no room).
     private func macChipWidth(fieldW: CGFloat) -> CGFloat {
-        guard macBoxChip, modelChip.title != nil, !recorderTakesRow, !leadingHeld else { return 0 }
+        guard macBoxChip, let title = modelChip.title, !recorderTakesRow, !leadingHeld else { return 0 }
+        let font = textView.font ?? HQFont.preferred(.body)
+        if let c = macChipWidthCache, c.title == title, abs(c.fieldW - fieldW) < 0.25,
+           abs(c.micInset - micInset) < 0.25, abs(c.fontSize - font.pointSize) < 0.1 {
+            return c.width
+        }
         // [macpass-chat r4] The chip leaves the text room for a whole "Message" (a long model name in a 900 pt window
         // cut the placeholder to "Mes…"): it narrows to what is left, and steps aside when that is under 56 pt.
-        let font = textView.font ?? HQFont.preferred(.body)
         let word = ceil(("Message" as NSString).size(withAttributes: [.font: font]).width) + dp(4)
         let left = fieldW - 2 * ChatMetrics.fieldPadH - micInset - dp(10) - word
         let w = modelChip.fittedWidth(in: min(dp(240), fieldW * 0.4, max(0, left)), height: Self.macChipHeight)
         // [Mac AAA 2026-11-16] Never narrower than its words at full size: it steps aside instead (⋯ › Model stays).
-        return w >= max(dp(56), modelChip.fullSizeWidth()) ? w : 0
+        let result = w >= max(dp(56), modelChip.fullSizeWidth()) ? w : 0
+        macChipWidthCache = (title, fieldW, micInset, font.pointSize, result)
+        return result
     }
 
     /// Reads the title again (after a switch, and each time the bar grows to two rows). A bubble on screen eases to
@@ -1090,8 +1099,18 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// `points` at the iPhone's 44 pt bar, scaled to this bar's height (the Mac's is 54).
     private func barScaled(_ points: CGFloat) -> CGFloat { (points * ChatMetrics.control / 44).rounded() }
 
+    private var lastShadowBounds: CGRect = .zero
+    private var lastShadowRadius: CGFloat = -1
+
     private func applySurfaces(side: CGFloat, rowTop: CGFloat) {
         let desktop = Self.oneBox
+        if desktop {
+            if glassContainer.effect != nil { glassContainer.effect = nil }
+        } else if glassContainer.effect == nil {
+            let container = UIGlassContainerEffect()
+            container.spacing = ChatMetrics.glassSpacing
+            glassContainer.effect = container
+        }
         desktopBox.isHidden = !desktop
         desktopBoxShadow.isHidden = !desktop
         // ☰ and + never draw glass of their own: they sit on the bar or in the box. [desktoplook3] A leading button that
@@ -1123,9 +1142,10 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             desktopBox.backgroundColor = fill
             #endif
             // [mac] The iOS look's box rounder, as a Mac text field in Messages is; Compact uses a full Grok pill.
-            desktopBox.layer.cornerRadius = Theme.isDesktop
+            let cornerR = Theme.isDesktop
                 ? min(ChatMetrics.bubbleRadius, box.height / 2)
                 : (ComposerStyle.isCompact ? min(box.height / 2, dp(32)) : Self.macBoxRadius)
+            desktopBox.layer.cornerRadius = cornerR
             desktopBox.layer.cornerCurve = .continuous
             desktopBox.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
             let dark = traitCollection.userInterfaceStyle == .dark
@@ -1134,7 +1154,11 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             desktopBoxShadow.layer.shadowOpacity = dark ? 0.34 : 0.085
             desktopBoxShadow.layer.shadowRadius = dark ? 10 : 8
             desktopBoxShadow.layer.shadowOffset = CGSize(width: 0, height: dark ? 3 : 2)
-            desktopBoxShadow.layer.shadowPath = UIBezierPath(roundedRect: desktopBoxShadow.bounds, cornerRadius: desktopBox.layer.cornerRadius).cgPath
+            if desktopBoxShadow.bounds != lastShadowBounds || abs(cornerR - lastShadowRadius) > 0.1 {
+                lastShadowBounds = desktopBoxShadow.bounds
+                lastShadowRadius = cornerR
+                desktopBoxShadow.layer.shadowPath = CGPath(roundedRect: desktopBoxShadow.bounds, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
+            }
             // The desktop's surface keeps its quiet line (styles.css:1997, stroke-secondary); typing steps it up to the
             // bar's own outline, never the accent (a blue ring read as a web form field, owner 2026-10-15).
             // [mac-message-box] The iOS look's box: one even line all round, a step stronger while typing.
@@ -1343,6 +1367,9 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     /// The text width the field's height was last measured at.
     private var measuredWidth: CGFloat = -1
+    private var lastOverflowWidth: CGFloat = -1
+    private var lastOverflowUTF16Count: Int = .max
+    private var dragCachedExpandedFit: CGFloat?
 
     /// `fromLayout`: called inside `layoutSubviews` (the screen hears of a new height on the next turn of the run loop,
     /// never from inside its own layout pass).
@@ -1358,19 +1385,35 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             // [live words] The words, then the recorder's one-row height under them.
             let words = heardFrame(fieldW: geometry.fieldW, fieldX: geometry.lead)
             measuredWidth = bounds.width > 0 ? words.width : -1
+            lastOverflowUTF16Count = .max
             setFieldHeight(words.maxY + heardGap + ChatMetrics.control + controlPad, notify: notify, fromLayout: fromLayout, style: style)
             return
         }
         let width = rowWidth > 0 ? textWidth(fieldW: geometry.fieldW) : 280 - 2 * ChatMetrics.fieldPadH
         measuredWidth = bounds.width > 0 ? width : -1
+        let line = textView.font?.lineHeight ?? 20
+        let compactInset = compactTextInsets
+        let compactMaxH = ceil(line * CGFloat(maxLines) + compactInset.top + compactInset.bottom)
+        let utf16Count = (textView.text as NSString?)?.length ?? 0
+        // Fast path: once a compact draft has already overflowed `compactMaxH` at this width and only grew, its
+        // height stays capped at `compactMaxH`, avoiding full-document TextKit 2 layout on every keystroke.
+        if !macBoxExpanded, textView.isScrollEnabled, style == .line,
+           abs(width - lastOverflowWidth) < 0.25, utf16Count >= lastOverflowUTF16Count {
+            let maxH = compactMaxH
+            let h = max(expanded ? 0 : minFieldHeight, maxH) + toolbarHeight
+            if DeviceWord.isMac && Self.oneBox {
+                updateMacExpandOffered(viewOnlyReason == nil && !recorderTakesRow)
+            }
+            applyScrollEnabled(true, showIndicator: false)
+            setFieldHeight(h, notify: notify, fromLayout: fromLayout, style: style)
+            return
+        }
         if let layoutManager = textView.textLayoutManager {
             layoutManager.ensureLayout(for: layoutManager.documentRange)
         }
         let fitting = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        let line = textView.font?.lineHeight ?? 20
-        let compactInset = compactTextInsets
-        let compactMaxH = ceil(line * CGFloat(maxLines) + compactInset.top + compactInset.bottom)
         if macBoxExpanded {
+            lastOverflowUTF16Count = .max
             let heightBounds = macHeightBounds(compactMaxH: compactMaxH)
             let result = MacComposerExpandRules.expandedFieldHeight(textFitting: fitting, toolbarHeight: macExpandedToolbarHeight,
                                                                     customHeight: macCustomExpandedHeight, bounds: heightBounds)
@@ -1384,6 +1427,12 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         // leave an empty band above the buttons.
         let h = max(expanded ? 0 : minFieldHeight, min(ceil(fitting), maxH)) + toolbarHeight
         let scrolls = fitting > maxH + 0.5
+        if scrolls {
+            lastOverflowWidth = width
+            lastOverflowUTF16Count = utf16Count
+        } else {
+            lastOverflowUTF16Count = .max
+        }
         if DeviceWord.isMac && Self.oneBox {
             let offered = viewOnlyReason == nil && MacComposerExpandRules.offersExpand(
                 compactFitting: fitting, lineHeight: line, verticalInsets: compactInset.top + compactInset.bottom,
@@ -1667,15 +1716,20 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let line = textView.font?.lineHeight ?? 20
         let compactInset = compactTextInsets
         let compactMaxH = ceil(line * CGFloat(maxLines) + compactInset.top + compactInset.bottom)
+        dragCachedExpandedFit = nil
         if isMacExpanded {
-            let probe = UITextView()
-            probe.font = textView.font
-            probe.textContainerInset = compactInset
-            probe.textContainer.lineFragmentPadding = 0
-            probe.isScrollEnabled = false
-            probe.text = textView.text
-            let fit = probe.sizeThatFits(CGSize(width: compactTextW, height: .greatestFiniteMagnitude)).height
+            let text = textView.text ?? ""
+            let font = textView.font ?? HQFont.preferred(.body)
+            let measured = (text as NSString).boundingRect(
+                with: CGSize(width: compactTextW, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: font],
+                context: nil
+            ).height
+            let fit = max(line, ceil(measured)) + compactInset.top + compactInset.bottom
             dragCompactHeight = max(minFieldHeight, min(ceil(fit), compactMaxH))
+            let geo = rowGeometry(width: rowWidth, side: side)
+            dragCachedExpandedFit = textView.sizeThatFits(CGSize(width: textWidth(fieldW: geo.fieldW), height: .greatestFiniteMagnitude)).height
         } else {
             dragCompactHeight = fieldHeight
         }
@@ -1695,6 +1749,10 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
                 macExpandButton.setExpanded(true, animated: true)
                 macResizeGrip.showsRestingPill = true
                 recomputeHeight(notify: true, style: .interactive)
+                let rowWidth = bounds.width > 0 ? bounds.width : (superview?.bounds.width ?? window?.bounds.width ?? 0)
+                let side = window == nil ? ChatMetrics.composerSideDown : sideInset.rounded()
+                let geo = rowGeometry(width: rowWidth, side: side)
+                dragCachedExpandedFit = textView.sizeThatFits(CGSize(width: textWidth(fieldW: geo.fieldW), height: .greatestFiniteMagnitude)).height
             } else {
                 let clamped = max(dragCompactHeight, min(dragCompactHeight + MacComposerExpandRules.dragEnterThreshold, desired))
                 setFieldHeight(clamped, notify: true, fromLayout: false, style: .interactive)
@@ -1705,10 +1763,16 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let clamped = floor(max(dragCompactHeight, min(heightBounds.maxDrag, desired)))
         macCustomExpandedHeight = clamped
         let textArea = max(0, clamped - macExpandedToolbarHeight)
-        let rowWidth = bounds.width > 0 ? bounds.width : (superview?.bounds.width ?? window?.bounds.width ?? 0)
-        let side = window == nil ? ChatMetrics.composerSideDown : sideInset.rounded()
-        let geometry = rowGeometry(width: rowWidth, side: side)
-        let fit = textView.sizeThatFits(CGSize(width: textWidth(fieldW: geometry.fieldW), height: .greatestFiniteMagnitude)).height
+        let fit: CGFloat
+        if let cached = dragCachedExpandedFit {
+            fit = cached
+        } else {
+            let rowWidth = bounds.width > 0 ? bounds.width : (superview?.bounds.width ?? window?.bounds.width ?? 0)
+            let side = window == nil ? ChatMetrics.composerSideDown : sideInset.rounded()
+            let geometry = rowGeometry(width: rowWidth, side: side)
+            fit = textView.sizeThatFits(CGSize(width: textWidth(fieldW: geometry.fieldW), height: .greatestFiniteMagnitude)).height
+            dragCachedExpandedFit = fit
+        }
         let scrolls = fit > textArea + 0.5
         applyScrollEnabled(scrolls, showIndicator: scrolls)
         setFieldHeight(clamped, notify: true, fromLayout: false, style: .interactive)
@@ -1851,9 +1915,13 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     // MARK: Primary
 
-    private var hasText: Bool { !textView.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var hasText: Bool {
+        guard let text = textView.text, !text.isEmpty else { return false }
+        return text.contains { !$0.isWhitespace }
+    }
 
     private func updatePrimary(animated: Bool) {
+        let textPresent = hasText
         let next: Primary
         // VOICE: the recorder hides the primary while held and shows Send when locked or in review; a draft chip sends.
         let busy = dictating && dictationBusy   // [talk]
@@ -1862,7 +1930,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         if viewOnlyReason != nil {
             next = .disabled
         } else {
-            next = Self.choosePrimary(memoSend: memoSend, enabled: isEnabled, preparing: attachmentsPreparing, hasText: hasText,
+            next = Self.choosePrimary(memoSend: memoSend, enabled: isEnabled, preparing: attachmentsPreparing, hasText: textPresent,
                                       attachments: attachmentCount, memoChip: memoChip != nil, dictating: dictating, running: isRunning,
                                       talkAvailable: talkAvailable, editingQueued: editingQueued,
                                       allowsDeferredSend: allowsDeferredSend)
@@ -1871,7 +1939,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         // as it will be once the chat is back (it turned into a dim send arrow). Still `.disabled` underneath: nothing
         // starts from it, and the Talk tip and its listeners see no Talk.
         // [Mac AAA rest 2026-11-17] Mac only, as its commit said: the iPhone and iPad keep their dim send arrow.
-        let dimTalk = DeviceWord.isMac && next == .disabled && !isEnabled && talkAvailable && !hasText && attachmentCount == 0 && memoChip == nil
+        let dimTalk = DeviceWord.isMac && next == .disabled && !isEnabled && talkAvailable && !textPresent && attachmentCount == 0 && memoChip == nil
             && memoSend == nil && !editingQueued && !dictating
         let drawn: Primary = dimTalk ? .talk : next
         let hidden = memoPrimary == .hidden || dictationPrimaryHidden
@@ -1892,7 +1960,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         }
         defer { if case .send = memoPrimary { primaryButton.accessibilityLabel = "Send Voice Memo" } }   // VOICE
         // A hold on Send while a reply runs picks Steer or Queue (owner 2026-10-31); typed text only, as only it steers.
-        primaryButton.offersSendOptions = isEnabled && next == .send && isRunning && offersSteerQueue && hasText && attachmentCount == 0
+        primaryButton.offersSendOptions = isEnabled && next == .send && isRunning && offersSteerQueue && textPresent && attachmentCount == 0
             && memoPrimary == .normal && memoChip == nil && !editingQueued && !dictating
         let saveCheck = editingQueued && memoSend == nil && (drawn == .send || drawn == .disabled)
         guard next != primary || primaryButton.kind != drawn || primaryButton.showsSaveCheck != saveCheck else { return }
@@ -1962,13 +2030,20 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     }
 
     /// The box around the draft's visible lines, in window coordinates (nil when nothing is drawn).
+    /// Queries only the visible range so sending a long multi-paragraph paste never computes selection rects over
+    /// hundreds of off-screen lines.
     private func draftTextBox() -> CGRect? {
-        guard window != nil, let range = textView.textRange(from: textView.beginningOfDocument, to: textView.endOfDocument) else { return nil }
+        guard window != nil else { return nil }
+        let visibleBounds = textView.bounds
+        let start = textView.closestPosition(to: CGPoint(x: visibleBounds.minX, y: visibleBounds.minY)) ?? textView.beginningOfDocument
+        let end = textView.closestPosition(to: CGPoint(x: visibleBounds.maxX, y: visibleBounds.maxY)) ?? textView.endOfDocument
+        guard let range = textView.textRange(from: start, to: end)
+                ?? textView.textRange(from: textView.beginningOfDocument, to: textView.endOfDocument) else { return nil }
         var box = CGRect.null
         for rect in textView.selectionRects(for: range) where rect.rect.width > 0.5 && rect.rect.height > 0.5 {
             box = box.union(rect.rect)
         }
-        box = box.intersection(textView.bounds)
+        box = box.intersection(visibleBounds)
         guard !box.isNull, box.width > 0, box.height > 0 else { return nil }
         return textView.convert(box, to: nil)
     }
@@ -2168,7 +2243,7 @@ final class PrimaryButton: UIControl {
             UIView.animate(withDuration: HQMotion.quick) { self.disc.tint = tint }   // motion-ok: guarded by HQMotion.reduced
         }
         setNeedsLayout()
-        layoutIfNeeded()
+        if changedShape { layoutIfNeeded() }
         applyColors()
         if animated && changedShape, !HQMotion.reduced {
             let fill = CABasicAnimation(keyPath: "fillColor")
@@ -2250,6 +2325,29 @@ final class PrimaryButton: UIControl {
         return UITargetedPreview(view: self, parameters: parameters)
     }
 
+    private static let checkGlyphBasePath = SVGPath.parse("M5 12.5 9.5 17 19 7")
+    private static let arrowGlyphBasePath = SVGPath.parse("M12 20V5M5.5 11.5 12 5l6.5 6.5")
+    private struct WaveformCacheKey: Hashable {
+        let pointSize: Int
+        let bold: Bool
+        let scale: Int
+    }
+    private static var waveformCache: [WaveformCacheKey: (image: CGImage, size: CGSize)] = [:]
+
+    private static func cachedWaveform(pointSize: CGFloat, bold: Bool, scale: CGFloat) -> (image: CGImage, size: CGSize)? {
+        let key = WaveformCacheKey(pointSize: Int((pointSize * 10).rounded()), bold: bold, scale: Int((scale * 10).rounded()))
+        if let hit = waveformCache[key] { return hit }
+        let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: bold ? .bold : .semibold)
+        guard let image = UIImage(systemName: "waveform", withConfiguration: config) else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = max(1, scale)
+        format.opaque = false
+        guard let cg = UIGraphicsImageRenderer(size: image.size, format: format).image(actions: { _ in image.draw(at: .zero) }).cgImage else { return nil }
+        let entry = (cg, image.size)
+        waveformCache[key] = entry
+        return entry
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -2261,44 +2359,38 @@ final class PrimaryButton: UIControl {
         let s = bounds.width
         // The 36 pt circle's glyphs (owner 2026-10-24: "too small"); the Desktop Look's 28 pt circle keeps the smaller ones.
         let desk = ComposerView.oneBox
-        // [mac-talk-glyph] Owner 2026-11-11, circling the blue circle in the Mac's message box: "Make the blue voice
-        // icon better. It sucks.", then, shown five drawn bars: "Make it like the iOS icon but sized properly for Mac."
-        // It is the iPhone's waveform, as before, but the Mac's box drew it at 13 pt in a 28 pt circle, which the
-        // Mac shows at 77 %: a 10 pt smudge. The plain box keeps the iPhone's proportions on the screen instead: a
-        // 36 pt circle and the symbol at 19 pt, a weight heavier so its bars hold at that scale.
         let macTalk = ComposerView.macPlainBox
         symbol.isHidden = kind != .talk
         if kind == .talk {
             glyph.path = nil
-            // [mac-ui-audit 2026-12-04] The Desktop Look's 28 pt circle on the Mac took the same 13 pt mark, a speck in
-            // the ink disc at 77 %: there it keeps the plain box's proportions (about half the circle), a weight up.
             let deskMac = desk && !macTalk && DeviceWord.isMac
-            let config = macTalk ? UIImage.SymbolConfiguration(pointSize: MacMessageBox.talkSymbol, weight: .bold)
-                : deskMac ? UIImage.SymbolConfiguration(pointSize: MacIdiom.half(15), weight: .bold)
-                : UIImage.SymbolConfiguration(pointSize: MacIdiom.half(desk ? 13 : 17), weight: .semibold)
-            if let image = UIImage(systemName: "waveform", withConfiguration: config) {
-                let size = image.size
+            let pointSize: CGFloat = macTalk ? MacMessageBox.talkSymbol : (deskMac ? MacIdiom.half(15) : MacIdiom.half(desk ? 13 : 17))
+            let bold = macTalk || deskMac
+            let scale = window?.screen.scale ?? traitCollection.displayScale
+            if let wf = Self.cachedWaveform(pointSize: pointSize, bold: bold, scale: scale) {
+                let size = wf.size
                 symbol.frame = CGRect(x: ((s - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(),
                                       width: size.width, height: size.height)
                 symbolMask.frame = symbol.bounds
-                symbolMask.contents = UIGraphicsImageRenderer(size: size).image { _ in image.draw(at: .zero) }.cgImage
-                symbolMask.contentsScale = window?.screen.scale ?? traitCollection.displayScale
+                if symbolMask.contents as AnyObject !== wf.image as AnyObject { symbolMask.contents = wf.image }
+                symbolMask.contentsScale = scale
             }
         } else if kind == .stop {
             let side: CGFloat = desk ? dp(9) : dp(12)
-            glyph.path = UIBezierPath(roundedRect: CGRect(x: (s - side) / 2, y: (s - side) / 2, width: side, height: side), cornerRadius: dp(2)).cgPath
+            glyph.path = CGPath(roundedRect: CGRect(x: (s - side) / 2, y: (s - side) / 2, width: side, height: side),
+                                cornerWidth: dp(2), cornerHeight: dp(2), transform: nil)
             glyph.lineWidth = 0
         } else if kind == .stopDictation || showsSaveCheck {
             // A 20 pt tick (15 in the look), drawn like the arrow: a 24-unit path at stroke 2.6.
             let glyphSize: CGFloat = desk ? dp(15) : dp(20), scale = glyphSize / 24
             var t = CGAffineTransform(translationX: (s - glyphSize) / 2, y: (s - glyphSize) / 2).scaledBy(x: scale, y: scale)
-            glyph.path = SVGPath.parse("M5 12.5 9.5 17 19 7").copy(using: &t)
+            glyph.path = Self.checkGlyphBasePath.copy(using: &t)
             glyph.lineWidth = 2.6 * scale
         } else {
             // A 20 pt arrow (15 in the look): the 24-unit path at stroke 2.6, scaled to it.
             let glyphSize: CGFloat = desk ? dp(15) : dp(20), scale = glyphSize / 24
             var t = CGAffineTransform(translationX: (s - glyphSize) / 2, y: (s - glyphSize) / 2).scaledBy(x: scale, y: scale)
-            glyph.path = SVGPath.parse("M12 20V5M5.5 11.5 12 5l6.5 6.5").copy(using: &t)
+            glyph.path = Self.arrowGlyphBasePath.copy(using: &t)
             glyph.lineWidth = 2.6 * scale
         }
         CATransaction.commit()

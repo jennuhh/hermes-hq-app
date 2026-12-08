@@ -1936,9 +1936,12 @@ final class ThinkingBar: UIControl {
 
     // MARK: The clock
 
+    private var lastTickTimestamp: CFTimeInterval?
+
     private func startLink() {
         // Under Reduce Motion the clock still runs while a finger holds the bar, for the drive's beat (felt, not seen).
-        guard !HQMotion.reduced || (dragging && rev != nil), link == nil, window != nil else { return }
+        guard !HQMotion.reduced || (dragging && rev != nil), link == nil, window != nil, !AppVisibility.shared.isOccludedOrAway else { return }
+        lastTickTimestamp = nil
         let link = CADisplayLink(target: BarLinkProxy(self), selector: #selector(BarLinkProxy.tick(_:)))   // motion-ok: guarded by HQMotion.reduced above
         link.preferredFrameRateRange = HQMotion.interactiveFrameRate
         link.add(to: .main, forMode: .common)
@@ -1946,7 +1949,15 @@ final class ThinkingBar: UIControl {
     }
 
     fileprivate func tick(_ link: CADisplayLink) {
-        var dt = CGFloat(min(1.0 / 30, max(0, link.targetTimestamp - link.timestamp)))
+        if AppVisibility.shared.isOccludedOrAway {
+            link.invalidate()
+            self.link = nil
+            lastTickTimestamp = nil
+            return
+        }
+        let rawDt = lastTickTimestamp.map { link.timestamp - $0 } ?? (link.targetTimestamp - link.timestamp)
+        lastTickTimestamp = link.timestamp
+        var dt = CGFloat(min(1.0 / 30, max(0, rawDt)))
         #if DEBUG
         if UserDefaults.standard.string(forKey: "HQDebugWarpFreeze") != nil {
             if debugFrozen { return }

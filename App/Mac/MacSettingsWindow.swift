@@ -237,12 +237,26 @@ extension UIWindow {
     /// true for the Settings window after ⌘2 brought the main window forward with the keyboard, so the menus still
     /// read as Settings': ⌘W closed Settings instead of the chat, ⌘R and Hide Sidebar were off (seen in the running
     /// app). With the app in the background (no key window) the scene's own answer stands.
+    private static let sharedNSApp: NSObject? =
+        (NSClassFromString("NSApplication") as? NSObject.Type)?.value(forKey: "sharedApplication") as? NSObject
+
     var hqIsAppKitKey: Bool {
-        guard let app = (NSClassFromString("NSApplication") as? NSObject.Type)?.value(forKey: "sharedApplication") as? NSObject,
+        guard let app = Self.sharedNSApp,
               let key = app.value(forKey: "keyWindow") as? NSObject else { return isKeyWindow }
+        // [perf] Fast path: compare directly against our cached backing NSWindow pointer instead of copying
+        // `uiWindows` on every menu validation call (50+ times per sweep).
+        if let own = MacGlassShell.nsWindow(for: self) {
+            var window: NSObject? = key
+            while let here = window {
+                if here === own { return true }
+                window = here.value(forKey: "sheetParent") as? NSObject
+            }
+            return false
+        }
         var window: NSObject? = key
+        let uiWindowsSel = NSSelectorFromString("uiWindows")
         while let here = window {
-            if here.responds(to: NSSelectorFromString("uiWindows")), (here.value(forKey: "uiWindows") as? [UIWindow])?.contains(self) == true {
+            if here.responds(to: uiWindowsSel), (here.value(forKey: "uiWindows") as? [UIWindow])?.contains(self) == true {
                 return true
             }
             window = here.value(forKey: "sheetParent") as? NSObject

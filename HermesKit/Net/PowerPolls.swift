@@ -16,14 +16,23 @@ import UIKit   // [diagnostics] only for the became-active notification's name
     /// Tests may override thermal state independently to exercise `.fair` early-throttle paths.
     var thermalOverride: ProcessInfo.ThermalState?
     private(set) var saving = false
+    /// Cached thermal state (updated on `thermalStateDidChangeNotification`) to avoid per-delta syscalls.
+    private var cachedThermal: ProcessInfo.ThermalState = .nominal
 
-    /// Low Power Mode, or a phone that is already warming up (`.fair`, `.serious`, or `.critical`).
-    /// Used by frame-rate caps and streaming layout throttles to step down gently before `.serious` thermal throttling.
+    /// Low Power Mode, or a device that is warming up.
+    /// On iOS, `.fair` already steps down frame rates and streaming cadence before `.serious` throttling.
+    /// On Mac Catalyst, plugged-in Macs routinely report `.fair` during ordinary desktop use, so only Low Power Mode
+    /// or `.serious`/`.critical` thermal pressure throttles interactive frame rates and streaming unless `thermalOverride`
+    /// is explicitly set.
     var isWarmOrSaving: Bool {
         if let thermalOverride { return saving || Self.warmOrSaving(lowPower: false, thermal: thermalOverride) }
         if let override { return override }
         guard !observers.isEmpty else { return false }
-        return saving || ProcessInfo.processInfo.thermalState == .fair
+        #if targetEnvironment(macCatalyst)
+        return saving
+        #else
+        return saving || cachedThermal == .fair
+        #endif
     }
     private var observers: [NSObjectProtocol] = []
     private var listeners: [UUID: @MainActor () -> Void] = [:]
@@ -43,6 +52,7 @@ import UIKit   // [diagnostics] only for the became-active notification's name
     /// never slows a poll some other test is timing.
     init(observing: Bool = false) {
         guard observing else { return }
+        cachedThermal = ProcessInfo.processInfo.thermalState
         saving = Self.read()
         // Both are posted off the main thread: hop before touching anything. [diagnostics] §11.1: and on becoming
         // active, as the web shell does: iOS does not always post the power notification to an app that was suspended
@@ -95,6 +105,7 @@ import UIKit   // [diagnostics] only for the became-active notification's name
     func toggleOverride() { override = !saving }
 
     private func publish() {
+        if !observers.isEmpty { cachedThermal = ProcessInfo.processInfo.thermalState }
         let now = override ?? (observers.isEmpty ? false : Self.read())
         guard now != saving else { return }
         saving = now

@@ -68,11 +68,16 @@ enum HQMotion {
     /// Capped frame rate for smooth animations (animated bot heads, tab badge settling, warm glides) without 120 Hz.
     nonisolated static let smoothFrameRate = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
 
-    /// Frame rate for interactive scroll glides: 60 Hz when the device is warm/saving/unfocused, 120 Hz only when cool & active.
+    /// Frame rate for interactive scroll glides: 60 Hz when warm/saving (or unfocused on iOS), 120 Hz when active.
+    /// On Mac Catalyst, scrolling an unfocused visible window with the trackpad is standard desktop behavior, so
+    /// interactive motion stays at 120 Hz whenever not thermally throttled.
     static var interactiveFrameRate: CAFrameRateRange {
-        (PowerState.shared.isWarmOrSaving || AppVisibility.shared.isUnfocusedVisible)
-            ? smoothFrameRate
-            : CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        #if targetEnvironment(macCatalyst)
+        let cap = PowerState.shared.isWarmOrSaving
+        #else
+        let cap = PowerState.shared.isWarmOrSaving || AppVisibility.shared.isUnfocusedVisible
+        #endif
+        return cap ? smoothFrameRate : CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
     }
 
     /// Runs `changes` with the spring given; under Reduce Motion runs `reduced` (default: the same changes) at once,

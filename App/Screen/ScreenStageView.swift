@@ -312,6 +312,7 @@ final class ScreenStageView: UIView {
         if moveLink == nil {
             // A weak proxy: a display link keeps its target alive, and the stage (with its last frame) must not outlive the screen.
             let link = CADisplayLink(target: DisplayTarget { [weak self] in self?.flushMove() }, selector: #selector(DisplayTarget.tick))   // motion-ok: not an animation: paces pointer moves to the display
+            link.preferredFrameRateRange = HQMotion.smoothFrameRate
             link.add(to: .main, forMode: .common)
             moveLink = link
         }

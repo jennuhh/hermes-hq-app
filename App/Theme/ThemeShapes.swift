@@ -79,14 +79,41 @@ nonisolated enum HQShape {
         return (pixels.rounded() - pixels) / perPoint
     }
 
+    nonisolated(unsafe) private static var cachedMacBacking: CGFloat = 0
+    nonisolated(unsafe) private static var macBackingObserved = false
+    private static let macBackingLock = NSLock()
+
     /// Screen pixels per Mac point where the app's key window is (1 on a 1080p display, 2 on a Retina one).
-    /// With no key window (at launch, or while another app is in front) `mainScreen` can be nil: the first screen
-    /// answers then, so a line is not drawn for the wrong kind of display.
+    /// Cached and invalidated on display-parameter / backing-property changes so hot layout paths never invoke
+    /// `NSClassFromString` + KVC on every hairline or pixel nudge.
     static var macBacking: CGFloat {
+        macBackingLock.lock()
+        let cached = cachedMacBacking
+        let observed = macBackingObserved
+        if !observed { macBackingObserved = true }
+        macBackingLock.unlock()
+        if !observed {
+            let names = [
+                Notification.Name("NSApplicationDidChangeScreenParametersNotification"),
+                Notification.Name("NSWindowDidChangeBackingPropertiesNotification"),
+                UIApplication.didBecomeActiveNotification,
+            ]
+            for name in names {
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+                    macBackingLock.lock()
+                    cachedMacBacking = 0
+                    macBackingLock.unlock()
+                }
+            }
+        }
+        if cached > 0 { return cached }
         let screens = NSClassFromString("NSScreen") as? NSObject.Type
         let screen = (screens?.value(forKey: "mainScreen") as? NSObject) ?? (screens?.value(forKey: "screens") as? [NSObject])?.first
-        let scale = (screen?.value(forKey: "backingScaleFactor") as? NSNumber).map { CGFloat($0.doubleValue) } ?? 2
-        return max(1, scale)
+        let scale = max(1, (screen?.value(forKey: "backingScaleFactor") as? NSNumber).map { CGFloat($0.doubleValue) } ?? 2)
+        macBackingLock.lock()
+        cachedMacBacking = scale
+        macBackingLock.unlock()
+        return scale
     }
     #endif
 
