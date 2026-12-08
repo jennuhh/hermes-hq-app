@@ -745,7 +745,7 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         #expect(DesktopThemeInstall.failureWords(0) == "The computer running Hermes didn’t answer. Check that it’s on and connected, then try again.")
         #expect(DesktopThemeInstall.failureWords(401) == DesktopThemeInstall.failureWords(403))
         #expect(DesktopThemeInstall.failureWords(401) == "This iPhone isn’t signed in to Hermes anymore. Sign in again in Settings › Gateway.")
-        #expect(DesktopThemeInstall.failureWords(404) == "This Hermes is too old to take files from the iPhone. Update Hermes on the computer running Hermes, then try again.")
+        #expect(DesktopThemeInstall.failureWords(404) == "This Hermes is too old to take files from the iPhone. Update Hermes on \(HostWord.updateTarget), then try again.")
         #expect(DesktopThemeInstall.failureWords(500) == "Its Hermes refused the file (HTTP 500).")
         #expect(DesktopThemeInstall.failureWords(409) == "Its Hermes refused the file (HTTP 409).")
         for text in [DesktopThemeInstall.addedNote, DesktopThemeInstall.elsewhereNote, DesktopThemeInstall.copiedNote, DesktopThemeInstall.copyFailedNote,

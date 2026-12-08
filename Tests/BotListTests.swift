@@ -143,7 +143,7 @@ struct SignInTests {
         #expect(SignInAddress.looksLikeAddress("my-mac.tail1234.ts.net"))
         #expect(SignInAddress.looksLikeAddress("https://a.b"))
         #expect(!SignInAddress.looksLikeAddress("mac-mini"))
-        #expect(!SignInAddress.looksLikeAddress("localhost:9119"))
+        #expect(SignInAddress.looksLikeAddress("localhost:9119"))
     }
 
     @Test func errorCopy() {
