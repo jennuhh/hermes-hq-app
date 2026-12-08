@@ -46,20 +46,11 @@ nonisolated enum ModelNames {
         (rx(#"\bDeepseek\b"#), "DeepSeek"), (rx(#"\bGlm\b"#), "GLM"), (rx(#"\bMinimax\b"#), "MiniMax"),
         (rx(#"\bOpenai\b"#), "OpenAI"), (rx(#"\bErnie\b"#), "ERNIE"), (rx(#"\bMimo\b"#), "MiMo"), (rx(#"\bBge\b"#), "BGE"),
         (rx(#"\bVl\b"#), "VL"), (rx(#"\bIt\b"#), "IT"), (rx(#"\bFp8\b"#), "FP8"), (rx(#"\bAi\b"#), "AI"),
-        (rx(#"\bOss\b"#), "OSS"),
     ]
     private static let claudePrefix = rx("^claude-", .caseInsensitive)
     private static let digitHyphenDigit = rx(#"(\d)-(?=\d)"#)
     private static let gptPrefix = rx("^gpt-", .caseInsensitive)
     private static let geminiPrefix = rx("^gemini-", .caseInsensitive)
-    private static let dashSeparators = rx(#"[-–—]+"#)
-
-    /// Replaces any hyphen/dash runs with spaces and collapses repeated whitespace so displayed model names always read
-    /// cleanly with spaces instead of dashes (e.g. "GPT-5.4-mini" → "GPT 5.4 mini").
-    static func spacesInsteadOfDashes(_ text: String) -> String {
-        Rx.replace(spaces, in: Rx.replace(dashSeparators, in: text, with: " "), with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
 
     /// Upper-cases the first character of every word (JS `\b\w`), then trims.
     static func titleCase(_ text: String) -> String {
@@ -76,18 +67,15 @@ nonisolated enum ModelNames {
         if Rx.matches(claudePrefix, base) {
             var s = Rx.replace(claudePrefix, in: base, with: "")
             s = Rx.replace(digitHyphenDigit, in: s, with: "$1.")
-            s = spacesInsteadOfDashes(s)
+            s = s.replacingOccurrences(of: "-", with: " ")
             return applyVendorCasing(titleCase(s))
         }
-        if Rx.matches(gptPrefix, base) {
-            let s = spacesInsteadOfDashes(Rx.replace(gptPrefix, in: base, with: "GPT "))
-            return applyVendorCasing(titleCase(s))
-        }
+        if Rx.matches(gptPrefix, base) { return Rx.replace(gptPrefix, in: base, with: "GPT-") }
         if Rx.matches(geminiPrefix, base) {
-            let s = spacesInsteadOfDashes(Rx.replace(geminiPrefix, in: base, with: "Gemini "))
+            let s = Rx.replace(geminiPrefix, in: base, with: "Gemini ").replacingOccurrences(of: "-", with: " ")
             return applyVendorCasing(titleCase(s))
         }
-        return applyVendorCasing(titleCase(spacesInsteadOfDashes(base)))
+        return applyVendorCasing(titleCase(base.replacingOccurrences(of: "-", with: " ")))
     }
 
     /// A variant tag and a GGUF quant, in either order (`…-flash-Q4_K_XL`, `…-Q4_K_XL-flash`).
@@ -164,19 +152,19 @@ nonisolated enum ModelNames {
         base = Rx.replace(ggufWord, in: base, with: "")
         let pretty = prettifyBase(base)
         let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (pretty.isEmpty ? (trimmed.isEmpty ? "No model" : spacesInsteadOfDashes(trimmed)) : pretty, tags.joined(separator: " "))
+        return (pretty.isEmpty ? (trimmed.isEmpty ? "No model" : trimmed) : pretty, tags.joined(separator: " "))
     }
 
-    /// "Opus 4.5", "GPT 5.5 Fast", "Sonnet 5 1M"; "No model" for "".
+    /// "Opus 4.5", "GPT-5.5 Fast", "Sonnet 5 1M"; "No model" for "".
     static func displayModelName(_ model: String) -> String {
         // [provider-manager] A name the owner gave this model (Settings › Providers), when it is the only one given it.
-        if let own = ProviderPrefs.active.modelName(anyProvider: model) { return spacesInsteadOfDashes(own) }
+        if let own = ProviderPrefs.active.modelName(anyProvider: model) { return own }
         return builtInModelName(model)
     }
 
     /// [provider-manager] A model's name under one provider: the owner's for it there, else the usual one.
     static func displayModelName(_ model: String, provider: String) -> String {
-        ProviderPrefs.active.modelName(provider: provider, model: model).map(spacesInsteadOfDashes) ?? displayModelName(model)
+        ProviderPrefs.active.modelName(provider: provider, model: model) ?? displayModelName(model)
     }
 
     /// The name made from the id alone (no owner's name): the original a rename goes back to.
@@ -216,7 +204,7 @@ nonisolated enum ModelNames {
         #"^(?:instruct|it|hf|base|abliterated|obliterated|uncensored|heretic|merged|distill|distilled|preview|experimental|exp|beta|alpha|latest|free|online|nitro|floor|exacto|turbo|extended|highspeed|thinking|reasoning|ud|a\d+(?:\.\d+)?b|\d{4}|\d{6}|\d{8}|fp\d+|bf16|f16|nvfp4|int\d+|w\d+a\d+|awq|gptq|gguf|mlx|exl\d|\d+-?bit|i?q\d(?:_[a-z0-9]+)*)$"#,
         .caseInsensitive
     )
-    private static let headerTierWord = rx(#"^(?:pro|max|mini|nano|air|lite|plus|ultra|codex|\d+(?:\.\d+)?b)$"#, .caseInsensitive)
+    private static let headerTierWord = rx(#"^(?:pro|max|mini|nano|air|lite|plus|ultra|\d+(?:\.\d+)?b)$"#, .caseInsensitive)
     private static let redundantVendorPairs: [(String, Set<String>)] = [
         ("meta", ["llama"]),
         ("nvidia", ["llama", "nemotron"]),
@@ -247,13 +235,29 @@ nonisolated enum ModelNames {
     static func headerBadgeName(_ model: String, provider: String = "") -> String {
         if let own = ProviderPrefs.active.modelName(provider: provider, model: model)
             ?? ProviderPrefs.active.modelName(anyProvider: model) {
-            return spacesInsteadOfDashes(own)
+            return own
         }
-        let bare = spacesInsteadOfDashes(modelDisplayParts(model).name)
+        let bare = modelDisplayParts(model).name
         guard !bare.isEmpty else { return bare }
 
+        // Hyphenated single-token names (e.g. "GPT-5.4-nano-preview-0731-abliterated") keep up to GPT-<ver>(-<tier>).
         let rawWords = bare.split(separator: " ").map(String.init)
-        if rawWords.count == 1 { return rawWords[0] }
+        if rawWords.count == 1 {
+            let word = rawWords[0]
+            if word.count > 16, word.contains("-") {
+                let parts = word.split(separator: "-").map(String.init)
+                let cleaned = parts.filter { !Rx.matches(headerNoiseWord, $0) }
+                if cleaned.count >= 2 {
+                    let two = cleaned.prefix(2).joined(separator: "-")
+                    if cleaned.count >= 3, Rx.matches(headerTierWord, cleaned[2]) {
+                        let three = cleaned.prefix(3).joined(separator: "-")
+                        if three.count <= 14 { return three }
+                    }
+                    return two
+                }
+            }
+            return word
+        }
 
         // Strip noise/date/quant/fork words while keeping "Chat" if it's a 2-word name like "DeepSeek Chat".
         var words = rawWords.filter { token in

@@ -88,9 +88,9 @@ struct ModelPanelAnyModelTests {
             "claude-3-5-sonnet@20240620": "3.5 Sonnet",
             "claude-sonnet-4@20250514": "Sonnet 4",
             "meta-llama/llama-3.3-70b-instruct:free": "Llama 3.3 70B Instruct Free",
-            "openai/gpt-oss-20b:free": "GPT OSS 20B Free",
-            "gpt-4o-2024-08-06": "GPT 4o",
-            "ft:gpt-4o-mini-2024-07-18:acme::9abcDEF": "GPT 4o Mini Fine-tuned",
+            "openai/gpt-oss-20b:free": "GPT-oss-20b Free",
+            "gpt-4o-2024-08-06": "GPT-4o",
+            "ft:gpt-4o-mini-2024-07-18:acme::9abcDEF": "GPT-4o-mini Fine-tuned",
             "unsloth/Qwen3-30B-A3B-GGUF:Q4_K_M": "Qwen3 30B A3B Q4",
             "lmstudio-community/Meta-Llama-3.1-8B-Instruct-GGUF": "Meta Llama 3.1 8B Instruct",
         ]
@@ -152,7 +152,7 @@ struct ModelPanelAnyModelTests {
         #expect(ModelNames.compactModelName("Meta Llama 3.1 8B Instruct") == "Llama 3.1 8B")
         #expect(ModelNames.compactModelName("Gemma 3 27B It") == "Gemma 3 27B")
         #expect(ModelNames.compactModelName("Opus 5.5") == "Opus 5.5")
-        #expect(ModelNames.compactModelName("GPT 4o") == "GPT 4o")
+        #expect(ModelNames.compactModelName("GPT-4o") == "GPT-4o")
         #expect(ModelNames.compactModelName("Llama 3.1 405B Instruct Turbo") == "Llama 3.1 405B Turbo")
         #expect(ModelNames.compactModelName("Instruct") == "Instruct")
         #expect(ModelNames.compactModelName("DeepSeek Chat") == "DeepSeek Chat")
@@ -163,7 +163,7 @@ struct ModelPanelAnyModelTests {
     @Test func theMenuOpensWithFavoritesFirst() async {
         let (panel, _) = ModelPanelView.debugLaidOut(ModelPanelModel.debugSample, hostWidth: 402)
         let titles = await panel.debugMenuTitles()
-        #expect(titles.prefix(5) == ["[Favorites]", "Opus 5.5 1M", "GPT 5.5", "Grok 5", "Sonnet 5"])
+        #expect(titles.prefix(5) == ["[Favorites]", "Opus 5.5 1M", "GPT-5.5", "Grok 5", "Sonnet 5"])
         #expect(titles.firstIndex(of: "[Recent]") ?? 0 > titles.firstIndex(of: "Sonnet 5") ?? 0)
         #expect(titles.suffix(3) == ["[All Models]", ModelLoad.menuFailure, "Try Again"], "one more go, as the ⋯'s Model menu had")
     }

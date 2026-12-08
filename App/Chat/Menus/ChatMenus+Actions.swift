@@ -5,8 +5,6 @@ import UIKit
 @MainActor protocol ChatMenuHosting: AnyObject {
     /// Pinned / unread / archived as the lists know them (a bot's own chat: its bot's pin and dot).
     func menuState(for chat: any ChatSessionModel) -> ChatMenuState
-    /// nil: no single known bot / no chat starter; false: the gateway is read-only.
-    func newChatEnabled(for chat: any ChatSessionModel) -> Bool?
     func setPinned(_ pinned: Bool, chat: any ChatSessionModel) async throws
     func setUnread(_ unread: Bool, chat: any ChatSessionModel) async throws
     /// After the gateway took the write: the Sessions list drops the row.
@@ -32,13 +30,6 @@ import UIKit
 }
 
 extension ChatMenuHosting {
-    func newChatEnabled(for chat: any ChatSessionModel) -> Bool? {
-        guard !(chat is ChatRoomSurface), let services = self as? AppServices,
-              services is BotChatStarting else { return nil }
-        let profile = !DeviceWord.isMac && chat.profile.isEmpty ? "default" : chat.profile
-        guard services.bots.contains(where: { $0.id == profile }) else { return nil }
-        return !((services as? AppModel)?.readOnlyGateway ?? false)
-    }
     func chatDeleteStarted(_ chat: any ChatSessionModel) {}
     func chatDeleteUndone(_ chat: any ChatSessionModel) {}
     func botInfo(for chat: any ChatSessionModel, over screen: UIViewController) -> (name: String, open: () -> Void)? { nil }
@@ -476,16 +467,16 @@ extension ChatMenus {
 
     // MARK: Reply
 
-    /// Swipe to Reply (or Reply in either author's hold menu): "Replying to <author>" over the composer; the send goes out
+    /// Swipe to Reply (or Reply in a reply's hold menu): "Replying to <bot>" over the composer, and the next send goes out
     /// under a quote of the message's opening lines. Hermes has no reply-to, so the quote is what tells the bot which
     /// message you mean. Your draft stays; ✕ drops the quote. An edit in progress is cancelled first.
     func beginReply(_ messageId: String) {
-        guard let screen, let message = session.messages.last(where: { $0.id == messageId }),
-              let quote = Self.replyQuote(message: message) else { return }
+        guard let screen, let message = session.messages.last(where: { $0.id == messageId }), message.role == .assistant else { return }
+        let words = ChatTranscript.readableText(Self.copyText(message))
+        guard let quote = Self.replyQuote(words) else { return }
         if screen.sendOverride != nil { (screen.composer.editBanner as? ComposerEditBanner)?.onCancel?() }
         let bot = ((session as? ChatSessionDetails)?.botName ?? session.title).trimmingCharacters(in: .whitespaces)
-        let sender = message.role == .user ? "You" : (bot.isEmpty ? "Hermes" : bot)
-        let banner = ComposerEditBanner.replying(to: sender, excerpt: quote.excerpt)
+        let banner = ComposerEditBanner.replying(to: bot.isEmpty ? "Hermes" : bot, excerpt: quote.excerpt)
         banner.onCancel = { [weak screen] in
             screen?.replyQuote = nil
             screen?.composer.editBanner = nil
@@ -494,18 +485,6 @@ extension ChatMenus {
         screen.replyQuote = quote.markdown
         Haptics.play(.selection)
         screen.focusComposer()
-    }
-
-    /// Share eligibility between the gesture, context menu and composer. Delivery/system rows aren't authored
-    /// prompts; unconfirmed sends and unfinished replies keep their existing retry/stop actions instead.
-    static func replyQuote(message: ChatMessage) -> (markdown: String, excerpt: String)? {
-        guard message.role == .user || message.role == .assistant,
-              !message.isPending, !message.isStreaming, message.error == nil else { return nil }
-        if message.role == .user, case .text(let text)? = message.parts.first,
-           DeliveryMessages.mayBeDelivery(text), DeliverySender.parse(text) != nil { return nil }
-        guard let quote = replyQuote(ChatTranscript.readableText(copyText(message))) else { return nil }
-        // Hermes has no reply-to field: identify a quoted prompt as the person's own words in the payload too.
-        return (message.role == .user ? "> My earlier message:\n" + quote.markdown : quote.markdown, quote.excerpt)
     }
 
     /// The quote a reply goes out under: the message's first two lines, at most 160 characters, each as a `> ` line;

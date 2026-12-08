@@ -237,14 +237,14 @@ import UIKit
         let opus1M = ModelChoice(id: "claude-opus-5-5[1m]", name: "Opus 5.5", provider: "anthropic", providerName: "Anthropic")
         let sonnetDirect = ModelChoice(id: "claude-sonnet-5", name: "Sonnet 5", provider: "anthropic", providerName: "Anthropic")
         let sonnetOR = ModelChoice(id: "anthropic/claude-sonnet-5", name: "Sonnet 5", provider: "openrouter", providerName: "OpenRouter")
-        let gpt = ModelChoice(id: "gpt-5.4", name: "GPT 5.4", provider: "openai", providerName: "OpenAI")
+        let gpt = ModelChoice(id: "gpt-5.4", name: "GPT-5.4", provider: "openai", providerName: "OpenAI")
 
         let rows = [
             ModelPanelState.Row(model: opusStd, name: "Opus 5.5", tag: nil, provider: "Anthropic", current: true),
             ModelPanelState.Row(model: opus1M, name: "Opus 5.5", tag: "1M", provider: "Anthropic", current: false),
             ModelPanelState.Row(model: sonnetDirect, name: "Sonnet 5", tag: nil, provider: "Anthropic", current: false),
             ModelPanelState.Row(model: sonnetOR, name: "Sonnet 5", tag: nil, provider: "OpenRouter", current: false),
-            ModelPanelState.Row(model: gpt, name: "GPT 5.4", tag: "400K", provider: "OpenAI", current: false),
+            ModelPanelState.Row(model: gpt, name: "GPT-5.4", tag: "400K", provider: "OpenAI", current: false),
         ]
         let favorites = ComposerModelCard.makeFavorites(from: rows)
         #expect(favorites.map(\.label) == [
@@ -252,7 +252,7 @@ import UIKit
             "Opus 5.5 1M",
             "Sonnet 5 · Anthropic",
             "Sonnet 5 · OpenRouter",
-            "GPT 5.4",
+            "GPT-5.4",
         ])
 
         let card = ComposerModelCard(name: "Opus 5.5", provider: "Anthropic", thinkingLabel: "High",
@@ -358,7 +358,7 @@ import UIKit
         #expect(title.accessibilityLabel == "Hermes, Opus 5.5")
 
         let opus = ModelChoice(id: "claude-opus-5-5", name: "Opus 5.5", provider: "anthropic", providerName: "Anthropic")
-        let gpt = ModelChoice(id: "gpt-5.4", name: "GPT 5.4", provider: "openai", providerName: "OpenAI")
+        let gpt = ModelChoice(id: "gpt-5.4", name: "GPT-5.4", provider: "openai", providerName: "OpenAI")
         let gemini = ModelChoice(id: "gemini-3-pro", name: "Gemini 3 Pro", provider: "gemini", providerName: "Google AI Studio")
         let card = ComposerModelCard(
             name: "Opus 5.5", provider: "Anthropic", providerSlug: "anthropic", modelId: "claude-opus-5-5",
@@ -367,7 +367,7 @@ import UIKit
             headRaw: nil, profile: "default", offline: false,
             favorites: [
                 .init(model: opus, label: "Opus 5.5", provider: "Anthropic", current: true),
-                .init(model: gpt, label: "GPT 5.4", provider: "OpenAI", current: false),
+                .init(model: gpt, label: "GPT-5.4", provider: "OpenAI", current: false),
                 .init(model: gemini, label: "Gemini 3 Pro", provider: "Google AI Studio", current: false),
             ]
         )
@@ -394,12 +394,8 @@ import UIKit
 
     @Test func headerBadgeNameCompactsLongAndNoisyModelIdsAndTitleViewCapsSubtitleWidth() {
         #expect(ModelNames.headerBadgeName("claude-opus-4-6[1m]", provider: "anthropic") == "Opus 4.6")
-        #expect(ModelNames.headerBadgeName("gpt-5.4", provider: "openai") == "GPT 5.4")
-        #expect(ModelNames.headerBadgeName("gpt-5.4-mini", provider: "openai") == "GPT 5.4 Mini")
-        #expect(ModelNames.headerBadgeName("gpt-5.3-codex", provider: "openai-codex") == "GPT 5.3 Codex")
-        #expect(ModelNames.headerBadgeName("gpt-5.4-nano-preview-20260731-abliterated", provider: "openai") == "GPT 5.4 Nano")
-        #expect(ModelNames.headerBadgeName("gpt-4o-mini", provider: "openai") == "GPT 4o Mini")
-        #expect(ModelNames.headerBadgeName("openai/gpt-oss-20b:free", provider: "openrouter") == "GPT OSS 20B")
+        #expect(ModelNames.headerBadgeName("gpt-5.4", provider: "openai") == "GPT-5.4")
+        #expect(ModelNames.headerBadgeName("gpt-5.4-nano-preview-20260731-abliterated", provider: "openai") == "GPT-5.4-nano")
         #expect(ModelNames.headerBadgeName("gemini-2.5-pro", provider: "gemini") == "Gemini 2.5 Pro")
         #expect(ModelNames.headerBadgeName("gemini-2.5-flash", provider: "gemini") == "Gemini 2.5")
         #expect(ModelNames.headerBadgeName("deepseek-v4.1-flash-0731-abliterated", provider: "deepseek") == "DeepSeek V4.1")
@@ -411,10 +407,6 @@ import UIKit
         #expect(ModelNames.headerBadgeName("z-ai/GLM-4.7-Flash-UD-Q4_K_XL", provider: "zai") == "GLM 4.7")
         #expect(ModelNames.headerBadgeName("mistralai/Mistral-Small-3.2-24B-Instruct-2506", provider: "openrouter") == "Mistral Small")
         #expect(ModelNames.headerBadgeName("minimax/MiniMax-M2.5-Highspeed", provider: "minimax") == "MiniMax M2.5")
-
-        // Any dashed badge name passed directly to ChatModelBadge is also forced to clean spaces in the top pill.
-        let dashedBadge = ChatModelBadge(providerSlug: "openai", modelId: "gpt-5.4", name: "GPT-5.4—Codex")
-        #expect(dashedBadge.name == "GPT 5.4 Codex")
 
         // Even an unusually long custom model name never stretches a short bot name into a wide sausage, while a long
         // chat title still keeps its normal width room.

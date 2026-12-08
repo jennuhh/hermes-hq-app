@@ -145,12 +145,10 @@ public sealed partial class PluginWebPage : Page, IKeyRefreshing
         _disposed = false;
         var arg = (e.Parameter as PlaceArgs)?.Argument;
         _target = PluginPagesService.ResolveTarget(arg);
-        if (_target == null && PluginPagesService.Listed().FirstOrDefault() is { } first)
-            _target = PluginPagesService.ResolveTarget(first.Page);
         if (_target == null)
         {
             _title.Text = "Plugin Page";
-            SetPhase(Phase.Failed, "No Plugin Page Open", "Open a plugin’s page from Capabilities › Plugins.");
+            SetPhase(Phase.Failed, "Couldn’t Open Plugin Page", "No plugin page was specified.");
             return;
         }
         ConfigureChrome(_target);
@@ -719,11 +717,9 @@ public sealed partial class PluginWebPage : Page, IKeyRefreshing
             }
             case Phase.Failed:
             {
-                var action = _target == null
-                    ? Kit.Button("Open Capabilities", () => Navigator.Open("capabilities"), accent: true)
-                    : Kit.Button("Try Again", Reload, accent: true);
-                AutomationProperties.SetAutomationId(action, _target == null ? "plugin-web-page.open-capabilities" : "plugin-web-page.retry");
-                _statusOverlay.Child = BuildMessageCard(Kit.Warning, _failTitle, _failWords, [action], "plugin-web-page.failed");
+                var retry = Kit.Button("Try Again", Reload, accent: true);
+                AutomationProperties.SetAutomationId(retry, "plugin-web-page.retry");
+                _statusOverlay.Child = BuildMessageCard(Kit.Warning, _failTitle, _failWords, [retry], "plugin-web-page.failed");
                 break;
             }
             case Phase.NeedsRestart:

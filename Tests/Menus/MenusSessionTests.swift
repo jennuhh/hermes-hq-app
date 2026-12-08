@@ -105,8 +105,8 @@ struct MenusSwitchTests {
         let sent = f.params("config.set")
         #expect(sent.first == ["key": "model", "session_id": .string(f.rid1), "value": "gpt-5.5 --provider openai-codex", "profile": "default"])
         #expect(f.session.modelState.model == "gpt-5.5" && f.session.modelState.provider == "openai-codex")
-        #expect(f.ui.notices.first == "Switching to GPT 5.5…")
-        #expect(f.ui.notices.contains("Model changed to GPT 5.5."))
+        #expect(f.ui.notices.first == "Switching to GPT-5.5…")
+        #expect(f.ui.notices.contains("Model changed to GPT-5.5."))
         #expect(f.prefs.recents.map(\.id) == ["gpt-5.5", "claude-sonnet-5"])
         // gpt-5.5 can't turn reasoning off but reasons: the preset's effort (default medium) is sent; no Fast (caps.fast false).
         #expect(sent.dropFirst().map { $0["key"]?.string } == ["reasoning"])
@@ -370,7 +370,7 @@ struct MenusSwitchTests {
         f.prefs.toggleFavorite(provider: "openai-codex", model: "gpt-5.5")
         let node = ModelMenuModel.build(f.context.input())
         #expect(node.subtitle == "Sonnet 5 · Medium")
-        #expect(node.quick.map(\.title) == ["Sonnet 5", "GPT 5.5", "More Models…"])
+        #expect(node.quick.map(\.title) == ["Sonnet 5", "GPT-5.5", "More Models…"])
         #expect(node.quick[1].subtitle == "ChatGPT or Codex Subscription")
         #expect(node.fast != nil)
         // Fast's sibling route on GPT-5.5 (no tier of its own, a -fast id listed).

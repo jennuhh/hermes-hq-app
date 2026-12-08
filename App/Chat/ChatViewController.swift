@@ -6568,20 +6568,14 @@ extension ChatViewController: TalkPillAnchoring {
     #if !targetEnvironment(macCatalyst)
     fileprivate func timestampPeekShouldBegin(_ pan: UIPanGestureRecognizer) -> Bool {
         let v = pan.velocity(in: view)
-        // A left drag on an eligible own bubble quotes; elsewhere it reveals the transcript's timestamps.
-        guard ReplySwipe.canPeek(velocity: v, claimsReply: false) else { return false }
+        // Leftward horizontal drag only (rightward drag is reserved for swipe-to-reply on bot bubbles).
+        guard v.x < -40 && abs(v.x) > abs(v.y) * 1.6 else { return false }
         // Never hijack horizontal scrolling inside wide code blocks or tables.
-        let location = pan.location(in: tableView)
-        let translation = pan.translation(in: tableView)
-        let pt = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+        let pt = pan.location(in: tableView)
         var hit = tableView.hitTest(pt, with: nil)
         while let current = hit, current !== tableView {
             if let sv = current as? UIScrollView, sv.isScrollEnabled, sv.contentSize.width > sv.bounds.width + 1 {
                 return false
-            }
-            if let cell = current as? ChatBubbleCell {
-                return ReplySwipe.canPeek(velocity: v, claimsReply: cell.claimsReplySwipe(
-                    at: tableView.convert(pt, to: cell), velocity: pan.velocity(in: cell)))
             }
             hit = current.superview
         }

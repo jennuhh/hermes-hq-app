@@ -119,28 +119,8 @@ nonisolated struct TodoRowWords: Hashable, Sendable {
 }
 
 nonisolated enum TodoViews {
-    /// A bot finished its part, or has a question: the task waits on you. A bot's own scheduled check
-    /// stays in Bots instead: it has nothing for you to answer yet.
-    static func waitsOnYou(_ task: TodoTask, now: Date = Date(), calendar: Calendar = .current) -> Bool {
-        guard !deferredUntilStart(task, now: now, calendar: calendar) else { return false }
-        guard task.status == "ready" else { return task.status == "needs_you" }
-        guard botsOwn(task), task.choices.isEmpty else { return true }
-        if let check = TodoDates.due(task.nextCheck, calendar: calendar), check.date > now { return false }
-        if let due = TodoDates.due(task.due, calendar: calendar),
-           calendar.startOfDay(for: due.date) > calendar.startOfDay(for: now) { return false }
-        return true
-    }
-
-    /// `starts` is a local calendar day, not an instant. `needs_you` itself signals an open question,
-    /// including free-text questions with no choices or status note; never hide a blocked bot's ask.
-    static func deferredUntilStart(_ task: TodoTask, now: Date, calendar: Calendar = .current) -> Bool {
-        guard task.status != "needs_you", let start = startDay(task, calendar: calendar) else { return false }
-        return start > calendar.startOfDay(for: now)
-    }
-
-    static func startDay(_ task: TodoTask, calendar: Calendar = .current) -> Date? {
-        task.starts.flatMap { TodoDates.day(String($0.prefix(10)), calendar: calendar) }
-    }
+    /// A bot finished its part, or has a question: the task waits on you.
+    static func waitsOnYou(_ task: TodoTask) -> Bool { task.status == "ready" || task.status == "needs_you" }
 
     /// Bot-authored links from `made` that should be surfaced directly as action buttons inside the top ask card
     /// when a task is waiting on you (`needs_you`), so approval or handoff links are not buried below Notes and Steps.
@@ -169,9 +149,7 @@ nonisolated enum TodoViews {
     static func botsOwn(_ task: TodoTask) -> Bool { task.whoKind == .bot }
 
     /// It belongs in your day and your calendar: yours, one you share, or a bot's own once it waits on you.
-    static func inYourDay(_ task: TodoTask, now: Date = Date(), calendar: Calendar = .current) -> Bool {
-        !botsOwn(task) || waitsOnYou(task, now: now, calendar: calendar)
-    }
+    static func inYourDay(_ task: TodoTask) -> Bool { !botsOwn(task) || waitsOnYou(task) }
 
     /// "2026-11-13" for a day.
     static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
@@ -201,7 +179,7 @@ nonisolated enum TodoViews {
         func dueDay(_ task: TodoTask) -> Date? { TodoDates.due(task.due, calendar: calendar).map { calendar.startOfDay(for: $0.date) } }
         // [tasks-first] A start day (0.9.53): until then the task waits under Upcoming on that day; from then on it
         // is in your day, under Today, until it is due (then by its due date as any task).
-        func startDay(_ task: TodoTask) -> Date? { Self.startDay(task, calendar: calendar) }
+        func startDay(_ task: TodoTask) -> Date? { task.starts.flatMap { TodoDates.day(String($0.prefix(10)), calendar: calendar) } }
         func waits(_ task: TodoTask) -> Bool { startDay(task).map { $0 > today } ?? false }
         func started(_ task: TodoTask) -> Bool { startDay(task).map { $0 <= today } ?? false }
         func due(_ task: TodoTask) -> Date { TodoDates.due(task.due, calendar: calendar)?.date ?? .distantFuture }
@@ -238,10 +216,7 @@ nonisolated enum TodoViews {
 
         switch view {
         case .today:
-            // Classify before assigning any section: a future start also gates Waiting on You.
-            let mine = open.filter {
-                !deferredUntilStart($0, now: now, calendar: calendar) && inYourDay($0, now: now, calendar: calendar)
-            }
+            let mine = open.filter(inYourDay)
             let overdue = mine.filter { !waits($0) && (dueDay($0).map { $0 < today } ?? false) }
             let todays = mine.filter { task in
                 guard !waits(task) else { return false }
@@ -252,7 +227,7 @@ nonisolated enum TodoViews {
             add(.overdue, byDue(overdue))
             add(.today, byToday(todays))
             // The newest news first.
-            let waiting = mine.filter { waitsOnYou($0, now: now, calendar: calendar) && !dated.contains($0.id) }.sorted { (updated($0), $0.id) > (updated($1), $1.id) }
+            let waiting = mine.filter { waitsOnYou($0) && !dated.contains($0.id) }.sorted { (updated($0), $0.id) > (updated($1), $1.id) }
             add(.waiting, waiting)
             // [task-lists] What's next in each list, in your order: nothing shown twice, nothing that waits for its
             // start day or sits under Upcoming, and never a bot's own work.
@@ -266,7 +241,7 @@ nonisolated enum TodoViews {
                 out.append(TodoGroup(kind: .next(section.id), tasks: Array(rest.prefix(nextCount)),
                                      more: max(0, rest.count - nextCount)))
             }
-            add(.done, newestDone(done.filter { !botsOwn($0) && !deferredUntilStart($0, now: now, calendar: calendar) && calendar.isDate(finished($0), inSameDayAs: now) }))
+            add(.done, newestDone(done.filter { !botsOwn($0) && calendar.isDate(finished($0), inSameDayAs: now) }))
         case .upcoming:
             // Its day: the day it starts while that is still ahead, else the day it's due (one that has started and
             // isn't due yet is in Today).
@@ -275,7 +250,7 @@ nonisolated enum TodoViews {
                 if started(task) { return nil }
                 return dueDay(task).flatMap { $0 > today ? $0 : nil }
             }
-            let coming = open.filter { inYourDay($0, now: now, calendar: calendar) && day($0) != nil }
+            let coming = open.filter { inYourDay($0) && day($0) != nil }
             let days = Dictionary(grouping: coming) { dayKey(day($0) ?? today, calendar: calendar) }
             for key in days.keys.sorted() { add(.day(key), byDue(days[key] ?? [])) }
         case .inbox:

@@ -1146,7 +1146,7 @@ enum MacShots {
         // Four starred models, as the design drew them (put back as they were at the end).
         let favoritesBefore = menus.prefs?.favorites ?? []
         var starred: [ModelChoice] = []
-        for wanted in ["Sonnet 5", "Kimi K2 Thinking", "GPT 5.5", "Grok 5"] {
+        for wanted in ["Sonnet 5", "Kimi K2 Thinking", "GPT-5.5", "Grok 5"] {
             if let model = menus.context?.models().first(where: { $0.name == wanted || ModelNames.displayModelName($0.id) == wanted }),
                menus.prefs?.isFavorite(model) == false {
                 menus.prefs?.toggleFavorite(provider: model.provider, model: model.id)

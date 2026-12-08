@@ -393,7 +393,7 @@ extension MenusTests {
         try assertActionsWire(account)
     }
 
-    /// Swipe to Reply: a reply dragged right puts "Replying to Hermes" over the composer; the send goes out under a
+    /// Swipe to Reply: a reply dragged left puts "Replying to Hermes" over the composer; the send goes out under a
     /// quote of it. The hold menu's Reply does the same, and the banner's ✕ drops the quote.
     @objc @MainActor func test27_SwipeToReply() throws {
         keepAppAlerts()
@@ -414,13 +414,9 @@ extension MenusTests {
         XCTAssertTrue(banner.waitForExistence(timeout: 5), "the Replying banner")
         app.buttons["composer.replying.cancel"].tap()
         XCTAssertTrue(waitUntil(timeout: 5) { !banner.exists }, "✕ drops the reply")
-        // A left drag on the bot bubble peeks timestamps, never quotes it.
-        let peek = reply.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
-        peek.press(forDuration: 0.05, thenDragTo: peek.withOffset(CGVector(dx: -120, dy: 0)))
-        XCTAssertFalse(banner.exists, "bot-message left drag does not quote")
-        // A rightward drag on the reply quotes it.
-        let start = reply.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 150, dy: 0)))
+        // A drag to the left on the reply.
+        let start = reply.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -150, dy: 0)))
         XCTAssertTrue(banner.waitForExistence(timeout: 5), "the swipe begins a reply")
         XCTAssertTrue(app.staticTexts["Replying to Hermes"].exists)
         shot(app, "swipe-to-reply")
@@ -433,55 +429,6 @@ extension MenusTests {
                        "> Option A is faster.\n> Option B is cheaper.\n\nA please")
         XCTAssertFalse(banner.exists, "the banner went with the send")
         shot(app, "swipe-to-reply-sent")
-        try assertActionsWire(account)
-    }
-
-    /// Both entry points quote your own message, retain the draft and send the author's identity to Hermes.
-    @objc @MainActor func test28_SwipeToReplyToOwnMessage() throws {
-        keepAppAlerts()
-        let (account, app) = try start()
-        try account.control("/__fixture/plan", ["plans": [["replyText": "Option A is faster."],
-                                                         ["replyText": "Reviewing your earlier question."]]])
-        openBotChat(app)
-        send(app, "Which option?")
-        XCTAssertTrue(message(app, containing: "Option A is faster").waitForExistence(timeout: 10))
-        XCTAssertTrue(waitUntil(timeout: 10) { !app.buttons["composer.stop"].exists })
-        app.textViews["composer.text"].tap()
-        app.textViews["composer.text"].typeText("My follow-up")
-        let own = message(app, containing: "Which option?")
-        own.press(forDuration: 0.9)
-        XCTAssertTrue(app.buttons["message.reply"].waitForExistence(timeout: 5))
-        app.buttons["message.reply"].tap()
-        let banner = app.otherElements["composer.replying"]
-        XCTAssertTrue(banner.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Replying to You"].exists)
-        app.buttons["composer.replying.cancel"].tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { !banner.exists })
-        let shortPull = own.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
-        shortPull.press(forDuration: 0.05, thenDragTo: shortPull.withOffset(CGVector(dx: -35, dy: 0)))
-        XCTAssertFalse(banner.exists, "a short left pull does not quote")
-        let wrongWay = own.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
-        wrongWay.press(forDuration: 0.05, thenDragTo: wrongWay.withOffset(CGVector(dx: 120, dy: 0)))
-        XCTAssertFalse(banner.exists, "own-message right drag does not quote")
-        // Blank space beside the own bubble remains a transcript timestamp peek, not a quote.
-        let peek = app.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: own.frame.minX - 20, dy: own.frame.midY))
-        peek.press(forDuration: 0.05, thenDragTo: peek.withOffset(CGVector(dx: -80, dy: 0)))
-        XCTAssertFalse(banner.exists, "timestamp peek outside the bubble does not quote")
-        let start = own.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -120, dy: 0)))
-        XCTAssertTrue(banner.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Replying to You"].exists)
-        XCTAssertEqual(app.textViews["composer.text"].value as? String, "My follow-up")
-        shot(app, "own-message-quote")
-        waitForKeysUp(app)
-        app.buttons["composer.send"].tap()
-        XCTAssertTrue(message(app, containing: "Reviewing your earlier question").waitForExistence(timeout: 10))
-        XCTAssertEqual(calls(account, "prompt.submit").last?["text"] as? String,
-                       "> My earlier message:\n> Which option?\n\nMy follow-up")
-        XCTAssertTrue(message(app, containing: "My earlier message:").exists)
-        XCTAssertFalse(banner.exists)
-        shot(app, "own-message-quote-sent")
         try assertActionsWire(account)
     }
 

@@ -362,7 +362,7 @@ extension ModelPanelModel {
         }
         let opus = choice("claude-opus-5-5[1m]", "Opus 5.5", "anthropic", "Anthropic")
         let input = ModelMenuInput(current: opus, recents: [choice("gemini-3-pro", "Gemini 3 Pro", "gemini", "Google")],
-                                   favorites: [opus, choice("gpt-5.5", "GPT 5.5", "openai-codex", "OpenAI Codex"),
+                                   favorites: [opus, choice("gpt-5.5", "GPT-5.5", "openai-codex", "OpenAI Codex"),
                                                choice("grok-5", "Grok 5", "xai", "xAI"),
                                                choice("claude-sonnet-5", "Sonnet 5", "anthropic", "Anthropic")],
                                    reasoningLevels: ModelNames.reasoningEfforts, reasoningCurrent: "high", canTurnOff: true,
