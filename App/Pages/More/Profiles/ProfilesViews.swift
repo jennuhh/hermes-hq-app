@@ -1,4 +1,4 @@
-// More › Bot Profiles (docs/spec/3x-morepages.md §10): the list (the bot's head, its name, "`id` · model · N skills",
+// More › Bot Profiles (docs/spec/3x-morepages.md §10): the list (head beside name, model and skills on their own lines,
 // search behind the bar's magnifier, pull to refresh, "N profiles") and a profile's page (facts, SOUL.md, Rename
 // Bot…, Delete Bot…). New Profile is not offered here: Bots › New Bot is the one way to make a bot (D-M9).
 
@@ -113,49 +113,39 @@ struct ProfileRowView: View {
     var row: ProfileRow
 
     var body: some View {
-        let title = model.title(row)
-        let subtitle = model.subtitle(row)
+        let content = model.rowContent(row)
         HStack(spacing: 0) {
             Button {
                 model.open(row)
             } label: {
-                // [profile-rows] Owner 2026-11-10 (design pick 28): one line a row, the model and skills at the trailing
-                // edge, a 30 pt face, 8 pt above and below. A name and words too long to share the line (and every
-                // row at the larger text sizes) keep the two-line row.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: dp(12)) {
-                        HeadImage(raw: model.bot(row)?.head, profile: row.name, size: HQFont.scaled(30))
-                            .accessibilityHidden(true)
-                        Text(title).font(Font.hq(.body)).foregroundStyle(Color.hqLabel).lineLimit(1).fixedSize()
-                        Spacer(minLength: 12)
-                        Text(subtitle).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(1).fixedSize()
-                    }
-                    .padding(.vertical, dp(8))
-                    HStack(spacing: dp(12)) {
-                        HeadImage(raw: model.bot(row)?.head, profile: row.name, size: dp(40))
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: dp(4)) {
-                            Text(title)
-                                .font(Font.hq(.body))
-                                .foregroundStyle(Color.hqLabel)
-                                .lineLimit(3)
-                            Text(subtitle)
+                HStack(alignment: .center, spacing: dp(12)) {
+                    HeadImage(raw: model.bot(row)?.head, profile: row.name, size: HQFont.scaled(40))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: dp(4)) {
+                        Text(content.title)
+                            .font(Font.hq(.body))
+                            .foregroundStyle(Color.hqLabel)
+                        if let model = content.model {
+                            Text(model)
                                 .font(Font.hq(.footnote))
                                 .foregroundStyle(Color.hqLabel2)
-                                // [mac] Stress test 2026-10-28 #21: one line, cut at the end, in a narrow column.
-                                .lineLimit(DeviceWord.isMac ? 1 : nil)
-                                .truncationMode(.tail)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .multilineTextAlignment(.leading)
+                        if let skills = content.skills {
+                            Text(skills)
+                                .font(Font.hq(.footnote))
+                                .foregroundStyle(Color.hqLabel2)
+                        }
                     }
-                    .padding(.vertical, dp(12))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .multilineTextAlignment(.leading)
                 }
+                .padding(.vertical, dp(12))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(title), \(subtitle)")
+            .accessibilityLabel(content.accessibilityLabel)
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("profiles.row.\(row.name)")
 

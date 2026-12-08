@@ -124,20 +124,16 @@ final class ProfilesModel {
     }
 
     func modelName(_ row: ProfileRow) -> String? {
-        if let bot = bot(row), let editing, let label = editing.modelInfo(bot).model, !label.isEmpty { return label }
-        return row.model
+        rowContent(row).model
     }
 
-    /// "12 skills": says what the number counts (UX study #50: Star Map counts every skill on its map). Item 4: no
-    /// internal profile name in the subtitle (the title already names the bot), so this stays short enough not to
-    /// break across lines at larger text ("12 / skills installed" did).
+    func rowContent(_ row: ProfileRow) -> ProfileRowContent {
+        let label = bot(row).flatMap { editing?.modelInfo($0).model }
+        return ProfileRowContent(title: title(row), row: row, modelLabel: label)
+    }
+
+    /// Keep the existing zero/singular/plural wording for the skills count.
     static func skills(_ count: Int) -> String { count == 0 ? "No skills" : count == 1 ? "1 skill" : "\(count) skills" }
-
-    /// "`<model>` · `N skills`", without the internal profile name (item 4, Mac UX stress test #59: the id isn't a
-    /// name; it stays on the detail page as Bot ID).
-    func subtitle(_ row: ProfileRow) -> String {
-        ([modelName(row)].compactMap { $0 } + [Self.skills(row.skillCount)]).joined(separator: " · ")
-    }
 
     var shown: [ProfileRow] {
         let words = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -275,6 +271,28 @@ final class ProfilesModel {
             self.load()
         }
     }
+}
+
+/// The same ordered lines are drawn on every platform and spoken by VoiceOver.
+struct ProfileRowContent {
+    let title: String
+    let model: String?
+    let skills: String?
+
+    init(title: String, row: ProfileRow, modelLabel: String? = nil) {
+        self.title = title
+        if let modelLabel, !modelLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            model = modelLabel
+        } else if let raw = row.model?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            model = row.provider.map { ModelNames.displayModelName(raw, provider: $0) } ?? ModelNames.displayModelName(raw)
+        } else {
+            model = nil
+        }
+        skills = row.hasSkillCount ? ProfilesModel.skills(row.skillCount) : nil
+    }
+
+    var lines: [String] { [title, model, skills].compactMap { $0 } }
+    var accessibilityLabel: String { [title, model, skills].compactMap { $0 }.joined(separator: ", ") }
 }
 
 /// The profile a detail page shows (a rename gives it a new id while the page stays).

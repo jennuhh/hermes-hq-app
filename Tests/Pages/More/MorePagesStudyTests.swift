@@ -90,5 +90,9 @@ import Testing
         #expect(ProfilesModel.skills(0) == "No skills")
         #expect(ProfilesModel.skills(1) == "1 skill")
         #expect(ProfilesModel.skills(12) == "12 skills")
+        let row = ProfileRow(name: "otto", model: "claude-sonnet-5-5", skillCount: 12)
+        let content = ProfileRowContent(title: "Otto", row: row)
+        #expect(content.lines == ["Otto", "Sonnet 5.5", "12 skills"])
+        #expect(content.accessibilityLabel == "Otto, Sonnet 5.5, 12 skills")
     }
 }
