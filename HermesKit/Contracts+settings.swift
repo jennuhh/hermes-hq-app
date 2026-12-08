@@ -298,8 +298,6 @@ nonisolated struct McpServer: Identifiable, Sendable, Hashable {
     var url: String? = nil
     var command: String? = nil
     var hasHeaders: Bool = false
-    /// [v1.0.0] Optional description supplied by `McpServerSummary.description` (e.g. plugin MCP servers).
-    var description: String? = nil
     var id: String { name }
 }
 

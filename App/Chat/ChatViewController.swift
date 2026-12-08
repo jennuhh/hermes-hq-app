@@ -828,8 +828,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         tableView.sectionHeaderTopPadding = 0
         tableView.contentInsetAdjustmentBehavior = .never
         tableView.keyboardDismissMode = .interactive
-        tableView.showsVerticalScrollIndicator = false
-        tableView.showsHorizontalScrollIndicator = false
+        tableView.showsVerticalScrollIndicator = true
         // The scroll bar's insets are the chat's own (`updateInsets`): the system's extra kept it ~120 pt short of
         // the newest end (owner 2026-11-01).
         tableView.automaticallyAdjustsScrollIndicatorInsets = false

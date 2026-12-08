@@ -398,7 +398,6 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
     // MARK: Client activity [v0.23.4]
 
     var supportsClientActivity: Bool { connection.supportsClientActivity.value }
-    var supportsProjectSessionsPaging: Bool { connection.supportsProjectSessionsPaging.value }
 
     func setVisibleActivitySession(_ sessionId: String?, token: UUID) {
         guard !closed.value else { return }
@@ -420,8 +419,6 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
     var debugAuth: GatewayAuth { auth }
     #endif
 }
-
-extension LiveGatewayClient: ProjectSessionsPagingCapable {}
 
 // MARK: - File transfers ([attachments] docs/spec/1x-attachments.md §13.1)
 

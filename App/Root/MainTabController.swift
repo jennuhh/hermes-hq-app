@@ -27,6 +27,9 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
 
     /// [customtabs] Every tab built, shown or not: the bar shows the ones Settings › Tabs keeps, in its order.
     private(set) var builtTabs: [UIViewController] = []
+    /// OpenClaw-native workspace shell (Home + side chats + Chip/Team Mode + Side Chat + Home Dock)
+    /// active whenever the signed-in account is an OpenClaw gateway. Nil for Hermes accounts.
+    private(set) var openClawRoot: OpenClawRootController?
 
     override func setViewControllers(_ viewControllers: [UIViewController]?, animated: Bool) {
         // [taborder] Every set goes in the owner's order (Settings › Tabs), whoever builds the list.
@@ -149,6 +152,16 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         badgeOverlay?.refresh()
+        if let oc = openClawRoot, split == nil {
+            if oc.parent !== self {
+                addChild(oc)
+                view.addSubview(oc.view)
+                oc.didMove(toParent: self)
+            }
+            oc.view.frame = view.bounds
+            view.bringSubviewToFront(oc.view)
+            if !isTabBarHidden { setTabBarHidden(true, animated: false) }
+        }
     }
 
     /// [jobs-badge] A tab's badge set from elsewhere (the Jobs tab's count, `PagesTabs`): the iPhone's drawn badges
@@ -189,7 +202,6 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
             // [chats-under] The Mac's are under the sidebar's bot rows.
             if let self, let split = self.split, split.isViewLoaded {
                 if self.botsViewController.listsChatsUnderBots || split.macSidebar.hasChatRows { split.macSidebar.botsChanged() }
-                split.macSidebar.sessionsProjectsChanged()
                 split.macWorkspaceBar.sync()
             }
             #endif
@@ -228,6 +240,64 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
             sessionsViewController.loadViewIfNeeded()
             updateBadges()
             split?.tabsRebuilt()         // [m9/ipad] the right pane's chat belonged to the old gateway
+        }
+        syncOpenClawWorkspaceShell()
+    }
+
+    /// Mounts or tears down the OpenClaw-native workspace shell based on the active account.
+    func syncOpenClawWorkspaceShell() {
+        guard let account = services.account, account.isOpenClaw,
+              let client = (services as? AppModel)?.gateway else {
+            if let existing = openClawRoot {
+                existing.store.stop()
+                existing.willMove(toParent: nil)
+                existing.view.removeFromSuperview()
+                existing.removeFromParent()
+                openClawRoot = nil
+                #if !targetEnvironment(macCatalyst)
+                if isTabBarHidden { setTabBarHidden(false, animated: false) }
+                #endif
+                split?.syncOpenClawRoot()
+            }
+            return
+        }
+
+        if openClawRoot?.store.account.id == account.id {
+            split?.syncOpenClawRoot()
+            return
+        }
+
+        if let existing = openClawRoot {
+            existing.store.stop()
+            existing.willMove(toParent: nil)
+            existing.view.removeFromSuperview()
+            existing.removeFromParent()
+        }
+
+        let store = OpenClawWorkspaceStore(client: client, account: account)
+        let root = OpenClawRootController(store: store, services: services, makeChat: makeChat)
+        root.onRequestSettings = { [weak self] in
+            guard let self else { return }
+            SettingsScreens.presentSettings(from: self.split ?? self, services: self.services)
+        }
+        root.onRequestGatewaySwitcher = { [weak self] in
+            guard let self else { return }
+            SettingsScreens.presentSettings(from: self.split ?? self, services: self.services) { nav in
+                if let settingsRoot = nav.viewControllers.first as? SettingsRootController {
+                    settingsRoot.router.openGateway?()
+                }
+            }
+        }
+        openClawRoot = root
+
+        if split != nil {
+            split?.syncOpenClawRoot()
+        } else if isViewLoaded {
+            addChild(root)
+            root.view.frame = view.bounds
+            view.addSubview(root.view)
+            root.didMove(toParent: self)
+            if !isTabBarHidden { setTabBarHidden(true, animated: false) }
         }
     }
 
@@ -579,22 +649,14 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     func updateBadges() {
         var bots = BotList.unreadCount(services.bots)
         var sessions = SessionList.unreadCount(services.sessions)
-        var needsYou = SessionList.needsYouCount(services.sessions)
         #if DEBUG
         // `-HQDebugTabBadges "<bots>,<sessions>"`: fixed counts for screenshots of the badges in the bars.
         if let forced = UserDefaults.standard.string(forKey: "HQDebugTabBadges")?.split(separator: ",").compactMap({ Int($0) }), forced.count == 2 {
-            (bots, sessions, needsYou) = (forced[0], forced[1], 0)
+            (bots, sessions) = (forced[0], forced[1])
         }
         #endif
         controller(for: .bots)?.tabBarItem.badgeValue = BadgeMath.backTitle(bots)
-        let sessionsItem = controller(for: .sessions)?.tabBarItem
-        if needsYou > 0 {
-            sessionsItem?.badgeValue = BadgeMath.backTitle(needsYou)
-            sessionsItem?.badgeColor = HQPalette.orange
-        } else {
-            sessionsItem?.badgeValue = BadgeMath.backTitle(sessions)
-            sessionsItem?.badgeColor = nil
-        }
+        controller(for: .sessions)?.tabBarItem.badgeValue = BadgeMath.backTitle(sessions)
         badgeOverlay?.refresh()
         setBackCount(bots + sessions)
         updateIssueBadge()

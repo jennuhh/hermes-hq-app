@@ -252,34 +252,14 @@ struct MessageAlertCardsTests {
         streaming.isStreaming = true
         #expect(alertRows(in: [streaming]).isEmpty)
 
-        // Cron hand-off rows stay compact 1-line disclosure rows so scheduled checks never duplicate the bot's reply below.
-        var cron = ChatMessage(
-            id: "cr1",
-            role: .user,
-            parts: [.text("**#1920 · Dana Reyes · Acme Slack**\nDana is waiting for the onboarding contact today at 4pm.\n[Open DM](https://acme.slack.com/archives/D1/p1)")],
-            timestamp: nil,
-            rowId: 11
-        )
+        // Cron delivery containing a Slack notification upgrades to a rich alert card.
+        var cron = ChatMessage(id: "cr1", role: .user, parts: [.text("[Slack] Dana Reyes in #launch: Ready to flip the flag.")], timestamp: nil, rowId: 11)
         cron.sender = ChatSender(key: "cron:otto", name: "Otto", head: nil, profile: "otto", colorHex: nil)
-        cron.job = "Urgent check"
-        let assistantReply = ChatMessage(
-            id: "a2",
-            role: .assistant,
-            parts: [.text("⚡ Dana Reyes is waiting on Slack for the onboarding contact she needs before 4pm.\n[Open DM](https://acme.slack.com/archives/D1/p1)")],
-            timestamp: nil,
-            rowId: 12
-        )
-        let pairRows = ChatRowBuilder.build(makeInput([cron, assistantReply]))
-        let cronDisclosureRows = pairRows.filter { if case .backgroundResult(let b) = $0.kind, b.cron { return true }; return false }
-        #expect(cronDisclosureRows.count == 1)
-        let pairCards = alertRows(in: [cron, assistantReply])
-        #expect(pairCards.count == 1)
-        #expect(pairCards[0].0.messageId == "a2")
-        #expect(MessageAlertCards.alerts(in: cron).isEmpty)
-
-        // When the bot decides a scheduled check needs nothing ([SILENT]), zero alert cards appear.
-        let silentReply = ChatMessage(id: "a3", role: .assistant, parts: [.text("[SILENT]")], timestamp: nil, rowId: 13)
-        #expect(alertRows(in: [cron, silentReply]).isEmpty)
+        cron.job = "slack-watch"
+        let cronCards = alertRows(in: [cron])
+        #expect(cronCards.count == 1)
+        let firstCronCard = try #require(cronCards.first)
+        #expect(firstCronCard.1.alert.place == "#launch")
     }
 
     @Test func pluginCardWithSlackAlertDirectiveBuildsRichAlertRow() {
@@ -577,65 +557,27 @@ struct MessageAlertCardsTests {
         #expect(cards.count == 3)
         #expect(cards.map(\.1.alert.app) == ["Discord", "Linear", "iMessage"])
 
-        // Multi-alert assistant batch builds 2 distinct alert rows with independent action tracking.
-        let batchMsg = ChatMessage(
-            id: "dg2",
-            role: .assistant,
+        // Cron watcher delivering 2 alerts builds 2 distinct alert rows with independent action tracking.
+        var cron = ChatMessage(
+            id: "cr2",
+            role: .user,
             parts: [.text("[Slack] Dana Reyes in #launch: Flag flipped.\n\n---\n\n[GitHub PR] acme/ios#412 by Sam Patel: Ready for review.\nhttps://github.com/acme/ios/pull/412")],
             timestamp: nil,
             rowId: 21
         )
-        let batchCards = alertRows(in: [batchMsg])
-        #expect(batchCards.count == 2)
-        #expect(batchCards[0].0.id != batchCards[1].0.id)
+        cron.sender = ChatSender(key: "cron:otto", name: "Otto", head: nil, profile: "otto", colorHex: nil)
+        cron.job = "inbox-watch"
+        let cronCards = alertRows(in: [cron])
+        #expect(cronCards.count == 2)
+        #expect(cronCards[0].0.id != cronCards[1].0.id)
 
         // Replying to the second card marks only the second card, and does not count as a normal human turn for DraftCards.
-        let replyWire = MessageAlertCards.replyMessage(batchCards[1].1.alert, text: "LGTM, approving now!")
-        let replyMsg = ChatMessage(id: "u-batch-r", role: .user, parts: [.text(replyWire)], timestamp: nil, rowId: 22)
+        let replyWire = MessageAlertCards.replyMessage(cronCards[1].1.alert, text: "LGTM, approving now!")
+        let replyMsg = ChatMessage(id: "u-cron-r", role: .user, parts: [.text(replyWire)], timestamp: nil, rowId: 22)
         #expect(!DraftCards.isNormalHumanTurn(replyMsg))
-        let afterReply = alertRows(in: [batchMsg, replyMsg])
+        let afterReply = alertRows(in: [cron, replyMsg])
         #expect(afterReply[0].1.reply == nil)
         #expect(afterReply[1].1.reply?.text == "LGTM, approving now!")
-    }
-
-    @Test func midParagraphActionLinkAndBulletedSlackSparkDigestExtractCleanly() throws {
-        // Paragraph 1 ends with [Open DM], paragraph 2 adds bot follow-up advice with no links.
-        let twoParaAlert = """
-        **Dana Reyes** asked on Slack how to structure the partner payout sheet before tomorrow's review. [Open DM](https://acme.slack.com/archives/D10/p100)
-
-        A clean way to frame it is a flat base tier plus a monthly milestone bonus so Finance can reconcile it in one row.
-        """
-        let singleBatch = try #require(MessageAlertCards.extractPlainTextBatch(twoParaAlert))
-        #expect(singleBatch.alerts.count == 1)
-        let slackCard = singleBatch.alerts[0]
-        #expect(slackCard.app == "Slack")
-        #expect(slackCard.workspace == "Acme")
-        #expect(slackCard.from == "Dana Reyes")
-        #expect(slackCard.place == "DM")
-        #expect(slackCard.link?.title == "Open DM")
-        #expect(slackCard.note.contains("partner payout sheet"))
-        #expect(slackCard.note.contains("flat base tier"))
-        #expect(!slackCard.note.contains("Open DM"))
-
-        // Multi-bullet assistant digest combining Slack + Spark email links strips stray bullets cleanly.
-        let bulletDigest = """
-        - **Dana Reyes** posted in #ops asking whether the staging migration window moved. [Open message](https://acme.slack.com/archives/C20/p200)
-
-        - **Elena Vance** emailed about the vendor renewal deadline on Friday afternoon. [Open in Spark](https://sparkmailapp.com/dpl/example-thread-1)
-        """
-        let multiBatch = try #require(MessageAlertCards.extractPlainTextBatch(bulletDigest))
-        #expect(multiBatch.alerts.count == 2)
-        #expect(multiBatch.alerts[0].app == "Slack")
-        #expect(multiBatch.alerts[0].from == "Dana Reyes")
-        #expect(multiBatch.alerts[0].place == "#ops")
-        #expect(multiBatch.alerts[0].link?.title == "Open message")
-        #expect(!multiBatch.alerts[0].note.hasPrefix("- "))
-        #expect(multiBatch.alerts[1].app == "Spark")
-        #expect(multiBatch.alerts[1].category == .email)
-        #expect(multiBatch.alerts[1].from == "Elena Vance")
-        #expect(multiBatch.alerts[1].link?.title == "Open in Spark")
-        #expect(!multiBatch.alerts[1].note.hasPrefix("- "))
-        #expect(AppBrandResolver.resolve(alert: multiBatch.alerts[1]) != nil)
     }
 
     @Test func ordinaryProseAcrossAllServicesNeverFalselyBecomesAnAlertCard() {
@@ -648,7 +590,6 @@ struct MessageAlertCardsTests {
             "I checked Sentry and Datadog — everything looks green.",
             "Done — deployed to Vercel and notified the team in Microsoft Teams.",
             "Here's how to connect Stripe webhooks to your backend.",
-            "This change should spark a good discussion during planning.",
             "| Service | Status |\n| --- | --- |\n| GitHub | OK |",
         ]
         for sample in nonMatches {
@@ -672,7 +613,7 @@ struct MessageAlertCardsTests {
         #expect(card.alert.severity == .critical)
 
         // Brand resolution covers expanded catalog services & system tiles
-        for appName in ["Sentry", "Vercel", "Stripe", "Discord", "Linear", "Spark", "Google Calendar", "Google Meet", "Zoom", "iMessage", "Voicemail", "Missed Call", "Notification"] {
+        for appName in ["Sentry", "Vercel", "Stripe", "Discord", "Linear", "Google Calendar", "Google Meet", "Zoom", "iMessage", "Voicemail", "Missed Call", "Notification"] {
             let alert = MessageAlertCards.Alert(id: "n-00000000", app: appName, body: "Test")
             #expect(AppBrandResolver.resolve(alert: alert) != nil, "Expected brand icon spec for \(appName)")
         }

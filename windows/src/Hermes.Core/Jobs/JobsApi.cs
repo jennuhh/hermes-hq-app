@@ -117,9 +117,7 @@ public class JobsApi(GatewaySession session)
             try { await SendAsync(HttpMethod.Post, path + "/pause", owner, ct: ct).ConfigureAwait(false); }
             catch (GatewayException e)
             {
-                // A finished one-shot may remove itself (404) or refuse pause on v1.0.0 (409).
-                var status = JobErrors.Status(e);
-                var gone = status is 404 or 409 || (e.Body ?? e.Message).Contains("not found", StringComparison.OrdinalIgnoreCase);
+                var gone = JobErrors.Status(e) == 404 || (e.Body ?? e.Message).Contains("not found", StringComparison.OrdinalIgnoreCase);
                 if (!gone) throw new RestorePauseException(JobErrors.Reason(e));
             }
         }

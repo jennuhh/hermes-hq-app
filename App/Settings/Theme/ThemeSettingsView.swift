@@ -925,7 +925,13 @@ private struct SkinCard: View {
     var isSelected: Bool
     var action: () -> Void
 
-    private var spokenLabel: String { [skin.label, skin.onlyModeTag, skin.description].compactMap { $0 }.joined(separator: ", ") }
+    /// [openclaw-themes] Claw draws the app's standard look in Native (`SkinCatalog.isDefault`), so its card says so
+    /// there rather than promising coral it doesn't paint.
+    static let clawNativeNote = "The standard look; coral and teal in the OpenClaw Look"
+    private var blurb: String {
+        skin.id == SkinCatalog.openClawDefaultID && !Theme.shared.state.desktopLook ? Self.clawNativeNote : skin.description
+    }
+    private var spokenLabel: String { [skin.label, skin.onlyModeTag, blurb].compactMap { $0 }.joined(separator: ", ") }
 
     private var name: some View { Text(skin.label).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel) }
 
@@ -979,7 +985,7 @@ private struct SkinCard: View {
                             .accessibilityHidden(true)
                     }
                 }
-                Text(skin.description).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                Text(blurb).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     .lineLimit(3).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             }
             .padding(dp(12))

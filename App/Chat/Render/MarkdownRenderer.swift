@@ -102,8 +102,6 @@ nonisolated struct RenderedMarkdown: @unchecked Sendable {
 /// Colours that differ between your bubble and a bot's.
 nonisolated struct MarkdownTheme: @unchecked Sendable, Hashable {
     let text: UIColor
-    /// [type-mac-light] Ink for headings and bold emphasis (full `label` contrast against softened body prose on Mac).
-    var emphasisText: UIColor
     let secondary: UIColor
     let marker: UIColor
     let link: UIColor
@@ -113,11 +111,11 @@ nonisolated struct MarkdownTheme: @unchecked Sendable, Hashable {
 
     // A list's bullets and numbers in the secondary ink: the tertiary one was about 2:1 on a white page and less on a
     // bot's grey bubble (2026-10-29 screenshot review).
-    static let bot = MarkdownTheme(text: ChatPalette.replyText, emphasisText: ChatPalette.label, secondary: ChatPalette.label2, marker: ChatPalette.label2,
+    static let bot = MarkdownTheme(text: ChatPalette.label, secondary: ChatPalette.label2, marker: ChatPalette.label2,
                                    link: ChatPalette.tintText, underlineLinks: false,
                                    inlineCodeFill: ChatPalette.inlineCodeFill, variant: 0)
     /// Extension slash command output (spec 1x §8.4): secondary ink matching built-in slash rows, tint links.
-    static let slash = MarkdownTheme(text: ChatPalette.label2, emphasisText: ChatPalette.label2, secondary: ChatPalette.label2, marker: ChatPalette.label2,
+    static let slash = MarkdownTheme(text: ChatPalette.label2, secondary: ChatPalette.label2, marker: ChatPalette.label2,
                                      link: ChatPalette.tintText, underlineLinks: false,
                                      inlineCodeFill: ChatPalette.inlineCodeFill, variant: 2)
     /// [theme review M2] Your bubble's quotes, table headers and list markers: its time colour, moved toward your text's
@@ -135,7 +133,7 @@ nonisolated struct MarkdownTheme: @unchecked Sendable, Hashable {
     // bubble is light with dark words, where a fixed white box couldn't be seen). [bubble-ink] Where that would leave the
     // code's words under 4.5:1 (a white box under white words: the default blue's code was 4.25:1), it is a shade the
     // other way instead (`ThemeMath.inlineCodeBox`).
-    static let me = MarkdownTheme(text: ChatPalette.meText, emphasisText: ChatPalette.meText, secondary: meSecondary, marker: meSecondary,
+    static let me = MarkdownTheme(text: ChatPalette.meText, secondary: meSecondary, marker: meSecondary,
                                   link: ChatPalette.meText, underlineLinks: true,
                                   inlineCodeFill: UIColor { @Sendable traits in
                                       func rgba(_ colour: UIColor) -> RGBA {
@@ -441,11 +439,9 @@ nonisolated private struct BlockBuilder {
             ctx.bold = true
             let text = inlineText(h.children, ctx)
             if text.length == 0 { return }
-            // Optical heading tracking: gentle tightening so headings breathe cleanly across iOS, iPad, and Mac.
-            let trackingFactor: CGFloat = level == 1 ? -0.005 : level == 2 ? -0.002 : 0
-            if trackingFactor != 0 {
-                text.addAttribute(.kern, value: font.pointSize * trackingFactor, range: NSRange(location: 0, length: text.length))
-            }
+            // Sand optical tracking & 2 pt even line-height grid for Markdown headings.
+            let trackingFactor: CGFloat = level == 1 ? -0.015 : level == 2 ? -0.012 : -0.008
+            text.addAttribute(.kern, value: font.pointSize * trackingFactor, range: NSRange(location: 0, length: text.length))
             let line = ceil((font.pointSize * 1.28) / 2) * 2
             appendParagraph(text, font: font, lineHeight: line, before: gapBefore((font.pointSize * 1.2).rounded()),
                             after: (font.pointSize * 0.4).rounded())
@@ -1066,17 +1062,15 @@ nonisolated private struct BlockBuilder {
         } else {
             // A set font (headings, table cells) still takes bold and italic from the markup.
             let weight = (font.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any])?[.weight] as? CGFloat ?? 0
-            // [type] Calm emphasis: matches `ChatStyle.bodyBold` (medium on Mac, semibold on iOS).
-            let targetWeight: UIFont.Weight = DeviceWord.isMac ? .medium : .semibold
-            if ctx.bold && weight < targetWeight.rawValue { font = ChatStyle.weighted(font, targetWeight) }
+            // [type] Calm emphasis: semibold, as `ChatStyle.bodyBold`.
+            if ctx.bold && weight < UIFont.Weight.semibold.rawValue { font = ChatStyle.weighted(font, .semibold) }
             var traits = font.fontDescriptor.symbolicTraits
             if ctx.italic { traits.insert(.traitItalic) }
             if traits != font.fontDescriptor.symbolicTraits, let d = font.fontDescriptor.withSymbolicTraits(traits) {
                 font = UIFont(descriptor: d, size: font.pointSize)
             }
         }
-        let ink = ctx.color ?? (ctx.bold ? theme.emphasisText : theme.text)
-        var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
+        var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ctx.color ?? theme.text]
         if ctx.strike { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         if let dest = ctx.dest { attrs[.markdownDestination] = dest }   // [morepages]
         if let link = ctx.link {

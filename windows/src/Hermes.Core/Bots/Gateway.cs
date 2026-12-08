@@ -17,8 +17,6 @@ public interface IListsGateway
 {
     /// The account the device state is kept under.
     string AccountId { get; }
-    /// [v1.0.0] True when the connected gateway advertised `ClientCapabilitiesResult.project_sessions_paging`.
-    bool SupportsProjectSessionsPaging => false;
     Task<JsonNode> CallAsync(string method, JsonObject parameters, TimeSpan timeout, CancellationToken ct = default);
     Task<RestAnswer> RestAsync(HttpMethod method, string path, IEnumerable<KeyValuePair<string, string>>? query = null,
         JsonNode? body = null, CancellationToken ct = default);
@@ -28,7 +26,6 @@ public sealed class ClientGateway(HermesClient client) : IListsGateway
 {
     public HermesClient Client { get; } = client;
     public string AccountId => Client.AccountId;
-    public bool SupportsProjectSessionsPaging => Client.Rpc.SupportsProjectSessionsPaging;
 
     public Task<JsonNode> CallAsync(string method, JsonObject parameters, TimeSpan timeout, CancellationToken ct = default) =>
         Client.Rpc.RequestAsync(method, parameters, timeout, ct);

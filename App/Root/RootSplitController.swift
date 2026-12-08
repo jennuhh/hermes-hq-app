@@ -44,10 +44,7 @@ final class RootSplitController: UIViewController {
         if let dragWidth { return dragWidth }
         let narrow = window < Self.narrowWindow
         let saved = UserDefaults.standard.double(forKey: narrow ? Self.narrowListWidthKey : Self.listWidthKey)
-        // Keep the 3-column Sessions Queue comfortably legible (320-360pt on Mac) instead of collapsing to 246pt.
-        let floor: CGFloat = MacIdiom.on ? 320 : PaneLayout.narrowSidebar
-        let fallback: CGFloat = narrow ? floor : (MacIdiom.on ? 360 : MacIdiom.pt(440))
-        return saved > 0 ? max(floor, saved) : fallback
+        return saved > 0 ? saved : narrow ? PaneLayout.narrowSidebar : MacIdiom.pt(440)   // [mac-idiom] window points (MacSavedWidth)
     }
     /// [mac] The tabs, down the window's leading edge (App/Mac/MacSidebar.swift); the panes share what is left.
     private(set) lazy var macSidebar = MacSidebar(tabs: tabs)
@@ -193,6 +190,7 @@ final class RootSplitController: UIViewController {
         #endif
         tabs.didMove(toParent: self)
         detail.didMove(toParent: self)
+        syncOpenClawRoot()
         #if targetEnvironment(macCatalyst)
         addChild(inspector)
         inspector.view.autoresizingMask = []
@@ -261,6 +259,46 @@ final class RootSplitController: UIViewController {
         super.viewWillLayoutSubviews()
         // In the same pass as the size change, before the children lay out: no frame shows a half state.
         applyLayout()
+        layoutOpenClawRoot()
+    }
+
+    /// Mounts or removes the OpenClaw-native workspace root over the split shell when the active
+    /// gateway is OpenClaw, leaving Hermes gateways completely untouched.
+    func syncOpenClawRoot() {
+        guard isViewLoaded else { return }
+        for child in children where child is OpenClawRootController && child !== tabs.openClawRoot {
+            child.willMove(toParent: nil)
+            child.view.removeFromSuperview()
+            child.removeFromParent()
+        }
+        guard let oc = tabs.openClawRoot else { return }
+        if oc.parent !== self {
+            if oc.parent != nil {
+                oc.willMove(toParent: nil)
+                oc.view.removeFromSuperview()
+                oc.removeFromParent()
+            }
+            addChild(oc)
+            view.addSubview(oc.view)
+            oc.didMove(toParent: self)
+        }
+        layoutOpenClawRoot()
+    }
+
+    private func layoutOpenClawRoot() {
+        guard let oc = tabs.openClawRoot, oc.parent === self else { return }
+        #if targetEnvironment(macCatalyst)
+        let hiddenForSettings = isShowingMacSettings
+        oc.view.isHidden = hiddenForSettings
+        if !hiddenForSettings {
+            oc.view.frame = windowRect
+            view.bringSubviewToFront(oc.view)
+        }
+        #else
+        oc.view.isHidden = false
+        oc.view.frame = windowRect
+        view.bringSubviewToFront(oc.view)
+        #endif
     }
 
     #if targetEnvironment(macCatalyst)
@@ -794,6 +832,7 @@ final class RootSplitController: UIViewController {
     /// The tabs were made again for another gateway (`MainTabController.installTabs(fresh:)`): a chat belonged to the
     /// old one; Settings pages read the current gateway and stay (a switch lands on the page it was made from).
     func tabsRebuilt() {
+        syncOpenClawRoot()
         #if targetEnvironment(macCatalyst)
         if let currentSettings = macSettings {
             let section = currentSettings.state.selected
@@ -1019,7 +1058,9 @@ final class RootSplitController: UIViewController {
     private static let wholePages: Set<String> = ["more-usage.page", "spawn-tree.page", "starmap.page", "command-center.page"]
     private static func isWholePage(_ page: UIViewController) -> Bool {
         switch page {
-        // Option 1A: Sessions stays in the 3-column split (MacSidebar | Sessions Queue | Live Chat) instead of stretching full-width.
+        // Sessions uses the browsing area until a conversation opens. The saved divider width is
+        // used again by the split view as soon as it has a detail to display.
+        case is SessionsViewController: true
         case is PluginWebPageController, is TerminalViewController: true
         case let kanban as KanbanViewController: kanban.isBoard   // [mac-tools] the board of columns
         case let files as MoreWorkspaceController: files.isTable  // [mac-tools] Files' and Changes' table, until a file opens beside it

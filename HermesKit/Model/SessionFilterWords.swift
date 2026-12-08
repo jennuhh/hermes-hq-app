@@ -185,13 +185,11 @@ nonisolated struct SessionProjectPill: Hashable, Sendable, Identifiable {
     /// The first of its states in rank order (`quiet` with none).
     var state: SessionProjectState { SessionProjectState.allCases.first(where: states.contains) ?? .quiet }
 
-    /// A status pill (Needs You, Working, New, Done) keeps the projects it stands for.
+    /// A status pill (New, Working) beside the project pills keeps the projects it stands for.
     func matches(_ chip: SessionStatusChip) -> Bool {
         switch chip {
-        case .needsYou: states.contains(.needsYou)
+        case .new: states.contains(.needsYou) || states.contains(.ready)
         case .working: states.contains(.working)
-        case .new: states.contains(.ready)
-        case .done: archived
         }
     }
 }
@@ -217,8 +215,6 @@ nonisolated struct SessionFilterState: Hashable, Sendable {
     var hasUnread = false
     /// Stock OpenClaw gateway: hides Hermes-only Projects, Outside Chats, and Archived controls.
     var openClaw = false
-    /// Whether the horizontal bot strip is drawn on Chats (iPhone/iPad: true; Mac uses the named Bots dropdown).
-    var hasBotStrip = true
 }
 
 nonisolated enum SessionFilterWords {
@@ -394,8 +390,6 @@ nonisolated enum SessionFilterAction: Hashable, Sendable {
     case archived
     /// [sessions-fresh] Show › Bot Faces.
     case botFaces
-    /// Show › Bot Names in Bar (horizontal Chats bot strip).
-    case botStripNames
     /// Show › Project Chats in Recent.
     case projectChatsInRecent
     /// [chats-projects] Show › Projects (the Chats side's projects).
@@ -496,9 +490,6 @@ nonisolated enum SessionFilterMenuModel {
         if prefs.recentRows, (!state.openClaw || state.botCount > 1) {
             faces.append(check("sessions.filter.faces", "Bot Faces", prefs.botFaces, .botFaces, symbol: "face.smiling"))
         }
-        if state.hasBotStrip, state.botCount > 1, prefs.pills == .bots {
-            faces.append(check("sessions.filter.botstripnames", "Bot Names in Bar", prefs.botStripNames, .botStripNames, symbol: "person.text.rectangle"))
-        }
         // [chats-projects] Projects (off by default) brings the projects back above Recent; Project Chats in Recent
         // shows only while it is on (with no projects above it, Recent holds every chat whatever it says).
         if !state.openClaw, SessionListPipeline.isFresh(prefs) {
@@ -546,12 +537,12 @@ nonisolated enum SessionFilterApply {
         switch action {
         case .sort(let value): state.prefs.sortBy = value
         case .group(let value):
-            // Composable Chats <-> Projects scope: switching to Projects preserves the picked bot (Row 1 carries an
-            // All Bots dropdown), while leaving a project page back to Chats clears the project filter.
+            // [project-pills] Into or out of Group By Project the pills change: the pick the old pills made goes with
+            // them (a bot pill's bot, or a project pill's project), as it would narrow the list with no lit pill.
             let was = state.prefs.pills
             state.prefs.groupBy = value
-            if state.prefs.pills != was, state.prefs.pills == .bots {
-                state.prefs.projectFilter = []
+            if state.prefs.pills != was {
+                if state.prefs.pills == .projects { state.botFilter = nil } else { state.prefs.projectFilter = [] }
             }
         case .detail(.preview) where state.prefs.recentRows: state.prefs.recentPreview.toggle()
         case .detail(let value): state.prefs.rowDetail.formSymmetricDifference([value])
@@ -562,7 +553,6 @@ nonisolated enum SessionFilterApply {
         case .outside: state.showOutsideChats.toggle()
         case .archived: state.prefs.showArchived.toggle()
         case .botFaces: state.prefs.botFaces.toggle()
-        case .botStripNames: state.prefs.botStripNames.toggle()
         case .projectChatsInRecent: state.prefs.projectChatsInRecent.toggle()
         case .showProjects: state.prefs.showProjects.toggle()
         case .clear: clear(&state)

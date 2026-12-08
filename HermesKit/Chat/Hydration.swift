@@ -591,13 +591,11 @@ nonisolated enum Hydration {
     /// Mac's two sends at 1:47 PM read only "Your request was not processed" (log study 2026-10-28). The plain notice
     /// keeps its first sentence (the reason replaces "send it again"); the partial one keeps its warning whole.
     static func failedTurnWords(_ content: String, metadata: [String: JSONValue]?) -> String {
-        let surfaceObj = metadata?["error_surface"]?.looseObject
-        let parsedSurface = ChatErrorSurface.parse(metadata?["error_surface"],
-                                                   fallbackCode: metadata?["code"]?.nonEmptyString)
-        guard var reason = surfaceObj?["message"]?.nonEmptyString ?? metadata?["error"]?.nonEmptyString ?? parsedSurface?.recoveryNote else { return content }
+        let surface = metadata?["error_surface"]?.looseObject
+        guard var reason = surface?["message"]?.nonEmptyString ?? metadata?["error"]?.nonEmptyString else { return content }
         reason = ChatText.trimmed(reason.replacingOccurrences(of: #"^HTTP \d{3}:\s*"#, with: "", options: .regularExpression))
         if reason.count > 300 { reason = String(reason.prefix(299)) + "…" }
-        let who = surfaceObj?["provider_label"]?.nonEmptyString ?? surfaceObj?["provider"]?.nonEmptyString
+        let who = surface?["provider_label"]?.nonEmptyString ?? surface?["provider"]?.nonEmptyString
         let text = ChatText.trimmed(content)
         let lead = text.hasPrefix("Your request was not processed.") ? "Your request was not processed." : text
         return "\(lead) \(who.map { "\($0) said: " } ?? "")\(reason)"

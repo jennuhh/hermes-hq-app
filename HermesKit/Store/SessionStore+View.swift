@@ -86,25 +86,21 @@ extension SessionStore {
         apply(state)
     }
 
-    /// [sessions-fresh] A status chip (Needs You, Working, New, Done), or nil (All). Never stored; the page is read
-    /// deeper as for a filter (and loads archived chats when Done is picked).
+    /// [sessions-fresh] The New or Working chip, or nil (All). Never stored; the page is read deeper as for a filter.
     func setStatusChip(_ chip: SessionStatusChip?) {
         guard chip != statusChip else { return }
         let wasDeep = wantsDeepRead
         statusChip = chip
         AppLog.trace("sessions", "status chip: \(chip?.rawValue ?? "none")")
         onChange?()
-        if chip == .done, archivedLoadState == .idle {
-            Task { [weak self] in _ = await self?.loadArchived() }
-        }
         if wantsDeepRead, !wasDeep, lastFullLimit < Self.deepRecentsLimit { readInFull() }
     }
 
-    /// [mac-scope-menu] Each bot's live triage counts (Needs You, Working, New) across projects, for the bot face strip & menus.
+    /// [mac-scope-menu] Each bot's New and Working counts (every project's), for the Mac's bot menu.
     var botChipCounts: [String: [SessionStatusChip: Int]] {
         var out: [String: [SessionStatusChip: Int]] = [:]
         for session in sessions {
-            for chip in SessionStatusChip.liveChips where SessionListPipeline.matches(chip, session) {
+            for chip in SessionStatusChip.allCases where SessionListPipeline.matches(chip, session) {
                 out[session.profile, default: [:]][chip, default: 0] += 1
             }
         }
@@ -113,7 +109,7 @@ extension SessionStore {
 
     /// [sessions-fresh] The chips' counts under the bot chip.
     var chipCounts: [SessionStatusChip: Int] {
-        SessionListPipeline.chipCounts(SessionListInput(live: sessions, archived: archivedSessions, prefs: view, botFilter: botFilter,
+        SessionListPipeline.chipCounts(SessionListInput(live: sessions, prefs: view, botFilter: botFilter,
                                                         projectsByProfile: projectsByProfile,
                                                         projects: view.pills == .projects ? projectEntries(bot: botFilter) : [],
                                                         archivedProjects: archivedProjects, keptProjects: keptProjects))
@@ -386,7 +382,7 @@ extension SessionStore {
                                                     codingProjects: Set(device.codingProjects.filter(\.value).keys),
                                                     projectPRState: projectPRFilter.flatMap { view.projectFilter == [$0.key] && isCodingProject($0.key) ? $0.state : nil },
                                                     projectPipelineBucket: projectPipelineFilter.flatMap { view.projectFilter == [$0.key] && isCodingProject($0.key) ? $0.bucket : nil },
-                                                    liveUnderProjects: false, now: now, calendar: calendar))
+                                                    liveUnderProjects: projectRowsOpenPages, now: now, calendar: calendar))
     }
 
     // MARK: - Hand-picked orders [manual-order]

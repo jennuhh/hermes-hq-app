@@ -207,7 +207,7 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
         card.contentView.addSubview(head)
 
         pagesScroll.translatesAutoresizingMaskIntoConstraints = false
-        pagesScroll.showsVerticalScrollIndicator = false
+        pagesScroll.showsVerticalScrollIndicator = true
         pagesScroll.alwaysBounceVertical = false
         pagesScroll.keyboardDismissMode = .none
         pagesScroll.onResize = { [weak self] in self?.keepFieldInView() }

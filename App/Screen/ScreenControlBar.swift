@@ -374,7 +374,8 @@ final class ScreenKeysScrollView: UIScrollView {
         guard now != overflows else { return }
         overflows = now
         lane.constant = now ? ScrollBarLane.height : 0
-        showsHorizontalScrollIndicator = false
+        showsHorizontalScrollIndicator = now
+        if now { flashScrollIndicators() }
     }
 }
 

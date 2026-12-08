@@ -450,12 +450,12 @@ struct HQScaledRoot<Content: View>: View {
 
     var body: some View {
         #if targetEnvironment(macCatalyst)
-        content.font(.hq(.body)).scrollIndicators(.hidden).modifier(SoftEdgeOnlyScrolled(on: softEdgeOnlyScrolled)).modifier(HQMacLabelGap.Applied()).modifier(HQPadMenuStyle.Applied())
+        content.font(.hq(.body)).modifier(SoftEdgeOnlyScrolled(on: softEdgeOnlyScrolled)).modifier(HQMacLabelGap.Applied()).modifier(HQPadMenuStyle.Applied())
         #else
         // [ui-sizing 2026-11-09] The iPhone and iPad too, now that UI Scale reaches the iOS look there: at 150 % a row's
         // own title stayed 17 pt under a 25 pt subtitle (Providers, Bot Info, Settings), and in the Desktop Look it was
         // 17 pt beside the look's 15. At 100 % in the iOS look nothing is set, so every page is as it was.
-        content.font(HQListText.scaledRoot ? .hq(.body) : nil).scrollIndicators(.hidden)
+        content.font(HQListText.scaledRoot ? .hq(.body) : nil)
         #endif
     }
 

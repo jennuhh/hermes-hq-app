@@ -235,25 +235,23 @@ enum MacGlassShell {
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
         // [mac-ui-audit 2026-12-04] Owner: the Hermes look is "all see-through, like Native" too. Its replies are
         // plain words, so its card keeps a little more body (`canvasSurfaceColor`).
-        let noSkin = set.state.skinID == SkinCatalog.defaultID || set.state.skinID == SkinCatalog.iosID
+        let noSkin = SkinCatalog.isDefault(set.state.skinID) || set.state.skinID == SkinCatalog.iosID
         return noSkin && (set.state.desktopLook || !set.state.appliedPlainReplies)
     }
 
-    /// [mac-inside-glass] [type-mac-light] A whisper-light neutral reply tint on the Mac canvas: softly separates bot
-    /// replies from the page without drawing heavy grey slabs (dark `#1B1B1B` @ 80 % over `#161616`, light `#F7F7F7` @
-    /// 92 % over `#FFFFFF` on default skins; softened `botBubble` on custom skins).
+    /// [mac-inside-glass] A reply's neutral bubble on the canvas: derives from `botBubble` on custom skins, and uses
+    /// Sand's pure neutral agent fill (`#1F1F1F` dark / `#F2F2F2` light) with zero cool-blue tint on default skins.
     nonisolated static let replyFrostColor = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
         if !set.isDefaultSkin {
             let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
-            return set.tokens(dark: dark, increaseContrast: high).botBubble.uiColor.withAlphaComponent(dark ? 0.80 : 0.92)
+            return set.tokens(dark: dark, increaseContrast: high).botBubble.uiColor.withAlphaComponent(dark ? 0.86 : 0.90)
         }
-        return dark ? UIColor(white: 27 / 255, alpha: 0.80)
-                    : UIColor(white: 247 / 255, alpha: 0.92)
+        return dark ? UIColor(white: 31 / 255, alpha: 0.92)
+                    : UIColor(white: 242 / 255, alpha: 0.92)
     }
-    /// [type-mac-light] Borderless on default skins at normal contrast so bot bubbles stay airy instead of boxed;
-    /// custom skins keep a whisper hairline.
+    /// Whisper-quiet 0.5pt hairline edge around reply bubbles (Sand quaternary translucent: 6% ink).
     nonisolated static let replyFrostEdge = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
@@ -261,7 +259,7 @@ enum MacGlassShell {
             let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
             return set.tokens(dark: dark, increaseContrast: high).strokeTertiary.uiColor
         }
-        return .clear
+        return dark ? UIColor(white: 245 / 255, alpha: 0.06) : UIColor(white: 28 / 255, alpha: 0.06)
     }
     /// Elevated composer input surface (`#1F1F1F` dark / `#FFFFFF` light on default skins; `elevated` on custom skins).
     nonisolated static let composerFrostColor = UIColor { @Sendable traits in

@@ -74,15 +74,16 @@ private func defaults() -> UserDefaults {
         store.setSide(.hermes)
         suite.set("oc-miami", forKey: ThemeStore.Key.skin)
         #expect(store.load().skinID == "nous")
-        // An OpenClaw skin id is never the standard Nous look — Claw paints its own OpenClaw palette in both Native
-        // and OpenClaw Look (owner 2026-12-07).
+        // An OpenClaw skin id is never Nous’s.
         var state = ThemeState(skinID: "oc-claw")
         state.side = .openClaw
         #expect(state.skin.id == "oc-claw" && state.skinID != SkinCatalog.defaultID)
         #expect(ThemeState(skinID: "retired", side: .openClaw).skin.id == "oc-claw")
-        #expect(!Theme.isStandard(state) && !ThemeResolver.resolve(state).isStandardLook)
-        #expect(!ThemeResolver.resolve(state).groupedPageIsSystem)
-        #expect(ThemeResolver.resolve(state).tokens(dark: false).tint != ThemeResolver.resolve(ThemeState()).tokens(dark: false).tint)
+        // [openclaw-themes] Claw, the side's default, is the standard look in Native (an OpenClaw user who never
+        // picked keeps the app they had); it paints only in the OpenClaw Look, and any other OpenClaw pick paints.
+        #expect(Theme.isStandard(state) && ThemeResolver.resolve(state).isStandardLook)
+        #expect(ThemeResolver.resolve(state).groupedPageIsSystem)
+        #expect(ThemeResolver.resolve(state).tokens(dark: false).tint == ThemeResolver.resolve(ThemeState()).tokens(dark: false).tint)
         state.desktopLook = true
         #expect(!Theme.isStandard(state) && !ThemeResolver.resolve(state).isStandardLook)
         #expect(ThemeResolver.resolve(state).tokens(dark: true).page != ThemeResolver.resolve(ThemeState()).tokens(dark: true).page)

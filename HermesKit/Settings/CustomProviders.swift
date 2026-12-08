@@ -137,12 +137,8 @@ nonisolated struct CustomProviderDraft: Sendable, Equatable {
     var models: [String] = []
     var modelDetails: [JSONValue] = []
     var mode: CustomProviderMode = .automatic
-    /// Typed digits; "" clears a saved pin on v1.0.0 (`context_length: null`) when editing a provider that had one.
+    /// Typed digits; "" keeps what is saved (Hermes has no way to clear it).
     var contextLength = ""
-    /// [v1.0.0] Tracks whether the edited provider previously had a stored `context_length` pin.
-    var hadContextLength = false
-    /// [v1.0.0] Explicit override to send `"context_length": null` even when constructed without an existing provider.
-    var clearContextLength = false
     var discoverModels = true
     /// A new key, typed; "" sends none (the saved one stays).
     var key = ""
@@ -162,7 +158,6 @@ nonisolated struct CustomProviderDraft: Sendable, Equatable {
         models = provider.models
         mode = provider.mode
         contextLength = provider.contextLength.map(String.init) ?? ""
-        hadContextLength = provider.contextLength != nil
         discoverModels = provider.discoverModels
     }
 
@@ -240,11 +235,7 @@ nonisolated struct CustomProviderDraft: Sendable, Equatable {
         } else if removeKey {
             body["api_key"] = ""
         }
-        if let context = contextValue {
-            body["context_length"] = .number(Double(context))
-        } else if clearContextLength || (!isNew && hadContextLength && Self.trim(contextLength).isEmpty) {
-            body["context_length"] = .null
-        }
+        if let context = contextValue { body["context_length"] = .number(Double(context)) }
         // Not the models Test Connection found: Hermes keeps the saved list and adds the default itself, and a service's
         // whole catalogue (hundreds of ids) would be written into config.yaml. Only the default's routing goes, so an
         // alias (`gpt-5.6-sol-high`) is saved as what it stands for; a plain model (a row with only its id) sends none.

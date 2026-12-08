@@ -20,8 +20,7 @@ extension LiveChatSession: ChatSendQueueing {}
 
 extension LiveChatSession: ChatQueueResuming {
     func resumeQueue() {
-        guard (isQueueParked && !queuedMessages.isEmpty) || serverQueueHeld else { return }
-        resumeServerQueue()
+        guard isQueueParked, !queuedMessages.isEmpty else { return }
         unparkQueue()
         changes.markState()
         scheduleFlush()

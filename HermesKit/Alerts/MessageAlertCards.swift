@@ -11,8 +11,8 @@
 // 1. Structured tool calls (`notify_message`, `slack_notification`, `notification_card`, `email_notification`,
 //    `calendar_alert`, `github_notification`, `incident_alert`, …) with full metadata, facts, attachments, reactions,
 //    thread context, permalink, and tailored actions (Reply / Respond / Investigate / Follow Up / custom / read-only).
-// 2. High-confidence plain-text extraction (single alert or multi-alert digest batch) on settled assistant replies,
-//    so existing bots render rich cards immediately without misclassifying ordinary prose or duplicating cron hand-offs.
+// 2. High-confidence plain-text extraction (single alert or multi-alert digest batch) on settled assistant replies and
+//    cron deliveries, so existing bots render rich cards immediately without misclassifying ordinary prose.
 // 3. Plugin cards (`display_kind: "plugin_card"`) carrying alert directives or known notification plugin payloads.
 //
 // Everything reads the transcript alone, so cards stay identical across relaunches and devices. Quick actions go back
@@ -321,7 +321,6 @@ nonisolated enum MessageAlertCards {
 
         // Email
         ServiceDef(canonical: "Gmail", aliases: ["gmail", "google mail"], hosts: ["mail.google.com"], category: .email, defaultAction: .reply),
-        ServiceDef(canonical: "Spark", aliases: ["spark", "spark mail"], hosts: ["sparkmailapp.com"], category: .email, defaultAction: .reply),
         ServiceDef(canonical: "Outlook", aliases: ["outlook", "microsoft outlook"], hosts: ["outlook.office.com", "outlook.office365.com", "outlook.live.com"], category: .email, defaultAction: .reply),
         ServiceDef(canonical: "Apple Mail", aliases: ["apple mail", "icloud mail"], hosts: [], category: .email, defaultAction: .reply),
         ServiceDef(canonical: "Email", aliases: ["email", "mail"], hosts: [], category: .email, defaultAction: .reply),
@@ -380,7 +379,7 @@ nonisolated enum MessageAlertCards {
 
     /// Alias pattern sorted longest-first so `"google calendar"` / `"microsoft teams"` match before `"calendar"` / `"teams"`.
     private static let plainServiceAlternation: String = {
-        let excludedBareAliases: Set<String> = ["x", "text", "mail", "front", "monday", "phone", "signal", "spark"]
+        let excludedBareAliases: Set<String> = ["x", "text", "mail", "front", "monday", "phone", "signal"]
         let all = services.flatMap(\.aliases)
             .filter { !excludedBareAliases.contains($0) }
             .sorted { $0.count > $1.count }
@@ -821,12 +820,12 @@ nonisolated enum MessageAlertCards {
     )
 
     private static let strongMessageCTARx = TRx(
-        #"^(?:open\s+(?:dm|direct\s+message|thread|message|email|mail)|open\s+in\s+(?:slack|gmail|spark|outlook|discord|teams|linear|github|jira|notion)|view\s+(?:alert|incident|pr|issue|ticket)|join\s+(?:zoom|meet|meeting|call))$"#,
+        #"^(?:open\s+(?:dm|direct\s+message|thread|message|email|mail)|view\s+(?:alert|incident|pr|issue|ticket)|join\s+(?:zoom|meet|meeting|call))$"#,
         [.caseInsensitive]
     )
 
     private static let naturalAlertCueRx = TRx(
-        #"\b(?:is\s+(?:waiting|asking|checking|looking|following\s+up)|waiting\s+(?:on|for)|pinged|messaged|dm['’]?d|dmed|replied|responded|followed\s+up|asked(?:\s+you|\s+about|\s+for|\s+in|\s+on)?|mentioned\s+you|tagged\s+you|sent\s+you|sent\s+an?\s+(?:dm|message|email|slack|note|file|link)|emailed(?:\s+(?:you|about|regarding|to|with|over))?|texted\s+you|left\s+(?:you\s+)?a\s+(?:comment|message|voicemail|note)|missed\s+(?:a\s+)?call|wants\s+to\s+know|needs\s+(?:your|a|the|it|to)|checking\s+in|reached\s+out|wrote\s+in|posted\s+in|starts?\s+in\s+\d+|starting\s+in\s+\d+|coming\s+up\s+in|requested\s+your\s+review|review\s+requested|assigned\s+(?:to\s+you|you)|build\s+failed|deploy(?:ment)?\s+failed|ci\s+failed|checks?\s+failed|alert\s+triggered|error\s+spike|is\s+down|outage|incident|dispute|chargeback|payment\s+failed)\b"#,
+        #"\b(?:is\s+waiting|waiting\s+(?:on|for)|pinged|messaged|dm['’]?d|dmed|replied|responded|followed\s+up|asked(?:\s+you|\s+about|\s+for|\s+in|\s+on)?|mentioned\s+you|tagged\s+you|sent\s+you|sent\s+an?\s+(?:dm|message|email|slack|note|file|link)|emailed\s+you|texted\s+you|left\s+(?:you\s+)?a\s+(?:comment|message|voicemail|note)|missed\s+(?:a\s+)?call|wants\s+to\s+know|needs\s+(?:your|a|the|it)|checking\s+in|reached\s+out|wrote\s+in|posted\s+in|starts?\s+in\s+\d+|starting\s+in\s+\d+|coming\s+up\s+in|requested\s+your\s+review|review\s+requested|assigned\s+(?:to\s+you|you)|build\s+failed|deploy(?:ment)?\s+failed|ci\s+failed|checks?\s+failed|alert\s+triggered|error\s+spike|is\s+down|outage|incident|dispute|chargeback|payment\s+failed)\b"#,
         [.caseInsensitive]
     )
 
@@ -836,7 +835,7 @@ nonisolated enum MessageAlertCards {
     )
 
     private static let naturalLeadPersonRx = TRx(
-        #"^(?:\*\*)?([A-Z][a-zA-Z'’-]+(?:\s+[A-Z][a-zA-Z'’-]+){0,2})(?:\*\*)?(?:\s*\([^()\n]{1,32}\))?\s+(?:is\s+(?:waiting|asking|checking|looking|following\s+up)|waiting|pinged|messaged|dm['’]?d|dmed|replied|responded|followed\s+up|asked|mentioned|tagged|sent|emailed|texted|left|wants|needs|reached\s+out|wrote|posted|requested|assigned|approved|commented|invited|called|just\s+(?:sent|emailed|messaged|pinged|replied|asked|posted|left|commented))\b"#
+        #"^(?:\*\*)?([A-Z][a-zA-Z'’-]+(?:\s+[A-Z][a-zA-Z'’-]+){0,2})(?:\*\*)?\s+(?:is\s+waiting|waiting|pinged|messaged|dm['’]?d|dmed|replied|responded|followed\s+up|asked|mentioned|tagged|sent|emailed|texted|left|wants|needs|reached\s+out|wrote|posted|requested|assigned|approved|commented|invited|called|just\s+(?:sent|emailed|messaged|pinged|replied|asked|posted|left|commented))\b"#
     )
 
     private static let nonPersonLeadWords: Set<String> = [
@@ -1002,16 +1001,6 @@ nonisolated enum MessageAlertCards {
            startsWithAlertIcon(lines[nextIdx].trimmingCharacters(in: .whitespaces)) {
             before = firstLine
             lines = Array(lines[nextIdx...])
-        }
-
-        // Strip a leading markdown list bullet (`- `, `• `, `* `) on a single-item alert block (e.g. bulleted digest items).
-        if let first = lines.first,
-           let bulletRange = first.range(of: #"^\s*(?:[-•]|\*(?!\*))\s+"#, options: .regularExpression),
-           !lines.dropFirst().contains(where: { $0.range(of: #"^\s*(?:[-•]|\*(?!\*))\s+"#, options: .regularExpression) != nil }) {
-            let stripped = String(first[bulletRange.upperBound...])
-            if !stripped.trimmingCharacters(in: .whitespaces).isEmpty {
-                lines[0] = stripped
-            }
         }
 
         let leadLine = lines[0].trimmingCharacters(in: .whitespaces)
@@ -1241,7 +1230,7 @@ nonisolated enum MessageAlertCards {
             }
         }
         for def in services {
-            for alias in def.aliases where alias.count >= 5 && alias != "email" && alias != "messages" && alias != "calendar" && alias != "signal" && alias != "phone" && alias != "front" && alias != "monday" && alias != "spark" {
+            for alias in def.aliases where alias.count >= 5 && alias != "email" && alias != "messages" && alias != "calendar" && alias != "signal" && alias != "phone" && alias != "front" && alias != "monday" {
                 if lower.contains(alias) { return def }
             }
         }
@@ -1297,75 +1286,6 @@ nonisolated enum MessageAlertCards {
                 if !prefix.isEmpty { remaining.append(prefix) }
                 if !remaining.isEmpty {
                     return (remaining, Link(title: trimmedLabel, url: url), isCTA)
-                }
-            }
-        }
-
-        // 4. Action link at the end of an earlier paragraph followed by 1–2 short linkless bot-commentary paragraphs
-        //    (e.g. alert summary ending in `[Open DM](https://acme.slack.com/...)` followed by a suggested-reply paragraph).
-        var paraRanges: [Range<Int>] = []
-        var pStart: Int?
-        for i in lines.indices {
-            if lines[i].trimmingCharacters(in: .whitespaces).isEmpty {
-                if let s = pStart {
-                    paraRanges.append(s..<i)
-                    pStart = nil
-                }
-            } else if pStart == nil {
-                pStart = i
-            }
-        }
-        if let s = pStart { paraRanges.append(s..<lines.count) }
-        if paraRanges.count >= 2 && paraRanges.count <= 3 {
-            for pIdx in stride(from: paraRanges.count - 2, through: 0, by: -1) {
-                let tailSlice = lines[paraRanges[pIdx + 1].lowerBound...]
-                let tailJoined = tailSlice.joined(separator: "\n")
-                guard !anyHTTPSURLRx.test(tailJoined) && !anyMarkdownLinkRx.test(tailJoined) else { break }
-
-                let endLineIdx = paraRanges[pIdx].upperBound - 1
-                var candidate = lines[endLineIdx].trimmingCharacters(in: .whitespaces)
-                if candidate.hasSuffix(").") { candidate.removeLast() }
-
-                var matched: (replacementLine: String?, link: Link)?
-                let cleanCand = cleanHeaderCandidate(candidate)
-                if let g = anyMarkdownLinkRx.groups(cleanCand), let whole = g[0], whole == cleanCand,
-                   let label = g[1], let rawURL = g[2], let url = https(rawURL),
-                   service(for: url) != nil {
-                    let trimmedLabel = label.trimmingCharacters(in: .whitespaces)
-                    if actionCTALabelRx.test(trimmedLabel) {
-                        matched = (nil, Link(title: trimmedLabel, url: url))
-                    }
-                } else if let lastMatch = anyMarkdownLinkRx.re.matches(in: candidate, range: NSRange(candidate.startIndex..., in: candidate)).last,
-                          let range = Range(lastMatch.range, in: candidate), range.upperBound == candidate.endIndex,
-                          let labelR = Range(lastMatch.range(at: 1), in: candidate),
-                          let urlR = Range(lastMatch.range(at: 2), in: candidate),
-                          let url = https(String(candidate[urlR])),
-                          service(for: url) != nil {
-                    let trimmedLabel = String(candidate[labelR]).trimmingCharacters(in: .whitespaces)
-                    if actionCTALabelRx.test(trimmedLabel) {
-                        let prefix = String(candidate[..<range.lowerBound])
-                            .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "·—–-")))
-                        matched = (prefix.isEmpty ? nil : prefix, Link(title: trimmedLabel, url: url))
-                    }
-                }
-
-                if let matched {
-                    var remaining = lines
-                    if let replacement = matched.replacementLine {
-                        remaining[endLineIdx] = replacement
-                    } else {
-                        remaining.remove(at: endLineIdx)
-                        if endLineIdx > 0 && endLineIdx < remaining.count,
-                           remaining[endLineIdx - 1].trimmingCharacters(in: .whitespaces).isEmpty,
-                           remaining[endLineIdx].trimmingCharacters(in: .whitespaces).isEmpty {
-                            remaining.remove(at: endLineIdx)
-                        }
-                    }
-                    while remaining.first?.trimmingCharacters(in: .whitespaces).isEmpty == true { remaining.removeFirst() }
-                    while remaining.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { remaining.removeLast() }
-                    if !remaining.isEmpty {
-                        return (remaining, matched.link, true)
-                    }
                 }
             }
         }
@@ -2593,14 +2513,22 @@ nonisolated enum MessageAlertCards {
         return found.text.isEmpty ? "Replied" : found.text
     }
 
-    /// Every alert present in `message` as `(rowId, alert)` pairs (pluginCard, tool calls, then settled assistant text).
-    /// Cron hand-off rows (`m.job != nil`) stay compact disclosure rows and are intentionally excluded so the bot's own
-    /// reply below is the single source of truth for alert cards.
+    /// Every alert present in `message` as `(rowId, alert)` pairs (tool calls first, then plain-text/cron/pluginCard).
     static func alerts(in message: ChatMessage) -> [(rowId: String, alert: Alert)] {
         if message.role == .system, let card = message.pluginCard {
             let text = message.parts.compactMap { if case .text(let t) = $0 { return t } else { return nil } }.joined(separator: "\n")
             if let alert = parsePluginCard(card, text: text) {
                 return [(rowId(messageId: message.id, suffix: "pcard"), alert)]
+            }
+            return []
+        }
+        if message.role == .user, message.sender != nil, message.job != nil {
+            let text = message.parts.compactMap { if case .text(let t) = $0 { return t } else { return nil } }.joined(separator: "\n")
+            if let batch = extractPlainTextBatch(text) {
+                if batch.alerts.count == 1 {
+                    return [(rowId(messageId: message.id, suffix: "cron"), batch.alerts[0])]
+                }
+                return batch.alerts.enumerated().map { (rowId(messageId: message.id, suffix: "cron_\($0.offset)"), $0.element) }
             }
             return []
         }

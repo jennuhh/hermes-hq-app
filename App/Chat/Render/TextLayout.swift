@@ -51,37 +51,13 @@ nonisolated final class TextKitLayout: @unchecked Sendable {
 
     func draw(at origin: CGPoint) {
         let range = manager.glyphRange(for: container)
-        #if targetEnvironment(macCatalyst)
-        // [type-mac-light] CoreGraphics font smoothing thickens SF Pro strokes on Retina Macs (especially light ink on
-        // dark bubbles); disabling it keeps drawn chat prose crisp and light.
-        if let ctx = UIGraphicsGetCurrentContext() {
-            ctx.saveGState()
-            ctx.setAllowsFontSmoothing(false)
-            ctx.setShouldSmoothFonts(false)
-            manager.drawBackground(forGlyphRange: range, at: origin)
-            manager.drawGlyphs(forGlyphRange: range, at: origin)
-            ctx.restoreGState()
-            return
-        }
-        #endif
         manager.drawBackground(forGlyphRange: range, at: origin)
         manager.drawGlyphs(forGlyphRange: range, at: origin)
     }
 
     /// [theme review C1] Only the glyphs, no backgrounds (Find redraws the matched words over their marks).
     func drawGlyphs(at origin: CGPoint) {
-        let range = manager.glyphRange(for: container)
-        #if targetEnvironment(macCatalyst)
-        if let ctx = UIGraphicsGetCurrentContext() {
-            ctx.saveGState()
-            ctx.setAllowsFontSmoothing(false)
-            ctx.setShouldSmoothFonts(false)
-            manager.drawGlyphs(forGlyphRange: range, at: origin)
-            ctx.restoreGState()
-            return
-        }
-        #endif
-        manager.drawGlyphs(forGlyphRange: range, at: origin)
+        manager.drawGlyphs(forGlyphRange: manager.glyphRange(for: container), at: origin)
     }
 
     /// MENUS (Find in chat): the line boxes a character range covers, in the text's own coordinates.

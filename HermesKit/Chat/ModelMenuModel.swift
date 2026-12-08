@@ -261,7 +261,7 @@ final class ModelMenuContext {
                                            providerName: model.providerName)
         let currentFav = prefs.isFavorite(model) || prefs.isFavorite(canonicalCurrent)
         return ModelMenuInput(current: model, recents: recents, favorites: favorites,
-                              reasoningLevels: caps?.reasoning == false || model.id.isEmpty ? [] : (caps?.supportedReasoningEfforts ?? ModelNames.reasoningEfforts),
+                              reasoningLevels: caps?.reasoning == false || model.id.isEmpty ? [] : ModelNames.reasoningEfforts,
                               reasoningCurrent: effort.isEmpty ? (profileDefaultEffort ?? ModelNames.defaultReasoningEffort) : effort,
                               canTurnOff: caps?.canDisableReasoning != false,
                               fastSupported: fast.supported, fastOn: fast.on, offline: offline,

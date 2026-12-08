@@ -46,15 +46,11 @@ nonisolated struct Blueprint: Hashable, Sendable, Codable, Identifiable {
     var description: String
     var category: String
     var fields: [BlueprintField]
-    /// [v1.0.0] Server-computed default values (`prefill`) from `GET /api/cron/blueprints`.
-    var prefill: [String: String]? = nil
 
     var id: String { key }
 
-    init(key: String, title: String, description: String = "", category: String = "", fields: [BlueprintField] = [],
-         prefill: [String: String]? = nil) {
+    init(key: String, title: String, description: String = "", category: String = "", fields: [BlueprintField] = []) {
         self.key = key; self.title = title; self.description = description; self.category = category; self.fields = fields
-        self.prefill = prefill
     }
 
     /// Lenient: a missing `fields` is an empty list, a wrong-typed entry is dropped, never fatal.
@@ -67,13 +63,6 @@ nonisolated struct Blueprint: Hashable, Sendable, Codable, Identifiable {
         category = json["category"]?.pgString ?? ""
         var seen = Set<String>()
         fields = (json["fields"]?.array ?? []).compactMap(BlueprintField.init(json:)).filter { seen.insert($0.name).inserted }
-        if let rawPrefill = json["prefill"]?.object {
-            var map: [String: String] = [:]
-            for (k, v) in rawPrefill {
-                if let s = v.pgString { map[k] = s }
-            }
-            prefill = map.isEmpty ? nil : map
-        }
     }
 
     static func list(_ json: JSONValue) -> [Blueprint] {
@@ -105,16 +94,11 @@ nonisolated enum JobBlueprints {
         field.type == "text" && exampleDefault.test((field.defaultValue ?? "").pgTrim)
     }
 
-    /// The form's first values: server `prefill` (v1.0.0) when supplied, else each field's default — except the deliver
-    /// slot's '' or 'origin' (the phone is not a chat a job can come from) → 'local', and an example default → ''.
+    /// The form's first values: each field's default, except the deliver slot's '' or 'origin' (the phone is not a
+    /// chat a job can come from) → 'local', and an example default → ''.
     static func initialValues(_ blueprint: Blueprint) -> [String: String] {
         var out: [String: String] = [:]
         for field in blueprint.fields {
-            if let prefilled = blueprint.prefill?[field.name] {
-                if field.name == deliverField && (prefilled.isEmpty || prefilled == "origin") { out[field.name] = "local" }
-                else { out[field.name] = prefilled }
-                continue
-            }
             let seeded = field.defaultValue ?? ""
             if field.name == deliverField && (seeded.isEmpty || seeded == "origin") { out[field.name] = "local" }
             else if isExampleDefault(field) { out[field.name] = "" }

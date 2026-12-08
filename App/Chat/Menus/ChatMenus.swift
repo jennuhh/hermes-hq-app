@@ -191,11 +191,15 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         out += bySlot[.browser] ?? []
         out += bySlot[.screen] ?? []
         out += bySlot[.phone] ?? []   // [phone-calls] Phone Call, with a connected samplehost key
-        // Always offer the bot's full chat list in a bot chat, regardless of whether the top strip is turned on.
-        if let botChats = botChatsEntry() {
-            let chats = UIAction(title: botChats.item.title, subtitle: botChats.item.subtitle,
-                                 image: UIImage(systemName: "bubble.left.and.bubble.right")) { _ in
-                botChats.open()
+        // The list must remain reachable even when there are no live tabs to draw.
+        if SessionStripPref.isOn, !isTaskChat, let live, live.isBotChat,
+           !(session is ChatRoomSurface), let screen, let app = host as? AppModel {
+            let profile = session.profile.isEmpty ? "default" : session.profile
+            let name = app.botStore?.bot(named: profile)?.name ?? session.title
+            let chats = UIAction(title: "Chats with \(name)", image: UIImage(systemName: "bubble.left.and.bubble.right")) {
+                [weak screen, weak app] _ in
+                guard let screen, let app else { return }
+                PhoneBotChats.present(from: screen, app: app)
             }
             chats.accessibilityIdentifier = "chat.more.bot-chats"
             out.append(chats)
@@ -327,45 +331,17 @@ final class ChatMenus: NSObject, ModelSwitchUI {
                                  favorites: ComposerModelCard.makeFavorites(from: state.favorites))
     }
 
-    /// [compact-composer] Summary and opener for "Chats with <Bot>" in a bot's own chat on iPhone/iPad (available even
-    /// when the optional top session strip is off).
-    private func botChatsEntry() -> (item: ComposerPlusMenu.BotChatsItem, open: () -> Void)? {
-        #if targetEnvironment(macCatalyst)
-        return nil
-        #else
-        guard !isTaskChat, let live, live.isBotChat,
-              !(session is ChatRoomSurface), let screen, let app = host as? AppModel else { return nil }
-        let profile = session.profile.isEmpty ? "default" : session.profile
-        let name = app.botStore?.bot(named: profile)?.name ?? session.title
-        let chats = SessionStrip.phoneChats(app: app, model: session)
-        let item = ComposerPlusMenu.BotChatsItem.summary(botName: name, chats: chats)
-        return (item, { [weak screen, weak app] in
-            guard let screen, let app else { return }
-            Haptics.play(.selection)
-            DispatchQueue.main.async { PhoneBotChats.present(from: screen, app: app) }
-        })
-        #endif
-    }
-
     /// [compact-composer] Native glass menu attached to the iOS/iPad full-capsule chat header pill: 1-tap Favorite
-    /// Models (with provider logos) + All Models… (direct 2-tap catalog search), Chats with <Bot> (in bot chats),
-    /// Thinking & Controls…, and Bot/Chat Info.
+    /// Models (with provider logos), Model & Thinking…, and Bot/Chat Info.
     func makeTitleMenu(infoTitle: String, onInfo: @escaping () -> Void) -> UIMenu {
         UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
             guard let self else { completion([]); return }
             let traits = self.screen?.traitCollection ?? .current
-            let botChats = self.botChatsEntry()
             let items = ComposerPlusMenu.titleMenuItems(
                 card: self.composerModelCard(),
                 infoTitle: infoTitle,
-                botChats: botChats?.item,
                 traits: traits,
                 pick: { [weak self] model in self?.pickFavoriteModel(model) },
-                openAllModels: { [weak self] in
-                    Haptics.play(.selection)
-                    DispatchQueue.main.async { self?.presentModelSheet(query: nil) }
-                },
-                openBotChats: botChats?.open,
                 openModel: { [weak self] in
                     Haptics.play(.selection)
                     DispatchQueue.main.async { self?.presentModelPanel() }
@@ -961,12 +937,8 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         let bot = host?.botInfo(for: screen.session, over: screen)?.name   // [model-scope] for "Change <Bot>'s default…"
         let anchor: UIView = ComposerStyle.isCompact ? (screen.composer.plusAnchor ?? screen.composer) : screen.composer.modelChip
         PanePopover.hangNext(on: anchor, arrow: .down, from: screen)   // [ipad-polish] off + (Compact) or model pill (Classic)
-        let sheet = ModelSheetViewController.make(context: context, query: query, bot: bot) { [weak screen] model in
-            Task { @MainActor in
-                _ = await switcher.switchModel(model)
-                screen?.composer.refreshModelChip()
-                screen?.refreshModelChrome()
-            }
+        let sheet = ModelSheetViewController.make(context: context, query: query, bot: bot) { model in
+            Task { await switcher.switchModel(model) }
         }
         MenusSheet.top(screen)?.present(sheet, animated: true)
         #endif

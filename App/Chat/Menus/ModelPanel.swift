@@ -299,22 +299,10 @@ final class ModelPanelView: UIView {
         tagPill.isAccessibilityElement = false
         switchButton.isAccessibilityElement = true
         switchButton.accessibilityTraits = [.button, .header]
+        switchButton.accessibilityHint = "Switches this chat's model"
         switchButton.accessibilityIdentifier = "model.panel.switch"
-        // [compact-composer] Favorite Models already live in the top header pill's glass menu, so tapping the model
-        // title inside ModelPanel opens All Models directly instead of a redundant nested menu. Classic mode keeps the
-        // Switch Model dropdown menu.
-        if ComposerStyle.isCompact {
-            switchChevrons.image = UIImage(systemName: "chevron.right")
-            switchButton.accessibilityHint = "Opens all models"
-            switchButton.showsMenuAsPrimaryAction = false
-            switchButton.menu = nil
-            switchButton.addTarget(self, action: #selector(allTapped), for: .touchUpInside)
-        } else {
-            switchChevrons.image = UIImage(systemName: "chevron.up.chevron.down")
-            switchButton.accessibilityHint = "Switches this chat's model"
-            switchButton.showsMenuAsPrimaryAction = true
-            switchButton.preferredMenuElementOrder = .fixed
-        }
+        switchButton.showsMenuAsPrimaryAction = true
+        switchButton.preferredMenuElementOrder = .fixed
         switchButton.pressed = { [weak self] down in
             guard let self else { return }
             HQMotion.animate(down ? 0.08 : 0.25) {
@@ -339,9 +327,7 @@ final class ModelPanelView: UIView {
         skipTile.note = "No prompts in this chat"
         skipTile.addTarget(self, action: #selector(skipTapped), for: .touchUpInside)
         skipTile.accessibilityIdentifier = "model.panel.skip"
-        if !ComposerStyle.isCompact {
-            switchButton.menu = switchMenu()
-        }
+        switchButton.menu = switchMenu()
         var opens: [String: (name: String, open: () -> Void)] = [
             "Price": ("Model Prices", { [weak self] in self?.handOff(to: self?.actions.openPrices ?? {}) }),
             "Plan": ("Usage & Limits", { [weak self] in self?.handOff(to: self?.actions.openUsage ?? {}) })]
@@ -1163,7 +1149,6 @@ extension ModelPanelView {
     }
     func debugTapClose() { closeButton.sendActions(for: .primaryActionTriggered) }
     var debugCloseButton: UIButton { closeButton }
-    var debugSwitchButton: UIButton { switchButton }
 
     /// Tests: the pieces stacked down the panel, in order (each a frame in the content's space).
     var debugPieces: [(name: String, view: UIView)] {

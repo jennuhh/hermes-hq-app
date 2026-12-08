@@ -297,36 +297,10 @@ nonisolated struct GatewaySettingsAPI: Sendable {
         return CustomProvider.list(answer)
     }
 
-    // MARK: Config validation issues (v1.0.0)
-
-    /// [v1.0.0] `GET /api/config/issues?profile=...`: startup `config.yaml` warnings/errors.
-    /// Returns `[]` cleanly on pre-v1.0.0 gateways (HTTP 404).
-    func configIssues() async throws -> [ConfigIssue] {
-        do {
-            return ConfigIssue.list(try await json("GET", "/api/config/issues", query: profileQuery))
-        } catch let error as HTTPError where error.status == 404 {
-            return []
-        }
-    }
-
     // MARK: RPC (vault, billing)
 
     func rpc(_ method: String, _ params: JSONValue = .object([:])) async throws -> JSONValue {
         try await client.call(method, params, timeout: .seconds(30))
-    }
-
-    /// [v1.0.0] Edits a local vault item in place (`vault.update`). Fields left out (including `password` inside
-    /// `secret`) preserve their stored values on the gateway.
-    @discardableResult
-    func updateVaultItem(id: String?, label: String? = nil, origin: String? = nil, secret: [String: JSONValue]? = nil) async throws -> String {
-        var params: [String: JSONValue] = [:]
-        if let profile, !profile.isEmpty { params["profile"] = .string(profile) }
-        if let id, !id.isEmpty { params["id"] = .string(id) }
-        if let label { params["label"] = .string(label) }
-        if let origin { params["origin"] = .string(origin) }
-        if let secret { params["secret"] = .object(secret) }
-        let answer = try await rpc("vault.update", .object(params))
-        return RosterText.trimmed(answer["id"]) ?? id ?? ""
     }
 }
 
@@ -374,10 +348,7 @@ nonisolated struct ModelProviderOption: Sendable, Hashable, Identifiable {
         for (id, entry) in value["capabilities"]?.object ?? [:] {
             caps[id] = ModelCapabilities(fast: entry["fast"]?.bool, reasoning: entry["reasoning"]?.bool,
                                          canDisableReasoning: entry["can_disable_reasoning"]?.bool,
-                                         daybreak: entry["daybreak"]?.bool,
-                                         ultrafast: entry["ultrafast"]?.bool,
-                                         contextWindow: entry["context_window"]?.int.flatMap { $0 > 0 ? $0 : nil },
-                                         reasoningEfforts: entry["reasoning_efforts"]?.array?.compactMap(\.string))
+                                         daybreak: entry["daybreak"]?.bool)
         }
         self.init(slug: slug, name: RosterText.trimmed(value["name"]) ?? slug, models: value["models"]?.array?.compactMap(\.string) ?? [],
                   capabilities: caps,

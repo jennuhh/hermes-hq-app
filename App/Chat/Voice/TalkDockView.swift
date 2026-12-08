@@ -55,7 +55,7 @@ class TalkGlassCard: UIView {
         let scroll = UIScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.alwaysBounceVertical = false
-        scroll.showsVerticalScrollIndicator = false
+        scroll.showsVerticalScrollIndicator = true
         content.addSubview(scroll)
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)

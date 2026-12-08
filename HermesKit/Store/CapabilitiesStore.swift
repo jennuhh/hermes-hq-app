@@ -239,8 +239,7 @@ import Foundation
                              source: RosterText.trimmed(row["source"]) ?? "config", plugin: RosterText.trimmed(row["plugin"]),
                              status: nil, tools: nil, auth: RosterText.trimmed(row["auth"]), oauthTokensPresent: row["oauth_tokens_present"]?.bool,
                              url: RosterText.trimmed(row["url"]), command: RosterText.trimmed(row["command"]),
-                             hasHeaders: !(row["headers"]?.object ?? [:]).isEmpty || RosterText.trimmed(row["auth"]) == "header",
-                             description: RosterText.trimmed(row["description"]))
+                             hasHeaders: !(row["headers"]?.object ?? [:]).isEmpty || RosterText.trimmed(row["auth"]) == "header")
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 

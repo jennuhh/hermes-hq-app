@@ -25,8 +25,6 @@ nonisolated enum AppBrandResolver {
         "slack": RemoteEntry(key: "brand:slack", slugs: ["slack"], site: "https://slack.com", fallback: "number"),
         "gmail": RemoteEntry(key: "brand:gmail", slugs: ["gmail"], site: "https://mail.google.com", fallback: "envelope.fill"),
         "google mail": RemoteEntry(key: "brand:gmail", slugs: ["gmail"], site: "https://mail.google.com", fallback: "envelope.fill"),
-        "spark": RemoteEntry(key: "brand:spark", slugs: ["spark"], site: "https://sparkmailapp.com", fallback: "envelope.fill"),
-        "spark mail": RemoteEntry(key: "brand:spark", slugs: ["spark"], site: "https://sparkmailapp.com", fallback: "envelope.fill"),
         "outlook": RemoteEntry(key: "brand:outlook", slugs: ["outlook", "microsoft_outlook"], site: "https://outlook.live.com", fallback: "envelope.fill"),
         "microsoft outlook": RemoteEntry(key: "brand:outlook", slugs: ["outlook", "microsoft_outlook"], site: "https://outlook.live.com", fallback: "envelope.fill"),
         "linear": RemoteEntry(key: "brand:linear", slugs: ["linear"], site: "https://linear.app", fallback: "checklist"),
@@ -101,7 +99,6 @@ nonisolated enum AppBrandResolver {
     static func inferredBrand(linkURL: URL? = nil, addressHints: [String] = []) -> String? {
         if let host = linkURL?.host?.lowercased() {
             if matchesHost(host, "mail.google.com") { return "gmail" }
-            if matchesHost(host, "sparkmailapp.com") { return "spark" }
             if matchesHost(host, "calendar.google.com") { return "google calendar" }
             if matchesHost(host, "meet.google.com") { return "google meet" }
             if matchesHost(host, "chat.google.com") { return "google chat" }

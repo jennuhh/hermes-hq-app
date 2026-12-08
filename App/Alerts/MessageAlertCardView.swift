@@ -41,7 +41,7 @@ nonisolated enum MessageAlertRailTone: Sendable, Hashable {
         if lower.contains("gmail") || lower.contains("calendar") || lower.contains("missed call") { return .crimson }
         if lower.contains("discord") || lower.contains("linear") || lower.contains("stripe")
             || lower.contains("figma") || lower.contains("teams") || lower.contains("clickup") { return .blurple }
-        if lower.contains("outlook") || lower.contains("mail") || lower.contains("spark") || lower.contains("jira")
+        if lower.contains("outlook") || lower.contains("mail") || lower.contains("jira")
             || lower.contains("zoom") || lower.contains("linkedin") || lower.contains("signal")
             || lower.contains("telegram") || lower.contains("asana") || lower.contains("trello")
             || lower.contains("intercom") || lower.contains("calendly") || lower.contains("paypal")

@@ -142,7 +142,7 @@ nonisolated enum SlashCatalog {
                   argumentMode: "mixed"),
         SlashSpec(name: "/compress", description: "Compress this conversation context", aliases: ["/compact"], surface: .action("compress"),
                   argumentMode: "text"),
-        SlashSpec(name: "/btw", description: "Ask a side question about this conversation without interrupting it", surface: .action("btw"),
+        SlashSpec(name: "/btw", description: "Ask a side question about this conversation without interrupting it", aliases: ["/side"], surface: .action("btw"),
                   argumentMode: "text"),
         SlashSpec(name: "/bg", description: "Run a prompt in a background session", aliases: ["/background"], surface: .action("background"),
                   argumentMode: "text"),

@@ -11,9 +11,9 @@ import UIKit
 /// [mac] #52: one font per text role.
 @MainActor enum MacType {
     /// A page's title in its bar (the bar's own appearance draws it; see `MacWindow.pageBar`).
-    static var pageTitle: UIFont { HQFont.preferred(.headline).pagesWeight(.medium) }
+    static var pageTitle: UIFont { HQFont.preferred(.headline) }
     /// A section's header in the iOS look (the Desktop Look keeps its tracked capitals, `hqDesktopLabel`).
-    static var sectionHeader: UIFont { HQFont.preferred(.subheadline).pagesWeight(.medium) }
+    static var sectionHeader: UIFont { HQFont.preferred(.subheadline).pagesWeight(.semibold) }
     /// A row's title.
     static var row: UIFont { HQFont.preferred(.body) }
     /// A row's value or subtitle.
@@ -21,7 +21,7 @@ import UIKit
     /// A section's footer and any help line under a control.
     static var footnote: UIFont { HQFont.preferred(.footnote) }
     /// An empty or error state's title and its line.
-    static var emptyTitle: UIFont { HQFont.preferred(.title3).pagesWeight(.medium) }
+    static var emptyTitle: UIFont { HQFont.preferred(.title3).pagesWeight(.semibold) }
     static var emptyBody: UIFont { HQFont.preferred(.subheadline) }
     /// An empty state's symbol: one size everywhere (was 23 to 44).
     static var emptySymbol: UIImage.SymbolConfiguration {
@@ -41,11 +41,11 @@ import UIKit
     }
 
     // SwiftUI twins.
-    static var sectionHeaderFont: Font { Font.hq(.subheadline).weight(.medium) }
+    static var sectionHeaderFont: Font { Font.hq(.subheadline).weight(.semibold) }
     static var rowFont: Font { Font.hq(.body) }
     static var valueFont: Font { Font.hq(.subheadline) }
     static var footnoteFont: Font { Font.hq(.footnote) }
-    static var emptyTitleFont: Font { Font.hq(.title3).weight(.medium) }
+    static var emptyTitleFont: Font { Font.hq(.title3).weight(.semibold) }
     static var emptyBodyFont: Font { Font.hq(.subheadline) }
     static var emptySymbolFont: Font { Font.system(size: HQFont.scaled(34), weight: .regular) }
 }
@@ -141,23 +141,23 @@ nonisolated enum MacRadius {
     /// Close `×` inside tabs and chips — floor (13 app pt → 10 screen pt).
     static var closeSize: CGFloat { (13 * chromeScale).rounded() }
 
-    static func bar(weight: UIImage.SymbolWeight = .regular) -> UIImage.SymbolConfiguration {
+    static func bar(weight: UIImage.SymbolWeight = .medium) -> UIImage.SymbolConfiguration {
         UIImage.SymbolConfiguration(pointSize: barSize, weight: weight)
     }
-    static func accessory(weight: UIImage.SymbolWeight = .medium) -> UIImage.SymbolConfiguration {
+    static func accessory(weight: UIImage.SymbolWeight = .semibold) -> UIImage.SymbolConfiguration {
         UIImage.SymbolConfiguration(pointSize: accessorySize, weight: weight)
     }
-    static func close(weight: UIImage.SymbolWeight = .medium) -> UIImage.SymbolConfiguration {
+    static func close(weight: UIImage.SymbolWeight = .bold) -> UIImage.SymbolConfiguration {
         UIImage.SymbolConfiguration(pointSize: closeSize, weight: weight)
     }
 
-    static func barFont(weight: Font.Weight = .regular) -> Font {
+    static func barFont(weight: Font.Weight = .medium) -> Font {
         Font.system(size: barSize, weight: weight)
     }
-    static func accessoryFont(weight: Font.Weight = .medium) -> Font {
+    static func accessoryFont(weight: Font.Weight = .semibold) -> Font {
         Font.system(size: accessorySize, weight: weight)
     }
-    static func closeFont(weight: Font.Weight = .medium) -> Font {
+    static func closeFont(weight: Font.Weight = .bold) -> Font {
         Font.system(size: closeSize, weight: weight)
     }
     static func inlineFont(_ style: Font.TextStyle, weight: Font.Weight = .regular) -> Font {

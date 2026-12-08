@@ -675,7 +675,7 @@ final class ComposerDrawerPanel: UIView, KeepsKeyboardOnTap {
         table.sectionHeaderHeight = UITableView.automaticDimension
         table.estimatedSectionHeaderHeight = 28
         table.keyboardDismissMode = .none
-        table.showsVerticalScrollIndicator = false
+        table.showsVerticalScrollIndicator = true
         table.register(ComposerDrawerCell.self, forCellReuseIdentifier: ComposerDrawerCell.reuse)
         table.register(ComposerDrawerHeader.self, forHeaderFooterViewReuseIdentifier: ComposerDrawerHeader.reuse)
         table.accessibilityIdentifier = "composer.drawer.list"

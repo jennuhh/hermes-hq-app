@@ -154,7 +154,7 @@ struct ForeignSessionsRulesTests {
         let unreachable = "Hermes HQ can’t reach the computer running Hermes. Check the connection, then try again."
         #expect(F.scanHelp(message: "HTTP 401") == signIn)
         #expect(F.scanHelp(message: "Authentication expired") == signIn)
-        #expect(F.scanHelp(message: "404 Not Found") == "This Hermes doesn’t offer importing sessions yet. Update Hermes on \(HostWord.updateTarget) to use it.")
+        #expect(F.scanHelp(message: "404 Not Found") == "This Hermes doesn’t offer importing sessions yet. Update Hermes on the computer running Hermes to use it.")
         #expect(F.scanHelp(message: "request timed out") == slow)
         #expect(F.scanHelp(message: "504") == slow)
         #expect(F.scanHelp(message: "Load failed") == unreachable)
