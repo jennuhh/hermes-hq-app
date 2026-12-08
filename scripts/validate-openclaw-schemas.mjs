@@ -112,6 +112,23 @@ const cases = goldenPath
       { validator: "validateThemesListParams", expectValid: true, params: {} },
       { validator: "validateThemesGetParams", expectValid: true, params: { id: "claw" } },
       { validator: "validateThemesSetParams", expectValid: true, params: { id: "claw", mode: "dark" } },
+
+      // Wave 3 — Domain 1 (Agents, Files, Workspace, Memory Migrations, Config Schema Lookup, Plugins SetEnabled)
+      { validator: "validateAgentsListParams", expectValid: true, params: {} },
+      { validator: "validateAgentsCreateParams", expectValid: true, params: { name: "Herald", workspace: "/Users/me/herald", model: "openai/gpt-5", emoji: "🦉" } },
+      { validator: "validateAgentsUpdateParams", expectValid: true, params: { agentId: "otto", name: "Otto Prime", model: null } },
+      { validator: "validateAgentsDeleteParams", expectValid: true, params: { agentId: "herald", deleteFiles: false } },
+      { validator: "validateAgentsFilesListParams", expectValid: true, params: { agentId: "otto" } },
+      { validator: "validateAgentsFilesGetParams", expectValid: true, params: { agentId: "otto", name: "SOUL.md" } },
+      { validator: "validateAgentsFilesSetParams", expectValid: true, params: { agentId: "otto", name: "SOUL.md", content: "# Soul", expectedHash: "a".repeat(64) } },
+      { validator: "validateAgentsFilesSetParams", expectValid: true, params: { agentId: "otto", name: "USER.md", content: "# User", expectedMissing: true } },
+      { validator: "validateAgentsFilesSetParams", expectValid: false, params: { agentId: "otto", name: "SOUL.md", content: "# Both", expectedHash: "a".repeat(64), expectedMissing: true } },
+      { validator: "validateAgentsWorkspaceListParams", expectValid: true, params: { agentId: "otto", path: "memory", offset: 0, limit: 200 } },
+      { validator: "validateAgentsWorkspaceGetParams", expectValid: true, params: { agentId: "otto", path: "memory/2026-10-01.md" } },
+      { validator: "validateMigrationsMemoryPlanParams", expectValid: true, params: { agentId: "otto", overwrite: true } },
+      { validator: "validateMigrationsMemoryApplyParams", expectValid: true, params: { idempotencyKey: "k-1", agentId: "otto", providerId: "claude", planFingerprint: "b".repeat(64), itemIds: ["item-1"], overwrite: false } },
+      { validator: "validateConfigSchemaLookupParams", expectValid: true, params: { path: "plugins.entries.memory-core.config" } },
+      { validator: "validatePluginsSetEnabledParams", expectValid: true, params: { pluginId: "memory-wiki", enabled: true } },
     ];
 
 let checked = 0;

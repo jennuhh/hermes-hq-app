@@ -73,8 +73,21 @@ nonisolated enum OpenClawTranslation {
                 ?? id
             let description = RosterText.trimmed(identity?["theme"])
                 ?? RosterText.trimmed(agent["description"])
-            let model = RosterText.trimmed(agent["model"]?["primary"])
+            let rawModel = RosterText.trimmed(agent["model"]?["primary"])
                 ?? RosterText.trimmed(agent["model"])
+            let (provider, model): (String?, String?) = {
+                guard let rawModel, !rawModel.isEmpty else { return (nil, nil) }
+                if let slash = rawModel.firstIndex(of: "/") {
+                    let p = String(rawModel[..<slash])
+                    let m = String(rawModel[rawModel.index(after: slash)...])
+                    return (p.isEmpty ? nil : p, m.isEmpty ? rawModel : m)
+                }
+                return (nil, rawModel)
+            }()
+            let workspace = RosterText.trimmed(agent["workspace"])
+            let emoji = RosterText.trimmed(identity?["emoji"])
+            let avatarUrl = RosterText.trimmed(identity?["avatarUrl"])
+            let hasAvatar = avatarUrl != nil || RosterText.trimmed(identity?["avatar"]) != nil
 
             let mainSessionKey = canonicalSessionKey(agentId: id, mainKey: mainKey)
             let canonicalRow = sessionByKey[mainSessionKey]
@@ -85,11 +98,28 @@ nonisolated enum OpenClawTranslation {
                 "is_default": .bool(id == defaultId),
                 "display_name": .string(displayName),
                 "canonical_session": canonicalRef,
-                "has_avatar": .bool(false),
+                "has_avatar": .bool(hasAvatar),
                 "ui_meta": .object([:]),
             ]
+            if let workspace { obj["path"] = .string(workspace) }
             if let description { obj["description"] = .string(description) }
-            if let model { obj["model"] = .string(model) }
+            if let rawModel { obj["model"] = .string(rawModel) }
+            if let provider { obj["provider"] = .string(provider) }
+            if let emoji { obj["emoji"] = .string(emoji) }
+            if let avatarUrl { obj["avatar_url"] = .string(avatarUrl) }
+            if let fallbacks = agent["model"]?["fallbacks"]?.array, !fallbacks.isEmpty {
+                obj["fallbacks"] = .array(fallbacks)
+            }
+            if let thinking = RosterText.trimmed(agent["thinkingDefault"]) {
+                obj["thinking_default"] = .string(thinking)
+            }
+            if let utility = RosterText.trimmed(agent["utilityModel"]) {
+                obj["utility_model"] = .string(utility)
+            }
+            if let status = RosterText.trimmed(agent["status"]) {
+                obj["status"] = .string(status)
+            }
+            if let model, obj["model"] == nil { obj["model"] = .string(model) }
             if let newest = newestByAgent[id],
                let key = newest.row["key"]?.string ?? newest.row["sessionKey"]?.string {
                 obj["last_session"] = rosterSessionRef(key: key, row: newest.row, isBotChat: key == mainSessionKey)
@@ -1493,11 +1523,14 @@ nonisolated enum OpenClawTranslation {
         let entries: [JSONValue] = (payload["entries"]?.array ?? []).compactMap { e in
             guard let name = e["name"]?.string, let path = e["path"]?.string else { return nil }
             let isDir = (e["kind"]?.string ?? "").lowercased() == "directory"
-            return .object([
+            var row: [String: JSONValue] = [
                 "name": .string(name),
                 "path": .string(path),
                 "isDirectory": .bool(isDir),
-            ])
+            ]
+            if let size = e["size"]?.int { row["size"] = .number(Double(size)) }
+            if let mtime = unixSeconds(e["updatedAtMs"]) { row["mtime"] = .number(mtime) }
+            return .object(row)
         }
         return .object(["entries": .array(entries)])
     }

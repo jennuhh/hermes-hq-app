@@ -215,20 +215,22 @@ struct ProfileDetailView: View {
                         .padding(.vertical, DeviceWord.isMac ? 0 : dp(6))   // [macpass-settings2] ValueRow has the Mac form's row height
                         .accessibilityIdentifier("profiles.detail.model")
                         .disabled(model.modelChange.switching != nil)
-                    // Tester 2026-10-30: this profile's own, not only the default's under Settings › Model.
-                    link("Context Window", id: "profiles.detail.context-window") { model.openContextWindow(row, from: state.host) }   // [context-window]
-                        .profileRowPadding()
-                    link("Fallback Models", id: "profiles.detail.fallbacks") { model.openFallbacks(row, from: state.host) }
-                        .profileRowPadding()
-                    link("Auxiliary Models", id: "profiles.detail.auxiliary") { model.openAuxiliary(row, from: state.host) }
-                        .profileRowPadding()
-                    link("Subagents", id: "profiles.detail.subagents") { model.openSubagents(row, from: state.host) }
-                        .profileRowPadding()
+                    if !model.isOpenClaw {
+                        // Tester 2026-10-30: this profile's own, not only the default's under Settings › Model.
+                        link("Context Window", id: "profiles.detail.context-window") { model.openContextWindow(row, from: state.host) }   // [context-window]
+                            .profileRowPadding()
+                        link("Fallback Models", id: "profiles.detail.fallbacks") { model.openFallbacks(row, from: state.host) }
+                            .profileRowPadding()
+                        link("Auxiliary Models", id: "profiles.detail.auxiliary") { model.openAuxiliary(row, from: state.host) }
+                            .profileRowPadding()
+                        link("Subagents", id: "profiles.detail.subagents") { model.openSubagents(row, from: state.host) }
+                            .profileRowPadding()
+                    }
                 } else if let name = model.modelName(row) {
                     fact("Default Model", name, id: "model")
                 }
                 if let provider = row.provider { fact("Provider", provider, id: "provider") }
-                fact("Skills Installed", String(row.skillCount), id: "skills")
+                if row.hasSkillCount { fact("Skills Installed", String(row.skillCount), id: "skills") }
                 if let path = row.path { folder(path) }
             } footer: { HQSectionFooter {
                 // [model-scope] Owner 2026-11-03: whose models these rows change, as Bot Info › Brain says.
@@ -239,6 +241,13 @@ struct ProfileDetailView: View {
             } }
             Section {
                 link("Instructions", id: "profiles.detail.soul") { model.openSoul(row, from: state.host) }
+                if model.isOpenClaw {
+                    link("Agent Files & Workspace", id: "profiles.detail.openclaw-files") { model.openOpenClawAgentFiles(row, from: state.host) }
+                    link("Skills & Tools", id: "profiles.detail.openclaw-skills") { model.openOpenClawSkills(row, from: state.host) }
+                    link("Dreaming", id: "profiles.detail.openclaw-dreaming") { model.openOpenClawDreaming(row, from: state.host) }
+                    link("Memory & Wiki", id: "profiles.detail.openclaw-memory") { model.openOpenClawMemory(row, from: state.host) }
+                    link("Memory Import", id: "profiles.detail.openclaw-memory-import") { model.openOpenClawMemoryImport(row, from: state.host) }
+                }
             } footer: { HQSectionFooter {
                 Text(BotInfoWords.instructionsFooter(botName: model.title(row)))
             } }

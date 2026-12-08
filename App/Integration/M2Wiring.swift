@@ -115,12 +115,17 @@ import UIKit
                 guard let model, let client = model.gateway, let account = model.account else { return nil }
                 return OpenClawMemoryWikiScreen.make(client: client, account: account, bots: model.bots)
             }
+            let memoryImport = MoreRow(id: "openclaw-memory-import", title: "Memory Import", symbol: "square.and.arrow.down.fill", image: nil,
+                                       tile: UIColor(red: 0x5A / 255, green: 0xC8 / 255, blue: 0xFA / 255, alpha: 1)) { [weak model] in
+                guard let model, let client = model.gateway, let account = model.account else { return nil }
+                return OpenClawMemoryImportScreen.make(client: client, account: account, bots: model.bots)
+            }
             let meetings = MoreRow(id: "openclaw-meetings", title: "Meetings & Logbook", symbol: "text.bubble.fill", image: nil,
                                    tile: UIColor(red: 0x00 / 255, green: 0xA2 / 255, blue: 0xB8 / 255, alpha: 1)) { [weak model] in
                 guard let model, let client = model.gateway, let account = model.account else { return nil }
                 return OpenClawMeetingsLogbookScreen.make(client: client, account: account)
             }
-            return [dreaming, activity, memory, meetings]
+            return [dreaming, activity, memory, memoryImport, meetings]
         }
 
         // Apps & Extensions:

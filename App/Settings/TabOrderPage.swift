@@ -504,6 +504,7 @@ struct TabOrderPage: View {
                                                   "openclaw-dreaming": ("Dreaming", "moon.stars"),
                                                   "openclaw-activity": ("Activity", "waveform.path.ecg"),
                                                   "openclaw-memory": ("Memory & Wiki", "brain.head.profile"),
+                                                  "openclaw-memory-import": ("Memory Import", "square.and.arrow.down"),
                                                   "openclaw-meetings": ("Meetings & Logbook", "text.bubble"),
                                                   "openclaw-skills": ("Skills & Tools", "sparkles"),
                                                   "openclaw-skill-workshop": ("Skill Workshop", "hammer"),

@@ -75,7 +75,7 @@ struct OpenClawImportPreviewActions: View {
     }
 
     private func locatorParams(_ handle: OpenClawTranslation.CatalogHandle) -> [String: JSONValue] {
-        let p: [String: JSONValue] = [
+        var p: [String: JSONValue] = [
             "catalogId": .string(handle.catalogId),
             "hostId": .string(handle.hostId),
             "threadId": .string(handle.threadId),

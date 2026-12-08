@@ -924,7 +924,7 @@ struct SettingsRootView: View {
                 "openclaw-workboard", "openclaw-dreaming", "openclaw-skill-workshop", "openclaw-dashboards", "openclaw-activity",
                 "openclaw-models", "openclaw-search", "openclaw-config", "openclaw-secrets", "openclaw-approvals", "openclaw-questions",
                 "openclaw-voice", "openclaw-labs", "openclaw-skills", "openclaw-plugins", "openclaw-mcp", "messaging",
-                "openclaw-memory", "openclaw-systems", "openclaw-custodian", "openclaw-meetings",
+                "openclaw-memory", "openclaw-memory-import", "openclaw-systems", "openclaw-custodian", "openclaw-meetings",
                 "openclaw-profile", "openclaw-live", "openclaw-debug", "profiles", "command-center", "import-sessions",
             ]
             : ["profiles", "messaging", "webhooks", "import-sessions"]
@@ -1423,6 +1423,10 @@ struct SettingsRootView: View {
                     router.push(OpenClawMemoryWikiScreen.make(client: client, account: account, bots: app.bots))
                 }
                 .accessibilityIdentifier("settings.openclaw.memory")
+                NavRow(title: "Memory Import", systemImage: "square.and.arrow.down") {
+                    router.push(OpenClawMemoryImportScreen.make(client: client, account: account, bots: app.bots))
+                }
+                .accessibilityIdentifier("settings.openclaw.memory-import")
                 NavRow(title: "Workboard", systemImage: "rectangle.split.3x1") {
                     router.push(OpenClawWorkboardScreen.make(client: client, account: account, bots: app.bots))
                 }

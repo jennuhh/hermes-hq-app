@@ -47,6 +47,7 @@ extension SettingsNavigator {
         case "openclaw:channels": OpenClawChannelsScreen.make(client: client, account: account)
         case "openclaw:dreaming": OpenClawDreamingScreen.make(client: client, account: account, bots: app.bots)
         case "openclaw:memory": OpenClawMemoryWikiScreen.make(client: client, account: account, bots: app.bots)
+        case "openclaw:memory-import": OpenClawMemoryImportScreen.make(client: client, account: account, bots: app.bots)
         case "openclaw:workboard": OpenClawWorkboardScreen.make(client: client, account: account, bots: app.bots)
         case "openclaw:dashboards": OpenClawDashboardsScreen.make(client: client, account: account)
         case "openclaw:activity": OpenClawActivityScreen.make(client: client, account: account)

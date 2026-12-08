@@ -46,6 +46,10 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
         var stagedAttachments: [String: [StagedAttachment]] = [:]
         /// Bounded ring buffer of recent raw OpenClaw WS events for the Debug console.
         var recentEvents: [JSONValue] = []
+        /// agentId -> last read `SOUL.md` optimistic concurrency version (for `PUT /api/profiles/{name}/soul`).
+        var soulFileVersions: [String: (hash: String?, missing: Bool)] = [:]
+        /// agentId -> workspace absolute path cached from `agents.list`.
+        var workspaceByAgent: [String: String] = [:]
     }
 
     private struct PendingApproval {
@@ -325,6 +329,8 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
                 ]), timeout: dur)
                 let file = res["file"] ?? res
                 let missing = file["missing"]?.bool ?? false
+                let hash = RosterText.trimmed(file["hash"])
+                bridge.withLock { $0.soulFileVersions[agentId] = (hash: hash, missing: missing) }
                 return try JSONValue.object([
                     "content": .string(file["content"]?.string ?? ""),
                     "exists": .bool(!missing),
@@ -333,11 +339,34 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
             if verb == "PUT" {
                 let bodyJSON = body.flatMap { try? JSONValue.parseFast($0) }
                 let content = bodyJSON?["content"]?.string ?? ""
-                _ = try await connection.request("agents.files.set", params: .object([
+                var version = bridge.withLock { $0.soulFileVersions[agentId] }
+                if version == nil {
+                    if let current = try? await connection.request("agents.files.get", params: .object([
+                        "agentId": .string(agentId),
+                        "name": .string("SOUL.md"),
+                    ]), timeout: .seconds(15)) {
+                        let f = current["file"] ?? current
+                        version = (hash: RosterText.trimmed(f["hash"]), missing: f["missing"]?.bool ?? false)
+                    }
+                }
+                var setParams: [String: JSONValue] = [
                     "agentId": .string(agentId),
                     "name": .string("SOUL.md"),
                     "content": .string(content),
-                ]), timeout: dur)
+                ]
+                if let version {
+                    // `AgentsFilesSetParamsSchema` forbids sending both `expectedHash` and `expectedMissing`.
+                    if version.missing {
+                        setParams["expectedMissing"] = .bool(true)
+                    } else if let h = version.hash, h.count >= 64 {
+                        setParams["expectedHash"] = .string(h)
+                    }
+                }
+                let saved = try await connection.request("agents.files.set", params: .object(setParams), timeout: dur)
+                let savedFile = saved["file"] ?? saved
+                if let newHash = RosterText.trimmed(savedFile["hash"]) {
+                    bridge.withLock { $0.soulFileVersions[agentId] = (hash: newHash, missing: false) }
+                }
                 return Data("{\"ok\":true}".utf8)
             }
         }
@@ -346,25 +375,43 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
         if verb == "DELETE", path.hasPrefix("/api/profiles/"), !path.dropFirst("/api/profiles/".count).contains("/") {
             let rawName = String(path.dropFirst("/api/profiles/".count))
             let agentId = rawName.removingPercentEncoding ?? rawName
-            _ = try await connection.request("agents.delete", params: .object([
-                "agentId": .string(agentId),
-            ]), timeout: dur)
+            var delParams: [String: JSONValue] = ["agentId": .string(agentId)]
+            let bodyJSON = body.flatMap { try? JSONValue.parseFast($0) }
+            if let df = bodyJSON?["delete_files"]?.bool ?? bodyJSON?["deleteFiles"]?.bool {
+                delParams["deleteFiles"] = .bool(df)
+            } else if let q = query.first(where: { $0.name == "delete_files" || $0.name == "deleteFiles" })?.value {
+                delParams["deleteFiles"] = .bool(q != "false" && q != "0")
+            }
+            let res = try await connection.request("agents.delete", params: .object(delParams), timeout: dur)
+            bridge.withLock {
+                _ = $0.soulFileVersions.removeValue(forKey: agentId)
+                _ = $0.workspaceByAgent.removeValue(forKey: agentId)
+            }
             eventHub.yield(GatewayEvent(type: "profiles.changed", sessionId: "", seq: nil, payload: .object([:])))
-            return Data("{\"ok\":true}".utf8)
+            var out: [String: JSONValue] = ["ok": .bool(true), "agentId": .string(agentId)]
+            if let bindings = res["removedBindings"] { out["removedBindings"] = bindings }
+            if let failed = res["failed"] { out["failed"] = failed }
+            if let purgeFailed = res["purgeFailed"] { out["purgeFailed"] = purgeFailed }
+            return try JSONValue.object(out).encoded()
         }
 
-        // PATCH /api/profiles/{name} (rename)
+        // PATCH /api/profiles/{name} (display name update — OpenClaw `agents.update` NEVER renames `agentId`)
         if verb == "PATCH", path.hasPrefix("/api/profiles/"), !path.dropFirst("/api/profiles/".count).contains("/") {
             let rawName = String(path.dropFirst("/api/profiles/".count))
             let agentId = rawName.removingPercentEncoding ?? rawName
             let bodyJSON = body.flatMap { try? JSONValue.parseFast($0) }
-            let newName = bodyJSON?["new_name"]?.string ?? agentId
+            let newDisplayName = bodyJSON?["new_name"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? agentId
             _ = try await connection.request("agents.update", params: .object([
                 "agentId": .string(agentId),
-                "name": .string(newName),
+                "name": .string(newDisplayName),
             ]), timeout: dur)
             eventHub.yield(GatewayEvent(type: "profiles.changed", sessionId: "", seq: nil, payload: .object([:])))
-            return try JSONValue.object(["name": .string(newName), "ok": .bool(true)]).encoded()
+            // Return `name: agentId` (preserving the immutable agent ID!) alongside the updated `display_name`.
+            return try JSONValue.object([
+                "name": .string(agentId),
+                "display_name": .string(newDisplayName),
+                "ok": .bool(true),
+            ]).encoded()
         }
 
         // GET /api/profiles/sessions/sidebar or /api/profiles/sessions
@@ -495,22 +542,32 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
             return try OpenClawTranslation.modelOptionsPayload(from: models).encoded()
         }
 
-        // POST /api/model/set (set agent default model)
+        // POST /api/model/set (set or clear agent default model; empty/null clears override to inherit default)
         if verb == "POST", path == "/api/model/set" {
             let bodyJSON = body.flatMap { try? JSONValue.parseFast($0) }
             let agentId = resolveAgentId(from: query)
             let model = RosterText.trimmed(bodyJSON?["model"]) ?? ""
             let provider = RosterText.trimmed(bodyJSON?["provider"]) ?? ""
-            let modelRef = (!provider.isEmpty && provider != "openclaw" && !model.contains("/"))
-                ? "\(provider)/\(model)" : model
-            _ = try await connection.request("agents.update", params: .object([
+            let modelValue: JSONValue
+            if model.isEmpty || bodyJSON?["model"]?.isNull == true {
+                modelValue = .null
+            } else {
+                let modelRef = (!provider.isEmpty && provider != "openclaw" && !model.contains("/"))
+                    ? "\(provider)/\(model)" : model
+                modelValue = .string(modelRef)
+            }
+            var updateParams: [String: JSONValue] = [
                 "agentId": .string(agentId),
-                "model": .string(modelRef),
-            ]), timeout: dur)
+                "model": modelValue,
+            ]
+            if let runtime = RosterText.trimmed(bodyJSON?["agentRuntime"] ?? bodyJSON?["agent_runtime"]), !runtime.isEmpty {
+                updateParams["agentRuntime"] = .string(runtime)
+            }
+            _ = try await connection.request("agents.update", params: .object(updateParams), timeout: dur)
             eventHub.yield(GatewayEvent(type: "profiles.changed", sessionId: "", seq: nil, payload: .object([:])))
             return try JSONValue.object([
                 "ok": .bool(true),
-                "model": .string(model),
+                "model": modelValue,
                 "provider": .string(provider),
             ]).encoded()
         }
@@ -713,9 +770,18 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
             return try OpenClawTranslation.logsPayload(from: tail, levelFilter: level).encoded()
         }
 
-        // Agent Workspace Files (/api/fs/default-cwd, /api/fs/list, /api/fs/read-text, /api/fs/write-text)
+        // Agent Workspace Files (/api/fs/default-cwd, /api/fs/list, /api/fs/read-text)
+        // Note: OpenClaw `agents.workspace.*` is intentionally read-only; `/api/fs/write-text` falls through to 404.
         if verb == "GET", path == "/api/fs/default-cwd" {
-            return Data("{\"cwd\":\"\"}".utf8)
+            let agentId = resolveAgentId(from: query)
+            var cwd = bridge.withLock { $0.workspaceByAgent[agentId] }
+            if cwd == nil {
+                if let agents = try? await connection.request("agents.list", params: .object([:]), timeout: .seconds(8)) {
+                    recordAgentsMetadata(from: agents)
+                    cwd = bridge.withLock { $0.workspaceByAgent[agentId] }
+                }
+            }
+            return try JSONValue.object(["cwd": .string(cwd ?? "")]).encoded()
         }
 
         if verb == "GET", path == "/api/fs/list" {
@@ -738,17 +804,7 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
         }
 
         if verb == "POST", path == "/api/fs/write-text" {
-            let agentId = resolveAgentId(from: query)
-            let bodyJSON = body.flatMap { try? JSONValue.parseFast($0) }
-            let filePath = bodyJSON?["path"]?.string ?? ""
-            let content = bodyJSON?["text"]?.string ?? bodyJSON?["content"]?.string ?? ""
-            let name = (filePath as NSString).lastPathComponent
-            _ = try await connection.request("agents.files.set", params: .object([
-                "agentId": .string(agentId),
-                "name": .string(name),
-                "content": .string(content),
-            ]), timeout: dur)
-            return Data("{\"ok\":true}".utf8)
+            throw HTTPError(status: 404, body: "Workspace writes are not supported on OpenClaw gateway")
         }
 
         // Local no-op preferences sync (OpenClaw doesn't host HQ UI prefs).
@@ -779,29 +835,44 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
                 throw RPCError(code: -32602, message: "missing name", data: nil)
             }
             var createParams: [String: JSONValue] = ["name": .string(name)]
+            if let workspace = RosterText.trimmed(params["workspace"]), !workspace.isEmpty {
+                createParams["workspace"] = .string(workspace)
+            }
             if let model = RosterText.trimmed(params["model"]), !model.isEmpty {
                 createParams["model"] = .string(model)
             }
             if let emoji = RosterText.trimmed(params["emoji"]), !emoji.isEmpty {
                 createParams["emoji"] = .string(emoji)
             }
+            if let avatar = RosterText.trimmed(params["avatar"]), !avatar.isEmpty {
+                createParams["avatar"] = .string(avatar)
+            }
             let created = try await connection.request("agents.create", params: .object(createParams), timeout: timeout)
             let agentId = created["agentId"]?.string ?? name
+            var soulWarning: String?
             if let soul = params["soul"]?.string, !soul.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                _ = try? await connection.request("agents.files.set", params: .object([
-                    "agentId": .string(agentId),
-                    "name": .string("SOUL.md"),
-                    "content": .string(soul),
-                ]), timeout: timeout)
+                do {
+                    _ = try await connection.request("agents.files.set", params: .object([
+                        "agentId": .string(agentId),
+                        "name": .string("SOUL.md"),
+                        "content": .string(soul),
+                    ]), timeout: timeout)
+                } catch {
+                    soulWarning = OpenClawErrors.message(for: error)
+                }
             }
             eventHub.yield(GatewayEvent(type: "profiles.changed", sessionId: "", seq: nil, payload: .object([:])))
-            return .object([
+            var out: [String: JSONValue] = [
                 "ok": .bool(true),
                 "name": .string(agentId),
                 "profile": .string(agentId),
-            ])
+            ]
+            if let ws = RosterText.trimmed(created["workspace"]) { out["workspace"] = .string(ws) }
+            if let soulWarning { out["soul_warning"] = .string(soulWarning) }
+            return .object(out)
 
         case "profiles.configure":
+            var updated = false
             if let agentId = RosterText.trimmed(params["name"]), !agentId.isEmpty {
                 var updateParams: [String: JSONValue] = ["agentId": .string(agentId)]
                 var hasRemoteChange = false
@@ -813,16 +884,29 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
                     updateParams["emoji"] = .string(emoji)
                     hasRemoteChange = true
                 }
+                if let avatar = RosterText.trimmed(params["avatar"]), !avatar.isEmpty {
+                    updateParams["avatar"] = .string(avatar)
+                    hasRemoteChange = true
+                }
+                if let workspace = RosterText.trimmed(params["workspace"]), !workspace.isEmpty {
+                    updateParams["workspace"] = .string(workspace)
+                    hasRemoteChange = true
+                }
+                if let runtime = RosterText.trimmed(params["agentRuntime"] ?? params["agent_runtime"]), !runtime.isEmpty {
+                    updateParams["agentRuntime"] = .string(runtime)
+                    hasRemoteChange = true
+                }
                 if hasRemoteChange {
-                    _ = try? await connection.request("agents.update", params: .object(updateParams), timeout: timeout)
+                    _ = try await connection.request("agents.update", params: .object(updateParams), timeout: timeout)
+                    updated = true
                     eventHub.yield(GatewayEvent(type: "profiles.changed", sessionId: "", seq: nil, payload: .object([:])))
                 }
             }
             return .object([
                 "ok": .bool(true),
                 "applied": .object([
-                    "ui_meta": .bool(true),
-                    "description": .bool(true),
+                    "ui_meta": .bool(updated),
+                    "description": .bool(false),
                 ]),
             ])
 
@@ -1326,10 +1410,18 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
             if raw["kind"]?.string == "system", id != defId { return nil }
             return id
         }
+        var workspaces: [String: String] = [:]
+        for raw in agents["agents"]?.array ?? [] {
+            if let id = raw["id"]?.string, !id.isEmpty,
+               let ws = RosterText.trimmed(raw["workspace"]), !ws.isEmpty {
+                workspaces[id] = ws
+            }
+        }
         bridge.withLock {
             if let d = agents["defaultId"]?.string, !d.isEmpty { $0.defaultAgentId = d }
             if let m = agents["mainKey"]?.string, !m.isEmpty { $0.mainKey = m }
             if !visibleAgents.isEmpty { $0.knownAgentIds = visibleAgents }
+            for (k, v) in workspaces { $0.workspaceByAgent[k] = v }
         }
     }
 
@@ -1528,7 +1620,7 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
             eventHub.yield(GatewayEvent(type: "cron.changed", sessionId: "", seq: nil, payload: safePayload))
         case "channels", "channel", "channels.changed":
             eventHub.yield(GatewayEvent(type: "platforms.changed", sessionId: "", seq: nil, payload: safePayload))
-        case "agents", "agents.changed":
+        case "agents", "agents.changed", "config.changed":
             eventHub.yield(GatewayEvent(type: "profiles.changed", sessionId: "", seq: nil, payload: safePayload))
         default:
             break
