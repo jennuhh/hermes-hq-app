@@ -173,6 +173,14 @@ actor OpenClawConnection {
         nextReqSeq += 1
         let trimmedOverride = requestId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let id = (trimmedOverride?.isEmpty == false) ? trimmedOverride! : "hq-\(socketEpoch)-\(nextReqSeq)"
+        if pending[id] != nil {
+            throw RPCError(
+                code: -32602,
+                message: "Duplicate in-flight OpenClaw requestId: \(id)",
+                data: nil,
+                openClaw: OpenClawErrorMeta(code: "INVALID_REQUEST", detailCode: "DUPLICATE_REQUEST_ID")
+            )
+        }
         let encoded: String
         do {
             encoded = try OpenClawFrame.encodeRequest(id: id, method: method, params: params)

@@ -1209,8 +1209,6 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, Sendable {
         "voicewake.changed",
         "voicewake.routing.changed",
         "users.prefs.changed",
-        "presence",
-        "health",
         "shutdown",
         "gateway.suspension",
     ]

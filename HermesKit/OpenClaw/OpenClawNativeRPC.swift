@@ -41,19 +41,36 @@ nonisolated enum OpenClawSafetyPolicy {
         return nil
     }
 
-    /// Lowercased JSON object keys whose values are always replaced with `"[REDACTED]"` before entering the Debug
-    /// event ring, `openclaw.raw_event`, or `openclaw.event.*` streams.
-    static let sensitiveKeys: Set<String> = [
+    /// Exact normalized (lowercased, `_` and `-` stripped) object keys whose values are always redacted.
+    static let sensitiveExactKeys: Set<String> = [
         "token",
         "password",
-        "vncpassword",
-        "bootstraptoken",
-        "devicetoken",
-        "apikey",
+        "passphrase",
         "secret",
+        "apikey",
+        "authorization",
+        "cookie",
+        "setcookie",
+        "credentials",
+        "privatekey",
         "setupcode",
         "viewticket",
     ]
+
+    /// Returns true when a JSON key name represents a credential/secret/token field (while leaving LLM token-count
+    /// telemetry keys like `inputTokens`, `outputTokens`, `totalTokens`, `maxTokens`, `tokenCount` intact).
+    static func isSensitiveKey(_ key: String) -> Bool {
+        let normalized = key
+            .lowercased()
+            .filter { $0 != "_" && $0 != "-" }
+        if sensitiveExactKeys.contains(normalized) { return true }
+        if normalized.hasSuffix("token") { return true }
+        if normalized.contains("secret") { return true }
+        if normalized.contains("password") { return true }
+        if normalized.contains("apikey") { return true }
+        if normalized.contains("privatekey") { return true }
+        return false
+    }
 
     /// Recursively redacts sensitive keys from `value` so credentials never leak into Debug logs or event streams.
     static func redact(_ value: JSONValue) -> JSONValue {
@@ -62,7 +79,7 @@ nonisolated enum OpenClawSafetyPolicy {
             var out: [String: JSONValue] = [:]
             out.reserveCapacity(dict.count)
             for (key, child) in dict {
-                if sensitiveKeys.contains(key.lowercased()) {
+                if isSensitiveKey(key) {
                     out[key] = .string("[REDACTED]")
                 } else {
                     out[key] = redact(child)
@@ -153,13 +170,6 @@ nonisolated protocol OpenClawNativeRPC: GatewayClient {
 
     /// Snapshot of the bounded (<=100), redacted Debug ring buffer (excludes `terminal.data`).
     func openClawRecentEvents() -> [JSONValue]
-}
-
-nonisolated extension OpenClawNativeRPC {
-    func openClawRequest(_ method: String, params: JSONValue = .object([:]),
-                         timeout: Duration = .seconds(30), requestId: String? = nil) async throws -> JSONValue {
-        try await openClawRequest(method, params: params, timeout: timeout, requestId: requestId)
-    }
 }
 
 nonisolated extension GatewayClient {

@@ -69,15 +69,20 @@ final class OpenClawAuthBrowser: NSObject, ASWebAuthenticationPresentationContex
 
     func open(_ url: URL, prefersEphemeral: Bool = false, onDismiss: (() -> Void)? = nil) {
         cancel()
+        let capturedId = Locked<ObjectIdentifier?>(nil)
         let auth = ASWebAuthenticationSession(
             url: url,
             callbackURLScheme: "openclaw-hq-noop"
         ) { [weak self] _, _ in
+            let expected = capturedId.value
             Task { @MainActor in
-                self?.session = nil
+                if let self, let current = self.session, ObjectIdentifier(current) == expected {
+                    self.session = nil
+                }
                 onDismiss?()
             }
         }
+        capturedId.set(ObjectIdentifier(auth))
         auth.presentationContextProvider = self
         auth.prefersEphemeralWebBrowserSession = prefersEphemeral
         session = auth

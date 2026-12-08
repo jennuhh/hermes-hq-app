@@ -222,6 +222,11 @@ final class OpenClawWizardModel {
         }
     }
 
+    func retryGatewayStep() {
+        errorMessage = nil
+        scheduleGatewayPollIfNeeded()
+    }
+
     private func scheduleGatewayPollIfNeeded() {
         pollTask?.cancel()
         pollTask = nil
@@ -240,24 +245,33 @@ final class OpenClawWizardModel {
             guard let self else { return }
             // Wait a beat so the UI renders any externalUrl / deviceCode before long-polling.
             try? await Task.sleep(for: .milliseconds(150))
-            guard !Task.isCancelled else { return }
-            do {
-                // Poll with `wizard.next({ sessionId })` and NO `answer` (NEVER `wizard.status`, which deletes the session!).
-                let res = try await self.client.openClawNativeRequest(
-                    "wizard.next",
-                    params: .object(["sessionId": .string(sessionId)]),
-                    timeout: .seconds(180)
-                )
-                guard !Task.isCancelled else { return }
-                self.pollingGatewayStep = false
-                self.applyResult(res)
-            } catch is CancellationError {
-                self.pollingGatewayStep = false
-            } catch {
-                guard !Task.isCancelled else { return }
-                self.pollingGatewayStep = false
-                self.errorMessage = OpenClawErrors.message(for: error)
+            while !Task.isCancelled {
+                do {
+                    // Poll with `wizard.next({ sessionId })` and NO `answer` (NEVER `wizard.status`, which deletes the session!).
+                    let res = try await self.client.openClawNativeRequest(
+                        "wizard.next",
+                        params: .object(["sessionId": .string(sessionId)]),
+                        timeout: .seconds(180)
+                    )
+                    guard !Task.isCancelled else { return }
+                    self.pollingGatewayStep = false
+                    self.errorMessage = nil
+                    self.applyResult(res)
+                    return
+                } catch is CancellationError {
+                    self.pollingGatewayStep = false
+                    return
+                } catch let rpc as RPCError where rpc.isTimeout {
+                    // Slow OAuth / install steps can exceed 180s; keep polling the same sessionId without dropping it.
+                    continue
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self.pollingGatewayStep = false
+                    self.errorMessage = OpenClawErrors.message(for: error)
+                    return
+                }
             }
+            self.pollingGatewayStep = false
         }
     }
 
@@ -308,7 +322,7 @@ final class OpenClawWizardModel {
         let opts: [Option] = (s["options"]?.array ?? []).enumerated().compactMap { idx, o in
             guard let label = o["label"]?.string else { return nil }
             let raw = o["value"] ?? .string(label)
-            let oid = raw.string ?? "\(idx)-\(label)"
+            let oid = "\(idx):\(raw.string ?? label)"
             return Option(id: oid, label: label, hint: o["hint"]?.string, rawValue: raw)
         }
 
@@ -495,7 +509,15 @@ struct OpenClawWizardSheet: View {
                         HQSectionLabel { Text(step.title) }
                     }
 
-                    if step.executor != "gateway" && step.type != "progress" {
+                    if step.executor == "gateway" || step.type == "progress" {
+                        if !model.pollingGatewayStep {
+                            Section {
+                                Button("Retry Waiting for Gateway") {
+                                    model.retryGatewayStep()
+                                }
+                            }
+                        }
+                    } else {
                         Section {
                             if step.type == "confirm" {
                                 Button(model.busy ? "Working…" : (step.actionLabel ?? "Yes, Continue")) {

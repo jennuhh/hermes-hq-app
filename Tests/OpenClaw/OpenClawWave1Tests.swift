@@ -57,6 +57,12 @@ struct OpenClawWave1Tests {
         #expect(invalidRPC.code == -32602)
         #expect(OpenClawErrors.isUnknownMethod(invalidRPC) == false)
         #expect(OpenClawErrors.isMissingScope(invalidRPC) == true)
+
+        // CLIENT_BLOCKED and NOT_FOUND must NOT be misclassified as unknown methods
+        let blocked = RPCError(code: -32601, message: "blocked", data: nil, openClaw: OpenClawErrorMeta(code: "CLIENT_BLOCKED"))
+        let notFound = OpenClawErrorPayload(code: "NOT_FOUND", message: "job missing", details: nil).toRPCError()
+        #expect(OpenClawErrors.isUnknownMethod(blocked) == false)
+        #expect(OpenClawErrors.isUnknownMethod(notFound) == false)
     }
 
     // MARK: - A5: Scopes & Wave 1 Caps unchanged
@@ -76,13 +82,23 @@ struct OpenClawWave1Tests {
             "vncPassword": .string("s3cr3t"),
             "nested": .object([
                 "deviceToken": .string("dt-abc"),
+                "accessToken": .string("at-1"),
+                "refresh_token": .string("rt-2"),
                 "viewTicket": .string("vt-xyz"),
                 "apiKey": .string("sk-demo"),
+                "api_key": .string("sk-snake"),
+                "clientSecret": .string("cs-1"),
+                "privateKey": .string("pk-1"),
+                "authorization": .string("Bearer abc"),
+                "cookie": .string("sid=1"),
+                "credentials": .object(["u": .string("a")]),
                 "bootstrapToken": .string("bt-123"),
                 "setupCode": .string("qr-456"),
                 "secret": .string("shh"),
                 "password": .string("pw"),
                 "token": .string("tok"),
+                "inputTokens": .number(42),
+                "totalTokens": .number(99),
                 "safe": .string("visible"),
             ]),
             "list": .array([.object(["TOKEN": .string("upper"), "label": .string("ok")])]),
@@ -91,13 +107,23 @@ struct OpenClawWave1Tests {
         #expect(out["ok"]?.bool == true)
         #expect(out["vncPassword"]?.string == "[REDACTED]")
         #expect(out["nested"]?["deviceToken"]?.string == "[REDACTED]")
+        #expect(out["nested"]?["accessToken"]?.string == "[REDACTED]")
+        #expect(out["nested"]?["refresh_token"]?.string == "[REDACTED]")
         #expect(out["nested"]?["viewTicket"]?.string == "[REDACTED]")
         #expect(out["nested"]?["apiKey"]?.string == "[REDACTED]")
+        #expect(out["nested"]?["api_key"]?.string == "[REDACTED]")
+        #expect(out["nested"]?["clientSecret"]?.string == "[REDACTED]")
+        #expect(out["nested"]?["privateKey"]?.string == "[REDACTED]")
+        #expect(out["nested"]?["authorization"]?.string == "[REDACTED]")
+        #expect(out["nested"]?["cookie"]?.string == "[REDACTED]")
+        #expect(out["nested"]?["credentials"]?.string == "[REDACTED]")
         #expect(out["nested"]?["bootstrapToken"]?.string == "[REDACTED]")
         #expect(out["nested"]?["setupCode"]?.string == "[REDACTED]")
         #expect(out["nested"]?["secret"]?.string == "[REDACTED]")
         #expect(out["nested"]?["password"]?.string == "[REDACTED]")
         #expect(out["nested"]?["token"]?.string == "[REDACTED]")
+        #expect(out["nested"]?["inputTokens"]?.int == 42)
+        #expect(out["nested"]?["totalTokens"]?.int == 99)
         #expect(out["nested"]?["safe"]?.string == "visible")
         #expect(out["list"]?.array?.first?["TOKEN"]?.string == "[REDACTED]")
         #expect(out["list"]?.array?.first?["label"]?.string == "ok")
@@ -229,11 +255,20 @@ struct OpenClawWave1Tests {
         #expect(readOnly.hasScope("operator.write") == false)
         #expect(readOnly.hasScope("operator.questions", method: "question.list") == false)
 
-        // Sessions-write operator covers sessions.read and question.*
+        // Sessions-write operator covers sessions.read, session-scoped reads/writes, and question.*
         let sessWrite = OpenClawHandshakeInfo(grantedScopes: ["operator.sessions.write"], isPopulated: true)
         #expect(sessWrite.hasScope("operator.sessions.read") == true)
+        #expect(sessWrite.hasScope("operator.read", method: "sessions.list") == true)
+        #expect(sessWrite.hasScope("operator.write", method: "sessions.patch") == true)
+        #expect(sessWrite.hasScope("operator.write", method: "config.patch") == false)
         #expect(sessWrite.hasScope("operator.questions", method: "question.resolve") == true)
         #expect(sessWrite.hasScope("operator.admin") == false)
+
+        // Sessions-read operator covers session-read methods only
+        let sessRead = OpenClawHandshakeInfo(grantedScopes: ["operator.sessions.read"], isPopulated: true)
+        #expect(sessRead.hasScope("operator.read", method: "sessions.list") == true)
+        #expect(sessRead.hasScope("operator.read", method: "config.get") == false)
+        #expect(sessRead.hasScope("operator.write", method: "sessions.patch") == false)
 
         // Admin covers every operator.* scope
         let admin = OpenClawHandshakeInfo(grantedScopes: ["operator.admin"], isPopulated: true)
@@ -280,6 +315,20 @@ struct OpenClawWave1Tests {
         } catch let rpc as RPCError {
             #expect(rpc.code == -32602)
         }
+
+        // Disconnect verification: hash changed by ANOTHER client without our patch applied must NOT report success
+        #expect(OpenClawConfigPatcher.patchMatches(
+            expectedPatch: .object(["tools": .object(["enabled": .bool(true), "oldKey": .null])]),
+            in: .object(["tools": .object(["enabled": .bool(true)])])
+        ) == true)
+        #expect(OpenClawConfigPatcher.patchMatches(
+            expectedPatch: .object(["tools": .object(["enabled": .bool(true)])]),
+            in: .object(["tools": .object(["enabled": .bool(false)])])
+        ) == false)
+        #expect(OpenClawConfigPatcher.patchMatches(
+            expectedPatch: .object(["tools": .object(["oldKey": .null])]),
+            in: .object(["tools": .object(["oldKey": .string("still-here")])])
+        ) == false)
     }
 
     // MARK: - Shared Wizard
@@ -326,6 +375,10 @@ struct OpenClawWave1Tests {
             }
             // Auto-polled gateway step: MUST have NO `answer` key!
             #expect(params["answer"] == nil)
+            if n == 2 {
+                // Simulate >180s poll timeout; wizard must automatically keep polling instead of dead-ending!
+                throw RPCError(code: RPCError.timeoutCode, message: "request timed out", data: nil)
+            }
             return .object([
                 "sessionId": .string("wiz-1"),
                 "done": .bool(true),
@@ -336,7 +389,23 @@ struct OpenClawWave1Tests {
 
         let model = OpenClawWizardModel(client: fake, flow: "setup")
         await model.start()
-        #expect(model.selectedOptionId == "b") // honors initialValue
+        #expect(model.selectedOptionId == "1:b") // honors initialValue with unique index-prefixed id
+        // Duplicate option values must get unique ForEach IDs
+        let dupModel = OpenClawWizardModel(client: fake, flow: "setup")
+        dupModel.applyResult(.object([
+            "sessionId": .string("wiz-dup"),
+            "done": .bool(false),
+            "step": .object([
+                "id": .string("s-dup"),
+                "type": .string("select"),
+                "title": .string("Dup"),
+                "options": .array([
+                    .object(["label": .string("First"), "value": .string("same")]),
+                    .object(["label": .string("Second"), "value": .string("same")]),
+                ]),
+            ]),
+        ]))
+        #expect(Set((dupModel.step?.options ?? []).map(\.id)).count == 2)
 
         await model.submit()
         // Wait briefly for auto-poll task to complete

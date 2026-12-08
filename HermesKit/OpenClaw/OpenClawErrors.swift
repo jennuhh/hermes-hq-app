@@ -54,10 +54,11 @@ nonisolated enum OpenClawErrors {
 
     static func isUnknownMethod(_ error: Error) -> Bool {
         guard let rpc = error as? RPCError else { return false }
-        if rpc.code == -32601 { return true }
         let upper = rpc.openClaw?.code?.uppercased() ?? ""
-        if upper == "UNKNOWN_METHOD" || upper == "NOT_FOUND" { return true }
-        return rpc.message.lowercased().hasPrefix("unknown method:")
+        if upper == "CLIENT_BLOCKED" || upper == "NOT_FOUND" { return false }
+        if upper == "UNKNOWN_METHOD" || upper == "METHOD_NOT_FOUND" { return true }
+        if rpc.message.lowercased().hasPrefix("unknown method:") { return true }
+        return rpc.code == -32601
     }
 
     static func isConflict(_ error: Error) -> Bool {
@@ -153,20 +154,55 @@ nonisolated enum OpenClawConfigPatcher {
             return try await client.openClawNativeRequest("config.patch", params: .object(params), timeout: timeout)
         } catch let err as RPCError where err.isConnectionLost {
             // `config.patch` triggers `commitConfigRestartWrite` on restartable config sections, which may drop
-            // the WebSocket right after applying. Wait briefly for reconnect and compare hashes before failing.
-            if let confirmed = await verifyAppliedAfterDisconnect(client: client, previousHash: resolvedHash) {
+            // the WebSocket right after applying. Wait briefly for reconnect and verify BOTH that the hash moved
+            // AND that our patched paths actually landed in the effective config (guarding against another client's
+            // concurrent change advancing the hash while our write was dropped).
+            if let confirmed = await verifyAppliedAfterDisconnect(
+                client: client,
+                previousHash: resolvedHash,
+                expectedPatch: patchObject
+            ) {
                 return confirmed
             }
             throw err
         }
     }
 
-    private static func verifyAppliedAfterDisconnect(client: any GatewayClient, previousHash: String) async -> JSONValue? {
+    /// Recursively checks whether every key/value in a JSON Merge Patch object is reflected in `config`.
+    /// A `.null` leaf in a merge patch means "key deleted / null".
+    static func patchMatches(expectedPatch: JSONValue, in config: JSONValue) -> Bool {
+        guard case .object(let patchDict) = expectedPatch else {
+            return config == expectedPatch
+        }
+        let cfgDict = config.object ?? [:]
+        for (key, expectedVal) in patchDict {
+            if expectedVal.isNull {
+                if let actual = cfgDict[key], !actual.isNull {
+                    return false
+                }
+            } else if case .object = expectedVal {
+                guard let actual = cfgDict[key], !actual.isNull else { return false }
+                if !patchMatches(expectedPatch: expectedVal, in: actual) {
+                    return false
+                }
+            } else {
+                guard cfgDict[key] == expectedVal else { return false }
+            }
+        }
+        return true
+    }
+
+    private static func verifyAppliedAfterDisconnect(
+        client: any GatewayClient,
+        previousHash: String,
+        expectedPatch: JSONValue
+    ) async -> JSONValue? {
         for _ in 0..<8 {
             try? await Task.sleep(for: .milliseconds(600))
             if Task.isCancelled { return nil }
             if let snap = try? await fetch(client: client, timeout: .seconds(6)),
-               let newHash = snap.hash, !newHash.isEmpty, newHash != previousHash {
+               let newHash = snap.hash, !newHash.isEmpty, newHash != previousHash,
+               patchMatches(expectedPatch: expectedPatch, in: snap.effectiveConfig) {
                 return .object([
                     "ok": .bool(true),
                     "hash": .string(newHash),

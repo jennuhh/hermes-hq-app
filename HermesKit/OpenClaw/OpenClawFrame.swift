@@ -292,8 +292,29 @@ nonisolated struct OpenClawHandshakeInfo: Sendable, Equatable {
         return false
     }
 
-    /// Checks whether this connection's granted scopes satisfy `requiredScope` (with exact server implication rules,
-    /// including `operator.sessions.write` covering `question.*` and session-scoped writes).
+    /// Exact OpenClaw 2026.10.2 `SESSION_READ_METHODS` (`dist/session-method-scopes-base-CcbSY8lP.mjs:4-41`).
+    static let sessionReadMethods: Set<String> = [
+        "agent.identity.get", "agents.list", "canvas.document.preview", "models.list", "progressCard.get",
+        "projects.list", "session.suggestions.list", "session.reactions.list", "sessions.groups.list",
+        "sessions.list", "sessions.subscribe", "sessions.messages.subscribe", "sessions.messages.unsubscribe",
+        "sessions.viewers.set", "sessions.preview", "sessions.describe", "sessions.branches.list", "sessions.get",
+        "sessions.github.options", "sessions.github.status", "sessions.resolve", "sessions.search",
+        "sessions.files.list", "sessions.files.get", "sessions.files.assets", "sessions.setInvolvement",
+        "chat.history", "chat.startup", "chat.metadata", "chat.message.get", "session.members.list",
+        "session.members.listEvidence", "themes.get", "themes.list", "users.prefs.get", "users.self",
+    ]
+
+    /// Exact OpenClaw 2026.10.2 `SESSION_WRITE_METHODS` (`dist/session-method-scopes-base-CcbSY8lP.mjs:42-60`).
+    static let sessionWriteMethods: Set<String> = [
+        "question.request", "question.waitAnswer", "question.resolve", "question.get", "question.list",
+        "chat.send", "chat.abort", "sessions.create", "sessions.patch", "sessions.patchMany", "sessions.fork",
+        "sessions.recover", "sessions.send", "sessions.steer", "sessions.abort", "sessions.goal.update",
+        "sessions.goal.clear",
+    ]
+
+    /// Checks whether this connection's granted scopes satisfy `requiredScope` (exact port of OpenClaw 2026.10.2
+    /// `authorizeOperatorScopesForRequiredScope`, including `operator.sessions.read` for session-read methods and
+    /// `operator.sessions.write` for session-write / `question.*` methods).
     /// When the gateway omitted `auth.scopes` on an older/legacy handshake (`grantedScopes.isEmpty`), returns `true`
     /// so we don't lock out valid connections.
     func hasScope(_ requiredScope: String, method: String? = nil) -> Bool {
@@ -301,10 +322,17 @@ nonisolated struct OpenClawHandshakeInfo: Sendable, Equatable {
         if Self.operatorScopeSatisfied(requiredScope, granted: grantedScopes) {
             return true
         }
-        if requiredScope == "operator.questions",
-           let method, method.hasPrefix("question."),
-           Self.operatorScopeSatisfied("operator.sessions.write", granted: grantedScopes) {
-            return true
+        if let method {
+            if requiredScope == "operator.read",
+               Self.sessionReadMethods.contains(method),
+               Self.operatorScopeSatisfied("operator.sessions.read", granted: grantedScopes) {
+                return true
+            }
+            if (requiredScope == "operator.write" || (requiredScope == "operator.questions" && method.hasPrefix("question."))),
+               Self.sessionWriteMethods.contains(method),
+               Self.operatorScopeSatisfied("operator.sessions.write", granted: grantedScopes) {
+                return true
+            }
         }
         return false
     }

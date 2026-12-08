@@ -1415,7 +1415,7 @@ struct SettingsRootView: View {
                     router.push(OpenClawDreamingScreen.make(client: client, account: account, bots: app.bots))
                 }
                 .accessibilityIdentifier("settings.openclaw.dreaming")
-                NavRow(title: "Memory, Dreaming & Wiki", systemImage: "brain.head.profile") {
+                NavRow(title: "Memory & Wiki", systemImage: "brain.head.profile") {
                     router.push(OpenClawMemoryWikiScreen.make(client: client, account: account, bots: app.bots))
                 }
                 .accessibilityIdentifier("settings.openclaw.memory")
