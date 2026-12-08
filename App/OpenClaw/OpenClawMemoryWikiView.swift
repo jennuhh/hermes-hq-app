@@ -444,7 +444,8 @@ final class OpenClawMemoryWikiModel {
         searchStale = false
         defer { busy = false }
 
-        let preferV2 = memoryStatus?.isProviderRuntime == true
+        // Use v2 when on provider-runtime OR when filtering by source (v2 filters `sources` server-side before `maxResults`).
+        let preferV2 = memoryStatus?.isProviderRuntime == true || sourceFilter != .all
         let minScore = Double(minScoreText.trimmingCharacters(in: .whitespacesAndNewlines))
 
         do {

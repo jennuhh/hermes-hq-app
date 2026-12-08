@@ -117,6 +117,8 @@ final class OpenClawMemoryImportModel {
     var lastApplyReport: ApplyReport?
     /// Reuses the exact same idempotencyKey when retrying the exact same migration request.
     @ObservationIgnored private var retryIdempotency: (signature: String, key: String)?
+    /// Epoch counter guarding against stale `migrations.memory.plan` responses landing out of order.
+    @ObservationIgnored private var planEpoch: Int = 0
 
     // Session backfill (`memory.sessionBackfill.*`)
     var useFromDate = false
@@ -175,12 +177,18 @@ final class OpenClawMemoryImportModel {
 
     func loadPlan() async {
         guard isAdmin else { return }
+        planEpoch += 1
+        let epoch = planEpoch
+        let targetOverwrite = replaceExisting
         loading = true
         errorMessage = nil
-        defer { loading = false }
+        defer {
+            if planEpoch == epoch { loading = false }
+        }
 
         // Include any system agents from `agents.list` for explicit-ownership fleets.
         if let agentsRes = try? await client.openClawNativeRequest("agents.list", params: .object([:]), timeout: .seconds(10)) {
+            guard planEpoch == epoch else { return }
             let defId = agentsRes["defaultId"]?.string
             let list: [AgentChoice] = (agentsRes["agents"]?.array ?? []).compactMap { a in
                 guard let id = a["id"]?.string, !id.isEmpty else { return nil }
@@ -197,28 +205,31 @@ final class OpenClawMemoryImportModel {
         }
 
         guard supportsMigrations else {
-            providers = []
+            if planEpoch == epoch { providers = [] }
             return
         }
 
-        var params: [String: JSONValue] = ["agentId": .string(selectedAgentId)]
-        if replaceExisting {
+        let effectiveAgent = selectedAgentId
+        var params: [String: JSONValue] = ["agentId": .string(effectiveAgent)]
+        if targetOverwrite {
             params["overwrite"] = .bool(true)
         }
         do {
             let plan = try await client.openClawNativeRequest("migrations.memory.plan", params: .object(params), timeout: .seconds(30))
+            guard planEpoch == epoch, selectedAgentId == effectiveAgent, replaceExisting == targetOverwrite else { return }
             workspacePath = RosterText.trimmed(plan["workspace"])
             let parsed = (plan["providers"]?.array ?? []).compactMap(parseProvider)
             providers = parsed
             // Pre-select ONLY strictly selectable items (`planned`, or `conflict` when `replaceExisting == true`).
             var freshSelection: [String: Set<String>] = [:]
             for p in parsed {
-                let allowed = Set(p.items.filter { OpenClawMigrationSelection.isSelectable(status: $0.status, overwrite: replaceExisting) }.map(\.id))
+                let allowed = Set(p.items.filter { OpenClawMigrationSelection.isSelectable(status: $0.status, overwrite: targetOverwrite) }.map(\.id))
                 freshSelection[p.id] = allowed
             }
             selectedItemIdsByProvider = freshSelection
             retryIdempotency = nil
         } catch {
+            guard planEpoch == epoch else { return }
             providers = []
             errorMessage = OpenClawErrors.message(for: error)
         }
@@ -377,6 +388,7 @@ final class OpenClawMemoryImportModel {
     }
 
     func applyBackfill() async {
+        let targetAgent = selectedAgentId
         busy = true
         errorMessage = nil
         noticeMessage = nil
@@ -386,16 +398,19 @@ final class OpenClawMemoryImportModel {
         do {
             let final = try await OpenClawSessionBackfillRunner.applyAll(
                 client: client,
-                agentId: selectedAgentId,
+                agentId: targetAgent,
                 from: fromDateString,
                 to: toDateString,
                 limitDays: OpenClawSessionBackfillRunner.defaultBatchDays
             ) { [weak self] progress in
-                self?.backfillProgress = progress
+                guard let self, self.selectedAgentId == targetAgent else { return }
+                self.backfillProgress = progress
             }
+            guard selectedAgentId == targetAgent else { return }
             backfillProgress = final
             noticeMessage = "Staged \(final.totalStaged) item(s) across \(final.uniqueDays) day(s) in \(final.batches) batch(es)."
         } catch {
+            guard selectedAgentId == targetAgent else { return }
             errorMessage = OpenClawErrors.message(for: error)
         }
     }

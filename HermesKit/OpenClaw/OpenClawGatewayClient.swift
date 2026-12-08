@@ -400,7 +400,10 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
             let rawName = String(path.dropFirst("/api/profiles/".count))
             let agentId = rawName.removingPercentEncoding ?? rawName
             let bodyJSON = body.flatMap { try? JSONValue.parseFast($0) }
-            let newDisplayName = bodyJSON?["new_name"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? agentId
+            let newDisplayName = bodyJSON?["new_name"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !newDisplayName.isEmpty else {
+                throw HTTPError(status: 400, body: "Agent name cannot be empty.")
+            }
             _ = try await connection.request("agents.update", params: .object([
                 "agentId": .string(agentId),
                 "name": .string(newDisplayName),
@@ -872,7 +875,6 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
             return .object(out)
 
         case "profiles.configure":
-            var updated = false
             if let agentId = RosterText.trimmed(params["name"]), !agentId.isEmpty {
                 var updateParams: [String: JSONValue] = ["agentId": .string(agentId)]
                 var hasRemoteChange = false
@@ -898,14 +900,15 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
                 }
                 if hasRemoteChange {
                     _ = try await connection.request("agents.update", params: .object(updateParams), timeout: timeout)
-                    updated = true
                     eventHub.yield(GatewayEvent(type: "profiles.changed", sessionId: "", seq: nil, payload: .object([:])))
                 }
             }
+            // Keep `"ui_meta": true` for meta-only writes (pin/move/alert/group) because local state is the sole
+            // metadata store on OpenClaw (`BotWriteOutcome.meta` and `GroupSync.publish` require `ui_meta == true`).
             return .object([
                 "ok": .bool(true),
                 "applied": .object([
-                    "ui_meta": .bool(updated),
+                    "ui_meta": .bool(true),
                     "description": .bool(false),
                 ]),
             ])

@@ -172,6 +172,7 @@ struct OpenClawWave3Tests {
     func dreamDiaryParser() {
         let md = """
         <!-- openclaw:dreaming:diary:start -->
+        <!-- openclaw:dreaming:backfill-entry day=2026-10-01 source=session -->
         *2026-10-01*
         First night summary.
         ---
@@ -184,6 +185,7 @@ struct OpenClawWave3Tests {
         #expect(entries[0].dateLabel == "2026-10-02")
         #expect(entries[0].bodyMarkdown == "Second night summary.")
         #expect(entries[1].dateLabel == "2026-10-01")
+        #expect(!entries[1].bodyMarkdown.contains("backfill-entry"))
     }
 
     // MARK: - Memory Search v2, Lazy Import, Wiki Discrimination & Pagination
@@ -337,12 +339,21 @@ struct OpenClawWave3Tests {
                     "cursor": .object(["advanced": .bool(true), "exhausted": .bool(false), "hasMore": .bool(true)]),
                 ])
             }
+            if n == 2 {
+                return .object([
+                    "days": .number(1),
+                    "candidates": .number(2),
+                    "staged": .number(2),
+                    "perDay": .array([.object(["day": .string("2026-09-03")])]),
+                    "cursor": .object(["advanced": .bool(true), "exhausted": .bool(false), "hasMore": .bool(false)]),
+                ])
+            }
             return .object([
-                "days": .number(1),
-                "candidates": .number(2),
-                "staged": .number(2),
-                "perDay": .array([.object(["day": .string("2026-09-03")])]),
-                "cursor": .object(["advanced": .bool(true), "exhausted": .bool(true), "hasMore": .bool(false)]),
+                "days": .number(0),
+                "candidates": .number(0),
+                "staged": .number(0),
+                "perDay": .array([]),
+                "cursor": .object(["advanced": .bool(false), "exhausted": .bool(true), "hasMore": .bool(false)]),
             ])
         }
         fake.on("memory.sessionBackfill.rollback") { params, _ in
@@ -351,7 +362,7 @@ struct OpenClawWave3Tests {
         }
 
         let res = try await OpenClawSessionBackfillRunner.applyAll(client: fake, agentId: "otto", from: "2026-09-01")
-        #expect(res.batches == 2)
+        #expect(res.batches == 3)
         #expect(res.uniqueDays == 3)
         #expect(res.totalCandidates == 7)
         #expect(res.totalStaged == 6)
@@ -361,9 +372,9 @@ struct OpenClawWave3Tests {
         #expect(rb.removedDiaryEntries == 3)
         #expect(rb.removedStagedEntries == 6)
 
-        // Stalled cursor (`candidates > 0` && `advanced == false`) MUST throw instead of infinite-looping
+        // Missing or false `advanced` while `candidates > 0` MUST throw instead of infinite-looping
         fake.on("memory.sessionBackfill.apply") { _, _ in
-            .object(["days": .number(1), "candidates": .number(3), "staged": .number(0), "cursor": .object(["advanced": .bool(false), "exhausted": .bool(false), "hasMore": .bool(true)])])
+            .object(["days": .number(1), "candidates": .number(3), "staged": .number(0), "cursor": .object(["exhausted": .bool(false)])])
         }
         await #expect(throws: Error.self) {
             _ = try await OpenClawSessionBackfillRunner.applyAll(client: fake, agentId: "otto")

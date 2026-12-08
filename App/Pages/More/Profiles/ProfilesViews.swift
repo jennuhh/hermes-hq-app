@@ -230,7 +230,7 @@ struct ProfileDetailView: View {
                     fact("Default Model", name, id: "model")
                 }
                 if let provider = row.provider { fact("Provider", provider, id: "provider") }
-                if row.hasSkillCount { fact("Skills Installed", String(row.skillCount), id: "skills") }
+                if !model.isOpenClaw || row.hasSkillCount { fact("Skills Installed", String(row.skillCount), id: "skills") }
                 if let path = row.path { folder(path) }
             } footer: { HQSectionFooter {
                 // [model-scope] Owner 2026-11-03: whose models these rows change, as Bot Info › Brain says.

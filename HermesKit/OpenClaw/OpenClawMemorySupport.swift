@@ -376,6 +376,9 @@ nonisolated enum OpenClawDreamDiaryParser {
                 .replacingOccurrences(of: endMarker, with: "")
         }
 
+        // Strip internal HTML comments such as `<!-- openclaw:dreaming:backfill-entry day=... source=... -->`.
+        slice = slice.replacingOccurrences(of: "<!--[\\s\\S]*?-->", with: "", options: .regularExpression)
+
         // Split entries on horizontal rule lines (`---`).
         let lines = slice.components(separatedBy: .newlines)
         var blocks: [String] = []
@@ -560,11 +563,10 @@ nonisolated enum OpenClawSessionBackfillRunner {
             totalStaged += staged
 
             let cursor = chunk["cursor"]?.object
-            let advanced = cursor?["advanced"]?.bool
-            let isExhausted = cursor?["exhausted"]?.bool ?? false
-            let hasMore = cursor?["hasMore"]?.bool ?? !isExhausted
+            let advanced = cursor?["advanced"]?.bool == true
+            let isExhausted = cursor?["exhausted"]?.bool == true
 
-            if candidates > 0, let advanced, !advanced {
+            if candidates > 0, !advanced {
                 throw RPCError(
                     code: -32603,
                     message: "Session backfill cursor did not advance after \(batches) batch(es); stopping to avoid repeating work.",
@@ -589,7 +591,7 @@ nonisolated enum OpenClawSessionBackfillRunner {
                 return final
             }
 
-            exhausted = isExhausted || !hasMore
+            exhausted = isExhausted
             let progress = OpenClawBackfillProgress(
                 batches: batches,
                 uniqueDays: max(seenDays.count, totalDaysFallback),
