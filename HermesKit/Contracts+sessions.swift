@@ -55,7 +55,7 @@ nonisolated struct SessionsViewPrefs: Codable, Hashable, Sendable {
     /// [sessions-fresh] Show › Bot Faces: the face on Pinned's and Recent's rows (the chips keep theirs).
     var botFaces = true
     /// Show › Bot Names in Bar: label each bot pill (`[face] Name`) in the Chats bot strip instead of compact faces-only.
-    var botStripNames = false
+    var botStripNames = true
     /// Show › Project Chats in Recent: off lists under "Recent" only the chats outside every project (Home's); a
     /// project's chats then show on its card alone (tester, 2026-11-08: "hide it from Recent too").
     var projectChatsInRecent = true
@@ -93,7 +93,9 @@ nonisolated struct SessionsViewPrefs: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case sortBy, groupBy, rowDetail, statusFilter, projectFilter, showArchived, showSnoozed, openClawGrouping
-        case botFaces, botStripNames, projectChatsInRecent, showProjects, recentPreview
+        case botFaces, projectChatsInRecent, showProjects, recentPreview
+        // Fresh key so installs that saved the old `botStripNames: false` default automatically pick up the ON default.
+        case botStripNames = "showBotNamesInBar"
     }
 
     /// Lenient: a value this build does not know (a file from a newer one) reads as that field's default, never an error.

@@ -3469,7 +3469,9 @@ extension SessionsViewController {
             height,
         ])
         host.didMove(toParent: self)
-        host.view.clipsToBounds = true
+        // Leave unclipped so iOS 26 Liquid Glass pill shadows fade naturally above Row 1 and below Row 2 without a hard
+        // horizontal cut-off line (`hitTest` still stays strictly within `headerHost.view.bounds`).
+        host.view.clipsToBounds = false
         headerHost = host
         headerTop = top
         headerHeight = height
