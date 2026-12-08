@@ -47,18 +47,14 @@ public sealed class SidebarLayout
     public List<string> Shown(IReadOnlyList<PlaceInfo> all)
     {
         var known = all.Select(p => p.Id).ToHashSet();
-        return (Order ?? all.Where(p => !p.IsTool).Select(p => p.Id).ToList())
-            .Where(id => known.Contains(id) && !IsHiddenFromSidebar(id))
-            .Distinct()
-            .ToList();
+        return (Order ?? all.Where(p => !p.IsTool).Select(p => p.Id).ToList()).Where(known.Contains).Distinct().ToList();
     }
 
-    /// The tools: every tool not moved up to the places (Settings has its own footer button and Ctrl+, window;
-    /// parameterized routes like `plugin-page` are opened with a target from Capabilities).
+    /// The tools: every tool not moved up to the places (Settings has its own footer button and Ctrl+, window).
     public List<string> Tools(IReadOnlyList<PlaceInfo> all)
     {
         var shown = Shown(all).ToHashSet();
-        return all.Where(p => p.IsTool && !IsHiddenFromSidebar(p.Id) && !shown.Contains(p.Id)).Select(p => p.Id).ToList();
+        return all.Where(p => p.IsTool && p.Id != SettingsPlaceId && !shown.Contains(p.Id)).Select(p => p.Id).ToList();
     }
 
     /// Add to Sidebar ▸: the places in neither the places nor Tools (a removed one).
@@ -117,17 +113,13 @@ public sealed class SidebarLayout
 
     /// The place that never joins the list: Settings is a window of its own (TabOrderPage.pageChoices, Mac polish #28).
     public const string SettingsPlaceId = "settings";
-    /// Parameterized host route for dashboard plugin pages (opened with a target from Capabilities, never standalone).
-    public const string PluginPagePlaceId = "plugin-page";
-
-    private static bool IsHiddenFromSidebar(string id) => id is SettingsPlaceId or PluginPagePlaceId;
 
     /// Add to Sidebar's rows: every place not shown, removed places and Tools alike, in the table's order (the Mac's
-    /// main tabs then More's pages), Settings and parameterized host routes left out.
+    /// main tabs then More's pages), Settings left out.
     public List<PlaceInfo> AddRows(IReadOnlyList<PlaceInfo> all)
     {
         var shown = Shown(all).ToHashSet();
-        return all.Where(p => !shown.Contains(p.Id) && !IsHiddenFromSidebar(p.Id)).ToList();
+        return all.Where(p => !shown.Contains(p.Id) && p.Id != SettingsPlaceId).ToList();
     }
 
     /// The places are the default ones in the default order (Use Default Tabs then hides).
@@ -161,7 +153,7 @@ public static class SidebarToolGroups
 
     private static readonly (string Key, string Title, string[] Ids)[] Definitions =
     [
-        ("tools:work", "Productivity", ["quick-actions", "briefs", "tasks", "kanban", "tiles"]),
+        ("tools:work", "Productivity", ["quick-actions", "tasks", "kanban", "tiles"]),
         ("tools:workspace", "Workspace", ["files", "review", "terminal", "coding-pipeline", "project-repo"]),
         ("tools:monitor", "Monitor", ["command-center", "usage", "spawn-tree", "star-map"]),
         ("tools:setup", "Integrations", ["marketplace", "profiles", "messaging", "capabilities", "webhooks", "phone-calls", "import-sessions"]),

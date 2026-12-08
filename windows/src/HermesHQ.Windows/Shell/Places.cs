@@ -29,7 +29,6 @@ public static class Places
         // First ordinary Tool, not a forced sidebar preference. The old name still finds this same place.
         new(QuickTileStore.RowID, "Favorites", "\uE735", Tools, typeof(PlaceholderPage),
             [.. MoreSearch.PageKeywords["favorites"], "Quick Actions", "tiles", "actions", "quick"]),
-        new("briefs", "Briefs", "\uE8A1", Tools, typeof(PlaceholderPage), ["cron", "digest", "scheduled", "updates"]),
         new("tasks", "Tasks", "", Tools, typeof(PlaceholderPage), ["todo"]),
         new("files", "Files", "", Tools, typeof(PlaceholderPage), ["folder", "browse"]),
         new("review", "Changes", "", Tools, typeof(PlaceholderPage), ["diff", "review", "git"]),
