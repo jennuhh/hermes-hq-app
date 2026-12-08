@@ -119,8 +119,16 @@ nonisolated struct TodoRowWords: Hashable, Sendable {
 }
 
 nonisolated enum TodoViews {
-    /// A bot finished its part, or has a question: the task waits on you.
-    static func waitsOnYou(_ task: TodoTask) -> Bool { task.status == "ready" || task.status == "needs_you" }
+    /// A bot finished its part, or has a question: the task waits on you. A bot's own scheduled check
+    /// stays in Bots instead: it has nothing for you to answer yet.
+    static func waitsOnYou(_ task: TodoTask, now: Date = Date(), calendar: Calendar = .current) -> Bool {
+        guard task.status == "ready" else { return task.status == "needs_you" }
+        guard botsOwn(task), task.choices.isEmpty else { return true }
+        if let check = TodoDates.due(task.nextCheck, calendar: calendar), check.date > now { return false }
+        if let due = TodoDates.due(task.due, calendar: calendar),
+           calendar.startOfDay(for: due.date) > calendar.startOfDay(for: now) { return false }
+        return true
+    }
 
     /// Bot-authored links from `made` that should be surfaced directly as action buttons inside the top ask card
     /// when a task is waiting on you (`needs_you`), so approval or handoff links are not buried below Notes and Steps.
@@ -149,7 +157,9 @@ nonisolated enum TodoViews {
     static func botsOwn(_ task: TodoTask) -> Bool { task.whoKind == .bot }
 
     /// It belongs in your day and your calendar: yours, one you share, or a bot's own once it waits on you.
-    static func inYourDay(_ task: TodoTask) -> Bool { !botsOwn(task) || waitsOnYou(task) }
+    static func inYourDay(_ task: TodoTask, now: Date = Date(), calendar: Calendar = .current) -> Bool {
+        !botsOwn(task) || waitsOnYou(task, now: now, calendar: calendar)
+    }
 
     /// "2026-11-13" for a day.
     static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
@@ -216,7 +226,7 @@ nonisolated enum TodoViews {
 
         switch view {
         case .today:
-            let mine = open.filter(inYourDay)
+            let mine = open.filter { inYourDay($0, now: now, calendar: calendar) }
             let overdue = mine.filter { !waits($0) && (dueDay($0).map { $0 < today } ?? false) }
             let todays = mine.filter { task in
                 guard !waits(task) else { return false }
@@ -227,7 +237,7 @@ nonisolated enum TodoViews {
             add(.overdue, byDue(overdue))
             add(.today, byToday(todays))
             // The newest news first.
-            let waiting = mine.filter { waitsOnYou($0) && !dated.contains($0.id) }.sorted { (updated($0), $0.id) > (updated($1), $1.id) }
+            let waiting = mine.filter { waitsOnYou($0, now: now, calendar: calendar) && !dated.contains($0.id) }.sorted { (updated($0), $0.id) > (updated($1), $1.id) }
             add(.waiting, waiting)
             // [task-lists] What's next in each list, in your order: nothing shown twice, nothing that waits for its
             // start day or sits under Upcoming, and never a bot's own work.
@@ -250,7 +260,7 @@ nonisolated enum TodoViews {
                 if started(task) { return nil }
                 return dueDay(task).flatMap { $0 > today ? $0 : nil }
             }
-            let coming = open.filter { inYourDay($0) && day($0) != nil }
+            let coming = open.filter { inYourDay($0, now: now, calendar: calendar) && day($0) != nil }
             let days = Dictionary(grouping: coming) { dayKey(day($0) ?? today, calendar: calendar) }
             for key in days.keys.sorted() { add(.day(key), byDue(days[key] ?? [])) }
         case .inbox:

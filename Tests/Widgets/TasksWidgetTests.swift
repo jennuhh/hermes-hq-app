@@ -99,6 +99,22 @@ struct TasksWidgetWriteCostTests {
 }
 
 struct TasksWidgetRowsTests {
+    @Test func futureBotChecksDoNotInflateWaitingOrTodayCounts() {
+        var item = task("Check the paper windmill", who: "bot", bot: "default", status: "ready")
+        item.nextCheck = "2026-11-04T16:00:00Z"
+        let before = frame(.today, [item])
+        #expect(before.count == 0 && before.waiting == 0)
+        #expect(before.sections.isEmpty)
+        let botsBefore = frame(.bots, [item])
+        #expect(botsBefore.count == 1 && botsBefore.waiting == 0)
+        #expect(botsBefore.sections.flatMap(\.rows).map(\.id) == [item.id])
+        let after = frame(.today, [item], at: TodoDates.moment(item.nextCheck)!)
+        #expect(after.count == 1 && after.waiting == 1)
+        #expect(after.sections.first?.title == "Waiting on You")
+        let moments = TasksWidgetWriter.moments([item], now: now, calendar: calendar)
+        #expect(moments.contains(TodoDates.moment(item.nextCheck)!.addingTimeInterval(1)))
+    }
+
     /// Today on the widget is Today on the page: Overdue, Today, Waiting on You, Next in Home, in that order with the
     /// page's rows (Done folded away, as the page folds it).
     @Test func todayIsThePagesFirstScreen() {

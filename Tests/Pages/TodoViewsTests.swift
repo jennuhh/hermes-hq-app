@@ -68,6 +68,52 @@ struct TodoViewsTests {
 
     // MARK: Views
 
+    @Test(arguments: ["2026-11-04T15:41:01Z", "2026-11-05", "2026-11-05T01:00:00+09:00"])
+    func futureBotChecksStayInBots(check: String) {
+        var item = task("Check the paper kite", who: "bot", bot: "default", status: "ready")
+        item.nextCheck = check
+        #expect(!TodoViews.waitsOnYou(item, now: Self.now, calendar: Self.calendar))
+        #expect(groups([item], .today).isEmpty)
+        #expect(groups([item], .bots).first?.1 == [item.id])
+        #expect(TodoViews.openCount([item], view: .today, now: Self.now, calendar: Self.calendar) == 0)
+        #expect(TodoViews.openCount([item], view: .bots, now: Self.now, calendar: Self.calendar) == 1)
+    }
+
+    @Test func aFutureDueDayStaysInBots() {
+        let item = task("Check the paper lantern", who: "bot", bot: "default", status: "ready", due: "2026-11-05")
+        #expect(groups([item], .today).isEmpty)
+        #expect(groups([item], .upcoming).isEmpty)
+        #expect(groups([item], .bots).first?.1 == [item.id])
+    }
+
+    @Test(arguments: [Optional<String>.none, "invalid", "2026-11-03", "2026-11-04",
+                      "2026-11-04T15:40:59Z", "2026-11-04T15:41:00Z"])
+    func readyWithoutAFutureCheckStillWaits(check: String?) {
+        var item = task("Review the paper boat", who: "bot", bot: "default", status: "ready")
+        item.nextCheck = check
+        #expect(TodoViews.waitsOnYou(item, now: Self.now, calendar: Self.calendar))
+        #expect(groups([item], .today).first?.0 == .waiting)
+    }
+
+    @Test func aQuestionOrSharedTaskStillWaitsDespiteFutureDates() {
+        for who in ["bot", "together", "me"] {
+            for status in ["ready", "needs_you"] {
+                var item = task("Choose a paper star", who: who, bot: "default", status: status,
+                                due: "2026-11-05", choices: who == "bot" && status == "ready" ? ["Keep it"] : [])
+                item.nextCheck = "2026-11-05T12:00:00Z"
+                #expect(TodoViews.waitsOnYou(item, now: Self.now, calendar: Self.calendar))
+                #expect(groups([item], .today).first?.0 == .waiting)
+            }
+        }
+    }
+
+    @Test(arguments: ["2026-11-03", "2026-11-04", "2026-11-05T01:00:00Z"])
+    func dueTodayOrEarlierIsNotAFutureDay(due: String) {
+        let item = task("Review the paper crane", who: "bot", bot: "default", status: "ready", due: due)
+        #expect(TodoViews.waitsOnYou(item, now: Self.now, calendar: Self.calendar))
+        #expect(!groups([item], .today).isEmpty)
+    }
+
     /// Today is your day: what's late, what's due, then what a bot is stuck on you for, then what's next in each
     /// list ([task-lists]), then what you finished.
     @Test func todayIsYourDayThenWhatWaitsOnYou() {

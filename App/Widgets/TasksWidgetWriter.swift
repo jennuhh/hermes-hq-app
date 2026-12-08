@@ -365,6 +365,7 @@ final class TasksWidgetWriter {
             day = next
         }
         for task in tasks where !task.isDone {
+            if let check = TodoDates.due(task.nextCheck, calendar: calendar) { out.insert(check.date.addingTimeInterval(1)) }
             if let due = TodoDates.due(task.due, calendar: calendar), due.hasTime { out.insert(due.date.addingTimeInterval(1)) }
             if let rawStart = task.starts, let startDay = TodoDates.day(String(rawStart.prefix(10)), calendar: calendar) {
                 out.insert(startDay.addingTimeInterval(1))
@@ -390,7 +391,7 @@ final class TasksWidgetWriter {
             let heading = TodoViews.heading(group.kind, now: now, calendar: calendar, sections: input.sections, botName: botName)
             var rows: [TasksWidgetRow] = []
             for task in group.tasks {
-                if TodoViews.waitsOnYou(task) { waiting += 1 }
+                if TodoViews.waitsOnYou(task, now: now, calendar: calendar) { waiting += 1 }
                 guard kept < maxRows else { continue }
                 kept += 1
                 // Align with Tasks page ("Colour means act"): no list colour dots; show Goal mark when task serves an active/paused goal.
