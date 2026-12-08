@@ -513,7 +513,7 @@ final class MessageAlertCardView: UIView {
 
         accentBar.isUserInteractionEnabled = false
         accentBar.isHidden = true
-        accentBar.layer.cornerRadius = dp(1)
+        accentBar.layer.cornerRadius = dp(1)   // scale-ok: half of the 2 pt rail, so its ends are round
         accentBar.layer.cornerCurve = .continuous
         addSubview(accentBar)
 
