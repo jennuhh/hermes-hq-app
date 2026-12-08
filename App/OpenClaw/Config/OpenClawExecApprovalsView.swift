@@ -113,6 +113,7 @@ final class OpenClawExecApprovalsModel {
     // Policy (Gateway or connected Node)
     var nodeChoices: [NodeChoice] = [NodeChoice(id: "", label: "Gateway (Default)")]
     var selectedNodeId = "" // "" = gateway
+    var policyLoaded = false
     var policyPath = ""
     var policyExists = false
     var policyBaseHash: String?
@@ -245,6 +246,19 @@ final class OpenClawExecApprovalsModel {
     }
 
     func loadPolicy() async {
+        policyLoaded = false
+        policyPath = ""
+        policyExists = false
+        policyBaseHash = nil
+        fileObject = ["version": .number(1)]
+        isHostNativeNodePolicy = false
+        nativeDefaultAction = "ask"
+        nativeRulesCount = 0
+        securityChoice = OpenClawExecPolicyBuilder.inheritSentinel
+        askChoice = OpenClawExecPolicyBuilder.inheritSentinel
+        askFallbackChoice = OpenClawExecPolicyBuilder.inheritSentinel
+        autoAllowSkillsChoice = OpenClawExecPolicyBuilder.inheritSentinel
+
         do {
             let res: JSONValue
             if selectedNodeId.isEmpty {
@@ -261,6 +275,7 @@ final class OpenClawExecApprovalsModel {
                 policyBaseHash = res["hash"]?.string ?? res["baseHash"]?.string
                 nativeDefaultAction = res["defaultAction"]?.string ?? "ask"
                 nativeRulesCount = res["rules"]?.array?.count ?? 0
+                policyLoaded = true
                 return
             }
 
@@ -286,6 +301,7 @@ final class OpenClawExecApprovalsModel {
             } else {
                 autoAllowSkillsChoice = OpenClawExecPolicyBuilder.inheritSentinel
             }
+            policyLoaded = true
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
         }
@@ -397,10 +413,15 @@ final class OpenClawExecApprovalsModel {
         }
     }
 
-    func savePolicy() async {
+    @discardableResult
+    func savePolicy() async -> Bool {
+        guard policyLoaded else {
+            errorMessage = "Load the target approval policy before saving."
+            return false
+        }
         guard !isHostNativeNodePolicy else {
             errorMessage = "Host-native macOS node approval rules are managed on the host Mac."
-            return
+            return false
         }
         saving = true
         errorMessage = nil
@@ -435,15 +456,22 @@ final class OpenClawExecApprovalsModel {
             }
             policyExists = true
             noticeMessage = "Exec approval policy saved."
+            return true
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
+            return false
         }
     }
 
     func addAllowlistPattern() async {
+        guard policyLoaded else { return }
         let pat = newAllowlistPattern.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !pat.isEmpty else { return }
         let argPat = newAllowlistArgPattern.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let previousFile = fileObject
+        let previousPattern = newAllowlistPattern
+        let previousArg = newAllowlistArgPattern
 
         var agents = fileObject["agents"]?.object ?? [:]
         var agentObj = agents[selectedPolicyAgentId]?.object ?? [:]
@@ -456,10 +484,18 @@ final class OpenClawExecApprovalsModel {
         fileObject["agents"] = .object(agents)
         newAllowlistPattern = ""
         newAllowlistArgPattern = ""
-        await savePolicy()
+        let ok = await savePolicy()
+        if !ok {
+            fileObject = previousFile
+            newAllowlistPattern = previousPattern
+            newAllowlistArgPattern = previousArg
+        }
     }
 
     func removeAllowlistPattern(_ item: AllowlistPattern) async {
+        guard policyLoaded else { return }
+        let previousFile = fileObject
+
         var agents = fileObject["agents"]?.object ?? [:]
         var agentObj = agents[selectedPolicyAgentId]?.object ?? [:]
         var list = agentObj["allowlist"]?.array ?? []
@@ -469,7 +505,10 @@ final class OpenClawExecApprovalsModel {
         agentObj["allowlist"] = .array(list)
         agents[selectedPolicyAgentId] = .object(agentObj)
         fileObject["agents"] = .object(agents)
-        await savePolicy()
+        let ok = await savePolicy()
+        if !ok {
+            fileObject = previousFile
+        }
     }
 
     func saveExecNodeBinding(_ nodeId: String) async {
@@ -754,7 +793,7 @@ struct OpenClawExecApprovalsView: View {
                 Button(model.saving ? "Saving…" : "Save Approval Policy") {
                     Task { await model.savePolicy() }
                 }
-                .disabled(model.saving || model.loading || !model.isAdmin)
+                .disabled(model.saving || model.loading || !model.policyLoaded || !model.isAdmin)
             } header: {
                 HQSectionLabel { Text("Default Command Execution Policy") }
             } footer: {
@@ -792,7 +831,7 @@ struct OpenClawExecApprovalsView: View {
                                     Image(systemName: "trash").foregroundStyle(Color.hqRed)
                                 }
                                 .buttonStyle(.plain)
-                                .disabled(model.saving)
+                                .disabled(model.saving || !model.policyLoaded)
                             }
                         }
                     }
@@ -809,7 +848,7 @@ struct OpenClawExecApprovalsView: View {
                     Button("Add Allowlist Rule") {
                         Task { await model.addAllowlistPattern() }
                     }
-                    .disabled(model.saving || model.newAllowlistPattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(model.saving || !model.policyLoaded || model.newAllowlistPattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             } header: {
                 HQSectionLabel { Text("Per-Agent Allowlist (\(model.selectedPolicyAgentId))") }

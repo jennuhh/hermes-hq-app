@@ -965,6 +965,7 @@ final class OpenClawWebSearchModel {
     var providerCredentialDraft = ""
 
     // Live test
+    var lastStatusPreviewKey = ""
     var testQuery = "OpenClaw gateway latest release"
     var testLatencyMs: Int?
     var testCached = false
@@ -1028,6 +1029,7 @@ final class OpenClawWebSearchModel {
 
         do {
             let res = try await client.openClawNativeRequest("webSearch.status", params: .object(params), timeout: .seconds(15))
+            lastStatusPreviewKey = "\(previewAgentId.trimmingCharacters(in: .whitespacesAndNewlines))|\(previewModelRef.trimmingCharacters(in: .whitespacesAndNewlines))"
             enabled = res["enabled"]?.bool ?? true
             activeProvider = RosterText.trimmed(res["provider"])
             resolvedAgentId = RosterText.trimmed(res["agentId"]) ?? ""
@@ -1144,6 +1146,10 @@ final class OpenClawWebSearchModel {
     }
 
     func runTest() async {
+        let currentPreviewKey = "\(previewAgentId.trimmingCharacters(in: .whitespacesAndNewlines))|\(previewModelRef.trimmingCharacters(in: .whitespacesAndNewlines))"
+        if currentPreviewKey != lastStatusPreviewKey {
+            await load()
+        }
         let split = splitPreviewModel
         let built = OpenClawWebSearchSupport.buildTestParams(
             query: testQuery,

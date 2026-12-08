@@ -293,6 +293,7 @@ final class OpenClawConfigModel {
         } catch {
             if (error as? RPCError)?.data?["persistedConfig"]?.bool == true {
                 originalText = rawText
+                remoteChangedWhileDirty = false
                 noticeMessage = "Saved to disk, but live reload did not finish: \(OpenClawErrors.message(for: error))"
                 await load()
                 return

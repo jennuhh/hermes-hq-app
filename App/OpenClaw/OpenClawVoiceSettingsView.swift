@@ -24,7 +24,7 @@ enum OpenClawVoiceSettingsScreen {
 @MainActor
 private final class OpenClawTTSPreviewPlayer: NSObject, AVAudioPlayerDelegate {
     private var player: AVAudioPlayer?
-    private var holdsAudio = false
+    private var audioGrant: Int?
     private var playToken = 0
     var onStateChange: ((Bool, String?) -> Void)?
 
@@ -49,7 +49,7 @@ private final class OpenClawTTSPreviewPlayer: NSObject, AVAudioPlayerDelegate {
                 AudioSessionCoordinator.shared.releaseAbandoned(.speech, grant: grant)
                 return
             }
-            holdsAudio = true
+            audioGrant = grant
             do {
                 let made = try AVAudioPlayer(data: data)
                 made.delegate = self
@@ -69,9 +69,9 @@ private final class OpenClawTTSPreviewPlayer: NSObject, AVAudioPlayerDelegate {
         playToken += 1
         player?.stop()
         player = nil
-        if holdsAudio {
-            holdsAudio = false
-            AudioSessionCoordinator.shared.release(.speech)
+        if let grant = audioGrant {
+            audioGrant = nil
+            AudioSessionCoordinator.shared.releaseAbandoned(.speech, grant: grant)
         }
         onStateChange?(false, nil)
     }
@@ -143,6 +143,7 @@ final class OpenClawVoiceModel {
 
     // TTS status & editable `tts.*` config (single source of truth; avoids conflicting prefs writes)
     var configBaseHash: String?
+    var ttsAutoExplicitlySet = false
     var ttsAutoMode = "off" // off | always | inbound | tagged
     var ttsProviderDraft = "" // "" = default
     var ttsPersonaDraft = "" // "" = default
@@ -235,10 +236,13 @@ final class OpenClawVoiceModel {
             let ttsCfg = snap.effectiveConfig["tts"]
             if let auto = RosterText.trimmed(ttsCfg?["auto"]) {
                 ttsAutoMode = auto
-            } else if ttsCfg?["enabled"]?.bool == true {
-                ttsAutoMode = "always"
+                ttsAutoExplicitlySet = true
+            } else if let enabled = ttsCfg?["enabled"]?.bool {
+                ttsAutoMode = enabled ? "always" : "off"
+                ttsAutoExplicitlySet = true
             } else {
                 ttsAutoMode = "off"
+                ttsAutoExplicitlySet = false
             }
             ttsProviderDraft = RosterText.trimmed(ttsCfg?["provider"]) ?? ""
             ttsPersonaDraft = RosterText.trimmed(ttsCfg?["persona"]) ?? ""
@@ -346,11 +350,13 @@ final class OpenClawVoiceModel {
         noticeMessage = nil
         defer { busy = false }
 
-        let ttsObj: [String: JSONValue] = [
-            "auto": .string(ttsAutoMode),
+        var ttsObj: [String: JSONValue] = [
             "provider": ttsProviderDraft.isEmpty ? .null : .string(ttsProviderDraft),
             "persona": ttsPersonaDraft.isEmpty ? .null : .string(ttsPersonaDraft),
         ]
+        if ttsAutoExplicitlySet || ttsAutoMode != "off" {
+            ttsObj["auto"] = .string(ttsAutoMode)
+        }
         do {
             _ = try await OpenClawConfigPatcher.patch(
                 client: client,
