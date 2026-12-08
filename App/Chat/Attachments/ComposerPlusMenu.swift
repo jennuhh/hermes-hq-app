@@ -102,26 +102,34 @@ import UniformTypeIdentifiers
     }
 
     /// [compact-composer] Builds the iOS/iPad top header pill's native glass menu: 1-tap Favorite Models (with proper
-    /// provider logos), Model & Thinking… (full Thinking, Fast, Approvals, YOLO, and All Models), and Bot/Chat Info.
+    /// provider logos) + All Models… (direct 2-tap catalog search), followed by Thinking & Controls… and Bot/Chat Info.
     static func titleMenuItems(card: ComposerModelCard?,
                                infoTitle: String,
                                inlineLimit: Int = 6,
                                traits: UITraitCollection = .current,
                                pick: @escaping (ModelChoice) -> Void,
+                               openAllModels: @escaping () -> Void,
                                openModel: @escaping () -> Void,
                                openInfo: @escaping () -> Void) -> [UIMenuElement] {
         var sections: [UIMenuElement] = []
-        if let card, let favoritesSection = favoriteSectionMenu(card: card, inlineLimit: inlineLimit, traits: traits, pick: pick) {
-            sections.append(favoritesSection)
+        if let card {
+            let allModelsAction = UIAction(title: "All Models…",
+                                           subtitle: "Browse & search every provider",
+                                           image: UIImage(systemName: "magnifyingglass")) { _ in openAllModels() }
+            allModelsAction.accessibilityIdentifier = "chat.title.allModels"
+            if let favoritesSection = favoriteSectionMenu(card: card, inlineLimit: inlineLimit, traits: traits, pick: pick) {
+                sections.append(UIMenu(title: favoritesSection.title, options: .displayInline,
+                                       children: favoritesSection.children + [allModelsAction]))
+            } else {
+                sections.append(UIMenu(title: "", options: .displayInline, children: [allModelsAction]))
+            }
         }
         var footer: [UIMenuElement] = []
         if let card {
-            let summary = card.compactStatusSummary
-            let modelIcon = card.offline ? UIImage(systemName: "slider.horizontal.3")
-                : ProviderLogo.image(provider: card.providerSlug, modelId: card.modelId, size: dp(18), traits: traits)
-            let modelAction = UIAction(title: "Model & Thinking…",
+            let summary = card.controlsSummary
+            let modelAction = UIAction(title: "Thinking & Controls…",
                                        subtitle: summary.isEmpty ? nil : summary,
-                                       image: modelIcon) { _ in openModel() }
+                                       image: UIImage(systemName: "slider.horizontal.3")) { _ in openModel() }
             modelAction.accessibilityIdentifier = "chat.title.model"
             footer.append(modelAction)
         }
@@ -191,9 +199,9 @@ import UniformTypeIdentifiers
     }
 }
 
-/// [compact-composer] The active model card shown at the foot of the Compact + sheet (prime thumb zone); tapping its
-/// header pushes the full Model controls sheet in place on iPhone (or opens the model panel on iPad), while the
-/// embedded horizontal favorite pills dock switches between starred models in one tap.
+/// [compact-composer] The active model card shown at the foot of the Compact + sheet (prime thumb zone): tapping the
+/// left summary pushes Thinking & Controls in place on iPhone (or opens the model panel on iPad), while the trailing
+/// All Models pill opens the full searchable catalog in 2 taps.
 struct ComposerModelCard: Equatable {
     struct Favorite: Equatable, Identifiable {
         var model: ModelChoice
@@ -230,6 +238,17 @@ struct ComposerModelCard: Equatable {
         if fastOn { parts.append("Fast") }
         if yoloOn { parts.append("YOLO") }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// Short controls status line used under "Thinking & Controls…" in the top pill menu ("High · YOLO · 18% context").
+    var controlsSummary: String {
+        if offline { return "Offline" }
+        var parts: [String] = []
+        if let thinkingLabel, !thinkingLabel.isEmpty { parts.append(thinkingLabel) }
+        if fastOn { parts.append("Fast") }
+        if yoloOn { parts.append("YOLO") }
+        if let contextSummary, !contextSummary.isEmpty { parts.append(contextSummary) }
+        return parts.isEmpty ? name : parts.joined(separator: " · ")
     }
 
     /// Turns `ModelPanelState.Row` favorites into clean pill labels, disambiguating only when two favorites share the
@@ -322,6 +341,7 @@ struct ComposerModelCard: Equatable {
         @ObservationIgnored weak var controller: UIViewController?
         @ObservationIgnored var onCamera: (() -> Void)?
         @ObservationIgnored var onModel: (() -> Void)?
+        @ObservationIgnored var onAllModels: (() -> Void)?
         @ObservationIgnored var modelCardProvider: (() -> ComposerModelCard?)?
         @ObservationIgnored weak var cameraTile: UIView?
         @ObservationIgnored private(set) var fittedHeight: CGFloat = 500
@@ -333,6 +353,10 @@ struct ComposerModelCard: Equatable {
         func openModel() {
             Haptics.play(.selection)
             onModel?()
+        }
+        func openAllModels() {
+            Haptics.play(.selection)
+            onAllModels?()
         }
         /// The sheet sizes to its content (up to the large detent), so nothing sits under its bottom edge.
         func fit(_ height: CGFloat) {
@@ -432,56 +456,86 @@ struct ComposerModelCard: Equatable {
             .hqGlassSheetPage()   // [glass-audit] the fitted (half-height) sheet sits on the app's glass
         }
 
-        /// [compact-composer] Slim single-row Model card at the foot of the + sheet showing the active model, thinking
-        /// effort, Fast/YOLO badges, provider logo, and context summary (pushing full Model controls on tap). Quick
-        /// 1-tap Favorite Models switching lives in the top header pill's native glass menu instead of duplicating here.
+        /// [compact-composer] Slim single-row Model card at the foot of the + sheet: tapping the left model summary
+        /// pushes Thinking & Controls in place, while the trailing All Models pill opens the full searchable catalog
+        /// directly in 2 taps (zero extra sheet height; 1-tap Favorite Models stay in the top pill's glass menu).
         @ViewBuilder private func modelEntryCard(_ model: ComposerModelCard) -> some View {
-            Button { bridge.openModel() } label: {
-                HStack(spacing: dp(12)) {
-                    HeadImage(raw: model.headRaw, profile: model.profile, size: dp(36))
-                    VStack(alignment: .leading, spacing: dp(2)) {
-                        HStack(spacing: dp(6)) {
-                            Text(model.name)
-                                .font(Font(HQFont.style(.headline, cap: 22)))
-                                .foregroundStyle(Color.hqLabel)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                            if let thinking = model.thinkingLabel, !thinking.isEmpty, !model.offline {
-                                modelBadge(thinking, ink: .hqTint)
-                            }
-                            if model.fastOn, !model.offline {
-                                modelBadge("Fast", ink: .hqTint)
-                            }
-                            if model.yoloOn, !model.offline {
-                                modelBadge("YOLO", ink: .hqOrange)
-                            }
-                        }
-                        if !model.subtitleText.isEmpty {
+            HStack(spacing: dp(4)) {
+                Button { bridge.openModel() } label: {
+                    HStack(spacing: dp(10)) {
+                        HeadImage(raw: model.headRaw, profile: model.profile, size: dp(36))
+                        VStack(alignment: .leading, spacing: dp(2)) {
                             HStack(spacing: dp(4)) {
-                                if !model.offline {
-                                    ProviderLogoView(provider: model.providerSlug, modelId: model.modelId, size: dp(12))
-                                }
-                                Text(model.subtitleText)
-                                    .font(Font(HQFont.style(.footnote, cap: 17)))
-                                    .foregroundStyle(model.offline ? Color.hqOrange : Color.hqMuted)
+                                Text(model.name)
+                                    .font(Font(HQFont.style(.headline, cap: 22)))
+                                    .foregroundStyle(Color.hqLabel)
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                if let thinking = model.thinkingLabel, !thinking.isEmpty, !model.offline {
+                                    modelBadge(thinking, ink: .hqTint)
+                                }
+                                if model.fastOn, !model.offline {
+                                    modelBadge("Fast", ink: .hqTint)
+                                }
+                                if model.yoloOn, !model.offline {
+                                    modelBadge("YOLO", ink: .hqOrange)
+                                }
+                            }
+                            if !model.subtitleText.isEmpty {
+                                HStack(spacing: dp(4)) {
+                                    if !model.offline {
+                                        ProviderLogoView(provider: model.providerSlug, modelId: model.modelId, size: dp(12))
+                                    }
+                                    Text(model.subtitleText)
+                                        .font(Font(HQFont.style(.footnote, cap: 17)))
+                                        .foregroundStyle(model.offline ? Color.hqOrange : Color.hqMuted)
+                                        .lineLimit(1)
+                                }
                             }
                         }
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     }
-                    Spacer(minLength: dp(6))
-                    Image(systemName: "chevron.right")
-                        .font(Font(HQFont.scaled(14, weight: .semibold, like: .body, cap: 18)))
-                        .foregroundStyle(Color.hqMuted)
+                    .padding(.leading, dp(12))
+                    .padding(.trailing, dp(6))
+                    .padding(.vertical, dp(12))
+                    .frame(maxWidth: .infinity, minHeight: dp(60), alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, dp(14))
-                .padding(.vertical, dp(12))
-                .frame(maxWidth: .infinity, minHeight: dp(60), alignment: .leading)
-                .contentShape(Rectangle())
+                .buttonStyle(HQPressStyle(pressedFill: .hqFill3, disabled: 0.40))
+                .accessibilityLabel(model.spokenLabel)
+                .accessibilityHint("Opens thinking and model controls")
+                .accessibilityIdentifier("composer.plus.model")
+
+                Button { bridge.openAllModels() } label: {
+                    HStack(spacing: dp(4)) {
+                        Image(systemName: "magnifyingglass")
+                            .font(Font(HQFont.style(.footnote, weight: .semibold, cap: 15)))
+                        Text("All Models")
+                            .font(Font(HQFont.style(.footnote, weight: .semibold, cap: 16)))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(model.offline ? Color.hqMuted : Color.hqTintText)
+                    .padding(.horizontal, dp(10))
+                    .padding(.vertical, dp(8))
+                    .frame(minHeight: dp(36))
+                    .contentShape(Capsule())
+                }
+                .fixedSize()
+                .buttonStyle(HQPressStyle(shrink: 0.96,
+                                          rest: model.offline ? Color.hqFill3.opacity(0.56) : Color.hqTint.opacity(0.18),
+                                          pressedFill: Color.hqTint.opacity(0.32),
+                                          radius: HQRadius.pill,
+                                          edge: model.offline ? Content.cardEdge : Color.hqTint.opacity(0.32),
+                                          disabled: 0.40))
+                .padding(.trailing, dp(10))
+                .accessibilityLabel("All Models")
+                .accessibilityHint("Browse and search every available model")
+                .accessibilityIdentifier("composer.plus.allModels")
             }
-            .buttonStyle(HQPressStyle(rest: cardFill, pressedFill: .hqFill3, radius: dp(24), edge: Content.cardEdge, disabled: 0.40))
-            .accessibilityLabel(model.spokenLabel)
-            .accessibilityHint("Opens model and thinking settings")
-            .accessibilityIdentifier("composer.plus.model")
+            .background(cardFill, in: RoundedRectangle(cornerRadius: dp(24), style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: dp(24), style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: dp(24), style: .continuous)
+                .strokeBorder(Content.cardEdge, lineWidth: HQShape.hairline))
         }
 
         private func modelBadge(_ text: String, ink: Color) -> some View {

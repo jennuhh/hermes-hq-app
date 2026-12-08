@@ -113,16 +113,16 @@ nonisolated struct ThemeSet: Sendable, Hashable {
     /// standard look and the iOS System skin, which are exactly iOS there. Any other skin, and the Desktop Look,
     /// paint it themselves (`ThemeTokens.grouped`; the web's --ios-bg-grouped, phone-ios-tokens.css:18).
     /// The app's standard look: no skin picked and the Desktop Look off (the Nous values of `ThemeResolver.base`).
-    var isStandardLook: Bool { !state.desktopLook && SkinCatalog.isDefault(state.skinID) }
+    var isStandardLook: Bool { !state.desktopLook && state.skinID == SkinCatalog.defaultID }
 
     var groupedPageIsSystem: Bool {
-        !state.desktopLook && (SkinCatalog.isDefault(state.skinID) || state.skinID == SkinCatalog.iosID)
+        !state.desktopLook && (state.skinID == SkinCatalog.defaultID || state.skinID == SkinCatalog.iosID)
     }
 
     /// True when the user is on the default system/Nous skin (regardless of Native vs. Hermes Look) so
     /// MacGlassShell keeps consistent outer-shell vibrancy and canvas tones across both looks.
     var isDefaultSkin: Bool {
-        SkinCatalog.isDefault(state.skinID) || state.skinID == SkinCatalog.iosID
+        state.skinID == SkinCatalog.defaultID || state.skinID == SkinCatalog.iosID
     }
 }
 
@@ -133,7 +133,7 @@ nonisolated enum ThemeResolver {
             let seeds = skin.seeds(dark: wantsDark)
             // A palette is painted in the mode its own background says (`renderedModeFor`): a dark-only skin stays
             // dark when Light is asked for.
-            let dark = SkinCatalog.isDefault(skin.id) && !state.desktopLook ? wantsDark : seeds.rendersDark
+            let dark = skin.id == SkinCatalog.defaultID && !state.desktopLook ? wantsDark : seeds.rendersDark
             var t = state.desktopLook ? desktop(seeds, dark: dark, contrast: contrast, skinID: skin.id) : ios(skin, seeds, dark: dark)
             paintMessage(&t, state.appliedMessageColour, dark: dark)
             if let own = skin.syntax?.pick(dark) { t.syntax = syntax(own, on: t.codeFillOnBubble.over(t.botBubble.over(t.page.over(.white))), dark: dark) }
@@ -236,7 +236,7 @@ nonisolated enum ThemeResolver {
     /// bubble stay the phone's own palette (phone-ui-desktop.css:3-4).
     static func ios(_ skin: Skin, _ seeds: SkinSeeds, dark: Bool) -> ThemeTokens {
         var t = base(dark: dark)
-        if SkinCatalog.isDefault(skin.id) {
+        if skin.id == SkinCatalog.defaultID {
             let pageGround = t.page.over(.white)
             let decisionGround = t.decisionCard.over(pageGround)
             let statusGrounds = [pageGround, t.groupedCard.over(pageGround), t.botBubble.over(pageGround), decisionGround]

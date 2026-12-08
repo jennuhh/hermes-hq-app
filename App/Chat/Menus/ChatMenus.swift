@@ -332,7 +332,7 @@ final class ChatMenus: NSObject, ModelSwitchUI {
     }
 
     /// [compact-composer] Native glass menu attached to the iOS/iPad full-capsule chat header pill: 1-tap Favorite
-    /// Models (with provider logos), Model & Thinking…, and Bot/Chat Info.
+    /// Models (with provider logos) + All Models… (direct 2-tap catalog search), Thinking & Controls…, and Bot/Chat Info.
     func makeTitleMenu(infoTitle: String, onInfo: @escaping () -> Void) -> UIMenu {
         UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
             guard let self else { completion([]); return }
@@ -342,6 +342,10 @@ final class ChatMenus: NSObject, ModelSwitchUI {
                 infoTitle: infoTitle,
                 traits: traits,
                 pick: { [weak self] model in self?.pickFavoriteModel(model) },
+                openAllModels: { [weak self] in
+                    Haptics.play(.selection)
+                    DispatchQueue.main.async { self?.presentModelSheet(query: nil) }
+                },
                 openModel: { [weak self] in
                     Haptics.play(.selection)
                     DispatchQueue.main.async { self?.presentModelPanel() }
@@ -937,8 +941,12 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         let bot = host?.botInfo(for: screen.session, over: screen)?.name   // [model-scope] for "Change <Bot>'s default…"
         let anchor: UIView = ComposerStyle.isCompact ? (screen.composer.plusAnchor ?? screen.composer) : screen.composer.modelChip
         PanePopover.hangNext(on: anchor, arrow: .down, from: screen)   // [ipad-polish] off + (Compact) or model pill (Classic)
-        let sheet = ModelSheetViewController.make(context: context, query: query, bot: bot) { model in
-            Task { await switcher.switchModel(model) }
+        let sheet = ModelSheetViewController.make(context: context, query: query, bot: bot) { [weak screen] model in
+            Task { @MainActor in
+                _ = await switcher.switchModel(model)
+                screen?.composer.refreshModelChip()
+                screen?.refreshModelChrome()
+            }
         }
         MenusSheet.top(screen)?.present(sheet, animated: true)
         #endif

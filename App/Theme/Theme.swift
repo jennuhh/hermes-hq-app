@@ -38,7 +38,7 @@ final class Theme {
     }
 
     /// Whether this state is the app as it was before themes: no skin picked, the look off. Nothing is overridden then.
-    static func isStandard(_ state: ThemeState) -> Bool { SkinCatalog.isDefault(state.skinID) && !state.desktopLook }
+    static func isStandard(_ state: ThemeState) -> Bool { state.skinID == SkinCatalog.defaultID && !state.desktopLook }
 
     /// [perf] A plain Bool beside the table's set: read per item by the list layouts and cell handlers.
     static var isDesktop: Bool { ThemeTable.desktopLook }
