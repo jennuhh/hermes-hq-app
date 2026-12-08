@@ -733,52 +733,126 @@ struct MessageAlertCardsStressTests {
         #expect(elapsed < .seconds(1), "Plain-text extraction took too long on pathological inputs: \(elapsed)")
     }
 
-    // MARK: - 9. Natural-Prose Conversational Bot Alerts & Inline Markdown Rendering
+    // MARK: - 9. Natural-Prose Alerts, Bot Commentary + Actual Message Preview, & Inline Markdown
 
     @Test func naturalProseAlertsWithActionLinksAndInlineMarkdownUpgradeCleanly() throws {
-        // Conversational urgent Slack DM pattern: leading ⚡, natural multi-sentence summary with **bold**, trailing [Open DM]
-        let urgentSlack = """
+        // 1. Conversational urgent Slack DM with BOTH bot commentary AND actual message preview (`> "..."`).
+        let urgentSlackWithPreview = """
+        ⚡ Dana Reyes is waiting on Slack for the **staging webhook token** before the **3:30pm partner demo**. Jordan Park rotated the sandbox credentials this morning, so she may already have the latest value ready to share.
+        > "Hey — do you have that staging webhook token handy? Need it before the 3:30 partner demo."
+        [Open DM](https://acme.slack.com/archives/D0123DANA/p1700000000123456)
+        """
+        let extractedWithPreview = try #require(MessageAlertCards.extractPlainText(urgentSlackWithPreview))
+        #expect(extractedWithPreview.alert.app == "Slack")
+        #expect(extractedWithPreview.alert.workspace == "Acme")
+        #expect(extractedWithPreview.alert.place == "DM")
+        #expect(extractedWithPreview.alert.from == "Dana Reyes")
+        #expect(extractedWithPreview.alert.badge == "Urgent")
+        #expect(extractedWithPreview.alert.severity == .critical)
+        #expect(extractedWithPreview.alert.link?.title == "Open DM")
+        #expect(extractedWithPreview.alert.action == .reply)
+        #expect(extractedWithPreview.alert.note.contains("staging webhook token"))
+        #expect(!extractedWithPreview.alert.note.hasPrefix("⚡"))
+        #expect(extractedWithPreview.alert.body == "Hey — do you have that staging webhook token handy? Need it before the 3:30 partner demo.")
+        #expect(!extractedWithPreview.alert.body.contains("[Open DM]"))
+
+        // Dual layout renders BOTH bot commentary AND inset preview box with accent bar + stripped VoiceOver.
+        let dualLayout = MessageAlertCardLayout.make(
+            MessageAlertCardRow(alert: extractedWithPreview.alert, rowId: "u1|alertt0", messageId: "u1"),
+            gap: 6, width: 375, category: .large
+        )
+        if case .prompt(let p) = dualLayout.content, let g = p.alert {
+            #expect(g.previewBox != nil)
+            #expect(g.accentBar != nil)
+            #expect(g.avatar != nil)
+            #expect(!p.accessibility.contains("**"))
+            #expect(p.accessibility.contains("3:30pm partner demo"))
+            #expect(p.accessibility.contains("do you have that staging webhook token handy"))
+        } else {
+            Issue.record("Expected prompt alert layout")
+        }
+
+        // 2. Structured `notify_message` carrying BOTH `note` (bot message) and `body` (actual message preview).
+        let structuredDual = try #require(MessageAlertCards.parse(toolCall([
+            "app": .string("Slack"),
+            "workspace": .string("Acme"),
+            "from": .string("Dana Reyes"),
+            "where": .string("DM"),
+            "when": .string("2:14 PM"),
+            "badge": .string("Urgent"),
+            "note": .string("Jordan rotated the sandbox credentials this morning, so she may already have the latest value."),
+            "body": .string("Hey — do you have that staging webhook token handy before the 3:30 demo?"),
+            "url": .string("https://acme.slack.com/archives/D0123DANA/p1"),
+        ])))
+        #expect(structuredDual.note.contains("Jordan rotated"))
+        #expect(structuredDual.body.contains("staging webhook token handy"))
+        #expect(structuredDual.hasBotNote && structuredDual.hasMessagePreview)
+        #expect(structuredDual.copyableText == structuredDual.body)
+
+        // 3. Labeled `Message:` preview and standalone quoted line both split cleanly into `note` + `body`.
+        let labeledPreview = """
+        ⚡ Elena Vance emailed about the **Q4 board deck** and needs sign-off before 5pm.
+        Message: "Could you approve the revised Q4 margin slide before 5pm?"
+        [Open in Gmail](https://mail.google.com/mail/u/0/#inbox/abc123)
+        """
+        let labeled = try #require(MessageAlertCards.extractPlainText(labeledPreview)).alert
+        #expect(labeled.app == "Gmail")
+        #expect(labeled.from == "Elena Vance")
+        #expect(labeled.note.contains("Q4 board deck"))
+        #expect(labeled.body == "Could you approve the revised Q4 margin slide before 5pm?")
+
+        let standaloneQuote = """
+        ⚡ Dana Reyes pinged you on Slack about the demo token.
+        "Do you have that staging webhook token handy?"
+        [Open DM](https://acme.slack.com/archives/D1/p2)
+        """
+        let quoted = try #require(MessageAlertCards.extractPlainText(standaloneQuote)).alert
+        #expect(quoted.note.contains("pinged you on Slack"))
+        #expect(quoted.body == "Do you have that staging webhook token handy?")
+
+        // 4. Numbered item header (`#1920 · Dana Reyes · Acme Slack`) extracts sender + `#1920` meta pill cleanly.
+        let numberedHeader = """
+        ⚡ #1920 · Dana Reyes · Acme Slack
+        Dana is waiting for the **staging webhook token** before the **3:30pm partner demo**.
+        [Open DM](https://acme.slack.com/archives/D0123DANA/p1700000000123456)
+        """
+        let numbered = try #require(MessageAlertCards.extractPlainText(numberedHeader)).alert
+        #expect(numbered.from == "Dana Reyes")
+        #expect(numbered.meta.contains(where: { $0.value == "#1920" }))
+        #expect(!numbered.note.contains("#1920"))
+        #expect(numbered.body.isEmpty)
+
+        // 5. Legacy note-only natural prose (no verbatim quote) stores commentary truthfully in `note`, with NO fake preview box.
+        let urgentSlackNoteOnly = """
         ⚡ Dana Reyes is waiting on Slack for the **staging webhook token** before the **3:30pm partner demo**. Jordan Park rotated the sandbox credentials this morning, so she may already have the latest value ready to share.
         [Open DM](https://acme.slack.com/archives/D0123DANA/p1700000000123456)
         """
-        let extracted = try #require(MessageAlertCards.extractPlainText(urgentSlack))
-        #expect(extracted.alert.app == "Slack")
-        #expect(extracted.alert.workspace == "Acme")
-        #expect(extracted.alert.place == "DM")
-        #expect(extracted.alert.from == "Dana Reyes")
-        #expect(extracted.alert.badge == "Urgent")
-        #expect(extracted.alert.severity == .critical)
-        #expect(extracted.alert.link?.title == "Open DM")
-        #expect(extracted.alert.action == .reply)
-        #expect(!extracted.alert.body.contains("[Open DM]"))
-        #expect(!extracted.alert.body.hasPrefix("⚡"))
+        let noteOnly = try #require(MessageAlertCards.extractPlainText(urgentSlackNoteOnly)).alert
+        #expect(noteOnly.app == "Slack")
+        #expect(noteOnly.from == "Dana Reyes")
+        #expect(noteOnly.body.isEmpty)
+        #expect(noteOnly.note.contains("3:30pm partner demo"))
+        #expect(!noteOnly.note.contains("[Open DM]"))
+        #expect(!noteOnly.note.hasPrefix("⚡"))
+        #expect(noteOnly.copyableText == noteOnly.note)
 
-        // Inline markdown renders semibold spans and strips literal `**` from drawn and VoiceOver text.
-        let rendered = MessageAlertCardLayout.bodyAttributed(extracted.alert.body, .large)
-        #expect(!rendered.string.contains("**"))
-        #expect(rendered.string.contains("3:30pm partner demo"))
-        let layout = MessageAlertCardLayout.make(
-            MessageAlertCardRow(alert: extracted.alert, rowId: "u1|alertt0", messageId: "u1"),
+        let renderedNote = MessageAlertCardLayout.bodyAttributed(noteOnly.note, .large)
+        #expect(!renderedNote.string.contains("**"))
+        #expect(renderedNote.string.contains("3:30pm partner demo"))
+        let noteOnlyLayout = MessageAlertCardLayout.make(
+            MessageAlertCardRow(alert: noteOnly, rowId: "u1|alertt1", messageId: "u1"),
             gap: 6, width: 375, category: .large
         )
-        if case .prompt(let p) = layout.content {
+        if case .prompt(let p) = noteOnlyLayout.content, let g = p.alert {
+            #expect(g.previewBox == nil)
+            #expect(g.accentBar == nil)
+            #expect(g.avatar != nil)
             #expect(!p.accessibility.contains("**"))
         } else {
             Issue.record("Expected prompt alert layout")
         }
 
-        // Gmail natural prose with trailing action link
-        let gmailNatural = """
-        Elena Vance just sent an email about the **Q4 board deck** and asked for sign-off before 5pm.
-        [Open in Gmail](https://mail.google.com/mail/u/0/#inbox/abc123)
-        """
-        let gmail = try #require(MessageAlertCards.extractPlainText(gmailNatural)).alert
-        #expect(gmail.app == "Gmail")
-        #expect(gmail.from == "Elena Vance")
-        #expect(gmail.link?.title == "Open in Gmail")
-        #expect(gmail.action == .reply)
-
-        // GitHub natural prose with PR link & repo#number
+        // 6. GitHub, Calendar, Vercel, linkless urgent, and multi-card natural digests all parse cleanly.
         let ghNatural = """
         Sam Patel requested your review on `acme/ios-app#412` and asked about the dark-mode contrast ratio.
         [View PR](https://github.com/acme/ios-app/pull/412)
@@ -790,7 +864,6 @@ struct MessageAlertCardsStressTests {
         #expect(gh.badge == "Review")
         #expect(gh.link?.title == "View PR")
 
-        // Calendar natural prose with inline Join Zoom CTA
         let calNatural = "Design Review starts in 10 minutes with Dana Reyes and Alex Rivera. [Join Zoom](https://zoom.us/j/1234567890)"
         let cal = try #require(MessageAlertCards.extractPlainText(calNatural)).alert
         #expect(cal.app == "Zoom")
@@ -798,32 +871,34 @@ struct MessageAlertCardsStressTests {
         #expect(cal.badge == "Reminder")
         #expect(cal.action == .respond)
         #expect(cal.link?.title == "Join Zoom")
+        #expect(!cal.body.isEmpty)
 
-        // Vercel natural prose build failure
         let vercelNatural = "🚨 Build failed on main in `hermes-web` with exit code 1 during typecheck.\n[View Deploy](https://vercel.com/acme/hermes-web/deployments/dpl_123)"
         let vercel = try #require(MessageAlertCards.extractPlainText(vercelNatural)).alert
         #expect(vercel.app == "Vercel")
         #expect(vercel.severity == .critical)
         #expect(vercel.action == .investigate)
+        #expect(!vercel.body.isEmpty)
 
-        // Linkless urgent natural prose alert with emoji + service
         let linklessUrgent = "⚡ Dana Reyes is waiting on Slack for the onboarding link before 4pm."
         let linkless = try #require(MessageAlertCards.extractPlainText(linklessUrgent)).alert
         #expect(linkless.app == "Slack")
         #expect(linkless.from == "Dana Reyes")
         #expect(linkless.badge == "Urgent")
 
-        // Multi-card natural prose batch
         let naturalDigest = """
         ⚡ Dana Reyes is waiting on Slack for the staging webhook token before 3:30pm.
+        > "Do you have the staging token handy?"
         [Open DM](https://acme.slack.com/archives/D1/p1)
 
         📧 Elena Vance sent an email asking for sign-off on the Q4 deck.
+        > "Can you sign off on the Q4 deck today?"
         [Open in Gmail](https://mail.google.com/mail/u/0/#inbox/abc)
         """
         let batch = try #require(MessageAlertCards.extractPlainTextBatch(naturalDigest))
         #expect(batch.alerts.count == 2)
         #expect(batch.alerts.map(\.app) == ["Slack", "Gmail"])
+        #expect(batch.alerts.allSatisfy { $0.hasBotNote && $0.hasMessagePreview })
 
         // Ordinary inbox summary prose & casual link explanations must NOT trigger natural-prose extraction!
         let inboxSummary = """

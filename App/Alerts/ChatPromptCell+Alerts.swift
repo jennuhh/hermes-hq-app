@@ -36,10 +36,16 @@ extension ChatPromptCell {
         let alert = row.alert
         var actions: [UIAction] = [
             UIAction(title: "Copy Message", image: UIImage(systemName: "doc.on.doc")) { _ in
-                UIPasteboard.general.string = alert.body
+                UIPasteboard.general.string = alert.copyableText
                 Haptics.play(.light)
             },
         ]
+        if !alert.note.isEmpty && !alert.body.isEmpty {
+            actions.append(UIAction(title: "Copy Bot Note", image: UIImage(systemName: "text.bubble")) { _ in
+                UIPasteboard.general.string = alert.note
+                Haptics.play(.light)
+            })
+        }
         if alert.action != .none && !alert.action.buttonTitle.isEmpty {
             let symbol = alert.action.symbolName.isEmpty ? "arrowshape.turn.up.left" : alert.action.symbolName
             actions.append(UIAction(title: alert.action.buttonTitle, image: UIImage(systemName: symbol)) { [weak self] _ in

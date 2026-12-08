@@ -129,11 +129,29 @@ extension FakeChatSession {
 
             Everything with a follow-up flag is still tracked in your queue so nothing slips through after archiving.
             """
-            let urgentSlack = """
+            let urgentSlackWithPreview = """
             ⚡ Dana Reyes is waiting on Slack for the **staging webhook token** before the **3:30pm partner demo**. Jordan Park rotated the sandbox credentials this morning, so she may already have the latest value ready to share.
+            > "Hey — do you have that staging webhook token handy? We're starting the partner demo at 3:30 and need to swap it in before we go live."
             [Open DM](https://acme.slack.com/archives/D0123DANA/p1700000000123456)
             """
-            var cron = ChatMessage(id: "al-ug-cr1", role: .user, parts: [.text("1 priority Slack DM waiting on a reply.")],
+            let structuredArgs: [String: JSONValue] = [
+                "app": .string("Gmail"),
+                "from": .string("Elena Vance"),
+                "where": .string("Inbox"),
+                "when": .string("2:18 PM"),
+                "badge": .string("Urgent"),
+                "title": .string("Re: Q4 board deck sign-off"),
+                "note": .string("Elena asked for final numbers before **4:00pm**. The updated revenue table is already in your **Finance** folder if you want me to attach it."),
+                "body": .string("Hi — could you send over the final Q4 sign-off and revised margin slide before 4pm? We're locking the board packet right after."),
+                "url": .string("https://mail.google.com/mail/u/0/#inbox/abc123"),
+                "link_title": .string("Open in Gmail"),
+            ]
+            let numberedHeaderAlert = """
+            ⚡ #1920 · Sam Patel · Acme Slack
+            Sam is waiting on the **final staging URL** before **4pm** so QA can start the smoke pass.
+            [Open DM](https://acme.slack.com/archives/D0999SAM/p1700000000999999)
+            """
+            var cron = ChatMessage(id: "al-ug-cr1", role: .user, parts: [.text("2 priority alerts waiting on a reply.")],
                                    timestamp: t.addingTimeInterval(-60), rowId: 9471)
             cron.sender = ChatSender(key: "cron:herald", name: "Herald", head: nil, profile: "herald", colorHex: nil)
             cron.job = "Priority check"
@@ -141,8 +159,13 @@ extension FakeChatSession {
                 ChatMessage(id: "al-ug-a0", role: .assistant, parts: [.text(summaryBubble)],
                             timestamp: t.addingTimeInterval(-180), rowId: 9470),
                 cron,
-                ChatMessage(id: "al-ug-a1", role: .assistant, parts: [.text(urgentSlack)],
-                            timestamp: t, rowId: 9472),
+                ChatMessage(id: "al-ug-a1", role: .assistant, parts: [.text(urgentSlackWithPreview)],
+                            timestamp: t.addingTimeInterval(-30), rowId: 9472),
+                ChatMessage(id: "al-ug-a2", role: .assistant, parts: [
+                    call("al-ug-c1", MessageAlertCards.tool, structuredArgs, title: "Gmail alert"),
+                ], timestamp: t.addingTimeInterval(-15), rowId: 9473),
+                ChatMessage(id: "al-ug-a3", role: .assistant, parts: [.text(numberedHeaderAlert)],
+                            timestamp: t, rowId: 9474),
             ]
 
         case "digest":

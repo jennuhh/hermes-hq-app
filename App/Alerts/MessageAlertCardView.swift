@@ -70,6 +70,8 @@ nonisolated struct MessageAlertCardGeometry: @unchecked Sendable {
     var badgeFrame: CGRect?
     var badgeSeverity: MessageAlertCards.Severity
     var avatar: Avatar?
+    /// Embedded rounded surface framing the actual external message preview (nil when only a bot note is shown).
+    var previewBox: CGRect?
     var accentBar: CGRect?
     var railTone: MessageAlertRailTone
     var bodyToggle: CGRect?
@@ -273,77 +275,177 @@ nonisolated enum MessageAlertCardLayout {
         dividers.append(CGRect(x: side, y: y, width: cardW, height: 0))
         y += dp(14)
 
-        // 2. Sender / time row (circular initials avatar + bold sender name + muted timestamp).
         var avatar: MessageAlertCardGeometry.Avatar?
-        let senderFont = font(.subheadline, category, weight: .semibold, cap: 24)
-        let whenFont = font(.footnote, category, weight: .regular, cap: 22)
-        if !a.from.isEmpty || !a.when.isEmpty {
-            let initials = MessageAlertCards.initials(for: a.from)
-            let avatarSide: CGFloat = !initials.isEmpty ? ceil(min(30, max(24, senderFont.pointSize * 1.65))) : 0
-            let nameX = avatarSide > 0 ? x + avatarSide + dp(10) : x
-            let nameMaxW = max(60, x + innerW - nameX)
-
-            let senderAttr = NSMutableAttributedString()
-            if !a.from.isEmpty {
-                senderAttr.append(PromptLayout.text(a.from, senderFont, ChatPalette.label))
-            }
-            if !a.when.isEmpty {
-                let prefix = a.from.isEmpty ? "" : " · "
-                senderAttr.append(PromptLayout.text(prefix + a.when, whenFont, ChatPalette.label2))
-            }
-            let (senderLayout, _) = PromptLayout.clamped(senderAttr, width: nameMaxW, maxLines: 2)
-            let rowH = max(avatarSide, senderLayout.size.height)
-
-            if avatarSide > 0 {
-                let af = CGRect(x: x, y: y + ((rowH - avatarSide) / 2).rounded(), width: avatarSide, height: avatarSide)
-                avatar = MessageAlertCardGeometry.Avatar(frame: af, initials: initials, colorIndex: avatarColorIndex(for: a.from))
-            }
-            texts.append(PromptPlacedText(
-                text: senderLayout,
-                frame: CGRect(x: nameX, y: y + ((rowH - senderLayout.size.height) / 2).rounded(),
-                              width: senderLayout.size.width, height: senderLayout.size.height)
-            ))
-            spoken.append([a.from.isEmpty ? nil : "From \(a.from)", a.when.isEmpty ? nil : a.when].compactMap { $0 }.joined(separator: ", "))
-            y += rowH + dp(10)
-        }
-
-        // 3. Optional headline / email subject / event title above the message body.
-        if !a.title.isEmpty {
-            let titleFont = font(.subheadline, category, weight: .semibold)
-            let (titleLayout, _) = PromptLayout.clamped(PromptLayout.text(a.title, titleFont, ChatPalette.label),
-                                                        width: innerW, maxLines: 2)
-            texts.append(PromptPlacedText(text: titleLayout, frame: CGRect(x: x, y: y, width: innerW, height: titleLayout.size.height)))
-            spoken.append(a.title)
-            y += titleLayout.size.height + dp(8)
-        }
-
-        // 4. Message body beside a 3 pt brand / severity vertical accent rail.
-        let barInset: CGFloat = dp(12)
-        let bodyW = max(60, innerW - barInset)
-        let bodyAttr = bodyAttributed(a.body, category, color: ChatPalette.label)
-        let (bodyLayout, cut) = PromptLayout.clamped(
-            bodyAttr,
-            width: bodyW,
-            maxLines: card.bodyExpanded ? 0 : bodyClampLines
-        )
-        texts.append(PromptPlacedText(
-            text: bodyLayout,
-            frame: CGRect(x: x + barInset, y: y, width: bodyW, height: bodyLayout.size.height)
-        ))
-        let accentBar = CGRect(x: x, y: y + dp(2), width: dp(3), height: max(16, bodyLayout.size.height - dp(4)))
-        y += bodyLayout.size.height
-        spoken.append(bodyAttr.string)
-
+        var previewBox: CGRect?
+        var accentBar: CGRect?
         var bodyToggle: CGRect?
         var bodyToggleTitle = ""
-        if cut || (card.bodyExpanded && PromptLayout.lineCount(bodyLayout) > bodyClampLines) {
-            bodyToggleTitle = card.bodyExpanded ? "Show less" : "More"
-            let moreFont = font(.footnote, category, weight: .medium, cap: 22)
-            let moreLayout = TextKitLayout(linkText(bodyToggleTitle, moreFont, ChatPalette.tintText), width: nil)
-            let moreFrame = CGRect(x: x + barInset, y: y + dp(6), width: moreLayout.size.width, height: moreLayout.size.height)
-            texts.append(PromptPlacedText(text: moreLayout, frame: moreFrame))
-            bodyToggle = moreFrame.insetBy(dx: -dp(8), dy: -max(0, (44 - moreFrame.height) / 2))
-            y = moreFrame.maxY
+
+        let senderFont = font(.subheadline, category, weight: .semibold, cap: 24)
+        let whenFont = font(.footnote, category, weight: .regular, cap: 22)
+
+        if !a.body.isEmpty {
+            // 2. Optional bot message / commentary above the embedded actual-message preview.
+            var noteCut = false
+            var noteLines = 0
+            if !a.note.isEmpty {
+                let noteAttr = bodyAttributed(a.note, category, color: ChatPalette.label)
+                let (noteLayout, cut) = PromptLayout.clamped(
+                    noteAttr,
+                    width: innerW,
+                    maxLines: card.bodyExpanded ? 0 : bodyClampLines
+                )
+                noteCut = cut
+                noteLines = PromptLayout.lineCount(noteLayout)
+                texts.append(PromptPlacedText(
+                    text: noteLayout,
+                    frame: CGRect(x: x, y: y, width: innerW, height: noteLayout.size.height)
+                ))
+                spoken.append(noteAttr.string)
+                y += noteLayout.size.height + dp(12)
+            }
+
+            // 3. Embedded actual-message preview surface (inset `fill4` container + 3 pt brand/severity rail).
+            let boxTop = y
+            let boxPadV: CGFloat = dp(10)
+            let barX = x + dp(10)
+            let contentX = x + dp(22)
+            let contentW = max(60, innerW - dp(22) - dp(12))
+            var py = boxTop + boxPadV
+
+            if !a.from.isEmpty || !a.when.isEmpty {
+                let initials = MessageAlertCards.initials(for: a.from)
+                let avatarSide: CGFloat = !initials.isEmpty ? ceil(min(26, max(22, senderFont.pointSize * 1.45))) : 0
+                let nameX = avatarSide > 0 ? contentX + avatarSide + dp(8) : contentX
+                let nameMaxW = max(60, contentX + contentW - nameX)
+
+                let senderAttr = NSMutableAttributedString()
+                if !a.from.isEmpty {
+                    senderAttr.append(PromptLayout.text(a.from, senderFont, ChatPalette.label))
+                }
+                if !a.when.isEmpty {
+                    let prefix = a.from.isEmpty ? "" : " · "
+                    senderAttr.append(PromptLayout.text(prefix + a.when, whenFont, ChatPalette.label2))
+                }
+                let (senderLayout, _) = PromptLayout.clamped(senderAttr, width: nameMaxW, maxLines: 2)
+                let rowH = max(avatarSide, senderLayout.size.height)
+
+                if avatarSide > 0 {
+                    let af = CGRect(x: contentX, y: py + ((rowH - avatarSide) / 2).rounded(), width: avatarSide, height: avatarSide)
+                    avatar = MessageAlertCardGeometry.Avatar(frame: af, initials: initials, colorIndex: avatarColorIndex(for: a.from))
+                }
+                texts.append(PromptPlacedText(
+                    text: senderLayout,
+                    frame: CGRect(x: nameX, y: py + ((rowH - senderLayout.size.height) / 2).rounded(),
+                                  width: senderLayout.size.width, height: senderLayout.size.height)
+                ))
+                spoken.append([a.from.isEmpty ? nil : "Message preview from \(a.from)", a.when.isEmpty ? nil : a.when].compactMap { $0 }.joined(separator: ", "))
+                py += rowH + dp(8)
+            } else if !a.note.isEmpty {
+                spoken.append("Message preview")
+            }
+
+            if !a.title.isEmpty {
+                let titleFont = font(.subheadline, category, weight: .semibold)
+                let (titleLayout, _) = PromptLayout.clamped(PromptLayout.text(a.title, titleFont, ChatPalette.label),
+                                                            width: contentW, maxLines: 2)
+                texts.append(PromptPlacedText(text: titleLayout, frame: CGRect(x: contentX, y: py, width: contentW, height: titleLayout.size.height)))
+                spoken.append(a.title)
+                py += titleLayout.size.height + dp(6)
+            }
+
+            let bodyAttr = bodyAttributed(a.body, category, color: ChatPalette.label)
+            let (bodyLayout, bodyCut) = PromptLayout.clamped(
+                bodyAttr,
+                width: contentW,
+                maxLines: card.bodyExpanded ? 0 : bodyClampLines
+            )
+            texts.append(PromptPlacedText(
+                text: bodyLayout,
+                frame: CGRect(x: contentX, y: py, width: contentW, height: bodyLayout.size.height)
+            ))
+            py += bodyLayout.size.height
+            spoken.append(bodyAttr.string)
+
+            let bodyLines = PromptLayout.lineCount(bodyLayout)
+            if bodyCut || noteCut || (card.bodyExpanded && (bodyLines > bodyClampLines || noteLines > bodyClampLines)) {
+                bodyToggleTitle = card.bodyExpanded ? "Show less" : "More"
+                let moreFont = font(.footnote, category, weight: .medium, cap: 22)
+                let moreLayout = TextKitLayout(linkText(bodyToggleTitle, moreFont, ChatPalette.tintText), width: nil)
+                let moreFrame = CGRect(x: contentX, y: py + dp(6), width: moreLayout.size.width, height: moreLayout.size.height)
+                texts.append(PromptPlacedText(text: moreLayout, frame: moreFrame))
+                bodyToggle = moreFrame.insetBy(dx: -dp(8), dy: -max(0, (44 - moreFrame.height) / 2))
+                py = moreFrame.maxY
+            }
+
+            py += boxPadV
+            let boxRect = CGRect(x: x, y: boxTop, width: innerW, height: ceil(py - boxTop))
+            previewBox = boxRect
+            accentBar = CGRect(x: barX, y: boxRect.minY + dp(10), width: dp(3), height: max(16, boxRect.height - dp(20)))
+            y = boxRect.maxY
+        } else if !a.note.isEmpty {
+            // Note-only alert (bot commentary without a verbatim external excerpt): render cleanly with no quote box.
+            if !a.from.isEmpty || !a.when.isEmpty {
+                let initials = MessageAlertCards.initials(for: a.from)
+                let avatarSide: CGFloat = !initials.isEmpty ? ceil(min(30, max(24, senderFont.pointSize * 1.65))) : 0
+                let nameX = avatarSide > 0 ? x + avatarSide + dp(10) : x
+                let nameMaxW = max(60, x + innerW - nameX)
+
+                let senderAttr = NSMutableAttributedString()
+                if !a.from.isEmpty {
+                    senderAttr.append(PromptLayout.text(a.from, senderFont, ChatPalette.label))
+                }
+                if !a.when.isEmpty {
+                    let prefix = a.from.isEmpty ? "" : " · "
+                    senderAttr.append(PromptLayout.text(prefix + a.when, whenFont, ChatPalette.label2))
+                }
+                let (senderLayout, _) = PromptLayout.clamped(senderAttr, width: nameMaxW, maxLines: 2)
+                let rowH = max(avatarSide, senderLayout.size.height)
+
+                if avatarSide > 0 {
+                    let af = CGRect(x: x, y: y + ((rowH - avatarSide) / 2).rounded(), width: avatarSide, height: avatarSide)
+                    avatar = MessageAlertCardGeometry.Avatar(frame: af, initials: initials, colorIndex: avatarColorIndex(for: a.from))
+                }
+                texts.append(PromptPlacedText(
+                    text: senderLayout,
+                    frame: CGRect(x: nameX, y: y + ((rowH - senderLayout.size.height) / 2).rounded(),
+                                  width: senderLayout.size.width, height: senderLayout.size.height)
+                ))
+                spoken.append([a.from.isEmpty ? nil : "From \(a.from)", a.when.isEmpty ? nil : a.when].compactMap { $0 }.joined(separator: ", "))
+                y += rowH + dp(10)
+            }
+
+            if !a.title.isEmpty {
+                let titleFont = font(.subheadline, category, weight: .semibold)
+                let (titleLayout, _) = PromptLayout.clamped(PromptLayout.text(a.title, titleFont, ChatPalette.label),
+                                                            width: innerW, maxLines: 2)
+                texts.append(PromptPlacedText(text: titleLayout, frame: CGRect(x: x, y: y, width: innerW, height: titleLayout.size.height)))
+                spoken.append(a.title)
+                y += titleLayout.size.height + dp(8)
+            }
+
+            let noteAttr = bodyAttributed(a.note, category, color: ChatPalette.label)
+            let (noteLayout, cut) = PromptLayout.clamped(
+                noteAttr,
+                width: innerW,
+                maxLines: card.bodyExpanded ? 0 : bodyClampLines
+            )
+            texts.append(PromptPlacedText(
+                text: noteLayout,
+                frame: CGRect(x: x, y: y, width: innerW, height: noteLayout.size.height)
+            ))
+            y += noteLayout.size.height
+            spoken.append(noteAttr.string)
+
+            if cut || (card.bodyExpanded && PromptLayout.lineCount(noteLayout) > bodyClampLines) {
+                bodyToggleTitle = card.bodyExpanded ? "Show less" : "More"
+                let moreFont = font(.footnote, category, weight: .medium, cap: 22)
+                let moreLayout = TextKitLayout(linkText(bodyToggleTitle, moreFont, ChatPalette.tintText), width: nil)
+                let moreFrame = CGRect(x: x, y: y + dp(6), width: moreLayout.size.width, height: moreLayout.size.height)
+                texts.append(PromptPlacedText(text: moreLayout, frame: moreFrame))
+                bodyToggle = moreFrame.insetBy(dx: -dp(8), dy: -max(0, (44 - moreFrame.height) / 2))
+                y = moreFrame.maxY
+            }
         }
 
         // 5. Compact structured metadata pills (Status, Branch, Events, Amount, Attendees, Due, …).
@@ -556,6 +658,7 @@ nonisolated enum MessageAlertCardLayout {
             badgeFrame: badgeFrame,
             badgeSeverity: a.severity,
             avatar: avatar,
+            previewBox: previewBox,
             accentBar: accentBar,
             railTone: MessageAlertRailTone.resolve(for: a),
             bodyToggle: bodyToggle,
@@ -593,6 +696,7 @@ final class MessageAlertCardView: UIView {
 
     private let brandTile = AppBrandTileView()
     private let badgePill = UIView()
+    private let previewBoxView = UIView()
     private let avatarView = UIView()
     private let avatarLabel = UILabel()
     private let accentBar = UIView()
@@ -666,6 +770,12 @@ final class MessageAlertCardView: UIView {
         badgePill.layer.cornerCurve = .continuous
         addSubview(badgePill)
 
+        previewBoxView.isUserInteractionEnabled = false
+        previewBoxView.isHidden = true
+        previewBoxView.layer.cornerRadius = dp(10)
+        previewBoxView.layer.cornerCurve = .continuous
+        insertSubview(previewBoxView, at: 0)
+
         avatarView.isUserInteractionEnabled = false
         avatarView.isHidden = true
         avatarView.clipsToBounds = true
@@ -735,6 +845,13 @@ final class MessageAlertCardView: UIView {
             badgePill.frame = bdf
         } else {
             badgePill.isHidden = true
+        }
+
+        if let box = g.previewBox {
+            previewBoxView.isHidden = false
+            previewBoxView.frame = box
+        } else {
+            previewBoxView.isHidden = true
         }
 
         if let av = g.avatar {
@@ -965,6 +1082,9 @@ final class MessageAlertCardView: UIView {
         for v in dividerViews { v.backgroundColor = divColor }
 
         let chipBg = ChatPalette.fill4.resolvedColor(with: traitCollection)
+        previewBoxView.backgroundColor = chipBg
+        previewBoxView.layer.borderColor = divColor.cgColor
+        previewBoxView.layer.borderWidth = hair
         for pill in metaViews {
             pill.backgroundColor = chipBg
             pill.layer.borderWidth = 0

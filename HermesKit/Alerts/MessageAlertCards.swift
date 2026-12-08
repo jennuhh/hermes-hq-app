@@ -204,9 +204,11 @@ nonisolated enum MessageAlertCards {
         var when: String = ""
         /// Optional short badge pill ("DM", "Mention", "Review", "CI Failed", "Incident", "Meeting").
         var badge: String = ""
-        /// Optional short headline, email subject, event title, or issue title above the body.
+        /// Optional short headline, email subject, event title, or issue title above the message preview.
         var title: String = ""
-        /// The notification's message text or summary.
+        /// Optional message / commentary from the bot alongside the actual external message preview (`body`).
+        var note: String = ""
+        /// The actual external message preview (verbatim words or event text); empty when only a bot summary (`note`) exists.
         var body: String
         var category: Category = .messaging
         var severity: Severity = .normal
@@ -219,6 +221,10 @@ nonisolated enum MessageAlertCards {
         var replyTo: ReplyTo? = nil
         var suggestedReply: String = ""
         var action: ActionKind = .reply
+
+        var hasMessagePreview: Bool { !body.isEmpty }
+        var hasBotNote: Bool { !note.isEmpty }
+        var copyableText: String { body.isEmpty ? note : body }
 
         var isSlack: Bool {
             if app.lowercased().contains("slack") { return true }
@@ -476,9 +482,21 @@ nonisolated enum MessageAlertCards {
     }
 
     static func parse(_ o: [String: JSONValue], defaultApp: String = "") -> Alert? {
-        let body = firstTrimmed(o, ["body", "text", "quote", "message", "content", "description", "notes"])
-        let title = line(firstValue(o, ["title", "subject", "headline", "summary", "event"]), 140)
-        guard !body.isEmpty || !title.isEmpty else { return nil }
+        let body = firstTrimmed(o, ["body", "preview", "message_preview", "actual_message", "quote", "excerpt", "snippet", "message", "text", "content", "description"])
+        var note = firstTrimmed(o, ["note", "bot_note", "bot_message", "bot_comment", "commentary", "context", "bot_summary", "assistant_note", "reason", "notes"])
+        let rawSummary = firstTrimmed(o, ["summary"])
+        var title = line(firstValue(o, ["title", "subject", "headline", "event"]), 140)
+        if !rawSummary.isEmpty {
+            if !body.isEmpty && note.isEmpty && (rawSummary.count > 90 || rawSummary.contains("\n") || rawSummary.contains(". ") || rawSummary.hasSuffix(".")) {
+                if rawSummary != body { note = rawSummary }
+            } else if title.isEmpty {
+                title = line(.string(rawSummary), 140)
+            } else if note.isEmpty && rawSummary != body && rawSummary != title {
+                note = rawSummary
+            }
+        }
+        if !note.isEmpty && note == body { note = "" }
+        guard !body.isEmpty || !note.isEmpty || !title.isEmpty else { return nil }
 
         let link = parseLink(o, fallbackApp: defaultApp)
         let from = line(firstValue(o, ["from", "sender", "author", "user", "person", "organizer", "caller", "customer"]), 100)
@@ -522,14 +540,16 @@ nonisolated enum MessageAlertCards {
         if badge.isEmpty, o["critical"]?.bool == true { badge = "Critical" }
         let normalizedBadge = normalizeBadge(badge)
 
-        let effectiveBody = body.isEmpty ? title : body
-        let effectiveTitle = body.isEmpty ? "" : title
+        let effectiveBody = (body.isEmpty && note.isEmpty) ? title : body
+        let effectiveTitle = (body.isEmpty && note.isEmpty) ? "" : title
+        let severityText = [effectiveBody, note].filter { !$0.isEmpty }.joined(separator: " ")
 
         let category = parseCategory(o["category"], service: def, app: app, badge: normalizedBadge)
-        let severity = parseSeverity(o["severity"] ?? o["level"], badge: normalizedBadge, category: category, title: effectiveTitle, body: effectiveBody)
+        let severity = parseSeverity(o["severity"] ?? o["level"], badge: normalizedBadge, category: category, title: effectiveTitle, body: severityText)
         let meta = parseMeta(o, existingPlace: place, existingWhen: when, existingBadge: normalizedBadge)
 
-        let alertId = id(app: app, from: from, place: place, body: effectiveBody)
+        let idSeed = effectiveBody.isEmpty ? note : effectiveBody
+        let alertId = id(app: app, from: from, place: place, body: idSeed)
         let resolvedLink = link.map { Link(title: $0.title.isEmpty ? defaultLinkTitle(app, url: $0.url) : $0.title, url: $0.url) }
 
         var alert = Alert(
@@ -541,6 +561,7 @@ nonisolated enum MessageAlertCards {
             when: when,
             badge: normalizedBadge,
             title: effectiveTitle,
+            note: note,
             body: app.lowercased().contains("slack") ? cleanSlackMrkdwn(effectiveBody) : effectiveBody,
             category: category,
             severity: severity,
@@ -676,7 +697,7 @@ nonisolated enum MessageAlertCards {
     )
 
     private static let kvFieldRx = TRx(
-        #"^\s*(?:[-*•]\s*)?(?:\*\*)?(app|platform|source|service|workspace|team|server|org|account|from|sender|author|organizer|caller|customer|channel|in|where|room|repo|repository|project|location|time|when|timestamp|at|date|subject|title|event|meeting|issue|pr|ticket|status|priority|severity|branch|environment|env|amount|due|duration|attendees|events|assignee|order|invoice|reason|badge|kind|type|message|text|body|notes|summary|transcript|error|attachment|file|link|url|permalink|join)(?:\*\*)?\s*:\s*(.+)$"#,
+        #"^\s*(?:[-*•]\s*)?(?:\*\*)?(app|platform|source|service|workspace|team|server|org|account|from|sender|author|organizer|caller|customer|channel|in|where|room|repo|repository|project|location|time|when|timestamp|at|date|subject|title|event|meeting|issue|pr|ticket|status|priority|severity|branch|environment|env|amount|due|duration|attendees|events|assignee|order|invoice|reason|badge|kind|type|note|bot\s+note|context|commentary|preview|actual\s+message|original\s+message|quote|excerpt|message|text|body|notes|summary|transcript|error|attachment|file|link|url|permalink|join)(?:\*\*)?\s*:\s*(.+)$"#,
         [.caseInsensitive]
     )
 
@@ -744,7 +765,7 @@ nonisolated enum MessageAlertCards {
                 }
             }
             let clean = cleanHeaderCandidate(raw)
-            if explicitHeaderPatterns.contains(where: { $0.test(clean) }) {
+            if isExplicitStructuredHeader(clean) {
                 headerStarts.append(idx)
             }
         }
@@ -869,6 +890,91 @@ nonisolated enum MessageAlertCards {
         return ExtractedPlainTextBatch(before: isReadyBoilerplate(before) ? "" : before, alerts: alerts, after: "")
     }
 
+    private static let itemRefHeaderRx = TRx(
+        #"^(?:#(\d{1,6}))\s*[·•—–|/-]\s*([A-Z][a-zA-Z'’-]+(?:\s+[A-Z][a-zA-Z'’-]+){0,2})(?:\s*[·•—–|/-]\s*(.+))?$"#
+    )
+
+    private static let previewLabelLineRx = TRx(
+        #"^\s*(?:[-*•]\s*)?(?:\*\*)?(?:actual\s+message|original\s+message|message\s+preview|message|preview|quote|excerpt|they\s+wrote|he\s+wrote|she\s+wrote|says|wrote)(?:\*\*)?\s*:\s*(.*)$"#,
+        [.caseInsensitive]
+    )
+
+    private static let standaloneQuotedLineRx = TRx(
+        #"^\s*(?:[“"]([^”"\n]{8,})[”"])\s*$"#
+    )
+
+    /// Splits natural-prose alert lines into `(note: bot's message, preview: actual external message)` when the bot
+    /// included a verbatim excerpt (a `>` blockquote, a labeled `Message:`/`Preview:`/`Quote:` line, or a standalone
+    /// quoted line alongside its commentary). Returns `(prose, "")` when only bot commentary is present.
+    private static func splitNaturalNoteAndPreview(_ lines: [String]) -> (note: String, preview: String) {
+        // 1. Blockquote lines (`> ...`) represent the actual message preview.
+        if lines.contains(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix(">") }) {
+            var quoteLines: [String] = []
+            var noteLines: [String] = []
+            for raw in lines {
+                let t = raw.trimmingCharacters(in: .whitespaces)
+                if t.hasPrefix(">") {
+                    let stripped = t.hasPrefix("> ") ? String(t.dropFirst(2)) : String(t.dropFirst())
+                    quoteLines.append(stripped)
+                } else {
+                    noteLines.append(raw)
+                }
+            }
+            // Drop any bare label line immediately introducing the quote (e.g. "Actual message:" / "Message:").
+            while let last = noteLines.last?.trimmingCharacters(in: .whitespaces),
+                  last.isEmpty || (previewLabelLineRx.groups(last)?[1]?.trimmingCharacters(in: .whitespaces).isEmpty == true) {
+                noteLines.removeLast()
+            }
+            while noteLines.first?.trimmingCharacters(in: .whitespaces).isEmpty == true { noteLines.removeFirst() }
+            let preview = unwrapOuterQuotes(quoteLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
+            let note = noteLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !preview.isEmpty {
+                return (note, preview)
+            }
+        }
+
+        // 2. Explicit labeled preview line (`Message: "..."`, `Preview: ...`, `Quote: ...`, `Actual message: ...`).
+        if let labelIdx = lines.firstIndex(where: { line in
+            guard let g = previewLabelLineRx.groups(line), let rest = g[1] else { return false }
+            return !rest.trimmingCharacters(in: .whitespaces).isEmpty
+        }), let g = previewLabelLineRx.groups(lines[labelIdx]), let firstVal = g[1] {
+            var previewParts = [firstVal.trimmingCharacters(in: .whitespaces)]
+            var endIdx = labelIdx + 1
+            while endIdx < lines.count {
+                let trimmed = lines[endIdx].trimmingCharacters(in: .whitespaces)
+                if trimmed.isEmpty { break }
+                if previewLabelLineRx.test(trimmed) { break }
+                previewParts.append(trimmed)
+                endIdx += 1
+            }
+            var noteLines = Array(lines[..<labelIdx])
+            if endIdx < lines.count { noteLines.append(contentsOf: lines[endIdx...]) }
+            let preview = unwrapOuterQuotes(previewParts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
+            let note = noteLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !preview.isEmpty {
+                return (note, preview)
+            }
+        }
+
+        // 3. Standalone double-quoted line alongside bot commentary (2+ non-empty lines).
+        let nonEmptyIndices = lines.indices.filter { !lines[$0].trimmingCharacters(in: .whitespaces).isEmpty }
+        if nonEmptyIndices.count >= 2,
+           let quoteIdx = nonEmptyIndices.first(where: { standaloneQuotedLineRx.test(lines[$0]) }),
+           let inner = standaloneQuotedLineRx.groups(lines[quoteIdx])?[1]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !inner.isEmpty {
+            var noteLines: [String] = []
+            for (idx, line) in lines.enumerated() where idx != quoteIdx {
+                noteLines.append(line)
+            }
+            let note = noteLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !note.isEmpty {
+                return (note, inner)
+            }
+        }
+
+        return (lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), "")
+    }
+
     /// Detects natural conversational bot alerts (such as `"⚡ Dana Reyes is waiting on Slack for …\n[Open DM](https://…)"`)
     /// that summarize an incoming external message/event and end with an action link or carry an urgent alert icon + service cue.
     private static func extractNaturalProseAlert(_ rawLines: [String]) -> ExtractedPlainText? {
@@ -878,11 +984,11 @@ nonisolated enum MessageAlertCards {
         guard !lines.isEmpty else { return nil }
 
         let joined = lines.joined(separator: "\n")
-        guard joined.count <= 1400 else { return nil }
+        guard joined.count <= 1600 else { return nil }
 
-        // Keep long multi-paragraph essays plain (allow at most 3 non-empty paragraphs).
+        // Keep long multi-paragraph essays plain (allow at most 4 non-empty paragraphs so commentary + quote fits cleanly).
         let paragraphCount = joined.components(separatedBy: "\n\n").filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
-        guard paragraphCount <= 3 else { return nil }
+        guard paragraphCount <= 4 else { return nil }
 
         let firstLine = lines[0].trimmingCharacters(in: .whitespaces)
         let cleanFirst = cleanHeaderCandidate(firstLine)
@@ -902,27 +1008,49 @@ nonisolated enum MessageAlertCards {
         let hasAlertIcon = startsWithAlertIcon(leadLine)
 
         let extractedLink = extractTrailingActionLink(from: lines, allowBareServiceURL: hasAlertIcon)
-        let bodyLines = extractedLink?.bodyLines ?? lines
+        var bodyLines = extractedLink?.bodyLines ?? lines
         let link = extractedLink?.link
         let isExplicitCTA = extractedLink?.isExplicitCTA ?? false
         let isStrongCTA = link.map { strongMessageCTARx.test($0.title) } ?? false
 
-        var body = bodyLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty else { return nil }
-        // Strip leading decorative emoji only on the very start of the alert body (keep inline markdown bold intact!).
-        body = stripLeadingEmojiOnly(body)
-        guard !body.isEmpty else { return nil }
+        // Optional numbered item header line (e.g. `#1920 · Dana Reyes · Acme Slack`).
+        var refMeta: [MetaField] = []
+        var headerFrom = ""
+        var headerSourceHint = ""
+        if bodyLines.count >= 2,
+           let g = itemRefHeaderRx.groups(cleanHeaderCandidate(bodyLines[0])),
+           let refNum = g[1], let person = g[2] {
+            let trimmedPerson = person.trimmingCharacters(in: .whitespaces)
+            let firstWord = trimmedPerson.split(separator: " ").first.map { $0.lowercased() } ?? ""
+            if !trimmedPerson.isEmpty && !nonPersonLeadWords.contains(firstWord) {
+                headerFrom = trimmedPerson
+                refMeta.append(MetaField(label: "", value: "#\(refNum)"))
+                headerSourceHint = (g[3] ?? "").trimmingCharacters(in: .whitespaces)
+                bodyLines.removeFirst()
+                while bodyLines.first?.trimmingCharacters(in: .whitespaces).isEmpty == true { bodyLines.removeFirst() }
+            }
+        }
 
-        let plainForMatch = stripMarkdownInline(body)
-        let hasAlertCue = naturalAlertCueRx.test(plainForMatch)
+        guard !bodyLines.isEmpty else { return nil }
+        let split = splitNaturalNoteAndPreview(bodyLines)
+        let rawNote = stripLeadingEmojiOnly(split.note)
+        let rawPreview = split.preview.trimmingCharacters(in: .whitespacesAndNewlines)
+        let combinedText = [rawNote, rawPreview].filter { !$0.isEmpty }.joined(separator: "\n")
+        guard !combinedText.isEmpty else { return nil }
 
-        // Infer the external app/service from URL, CTA label, or body text.
+        let plainForMatch = stripMarkdownInline([headerSourceHint, combinedText].filter { !$0.isEmpty }.joined(separator: "\n"))
+        let hasAlertCue = naturalAlertCueRx.test(plainForMatch) || !rawPreview.isEmpty
+
+        // Infer the external app/service from URL, CTA label, header source hint, or body text.
         var app = ""
         if let url = link?.url, let svc = service(for: url) {
             app = svc.canonical
         }
         if app.isEmpty, let title = link?.title {
             app = inferAppFromCTALabel(title) ?? ""
+        }
+        if app.isEmpty, !headerSourceHint.isEmpty {
+            app = firstMentionedService(in: headerSourceHint)?.canonical ?? service(named: headerSourceHint)?.canonical ?? ""
         }
         if app.isEmpty {
             app = firstMentionedService(in: plainForMatch)?.canonical ?? ""
@@ -935,17 +1063,24 @@ nonisolated enum MessageAlertCards {
         guard !app.isEmpty else { return nil }
 
         // Strict qualification gate:
-        // 1) With a trailing action link: require alert icon, alert cue, or an unmistakable message/alert CTA label.
+        // 1) With a trailing action link: require alert icon, alert cue, embedded preview, or an unmistakable CTA label.
         // 2) Without a link: require BOTH a leading alert icon AND an explicit incoming/event cue AND short alert length.
         if link != nil {
             guard hasAlertIcon || hasAlertCue || isStrongCTA || (isExplicitCTA && hasAlertCue) else { return nil }
         } else {
-            guard hasAlertIcon && hasAlertCue && joined.count <= 700 else { return nil }
+            guard hasAlertIcon && hasAlertCue && joined.count <= 850 else { return nil }
         }
 
         let def = service(named: app)
         app = def?.canonical ?? app
-        let workspace = link.flatMap { slackWorkspace(from: $0.url) } ?? ""
+        var workspace = link.flatMap { slackWorkspace(from: $0.url) } ?? ""
+        if workspace.isEmpty && !headerSourceHint.isEmpty {
+            let trimmedHint = headerSourceHint.replacingOccurrences(of: app, with: "", options: .caseInsensitive)
+                .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "·•—–-()")))
+            if !trimmedHint.isEmpty && trimmedHint.count <= 40 {
+                workspace = trimmedHint
+            }
+        }
 
         // Place: DM / Thread / #channel / issue key.
         var place = ""
@@ -958,14 +1093,19 @@ nonisolated enum MessageAlertCards {
             }
         }
         if place.isEmpty, let ch = channelTokenRx.groups(" " + plainForMatch)?[1] {
-            place = cleanPlace(ch)
-        } else if place.isEmpty, let key = issueKeyRx.groups(" " + plainForMatch)?[1] {
+            let candidate = cleanPlace(ch)
+            // Don't mistake a pure numeric item ref like `#1920` for a channel name.
+            if !candidate.dropFirst().allSatisfy(\.isNumber) {
+                place = candidate
+            }
+        }
+        if place.isEmpty, let key = issueKeyRx.groups(" " + plainForMatch)?[1] {
             place = cleanPlace(key)
         }
 
-        // Sender: extract leading capitalized person name followed by an incoming-alert verb.
-        var from = ""
-        if let g = naturalLeadPersonRx.groups(body), let candidate = g[1] {
+        // Sender: header person first, else leading capitalized person name followed by an incoming-alert verb.
+        var from = headerFrom
+        if from.isEmpty, let g = naturalLeadPersonRx.groups(rawNote), let candidate = g[1] {
             let trimmedName = candidate.trimmingCharacters(in: .whitespaces)
             let firstWord = trimmedName.split(separator: " ").first.map { $0.lowercased() } ?? ""
             if !trimmedName.isEmpty && !nonPersonLeadWords.contains(firstWord) {
@@ -998,13 +1138,31 @@ nonisolated enum MessageAlertCards {
             badge = "Thread"
         }
 
-        if app == "Slack" { body = cleanSlackMrkdwn(body) }
         let normalizedBadge = normalizeBadge(badge)
         let category = def?.category ?? .general
-        let severity = inferSeverity(badge: normalizedBadge, category: category, title: "", body: body)
+
+        // Route actual external message preview -> `body`, bot commentary -> `note`.
+        // For automated system/event notifications (ops, calendar, commerce, calls) without a separate quote, the
+        // sentence itself is the event preview; for human-message categories without a quote, keep it truthfully as `note`.
+        let finalNote: String
+        var finalBody: String
+        if !rawPreview.isEmpty {
+            finalNote = rawNote
+            finalBody = rawPreview
+        } else if category == .ops || category == .calendar || category == .commerce || category == .call {
+            finalNote = ""
+            finalBody = rawNote
+        } else {
+            finalNote = rawNote
+            finalBody = ""
+        }
+        if app == "Slack" && !finalBody.isEmpty { finalBody = cleanSlackMrkdwn(finalBody) }
+
+        let severity = inferSeverity(badge: normalizedBadge, category: category, title: "", body: [finalBody, finalNote].filter { !$0.isEmpty }.joined(separator: " "))
         let action = defaultAction(category: category, severity: severity, badge: normalizedBadge, def: def)
 
-        let alertId = id(app: app, from: from, place: place, body: body)
+        let idSeed = finalBody.isEmpty ? finalNote : finalBody
+        let alertId = id(app: app, from: from, place: place, body: idSeed)
         let resolvedLink = link.map { Link(title: $0.title.isEmpty ? defaultLinkTitle(app, url: $0.url) : $0.title, url: $0.url) }
         var alert = Alert(
             id: alertId,
@@ -1015,10 +1173,11 @@ nonisolated enum MessageAlertCards {
             when: "",
             badge: normalizedBadge,
             title: "",
-            body: body,
+            note: finalNote,
+            body: finalBody,
             category: category,
             severity: severity,
-            meta: [],
+            meta: refMeta,
             attachments: [],
             reactions: [],
             thread: [],
@@ -1149,7 +1308,7 @@ nonisolated enum MessageAlertCards {
             let line = rawLines[idx].trimmingCharacters(in: .whitespaces)
             guard !line.isEmpty else { continue }
             let clean = cleanHeaderCandidate(line)
-            if explicitHeaderPatterns.contains(where: { $0.test(clean) }) {
+            if isExplicitStructuredHeader(clean) {
                 headerIndex = idx
                 break
             }
@@ -1198,6 +1357,7 @@ nonisolated enum MessageAlertCards {
         var when = ""
         var badge = ""
         var title = ""
+        var note = ""
         var meta: [MetaField] = []
         var attachments: [Attachment] = []
         var link = fallbackLink
@@ -1294,7 +1454,12 @@ nonisolated enum MessageAlertCards {
                     if !value.isEmpty { attachments.append(Attachment(name: String(value.prefix(80)), note: "")) }
                 case "link", "url", "permalink", "join":
                     if let extracted = firstServiceLink(in: val) ?? firstHTTPSLink(in: val, app: app) { link = extracted }
-                case "message", "text", "body", "notes", "summary", "transcript", "error":
+                case "note", "bot note", "context", "commentary":
+                    let rawNote = val.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !rawNote.isEmpty {
+                        note = note.isEmpty ? rawNote : (note + "\n" + rawNote)
+                    }
+                case "message", "text", "body", "preview", "actual message", "original message", "quote", "excerpt", "notes", "summary", "transcript", "error":
                     if !val.trimmingCharacters(in: .whitespaces).isEmpty {
                         bodyLines.append(val.trimmingCharacters(in: .whitespaces))
                         inBody = true
@@ -1374,9 +1539,9 @@ nonisolated enum MessageAlertCards {
             }
         }
 
-        let effectiveBody = body.isEmpty ? title : body
-        let effectiveTitle = body.isEmpty ? "" : title
-        guard !effectiveBody.isEmpty,
+        let effectiveBody = (body.isEmpty && note.isEmpty) ? title : body
+        let effectiveTitle = (body.isEmpty && note.isEmpty) ? "" : title
+        guard (!effectiveBody.isEmpty || !note.isEmpty),
               (!from.isEmpty || !place.isEmpty || !badge.isEmpty || !when.isEmpty || !meta.isEmpty || !effectiveTitle.isEmpty || link != nil) else {
             return nil
         }
@@ -1393,10 +1558,12 @@ nonisolated enum MessageAlertCards {
 
         let normalizedBadge = normalizeBadge(badge)
         let category = def?.category ?? .general
-        let severity = inferSeverity(badge: normalizedBadge, category: category, title: effectiveTitle, body: effectiveBody)
+        let severity = inferSeverity(badge: normalizedBadge, category: category, title: effectiveTitle,
+                                     body: [effectiveBody, note].filter { !$0.isEmpty }.joined(separator: " "))
         let action = defaultAction(category: category, severity: severity, badge: normalizedBadge, def: def)
 
-        let alertId = id(app: app, from: from, place: place, body: effectiveBody)
+        let idSeed = effectiveBody.isEmpty ? note : effectiveBody
+        let alertId = id(app: app, from: from, place: place, body: idSeed)
         let resolvedLink = link.map { Link(title: $0.title.isEmpty ? defaultLinkTitle(app, url: $0.url) : $0.title, url: $0.url) }
         var alert = Alert(
             id: alertId,
@@ -1407,6 +1574,7 @@ nonisolated enum MessageAlertCards {
             when: String(when.prefix(60)),
             badge: normalizedBadge,
             title: String(effectiveTitle.prefix(140)),
+            note: note,
             body: effectiveBody,
             category: category,
             severity: severity,
@@ -1780,8 +1948,25 @@ nonisolated enum MessageAlertCards {
         return nil
     }
 
+    private static func isExplicitStructuredHeader(_ clean: String) -> Bool {
+        for (i, rx) in explicitHeaderPatterns.enumerated() {
+            guard rx.test(clean) else { continue }
+            // Pattern #7 (person-action lead): keep full conversational sentences ("Dana pinged you on Slack about
+            // the demo token.") for natural-prose extraction so the bot's commentary is preserved as `note` alongside any quote!
+            if i == explicitHeaderPatterns.count - 1, let g = personActionHeaderRx.groups(clean) {
+                let rest = (g[13] ?? "").trimmingCharacters(in: .whitespaces)
+                if !rest.isEmpty, rest.hasSuffix("."), !rest.hasPrefix(":"), !rest.hasPrefix("("),
+                   !rest.hasPrefix("—"), !rest.hasPrefix("–"), !rest.hasPrefix("-") {
+                    continue
+                }
+            }
+            return true
+        }
+        return false
+    }
+
     private static func looksLikeSenderOrChannelLine(_ cleaned: String) -> Bool {
-        guard cleaned.count <= 120 else { return false }
+        guard cleaned.count <= 120, !cleaned.hasSuffix("."), !cleaned.hasSuffix("!"), !cleaned.hasSuffix("?") else { return false }
         let lower = cleaned.lowercased()
         return lower.contains(" in #") || lower.contains(" from ") || lower.contains("dm from ")
             || lower.contains(" by ") || channelTokenRx.test(" " + cleaned) || issueKeyRx.test(" " + cleaned)

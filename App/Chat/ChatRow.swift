@@ -725,10 +725,14 @@ nonisolated enum ChatRowBuilder {
             }
             if m.job != nil, text.hasSuffix(Hydration.silentRunText) { return }   // [updates] a silent scheduled run
             if let sender = m.sender, let job = m.job {
-                // [alerts] Scheduled watcher deliveries (Slack, email, GitHub, calendar, ops, …) render as rich alert cards.
+                // [alerts] Scheduled watcher deliveries (Slack, email, GitHub, calendar, ops, …) render as rich alert cards,
+                // keeping any bot commentary paired on the card alongside the actual message preview.
                 if let batch = MessageAlertCards.extractPlainTextBatch(text) {
                     if batch.alerts.count == 1 {
-                        rows.append(PromptRows.alertRow(batch.alerts[0],
+                        var alert = batch.alerts[0]
+                        let extraNote = [batch.before, batch.after].filter { !$0.isEmpty }.joined(separator: "\n\n")
+                        if !extraNote.isEmpty && alert.note.isEmpty { alert.note = extraNote }
+                        rows.append(PromptRows.alertRow(alert,
                                                         rowId: MessageAlertCards.rowId(messageId: m.id, suffix: "cron"),
                                                         messageId: m.id, input: input))
                     } else {
