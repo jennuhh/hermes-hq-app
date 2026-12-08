@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Hermes.Core.Briefs;
 using Hermes.Core.Chat;
 using Hermes.Core.Model;
 using Hermes.Core.Transcripts;
@@ -15,6 +16,15 @@ public sealed partial class ChatViewModel : Observable, IAsyncDisposable
 
     /// Replies whose hidden steps were brought back with Show Steps (or hidden with Hide Steps), kept while open.
     private readonly HashSet<string> _revealed = [];
+    private (string Scope, int Count, bool Expanded, ChatMessage Msg)? _cachedDivider;
+    private string ScopeKey => $"{Session.Profile}|{Session.StoredId}";
+
+    partial void HandleDividerToggle(string scope)
+    {
+        if (!string.Equals(scope, ScopeKey, StringComparison.Ordinal)) return;
+        _revealSystemTurns = !_revealSystemTurns;
+        OnChanged();
+    }
 
     public ChatSession Session { get; }
     public ObservableCollection<MessageItem> Items { get; } = [];
@@ -61,7 +71,10 @@ public sealed partial class ChatViewModel : Observable, IAsyncDisposable
     private void Apply()
     {
         _dirty = false;
-        var fresh = Session.Messages;
+        var projection = TranscriptFilter.Project(Session.Messages, ScopeKey, PresenceMode.IsEnabled, _revealSystemTurns);
+        if (projection.RoutedBriefs.Count > 0)
+            Features.Briefs.BriefsHub.Current?.Ingest(Session.Profile, Session.StoredId, projection.RoutedBriefs);
+        var fresh = StabilizeDivider(projection.VisibleMessages, projection.HiddenSystemTurnCount);
         Busy = Session.Busy;
         Status = Session.Status;
         var displays = Displays(fresh);
@@ -79,6 +92,29 @@ public sealed partial class ChatViewModel : Observable, IAsyncDisposable
         }
         while (Items.Count > fresh.Count) Items.RemoveAt(Items.Count - 1);
         ItemsChanged?.Invoke();
+    }
+
+    private IReadOnlyList<ChatMessage> StabilizeDivider(IReadOnlyList<ChatMessage> visible, int hiddenCount)
+    {
+        if (hiddenCount <= 0 || !PresenceMode.IsEnabled)
+        {
+            _cachedDivider = null;
+            return visible;
+        }
+        var idx = -1;
+        for (var i = 0; i < visible.Count; i++)
+        {
+            if (visible[i].Id == PresenceMode.DividerMessageId) { idx = i; break; }
+        }
+        if (idx < 0) return visible;
+        if (_cachedDivider is { } cached && cached.Scope == ScopeKey && cached.Count == hiddenCount && cached.Expanded == _revealSystemTurns)
+        {
+            var copy = new List<ChatMessage>(visible);
+            copy[idx] = cached.Msg;
+            return copy;
+        }
+        _cachedDivider = (ScopeKey, hiddenCount, _revealSystemTurns, visible[idx]);
+        return visible;
     }
 
     /// Day lines, times, and each reply's layout inputs (ChatRowBuilder: needsDayBreak, StepRules.isWorking, the
@@ -111,10 +147,11 @@ public sealed partial class ChatViewModel : Observable, IAsyncDisposable
                 if (DayLines.NeedsBreak(lastTimed, t, fewer)) day = DayLines.Label(t, now);
                 lastTimed = t;
             }
-            var working = turn.Working(m.IsStreaming, i, messages.Count, lastUser, lastAssistant);
+            var isPresenceDivider = m.Parts is [SystemTurnsDividerPart];
+            var working = !isPresenceDivider && turn.Working(m.IsStreaming, i, messages.Count, lastUser, lastAssistant);
             // Retry: the newest turn, nothing running, its prompt right above it.
             string? retry = null;
-            if (!busy && i == messages.Count - 1 && m.Role != Role.User && i > 0 && messages[i - 1].Role == Role.User)
+            if (!isPresenceDivider && !busy && i == messages.Count - 1 && m.Role != Role.User && i > 0 && messages[i - 1].Role == Role.User)
                 retry = messages[i - 1].Text;
             var context = new ReplyContext
             {
