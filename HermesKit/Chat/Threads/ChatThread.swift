@@ -90,6 +90,8 @@ nonisolated struct ChatThread: Identifiable, Sendable {
     var problem: String?
     /// The cache scope of its rows' layouts (`ChatRow.scope`).
     var scope: String
+    /// Media belongs to the child session, never the parent chat.
+    var media: ChatMediaSnapshot = .empty
 
     /// The messages that count as said: yours and the bot's.
     var spoken: [ChatMessage] { messages.filter { $0.role != .system } }
@@ -311,6 +313,7 @@ nonisolated enum ThreadFetch {
     nonisolated struct Result: Sendable {
         var messages: [ChatMessage]
         var anchorRow: Int?
+        var media: ChatMediaSnapshot = .empty
     }
 
     /// From its stored rows: the hidden seed gives the anchor and is left out of the messages. Also heals legacy
@@ -336,7 +339,10 @@ nonisolated enum ThreadFetch {
             }
             visible = Array(visible.dropFirst(seedEnd + 1))
         }
-        return Result(messages: Hydration.fold(visible).messages, anchorRow: anchor)
+        let folded = Hydration.fold(visible)
+        var media = ChatMediaSnapshot()
+        for (id, meta) in folded.meta where !meta.attachments.isEmpty { media.attachments[id] = meta.attachments }
+        return Result(messages: folded.messages, anchorRow: anchor, media: media)
     }
 
     static func load(client: any GatewayClient, storedId: String, profile: String?) async throws -> Result {

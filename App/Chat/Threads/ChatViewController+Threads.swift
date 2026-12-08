@@ -9,6 +9,8 @@ import UIKit
     /// Starts one with `text` (and optional voice `memo`) as its first message, hung under `anchor`; its key, nil when it could not start.
     @discardableResult func start(text: String, under anchor: ChatMessage?) -> String?
     @discardableResult func start(text: String, memo: MemoFile?, under anchor: ChatMessage?) -> String?
+    /// Rich queued sends keep their queue row until the first prompt has been accepted.
+    func startQueued(_ item: QueuedMessage, under anchor: ChatMessage?) async -> Bool
     /// Opens the thread's own chat (pushed on the iPhone, beside the chat on the Mac).
     func open(_ key: String, from screen: ChatViewController)
     /// A thread changed (a reply arrived, it got its title, one was started on another device).
@@ -29,6 +31,7 @@ extension ChatThreadsHost {
     @discardableResult func start(text: String, memo: MemoFile?, under anchor: ChatMessage?) -> String? {
         start(text: text, under: anchor)
     }
+    func startQueued(_ item: QueuedMessage, under anchor: ChatMessage?) async -> Bool { false }
     func busyRoutingBanner() -> ThreadBusyBanner? { nil }
     func optOutBusyRouting() {}
     func removeFailed(_ key: String) -> String? { nil }
@@ -157,6 +160,18 @@ extension ChatViewController {
         AppLog.trace("composer", "thread started \(logTag): under \(AppLog.tag(anchor?.id)), main chat \(session.isRunning ? "working" : "idle")")
         followNewestEnd()
         host.start(text: text, under: anchor)
+    }
+
+    /// Keep the main reply running; remove the queued item only after the thread accepts it.
+    func sendQueuedInThread(_ id: String) async {
+        guard let host = threadsHost, let queue = session as? LiveChatSession else { return }
+        menus?.closeModelPanel()
+        let anchor = ThreadRules.composerAnchor(in: session.messages, running: session.isRunning)
+        followNewestEnd()
+        let moved = await queue.moveQueuedToThread(id) { item in
+            await host.startQueued(item, under: anchor)
+        }
+        if !moved { showNotice("Couldn’t start a thread. Your message is still queued.") }
     }
 
     // MARK: Reply in Thread

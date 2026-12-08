@@ -9,6 +9,7 @@ import Foundation
 
 extension LiveChatSession {
     func discardQueued(_ id: String) {
+        guard !steeringIds.contains(id) else { return }
         guard let index = queuedMessages.firstIndex(where: { $0.id == id }) else { return }
         let item = queuedMessages.remove(at: index)
         AppLog.trace("send", "queued \(AppLog.tag(id)) deleted (\(queuedMessages.count) left)")

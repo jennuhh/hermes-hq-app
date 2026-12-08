@@ -13,6 +13,7 @@ final class ChatThreadCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     private let tailLabel = UILabel()
     private let chevron = UIImageView()
     private let line = UIView()
+    private let preview = ThreadPreviewView()
     /// The stand-ins, kept between configures (a streaming reply reconfigures many times a second).
     private var bubbles: [ChatBubbleCell] = []
     private var waiting: [ChatWaitingCell] = []
@@ -35,6 +36,8 @@ final class ChatThreadCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         line.layer.cornerRadius = ThreadRows.lineWidth / 2
         line.isUserInteractionEnabled = false
         contentView.addSubview(line)
+        contentView.addSubview(preview)
+        preview.accessibilityElementsHidden = true
         // Over everything: a thread's bubbles are read here and acted on in the thread itself.
         press.addInteraction(UIContextMenuInteraction(delegate: self))
         press.addTarget(self, action: #selector(open), for: .touchUpInside)
@@ -102,6 +105,11 @@ final class ChatThreadCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         tailLabel.frame = CGRect(x: nameLabel.frame.maxX + dp(5), y: frames.header.minY,
                                  width: max(0, room - nameWidth - dp(5)), height: frames.header.height)
         line.frame = frames.line
+        preview.frame = frames.previewFrame
+        preview.isHidden = frames.previewFrame.height == 0
+        if let media = frames.preview {
+            preview.configure(media, style: ChatStyle.make(category: traitCollection.preferredContentSizeCategory))
+        }
 
         // What the thread shows: the chat's own cells, standing inside this one.
         var usedBubbles = 0, usedWaiting = 0
@@ -128,7 +136,7 @@ final class ChatThreadCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         press.frame = CGRect(x: 0, y: 0, width: width, height: layout.height)
         contentView.bringSubviewToFront(press)
         recolor()
-        accessibilityLabel = [thread.name, thread.tail].compactMap { $0 }.joined(separator: ", ")
+        accessibilityLabel = [thread.name, thread.tail, thread.preview?.accessibilityText].compactMap { $0 }.joined(separator: ", ")
         accessibilityIdentifier = "chat.thread"
     }
 

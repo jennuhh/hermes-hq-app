@@ -19,6 +19,11 @@ and nothing about it needs the add-on.
 - **Automatically while the bot is busy (§9)**: when the main chat is held by another run or background task, sending
   normally from the composer routes straight into a thread (with the `Sending to Thread · Use Main` strip above the
   composer). There is no separate thread button next to Send; Dictate stays in its normal slot.
+- **Queued while a reply runs**: a queued message’s menu starts with **Send in a Thread** (`queue.thread`), subtitle
+  "Starts a new thread with this message". In a chat with a threads host, visible messages (text, attachments and
+  memos) can move to a new thread under `ThreadRules.composerAnchor`; slash commands, skill invocations, voice-chat
+  records and hidden goal continuations cannot. Editing/sending rows wait. The row stays queued until the thread’s
+  first prompt is accepted; a failure leaves it queued and paused. The main reply is never stopped.
 - **Any time**: hold a message › **Reply in Thread** (`message.thread`). A banner over the field ("Reply in Thread",
   one line of that message, ✕) marks the next send; that send starts the thread under the held message and opens the
   thread's own chat.
@@ -74,6 +79,13 @@ is marked read in place (`SessionStore.markReadInPlace`), so Sessions shows no d
   (`Bot.chatsTint`'s rule). While its reply has nothing to show: its own "… is thinking…" line.
 - **Folded** afterwards: one centred line like the chat's other grouped lines, "Flight on Friday · 4 messages ›"
   (`…|thf:<key>`).
+- Opening-message attachments stay visible in both open and folded previews: up to three 48 pt rounded photos
+  (the third says `+N` for more), existing named file rows, and the existing audio bubble for a voice memo. Photos
+  align with the opening message's speaker edge (right for yours, left for the bot), directly above its text with
+  the normal attachment-caption gap. The
+  preview uses the child session's media snapshot, retained when an idle thread is released and hydrated from stored
+  message attachments when reading history. No attachment is inferred when history has none. VoiceOver names the
+  photo count, files and memo; tapping any part still opens the thread.
 - A tap on either opens the thread's own chat. The bubble above a thread ends its run (it keeps its tail).
 
 ## 6. The thread's own chat

@@ -277,6 +277,7 @@ final class LiveChatSession: ChatSessionModel {
     /// [m9/composer] Rows being steered into the running reply (the lock, spec §15.4), and a chat whose gateway said it
     /// cannot redirect (4010, -32601): Send Now is not offered while busy from then on.
     var steeringIds: Set<String> = []
+    var queueThreadTransferId: String?
     var redirectUnsupported = false
     var steerUnsupported = false
     /// [composer] The queued row being edited (spec 3x-composer §15.5, LiveChatSession+QueueEdit.swift): it doesn't
@@ -445,7 +446,7 @@ final class LiveChatSession: ChatSessionModel {
 
     private var canDrainQueue: Bool {
         guard case .ready = connection else { return false }
-        return isLive && !parking && !chatGone
+        return isLive && !parking && !chatGone && queueThreadTransferId == nil
     }
 
     private var retryQueuedOpenAfterFlight = false
@@ -1877,6 +1878,7 @@ final class LiveChatSession: ChatSessionModel {
     /// Sends a queued message now: at once when idle; while a reply runs, it moves to the head and the reply is stopped
     /// so it goes out when the turn unwinds (the web's "Send Now").
     func sendQueuedNow(_ id: String) {
+        guard !steeringIds.contains(id) else { return }
         guard let index = queuedMessages.firstIndex(where: { $0.id == id }) else { return }
         AppLog.trace("send", "queued \(AppLog.tag(id)) send now (was \(index + 1) of \(queuedMessages.count)), busy=\(turn.busy)\(turn.busy ? " → stop the reply" : "")")
         let item = queuedMessages.remove(at: index)
@@ -1897,6 +1899,7 @@ final class LiveChatSession: ChatSessionModel {
     /// continuation returns nil: its text is Hermes's internal prompt, never handed to the field (1x-activity §6.4).
     @discardableResult
     func removeQueued(_ id: String) -> String? {
+        guard !steeringIds.contains(id) else { return nil }
         guard let index = queuedMessages.firstIndex(where: { $0.id == id }) else { return nil }
         let item = queuedMessages.remove(at: index)
         AppLog.trace("send", "queued \(AppLog.tag(id)) taken out (\(queuedMessages.count) left)")

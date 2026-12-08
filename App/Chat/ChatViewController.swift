@@ -997,7 +997,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         queueCard.isHidden = true
         queueCard.canSendNow = { [weak self] item in
             guard let q = self?.session as? ChatQueueing else { return true }
-            return !q.isReplyRunning || q.canSteer(item.id)      // busy and not steerable: only Stop and Send (⋯)
+            return !q.isReplyRunning || q.canSteer(item.id)      // busy rich sends use the menu's Thread / Stop and Send
         }
         // A send from the card closes the model panel as the composer's Send does (the card sits above the panel).
         queueCard.onSendNow = { [weak self] id in
@@ -1011,6 +1011,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                 self?.menus?.closeModelPanel()
                 q.sendQueuedNow(id)
             }
+        }
+        queueCard.canSendInThread = { [weak self] _ in self?.threadsHost != nil }
+        queueCard.onSendInThread = { [weak self] id in
+            Task { @MainActor [weak self] in await self?.sendQueuedInThread(id) }
         }
         queueCard.onStopAndSend = { [weak self] id in
             self?.menus?.closeModelPanel()

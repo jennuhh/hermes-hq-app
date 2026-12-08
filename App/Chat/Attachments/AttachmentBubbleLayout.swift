@@ -6,7 +6,7 @@ import UIKit
 // dim capsule. Exact sizes from `MediaLayout`, measured off the main thread like every other row.
 
 nonisolated enum AttachmentBubbleLayout {
-    /// Space above a caption that follows media.
+    /// Space above a caption that follows media (also used by compact thread previews).
     static let captionGap: CGFloat = MacIdiom.pt(6)
 
     private static func timeAttr(_ time: Date?, mine: Bool, capsule: Bool, style: ChatStyle) -> (String?, CGSize) {
