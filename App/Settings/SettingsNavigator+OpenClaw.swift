@@ -6,7 +6,7 @@ import UIKit
 extension SettingsNavigator {
     static func openClawCategory(of id: String) -> SettingsCategory? {
         switch id {
-        case "openclaw:models", "openclaw:search", "openclaw:config", "openclaw:approvals",
+        case "openclaw:models", "openclaw:search", "openclaw:config", "openclaw:approvals", "openclaw:questions",
              "openclaw:voice", "openclaw:devices", "openclaw:status", "openclaw:labs", "openclaw:debug":
             return .gateway
         case "openclaw:secrets", "openclaw:profile":
@@ -32,6 +32,7 @@ extension SettingsNavigator {
         case "openclaw:search": OpenClawWebSearchScreen.make(client: client, account: account)
         case "openclaw:config": OpenClawConfigScreen.make(client: client, account: account)
         case "openclaw:approvals": OpenClawExecApprovalsScreen.make(client: client, account: account)
+        case "openclaw:questions": OpenClawQuestionsScreen.make(client: client, account: account)
         case "openclaw:voice": OpenClawVoiceSettingsScreen.make(client: client, account: account)
         case "openclaw:devices": OpenClawGatewayControlScreen.make(client: client, account: account, initialTab: .devices)
         case "openclaw:status": OpenClawGatewayControlScreen.make(client: client, account: account, initialTab: .status)

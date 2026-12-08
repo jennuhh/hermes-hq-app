@@ -208,6 +208,11 @@ import UIKit
                     guard let model, let client = model.gateway, let account = model.account else { return nil }
                     return OpenClawExecApprovalsScreen.make(client: client, account: account)
                 }
+                let questions = MoreRow(id: "openclaw-questions", title: "Questions", symbol: "questionmark.bubble.fill", image: nil,
+                                        tile: UIColor(red: 0x0A / 255, green: 0x84 / 255, blue: 1, alpha: 1)) { [weak model] in
+                    guard let model, let client = model.gateway, let account = model.account else { return nil }
+                    return OpenClawQuestionsScreen.make(client: client, account: account)
+                }
                 let voice = MoreRow(id: "openclaw-voice", title: "Voice & Speech", symbol: "waveform", image: nil,
                                     tile: UIColor(red: 0xAF / 255, green: 0x52 / 255, blue: 0xDE / 255, alpha: 1)) { [weak model] in
                     guard let model, let client = model.gateway, let account = model.account else { return nil }
@@ -228,7 +233,7 @@ import UIKit
                     guard let model, let client = model.gateway, let account = model.account else { return nil }
                     return OpenClawDebugScreen.make(client: client, account: account)
                 }
-                return [models, webSearch, config, secrets, approvals, voice, labs, profile, debug]
+                return [models, webSearch, config, secrets, approvals, questions, voice, labs, profile, debug]
             }
             let passwords = MoreRow(id: "passwords", title: "Passwords", symbol: "key.fill", image: nil,
                                     tile: UIColor(red: 0x5E / 255, green: 0x5C / 255, blue: 0xE6 / 255, alpha: 1)) { [weak model] in

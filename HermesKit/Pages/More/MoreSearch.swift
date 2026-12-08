@@ -77,6 +77,7 @@ nonisolated enum MoreSearch {
         "openclaw-config": ["config", "json", "json5", "gateway config", "schema", "security", "automation"],
         "openclaw-secrets": ["secrets", "env", "environment", "api keys", "credentials", "dotenv", "vault"],
         "openclaw-approvals": ["approvals", "exec", "allowlist", "grants", "security", "permissions"],
+        "openclaw-questions": ["questions", "ask", "clarify", "inbox", "prompts", "secret store"],
         "openclaw-voice": ["voice", "speech", "tts", "talk", "voice wake", "audio"],
         "openclaw-labs": ["labs", "experimental", "code mode", "tool search", "feature flags"],
         "openclaw-profile": ["profile", "github", "artifacts", "users", "avatar", "display name"],

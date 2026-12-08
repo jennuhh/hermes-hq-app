@@ -932,10 +932,15 @@ extension SessionStore {
         }
     }
 
-    /// Fork an OpenClaw session via native `sessions.fork` RPC, returning the new session key.
+    /// Whole-session fork on OpenClaw 2026.10.2 via `sessions.create({ parentSessionKey, fork: true, forkFrom: "last-completed" })`.
     func forkOpenClawSession(_ session: SessionSummary) async throws -> String {
         try refuseWhenReadOnly()
-        let res = try await client.call("sessions.fork", .object(["key": .string(session.id)]), timeout: .seconds(15))
+        let res = try await client.openClawNativeRequest("sessions.create", params: .object([
+            "parentSessionKey": .string(session.id),
+            "fork": .bool(true),
+            "forkFrom": .string("last-completed"),
+            "idempotencyKey": .string(UUID().uuidString),
+        ]), timeout: .seconds(20))
         guard let newKey = RosterText.trimmed(res["key"] ?? res["sessionKey"]), !newKey.isEmpty else {
             throw BotWriteError(title: "Couldn’t Fork Chat", reason: "The gateway did not return a new session key.")
         }

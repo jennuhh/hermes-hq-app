@@ -79,6 +79,10 @@ final class JobDetailModel {
 
     func open(_ run: CronRun) {
         guard let job, let controller, let navigation = controller.navigationController, let services else { return }
+        if services.account?.isOpenClaw == true, let client = services.gateway {
+            openOpenClawRunTranscript(run, job: job, client: client, from: controller)
+            return
+        }
         switch run.opens {
         case .chat:
             let session = SessionSummary(id: run.id, profile: run.profile ?? job.owner, title: store.title(job), preview: nil,
@@ -393,6 +397,10 @@ struct JobDetailView: View {
             }
 
             promptSection(job)
+
+            if model.isOpenClaw {
+                OpenClawJobDetailSections(model: model, job: job)
+            }
 
             runHistory(job)
 

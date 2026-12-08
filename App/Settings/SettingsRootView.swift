@@ -922,7 +922,7 @@ struct SettingsRootView: View {
         let ids = isOpenClaw
             ? [
                 "openclaw-workboard", "openclaw-dreaming", "openclaw-skill-workshop", "openclaw-dashboards", "openclaw-activity",
-                "openclaw-models", "openclaw-search", "openclaw-config", "openclaw-secrets", "openclaw-approvals",
+                "openclaw-models", "openclaw-search", "openclaw-config", "openclaw-secrets", "openclaw-approvals", "openclaw-questions",
                 "openclaw-voice", "openclaw-labs", "openclaw-skills", "openclaw-plugins", "openclaw-mcp", "messaging",
                 "openclaw-memory", "openclaw-systems", "openclaw-custodian", "openclaw-meetings",
                 "openclaw-profile", "openclaw-live", "openclaw-debug", "profiles", "command-center", "import-sessions",
@@ -935,7 +935,7 @@ struct SettingsRootView: View {
     /// Groups OpenClaw Mac Settings rows into the same three categories as iOS Settings instead of one flat list.
     static func openClawSettingsGroupTitle(forMoreRowID id: String) -> String {
         switch id {
-        case "openclaw-models", "openclaw-search", "openclaw-config", "openclaw-approvals",
+        case "openclaw-models", "openclaw-search", "openclaw-config", "openclaw-approvals", "openclaw-questions",
              "openclaw-voice", "openclaw-labs", "command-center", "openclaw-debug":
             return "OpenClaw"
         case "openclaw-secrets", "openclaw-profile", "profiles", "import-sessions":
@@ -1348,6 +1348,10 @@ struct SettingsRootView: View {
                         router.push(OpenClawExecApprovalsScreen.make(client: client, account: account))
                     }
                     .accessibilityIdentifier("settings.openclaw.approvals")
+                    NavRow(title: "Questions", systemImage: "questionmark.bubble") {
+                        router.push(OpenClawQuestionsScreen.make(client: client, account: account))
+                    }
+                    .accessibilityIdentifier("settings.openclaw.questions")
                     NavRow(title: "Voice & Speech", systemImage: "waveform") {
                         router.push(OpenClawVoiceSettingsScreen.make(client: client, account: account))
                     }

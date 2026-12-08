@@ -57,6 +57,59 @@ const cases = goldenPath
       { validator: "validateConfigSetParams", expectValid: true, params: { raw: "{}", baseHash: "h1" } },
       // Negative check: unknown key must be rejected by closedObject
       { validator: "validateWizardCancelParams", expectValid: false, params: { sessionId: "wiz-1", bogusKey: true } },
+
+      // Wave 2 — Unified Approvals & Questions
+      { validator: "validateApprovalResolveParams", expectValid: true, params: { id: "apr-1", kind: "exec", decision: "allow-once" } },
+      { validator: "validateApprovalResolveParams", expectValid: true, params: { id: "apr-2", kind: "system-agent", decision: "deny" } },
+      { validator: "validateApprovalResolveParams", expectValid: true, params: { id: "apr-3", kind: "exec", decision: "allow-always", grantExpiresInDays: 30 } },
+      { validator: "validateQuestionListParams", expectValid: true, params: {} },
+      { validator: "validateQuestionGetParams", expectValid: true, params: { id: "q-1" } },
+      { validator: "validateQuestionResolveParams", expectValid: true, params: { id: "q-1", answers: { answers: { q1: ["yes"] } } } },
+      { validator: "validateQuestionResolveParams", expectValid: true, params: { id: "q-1", answers: { answers: { k1: ["val"] } }, secretStoreAllowedHosts: ["api.example.com"] } },
+      { validator: "validateQuestionResolveParams", expectValid: true, params: { id: "q-1", cancel: true } },
+
+      // Wave 2 — Side Chat (/btw Companion)
+      { validator: "validateSessionsCompanionStateParams", expectValid: true, params: { sessionKey: "agent:main:hq-1" } },
+      { validator: "validateSessionsCompanionAskParams", expectValid: true, params: { sessionKey: "agent:main:hq-1", question: "What changed?", selectionContext: "line 1" } },
+      { validator: "validateSessionsCompanionResetParams", expectValid: true, params: { sessionKey: "agent:main:hq-1" } },
+
+      // Wave 2 — Sessions, Archive, Snooze, Fork, Groups, Workspace
+      { validator: "validateSessionsListParams", expectValid: true, params: { limit: 200, archived: true } },
+      { validator: "validateSessionsListParams", expectValid: false, params: { limit: 200, includeArchived: true } },
+      { validator: "validateSessionsPatchParams", expectValid: true, params: { key: "agent:main:hq-1", snoozedUntil: 1796774400000 } },
+      { validator: "validateSessionsPatchParams", expectValid: false, params: { key: "agent:main:hq-1", snoozedUntil: 1796774400000.5 } },
+      { validator: "validateSessionsCreateParams", expectValid: true, params: { parentSessionKey: "agent:main:hq-1", fork: true, forkFrom: "last-completed", idempotencyKey: "k-1" } },
+      { validator: "validateSessionsGroupsPutParams", expectValid: true, params: { names: ["Work", "Personal"] } },
+      { validator: "validateSessionsGroupsRenameParams", expectValid: true, params: { name: "Work", to: "Projects" } },
+      { validator: "validateSessionsGroupsDeleteParams", expectValid: true, params: { name: "Projects" } },
+      { validator: "validateSessionsGroupsUpdateParams", expectValid: true, params: { name: "Projects", cwd: "/Users/me/repo", worktree: true } },
+      { validator: "validateSessionsFilesListParams", expectValid: true, params: { sessionKey: "agent:main:hq-1", search: "README" } },
+      { validator: "validateSessionsFilesGetParams", expectValid: true, params: { sessionKey: "agent:main:hq-1", path: "README.md" } },
+      { validator: "validateSessionsFilesSetParams", expectValid: true, params: { sessionKey: "agent:main:hq-1", path: "README.md", content: "# hi", expectedHash: "a".repeat(64) } },
+      { validator: "validateSessionsFilesRevealParams", expectValid: true, params: { key: "agent:main:hq-1" } },
+      { validator: "validateSessionsDiffParams", expectValid: true, params: { sessionKey: "agent:main:hq-1", scope: "uncommitted" } },
+      { validator: "validateSessionsStorageParams", expectValid: true, params: {} },
+      { validator: "validateSessionsForkParams", expectValid: true, params: { sessionKey: "agent:main:hq-1", entryId: "entry-1" } },
+      { validator: "validateSessionsRewindParams", expectValid: true, params: { sessionKey: "agent:main:hq-1", entryId: "entry-1" } },
+
+      // Wave 2 — Cron Jobs
+      { validator: "validateCronGetParams", expectValid: true, params: { id: "job-1" } },
+      { validator: "validateCronHistoryParams", expectValid: true, params: { id: "job-1", runId: "run-1", limit: 100 } },
+      { validator: "validateCronScratchGetParams", expectValid: true, params: { id: "job-1" } },
+      { validator: "validateCronScratchSetParams", expectValid: true, params: { id: "job-1", content: "notes", expectedRevision: 2 } },
+
+      // Wave 2 — Import Sessions Catalog
+      { validator: "validateSessionsCatalogListParams", expectValid: true, params: { allowPartialResults: true, limitPerHost: 50, search: "refactor" } },
+      { validator: "validateSessionsCatalogReadParams", expectValid: true, params: { catalogId: "codex", hostId: "h1", threadId: "t1", limit: 100 } },
+      { validator: "validateSessionsCatalogImportParams", expectValid: true, params: { catalogId: "codex", hostId: "h1", threadId: "t1" } },
+      { validator: "validateSessionsCatalogContinueParams", expectValid: true, params: { catalogId: "codex", hostId: "h1", threadId: "t1" } },
+      { validator: "validateSessionsCatalogArchiveParams", expectValid: true, params: { catalogId: "codex", hostId: "h1", threadId: "t1", confirmNoOtherRunner: true } },
+      { validator: "validateSessionsCatalogStartTerminalParams", expectValid: true, params: { catalogId: "codex", hostId: "h1", agentId: "main", cwd: "/Users/me/demo" } },
+
+      // Wave 2 — Themes
+      { validator: "validateThemesListParams", expectValid: true, params: {} },
+      { validator: "validateThemesGetParams", expectValid: true, params: { id: "claw" } },
+      { validator: "validateThemesSetParams", expectValid: true, params: { id: "claw", mode: "dark" } },
     ];
 
 let checked = 0;

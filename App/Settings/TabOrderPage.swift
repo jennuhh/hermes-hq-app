@@ -159,21 +159,19 @@ struct TabOrderPage: View {
                 }
             }
 
-            if !isOpenClaw {
-                Toggle(isOn: Binding(get: { planUsage }, set: { on in
-                    Haptics.play(.selection)
-                    planUsage = on
-                    SidebarUsageStore.shown = on
-                })) {
-                    SettingsRowLabel(
-                        title: "Plan Usage in Sidebar",
-                        systemImage: "chart.bar",
-                        subtitle: "Shows what is left on your plans (Claude, Codex and others that report it) at the bottom of the sidebar. Click it for every plan and when each one resets."
-                    )
-                }
-                .accessibilityIdentifier("tab-order.plan-usage")
-                .onReceive(NotificationCenter.default.publisher(for: SidebarUsageStore.shownChanged)) { _ in planUsage = SidebarUsageStore.shown }
+            Toggle(isOn: Binding(get: { planUsage }, set: { on in
+                Haptics.play(.selection)
+                planUsage = on
+                SidebarUsageStore.shown = on
+            })) {
+                SettingsRowLabel(
+                    title: "Plan Usage in Sidebar",
+                    systemImage: "chart.bar",
+                    subtitle: "Shows what is left on your plans (Claude, Codex and others that report it) at the bottom of the sidebar. Click it for every plan and when each one resets."
+                )
             }
+            .accessibilityIdentifier("tab-order.plan-usage")
+            .onReceive(NotificationCenter.default.publisher(for: SidebarUsageStore.shownChanged)) { _ in planUsage = SidebarUsageStore.shown }
 
             if let account, let kanban {
                 let choice = Binding(get: { kanban }, set: { (value: KanbanTabOverride) in
@@ -516,6 +514,7 @@ struct TabOrderPage: View {
                                                   "openclaw-config": ("Gateway Config", "slider.horizontal.3"),
                                                   "openclaw-secrets": ("Secrets & Env", "key"),
                                                   "openclaw-approvals": ("Exec Approvals", "checkmark.shield"),
+                                                  "openclaw-questions": ("Questions", "questionmark.bubble"),
                                                   "openclaw-voice": ("Voice & Speech", "waveform"),
                                                   "openclaw-labs": ("Labs", "flask"),
                                                   "openclaw-profile": ("Profile & Artifacts", "person.crop.square"),

@@ -29,6 +29,20 @@ struct OpenClawSideChatView: View {
             if let digest = model.headlineDigest, !digest.isEmpty {
                 digestBanner(digest)
             }
+            if let err = model.errorMessage, !err.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(Font.hq(.caption2))
+                        .foregroundStyle(Color.hqRed)
+                    Text(err)
+                        .font(Font.hq(.caption))
+                        .foregroundStyle(Color.hqRed)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(Color.hqRed.opacity(0.08))
+            }
             Divider()
             transcriptArea
             Divider()
@@ -227,16 +241,23 @@ struct OpenClawSideChatView: View {
             }
 
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("Ask about this session…", text: $model.draft, axis: .vertical)
-                    .lineLimit(1...5)
-                    .font(Font.hq(.subheadline))
-                    .focused($inputFocused)
-                    .onSubmit {
-                        Task { await model.ask() }
+                VStack(alignment: .trailing, spacing: 4) {
+                    TextField("Ask about this session…", text: $model.draft, axis: .vertical)
+                        .lineLimit(1...5)
+                        .font(Font.hq(.subheadline))
+                        .focused($inputFocused)
+                        .onSubmit {
+                            if model.canSendDraft { Task { await model.ask() } }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(Color.hqGroupedCard, in: RoundedRectangle(cornerRadius: 10))
+                    if model.trimmedDraftUTF16Count > 280 {
+                        Text("\(model.trimmedDraftUTF16Count)/\(OpenClawSideChatModel.maxQuestionUTF16)")
+                            .font(Font.hq(.caption2).monospacedDigit())
+                            .foregroundStyle(model.isDraftOverLimit ? Color.hqRed : Color.hqLabel2)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(Color.hqGroupedCard, in: RoundedRectangle(cornerRadius: 10))
+                }
 
                 Button {
                     Task { await model.ask() }
@@ -244,13 +265,13 @@ struct OpenClawSideChatView: View {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(Font.hq(.title2))
                         .foregroundStyle(
-                            model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.sending
-                            ? Color.secondary.opacity(0.4)
-                            : Color.hqTint
+                            model.canSendDraft
+                            ? Color.hqTint
+                            : Color.secondary.opacity(0.4)
                         )
                 }
                 .buttonStyle(.plain)
-                .disabled(model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.sending)
+                .disabled(!model.canSendDraft)
                 .accessibilityLabel("Ask side chat")
             }
         }
