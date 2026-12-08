@@ -27,6 +27,7 @@
             <ContentControl x:Name="ToolsHost" HorizontalContentAlignment="Stretch" IsTabStop="False" />
             <InfoBar x:Name="ConnectionBar" Grid.Row="1" IsClosable="False" Severity="Warning" />
             <ListView x:Name="Sidebar" Grid.Row="2" SelectionMode="Single" IsItemClickEnabled="True"
+                      ScrollViewer.VerticalScrollBarVisibility="Hidden" ScrollViewer.HorizontalScrollBarVisibility="Hidden"
                       ItemClick="Sidebar_ItemClick" Padding="0,0,0,10" CanDragItems="True" AllowDrop="True"
                       DragItemsStarting="Sidebar_DragItemsStarting" DragOver="Sidebar_DragOver" Drop="Sidebar_Drop">
                 <ListView.ItemContainerTransitions>
@@ -106,7 +107,7 @@
                 <Frame x:Name="ContentFrame" />
                 <StackPanel x:Name="ContentPlaceholder" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" Margin="40">
                     <FontIcon Glyph="&#xE8A1;" FontSize="34" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                    <TextBlock x:Name="PlaceholderTitle" Text="No Chat Open" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                    <TextBlock x:Name="PlaceholderTitle" Text="No Chat Open" FontSize="18" FontWeight="Medium" HorizontalAlignment="Center" />
                     <TextBlock x:Name="PlaceholderText" Text="Choose a bot to open its chat." HorizontalAlignment="Center"
                                TextWrapping="Wrap" TextAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </StackPanel>

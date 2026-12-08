@@ -441,10 +441,8 @@ nonisolated private struct BlockBuilder {
             ctx.bold = true
             let text = inlineText(h.children, ctx)
             if text.length == 0 { return }
-            // Optical heading tracking: gentler on Mac so lighter headings breathe instead of crowding.
-            let trackingFactor: CGFloat = DeviceWord.isMac
-                ? (level == 1 ? -0.005 : level == 2 ? -0.002 : 0)
-                : (level == 1 ? -0.015 : level == 2 ? -0.012 : -0.008)
+            // Optical heading tracking: gentle tightening so headings breathe cleanly across iOS, iPad, and Mac.
+            let trackingFactor: CGFloat = level == 1 ? -0.005 : level == 2 ? -0.002 : 0
             if trackingFactor != 0 {
                 text.addAttribute(.kern, value: font.pointSize * trackingFactor, range: NSRange(location: 0, length: text.length))
             }

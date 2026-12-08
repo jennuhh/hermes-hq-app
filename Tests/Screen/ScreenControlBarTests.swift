@@ -224,7 +224,7 @@ struct ScreenControlBarTests {
         let all = frames(bar)
         show("sideways typing 520", bar, all)
         guard let scroll = bar.descendants(of: ScreenKeysScrollView.self).first(where: { $0.accessibilityIdentifier == "screen.keys" }) else { Issue.record("no key row"); return }
-        #expect(scroll.overflows && scroll.showsHorizontalScrollIndicator && scroll.contentSize.width > scroll.bounds.width)
+        #expect(scroll.overflows && !scroll.showsHorizontalScrollIndicator && scroll.contentSize.width > scroll.bounds.width)
         if let keys = all["screen.keys"], let back = all["screen.give"] { #expect(keys.maxX <= back.minX, "the row ends before Hand back") }
     }
 

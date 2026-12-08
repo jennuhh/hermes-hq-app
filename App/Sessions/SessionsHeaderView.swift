@@ -339,9 +339,7 @@ struct SessionsHeaderView: View {
                     .monospacedDigit()
                     .lineLimit(1)
             }
-            .font(Font.hq(.footnote).weight(DeviceWord.isMac
-                                            ? (picked || chip == .needsYou ? .medium : .regular)
-                                            : (picked || chip == .needsYou ? .semibold : .medium)))
+            .font(Font.hq(.footnote).weight(picked || chip == .needsYou ? .medium : .regular))
             .foregroundStyle(ink)
             .padding(.horizontal, dp(8))
             .frame(height: SessionsMacControl.height)
@@ -861,9 +859,7 @@ struct SessionsHeaderView: View {
             HStack(spacing: dp(4)) {
                 StatusChipMark(chip: chip, picked: picked && chip != .working)
                 Text(words ? "\(count) \(shortWord)" : "\(count)")
-                    .font(Font.hq(.footnote).weight(DeviceWord.isMac
-                                            ? (picked || chip == .needsYou ? .medium : .regular)
-                                            : (picked || chip == .needsYou ? .semibold : .medium)))
+                    .font(Font.hq(.footnote).weight(picked || chip == .needsYou ? .medium : .regular))
                     .monospacedDigit()
                     .foregroundStyle(ink)
                     .lineLimit(1)
@@ -958,9 +954,7 @@ struct SessionsHeaderView: View {
                 .padding(.bottom, barLane)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }   // [mac] #11
             }
-            // [mac] The Mac shows the scroller while it scrolls (a mouse has no swipe to discover the rail with), fades a
-            // cut-off end and puts a scroll button on it (stress test 2026-10-28 #11).
-            .scrollIndicators(DeviceWord.isMac ? .automatic : .hidden)
+            .scrollIndicators(.hidden)
             .scrollPosition($position)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { railWidth = $0 }
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x } action: { _, x in

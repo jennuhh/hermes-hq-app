@@ -69,7 +69,7 @@
                     <FontIcon Glyph="&#xE72B;" FontSize="13" />
                 </Button>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock x:Name="PageTitle" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="PageTitle" FontSize="16" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
                     <TextBlock x:Name="PageLine" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <Button Grid.Column="2" Style="{StaticResource QuietButtonStyle}" Click="PageCompose_Click" ToolTipService.ToolTip="New Chat in This Project"
@@ -78,12 +78,12 @@
                 </Button>
             </Grid>
 
-            <ScrollViewer x:Name="SessionScroll" Grid.Row="5" VerticalScrollBarVisibility="Auto"
+            <ScrollViewer x:Name="SessionScroll" Grid.Row="5" VerticalScrollBarVisibility="Hidden"
                           HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel x:Name="SessionList" Padding="4,0,4,12" Spacing="0" />
             </ScrollViewer>
             <StackPanel x:Name="ListEmpty" Grid.Row="5" VerticalAlignment="Center" Spacing="8" Visibility="Collapsed" Padding="16">
-                <TextBlock x:Name="ListEmptyTitle" HorizontalAlignment="Center" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" />
+                <TextBlock x:Name="ListEmptyTitle" HorizontalAlignment="Center" FontWeight="Medium" TextAlignment="Center" TextWrapping="Wrap" />
                 <TextBlock x:Name="ListEmptyText" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">

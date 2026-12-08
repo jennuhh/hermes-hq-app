@@ -311,7 +311,8 @@ public static class ReplyWords
             switch (segments[i])
             {
                 case WordsSegment words:
-                    MarkdownRenderer.Render(words.Markdown, into, foreground: ThemeBrushes.Get("HQLabelBrush"),
+                    MarkdownRenderer.Render(words.Markdown, into, foreground: ThemeBrushes.Get("HQReplyTextBrush"),
+                        emphasisInk: ThemeBrushes.Get("HQLabelBrush"),
                         trailing: last ? trailing : null, chatType: Type);
                     break;
                 case ChipSegment chip:

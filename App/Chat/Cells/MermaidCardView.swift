@@ -49,7 +49,7 @@ final class MermaidCardView: UIView, UIContextMenuInteractionDelegate {
         }, for: .primaryActionTriggered)
         header.addSubview(expandButton)
 
-        scrollView.showsHorizontalScrollIndicator = true
+        scrollView.showsHorizontalScrollIndicator = false
         scrollView.showsVerticalScrollIndicator = false
         scrollView.alwaysBounceHorizontal = false
         scrollView.alwaysBounceVertical = false

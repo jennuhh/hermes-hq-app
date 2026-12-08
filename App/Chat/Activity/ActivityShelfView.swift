@@ -420,7 +420,7 @@ final class ShelfPieceView: UIView {
         // The goal's ⋯ sits over the header's trailing end, a sibling (the header is one accessibility element).
         addSubview(header.more)
         scroll.alwaysBounceVertical = false
-        scroll.showsVerticalScrollIndicator = true
+        scroll.showsVerticalScrollIndicator = false
         scroll.accessibilityIdentifier = "chat.shelf.detail.\(kind)"
         scroll.isHidden = true
         scroll.accessibilityElementsHidden = true

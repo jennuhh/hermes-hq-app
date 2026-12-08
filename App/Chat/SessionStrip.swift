@@ -1373,10 +1373,10 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         config.contentInsets = tabs ? NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: dp(6))
             : NSDirectionalEdgeInsets(top: dp(4), leading: dp(6), bottom: dp(4), trailing: dp(8))
         let words = !tabs ? "All \(count)" : more > 0 ? "\(more) more" : "All"
-        config.attributedTitle = AttributedString(words, attributes: AttributeContainer([.font: tabs ? macFont(weight: .regular) : phoneFont(weight: .medium)]))
+        config.attributedTitle = AttributedString(words, attributes: AttributeContainer([.font: tabs ? macFont(weight: .regular) : phoneFont(weight: .regular)]))
         let chevronSize: CGFloat = tabs ? (9.5 * max(MacIdiom.design, ChatTitleView.macChrome)).rounded() : 9.5
         config.image = UIImage(systemName: "chevron.right",
-                               withConfiguration: UIImage.SymbolConfiguration(pointSize: chevronSize, weight: tabs ? .medium : .semibold))
+                               withConfiguration: UIImage.SymbolConfiguration(pointSize: chevronSize, weight: .medium))
         config.imagePlacement = .trailing
         config.imagePadding = 3
         config.baseForegroundColor = ChatPalette.label2

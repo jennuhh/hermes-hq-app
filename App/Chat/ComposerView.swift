@@ -1396,7 +1396,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     }
 
     private func applyScrollEnabled(_ scrolls: Bool, showIndicator: Bool) {
-        if textView.showsVerticalScrollIndicator != showIndicator { textView.showsVerticalScrollIndicator = showIndicator }
+        if textView.showsVerticalScrollIndicator { textView.showsVerticalScrollIndicator = false }
         // While a spring expand/collapse is in flight, defer disabling scroll until completion so contentOffset can
         // animate smoothly to zero instead of snapping on frame 0.
         if !scrolls, textView.isScrollEnabled, (textView as? ComposerTextView)?.isAnimatingHeight == true {
