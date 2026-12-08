@@ -91,11 +91,19 @@ private extension AttachmentPrepareError {
                 guard let screen, let navigation else { return }
                 screen.menus?.pushModelSheet(in: navigation)
             }
+            sheet.bridge.onAllModels = { [weak screen, weak navigation] in
+                guard let screen, let navigation else { return }
+                navigation.dismiss(animated: true) { screen.menus?.presentModelSheet(query: nil) }
+            }
             screen.present(navigation, animated: true)
         } else {
             sheet.bridge.onModel = { [weak screen, weak sheet] in
                 guard let screen, let sheet else { return }
                 sheet.dismiss(animated: true) { screen.menus?.presentModelPanel() }
+            }
+            sheet.bridge.onAllModels = { [weak screen, weak sheet] in
+                guard let screen, let sheet else { return }
+                sheet.dismiss(animated: true) { screen.menus?.presentModelSheet(query: nil) }
             }
             screen.present(sheet, animated: true)
         }

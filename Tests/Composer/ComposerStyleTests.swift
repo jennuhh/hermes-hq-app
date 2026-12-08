@@ -152,11 +152,18 @@ import UIKit
                                        fastOn: true, yoloOn: true, contextSummary: "18% context",
                                        weeklySummary: "62% left", headRaw: nil, profile: "default", offline: false)
         #expect(online.subtitleText == "Anthropic · 18% context · 62% left")
+        #expect(online.controlsSummary == "High · Fast · YOLO · 18% context")
         #expect(online.spokenLabel == "Model, Opus 5.5, High, Fast, YOLO")
+
+        let bare = ComposerModelCard(name: "Opus 5.5", provider: "Anthropic", thinkingLabel: nil,
+                                     fastOn: false, yoloOn: false, contextSummary: nil,
+                                     weeklySummary: nil, headRaw: nil, profile: "default", offline: false)
+        #expect(bare.controlsSummary == "Opus 5.5")
 
         var offline = online
         offline.offline = true
         #expect(offline.subtitleText == "Offline")
+        #expect(offline.controlsSummary == "Offline")
         #expect(offline.spokenLabel.contains("Offline"))
     }
 
@@ -372,24 +379,92 @@ import UIKit
             ]
         )
 
-        let items = ComposerPlusMenu.titleMenuItems(card: card, infoTitle: "Bot Info", pick: { _ in }, openModel: {}, openInfo: {})
+        var openedAllModels = 0
+        let items = ComposerPlusMenu.titleMenuItems(
+            card: card,
+            infoTitle: "Bot Info",
+            pick: { _ in },
+            openAllModels: { openedAllModels += 1 },
+            openModel: {},
+            openInfo: {}
+        )
         #expect(items.count == 2)
         let favGroup = try #require(items[0] as? UIMenu)
         #expect(favGroup.title == "Favorite Models")
-        let favActions = favGroup.children.compactMap { $0 as? UIAction }
-        #expect(favActions.count == 3)
+        let favGroupActions = favGroup.children.compactMap { $0 as? UIAction }
+        #expect(favGroupActions.count == 4, "3 favorites + All Models… directly inside the top menu")
+        let favActions = Array(favGroupActions.prefix(3))
         #expect(favActions.allSatisfy { $0.image != nil }, "Every favorite action carries its provider logo")
         #expect(favActions[0].state == .on)
 
+        let allModelsAction = favGroupActions[3]
+        #expect(allModelsAction.title == "All Models…")
+        #expect(allModelsAction.subtitle == "Browse & search every provider")
+        #expect(allModelsAction.image != nil)
+        #expect(allModelsAction.accessibilityIdentifier == "chat.title.allModels")
+        let trigger = UIButton(type: .system)
+        trigger.addAction(allModelsAction, for: .touchUpInside)
+        trigger.sendActions(for: .touchUpInside)
+        #expect(openedAllModels == 1)
+
         let footer = try #require(items[1] as? UIMenu)
         let footerActions = footer.children.compactMap { $0 as? UIAction }
-        #expect(footerActions.map(\.title) == ["Model & Thinking…", "Bot Info"])
-        #expect(footerActions[0].subtitle == "Opus 5.5 · High · YOLO")
+        #expect(footerActions.map(\.title) == ["Thinking & Controls…", "Bot Info"])
+        #expect(footerActions[0].subtitle == "High · YOLO · 18% context")
         #expect(footerActions[0].image != nil)
+        #expect(footerActions[0].accessibilityIdentifier == "chat.title.model")
+
+        // Even with no favorites starred yet, All Models… stays directly in the top menu (2 taps).
+        var noFavsCard = card
+        noFavsCard.favorites = []
+        let noFavItems = ComposerPlusMenu.titleMenuItems(
+            card: noFavsCard,
+            infoTitle: "Bot Info",
+            pick: { _ in },
+            openAllModels: {},
+            openModel: {},
+            openInfo: {}
+        )
+        #expect(noFavItems.count == 2)
+        let noFavFirstGroup = try #require(noFavItems[0] as? UIMenu)
+        let noFavFirstActions = noFavFirstGroup.children.compactMap { $0 as? UIAction }
+        #expect(noFavFirstActions.map(\.title) == ["All Models…"])
 
         title.showsMenuChevron = false
         title.menu = UIMenu(children: items)
         #expect(title.menu != nil)
+    }
+
+    @Test func twoTapAllModelsWorksFromPlusBridgeAndModelPanelHeader() {
+        let prior = resetStyle()
+        defer { restoreStyle(prior) }
+
+        // + sheet Bridge routes its All Models pill action directly.
+        let sheet = ComposerContextSheet(tiles: [], rows: [], canAttach: false, compact: true, modelCard: nil) { _ in }
+        var plusAllModelsOpened = 0
+        sheet.bridge.onAllModels = { plusAllModelsOpened += 1 }
+        sheet.bridge.openAllModels()
+        #expect(plusAllModelsOpened == 1)
+
+        // Compact mode: tapping ModelPanel's model header opens All Models directly instead of a nested dropdown menu.
+        ComposerStyle.chosen = .compact
+        var panelAllModelsOpened = 0
+        var panelHandedOff = false
+        let (compactPanel, _) = ModelPanelView.debugSheet(ModelPanelModel.debugSample, width: 402) {
+            $0.openAll = { panelAllModelsOpened += 1 }
+            $0.closed = { handingOff in panelHandedOff = handingOff }
+        }
+        #expect(compactPanel.debugSwitchButton.menu == nil)
+        #expect(!compactPanel.debugSwitchButton.showsMenuAsPrimaryAction)
+        compactPanel.debugSwitchButton.sendActions(for: .touchUpInside)
+        #expect(panelAllModelsOpened == 1)
+        #expect(panelHandedOff)
+
+        // Classic mode: keeps the Switch Model dropdown menu on the header.
+        ComposerStyle.chosen = .classic
+        let (classicPanel, _) = ModelPanelView.debugSheet(ModelPanelModel.debugSample, width: 402)
+        #expect(classicPanel.debugSwitchButton.menu != nil)
+        #expect(classicPanel.debugSwitchButton.showsMenuAsPrimaryAction)
     }
 
     @Test func headerBadgeNameCompactsLongAndNoisyModelIdsAndTitleViewCapsSubtitleWidth() {
