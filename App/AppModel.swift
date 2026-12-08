@@ -1804,6 +1804,7 @@ final class AppModel: AppServices {
         menus.slotItems[.more] = { [weak screen] in screen.map { Self.debugActivityItems($0) } ?? [] }
         if account?.isOpenClaw != true {
             installBrowser(on: screen, menus: menus)   // [browser] the shelf's browser card and ⋯ › Watch Browser
+            installScreen(on: screen, menus: menus)
         }
         if let live = model as? LiveChatSession {
             // A refused send hands its words back (04 §2.4.1): into the field when it is empty, never lost. Its reason is

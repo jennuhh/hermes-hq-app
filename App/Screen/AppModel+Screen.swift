@@ -69,7 +69,37 @@ private struct ScreenInfoRow: View {
     static func key(_ accountId: String, _ profile: String) -> String { "\(accountId)|\(profile)" }
 }
 
+/// Shared by the phone's compact menu and the Mac's chat toolbar menu.
+@MainActor enum ScreenChatMenu {
+    static func install(on chat: ChatViewController, menus: ChatMenus,
+                        service: @escaping () -> ScreenService?,
+                        open: @escaping (String, ChatViewController) -> Void) {
+        menus.slotItems[.screen] = { [weak chat] in
+            guard let chat, let service = service(),
+                  !(chat.session is ChatRoomSurface) else { return [] }
+            let profile = chat.session.profile.isEmpty ? "default" : chat.session.profile
+            let kind = service.kind(for: profile)
+            let watch = UIAction(title: kind.menuTitle, image: UIImage(systemName: kind.symbol)) { [weak chat] _ in
+                guard let chat else { return }
+                open(profile, chat)
+            }
+            watch.accessibilityIdentifier = "chat.more.screen"
+            return [watch]
+        }
+    }
+}
+
 extension AppModel {
+    /// A desktop belongs to the bot, not to one of its chats. Use the same service and labels as its row menu.
+    func installScreen(on chat: ChatViewController, menus: ChatMenus) {
+        ScreenChatMenu.install(on: chat, menus: menus, service: { [weak self] in self?.screen }) { [weak self] profile, chat in
+            guard let self else { return }
+            let name = self.botStore?.bot(named: profile)?.name
+                ?? (chat.session as? LiveChatSession)?.botName ?? chat.session.title
+            self.openScreen(profile: profile, name: name, from: chat)
+        }
+    }
+
     func openScreen(_ bot: Bot, from presenter: UIViewController) {
         openScreen(profile: bot.id, name: bot.name, from: presenter)
     }

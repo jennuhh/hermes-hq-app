@@ -8,7 +8,7 @@ final class ChatMenus: NSObject, ModelSwitchUI {
     /// The ⋯ rows in their fixed order (spec 1x §4.1). Later streams fill their slot through `slotItems` without moving
     /// the others.
     enum Slot: Int, CaseIterable {
-        case tiles = 0, model = 10, tools = 15, pin = 20, unread = 30, rename = 40, phone = 45, readAloud = 50, more = 60, danger = 70, browser = 80
+        case tiles = 0, model = 10, tools = 15, pin = 20, unread = 30, rename = 40, phone = 45, readAloud = 50, more = 60, danger = 70, browser = 80, screen = 90
     }
 
     private(set) weak var screen: ChatViewController?
@@ -189,6 +189,7 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         out += bySlot[.tools] ?? []
         out += bySlot[.readAloud] ?? []
         out += bySlot[.browser] ?? []
+        out += bySlot[.screen] ?? []
         out += bySlot[.phone] ?? []   // [phone-calls] Phone Call, with a connected samplehost key
         // The list must remain reachable even when there are no live tabs to draw.
         if SessionStripPref.isOn, !isTaskChat, let live, live.isBotChat,
@@ -232,7 +233,7 @@ final class ChatMenus: NSObject, ModelSwitchUI {
             }
             return children.isEmpty ? nil : UIMenu(title: "", options: .displayInline, children: children)
         }
-        let groups = [section([.model, .pin, .unread, .rename]), section([.readAloud, .browser, .phone]), section([.tools, .more]),
+        let groups = [section([.model, .pin, .unread, .rename]), section([.readAloud, .browser, .screen, .phone]), section([.tools, .more]),
                       section([.danger])]
         return (bySlot[.tiles] ?? []) + groups.compactMap { $0 }
     }
