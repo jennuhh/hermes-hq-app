@@ -387,6 +387,46 @@ struct LiveWordsViewTests {
         #expect(view.accessibilityValue == "Book the car in")
     }
 
+    @Test func transcriptReturnInsertsParagraphsAndScrollsAtTheLineLimit() throws {
+        let view = LiveWordsView()
+        view.maxLines = 4
+        view.update(LiveWordsText(settled: "First line"), listening: false)
+        view.editable = true
+        laidOut(view, width: 300)
+        view.beginEditing()
+        defer { view.endEditing() }
+        let editor = try #require(view.subviews.compactMap { $0 as? UITextView }.first)
+        #expect(editor.returnKeyType == .default)
+        let bar = try #require(editor.inputAccessoryView as? UIToolbar)
+        #expect(bar.items?.last?.accessibilityIdentifier == "voice.words.done", "Done stays available separately")
+        #expect(editor is ComposerTextView, "share the composer's hardware Return policy, including Catalyst")
+        let oneLine = view.height(for: 300)
+        var edited = ""
+        var resizes = 0
+        view.onEdited = { edited = $0 }
+        view.onResize = { resizes += 1 }
+        editor.selectedRange = NSRange(location: (editor.text as NSString).length, length: 0)
+        #expect(editor.delegate?.textView?(editor, shouldChangeTextIn: editor.selectedRange, replacementText: "\n") ?? true)
+        editor.insertText("\nSecond line")
+        #expect(editor.text == "First line\nSecond line")
+        #expect(edited == editor.text)
+        #expect(view.text.whole == edited)
+        #expect(view.isEditingWords)
+        #expect(resizes > 0)
+        laidOut(view, width: 300)
+        #expect(view.bounds.height > oneLine)
+        #expect(!editor.isScrollEnabled)
+        editor.insertText("\nThird line\nFourth line")
+        laidOut(view, width: 300)
+        let fourLines = view.bounds.height
+        editor.insertText("\nFifth line\nSixth line")
+        laidOut(view, width: 300)
+        #expect(abs(view.bounds.height - fourLines) < 1)
+        #expect(editor.isScrollEnabled)
+        view.endEditing()
+        #expect(view.text.whole == "First line\nSecond line\nThird line\nFourth line\nFifth line\nSixth line")
+    }
+
     /// Before the first word, "Listening…" holds the words' place; once nothing listens, an empty view draws nothing.
     @Test func listeningHoldsThePlace() throws {
         let view = LiveWordsView()
@@ -423,6 +463,35 @@ struct LiveWordsComposerTests {
     private func settle(_ composer: ComposerView) {
         composer.frame.size.height = composer.intrinsicContentSize.height
         composer.layoutIfNeeded()
+    }
+
+    @Test func transcriptHardwareReturnUsesMemoSendAndNeverStop() throws {
+        guard let (window, composer) = hosted() else { Issue.record("no window scene"); return }
+        defer { window.isHidden = true }
+        composer.recorderContent = UIView()
+        composer.memoPrimary = .send(enabled: true)
+        composer.heard = ComposerView.Heard(words: LiveWordsText(settled: "First line"), listening: false, editable: true)
+        settle(composer)
+        composer.heardView.beginEditing()
+        let editor = try #require(composer.heardView.subviews.compactMap { $0 as? ComposerTextView }.first)
+        var sends = 0
+        var stops = 0
+        var queues: [Bool] = []
+        composer.onMemoSend = { sends += 1; queues.append(composer.sendsToQueue) }
+        composer.onStop = { stops += 1 }
+        #expect(editor.hasMoreToSend?() == true, "the audio can send even when its transcript is empty")
+        editor.onHardwareReturn?(false)
+        #expect(sends == 1)
+        #expect(stops == 0)
+        editor.onHardwareReturn?(true)
+        #expect(sends == 2)
+        #expect(queues == [SendWhileBusy.queues(command: false, chosen: SendWhileBusy.chosen),
+                           SendWhileBusy.queues(command: true, chosen: SendWhileBusy.chosen)])
+        composer.memoPrimary = .send(enabled: false)
+        editor.onHardwareReturn?(false)
+        #expect(sends == 2, "disabled Send is not triggered")
+        #expect(stops == 0)
+        composer.heardView.endEditing()
     }
 
     /// The owner, 2026-11-01: while recording the bar grows to the two rows it has for typing, the words where typed

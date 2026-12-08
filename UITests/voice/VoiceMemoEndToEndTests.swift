@@ -587,8 +587,8 @@ final class VoiceMemoEndToEndTests: XCTestCase {
             editor.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + "CUA")
             Thread.sleep(forTimeInterval: 0.4)
             attachScreenshot(app, "E22-\(look)-3-fixed")
-            editor.typeText("\n")   // Return: done
-            XCTAssertTrue(waitUntil(timeout: 3) { !editor.exists }, "Return ends the editing")
+            app.buttons["voice.words.done"].tap()
+            XCTAssertTrue(waitUntil(timeout: 3) { !editor.exists }, "Done ends editing without adding a line")
             XCTAssertEqual(words.value as? String, "Ask the TestFlight team about CUA")
             Thread.sleep(forTimeInterval: 0.6)
             attachScreenshot(app, "E22-\(look)-4-ready-to-send")
@@ -611,6 +611,41 @@ final class VoiceMemoEndToEndTests: XCTestCase {
             XCTAssertTrue(row.waitForExistence(timeout: 5), "the fix learned from the memo")
             Thread.sleep(forTimeInterval: 0.6)
             attachScreenshot(app, "E22-\(look)-6-word-fixes")
+            app.terminate()
+        }
+    }
+
+    @MainActor func testE23_TranscriptReturnKeepsParagraphs() throws {
+        for look in ["ios", "desktop"] {
+            let app = launch(["-HQDebugLiveWords", "First paragraph",
+                              "-HQDebugDesktopLook", look == "desktop" ? "YES" : "NO"])
+            openChat(app, "default")
+            let before = prompts().count
+            mic(app).press(forDuration: 0.3)
+            let stop = app.buttons["memo.stop"]
+            XCTAssertTrue(stop.waitForExistence(timeout: 5))
+            let words = app.descendants(matching: .any)["voice.words"]
+            XCTAssertTrue(waitUntil(timeout: 10) { (words.value as? String ?? "").contains("First paragraph") })
+            stop.tap()
+            XCTAssertTrue(app.buttons["memo.review.play"].waitForExistence(timeout: 5))
+            words.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
+            let editor = app.textViews["voice.words.editor"]
+            XCTAssertTrue(editor.waitForExistence(timeout: 4))
+            let returnKey = app.keyboards.buttons["Return"]
+            XCTAssertTrue(returnKey.waitForExistence(timeout: 4), "normal software Return, not Done")
+            attachScreenshot(app, "771-\(look)-return-key")
+            returnKey.tap()
+            editor.typeText("Second paragraph")
+            XCTAssertEqual(editor.value as? String, "First paragraph\nSecond paragraph")
+            XCTAssertEqual(prompts().count, before, "software Return does not send")
+            XCTAssertTrue(app.buttons["memo.review.play"].exists, "the player remains below the words")
+            attachScreenshot(app, "771-\(look)-two-lines")
+            app.buttons["voice.words.done"].tap()
+            XCTAssertTrue(waitUntil(timeout: 3) { !editor.exists }, "Done ends editing without adding a line")
+            XCTAssertEqual(words.value as? String, "First paragraph\nSecond paragraph")
+            app.buttons["composer.send"].tap()
+            XCTAssertTrue(waitUntil(timeout: 15) { self.prompts().count == before + 1 })
+            XCTAssertTrue((prompts().last?["text"] as? String ?? "").contains("Voice memo transcript: First paragraph\nSecond paragraph"))
             app.terminate()
         }
     }

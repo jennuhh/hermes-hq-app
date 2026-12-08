@@ -696,6 +696,10 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         heardView.isHidden = true                      // [live words]
         heardView.baseFont = textView.font ?? heardView.baseFont
         heardView.onEdited = { [weak self] words in self?.onHeardEdited?(words) }
+        heardView.onHardwareReturn = { [weak self] command in
+            guard let self, self.primary == .send else { return }
+            self.send(queue: SendWhileBusy.queues(command: command, chosen: SendWhileBusy.chosen))
+        }
         heardView.onResize = { [weak self] in
             guard let self, self.heardShown else { return }
             self.recomputeHeight(notify: true)
