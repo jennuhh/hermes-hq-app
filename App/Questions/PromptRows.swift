@@ -502,18 +502,43 @@ nonisolated enum PromptLayout {
         }
         let overflow = lines == maxLines && endGlyph < glyphs.length
         guard overflow || preCut else { return (full, false) }
+        if !preCut {
+            // Cut the laid-out text itself, so each run keeps its own font and colour (a bold word, a grey detail):
+            // rebuilding from a plain string gave the whole text the first character's style.
+            let endChar = full.manager.characterIndexForGlyph(at: endGlyph)
+            let kept = NSMutableAttributedString(attributedString: source.attributedSubstring(from: NSRange(location: 0, length: endChar)))
+            func dropLast() {
+                kept.deleteCharacters(in: (kept.string as NSString).rangeOfComposedCharacterSequence(at: kept.length - 1))
+            }
+            func dropSpace() { while kept.length > 0, kept.string.last?.isWhitespace == true { dropLast() } }
+            func withEllipsis() -> NSAttributedString {
+                let out = NSMutableAttributedString(attributedString: kept)
+                let last = kept.length > 0 ? kept.attributes(at: kept.length - 1, effectiveRange: nil) : attrs
+                out.append(NSAttributedString(string: "…", attributes: last))
+                return out
+            }
+            dropSpace()
+            var short = TextKitLayout(withEllipsis(), width: width)
+            // The ellipsis can push the last line over: drop characters until it fits in `maxLines`.
+            while lineCount(short) > maxLines, kept.length > 0 {
+                dropLast()
+                dropSpace()
+                short = TextKitLayout(withEllipsis(), width: width)
+            }
+            return (short, true)
+        }
         var cut = head
         if overflow {
             let endChar = full.manager.characterIndexForGlyph(at: endGlyph)
             cut = source.attributedSubstring(from: NSRange(location: 0, length: endChar)).string
         }
-        while cut.last?.isNewline == true { cut.removeLast() }
-        let shortened = NSAttributedString(string: cut + "…", attributes: attrs)
-        var short = TextKitLayout(shortened, width: width)
+        while cut.last?.isWhitespace == true { cut.removeLast() }
+        var short = TextKitLayout(NSAttributedString(string: cut + "…", attributes: attrs), width: width)
         // The ellipsis can push the last line over: drop characters until it fits in `maxLines`.
         var trimmed = cut
         while lineCount(short) > maxLines, !trimmed.isEmpty {
             trimmed.removeLast()
+            while trimmed.last?.isWhitespace == true { trimmed.removeLast() }
             short = TextKitLayout(NSAttributedString(string: trimmed + "…", attributes: attrs), width: width)
         }
         return (short, true)
