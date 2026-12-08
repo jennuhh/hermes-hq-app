@@ -67,6 +67,13 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     private var tileChangedObserver: NSObjectProtocol?
     private var tileUpdatesObserver: NSObjectProtocol?
     private var tileWatch: Task<Void, Never>?
+    /// [tiles] The app left (background on iOS, inactive on Mac). A return catches the Tiles page up.
+    private var tilesLeftApp = false
+    /// [tiles] When tiles were last caught up, so a reconnect storm doesn't read them again.
+    private var tilesCaughtUp: Date?
+    private var tileForegroundObservers: [NSObjectProtocol] = []
+    /// Pictures and live pages older than this are read again when the Tiles page is shown or the app comes back.
+    private static let tileStale: TimeInterval = 600
     /// [tiles] While a bot makes a tile, its row's step words are read again each second.
     private var makingTimer: Timer?
     /// [dashboard] Edit Tiles (owner 2026-11-02, "more like widgets"): the Grid's tiles wiggle, a corner handle sizes each,
@@ -266,7 +273,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         if !pinnedOnly { claimStore() }
         pinPictures = PinPictures(account: store.account, previews: previews)
         pinPictures.onUpdate = { [weak self] id in self?.pinUpdated(id) }
-        if pinnedOnly { liveTiles = makeLiveTiles() }
+        if pinnedOnly { liveTiles = makeLiveTiles(); watchTileForeground() }
         previews.onUpdate = { [weak self] id in
             if id.hasPrefix("pin:") { self?.pinUpdated(String(id.dropFirst(4))) } else { self?.previewUpdated(id) }
         }
@@ -352,6 +359,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         makingTimer?.invalidate()
         prewarmTask?.cancel()
         tileWatch?.cancel()
+        for observer in tileForegroundObservers { NotificationCenter.default.removeObserver(observer) }
         if let hiddenObserver { NotificationCenter.default.removeObserver(hiddenObserver) }
     }
 
@@ -371,10 +379,13 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         store.onGatewayReady = { [weak self] in self?.gatewayReady() }
     }
 
-    /// The gateway is back: image tiles that failed for the link alone ask again.
+    /// The gateway is back: image tiles that failed for the link alone ask again. On the Tiles page, a page that went
+    /// stale while the link was down is read again too (once a minute, so a reconnect storm doesn't redraw them all).
     func gatewayReady() {
         guard viewIfLoaded?.window != nil else { return }
         retryTransientPreviews()
+        guard pinnedOnly, tilesCaughtUp.map({ Date().timeIntervalSince($0) >= 60 }) ?? true else { return }
+        catchUpTiles(reloadAlways: false)
     }
 
     /// [offline] Tiles whose read failed for the link (not a missing or refused file) show loading and ask again; the
@@ -398,14 +409,11 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         if !pinnedOnly { claimStore() }
         store.setScope(currentScope)
         if !pinnedOnly { store.pageShown() }
-        // [dashboard] Live tiles: a Job rewrites a tile's file on its schedule, so pages drawn over 10 minutes ago
-        // are drawn again when the Dashboard opens (fresh ones are left alone).
-        if pinnedOnly { pinPictures.redraw(pins.pins, drawnBefore: Date().addingTimeInterval(-600)) }
-        if pinnedOnly { HTMLPageSheet.prewarm(traits: traitCollection) }   // [tiles] a tile opens on a ready web view
+        // [tiles] A tile opens on a ready web view. Pages drawn over 10 minutes ago are drawn again; a live tile
+        // reuses its file only when that draw was recent (the kept copy is what sat for hours while the app was open).
+        if pinnedOnly { HTMLPageSheet.prewarm(traits: traitCollection) }
         if pinnedOnly, let services { TileMaker.restorePending(accountId: store.account.id, services: services, from: self) }   // [tiles-v2]
-        watchTiles(true)
-        liveTiles?.watch(true)
-        reload(animated: false)
+        if pinnedOnly { catchUpTiles(reloadAlways: true) } else { reload(animated: false) }
         retryTransientPreviews()
         if let selected = collectionView.indexPathsForSelectedItems { selected.forEach { collectionView.deselectItem(at: $0, animated: animated) } }
     }
@@ -1607,6 +1615,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         PagesHaptics.selection()
         AppLog.trace("pages", "dashboard page \(id == DashboardPage.mainId ? "main" : "own") shown")
         pins.currentPage = id   // didChange → reload
+        pinPictures.redraw(visiblePins(), drawnBefore: Date().addingTimeInterval(-Self.tileStale))
         if view.window != nil, !HQMotion.reduced {
             UIView.transition(with: collectionView, duration: HQMotion.fade, options: [.transitionCrossDissolve, .allowUserInteraction], animations: nil)
         }
@@ -2911,6 +2920,50 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         buildTileUpdatesMenu(pin, inline: false, host: self)
     }
 
+    /// [tiles] The app left, then came back, with the Tiles page still up: `viewWillAppear` doesn't run then, and on
+    /// iOS the job watch was suspended with the app, so a tile kept the picture it drew hours ago. A Control Center
+    /// glance on iOS never enters the background, and doesn't land here.
+    private func watchTileForeground() {
+        let center = NotificationCenter.default
+        #if targetEnvironment(macCatalyst)
+        let left = UIApplication.willResignActiveNotification
+        #else
+        let left = UIApplication.didEnterBackgroundNotification
+        #endif
+        tileForegroundObservers.append(center.addObserver(forName: left, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tilesLeftApp = true }
+        })
+        tileForegroundObservers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tilesCameBack() }
+        })
+        tileForegroundObservers.append(center.addObserver(forName: ArtifactsStore.gatewayDidReady, object: store, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.gatewayReady() }
+        })
+    }
+
+    private func tilesCameBack() {
+        guard tilesLeftApp else { return }
+        tilesLeftApp = false
+        guard viewIfLoaded?.window != nil else { return }
+        // A reconnect in the same moment already caught up (`gatewayReady`).
+        guard tilesCaughtUp.map({ Date().timeIntervalSince($0) >= 60 }) ?? true else { return }
+        AppLog.trace("pages", "tiles caught up after return")
+        catchUpTiles(reloadAlways: false)
+    }
+
+    /// [tiles] Read pages that have sat longer than 10 minutes, and start the job watch (its first pass is the jobs
+    /// read). `reloadAlways`: the page is appearing, so the list is drawn again either way. A return redraws only when
+    /// a picture was actually stale (live tiles reload their web view directly).
+    private func catchUpTiles(reloadAlways: Bool) {
+        tilesCaughtUp = Date()
+        let cutoff = Date().addingTimeInterval(-Self.tileStale)
+        let pictures = pinPictures.redraw(visiblePins(), drawnBefore: cutoff)
+        _ = liveTiles?.catchUp(olderThan: Self.tileStale)
+        watchTiles(true)
+        if reloadAlways { liveTiles?.watch(true) }
+        if reloadAlways || pictures { reload(animated: false) }
+    }
+
     /// [tiles] While the Tiles page shows: the tiles' jobs read each minute (each 15 s while one runs), their marks kept
     /// current, and a tile whose job has just run drawn again at once (owner 2026-11-03: "redraw the moment the job
     /// finishes").
@@ -2967,6 +3020,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     private func makeLiveTiles() -> LiveTiles {
         let live = LiveTiles(host: self)
         live.pin = { [weak self] id in self?.pins.pins.first { $0.id == id } }
+        live.fileIsFresh = { [weak self] pin in self?.pinPictures.drawnRecently(pin, within: Self.tileStale) ?? false }
         live.context = { [weak self] pin in self?.pinPictures.context(pin) ?? MediaContext(accountId: "", profile: pin.profile) }
         live.onChange = { [weak self] id in self?.pinUpdated(id) }
         live.isWorking = { [weak self] id in

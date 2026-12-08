@@ -67,6 +67,8 @@ final class LiveTiles: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     var isWorking: ((String) -> Bool)?
     /// The pin, by id (its path, bot and refresh are read from it each time).
     var pin: ((String) -> ArtifactPin?)?
+    /// The page's file was read recently enough to reuse. Nil, or false: read it again (the copy on disk can be hours old).
+    var fileIsFresh: ((ArtifactPin) -> Bool)?
     /// Where the pin's page lives (account, bot, chat).
     var context: ((ArtifactPin) -> MediaContext)?
     /// The cell is drawn again (the live view is ready, or gone).
@@ -136,7 +138,9 @@ final class LiveTiles: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             return live.web
         }
         guard hasRoom() else { return nil }
-        read(pin, fresh: false)
+        // Reuse the kept file only when this page was pictured recently (`fileIsFresh`). Otherwise that copy is from
+        // the last time the app read it, which is what a tile kept showing after the app sat open.
+        read(pin, fresh: fileIsFresh?(pin) != true)
         return nil
     }
 
@@ -255,6 +259,16 @@ final class LiveTiles: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         read(pin, fresh: true)
     }
 
+    /// The app came back, or the link did, with these tiles still up. Reads a page whose own refresh is due, and any
+    /// page last read longer ago than `olderThan` (it has no refresh tag, so the schedule never asked). One read each.
+    /// True when a read was started. Starts the schedule if it had stopped.
+    @discardableResult
+    func catchUp(olderThan seconds: TimeInterval, now: Date = Date()) -> Bool {
+        let any = refreshDue(now: now, olderThan: seconds)
+        if watch == nil { watch(true) }
+        return any
+    }
+
     // MARK: While the Tiles page shows
 
     /// The Tiles page shows: pages that ask for it are read again on their schedule.
@@ -301,13 +315,24 @@ final class LiveTiles: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         for id in Array(tiles.keys) { drop(id) }
     }
 
-    private func refreshDue(now: Date = Date()) {
+    @discardableResult
+    private func refreshDue(now: Date = Date(), olderThan: TimeInterval? = nil) -> Bool {
+        var any = false
         for (id, live) in tiles {
-            guard let pin = pin?(id), let path = pin.gatewayPath, let context = context?(pin),
-                  let every = PageSnapshots.shared.head(path: path, context: context)?.refreshSeconds,
-                  now.timeIntervalSince(live.readAt) >= TimeInterval(every) else { continue }
+            guard let pin = pin?(id) else { continue }
+            let age = now.timeIntervalSince(live.readAt)
+            let asked = refreshSeconds(pin).map { age >= TimeInterval($0) } ?? false
+            let old = olderThan.map { age >= $0 } ?? false
+            guard asked || old else { continue }
             read(pin, fresh: true)
+            any = true
         }
+        return any
+    }
+
+    private func refreshSeconds(_ pin: ArtifactPin) -> Int? {
+        guard let path = pin.gatewayPath, let context = context?(pin) else { return nil }
+        return PageSnapshots.shared.head(path: path, context: context)?.refreshSeconds
     }
 
     // MARK: The page talks

@@ -24,6 +24,10 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
     // Live Dashboard tiles & native live cards data hub
     private var dashboard: FavoriteTiles?
     private var liveTiles: LiveTiles?
+    private var tileWatch: Task<Void, Never>?
+    private var tilesLeftApp = false
+    private var tilesCaughtUp: Date?
+    private static let tileStale: TimeInterval = 600
     private let liveModel = FavoritesLiveModel()
 
     // Pages pill band (visible whenever multiple pages exist)
@@ -57,6 +61,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
     isolated deinit {
         prewarmTask?.cancel()
         seedWait?.cancel()
+        tileWatch?.cancel()
         observers.forEach(NotificationCenter.default.removeObserver)
     }
 
@@ -148,6 +153,12 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
         let refresh = UIRefreshControl()
         refresh.addAction(UIAction { [weak self, weak refresh] _ in
             Task { @MainActor in
+                if let self {
+                    let pins = self.displayedDashboardPins()
+                    self.dashboard?.pictures.redraw(pins)
+                    for pin in pins { self.liveTiles?.reload(pin.id) }
+                    if self.viewIfLoaded?.window != nil { self.watchTiles(true) }
+                }
                 await self?.liveModel.refreshAll()
                 self?.reload()
                 refresh?.endRefreshing()
@@ -212,11 +223,33 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
         for name in [ArtifactPins.didChange, ArtifactHidden.didChange, ArtifactPins.viewChanged, TileUpdates.changed, TileMaker.changed] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    self?.dashboardChanged()
-                    self?.syncTopBanner()
+                    guard let self else { return }
+                    if name == TileUpdates.changed, self.viewIfLoaded?.window != nil { self.watchTiles(true) }
+                    self.dashboardChanged()
+                    self.syncTopBanner()
                 }
             })
         }
+        #if targetEnvironment(macCatalyst)
+        let leftApp = UIApplication.willResignActiveNotification
+        #else
+        let leftApp = UIApplication.didEnterBackgroundNotification
+        #endif
+        observers.append(center.addObserver(forName: leftApp, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tilesLeftApp = true }
+        })
+        observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tilesCameBack() }
+        })
+        observers.append(center.addObserver(forName: ArtifactsStore.gatewayDidReady, object: nil, queue: .main) { [weak self] note in
+            let store = note.object as? ArtifactsStore
+            MainActor.assumeIsolated {
+                guard let self, self.viewIfLoaded?.window != nil,
+                      store == nil || self.dashboard == nil || store === self.dashboard?.store,
+                      self.tilesCaughtUp.map({ Date().timeIntervalSince($0) >= 60 }) ?? true else { return }
+                self.catchUpTiles(reloadAlways: false)
+            }
+        })
         observers.append(center.addObserver(forName: TileMaker.tileChanged, object: nil, queue: .main) { [weak self] note in
             let id = note.userInfo?["id"] as? String
             MainActor.assumeIsolated {
@@ -369,8 +402,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        reload()
-        liveTiles?.watch(true)
+        catchUpTiles(reloadAlways: true)
         liveModel.setVisible(true, tiles: displayedTiles())
     }
 
@@ -378,6 +410,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
         super.viewDidDisappear(animated)
         prewarmTask?.cancel()
         prewarmTask = nil
+        watchTiles(false)
         liveTiles?.watch(false)
         liveModel.setVisible(false, tiles: [])
         if isEditing, navigationController?.presentedViewController == nil, presentedViewController == nil {
@@ -620,7 +653,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
         PagesHaptics.selection()
         currentPageId = id
         QuickTileStore.setCurrentPage(id)
-        reload()
+        catchUpTiles(reloadAlways: true)
     }
 
     private func promptNewPage() {
@@ -1182,7 +1215,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
             }
             dashboard = made
             liveTiles = makeLiveTiles(made)
-            if viewIfLoaded?.window != nil { liveTiles?.watch(true) }
+            if viewIfLoaded?.window != nil { liveTiles?.watch(true); watchTiles(true) }
         }
         return dashboard
     }
@@ -1227,6 +1260,71 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
         reload()
     }
 
+    /// [favorites-live-tiles] Unique Dashboard pins currently shown on this Favorites page.
+    private func displayedDashboardPins() -> [ArtifactPin] {
+        let pictureTiles = displayedTiles().filter(isPicture)
+        guard !pictureTiles.isEmpty, let source = dashboardTiles() else { return [] }
+        var seen: Set<String> = []
+        var pins: [ArtifactPin] = []
+        for tile in pictureTiles {
+            guard let pin = source.pin(tile.pin), seen.insert(pin.id).inserted else { continue }
+            pins.append(pin)
+        }
+        return pins
+    }
+
+    private func tilesCameBack() {
+        guard tilesLeftApp else { return }
+        tilesLeftApp = false
+        guard viewIfLoaded?.window != nil else { return }
+        guard tilesCaughtUp.map({ Date().timeIntervalSince($0) >= 60 }) ?? true else { return }
+        AppLog.trace("pages", "favorites tiles caught up after return")
+        catchUpTiles(reloadAlways: false)
+    }
+
+    /// [favorites-live-tiles] Read Dashboard tiles that have sat longer than 10 minutes, and keep their job watch
+    /// running while Favorites is on screen. A return redraws only when a picture was actually stale.
+    private func catchUpTiles(reloadAlways: Bool) {
+        tilesCaughtUp = Date()
+        let shown = displayedDashboardPins()
+        let cutoff = Date().addingTimeInterval(-Self.tileStale)
+        let pictures = dashboard?.pictures.redraw(shown, drawnBefore: cutoff) ?? false
+        _ = liveTiles?.catchUp(olderThan: Self.tileStale)
+        watchTiles(true)
+        if reloadAlways { liveTiles?.watch(true) }
+        if reloadAlways || pictures { reload() }
+    }
+
+    /// [favorites-live-tiles] While Favorites shows Dashboard page tiles: read their jobs once a minute (every 15 s
+    /// while one runs) so a tile redraws as soon as its job finishes and its health mark stays current.
+    private func watchTiles(_ on: Bool) {
+        tileWatch?.cancel()
+        tileWatch = nil
+        guard on, displayedDashboardPins().contains(where: \.isPage) else { return }
+        tileWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let gap = await self?.readTileJobs() else { return }
+                await PowerPolls.wait(gap, floor: .zero)
+            }
+        }
+    }
+
+    private func readTileJobs() async -> Duration {
+        guard let source = dashboardTiles() else { return .seconds(60) }
+        let pages = displayedDashboardPins().filter(\.isPage)
+        guard !pages.isEmpty else { return .seconds(60) }
+        let (marks, ran, _) = await TileUpdates.shared.refresh(pages, accountId: source.accountId,
+                                                               client: MainTabController.current?.pages?.services?.gateway)
+        if !ran.isEmpty { AppLog.trace("pages", "favorites: \(ran.count) tile(s) redrawn after their job ran") }
+        for id in ran {
+            if let pin = source.pin(id) { source.pictures.redraw([pin]) }
+            liveTiles?.reload(id)
+            redraw(pin: id)
+        }
+        for id in Set(marks).subtracting(ran) { redraw(pin: id) }
+        return TileUpdates.shared.anyUpdating ? .seconds(15) : .seconds(60)
+    }
+
     private func redraw(pin id: String) {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.isViewLoaded, !self.moving else { return }
@@ -1265,6 +1363,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
     private func makeLiveTiles(_ source: FavoriteTiles) -> LiveTiles {
         let live = LiveTiles(host: self)
         live.pin = { [weak source] id in source?.pin(id) }
+        live.fileIsFresh = { [weak source] pin in source?.pictures.drawnRecently(pin, within: Self.tileStale) ?? false }
         live.context = { [weak source] pin in source?.pictures.context(pin) ?? MediaContext(accountId: "", profile: pin.profile) }
         live.onChange = { [weak self] id in self?.redraw(pin: id) }
         live.onScreen = { [weak self] in

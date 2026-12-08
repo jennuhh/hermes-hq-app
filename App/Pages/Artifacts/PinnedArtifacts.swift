@@ -588,14 +588,28 @@ final class PinPictures {
 
     /// Draw the pins' pages again (pull to refresh, or their chat was read again): a bot rewrites its page in place.
     /// `drawnBefore`: only pages last drawn before then (one drawn since the chat was listed is already fresh).
-    func redraw(_ pins: [ArtifactPin], drawnBefore: Date = .distantFuture) {
+    /// True when a page was queued to draw again.
+    @discardableResult
+    func redraw(_ pins: [ArtifactPin], drawnBefore: Date = .distantFuture) -> Bool {
+        var bumped: Set<MediaContext> = []
         for pin in pins {
             if pin.kind == .image { previews.clearFailure(pin.record.id) }
-            guard pin.isPage, !(keysAsked[pin.id] ?? []).contains(where: { thumbs.pageDrawnSince(account, $0, drawnBefore) })
-            else { continue }
+            guard pin.isPage, !drawnRecently(pin, since: drawnBefore) else { continue }
             // A new generation for the pin's chat: the next ask draws it again (an open card in that chat redraws too).
-            PageSnapshots.noteTurnEnded(context(pin))
+            let ctx = context(pin)
+            if bumped.insert(ctx).inserted { PageSnapshots.noteTurnEnded(ctx) }
         }
+        return !bumped.isEmpty
+    }
+
+    /// A page picture asked for at or after `since` (any shape or look). Never drawn counts as not recent.
+    func drawnRecently(_ pin: ArtifactPin, since: Date) -> Bool {
+        (keysAsked[pin.id] ?? []).contains { thumbs.pageDrawnSince(account, $0, since) }
+    }
+
+    /// Drawn within the last `seconds` (the kept file is still the one that picture was made from).
+    func drawnRecently(_ pin: ArtifactPin, within seconds: TimeInterval) -> Bool {
+        drawnRecently(pin, since: Date().addingTimeInterval(-seconds))
     }
 
     private func pageKey(_ pin: ArtifactPin, themeKey: String, shape: PageSnapshots.Shape) -> String {

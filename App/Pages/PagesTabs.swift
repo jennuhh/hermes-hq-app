@@ -785,7 +785,7 @@ final class PagesTabs {
                     let changeEvents = event.payload["change_events"]?.bool ?? false
                     self.jobsStore?.gatewayReady(changeEvents: changeEvents)
                     self.madeKanban?.gatewayReady()
-                    self.madeArtifacts?.onGatewayReady?()
+                    self.madeArtifacts?.gatewayReady()
                     TasksHub.gatewayReady(for: self.account)
                     MorePages.gatewayReady()   // [morepages] rows a gateway lacked are probed again
                     if self.lastProbe.map({ Date().timeIntervalSince($0) > 600 }) ?? true { await self.probe() }

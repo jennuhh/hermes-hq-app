@@ -43,6 +43,13 @@ final class ArtifactsStore {
     @ObservationIgnored var onSessionsRead: (([ArtifactSessionRow], Date) -> Void)?
     /// gateway.ready (PagesTabs): the page on screen asks again for previews the link failed.
     @ObservationIgnored var onGatewayReady: (() -> Void)?
+    /// Posted when `gateway.ready` arrives for this store (both Artifacts and the Tiles page listen).
+    static let gatewayDidReady = Notification.Name("hq.artifacts.gatewayReady")
+
+    func gatewayReady() {
+        onGatewayReady?()
+        NotificationCenter.default.post(name: Self.gatewayDidReady, object: self)
+    }
     /// A profile's display name ("default" → "Hermes").
     @ObservationIgnored var displayName: (String) -> String = { $0 == "default" ? "Hermes" : $0 }
 
