@@ -1327,29 +1327,4 @@ extension SessionListPipelineTests {
         waitingRead.unread = false
         #expect(SessionList.unreadCount([waitingRead, unread, busy, quiet]) == 2)
     }
-
-    /// Project Page status pills (`Needs You`, `New`, `Working`) filter strictly and independently.
-    @Test func projectPageStateFilterSeparatesNeedsYouNewAndWorking() {
-        let entries = SessionProjects.menuEntries(Self.projects, order: ["default"])
-        var waiting = Self.chat("wait", ago: 30, status: .needsInput, cwd: Self.site)
-        waiting.isRunning = true
-        let ready = Self.chat("ready", ago: 60, status: .unread, cwd: Self.site)
-        var busy = Self.chat("busy", ago: 90, status: .working, cwd: Self.site)
-        busy.isRunning = true
-        let quiet = Self.chat("quiet", ago: 120, status: .idle, cwd: Self.site)
-        let rows = [waiting, ready, busy, quiet]
-
-        func filtered(_ state: SessionProjectState) -> [String] {
-            Self.run(rows) {
-                $0.projectsByProfile = Self.projects; $0.projects = entries
-                $0.prefs.pills = .projects
-                $0.prefs.projectFilter = [Self.site]
-                $0.projectStateFilter = state
-            }.filter { $0.id != SessionListPipeline.pageId }.flatMap(\.sessions).map(\.id)
-        }
-
-        #expect(filtered(.needsYou) == ["wait"])
-        #expect(filtered(.ready) == ["ready"])
-        #expect(filtered(.working) == ["busy"])
-    }
 }

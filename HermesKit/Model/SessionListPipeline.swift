@@ -100,8 +100,6 @@ nonisolated struct SessionListInput: Sendable {
     var projectPRState: SessionPRStatus.State? = nil
     /// A coding project page's pipeline bucket filter (Ready / Needs You / Active / Shipped).
     var projectPipelineBucket: CodingPipelineBucket? = nil
-    /// A standard project page's independent status chip filter (Needs You / New / Working).
-    var projectStateFilter: SessionProjectState? = nil
     /// [sessions-shape] A project's row opens its page (the app, not the tests of a project opening in place): under
     /// Group By Project a closed project keeps its live chats under its row.
     var liveUnderProjects = false
@@ -625,24 +623,13 @@ nonisolated enum SessionListPipeline {
             let ra = rank(a.element), rb = rank(b.element)
             return ra != rb ? ra < rb : a.offset < b.offset
         }.map(\.element)
-        // [page-count-chips] Each count pill on a project's page narrows strictly to its own state
-        // (Needs You, New, or Working) so tapping Needs You never lights New too; Done hides while narrowed.
-        let statusShown: [SessionSummary]
-        if let pageState = input.projectStateFilter {
-            statusShown = ordered.filter { session in
-                let state = projectState(session)
-                switch pageState {
-                case .needsYou: return state == .needsYou
-                case .ready: return state == .ready || input.keepNew.contains(Self.key(session))
-                case .working: return state == .working
-                case .quiet: return state == .quiet
-                }
-            }
-        } else if let chip = input.statusChip {
-            statusShown = ordered.filter { matches(chip, $0, keep: input.keepNew, onProjectPage: true) }
-        } else {
-            statusShown = ordered
-        }
+        // [page-count-chips] Owner 2026-11-18 ("Now the Needs you, new, working pills don't do anything": they went to
+        // sections the piles replaced). A count's pill, like the rail's New or Working, narrows the piles to the chats
+        // it counts (New: waiting on the owner or a reply not read, and one read since the page was last left); Done
+        // is left out, the header and its counts stay. Tapped again, every chat is back.
+        let statusShown = input.statusChip.map { chip in
+            ordered.filter { matches(chip, $0, keep: input.keepNew, onProjectPage: true) }
+        } ?? ordered
         // [pr-multi] A chat is under every state one of its pull requests or branches is in, as the counts are.
         let underPR = { (row: SessionSummary) in
             input.projectPRState.map { row.pullRequest?.countedStates.contains($0) == true } ?? true
@@ -662,9 +649,9 @@ nonisolated enum SessionListPipeline {
             : [("active", "Active", activeChats, true)]
         let sections: [(id: String, title: String, chats: [SessionSummary], capped: Bool)] =
             [("pinned", "Pinned", pinnedChats, false)] + middle +
-            [("done", "Done", input.statusChip == nil && input.projectStateFilter == nil ? sort(shownDone, by: .updated) : [], true)]
+            [("done", "Done", input.statusChip == nil ? sort(shownDone, by: .updated) : [], true)]
         // A status filter or pill shows every match (a closed section would hide what it was set to find).
-        let filtered = !input.prefs.statusFilter.isEmpty || input.statusChip != nil || input.projectStateFilter != nil || input.projectPRState != nil || input.projectPipelineBucket != nil
+        let filtered = !input.prefs.statusFilter.isEmpty || input.statusChip != nil || input.projectPRState != nil || input.projectPipelineBucket != nil
         for section in sections where !section.chats.isEmpty {
             var group = SessionGroup(id: statePrefix + section.id, title: section.title, sessions: section.chats)
             group.total = group.sessions.count

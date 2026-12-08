@@ -58,10 +58,8 @@ struct SessionRowView: View {
     /// [page-pinned-no-pin] A project page's Pinned pile: its heading says pinned, so the row draws no pin (owner
     /// 2026-11-21). VoiceOver still says it.
     var pinnedPile = false
-    /// Whether to show muted inline `· BotName` attribution (hidden when already scoped to one bot or single-bot project).
+    /// Whether to show muted inline `· BotName` attribution (hidden when already scoped to one bot).
     var showOwnerInline = true
-    /// True on a single-bot Project Page: suppresses repeated identical bot avatars in favor of a crisp status lane.
-    var singleBotPage = false
     /// [coding-pr-review] A coding project's page: a tap on the row's PR mark opens the PR card (nil: the mark is drawn
     /// only). The row stays one element; VoiceOver has "Show Pull Request" among its actions.
     var onPR: (() -> Void)? = nil
@@ -201,8 +199,8 @@ struct SessionRowView: View {
         .opacity(busy ? 0.45 : 1)
     }
 
-    /// [sessions-fresh] One-line/status row with avatar cutout corner badges, flush-right aligned timestamps, unified
-    /// spinning working indicator, and single-bot decluttering.
+    /// [sessions-fresh] One-line/status row with avatar cutout corner badges, flush-right aligned timestamps, and unified
+    /// spinning working indicator.
     private func freshBody(_ fresh: Fresh) -> some View {
         let line: CGFloat = desk ? HQFont.scaled(DesktopRows.roomy ? 24 : 22) : Density.ios(24, 20)
         // Always show orange "Needs Your Input" even in Pinned; keep Pinned .working single-line for baseline stability.
@@ -211,9 +209,9 @@ struct SessionRowView: View {
         let isWorkingNow = (session.isRunning || session.status == .working) && session.status != .needsInput
         let isNeedsInput = session.status == .needsInput
         let isUnread = session.unread
-        let showAvatar = faces && !singleBotPage
+        let showAvatar = faces
         let hasCornerBadge = showAvatar && (isNeedsInput || isWorkingNow || isUnread)
-        let showBot = showOwnerInline && !nested && !singleBotPage && !ownerName.isEmpty
+        let showBot = showOwnerInline && !nested && !ownerName.isEmpty
         let hasSubline = codingProject || status != nil || (fresh == .recent && previewLine != nil)
         let botOnLine1 = showBot && DeviceWord.isMac
         let botOnLine2 = showBot && !DeviceWord.isMac && hasSubline

@@ -43,8 +43,7 @@ final class SessionsHeaderModel {
     var pickedProjects: Set<String> = []
     /// [project-pills] A bot picked another way (Filter › All Bots off) keeps All from lighting.
     var botPicked = false
-    /// [mac-top] A project's page is on show: `< Projects` sits in the nav bar and the hero card owns its title and
-    /// status counts, so the header rail hides cleanly on both Mac and iOS.
+    /// [mac-top] The Mac shows a project's page: its header carries the counts, so the row under the bar leaves them out.
     var onPage = false
     /// Wide-window reading-column padding computed by `SessionsViewController.layoutHeader()` so Mac header controls
     /// and filter strips line up pixel-for-pixel with the centered list below.
@@ -86,9 +85,8 @@ final class SessionsHeaderModel {
     /// When true on Mac (no Projects switch shown), the scope picker lives inline in the navigation bar beside Filter
     /// and Search instead of occupying a mostly-empty sub-row beneath the bar.
     var macBarHoldsScope = false
-    /// The rail shows with a second bot, a status chip, or the Chats | Projects switch (hidden on a Project Page and
-    /// when hosted inline in the Mac bar).
-    var hasRail: Bool { !onPage && !macBarHoldsScope && (hasPills || !shownStatus.isEmpty || showsSwitch) }
+    /// The rail shows with a second bot, a status chip, or the Chats | Projects switch (unless hosted inline in the Mac bar).
+    var hasRail: Bool { !macBarHoldsScope && (hasPills || !shownStatus.isEmpty || showsSwitch) }
     /// [projects-switch] Owner 2026-11-15: the project view was three taps into Filter. With projects to show, the rail
     /// starts with a Bots | Projects switch (one tap; Group By follows it).
     var showsSwitch = false

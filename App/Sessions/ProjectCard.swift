@@ -378,7 +378,7 @@ enum ProjectTileTint {
     }
 }
 
-/// Shared rounded squircle folder tile used identically on Projects list cards and the Project Page hero header.
+/// Shared rounded squircle folder tile used on Projects list cards.
 struct ProjectFolderTile: View {
     var key: String
     var look: ProjectLook

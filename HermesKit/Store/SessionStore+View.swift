@@ -149,8 +149,6 @@ extension SessionStore {
             if projectPRFilter?.key == key { projectPRFilter = nil }
             if projectPipelineFilter?.key == key { projectPipelineFilter = nil }
             prAutoLinkFailed.remove(key)
-        } else if projectStateFilter?.key == key {
-            projectStateFilter = nil
         }
         device.codingProjects[key] = enabled
         persistState()
@@ -384,7 +382,6 @@ extension SessionStore {
                                                     codingProjects: Set(device.codingProjects.filter(\.value).keys),
                                                     projectPRState: projectPRFilter.flatMap { view.projectFilter == [$0.key] && isCodingProject($0.key) ? $0.state : nil },
                                                     projectPipelineBucket: projectPipelineFilter.flatMap { view.projectFilter == [$0.key] && isCodingProject($0.key) ? $0.bucket : nil },
-                                                    projectStateFilter: projectStateFilter.flatMap { view.projectFilter == [$0.key] && !isCodingProject($0.key) ? $0.state : nil },
                                                     liveUnderProjects: projectRowsOpenPages, now: now, calendar: calendar))
     }
 
