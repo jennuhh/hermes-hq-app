@@ -756,6 +756,49 @@ struct ReplyQuoteTests {
         #expect(quote.markdown == "> " + String(repeating: "a", count: 160) + "…")
     }
 
+    @Test func ownMessageQuoteIdentifiesTheAuthor() throws {
+        let message = ChatMessage(id: "u", role: .user, parts: [.text("**Which option?**")], timestamp: nil)
+        let quote = try #require(ChatMenus.replyQuote(message: message))
+        #expect(quote.markdown == "> My earlier message:\n> Which option?")
+        #expect(quote.excerpt == "Which option?")
+    }
+
+    @Test func assistantQuoteKeepsExistingPayload() throws {
+        let message = ChatMessage(id: "a", role: .assistant, parts: [.text("<think>Private reasoning</think>Done.")], timestamp: nil)
+        #expect(try #require(ChatMenus.replyQuote(message: message)).markdown == "> Done.")
+    }
+
+    @Test func onlySettledAuthoredMessagesWithWordsAreQuotable() {
+        var message = ChatMessage(id: "u", role: .user, parts: [.text("Which option?")], timestamp: nil)
+        #expect(ChatMenus.replyQuote(message: message) != nil)
+        message.isPending = true
+        #expect(ChatMenus.replyQuote(message: message) == nil)
+        message.isPending = false
+        message.error = "Not delivered"
+        #expect(ChatMenus.replyQuote(message: message) == nil)
+        message.error = nil
+        message.isStreaming = true
+        #expect(ChatMenus.replyQuote(message: message) == nil)
+        message.isStreaming = false
+        message.role = .system
+        #expect(ChatMenus.replyQuote(message: message) == nil)
+        message.role = .user
+        message.parts = [.text("  \n ")]
+        #expect(ChatMenus.replyQuote(message: message) == nil)
+    }
+
+    @Test func deliveryIsNotMistakenForYourOwnMessage() {
+        let message = ChatMessage(id: "delivery", role: .user,
+                                  parts: [.text("Message from Ivy (@ivy): Demo report ready.")], timestamp: nil)
+        #expect(ChatMenus.replyQuote(message: message) == nil)
+    }
+
+    @Test func ownMemoQuotesWordsNotTheUploadPath() throws {
+        let message = ChatMessage(id: "memo", role: .user,
+                                  parts: [.text("MEDIA:\"/tmp/demo.m4a\"\nVoice memo transcript: Review option A.")], timestamp: nil)
+        #expect(try #require(ChatMenus.replyQuote(message: message)).markdown == "> My earlier message:\n> Review option A.")
+    }
+
     @Test func noWordsNoQuote() {
         #expect(ChatMenus.replyQuote(" \n\n ") == nil)
     }

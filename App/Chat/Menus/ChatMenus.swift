@@ -1053,7 +1053,7 @@ final class ChatMenus: NSObject, ModelSwitchUI {
                                                 children: tiles.map { item($0, tile: true) })]
         children += rows.map { item($0) }
         // Reply (Swipe to Reply's menu twin, and the Mac's way in): first under the tiles.
-        if !you, delivery == nil, message.role == .assistant, let screen, screen.chatCellCanReply(rowId: rowId) {
+        if delivery == nil, let screen, screen.chatCellCanReply(rowId: rowId) {
             let reply = UIAction(title: "Reply", image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in
                 self?.beginReply(messageId)
             }
@@ -1283,12 +1283,13 @@ extension ChatViewController {
         menus?.removeReaction(messageId: String(rowId.prefix { $0 != "|" }))
     }
 
-    /// Swipe to Reply: a member's message in a group room (its own thread reply), else a reply in a chat you can send in.
+    /// Swipe to Reply: a member's message in a group room (its own thread reply), else either author in a live chat.
     func chatCellCanReply(rowId: String) -> Bool {
         if roomChrome != nil { return true }
         guard menus != nil, session is LiveChatSession else { return false }
         let messageId = String(rowId.prefix { $0 != "|" })
-        return session.messages.last { $0.id == messageId }?.role == .assistant
+        guard let message = session.messages.last(where: { $0.id == messageId }) else { return false }
+        return ChatMenus.replyQuote(message: message) != nil
     }
 
     func chatCellReply(rowId: String) {
