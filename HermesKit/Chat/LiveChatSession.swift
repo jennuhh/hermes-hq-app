@@ -737,6 +737,7 @@ final class LiveChatSession: ChatSessionModel {
         promptsObserving(true, replay: !(started && !failedOpen && openSettled && !firstPageOwed))
         if !started, opensOnFirstSend, storedSessionId == nil {
             AppLog.trace("chat", "open \(logIds): waits for the first message (a task's chat not made yet)")
+            warmDeferredModel()
             changes.markState(); scheduleFlush()
             return
         }
@@ -875,6 +876,7 @@ final class LiveChatSession: ChatSessionModel {
         connection = state
         if case .ready = state {
             everReady = true
+            warmDeferredModel()
             if !openSettled, !queuedMessages.isEmpty, !isQueueParked, !chatGone, isLive {
                 if openTask != nil {
                     retryQueuedOpenAfterFlight = true
