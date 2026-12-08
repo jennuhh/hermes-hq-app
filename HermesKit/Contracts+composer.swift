@@ -53,6 +53,7 @@ nonisolated enum SteerRule {
             && !isSlashCommand(t) && !VoiceChatRecord.isRecord(t)
     }
 
+    static let summarizingNotice = "The bot is summarizing. This joins the reply at its next step."
     static let failedNotice = "Couldn’t add this to the running reply. It’ll send after this reply."
 }
 
@@ -104,7 +105,7 @@ extension LiveChatSession {
 nonisolated enum ReplySteerOutcome: Equatable, Sendable {
     /// Part of the running reply now.
     case redirected
-    /// The gateway holds it for the next turn (the turn was still being built, or compressing).
+    /// The redirect gateway holds it for the next turn (the turn was still being built).
     case nextTurn
     /// Not taken: `rejected` (the reply ended first), 4010 / -32601, a transport failure.
     case failed
@@ -230,6 +231,30 @@ extension LiveChatSession {
                     changes.markState()
                     scheduleFlush()
                     return .nextTurn
+                }
+                // Redirect can refuse between phases (including context compression) even with a live agent.
+                // Only an explicit refusal is safe to retry through steer: never retry uncertain delivery.
+                if status == "rejected", result["delivered"]?.bool != false,
+                   turn.busy, !turn.interrupted, !turn.stopTerminalPending,
+                   turn.turnStartedAt == steer.turnStartedAt, !steerUnsupported {
+                    do {
+                        let fallback = try await client.call("session.steer", .object(params), timeout: .seconds(20))
+                        let fallbackStatus = fallback["status"]?.string ?? "no status"
+                        AppLog.trace("send", "steer \(AppLog.tag(steer.localId)) on \(logIds): rejected -> steer fallback: \(fallbackStatus)")
+                        if fallbackStatus == "queued" || fallbackStatus == "redirected" {
+                            // Steer's queue joins this reply at its next step, unlike redirect's next-turn queue.
+                            updateMessage(steer.localId) { $0.isPending = false }
+                            changes.markState()
+                            scheduleFlush()
+                            onNotice?(SteerRule.summarizingNotice)
+                            return .redirected
+                        }
+                    } catch {
+                        if let error = error as? RPCError, error.code == 4010 || error.code == -32601 {
+                            steerUnsupported = true
+                        }
+                        AppLog.trace("send", "steer \(AppLog.tag(steer.localId)) on \(logIds): rejected -> steer fallback: failed")
+                    }
                 }
                 failure = nil
                 break

@@ -15,7 +15,7 @@ import Foundation
 
 nonisolated enum AuthorityWire {
     /// Verbs that name the running turn on an authority socket.
-    static let turnControls: Set<String> = ["session.redirect", "session.interrupt", "approval.respond"]
+    static let turnControls: Set<String> = ["session.redirect", "session.steer", "session.interrupt", "approval.respond"]
 
     /// The frame as this socket takes it: `generation` is the session's latest known turn (nil when none was seen).
     static func adapt(_ method: String, _ params: JSONValue, authority: Bool, generation: Int? = nil) -> (method: String, params: JSONValue) {

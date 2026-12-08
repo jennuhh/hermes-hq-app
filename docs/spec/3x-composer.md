@@ -1552,8 +1552,15 @@ as they are, and the caption reads "Editing · 2 Photos"); not for a memo or a s
    owner's "truncated-reply continuation counts as same bubble").
 4. Call `session.redirect`.
 5. `redirected` → remove the queue row, un-pause the queue, selection haptic. `queued` (the gateway will take it at
-   the next safe point) → same, and the bubble is moved to the newest end. `rejected`, `4010`, `5000`, transport
-   failure → remove the optimistic bubble, the row returns to plain queued (it will send after the reply), and a
+   the next turn) → same, and the bubble is moved to the newest end. `rejected` without `delivered: false`, while
+   the same turn is still busy and not stopping → try `session.steer` once with the same text and session/profile.
+   If steer answers `queued` (or `redirected`), keep the bubble under the live reply as for `redirected`, remove the
+   queue row, and show **"The bot is summarizing. This joins the reply at its next step."** Steer's queue feeds the
+   running reply after its next tool batch (or the next turn if this turn ends first); it is not redirect's next-turn
+   queue. `delivered: false` means no live agent: do not try steer. A refused, failed or unsupported steer falls back
+   to the existing queued behaviour; remember steer `4010` / `-32601` separately for this chat for the launch, without
+   disabling redirect. Never retry a redirect transport failure through steer: delivery may be uncertain.
+   Remaining `rejected`, `4010`, `5000`, transport failure → remove the optimistic bubble, the row returns to plain queued (it will send after the reply), and a
    transient notice reads **"Couldn’t add this to the running reply. It’ll send after this reply."** If `4010`,
    remember "no redirect" for this chat for the launch: Send Now is not offered while busy from then on.
    `-32601` → same as `4010`.
@@ -1569,7 +1576,9 @@ Allowed keys, resolved in revision 2 (was UNKNOWN): exactly `session_id`, `text`
 (`SessionCorrectionParams(SessionParams)`, `H/tui_gateway/contracts/sessions.py:623-641`, `common.py:224-228`). There
 is no idempotency key, so the phone's own lock (§17.4) is the only guard against a double steer. The answer is
 `{status, text}` with `status` ∈ **`redirected`**, **`queued`**, **`rejected`**, as step 5 assumes. (`session.steer`
-shares the same params and result; this stream does not call it.)
+shares the same params and result and is the fallback above.) Authority sockets additionally send the known
+`execution_generation` for both methods. Typed plain-text steers use this same admission path. There is only one
+admission: after either method accepts, the phone never submits the message again.
 
 ### 15.5 Edit
 
@@ -1599,8 +1608,10 @@ has no rung for it).
 1. Queue two messages during a slow reply → header "2 Queued · Send After This Reply"; both rows fully listed.
 2. Tap Send Now on the first → fixture got `session.redirect` with its text; row gone; header "Queued · Sends After
    This Reply"; a user bubble with that text is in the transcript; the reply keeps streaming.
-3. `rejected` → the bubble is not left behind; the row is still queued; the notice shows; when the reply ends the row
-   sends normally (fixture got `prompt.submit`).
+3. `rejected` by a live agent → one `session.steer`; if `queued`, the row leaves the queue, the bubble stays under
+   the live reply, and the summarizing notice shows. `delivered: false`, or steer refused/failed → the bubble is not
+   left behind; the row is still queued; the failure notice shows; when the reply ends the row sends normally
+   (fixture got `prompt.submit`). Steer `4010` / `-32601` is remembered; later redirects still work.
 4. `4010` → after one failure, Send Now is no longer offered while busy; ⋯ still has Stop and Send.
 5. A queued message with a photo, and one that is `/help`: no Send Now capsule while busy; idle → capsule present.
 6. ⋯ › Stop and Send → reply stops, the message is sent, the rest of the queue follows (queue not left paused).

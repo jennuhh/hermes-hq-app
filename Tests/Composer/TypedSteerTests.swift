@@ -12,7 +12,8 @@ private func texts(_ m: ChatMessage) -> String {
 @MainActor @Suite("Composer · typing while a reply runs adds to it", .serialized)
 struct TypedSteerTests {
     /// A chat whose reply to "first" is streaming "Working on it"; `redirect` answers `session.redirect`.
-    private func busy(redirect: @escaping @Sendable (JSONValue) async throws -> JSONValue) async throws -> (ChatHarness, LiveChatSession) {
+    private func busy(steer: @escaping @Sendable (JSONValue) async throws -> JSONValue = { _ in ["status": "rejected"] },
+                      redirect: @escaping @Sendable (JSONValue) async throws -> JSONValue) async throws -> (ChatHarness, LiveChatSession) {
         let h = try ChatHarness()
         try h.setPage("24", "perf-page-latest-24.json")
         let s = h.make()
@@ -23,6 +24,7 @@ struct TypedSteerTests {
             case "prompt.submit": return ["status": "streaming"]
             case "session.interrupt": return ["status": "interrupted"]
             case "session.redirect": return try await redirect(params)
+            case "session.steer": return try await steer(params)
             default: return [:]
             }
         }
@@ -82,6 +84,83 @@ struct TypedSteerTests {
         #expect(h.client.calls("prompt.submit").last?.params["text"] == "next thing")
         #expect(h.client.calls("prompt.submit").last?.params["queued"] == true)
         #expect(s.queuedMessages.isEmpty)
+    }
+
+    @Test(arguments: [false, true]) func compressionFallbackJoinsTheReply(fromQueue: Bool) async throws {
+        let (h, s) = try await busy(steer: { _ in ["status": "queued"] }) { _ in ["status": "rejected"] }
+        if fromQueue {
+            s.queuesNextSend = true
+            s.send("also check formatting")
+            let id = try #require(s.queuedMessages.first?.id)
+            let accepted = await s.steerQueued(id)
+            #expect(accepted)
+        } else {
+            s.send("also check formatting")
+            await s.typedSteerChain?.value
+        }
+        #expect(s.queuedMessages.isEmpty)
+        #expect(h.notices == [SteerRule.summarizingNotice])
+        #expect(s.messages.last?.isPending == false)
+        let redirect = try #require(h.client.calls("session.redirect").first)
+        #expect(h.client.calls("session.redirect").count == 1)
+        #expect(h.client.calls("session.steer").count == 1)
+        #expect(h.client.calls("session.steer").first?.params == redirect.params)
+        await h.emit([h.event("message.delta", ["text": "Formatting checked."])])
+        #expect(tail(s, 4) == ["user: first", "bot: Working on it", "user: also check formatting", "bot: Formatting checked."])
+        await h.emit([h.event("message.complete", ["text": "Formatting checked.", "status": "complete"]),
+                      h.event("session.info", ["running": false])])
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(h.client.calls("prompt.submit").count == 1, "no second admission after steer accepted")
+        #expect(s.messages.filter { texts($0) == "also check formatting" }.count == 1)
+    }
+
+    @Test(arguments: [false, true]) func noLiveAgentDoesNotTrySteer(fromQueue: Bool) async throws {
+        let (h, s) = try await busy(steer: { _ in ["status": "queued"] }) { _ in ["status": "rejected", "delivered": false] }
+        if fromQueue {
+            s.queuesNextSend = true
+            s.send("later please")
+            let id = try #require(s.queuedMessages.first?.id)
+            let accepted = await s.steerQueued(id)
+            #expect(!accepted)
+        } else {
+            s.send("later please")
+            await s.typedSteerChain?.value
+        }
+        #expect(s.queuedMessages.map(\.text) == ["later please"])
+        #expect(h.client.calls("session.steer").isEmpty)
+        #expect(!s.messages.contains { texts($0) == "later please" })
+        #expect(h.notices == [SteerRule.failedNotice])
+    }
+
+    @Test(arguments: [4010, -32601, 5000]) func fallbackErrorsKeepOneQueuedMessage(code: Int) async throws {
+        let (h, s) = try await busy(steer: { _ in throw RPCError(code: code, message: "Demo failure", data: nil) }) {
+            _ in ["status": "rejected"]
+        }
+        s.send("one")
+        await s.typedSteerChain?.value
+        #expect(s.steerUnsupported == (code != 5000))
+        #expect(!s.redirectUnsupported)
+        #expect(s.queuedMessages.map(\.text) == ["one"])
+        #expect(h.notices == [SteerRule.failedNotice])
+        s.send("two")
+        await s.typedSteerChain?.value
+        #expect(s.queuedMessages.map(\.text) == ["one", "two"])
+        #expect(h.client.calls("session.redirect").count == 2)
+        #expect(h.client.calls("session.steer").count == (code == 5000 ? 2 : 1))
+        #expect(h.client.calls("prompt.submit").count == 1)
+    }
+
+    @Test func refusedFallbackKeepsTheQueueRow() async throws {
+        let (h, s) = try await busy { _ in ["status": "rejected"] }
+        s.queuesNextSend = true
+        s.send("wait here")
+        let id = try #require(s.queuedMessages.first?.id)
+        let accepted = await s.steerQueued(id)
+        #expect(!accepted)
+        #expect(s.queuedMessages.map(\.id) == [id])
+        #expect(h.client.calls("session.steer").count == 1)
+        #expect(h.notices == [SteerRule.failedNotice])
+        #expect(!s.messages.contains { texts($0) == "wait here" })
     }
 
     @Test func heldForTheNextTurnItMovesToTheEnd() async throws {
