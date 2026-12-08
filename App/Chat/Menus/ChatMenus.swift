@@ -1235,6 +1235,7 @@ extension ChatViewController {
     /// A folded row held (UX study 2026-10-19): a delivery or a finished subagent / background task offers Copy, Read
     /// Aloud and Share of its words; a tool row of one step, Copy Command and Copy Output. The row stays folded.
     func chatCellRowMenu(rowId: String, source: UIView) -> UIMenu? {
+        if let key = ThreadRows.key(inRowId: rowId) { return failedThreadMenu(key: key) }
         guard let row = activityRow(id: rowId) else { return nil }
         func copy(_ title: String, _ text: String, id: String) -> UIAction {
             let action = UIAction(title: title, image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in

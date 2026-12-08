@@ -400,7 +400,7 @@ final class AppModel: AppServices {
     }
 
     func freshChat(for bot: Bot, folder: String?, shownTitle: String, extra: [String: JSONValue],
-                           allowsThreads: Bool = true,
+                           allowsThreads: Bool = true, threadSeed: [ThreadSeed.Row] = [],
                            created: (@MainActor (String) -> Void)?) -> ChatSessionModel {
         guard let client, let account, let botStore else { return UnavailableChat(title: shownTitle, profile: bot.id, head: bot.head) }
         botStore.noteChatOpening(true)
@@ -412,12 +412,13 @@ final class AppModel: AppServices {
                                    resolveSessionId: { [weak client] in
                                        guard let client else { throw CancellationError() }
                                        let made = try await SessionCreate.call(client, profile: profile, params,
-                                                                               folder: folder, timeout: .seconds(30))
+                                                                               folder: folder, timeout: .seconds(30), threadSeed: threadSeed)
                                        guard let stored = RosterText.trimmed(made["stored_session_id"]) ?? RosterText.trimmed(made["session_id"])
                                        else { throw RPCError(code: 4007, message: "The gateway didn’t start a new chat.", data: nil) }
                                        if let created { await MainActor.run { created(stored) } }
                                        return stored
                                    }, startsNew: true)
+        chat.pendingThreadSeed = threadSeed
         chat.botName = bot.name
         chat.modelName = extra["model"]?.string ?? botStore.profile(named: profile)?.model   // [project-new-chat-model] the project's own
         if let folder = folder?.trimmingCharacters(in: .whitespacesAndNewlines), !folder.isEmpty {

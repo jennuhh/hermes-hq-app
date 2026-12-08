@@ -21,6 +21,8 @@ import UIKit
     func busyRoutingBanner() -> ThreadBusyBanner?
     /// §9: user tapped "Wait in Main" on the proactive busy-thread strip.
     func optOutBusyRouting()
+    /// Removes only a failed, never-created thread and returns its unsent words.
+    func removeFailed(_ key: String) -> String?
 }
 
 extension ChatThreadsHost {
@@ -29,6 +31,7 @@ extension ChatThreadsHost {
     }
     func busyRoutingBanner() -> ThreadBusyBanner? { nil }
     func optOutBusyRouting() {}
+    func removeFailed(_ key: String) -> String? { nil }
 }
 
 /// Where a thread was last drawn: under which message, open or folded.
@@ -210,6 +213,21 @@ extension ChatViewController {
     /// A thread's row was tapped (open or folded).
     func openThread(key: String) {
         threadsHost?.open(key, from: self)
+    }
+
+    func failedThreadMenu(key: String) -> UIMenu? {
+        guard let thread = threadsHost?.threads().first(where: { $0.id == key }),
+              thread.storedId == nil, thread.problem != nil else { return nil }
+        let remove = UIAction(title: "Remove", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+            guard let self, let text = self.threadsHost?.removeFailed(key) else { return }
+            // Never replace a newer draft: append the recovered words instead.
+            if !text.isEmpty, self.composer.text != text {
+                self.composer.text = self.composer.text.isEmpty ? text : self.composer.text + "\n\n" + text
+            }
+            self.focusComposer()
+        }
+        remove.accessibilityIdentifier = "thread.removeFailed"
+        return UIMenu(children: [remove])
     }
 
     func chatCellOpenThread(key: String) { openThread(key: key) }

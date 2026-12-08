@@ -4,7 +4,7 @@ import UIKit
 /// what it shows drawn by the chat's own cells standing inside this one (as the send lift's stand-in does,
 /// `ChatBubbleCell.liftStandIn`), so a thread's words look exactly like the chat's. The whole row is one button: it
 /// opens the thread's own chat.
-final class ChatThreadCell: ChatBaseCell {
+final class ChatThreadCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     static let reuse = "thread"
 
     private let press = UIControl()
@@ -36,6 +36,7 @@ final class ChatThreadCell: ChatBaseCell {
         line.isUserInteractionEnabled = false
         contentView.addSubview(line)
         // Over everything: a thread's bubbles are read here and acted on in the thread itself.
+        press.addInteraction(UIContextMenuInteraction(delegate: self))
         press.addTarget(self, action: #selector(open), for: .touchUpInside)
         press.addTarget(self, action: #selector(pressDown), for: [.touchDown, .touchDragEnter])
         press.addTarget(self, action: #selector(pressUp), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
@@ -140,6 +141,12 @@ final class ChatThreadCell: ChatBaseCell {
         cell.accessibilityElementsHidden = true
         contentView.insertSubview(cell, belowSubview: press)
         return cell
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        guard let menu = delegate?.chatCellRowMenu(rowId: rowId, source: press) else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
     }
 
     @objc private func open() {

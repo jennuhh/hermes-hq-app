@@ -60,17 +60,42 @@ nonisolated enum SessionCreate {
         return .object(params)
     }
 
+    static func isInvalidParams(_ error: RPCError) -> Bool {
+        error.data?["reason"]?.string == "invalid_params" || error.message.lowercased() == "invalid_params"
+            || error.code == -32602
+    }
+
+    /// Deliberately excludes all parameter values and seed content. Refusal diagnostics are scrubbed.
+    static func failureMetadata(params: JSONValue, seed: [ThreadSeed.Row], error: any Error) -> String {
+        let rpc = error as? RPCError
+        let keys = (params.object ?? [:]).keys.sorted().joined(separator: ",")
+        let roles = seed.map { $0.role.rawValue }.joined(separator: ",")
+        let field = rpc?.data?["field"]?.string.map(AppLog.scrub) ?? "-"
+        let detail = rpc?.data?["detail"]?.string.map(AppLog.scrub) ?? "-"
+        return "session.create failed: keys=[\(keys)] seed_rows=\(seed.count) roles=[\(roles)] code=\(rpc?.code ?? 0) field=\(field) detail=\(detail)"
+    }
+
     /// Calls it; when the gateway refuses the default folder (it is gone), once more without it, so the chat still
     /// starts. A project's chat passes its `folder`: that one is never dropped, or the chat would start outside it.
     static func call(_ client: any GatewayClient, profile: String, _ base: [String: JSONValue], folder: String? = nil,
-                     timeout: Duration) async throws -> JSONValue {
+                     timeout: Duration, threadSeed: [ThreadSeed.Row] = []) async throws -> JSONValue {
+        var base = base
+        if !threadSeed.isEmpty, !ModelMutation.isAuthority(client) { base["messages"] = .array(ThreadSeed.params(threadSeed)) }
         let withFolder = params(base, profile: profile, folder: folder)
-        if folder != nil { return try await client.call("session.create", withFolder, timeout: timeout) }
+        func create(_ params: JSONValue) async throws -> JSONValue {
+            do { return try await client.call("session.create", params, timeout: timeout) }
+            catch {
+                let wire = AuthorityWire.adapt("session.create", params, authority: ModelMutation.isAuthority(client)).params
+                AppLog.note("chat", failureMetadata(params: wire, seed: threadSeed, error: error))
+                throw error
+            }
+        }
+        if folder != nil { return try await create(withFolder) }
         do {
-            return try await client.call("session.create", withFolder, timeout: timeout)
-        } catch let error where withFolder["cwd"] != nil && !(error is CancellationError) {
+            return try await create(withFolder)
+        } catch let error where (error as? RPCError).map(isInvalidParams) != true && withFolder["cwd"] != nil && !(error is CancellationError) {
             AppLog.note("settings", "session.create with the default folder failed; retrying without it")
-            return try await client.call("session.create", .object(base), timeout: timeout)
+            return try await create(.object(base))
         }
     }
 }

@@ -55,6 +55,11 @@ final class BotChatThreads: ChatThreadsHost {
         model?.threadStore.optOutBusyRouting(for: chat)
     }
 
+    func removeFailed(_ key: String) -> String? {
+        guard let chat else { return nil }
+        return model?.threadStore.removeFailed(key, in: chat)
+    }
+
     var tint: ThreadTint {
         guard let chat else { return .label2 }
         let color = Head.resolve(chat.head, profile: chat.profile).color

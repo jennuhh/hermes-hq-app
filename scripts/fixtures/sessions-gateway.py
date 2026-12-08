@@ -60,7 +60,8 @@ import argparse, base64, copy, hashlib, importlib.util, json, os, pathlib, rando
 from urllib.parse import urlparse, parse_qs, unquote
 
 REF = pathlib.Path(os.environ.get('HQN_REF', '/Users/me/Projects/hermes-hq-native-ref238'))
-_spec = importlib.util.spec_from_file_location('fx', REF / 'scripts/action-voice-fixture-gateway.py')
+FIXTURES = pathlib.Path(os.environ['HQN_FIXTURE_DIR']) if 'HQN_FIXTURE_DIR' in os.environ else REF / 'scripts'
+_spec = importlib.util.spec_from_file_location('fx', FIXTURES / 'action-voice-fixture-gateway.py')
 fx = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(fx)
 
 HOME = '/home/hermes'
@@ -724,7 +725,7 @@ def websocket(connection: socket.socket, key: str):
     sockets.add(send)
     connections.add(connection)
     try:
-        send({'jsonrpc': '2.0', 'method': 'event', 'params': {'type': 'gateway.ready', 'payload': {'heartbeat': True, 'change_events': True, 'replay_epoch': 'sessions', 'desktop_contract': 8}}})
+        send({'jsonrpc': '2.0', 'method': 'event', 'params': {'type': 'gateway.ready', 'payload': {'heartbeat': True, 'change_events': True, 'replay_epoch': 'sessions', 'desktop_contract': 8, **({'session_authority': True} if MODE.get('sessionAuthority') else {})}}})
         fragments = bytearray()
         while True:
             first, second = read(2); opcode, length, final = first & 15, second & 127, bool(first & 128)

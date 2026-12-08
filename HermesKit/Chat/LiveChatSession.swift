@@ -549,6 +549,10 @@ final class LiveChatSession: ChatSessionModel {
     var resumeFlight: Task<JSONValue, any Error>?
     /// The one `resolveSessionId` a chat just made runs: its open and a send made at once (New Tile) both wait on it.
     var storedIdFlight: Task<String, any Error>?
+    /// A deterministic create refusal must not be retried by open/send/reconnect waiters.
+    var createRefusal: RPCError?
+    /// Sidecar seeds at create; the authority carries these only on the first admitted prompt.
+    var pendingThreadSeed: [ThreadSeed.Row] = []
     var interruptTask: Task<Void, Never>?
     /// Stop was pressed again while an interrupt was still out (it can take 40 s): one more goes when that one answers.
     var interruptOwed = false
@@ -771,6 +775,7 @@ final class LiveChatSession: ChatSessionModel {
     }
 
     func beginOpen(failedOpen: Bool) {
+        guard createRefusal == nil else { return }
         started = true
         openError = nil
         chatGone = false
@@ -1026,7 +1031,7 @@ final class LiveChatSession: ChatSessionModel {
 
     func ensureStoredId() async -> String? {
         if let storedSessionId { return storedSessionId }
-        guard let resolveSessionId else { return nil }
+        guard createRefusal == nil, let resolveSessionId else { return nil }
         // One at a time (2026-11-03: New Tile opened and sent at once, each made a chat on the gateway; the turn ran
         // on one, the screen watched the other, and after 45 s of silence called it done with no tile).
         let flight: Task<String, any Error>
@@ -1063,6 +1068,7 @@ final class LiveChatSession: ChatSessionModel {
         } catch {
             if storedIdFlight == flight { storedIdFlight = nil }
             AppLog.note("chat", "stored id could not be resolved (profile \(profile)): \(AppLog.scrub(String(describing: error)))")
+            if let rpc = error as? RPCError, SessionCreate.isInvalidParams(rpc) { createRefusal = rpc }
             openError = (error as? RPCError)?.message ?? "This chat isn't available right now."
             return nil
         }
@@ -1093,7 +1099,7 @@ final class LiveChatSession: ChatSessionModel {
             }
             return result
         }
-        guard let stored = await ensureStoredId() else { throw RPCError(code: 4007, message: "session not found", data: nil) }
+        guard let stored = await ensureStoredId() else { throw createRefusal ?? RPCError(code: 4007, message: "session not found", data: nil) }
         // Another caller began the resume while this one waited for the id: join it, not a second runtime.
         if resumeFlight != nil { return try await resumeNow() }
         let params = resumeParams(stored)
@@ -1598,6 +1604,9 @@ final class LiveChatSession: ChatSessionModel {
             }
             var params: [String: JSONValue] = ["session_id": .string(rid), "text": .string(promptText),
                                                "submission_id": AuthorityWire.submissionId(for: localId)]   // [authority]
+            if ModelMutation.isAuthority(client), !pendingThreadSeed.isEmpty {
+                params["api_text"] = .string(ThreadSeed.apiText(promptText, rows: pendingThreadSeed))
+            }
             if let profileParam { params["profile"] = .string(profileParam) }
             if !attached.submitAttachments.isEmpty { params["attachments"] = .array(attached.submitAttachments) }   // [authority]
             if useQueued { params["queued"] = true }
@@ -1613,6 +1622,7 @@ final class LiveChatSession: ChatSessionModel {
                 let result = try await client.call("prompt.submit", .object(params), timeout: submitTimeout)
                 AppLog.trace("send", "send \(lid) accepted on rt \(AppLog.tag(rid)): status \(result["status"]?.string ?? "-"), user row \(result["user_row_id"]?.positiveInt.map(String.init) ?? "-"), try \(attempt), queued=\(useQueued), \(AppLog.ms(since: sendStart)) ms")
                 endOwnerWait()
+                pendingThreadSeed = []
                 acknowledge(localId: localId, result: result, epoch: epoch)
                 if !attachments.isEmpty { finishAttachmentSend(attached, attachments: attachments, localId: localId) }  // [attachments]
                 return
