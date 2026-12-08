@@ -202,7 +202,7 @@ struct BotPictureSaveTests {
     @Test func whyAPictureDidNotSaveInPlainWords() {
         #expect(BotPictureWords.failureTitle == "Couldn’t Save the Picture")
         #expect(BotPictureWords.reason(RPCError(code: -32601, message: "method not found: profiles.set_asset", data: nil))
-                == "This gateway can’t store bot pictures yet. Update Hermes on the computer running Hermes, then try again.")
+                == "This gateway can’t store bot pictures yet. Update Hermes on \(HostWord.updateTarget), then try again.")
         #expect(BotPictureWords.reason(RPCError(code: 4000, message: "invalid params", data: nil)) == BotPictureWords.unsupported)
         #expect(BotPictureWords.reason(RPCError(code: 4069, message: "asset too large (2400000 bytes; max 2MB)", data: nil))
                 == "The picture is too big for the gateway. Choose another one.")

@@ -92,7 +92,7 @@ public sealed partial class ChatComposer
         var effort = ModelState.ReasoningEffort;
         var fast = FastControl();
         return new ModelMenuInput(model, recents, FavoriteModels(),
-            caps?.Reasoning == false || model.Id.Length == 0 ? [] : ModelNames.ReasoningEfforts,
+            caps?.Reasoning == false || model.Id.Length == 0 ? [] : (caps?.SupportedReasoningEfforts ?? ModelNames.ReasoningEfforts),
             effort.Length == 0 ? ProfileDefaultEffort ?? ModelNames.DefaultReasoningEffort : effort,
             caps?.CanDisableReasoning != false, fast.Supported, fast.On, Offline, ModelState.ApprovalMode, ModelState.Yolo);
     }

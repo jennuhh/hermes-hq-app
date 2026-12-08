@@ -308,6 +308,20 @@ final class MacSidebar: UIView {
     }
     /// [chats-under] The chats under the bot rows (and their "N more"), by bot id + U+001F + session id (or "more").
     private var chatRows: [String: MacSidebarChat] = [:]
+    /// [1A] Foldable Projects nested directly under the Sessions row in the open Mac sidebar.
+    static let sessionsProjectsFoldKey = "hq.macSidebar.sessionsProjectsFolded"
+    private let sessionsProjectsStack: UIStackView = {
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = dp(2)
+        return stack
+    }()
+    private var sessionsProjectRows: [MacSidebarProjectRow] = []
+    private var lastSessionsProjectsSignature = ""
+    private var sessionsProjectsFolded: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.sessionsProjectsFoldKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.sessionsProjectsFoldKey) }
+    }
     /// The last shortcut being removed must clear the rail even with all automatic modes off.
     var hasChatRows: Bool { !chatRows.isEmpty }
     private var chatsToken: [NSObjectProtocol] = []
@@ -909,10 +923,14 @@ final class MacSidebar: UIView {
             badgeWatch.append(item.observe(\.badgeValue, options: [.new]) { [weak row] item, _ in
                 MainActor.assumeIsolated { row?.badge = item.badgeValue }
             })
+            badgeWatch.append(item.observe(\.badgeColor, options: [.new]) { [weak row] item, _ in
+                MainActor.assumeIsolated { row?.badgeColor = item.badgeColor }
+            })
             // The Jobs tab's icon turns while jobs run (`TabIcons.jobsRunning`).
             badgeWatch.append(item.observe(\.image, options: [.new]) { [weak row] _, _ in
                 MainActor.assumeIsolated { row?.imageChanged() }
             })
+            row.badgeColor = item.badgeColor
             return row
         }
         // [rail-names] One place to a line, its name under it, as the bots' heads below: two across crowded the names
@@ -963,10 +981,19 @@ final class MacSidebar: UIView {
                 lined = true
             }
             if !added { sawMain = true }
+            if !folded, row.item.tag == HQTab.sessions.rawValue {
+                row.setDisclosure(open: !sessionsProjectsFolded) { [weak self] in
+                    self?.toggleSessionsProjectsFold()
+                }
+            }
             nav.addArrangedSubview(row)
+            if !folded, row.item.tag == HQTab.sessions.rawValue {
+                nav.addArrangedSubview(sessionsProjectsStack)
+            }
         }
         addTools(toolRows, folded: folded, into: nav)
         if showsBots { botsChangedNow() }
+        sessionsProjectsChanged(force: true)
         placeTopTools()
         showGateway()
         showUsage()
@@ -2023,7 +2050,23 @@ final class MacSidebar: UIView {
         guard let tabs else { return }
         let inSettings = tabs.split?.isShowingMacSettings == true
         let shown = inSettings ? nil : tabs.selectedViewController
-        for row in rows { row.isMarked = row.controller != nil && row.controller === shown }
+        let sessionsSelected = !inSettings && shown === tabs.controller(for: .sessions)
+        let activeProjectKey = sessionsSelected ? tabs.sessionsViewController.projectPageKey : nil
+        let hasChildHighlight = sessionsSelected && !sessionsProjectsStack.isHidden && !sessionsProjectRows.isEmpty
+        for row in rows {
+            if hasChildHighlight, row.item.tag == HQTab.sessions.rawValue {
+                row.isMarked = false
+            } else {
+                row.isMarked = row.controller != nil && row.controller === shown
+            }
+        }
+        for projRow in sessionsProjectRows {
+            switch projRow.kind {
+            case .allChats: projRow.isMarked = sessionsSelected && activeProjectKey == nil
+            case .project(let key): projRow.isMarked = sessionsSelected && activeProjectKey == key
+            case .newProject: projRow.isMarked = false
+            }
+        }
         foldedTools?.isMarked = shown.map { isTool($0) } ?? false   // [mac-layout]
         updateSettingsButtonHighlight(active: inSettings)
         // [bots-rail] a head is marked only while Bots is on show. [pinned-only] And the chat on show keeps its bot
@@ -2052,6 +2095,7 @@ final class MacSidebar: UIView {
     /// [mac] Stress test 2026-10-28 #54: the open tab's mark is the accent while the sidebar has the focus.
     func focusChanged() {
         rows.forEach { $0.recolor() }
+        sessionsProjectRows.forEach { $0.recolor() }
         foldedTools?.recolor()
         heads.values.forEach { $0.recolor() }   // [bots-rail]
         chatRows.values.forEach { $0.recolor() }   // [chats-under]
@@ -2263,6 +2307,7 @@ final class MacSidebar: UIView {
         footerBarRuleHeight.constant = HQShape.pixel(traitCollection.displayScale)
         selectionChanged()
         rows.forEach { $0.recolor() }
+        sessionsProjectRows.forEach { $0.recolor() }
         foldedTools?.recolor()
         toolsHeading?.recolor()
         heads.values.forEach { $0.recolor() }   // [bots-rail]
@@ -2365,6 +2410,100 @@ final class MacSidebar: UIView {
 
     /// The strip's colour: the solid panel (`panelColor`); while the glass panel floats, the page beside it shows round it.
     static var background: UIColor { solid ? panelColor : .clear }
+
+    /// [1A] Rebuilds the foldable Projects list nested under `Sessions` in the open Mac sidebar (`All Chats`,
+    /// each active project with its status-safe tinted folder icon + live amber/working/blue count, and `+ New Project`).
+    func sessionsProjectsChanged(force: Bool = false) {
+        let folded = Self.isCollapsed
+        guard !folded, let tabs, let store = tabs.sessionsViewController.store, tabs.services.account?.isOpenClaw != true else {
+            sessionsProjectsStack.isHidden = true
+            return
+        }
+        let pills = store.pillProjects(order: tabs.sessionsViewController.chipBots.map(\.id)).filter { !$0.archived }
+        let liveSessions = store.sessions
+        var countsByProject: [String: (total: Int, needs: Int, busy: Int, ready: Int)] = [:]
+        for session in liveSessions {
+            let pKey = SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: store.projectsByProfile)
+            var entry = countsByProject[pKey] ?? (0, 0, 0, 0)
+            entry.total += 1
+            if session.status == .needsInput { entry.needs += 1 }
+            else if session.isRunning || session.status == .working { entry.busy += 1 }
+            else if session.unread { entry.ready += 1 }
+            countsByProject[pKey] = entry
+        }
+        let hasProjects = !pills.isEmpty
+        let hidden = !hasProjects || sessionsProjectsFolded
+        let totalChats = liveSessions.count
+        let sig = "\(hidden)|\(totalChats)|" + pills.map { pill in
+            let c = countsByProject[pill.key] ?? (0, 0, 0, 0)
+            let look = store.projectLook(pill.key)
+            return "\(pill.key):\(pill.label):\(c.total):\(c.needs):\(c.busy):\(c.ready):\(look.emoji ?? ""):\(look.color.map(String.init) ?? "")"
+        }.joined(separator: ";")
+        if !force, sig == lastSessionsProjectsSignature {
+            selectionChanged()
+            return
+        }
+        lastSessionsProjectsSignature = sig
+        sessionsProjectsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        sessionsProjectRows = []
+        sessionsProjectsStack.isHidden = hidden
+        if let sessionsRow = rows.first(where: { $0.item.tag == HQTab.sessions.rawValue }) {
+            sessionsRow.setDisclosure(open: !sessionsProjectsFolded, hidden: !hasProjects) { [weak self] in
+                self?.toggleSessionsProjectsFold()
+            }
+        }
+        guard !hidden else { return }
+
+        let allRow = MacSidebarProjectRow(kind: .allChats, title: "All Chats", projectKey: nil, look: ProjectLook(),
+                                          total: totalChats, needs: 0, busy: 0, ready: 0)
+        allRow.addAction(UIAction { [weak self] _ in self?.openSidebarProject(nil) }, for: .touchUpInside)
+        sessionsProjectsStack.addArrangedSubview(allRow)
+        sessionsProjectRows.append(allRow)
+
+        for pill in pills {
+            let c = countsByProject[pill.key] ?? (0, 0, 0, 0)
+            let row = MacSidebarProjectRow(kind: .project(pill.key), title: pill.label, projectKey: pill.key,
+                                           look: store.projectLook(pill.key), total: c.total,
+                                           needs: c.needs, busy: c.busy, ready: c.ready)
+            row.addAction(UIAction { [weak self] _ in self?.openSidebarProject(pill.key) }, for: .touchUpInside)
+            sessionsProjectsStack.addArrangedSubview(row)
+            sessionsProjectRows.append(row)
+        }
+
+        let newRow = MacSidebarProjectRow(kind: .newProject, title: "New Project", projectKey: nil, look: ProjectLook(),
+                                          total: 0, needs: 0, busy: 0, ready: 0)
+        newRow.addAction(UIAction { [weak self] _ in
+            guard let self, let tabs = self.tabs else { return }
+            self.activateSessionsTab()
+            tabs.sessionsViewController.organizer?.newProjectFromFilter(profile: nil)
+        }, for: .touchUpInside)
+        sessionsProjectsStack.addArrangedSubview(newRow)
+        sessionsProjectRows.append(newRow)
+
+        selectionChanged()
+    }
+
+    private func toggleSessionsProjectsFold() {
+        sessionsProjectsFolded.toggle()
+        sessionsProjectsChanged(force: true)
+    }
+
+    private func activateSessionsTab() {
+        guard let tabs, let controller = tabs.controller(for: .sessions) else { return }
+        if let split = tabs.split {
+            split.switchPlace(to: controller) { tabs.pick(controller) }
+        } else {
+            tabs.pick(controller)
+        }
+    }
+
+    private func openSidebarProject(_ key: String?) {
+        guard let tabs else { return }
+        activateSessionsTab()
+        tabs.sessionsViewController.openProjectFromSidebar(key)
+        MacSelection.focus(on: .sidebar)
+        selectionChanged()
+    }
 
     /// What the rows sit on: the frosted glass shell fallback tint (what a face's badges are ringed in here).
     static var panelColor: UIColor {
@@ -2766,6 +2905,9 @@ private final class Row: UIControl {
     /// [cmd-hold] Its ⌘ number while ⌘ is held (`MacCommandHold`), made the first time.
     private var numberBadge: MacCommandNumberBadge?
     var badge: String? { didSet { showBadge() } }
+    var badgeColor: UIColor? { didSet { recolor() } }
+    private var disclosureButton: UIButton?
+    private var disclosureAction: (() -> Void)?
     /// [mac-sidebar] The place this row shows (one of `MainTabController.placedTabs`).
     weak var controller: UIViewController?
     var isMarked = false { didSet { if isMarked != oldValue { recolor() } } }
@@ -2956,6 +3098,32 @@ private final class Row: UIControl {
     /// [tabmotion] The icon's tap motion (`TabMotion`).
     func playMotion() { TabMotion.play(in: icon, source: icon.icon) }
 
+    /// [1A] Adds or updates a compact disclosure chevron beside the row label (used on Sessions to fold/unfold projects).
+    func setDisclosure(open: Bool, hidden: Bool = false, toggle: @escaping () -> Void) {
+        guard !folded else { return }
+        disclosureAction = toggle
+        let button: UIButton = disclosureButton ?? {
+            let b = UIButton(type: .system)
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.accessibilityLabel = "Toggle Projects"
+            b.accessibilityIdentifier = "mac-sidebar.sessions.disclosure"
+            b.addAction(UIAction { [weak self] _ in self?.disclosureAction?() }, for: .touchUpInside)
+            addSubview(b)
+            NSLayoutConstraint.activate([
+                b.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: dp(4)),
+                b.centerYAnchor.constraint(equalTo: centerYAnchor),
+                b.widthAnchor.constraint(equalToConstant: dp(20)),
+                b.heightAnchor.constraint(equalToConstant: dp(24)),
+            ])
+            disclosureButton = b
+            return b
+        }()
+        let cfg = UIImage.SymbolConfiguration(pointSize: dp(10), weight: .semibold)
+        button.setImage(UIImage(systemName: open ? "chevron.down" : "chevron.right", withConfiguration: cfg), for: .normal)
+        button.tintColor = MacSidebar.quietInk
+        button.isHidden = hidden
+    }
+
     private func showBadge() {
         let name = [item.title, folded ? badge.flatMap { $0.isEmpty ? nil : $0 } : nil].compactMap { $0 }.joined(separator: " · ")
         // [one-table] The key as View's ⌘1…⌘9 item has it (its propertyList is the number less one).
@@ -2984,10 +3152,13 @@ private final class Row: UIControl {
         icon.tintColor = isMarked ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.62 : 0.58)
         label.textColor = isTool && !isMarked && !folded && MacSidebar.tidy ? HQPalette.label.withAlphaComponent(Self.toolInk) : HQPalette.label
         let type = MacSidebar.scheme
-        label.font = MacSidebar.font(named ? type.railPlace : MacSidebar.placeSize, weight: .medium)
+        label.font = MacSidebar.font(named ? type.railPlace : MacSidebar.placeSize, weight: isMarked ? .medium : .regular)
         label.minimumScaleFactor = MacSidebar.shrink(label.font, least: named ? type.railPlaceLeast / type.railPlace : 0.85)
-        count.textColor = HQPalette.label.withAlphaComponent(dark ? 0.56 : 0.52)
-        dot.backgroundColor = tintColor
+        let isUrgent = badgeColor != nil
+        count.font = MacSidebar.font(MacSidebar.sized(15, MacSidebar.scheme.count), weight: isUrgent ? .medium : .regular)
+        count.textColor = isUrgent ? HQPalette.orange : HQPalette.label.withAlphaComponent(dark ? 0.56 : 0.52)
+        dot.backgroundColor = badgeColor ?? tintColor
+        disclosureButton?.tintColor = MacSidebar.quietInk
         // [mac] Stress test 2026-10-28 #54: the window's one source-list mark (`MacSelection`), its corners too.
         if tiled {
             // [rail-tile] The heads' tile and its three states (`MacRailHead.recolor`).
@@ -3011,6 +3182,177 @@ private final class Row: UIControl {
         recolor()
     }
 
+}
+
+/// [1A] Indented project navigation row nested under `Sessions` in the Mac sidebar:
+/// status-safe tinted folder glyph (shared with iOS `2A` and `3B`), project name, and live amber/working/blue count.
+private final class MacSidebarProjectRow: UIControl {
+    enum Kind: Equatable { case allChats, project(String), newProject }
+
+    let kind: Kind
+    private let projectKey: String?
+    private let look: ProjectLook
+    private let total: Int
+    private let needs: Int
+    private let busy: Int
+    private let ready: Int
+    private let glyphView = UIImageView()
+    private let emojiLabel = UILabel()
+    private let titleLabel = UILabel()
+    private let badgeLabel = UILabel()
+    private var hovered = false
+    var isMarked = false { didSet { if isMarked != oldValue { recolor() } } }
+
+    init(kind: Kind, title: String, projectKey: String?, look: ProjectLook, total: Int, needs: Int, busy: Int, ready: Int) {
+        self.kind = kind
+        self.projectKey = projectKey
+        self.look = look
+        self.total = total
+        self.needs = needs
+        self.busy = busy
+        self.ready = ready
+        super.init(frame: .zero)
+        isAccessibilityElement = true
+        accessibilityLabel = title
+        switch kind {
+        case .allChats: accessibilityIdentifier = "mac-sidebar.sessions.allChats"
+        case .project(let key): accessibilityIdentifier = "mac-sidebar.sessions.project.\(key)"
+        case .newProject: accessibilityIdentifier = "mac-sidebar.sessions.newProject"
+        }
+        layer.cornerCurve = .continuous
+        heightAnchor.constraint(equalToConstant: (30 * MacSidebar.chrome).rounded()).isActive = true
+
+        glyphView.contentMode = .scaleAspectFit
+        glyphView.translatesAutoresizingMaskIntoConstraints = false
+        glyphView.isUserInteractionEnabled = false
+
+        emojiLabel.font = .systemFont(ofSize: dp(13))   // a11y-font-ok: sized to sidebar icon slot
+        emojiLabel.textAlignment = .center
+        emojiLabel.translatesAutoresizingMaskIntoConstraints = false
+        emojiLabel.isUserInteractionEnabled = false
+
+        titleLabel.text = title
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.isUserInteractionEnabled = false
+
+        badgeLabel.textAlignment = .right
+        badgeLabel.translatesAutoresizingMaskIntoConstraints = false
+        badgeLabel.isUserInteractionEnabled = false
+        badgeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        badgeLabel.setContentHuggingPriority(.required, for: .horizontal)
+
+        addSubview(glyphView)
+        addSubview(emojiLabel)
+        addSubview(titleLabel)
+        addSubview(badgeLabel)
+
+        let indent = MacBotsRail.nameLeading
+        let iconSide = dp(15)
+        NSLayoutConstraint.activate([
+            glyphView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: indent),
+            glyphView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            glyphView.widthAnchor.constraint(equalToConstant: iconSide),
+            glyphView.heightAnchor.constraint(equalToConstant: iconSide),
+
+            emojiLabel.centerXAnchor.constraint(equalTo: glyphView.centerXAnchor),
+            emojiLabel.centerYAnchor.constraint(equalTo: glyphView.centerYAnchor),
+
+            titleLabel.leadingAnchor.constraint(equalTo: glyphView.trailingAnchor, constant: dp(8)),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: badgeLabel.leadingAnchor, constant: -dp(6)),
+
+            badgeLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -MacSidebar.edgeInset),
+            badgeLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+
+        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover(_:))))
+        MacHover.drawsOwnHover(self)
+        recolor()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override var isHighlighted: Bool { didSet { recolor() } }
+
+    @objc private func hover(_ recognizer: UIHoverGestureRecognizer) {
+        let next = recognizer.state == .began || recognizer.state == .changed
+        guard next != hovered else { return }
+        hovered = next
+        recolor()
+    }
+
+    func recolor() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let cfg = UIImage.SymbolConfiguration(pointSize: dp(12), weight: .medium)
+        switch kind {
+        case .allChats:
+            emojiLabel.isHidden = true
+            glyphView.isHidden = false
+            glyphView.image = UIImage(systemName: "tray.full", withConfiguration: cfg)
+            glyphView.tintColor = isMarked ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.68 : 0.56)
+            titleLabel.font = MacSidebar.font(MacSidebar.placeSize - dp(1), weight: isMarked ? .medium : .regular)
+            titleLabel.textColor = HQPalette.label
+        case .project(let key):
+            if let emoji = look.emoji {
+                glyphView.isHidden = true
+                emojiLabel.isHidden = false
+                emojiLabel.text = emoji
+            } else {
+                emojiLabel.isHidden = true
+                glyphView.isHidden = false
+                let explicit = look.color.map { SessionsOrganizer.uiColor($0) }
+                let folderColor = explicit ?? ProjectTileTint.uiColor(for: key, dark: dark)
+                let symbol = look.symbol ?? (key == SessionProjects.homeKey ? "house" : "folder.fill")
+                glyphView.image = UIImage(systemName: symbol, withConfiguration: cfg)
+                glyphView.tintColor = key == SessionProjects.homeKey ? HQPalette.label2 : folderColor
+            }
+            titleLabel.font = MacSidebar.font(MacSidebar.placeSize - dp(1), weight: isMarked || needs > 0 ? .medium : .regular)
+            titleLabel.textColor = HQPalette.label
+        case .newProject:
+            emojiLabel.isHidden = true
+            glyphView.isHidden = false
+            glyphView.image = UIImage(systemName: "plus", withConfiguration: cfg)
+            glyphView.tintColor = MacSidebar.quietInk
+            titleLabel.font = MacSidebar.font(MacSidebar.placeSize - dp(1), weight: .regular)
+            titleLabel.textColor = MacSidebar.quietInk
+        }
+
+        if needs > 0 {
+            badgeLabel.isHidden = false
+            badgeLabel.text = "◆ \(needs)"
+            badgeLabel.font = MacSidebar.font(dp(12), weight: .medium)
+            badgeLabel.textColor = HQPalette.orange
+        } else if busy > 0 {
+            badgeLabel.isHidden = false
+            badgeLabel.text = "◌ \(busy)"
+            badgeLabel.font = MacSidebar.font(dp(12), weight: .regular)
+            badgeLabel.textColor = HQPalette.label2
+        } else if ready > 0 {
+            badgeLabel.isHidden = false
+            badgeLabel.text = "\(ready)"
+            badgeLabel.font = MacSidebar.font(dp(12), weight: .medium)
+            badgeLabel.textColor = HQPalette.tint
+        } else if total > 0 {
+            badgeLabel.isHidden = false
+            badgeLabel.text = "\(total)"
+            badgeLabel.font = MacSidebar.font(dp(12), weight: .regular)
+            badgeLabel.textColor = MacSidebar.quietInk
+        } else {
+            badgeLabel.isHidden = true
+            badgeLabel.text = nil
+        }
+
+        backgroundColor = MacSelection.fill(selected: isMarked, pressed: isHighlighted, in: .sidebar) ?? (hovered ? MacSidebar.rowHover : .clear)
+        layer.cornerRadius = MacSelection.radius
+        MacSelection.lens(self, on: isMarked)
+        accessibilityTraits = isMarked ? [.button, .selected] : .button
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        MacSelection.updateLensShadowPath(self)
+    }
 }
 
 #endif

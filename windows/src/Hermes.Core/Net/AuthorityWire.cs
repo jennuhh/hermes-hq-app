@@ -33,6 +33,13 @@ public static class AuthorityWire
                 stripped.Remove("submission_id");
                 return (method, stripped);
             }
+            // [v1.0.0] Non-authority sidecar `SessionInterruptParams` forbids unknown keys (4000); strip `hold_queue`.
+            if (method == "session.interrupt" && parameters.ContainsKey("hold_queue"))
+            {
+                var stripped = (JsonObject)parameters.DeepClone();
+                stripped.Remove("hold_queue");
+                return (method, stripped);
+            }
             return (method, parameters);
         }
         var o = (JsonObject)parameters.DeepClone();

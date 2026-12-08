@@ -87,6 +87,8 @@ enum DebugHooks {
     static var sessionsProject: String? { defaults.string(forKey: "HQDebugSessionsProject").flatMap { $0.isEmpty ? nil : $0 } }
     /// `-HQDebugSessionsPreview YES|NO`: Group By Recent's Row Detail › Preview at launch (pictures).
     static var sessionsPreview: Bool? { defaults.object(forKey: "HQDebugSessionsPreview").map { _ in defaults.bool(forKey: "HQDebugSessionsPreview") } }
+    /// `-HQDebugSessionsBotStripNames YES|NO`: Show › Bot Names in Bar at launch (pictures).
+    static var sessionsBotStripNames: Bool? { defaults.object(forKey: "HQDebugSessionsBotStripNames").map { _ in defaults.bool(forKey: "HQDebugSessionsBotStripNames") } }
     /// [project-cards] `-HQDebugSessionsOpen /home/hermes/site,/home/hermes/app`: these projects open at launch (pictures).
     static var sessionsOpen: [String] {
         (defaults.string(forKey: "HQDebugSessionsOpen") ?? "").split(separator: ",").map(String.init)

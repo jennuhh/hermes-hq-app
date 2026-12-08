@@ -28,6 +28,8 @@ public interface IQueueHost
     string BeginSteer(string shown);
     /// `session.redirect` for that bubble; `unsupported` is set when the gateway can't (4010, -32601).
     Task<(SteerOutcome Outcome, bool Unsupported)> FinishSteerAsync(string localId, string text);
+    /// [v1.0.0] Releases a server-held queue (`prompt.resume_queue`) when the user clicks Resume.
+    Task ResumeServerQueueAsync() => Task.CompletedTask;
 }
 
 /// The chat's queue (HermesKit/Chat/LiveChatSession.swift "Queue", +QueueEdit.swift, Contracts+composer.swift):
@@ -418,9 +420,10 @@ public sealed class ComposerQueue
     {
         lock (_lock)
         {
-            if (!Parked || _items.Count == 0) return;
+            if (!Parked && _items.Count == 0) return;
             Parked = false;
         }
+        _ = _host.ResumeServerQueueAsync();
         Changed?.Invoke();
         if (!_host.Busy) DrainHead();
     }

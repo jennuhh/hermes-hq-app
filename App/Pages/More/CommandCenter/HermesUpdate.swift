@@ -205,6 +205,13 @@ import UserNotifications
     /// The update's own output (Update Output).
     private(set) var action: GatewayActionRun?
     private(set) var progress = HermesUpdateProgress()
+    /// [v1.0.0] Active work reported pre-flight (`GET /api/hermes/update/active-work`) or while waiting.
+    private(set) var activeWork: HermesUpdateActiveWork = .empty
+    /// [v1.0.0] Server-assigned action id returned by `POST /api/hermes/update` or status polls.
+    private(set) var actionId: String?
+
+    var canCancelUpdate: Bool { kind == .gateway && phase == .working && progress.canCancel && !progress.cancelling }
+    var canEscalateForce: Bool { kind == .gateway && phase == .working && progress.waitingForIdle && !progress.cancelling }
 
     @ObservationIgnored let api: HermesUpdateAPI?
     @ObservationIgnored fileprivate var cloudRead: (() async -> String?)?
@@ -280,6 +287,7 @@ import UserNotifications
                 api.endpoint.finish()
                 end(.cantUpdateHere(method: HermesInstallWords.method(check.installMethod) ?? check.message ?? Self.notInPlace, command: check.command))
             } else {
+                activeWork = (try? await api.activeWork()) ?? .empty
                 let started = steps.first?.started
                 steps = HermesUpdateStepID.gateway.map { Step(id: $0, title: Self.title($0), detail: Self.plan($0, name: name)) }
                 steps[0].state = .done
@@ -287,15 +295,19 @@ import UserNotifications
                 steps[0].finished = Date()
                 steps[0].detail = nil
                 if let held = check.rollbackTo { note = "This moves \(name) back to release \(held)." }
+                else if activeWork.isBusy {
+                    let count = max(activeWork.count, activeWork.items.count)
+                    note = "\(count) active \(count == 1 ? "task is" : "tasks are") running — Hermes will wait for them unless forced."
+                }
                 phase = .asking
             }
         }
     }
 
-    /// The sheet's Update.
-    func confirm() {
+    /// The sheet's Update (pass `force: true` on v1.0.0 gateways to skip waiting for active turns).
+    func confirm(force: Bool = false) {
         guard phase == .asking else { return }
-        AppLog.note("config", "update flow: \(kind == .cloud ? "cloud" : "gateway") update confirmed")
+        AppLog.note("config", "update flow: \(kind == .cloud ? "cloud" : "gateway") update confirmed (force=\(force))")
         phase = .working
         workStarted = Date()
         if kind == .cloud {
@@ -305,11 +317,30 @@ import UserNotifications
         }
         guard let api else { return }
         start { [weak self] in
-            do { return try await api.start() } catch let refusal as HermesUpdateRefusal {
+            do {
+                let started = try await api.startDetailed(force: force)
+                await MainActor.run { self?.actionId = started.actionId }
+                return started.name
+            } catch let refusal as HermesUpdateRefusal {
                 await self?.refused(refusal)
                 throw refusal
             }
         }
+    }
+
+    /// [v1.0.0] Escalates a waiting update to force-stop active work (`POST /api/hermes/update` `{escalate: true}`).
+    func escalateForce() async throws {
+        guard let api else { return }
+        let id = progress.actionId ?? actionId
+        let result = try await api.startDetailed(force: true, escalate: true, actionId: id)
+        if let returned = result.actionId { actionId = returned }
+    }
+
+    /// [v1.0.0] Cancels an in-flight update while it is still pre-commit (`POST /api/hermes/update/cancel`).
+    @discardableResult
+    func cancelUpdate() async throws -> HermesUpdateCancelResult {
+        guard let api else { return HermesUpdateCancelResult(cancelled: false, pendingExit: false) }
+        return try await api.cancel(actionId: progress.actionId ?? actionId)
     }
 
     /// An update already running on the gateway: its steps from its log.

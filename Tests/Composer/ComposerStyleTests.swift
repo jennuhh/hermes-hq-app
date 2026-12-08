@@ -430,6 +430,47 @@ import UIKit
         let noFavFirstActions = noFavFirstGroup.children.compactMap { $0 as? UIAction }
         #expect(noFavFirstActions.map(\.title) == ["All Models…"])
 
+        // Bot chats include "Chats with <Bot>" right above Thinking & Controls… and Bot Info.
+        func chat(_ id: String, status: SessionStatus = .idle, running: Bool = false, unread: Bool = false) -> SessionSummary {
+            var row = SessionSummary(id: id, profile: "otto", title: id, preview: nil, lastActive: Date(),
+                                     source: "hq", unread: unread, isRunning: running)
+            row.status = status
+            return row
+        }
+        let emptySummary = ComposerPlusMenu.BotChatsItem.summary(botName: "Otto", chats: [])
+        #expect(emptySummary == .init(title: "Chats with Otto", subtitle: nil))
+        let idleSummary = ComposerPlusMenu.BotChatsItem.summary(botName: "Otto", chats: [chat("a")])
+        #expect(idleSummary == .init(title: "Chats with Otto", subtitle: "1 chat"))
+        let mixedSummary = ComposerPlusMenu.BotChatsItem.summary(botName: "Otto", chats: [
+            chat("a", status: .needsInput, running: true, unread: true),
+            chat("b", status: .working, running: true, unread: true),
+            chat("c", unread: true),
+            chat("d"),
+        ])
+        #expect(mixedSummary == .init(title: "Chats with Otto", subtitle: "1 needs input · 1 working · 1 unread · 4 chats"))
+        #expect(ComposerPlusMenu.BotChatsItem.summary(botName: "  ", chats: [chat("a"), chat("b")]) == .init(title: "Chats", subtitle: "2 chats"))
+
+        var openedBotChats = 0
+        let botItems = ComposerPlusMenu.titleMenuItems(
+            card: card,
+            infoTitle: "Bot Info",
+            botChats: mixedSummary,
+            pick: { _ in },
+            openAllModels: {},
+            openBotChats: { openedBotChats += 1 },
+            openModel: {},
+            openInfo: {}
+        )
+        let botFooter = try #require(botItems[1] as? UIMenu)
+        let botFooterActions = botFooter.children.compactMap { $0 as? UIAction }
+        #expect(botFooterActions.map(\.title) == ["Chats with Otto", "Thinking & Controls…", "Bot Info"])
+        #expect(botFooterActions[0].subtitle == "1 needs input · 1 working · 1 unread · 4 chats")
+        #expect(botFooterActions[0].accessibilityIdentifier == "chat.title.botChats")
+        let chatsTrigger = UIButton(type: .system)
+        chatsTrigger.addAction(botFooterActions[0], for: .touchUpInside)
+        chatsTrigger.sendActions(for: .touchUpInside)
+        #expect(openedBotChats == 1)
+
         title.showsMenuChevron = false
         title.menu = UIMenu(children: items)
         #expect(title.menu != nil)

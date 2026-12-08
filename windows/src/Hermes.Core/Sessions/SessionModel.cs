@@ -105,6 +105,8 @@ public sealed record SessionSummary
     public SessionPending? Pending { get; init; }
     /// Lead pull request / branch status when known (`SessionSummary.pullRequest` in HermesKit).
     public Coding.SessionPRStatus? PullRequest { get; init; }
+    /// [v1.0.0] Explicit project id when set on the stored session row (`project_id`).
+    public string? ProjectId { get; init; }
 
     public string Key => SessionListPipeline.Key(this);
 }
@@ -136,6 +138,12 @@ public sealed record SessionGroup
 /// A project from `projects.tree`: its folder (`root`) and every path that counts as inside it.
 public sealed record SessionProject(string Id, string Label, string Root, IReadOnlyList<string> Paths, bool IsAuto = false)
 {
+    /// [v1.0.0] Paged project tree metadata from `ProjectTreeNode`.
+    public bool? HasMore { get; init; }
+    public string? NextCursor { get; init; }
+    public IReadOnlyList<string>? ShelfSessionIds { get; init; }
+    public int? SessionCount { get; init; }
+
     public static List<SessionProject> DecodeTree(JsonNode? json)
     {
         var o = new List<SessionProject>();
@@ -153,8 +161,16 @@ public sealed record SessionProject(string Id, string Label, string Root, IReadO
             if (own != null) paths.Add(own);
             paths.AddRange(repoPaths);
             paths.AddRange(lanes);
+            IReadOnlyList<string>? shelfIds = node["shelfSessions"] is JsonArray sa
+                ? [.. sa.Select(item => RosterText.Trimmed(item?["id"]) ?? RosterText.Trimmed(item)).OfType<string>()] : null;
             o.Add(new SessionProject(id, label, root, paths,
-                RosterText.Bool(node["isAuto"]) == true || RosterText.Bool(node["is_auto"]) == true));
+                RosterText.Bool(node["isAuto"]) == true || RosterText.Bool(node["is_auto"]) == true)
+            {
+                HasMore = RosterText.Bool(node["hasMore"]) ?? RosterText.Bool(node["has_more"]),
+                NextCursor = RosterText.Trimmed(node["nextCursor"]) ?? RosterText.Trimmed(node["next_cursor"]),
+                ShelfSessionIds = shelfIds,
+                SessionCount = (int?)(RosterText.Count(node["sessionCount"]) ?? RosterText.Count(node["session_count"])),
+            });
         }
         return o;
     }

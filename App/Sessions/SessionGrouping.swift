@@ -45,11 +45,18 @@ nonisolated struct SessionGroup: Hashable, Sendable {
     var projectsAll = false
     /// [project-pills] The project page's header (`SessionListPipeline.pageId`): the project's key, its newest chat's
     /// branch, and how many chats need the owner, are ready to review and are at work.
+    /// Also populated on collapsed project rows in Projects (`2A`) for compact 2-line live-digest badges and 1-tap jump.
     var pageKey: String? = nil
     var branch: String? = nil
     var needs = 0
     var ready = 0
     var busy = 0
+    /// Highest-priority chat in a project row for its compact 2-line live digest (1-tap jump straight into the chat).
+    var digestKey: String? = nil
+    var digestTitle: String? = nil
+    var digestSubtitle: String? = nil
+    var digestProfile: String? = nil
+    var digestState: SessionProjectState = .quiet
 }
 
 nonisolated enum SessionGrouping {
@@ -136,8 +143,13 @@ nonisolated enum SessionList {
         return !session.id.hasPrefix("cron_")
     }
 
-    /// The Sessions tab badge: listed active rows that are unread or waiting for input, matching the Sessions `New` chip.
+    /// The Sessions tab badge: listed active rows that are unread or waiting for input.
     static func unreadCount(_ sessions: [SessionSummary]) -> Int {
         sessions.reduce(0) { $0 + (isVisible($1) && !$1.archived && ($1.unread || $1.status == .needsInput) ? 1 : 0) }
+    }
+
+    /// Listed active rows waiting on the user's input/approval (drives the amber Sessions badge whenever > 0).
+    static func needsYouCount(_ sessions: [SessionSummary]) -> Int {
+        sessions.reduce(0) { $0 + (isVisible($1) && !$1.archived && $1.status == .needsInput ? 1 : 0) }
     }
 }

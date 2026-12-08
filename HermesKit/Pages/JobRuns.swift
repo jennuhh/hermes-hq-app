@@ -53,8 +53,9 @@ nonisolated enum CronRunOnce {
             do {
                 _ = try await PagesREST.json(client, "POST", path + "/pause", query: owner)
             } catch {
-                // A finished one-shot can remove itself (404); anything else must be said.
-                let gone = PagesREST.status(error) == 404 || String(describing: error).range(of: "not found", options: .caseInsensitive) != nil
+                // A finished one-shot can remove itself (404) or refuse pause on v1.0.0 (409); anything else must be said.
+                let status = PagesREST.status(error)
+                let gone = status == 404 || status == 409 || String(describing: error).range(of: "not found", options: .caseInsensitive) != nil
                 if !gone {
                     AppLog.note("pages", "run now couldn't restore job \(tag) to paused: \(PagesREST.reason(error))")
                     throw CronRestorePauseError(underlying: PagesREST.reason(error))

@@ -136,17 +136,19 @@ import Testing
                     Self.chat("working-old", ago: day * 9 + 500, status: .working), Self.chat("idle-old", ago: day * 9),
                     Self.chat("working-now", ago: 300, status: .working)]
         let updated = Self.run(rows)
-        #expect(updated.map(\.id) == [Self.today, SessionListPipeline.recentOlderId])
-        #expect(Self.ids(updated) == ["idle-now", "idle-now2", "working-now", "idle-old", "working-old"])
+        // Triage-first Group By Recent lifts Working above dated buckets (even older working chats) with zero duplication.
+        #expect(updated.map(\.id) == [SessionListPipeline.triageWorkingId, Self.today, SessionListPipeline.recentOlderId])
+        #expect(Self.ids(updated) == ["working-now", "working-old", "idle-now", "idle-now2", "idle-old"])
         let status = Self.run(rows) { $0.prefs.sortBy = .status }
-        #expect(status.map(\.id) == [SessionListPipeline.recentId])
+        #expect(status.map(\.id) == [SessionListPipeline.triageWorkingId, SessionListPipeline.recentId])
         #expect(Self.ids(status) == ["working-now", "working-old", "idle-now", "idle-now2", "idle-old"])
-        // Pinned still comes first, ranked by status too.
+        // Working pinned chat is lifted into Working (zero duplication), leaving idle pins in Pinned.
         let pinned = Self.run(rows + [Self.chat("pin-idle", ago: 10, pinned: true), Self.chat("pin-working", ago: day * 20, status: .working, pinned: true)]) {
             $0.prefs.sortBy = .status
         }
-        #expect(pinned.map(\.title) == ["Pinned", "Recent"])
-        #expect(pinned[0].sessions.map(\.id) == ["pin-working", "pin-idle"])
+        #expect(pinned.map(\.title) == ["Working", "Pinned", "Recent"])
+        #expect(pinned[0].sessions.map(\.id) == ["working-now", "working-old", "pin-working"])
+        #expect(pinned[1].sessions.map(\.id) == ["pin-idle"])
     }
 
     @Test func tokensAndCostAreOneUntitledRunWithPinnedFirst() {
@@ -499,10 +501,11 @@ import Testing
         let entries = SessionProjects.menuEntries(Self.projects, order: ["default"])
         let rows = [Self.chat("a", status: .unread, cwd: "/home/hermes/site"), Self.chat("b", profile: "research", status: .unread),
                     Self.chat("c", status: .working, cwd: "/home/hermes/site"), Self.chat("d", cwd: "/home/hermes/reading")]
-        // [sessions-fresh] Recent lists every match once (the projects above it are shortcuts to some of them).
+        // [sessions-fresh] Triage + Recent list every match once (working lifts into triage-working when statusFilter is empty).
         func run(_ edit: @escaping (inout SessionListInput) -> Void) -> [String] {
             let groups = Self.run(rows) { $0.projectsByProfile = Self.projects; $0.projects = entries; edit(&$0) }
-            return Self.recent(groups).sorted()
+            return groups.filter { SessionListPipeline.isRecent($0.id) || SessionListPipeline.isTriage($0.id) }
+                .flatMap(\.sessions).map(\.id).sorted()
         }
         #expect(run { $0.prefs.statusFilter = [.unread] } == ["a", "b"])
         #expect(run { $0.prefs.statusFilter = [.unread, .working] } == ["a", "b", "c"])
@@ -515,13 +518,18 @@ import Testing
     }
 
     @Test func searchingAFilteredProjectUsesTheFolderBotAndStatusTogether() {
-        let scope = SessionSearchScope(bot: "default", projects: [Self.site], chip: .new, onProjectPage: true)
-        let relevant = [Self.chat("waiting", status: .needsInput, cwd: Self.site),
-                        Self.chat("unread", status: .unread, cwd: Self.site)]
+        let needsScope = SessionSearchScope(bot: "default", projects: [Self.site], chip: .needsYou, onProjectPage: true)
+        let newScope = SessionSearchScope(bot: "default", projects: [Self.site], chip: .new, onProjectPage: true)
+        let waiting = Self.chat("waiting", status: .needsInput, cwd: Self.site)
+        let unread = Self.chat("unread", status: .unread, cwd: Self.site)
         let unrelated = [Self.chat("quiet", cwd: Self.site), Self.chat("elsewhere", status: .needsInput),
                          Self.chat("other-bot", profile: "research", status: .needsInput, cwd: Self.site)]
-        #expect(relevant.allSatisfy { scope.matches($0, projectsByProfile: Self.projects) })
-        #expect(unrelated.allSatisfy { !scope.matches($0, projectsByProfile: Self.projects) })
+        // Needs You and New are strictly separated in scoped search as well.
+        #expect(needsScope.matches(waiting, projectsByProfile: Self.projects))
+        #expect(!needsScope.matches(unread, projectsByProfile: Self.projects))
+        #expect(newScope.matches(unread, projectsByProfile: Self.projects))
+        #expect(!newScope.matches(waiting, projectsByProfile: Self.projects))
+        #expect(unrelated.allSatisfy { !needsScope.matches($0, projectsByProfile: Self.projects) && !newScope.matches($0, projectsByProfile: Self.projects) })
         #expect(!SessionSearchScope().isScoped)
         #expect(SessionSearchScope(projects: [Self.site]).fieldWords(botName: nil).placeholder == "Search this project")
     }
@@ -559,7 +567,8 @@ import Testing
         }
         #expect(groups(.projects)[Self.today] == nil)
         #expect(groups(.projects)["state-active"] == ["a", "c"])
-        #expect(groups(.bots)[Self.today] == ["a", "c"])
+        #expect(groups(.bots)[SessionListPipeline.triageWorkingId] == ["a"])
+        #expect(groups(.bots)[Self.today] == ["c"])
     }
 
     /// [project-pills] A project's state comes from its chats; an archived project's chats leave the list (any
@@ -709,11 +718,12 @@ import Testing
         let working = run { $0.statusChip = .working }
         #expect(working.map(\.id) == ["page", "state-active"] && working[1].sessions.map(\.id) == ["a"])
         #expect(working[0].needs == 1 && working[0].ready == 1 && working[0].busy == 1 && working[0].total == 5)
-        #expect(run { $0.statusChip = .new }.dropFirst().flatMap(\.sessions).map(\.id) == ["b", "c"])
+        // Needs You and New filter strictly and independently on Project Page.
+        #expect(run { $0.statusChip = .needsYou }.dropFirst().flatMap(\.sessions).map(\.id) == ["b"])
+        #expect(run { $0.statusChip = .new }.dropFirst().flatMap(\.sessions).map(\.id) == ["c"])
         let kept = run { $0.statusChip = .new; $0.keepNew = [SessionListPipeline.key(branch)] }
-        // [read-holds] Owner 2026-11-21: a chat read since the page was last left keeps New's place (among the New
-        // chats by time, "e" newer than "c"), no longer sinking to the end (before: ["b", "c", "e"]).
-        #expect(kept.dropFirst().flatMap(\.sessions).map(\.id) == ["b", "e", "c"])
+        // [read-holds] A chat read since the page was last left keeps New's place ("e" newer than "c").
+        #expect(kept.dropFirst().flatMap(\.sessions).map(\.id) == ["e", "c"])
         // A closed pile opens for its matches; a pill with no match leaves the header alone.
         #expect(run { $0.statusChip = .working; $0.collapsedGroups = ["state-active"] }[1].sessions.map(\.id) == ["a"])
         let quiet = Self.run([branch]) {
@@ -818,10 +828,11 @@ import Testing
     @Test func statusGroupsAndRecentFoldAndNeitherIsCapped() {
         let rows = (0..<9).map { Self.chat("d\($0)", ago: Double($0 + 1) * 60, status: $0 < 7 ? .working : .idle) }
         var groups = Self.run(rows)
-        #expect(groups.map(\.id) == [Self.today] && groups[0].sessions.count == 9 && groups[0].more == 0)
-        #expect(SessionListPipeline.folds(groups[0]))
-        groups = Self.run(rows) { $0.collapsedGroups = [Self.today] }
-        #expect(groups[0].collapsed && groups[0].sessions.isEmpty && groups[0].total == 9)
+        #expect(groups.map(\.id) == [SessionListPipeline.triageWorkingId, Self.today] && groups[0].sessions.count == 7 && groups[1].sessions.count == 2 && groups[0].more == 0)
+        #expect(SessionListPipeline.folds(groups[0]) && SessionListPipeline.folds(groups[1]))
+        groups = Self.run(rows) { $0.collapsedGroups = [SessionListPipeline.triageWorkingId, Self.today] }
+        #expect(groups[0].collapsed && groups[0].sessions.isEmpty && groups[0].total == 7)
+        #expect(groups[1].collapsed && groups[1].sessions.isEmpty && groups[1].total == 2)
         groups = Self.run(rows) { $0.prefs.groupBy = .status; $0.collapsedGroups = ["status-done"] }
         #expect(groups.map(\.id) == ["status-working", "status-done"])
         #expect(groups[0].sessions.count == 7 && !groups[0].collapsed && groups[1].collapsed && groups[1].total == 2)
@@ -961,7 +972,8 @@ import Testing
         let rows = [Self.chat("idle", ago: 10), Self.chat("unread", ago: 60, status: .unread),
                     Self.chat("waits", ago: 30, status: .needsInput), Self.chat("pin-unread", ago: 90, status: .unread, pinned: true),
                     Self.chat("pin", ago: 20, pinned: true), Self.chat("old-unread", ago: 86_400 * 9, status: .unread)]
-        #expect(Self.run(rows).map(\.id) == ["pinned", Self.today, SessionListPipeline.recentOlderId])
+        // Group By Recent lifts Needs You above Pinned & Dates (no New for You section).
+        #expect(Self.run(rows).map(\.id) == [SessionListPipeline.triageNeedsId, "pinned", Self.today, SessionListPipeline.recentOlderId])
         func run(_ rows: [SessionSummary], _ edit: (inout SessionListInput) -> Void = { _ in }) -> [SessionGroup] {
             Self.run(rows) { $0.prefs.groupBy = .status; edit(&$0) }
         }
@@ -1181,9 +1193,14 @@ extension SessionListPipelineTests {
         }
         func sessions(_ groups: [SessionGroup], _ id: String) -> [String] { groups.first { $0.id == id }?.sessions.map(\.id) ?? [] }
 
-        // Group By Recent: the days hold Home's chats alone; Pinned leaves the project's pin on its page.
-        #expect(Set(Self.recent(run(false))) == ["quiet", "unread", "busy", "asks", "home", "homeNew"])
+        // Group By Recent: triage lifts Needs You (including kept projects) & Working (excluding kept projects);
+        // the dated buckets hold the remaining chats (Home's alone when Site is kept).
+        func triageAndRecent(_ groups: [SessionGroup]) -> [String] {
+            groups.filter { SessionListPipeline.isTriage($0.id) || SessionListPipeline.isRecent($0.id) }.flatMap(\.sessions).map(\.id)
+        }
+        #expect(Set(triageAndRecent(run(false))) == ["quiet", "unread", "busy", "asks", "home", "homeNew"])
         let fresh = run(true)
+        #expect(sessions(fresh, SessionListPipeline.triageNeedsId) == ["asks"])
         #expect(Self.recent(fresh) == ["homeNew", "home"])
         #expect(sessions(fresh, "pinned").isEmpty && sessions(run(false), "pinned") == ["pin"])
         // A pinned chat of the project that waits on the owner still shows (New for You lifts it above Pinned).
@@ -1212,15 +1229,16 @@ extension SessionListPipelineTests {
         let flat = run(true) { $0.prefs.sortBy = .tokens }
         #expect(sessions(flat, SessionListPipeline.flatId) == ["homeNew", "home"] && sessions(flat, "pinned").isEmpty)
 
-        // The chips: New lists the asking chat, not the unread one; Working lists none of the project's. The counts
-        // say the same.
-        #expect(Self.ids(run(true) { $0.statusChip = .new }) == ["homeNew", "asks"])
+        // The chips: Needs You lists the asking chat even from a kept project; New lists only unread (non-waiting);
+        // Working lists none of the kept project's. Counts match strictly.
+        #expect(Self.ids(run(true) { $0.statusChip = .needsYou }) == ["asks"])
+        #expect(Self.ids(run(true) { $0.statusChip = .new }) == ["homeNew"])
         #expect(Self.ids(run(true) { $0.statusChip = .working }).isEmpty)
         #expect(Self.ids(run(false) { $0.statusChip = .working }) == ["busy"])
         var counted = SessionListInput(live: rows, projectsByProfile: Self.projects, projects: entries)
-        #expect(SessionListPipeline.chipCounts(counted) == [.new: 3, .working: 1])
+        #expect(SessionListPipeline.chipCounts(counted) == [.needsYou: 1, .working: 1, .new: 2])
         counted.keptProjects = [Self.site]
-        #expect(SessionListPipeline.chipCounts(counted) == [.new: 2])
+        #expect(SessionListPipeline.chipCounts(counted) == [.needsYou: 1, .new: 1])
 
         // Its own page, and its card under Group By Project: every chat, as before.
         let page = run(true) { $0.prefs.groupBy = .project; $0.prefs.projectFilter = [Self.site] }
@@ -1228,11 +1246,11 @@ extension SessionListPipelineTests {
         #expect(Set(Self.ids(page)) == ["quiet", "unread", "busy", "asks", "pin"])
         counted.prefs.groupBy = .project
         counted.prefs.projectFilter = [Self.site]
-        #expect(SessionListPipeline.chipCounts(counted) == [.new: 2, .working: 1], "on the page the chips count its chats")
+        #expect(SessionListPipeline.chipCounts(counted) == [.needsYou: 1, .working: 1, .new: 1], "on the page the chips count its chats")
         let cards = run(true) { $0.prefs.groupBy = .project; $0.openGroups = ["project-" + Self.site] }
         #expect(cards.first { $0.id == "project-" + Self.site }?.total == 5)
         // Another project kept: nothing here changes.
-        #expect(Set(Self.recent(run(false) { $0.keptProjects = ["/elsewhere"] })) == ["quiet", "unread", "busy", "asks", "home", "homeNew"])
+        #expect(Set(triageAndRecent(run(false) { $0.keptProjects = ["/elsewhere"] })) == ["quiet", "unread", "busy", "asks", "home", "homeNew"])
     }
 
     /// [project-auto-done] Owner 2026-11-20: on a project's page a quiet live chat older than the chosen age (or whose
@@ -1311,20 +1329,73 @@ extension SessionListPipelineTests {
         let unread = Self.chat("unread", ago: 90, status: .unread, cwd: Self.site)
         let quiet = Self.chat("quiet", ago: 120, status: .idle, cwd: Self.site)
 
-        #expect(SessionListPipeline.matches(.new, waiting))
+        #expect(SessionListPipeline.matches(.needsYou, waiting))
+        #expect(!SessionListPipeline.matches(.new, waiting))
         #expect(!SessionListPipeline.matches(.working, waiting))
         #expect(SessionListPipeline.matches(.working, busy))
         #expect(!SessionListPipeline.matches(.new, busy))
+        #expect(SessionListPipeline.matches(.new, unread))
 
         let onlyWaiting = Self.run([waiting, quiet]) {
             $0.projectsByProfile = Self.projects; $0.projects = entries; $0.prefs.groupBy = .project
         }
         let siteGroup = onlyWaiting.first { $0.id == "project-\(Self.site)" }
         #expect(siteGroup?.working == false, "a project with only a waiting chat must not show as working")
+        #expect(siteGroup?.needs == 1 && siteGroup?.digestState == .needsYou && siteGroup?.digestKey == SessionListPipeline.key(waiting))
 
-        // Tab/sidebar badge count includes needsInput chats even when unread == false (matches New chip truth).
+        // Tab/sidebar badge counts: needsYouCount drives the amber badge whenever > 0; unreadCount covers active unread + waiting.
         var waitingRead = waiting
         waitingRead.unread = false
         #expect(SessionList.unreadCount([waitingRead, unread, busy, quiet]) == 2)
+        #expect(SessionList.needsYouCount([waitingRead, unread, busy, quiet]) == 1)
+        #expect(SessionList.needsYouCount([unread, busy, quiet]) == 0)
+    }
+
+    /// Option 2A compact project rows carry strict triage counts and live digest metadata ranking Needs You -> Working -> Ready -> Quiet.
+    @Test func projectCompactRowsComputeTriageCountsAndLiveDigest() {
+        let entries = SessionProjects.menuEntries(Self.projects, order: ["default"])
+        var ask = Self.chat("ask", ago: 300, status: .needsInput, cwd: Self.site)
+        ask.inputDetail = "Approve production migration?"
+        var work = Self.chat("work", ago: 60, status: .working, cwd: Self.site)
+        work.step = "Running integration tests…"
+        let unread = Self.chat("unread", ago: 30, status: .unread, cwd: "/home/hermes/reading")
+        var archived = Self.chat("arch", ago: 600, cwd: Self.site)
+        archived.archived = true
+
+        let groups = Self.run([ask, work, unread], archived: [archived]) {
+            $0.projectsByProfile = Self.projects; $0.projects = entries; $0.prefs.groupBy = .project
+        }
+        let site = groups.first { $0.id == "project-\(Self.site)" }
+        #expect(site?.needs == 1 && site?.busy == 1 && site?.ready == 0)
+        #expect(site?.digestState == .needsYou && site?.digestKey == SessionListPipeline.key(ask))
+        #expect(site?.digestSubtitle == "Approve production migration?")
+
+        let reading = groups.first { $0.id == "project-/home/hermes/reading" }
+        #expect(reading?.needs == 0 && reading?.busy == 0 && reading?.ready == 1)
+        #expect(reading?.digestState == .ready && reading?.digestKey == SessionListPipeline.key(unread))
+
+        // Done status chip surfaces archived chats directly.
+        let done = Self.run([ask, work, unread], archived: [archived]) {
+            $0.projectsByProfile = Self.projects; $0.projects = entries; $0.statusChip = .done
+        }
+        #expect(Self.ids(done) == ["arch"])
+    }
+
+    @Test func displayTitleHidesRawMediaFileLines() {
+        let memo = SessionSummary(id: "m", profile: "default", title: "MEDIA:\"/Users/me/.hermes/voice-1.m4a\"",
+                                  preview: nil, lastActive: nil, source: nil, unread: false, isRunning: false)
+        #expect(SessionListPipeline.displayTitle(memo) == "Voice Memo")
+
+        let imageWithWords = SessionSummary(id: "i", profile: "default", title: "MEDIA:\"/Users/me/photo.png\"",
+                                            preview: "Receipt for January", lastActive: nil, source: nil, unread: false, isRunning: false)
+        #expect(SessionListPipeline.displayTitle(imageWithWords) == "Receipt for January")
+
+        let fileOnly = SessionSummary(id: "f", profile: "default", title: "MEDIA:\"/Users/me/report.pdf\"",
+                                      preview: nil, lastActive: nil, source: nil, unread: false, isRunning: false)
+        #expect(SessionListPipeline.displayTitle(fileOnly) == "Attachment")
+
+        let normal = SessionSummary(id: "n", profile: "default", title: "Kitchen layout",
+                                    preview: "Three quotes", lastActive: nil, source: nil, unread: false, isRunning: false)
+        #expect(SessionListPipeline.displayTitle(normal) == "Kitchen layout")
     }
 }

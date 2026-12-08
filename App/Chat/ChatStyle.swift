@@ -110,11 +110,12 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         chromeBody = uiBody.pointSize
         let body = chatFont(uiBody)
         self.body = body
-        // [type] Calm emphasis (owner 2026-12-07, "learn from it, don't copy"): a bold word in a reply is semibold,
-        // one step above the text, not Bold's two; it reads as a stress, not a shout. Bold Text (`bold`) keeps heavy.
-        bodyBold = bold ? HQFont.face(ofSize: body.pointSize, weight: .heavy) : Self.weighted(body, .semibold)
+        // [type] Calm emphasis: on Mac, medium sits cleanly one gentle step above regular prose without feeling heavy;
+        // iOS keeps semibold. Bold Text (`bold`) keeps heavy.
+        let emphasisWeight: UIFont.Weight = DeviceWord.isMac ? .medium : .semibold
+        bodyBold = bold ? HQFont.face(ofSize: body.pointSize, weight: .heavy) : Self.weighted(body, emphasisWeight)
         bodyItalic = withTraits(body, .traitItalic)
-        bodyBoldItalic = bold ? withTraits(bodyBold, .traitItalic) : Self.weighted(bodyItalic, .semibold)
+        bodyBoldItalic = bold ? withTraits(bodyBold, .traitItalic) : Self.weighted(bodyItalic, emphasisWeight)
         // [mac] Grok Bot's 22 pt lines for 15 pt text: the Mac reads at arm's length, with room to spare.
         // [calm-chat] Slightly roomier 1.36× pitch on iOS/iPad so long structured briefings breathe cleanly.
         bodyLineHeight = (body.pointSize * (DeviceWord.isMac ? 1.45 : 1.36)).rounded(.up)
@@ -127,11 +128,12 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         // [tables] Figures of one width (owner 2026-12-07, "it just needs to be better"): a column of numbers lines up
         // digit under digit.
         table = HQFont.monoDigitFace(ofSize: chatFootnote.pointSize, weight: w(.regular))
-        tableBold = HQFont.monoDigitFace(ofSize: chatFootnote.pointSize, weight: w(.semibold))
+        tableBold = HQFont.monoDigitFace(ofSize: chatFootnote.pointSize, weight: w(DeviceWord.isMac ? .medium : .semibold))
         tableLineHeight = (chatFootnote.pointSize * 1.4).rounded(.up)
-        // [type] Flatter headings: weight carries a heading, size only a little (h1 1.2×, h2 1.1×, h3 the text's own size),
-        // so a reply's heading sits in its text instead of jumping out of it (was 1.25 / 1.125 / 1.0625).
-        headings = [1.2, 1.1, 1.0].map { HQFont.face(ofSize: (body.pointSize * $0).rounded(), weight: w(.semibold)) }
+        // [type] Flatter headings on Mac (1.18× / 1.08× / 1.0×): with font smoothing off, semibold anchors headings
+        // cleanly without looking heavy while inline bold stays at medium.
+        let headingScales: [CGFloat] = DeviceWord.isMac ? [1.18, 1.08, 1.0] : [1.2, 1.1, 1.0]
+        headings = headingScales.map { HQFont.face(ofSize: (body.pointSize * $0).rounded(), weight: w(.semibold)) }
         time = capped(.caption2, 20, tabular: true)
         timeBold = capped(.caption2, 20, weight: .semibold)
         timeLineHeight = (time.pointSize * 1.15).rounded(.up)

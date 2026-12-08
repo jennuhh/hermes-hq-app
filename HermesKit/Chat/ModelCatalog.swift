@@ -8,6 +8,18 @@ nonisolated struct ModelCapabilities: Hashable, Sendable {
     var reasoning: Bool?
     var canDisableReasoning: Bool?
     var daybreak: Bool? = nil
+    var ultrafast: Bool? = nil
+    /// [v1.0.0] Model context window in tokens (`ModelCapabilities.context_window`).
+    var contextWindow: Int? = nil
+    /// [v1.0.0] Explicit reasoning effort levels advertised by the model (`ModelCapabilities.reasoning_efforts`).
+    var reasoningEfforts: [String]? = nil
+
+    /// Normalized non-empty reasoning efforts when advertised by the gateway (nil when absent so callers use standard choices).
+    var supportedReasoningEfforts: [String]? {
+        guard let efforts = reasoningEfforts else { return nil }
+        let cleaned = efforts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return cleaned.isEmpty ? nil : cleaned
+    }
 }
 
 nonisolated struct ModelProviderRow: Hashable, Sendable {
@@ -64,7 +76,10 @@ nonisolated struct ModelOptions: Hashable, Sendable {
             for (id, value) in row["capabilities"]?.object ?? [:] {
                 caps[id] = ModelCapabilities(fast: value["fast"]?.bool, reasoning: value["reasoning"]?.bool,
                                              canDisableReasoning: value["can_disable_reasoning"]?.bool,
-                                             daybreak: value["daybreak"]?.bool)
+                                             daybreak: value["daybreak"]?.bool,
+                                             ultrafast: value["ultrafast"]?.bool,
+                                             contextWindow: value["context_window"]?.int.flatMap { $0 > 0 ? $0 : nil },
+                                             reasoningEfforts: value["reasoning_efforts"]?.array?.compactMap(\.string))
             }
             var out = ModelProviderRow(slug: slug, name: row["name"]?.string ?? "",
                                        models: (row["models"]?.array ?? []).compactMap(\.string),

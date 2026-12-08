@@ -160,9 +160,36 @@ nonisolated struct TerminalBackend: Sendable, Hashable, Identifiable {
 
 // MARK: - Connectors (§5)
 
+/// [v1.0.0] MCP tool hints (`McpToolAnnotations` in OpenRPC `McpProbeTool`).
+nonisolated struct McpToolAnnotations: Sendable, Hashable {
+    var readOnlyHint: Bool? = nil
+    var destructiveHint: Bool? = nil
+    var idempotentHint: Bool? = nil
+    var openWorldHint: Bool? = nil
+
+    static func read(_ value: JSONValue?) -> McpToolAnnotations? {
+        guard let obj = value?.object else { return nil }
+        let parsed = McpToolAnnotations(
+            readOnlyHint: obj["readOnlyHint"]?.bool,
+            destructiveHint: obj["destructiveHint"]?.bool,
+            idempotentHint: obj["idempotentHint"]?.bool,
+            openWorldHint: obj["openWorldHint"]?.bool
+        )
+        if parsed.readOnlyHint == nil, parsed.destructiveHint == nil,
+           parsed.idempotentHint == nil, parsed.openWorldHint == nil {
+            return nil
+        }
+        return parsed
+    }
+}
+
 nonisolated struct McpTool: Sendable, Hashable, Identifiable {
     var name: String
     var description: String
+    /// [v1.0.0] Schema size in characters (`McpProbeTool.schema_chars`).
+    var schemaChars: Int? = nil
+    /// [v1.0.0] Optional behavioral hints (`McpProbeTool.annotations`).
+    var annotations: McpToolAnnotations? = nil
     var id: String { name }
 }
 
@@ -172,6 +199,8 @@ nonisolated struct McpProbe: Sendable, Hashable {
     var error: String?
     var oauthNeeded: Bool
     var oauthTokensPresent: Bool? = nil
+    var prompts: Int? = nil
+    var resources: Int? = nil
 
     /// True only when the probe failed for missing OAuth credentials. Hermes's `mcp.servers.test` sets
     /// `oauth_needed: true` on every `auth: oauth` server even when `ok: true` and `oauth_tokens_present: true`.
@@ -180,10 +209,36 @@ nonisolated struct McpProbe: Sendable, Hashable {
     static func read(_ value: JSONValue) -> McpProbe {
         McpProbe(ok: value["ok"]?.bool ?? false,
                  tools: (value["tools"]?.array ?? []).compactMap { row in
-                     RosterText.trimmed(row["name"]).map { McpTool(name: $0, description: RosterText.text(row["description"])) }
+                     RosterText.trimmed(row["name"]).map {
+                         McpTool(name: $0, description: RosterText.text(row["description"]),
+                                 schemaChars: row["schema_chars"]?.int,
+                                 annotations: McpToolAnnotations.read(row["annotations"]))
+                     }
                  },
                  error: RosterText.trimmed(value["error"]), oauthNeeded: value["oauth_needed"]?.bool ?? false,
-                 oauthTokensPresent: value["oauth_tokens_present"]?.bool)
+                 oauthTokensPresent: value["oauth_tokens_present"]?.bool,
+                 prompts: value["prompts"]?.int,
+                 resources: value["resources"]?.int)
+    }
+}
+
+/// [v1.0.0] Snapshot returned by REST MCP dashboard OAuth routes
+/// (`POST /api/mcp/servers/{name:path}/auth`, `GET /api/mcp/oauth/flows/{flow_id}?profile=...`).
+nonisolated struct McpDashboardOAuthFlow: Sendable, Hashable {
+    var flowId: String
+    var status: String
+    var authorizationURL: String?
+    var error: String?
+    var tools: [String]
+
+    static func read(_ value: JSONValue) -> McpDashboardOAuthFlow {
+        McpDashboardOAuthFlow(
+            flowId: RosterText.trimmed(value["flow_id"]) ?? RosterText.trimmed(value["id"]) ?? "",
+            status: RosterText.trimmed(value["status"]) ?? "pending",
+            authorizationURL: RosterText.trimmed(value["authorization_url"]) ?? RosterText.trimmed(value["auth_url"]),
+            error: RosterText.trimmed(value["error"]) ?? RosterText.trimmed(value["error_message"]),
+            tools: (value["tools"]?.array ?? []).compactMap { $0.string ?? RosterText.trimmed($0["name"]) }
+        )
     }
 }
 
@@ -316,6 +371,33 @@ nonisolated struct PluginInfo: Sendable, Hashable, Identifiable {
     }
 }
 
+/// [v1.0.0] One row of `plugins.manage { action: "check" }` (`PluginCheckRow`).
+nonisolated struct PluginCheckRow: Sendable, Hashable, Identifiable {
+    var name: String
+    var pluginClass: String
+    var current: String?
+    var latest: String?
+    var updateAvailable: Bool?
+    var needsFixing: String?
+    var minHermes: String?
+    var reason: String
+    var id: String { name }
+
+    static func read(_ value: JSONValue) -> PluginCheckRow? {
+        guard let name = RosterText.trimmed(value["name"]) else { return nil }
+        return PluginCheckRow(
+            name: name,
+            pluginClass: RosterText.trimmed(value["class"]) ?? "",
+            current: RosterText.trimmed(value["current"]),
+            latest: RosterText.trimmed(value["latest"]),
+            updateAvailable: value["update_available"]?.bool,
+            needsFixing: RosterText.trimmed(value["needs_fixing"]),
+            minHermes: RosterText.trimmed(value["min_hermes"]),
+            reason: RosterText.text(value["reason"])
+        )
+    }
+}
+
 /// One `plugins.manage` call. Which params each action takes is fixed here so a wrong combination cannot be built
 /// (V:store/agent-plugins.ts:158, 207, 306, 376, 412, 466).
 nonisolated enum PluginAction: Sendable, Equatable {
@@ -327,6 +409,8 @@ nonisolated enum PluginAction: Sendable, Equatable {
     /// [find-plugins] A Hermes catalog plugin by its catalog name: Hermes installs the commit Nous reviewed.
     case installCatalog(name: String, enable: Bool)
     case settings(key: String, values: [String: JSONValue])
+    /// [v1.0.0] Checks installed plugins for updates / compatibility issues (`plugins.manage { action: "check" }`).
+    case check
 
     func params(profile: String) -> JSONValue {
         var out: [String: JSONValue] = ["profile": .string(profile)]
@@ -346,6 +430,8 @@ nonisolated enum PluginAction: Sendable, Equatable {
             out["action"] = "install"; out["catalog_name"] = .string(name); out["enable"] = .bool(enable)
         case .settings(let key, let values):
             out["action"] = "settings"; out["key"] = .string(key); out["values"] = .object(values)
+        case .check:
+            out["action"] = "check"
         }
         return .object(out)
     }
@@ -379,6 +465,8 @@ nonisolated struct PluginResult: Sendable, Hashable {
     /// [update-consent-match] The same findings as Hermes reported them, for the add-on to compare with what Hermes's
     /// own terminal update prints before its "Update anyway?" (hermes-hq-push 0.9.58).
     var scanFound: [PluginScanFinding] = []
+    /// [v1.0.0] Per-plugin check rows returned by `plugins.manage { action: "check" }`.
+    var checkResults: [PluginCheckRow] = []
 
     var needsRestart: Bool { restartRequired && !gatewayReloaded }
 
@@ -393,7 +481,8 @@ nonisolated struct PluginResult: Sendable, Hashable {
                          guard let what = RosterText.trimmed(finding["description"]) ?? RosterText.trimmed(finding["category"]) else { return nil }
                          return RosterText.trimmed(finding["file"]).map { "\(what) (\($0))" } ?? what
                      },
-                     scanFound: (value["scan_findings"]?.array ?? []).map(PluginScanFinding.read))
+                     scanFound: (value["scan_findings"]?.array ?? []).map(PluginScanFinding.read),
+                     checkResults: (value["check_results"]?.array ?? []).compactMap(PluginCheckRow.read))
     }
 }
 

@@ -14,6 +14,12 @@ extension CapabilitiesStore {
         segment.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#%"))) ?? segment
     }
 
+    /// Encodes a slash-delimited server path segment by segment so plugin MCP names containing `/` match
+    /// FastAPI `{name:path}` routes (`POST /api/mcp/servers/{name:path}/auth`).
+    nonisolated static func encodePath(_ path: String) -> String {
+        path.split(separator: "/", omittingEmptySubsequences: false).map { encode(String($0)) }.joined(separator: "/")
+    }
+
     private func rest(_ method: String, _ path: String, _ profile: String, extra: [URLQueryItem] = [], body: JSONValue? = nil) async throws -> JSONValue {
         let data = try await client.rest(method, path, query: query(profile, extra), body: body.flatMap { try? $0.encoded() })
         return data.isEmpty ? .null : try JSONValue.parseFast(data)
@@ -175,8 +181,16 @@ extension CapabilitiesStore {
         }
     }
 
-    func mcpTest(_ name: String, profile: String) async throws -> McpProbe {
-        McpProbe.read(try await client.call("mcp.servers.test", ["profile": .string(profile), "name": .string(name)], timeout: .seconds(60)))
+    /// Probes an MCP server (`mcp.servers.test`). When `refresh == true` (Hermes v1.0.0+), forces a live re-probe
+    /// instead of returning cached live tools; falls back cleanly without `refresh` on older gateways that reject unknown keys.
+    func mcpTest(_ name: String, profile: String, refresh: Bool = false) async throws -> McpProbe {
+        var params: [String: JSONValue] = ["profile": .string(profile), "name": .string(name)]
+        if refresh { params["refresh"] = .bool(true) }
+        do {
+            return McpProbe.read(try await client.call("mcp.servers.test", .object(params), timeout: .seconds(60)))
+        } catch let error as RPCError where refresh && error.code == 4000 {
+            return McpProbe.read(try await client.call("mcp.servers.test", ["profile": .string(profile), "name": .string(name)], timeout: .seconds(60)))
+        }
     }
 
     /// The server's own entry from `GET /api/config` (`mcp_servers[name]`); the rest of the body is dropped at once.
@@ -192,11 +206,48 @@ extension CapabilitiesStore {
         return entry
     }
 
-    /// §5.5-b: read the entry fresh, apply the rules, remove, add; one rollback when the add fails. All inside the
-    /// bot's serial queue so no other write of this app lands in between.
+    /// [v1.0.0] Atomic per-server include/exclude tool filter (`PUT /api/mcp/servers/{name}/tools`), supported for both
+    /// config and plugin MCP servers.
+    @discardableResult
+    func setMcpToolFilter(_ name: String, include: [String]?, exclude: [String]?, profile: String) async throws -> JSONValue {
+        try refuse("Couldn’t Save")
+        return try await serial(profile) { [self] in
+            var body: [String: JSONValue] = ["profile": .string(profile)]
+            if let include { body["include"] = .array(include.map(JSONValue.string)) }
+            if let exclude { body["exclude"] = .array(exclude.map(JSONValue.string)) }
+            let result = try await rest("PUT", "/api/mcp/servers/\(Self.encode(name))/tools", profile, body: .object(body))
+            await reloadMcp()
+            return result
+        }
+    }
+
+    /// §5.5-b: tries atomic `PUT /api/mcp/servers/{name}/tools` first (v1.0.0, supports both config and plugin MCP
+    /// servers without risking a dropped connector), falling back to legacy remove-then-add only on HTTP 404/405.
     func saveToolRules(_ name: String, disabled: [String], discovered: [String], profile: String) async throws -> ToolRulesOutcome {
-        try await saveToolEntry(name, profile: profile) { old in
-            McpToolFilter.setDisabled(old, disabled: disabled, discovered: discovered)
+        try refuse("Couldn’t Save")
+        return try await serial(profile) { [self] in
+            let old = try await mcpEntry(name, profile: profile)
+            let filter: (include: [String]?, exclude: [String]?)
+            if let old {
+                let new = McpToolFilter.setDisabled(old, disabled: disabled, discovered: discovered)
+                if new == old { return .unchanged }
+                filter = McpToolFilter.read(new)
+            } else {
+                filter = (nil, disabled.isEmpty ? nil : disabled)
+            }
+            var body: [String: JSONValue] = ["profile": .string(profile)]
+            if let include = filter.include { body["include"] = .array(include.map(JSONValue.string)) }
+            if let exclude = filter.exclude { body["exclude"] = .array(exclude.map(JSONValue.string)) }
+            do {
+                _ = try await rest("PUT", "/api/mcp/servers/\(Self.encode(name))/tools", profile, body: .object(body))
+                await reloadMcp()
+                return .saved
+            } catch let error as HTTPError where error.status == 404 || error.status == 405 {
+                guard let old else { return .gone }
+                return try await saveToolEntryLocked(name, old: old, profile: profile) { current in
+                    McpToolFilter.setDisabled(current, disabled: disabled, discovered: discovered)
+                }
+            }
         }
     }
 
@@ -214,45 +265,58 @@ extension CapabilitiesStore {
     }
 
     /// Saves granular per-tool connector permissions (Always allow / Auto-review / Needs approval / Blocked) atomically.
+    /// For plugin MCP servers (absent from `config.yaml` `mcp_servers`) with only on/blocked states, delegates to v1.0.0
+    /// `PUT /api/mcp/servers/{name}/tools`.
     func saveToolPolicies(_ name: String, permissions: [String: McpToolPermission], discovered: [String], profile: String) async throws -> ToolRulesOutcome {
-        try await saveToolEntry(name, profile: profile) { old in
-            McpToolFilter.setPermissions(old, permissions: permissions, discovered: discovered)
+        try refuse("Couldn’t Save")
+        return try await serial(profile) { [self] in
+            if let old = try await mcpEntry(name, profile: profile) {
+                return try await saveToolEntryLocked(name, old: old, profile: profile) { current in
+                    McpToolFilter.setPermissions(current, permissions: permissions, discovered: discovered)
+                }
+            }
+            let blocked = discovered.filter { permissions[$0] == .blocked }
+            var body: [String: JSONValue] = ["profile": .string(profile)]
+            if !blocked.isEmpty { body["exclude"] = .array(blocked.map(JSONValue.string)) }
+            do {
+                _ = try await rest("PUT", "/api/mcp/servers/\(Self.encode(name))/tools", profile, body: .object(body))
+                await reloadMcp()
+                return .saved
+            } catch let error as HTTPError where error.status == 404 || error.status == 405 {
+                return .gone
+            }
         }
     }
 
-    private func saveToolEntry(_ name: String, profile: String, transform: @Sendable @escaping (JSONValue) -> JSONValue) async throws -> ToolRulesOutcome {
-        try refuse("Couldn’t Save")
-        return try await serial(profile) { [self, client] in
-            guard let old = try await mcpEntry(name, profile: profile) else { return .gone }
-            guard !McpToolFilter.looksRedacted(old) else {
-                throw BotWriteError(title: "Couldn’t Save", reason: "This connector’s tool list can be changed on \(HostWord.phrase).")
-            }
-            let new = transform(old)
-            if new == old { return .unchanged }
-            // Kept until the connector is known to be back, so a save cut off between the two calls is repaired on
-            // the next Connectors read (`recoverConnectors`).
-            toolRuleVault?.put(ToolRuleMarker(profile: profile, name: name, entry: old, at: Date()))
+    private func saveToolEntryLocked(_ name: String, old: JSONValue, profile: String, transform: @Sendable @escaping (JSONValue) -> JSONValue) async throws -> ToolRulesOutcome {
+        guard !McpToolFilter.looksRedacted(old) else {
+            throw BotWriteError(title: "Couldn’t Save", reason: "This connector’s tool list can be changed on \(HostWord.phrase).")
+        }
+        let new = transform(old)
+        if new == old { return .unchanged }
+        // Kept until the connector is known to be back, so a save cut off between the two calls is repaired on
+        // the next Connectors read (`recoverConnectors`).
+        toolRuleVault?.put(ToolRuleMarker(profile: profile, name: name, entry: old, at: Date()))
+        do {
+            _ = try await client.call("mcp.servers.remove", ["profile": .string(profile), "name": .string(name)], timeout: .seconds(30))
+        } catch let error as RPCError {
+            toolRuleVault?.remove(profile: profile, name: name)   // the gateway answered no: nothing was removed
+            throw error
+        }
+        do {
+            _ = try await client.call("mcp.servers.add", ["profile": .string(profile), "name": .string(name), "config": new], timeout: .seconds(30))
+        } catch {
+            let reason = Self.detail(error)
             do {
-                _ = try await client.call("mcp.servers.remove", ["profile": .string(profile), "name": .string(name)], timeout: .seconds(30))
-            } catch let error as RPCError {
-                toolRuleVault?.remove(profile: profile, name: name)   // the gateway answered no: nothing was removed
-                throw error
-            }
-            do {
-                _ = try await client.call("mcp.servers.add", ["profile": .string(profile), "name": .string(name), "config": new], timeout: .seconds(30))
-            } catch {
-                let reason = Self.detail(error)
-                do {
-                    _ = try await client.call("mcp.servers.add", ["profile": .string(profile), "name": .string(name), "config": old], timeout: .seconds(30))
-                } catch { return .lost(reason) }   // the marker stays: the next read tries again
-                toolRuleVault?.remove(profile: profile, name: name)
-                await reloadMcp()
-                return .rolledBack(reason)
-            }
+                _ = try await client.call("mcp.servers.add", ["profile": .string(profile), "name": .string(name), "config": old], timeout: .seconds(30))
+            } catch { return .lost(reason) }   // the marker stays: the next read tries again
             toolRuleVault?.remove(profile: profile, name: name)
             await reloadMcp()
-            return .saved
+            return .rolledBack(reason)
         }
+        toolRuleVault?.remove(profile: profile, name: name)
+        await reloadMcp()
+        return .saved
     }
 
     /// Lines of a gateway log file. Throws `HTTPError` 400/404 when the gateway keeps no such file.
@@ -287,6 +351,22 @@ extension CapabilitiesStore {
     func oauthCancel(_ name: String, session: String, profile: String) async {
         _ = try? await client.call("mcp.servers.oauth.cancel", ["profile": .string(profile), "name": .string(name),
                                                                 "session_id": .string(session)], timeout: .seconds(10))
+    }
+
+    /// [v1.0.0] Starts a REST dashboard MCP OAuth flow (`POST /api/mcp/servers/{name:path}/auth?profile=...`),
+    /// preserving `/` separators for plugin MCP server names.
+    func mcpDashboardAuthStart(_ name: String, profile: String) async throws -> McpDashboardOAuthFlow {
+        McpDashboardOAuthFlow.read(try await rest("POST", "/api/mcp/servers/\(Self.encodePath(name))/auth", profile))
+    }
+
+    /// [v1.0.0] Polls a profile-scoped REST MCP OAuth flow (`GET /api/mcp/oauth/flows/{flow_id}?profile=...`).
+    func mcpDashboardAuthStatus(_ flowId: String, profile: String) async throws -> McpDashboardOAuthFlow {
+        McpDashboardOAuthFlow.read(try await rest("GET", "/api/mcp/oauth/flows/\(Self.encode(flowId))", profile))
+    }
+
+    /// [v1.0.0] Cancels a profile-scoped REST MCP OAuth flow (`DELETE /api/mcp/oauth/flows/{flow_id}?profile=...`).
+    func mcpDashboardAuthCancel(_ flowId: String, profile: String) async {
+        _ = try? await rest("DELETE", "/api/mcp/oauth/flows/\(Self.encode(flowId))", profile)
     }
 
     // MARK: Plugins (§9)
@@ -384,6 +464,17 @@ extension CapabilitiesStore {
         }
         return try await serial(profile) { [client] in
             PluginResult.read(try await client.call("plugins.manage", action.params(profile: profile), timeout: action.timeout))
+        }
+    }
+
+    /// [v1.0.0] Checks installed plugins for available updates & compatibility notices (`plugins.manage { action: "check" }`).
+    /// Read-only check; returns `[]` cleanly when the gateway lacks `check` (RPC -32601 / 4000).
+    func checkPlugins(_ profile: String) async throws -> [PluginCheckRow] {
+        do {
+            let value = try await client.call("plugins.manage", PluginAction.check.params(profile: profile), timeout: .seconds(60))
+            return (value["check_results"]?.array ?? []).compactMap(PluginCheckRow.read)
+        } catch let error as RPCError where error.code == -32601 || error.code == 4000 {
+            return []
         }
     }
 }

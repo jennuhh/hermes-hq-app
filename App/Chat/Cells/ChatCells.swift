@@ -582,11 +582,18 @@ final class BubbleShapeView: UIView {
         let isBot = fill == ChatPalette.botBubble
         let isUser = fill == ChatPalette.meBubble
         #if targetEnvironment(macCatalyst)
-        // [mac-inside-glass] On the Mac's canvas, replies take Sand's neutral fill + crisp 1px hairline rim.
-        if isBot, traitCollection[MacGlassCanvasTrait.self], MacGlassShell.clearCanvas(traitCollection) {
+        // [mac-inside-glass] [type-mac-light] On Mac default/glass canvases, bot replies take a whisper-light fill with
+        // no heavy box outline (Increase Contrast falls through below to keep its accessibility edge).
+        let highContrast = traitCollection.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+        let macDefaultBot = isBot && !highContrast && (
+            (traitCollection[MacGlassCanvasTrait.self] && MacGlassShell.clearCanvas(traitCollection))
+            || ThemeTable.set(generation: traitCollection[ThemeGenerationTrait.self]).isDefaultSkin
+        )
+        if macDefaultBot {
             shapeLayer.fillColor = MacGlassShell.replyFrostColor.resolvedColor(with: traitCollection).cgColor
-            shapeLayer.lineWidth = HQShape.pixel(traitCollection.displayScale)
-            shapeLayer.strokeColor = MacGlassShell.replyFrostEdge.resolvedColor(with: traitCollection).cgColor
+            let edge = MacGlassShell.replyFrostEdge.resolvedColor(with: traitCollection)
+            shapeLayer.lineWidth = edge.cgColor.alpha > 0.001 ? HQShape.pixel(traitCollection.displayScale) : 0
+            shapeLayer.strokeColor = edge.cgColor.alpha > 0.001 ? edge.cgColor : nil
             return
         }
         #endif
@@ -600,15 +607,20 @@ final class BubbleShapeView: UIView {
             shapeLayer.lineWidth = replyLineWidth
             shapeLayer.strokeColor = line.cgColor
         } else if isUser || isBot {
-            shapeLayer.lineWidth = HQShape.pixel(traitCollection.displayScale)
             #if targetEnvironment(macCatalyst)
             let botEdge = MacGlassShell.replyFrostEdge.resolvedColor(with: traitCollection)
+            let showStroke = isUser || botEdge.cgColor.alpha > 0.001
+            shapeLayer.lineWidth = showStroke ? HQShape.pixel(traitCollection.displayScale) : 0
+            shapeLayer.strokeColor = showStroke ? (isUser
+                ? UIColor(white: 1, alpha: dark ? 0.11 : 0.15)
+                : botEdge).cgColor : nil
             #else
+            shapeLayer.lineWidth = HQShape.pixel(traitCollection.displayScale)
             let botEdge = ChatPalette.strokeSecondary.resolvedColor(with: traitCollection)
-            #endif
             shapeLayer.strokeColor = (isUser
                 ? UIColor(white: 1, alpha: dark ? 0.11 : 0.15)
                 : botEdge).cgColor
+            #endif
         } else {
             shapeLayer.lineWidth = 0
             shapeLayer.strokeColor = nil

@@ -1263,8 +1263,44 @@ final class LiveChatSession: ChatSessionModel {
         if let usage = SessionUsage.decodePayload(result) {
             menus.usage = SessionUsage.merge(previous: menus.usage, next: usage)
         }
+        applyQueueHeld(from: result) // [v1.0.0] Stop-hold queue (`queue_held` on CanonicalSnapshot)
         activityBound(result)        // [activity] bind the runtime id in the ActivityStore, apply `todo_state`
         mirrorReactionsSwitch()      // Message Reactions: the bot learns the switch once it has been used
+    }
+
+    /// [v1.0.0] Tracks whether the backend advertises `queue_held` (proving `hold_queue` / `prompt.resume_queue` support).
+    private(set) var queueHoldSupported = false
+    private(set) var serverQueueHeld = false
+
+    func applyQueueHeld(from snapshot: JSONValue) {
+        guard let held = snapshot["queue_held"]?.bool else { return }
+        queueHoldSupported = true
+        serverQueueHeld = held
+        if held {
+            isQueueParked = true
+            changes.markState()
+        }
+    }
+
+    /// [v1.0.0] Releases a server-held queue (`prompt.resume_queue`) after a Stop with `hold_queue: true`.
+    func resumeServerQueue() {
+        guard queueHoldSupported || serverQueueHeld, let rid = runtimeSessionId else {
+            serverQueueHeld = false
+            return
+        }
+        serverQueueHeld = false
+        var params: [String: JSONValue] = ["session_id": .string(rid)]
+        if let profileParam { params["profile"] = .string(profileParam) }
+        let client = self.client
+        Task { [weak self] in
+            do {
+                _ = try await client.call("prompt.resume_queue", .object(params), timeout: .seconds(15))
+            } catch let error as RPCError where error.code == -32601 {
+                self?.queueHoldSupported = false
+            } catch {
+                AppLog.swallowed("send", "prompt.resume_queue", error)
+            }
+        }
     }
 
     // MARK: Send (04 §2)
@@ -2204,8 +2240,10 @@ final class LiveChatSession: ChatSessionModel {
         guard let rid = runtimeSessionId else { return }
         var params: [String: JSONValue] = ["session_id": .string(rid)]
         if let profileParam { params["profile"] = .string(profileParam) }
+        if queueHoldSupported { params["hold_queue"] = .bool(true) }
         do {
             _ = try await client.call("session.interrupt", .object(params), timeout: interruptTimeout)
+            if queueHoldSupported && !queuedMessages.isEmpty { serverQueueHeld = true }
             AppLog.trace("turn", "stop: interrupt accepted on rt \(AppLog.tag(rid))")
         } catch let error as RPCError where error.code == 4064 {
             AppLog.note("turn", "stop: 4064 profile gone, settled")

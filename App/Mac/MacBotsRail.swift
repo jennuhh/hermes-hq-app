@@ -483,7 +483,8 @@ final class MacRailHead: UIControl {
             backgroundColor = MacSelection.fill(selected: isMarked, pressed: isHighlighted, in: .sidebar) ?? (hovered ? MacSidebar.rowHover : .clear)
             layer.cornerRadius = MacSelection.radius
             MacSelection.lens(self, on: isMarked)   // [mac-inside-glass]
-            name.font = MacSidebar.font(MacBotsRail.nameSize, weight: unread ? .semibold : MacSidebar.scheme.markedWeight)
+            // [type-mac-light] Resting bot names stay regular; selected and unread both step up calmly to medium (matching Sessions).
+            name.font = MacSidebar.font(MacBotsRail.nameSize, weight: (unread || isMarked) ? MacSidebar.scheme.markedWeight : .regular)
             status.font = MacSidebar.font(MacSidebar.tidy ? MacSidebar.scheme.status : 13)
             // Mac polish #52: the accent word on the open row's accent mark read at about 3:1; there it takes the label's.
             status.textColor = isMarked ? HQPalette.label : waits ? HQPalette.orange : HQPalette.tint
@@ -491,7 +492,7 @@ final class MacRailHead: UIControl {
         }
         tile.backgroundColor = isMarked ? Self.tileFill : isHighlighted ? MacSelection.grey : hovered ? Self.hoverFill : .clear
         let type = MacSidebar.scheme
-        name.font = MacSidebar.font(type.railHead, weight: type.markedWeight)
+        name.font = MacSidebar.font(type.railHead, weight: isMarked ? type.markedWeight : .regular)
         name.minimumScaleFactor = MacSidebar.shrink(name.font, least: type.railHeadLeast / type.railHead)   // Mac polish #54
     }
 
@@ -802,16 +803,16 @@ final class MacSidebarHeading: UIControl {
         button.accessibilityLabel = actionLabel
         button.toolTip = actionLabel
         button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { done in done(menu()) }])
-        button.setImage(UIImage(systemName: "plus", withConfiguration: MacGlyph.close(weight: .semibold)), for: .normal)
+        button.setImage(UIImage(systemName: "plus", withConfiguration: MacGlyph.close(weight: .medium)), for: .normal)
         button.tintColor = hovered ? HQPalette.label : HQPalette.label2
     }
 
     func recolor() {
-        label.font = MacSidebar.font(MacSidebar.sized(13.5, MacSidebar.scheme.heading), weight: .semibold)
+        label.font = MacSidebar.font(MacSidebar.sized(13.5, MacSidebar.scheme.heading), weight: .medium)
         // One drawing, turned: down while the group is open, to the side folded (`showFold` turns it in a click).
         chevron.image = UIImage(systemName: "chevron.down",
-                                withConfiguration: MacGlyph.close(weight: .semibold))
-        addButton?.setImage(UIImage(systemName: "plus", withConfiguration: MacGlyph.close(weight: .semibold)), for: .normal)
+                                withConfiguration: MacGlyph.close(weight: .medium))
+        addButton?.setImage(UIImage(systemName: "plus", withConfiguration: MacGlyph.close(weight: .medium)), for: .normal)
         tint()
         showFold(animated: false)
         accessibilityLabel = title

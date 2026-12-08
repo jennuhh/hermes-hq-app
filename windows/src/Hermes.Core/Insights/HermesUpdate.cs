@@ -62,6 +62,13 @@ public sealed class HermesUpdate
     public GatewayActionRun? Action { get; private set; }
     public HermesUpdateProgress Progress { get; private set; } = new();
     public DateTimeOffset? WorkStarted { get; private set; }
+    /// [v1.0.0] Active work reported pre-flight (`GET /api/hermes/update/active-work`) or during status polls.
+    public HermesUpdateActiveWork ActiveWork { get; private set; } = HermesUpdateActiveWork.Empty;
+    /// [v1.0.0] Server-assigned action id returned by `POST /api/hermes/update` or status polls.
+    public string? ActionId { get; private set; }
+
+    public bool CanCancelUpdate => Kind == HermesUpdateKind.Gateway && Phase == PhaseKind.Working && Progress.CanCancel && !Progress.Cancelling;
+    public bool CanEscalateForce => Kind == HermesUpdateKind.Gateway && Phase == PhaseKind.Working && Progress.WaitingForIdle && !Progress.Cancelling;
 
     private readonly HermesUpdateApi? _api;
     private readonly Func<string, string> _botName;
@@ -163,6 +170,8 @@ public sealed class HermesUpdate
             Finish(new HermesUpdateEnd.CantUpdateHere(HermesInstallWords.Method(check.InstallMethod) ?? check.Message ?? NotInPlace, check.Command));
         else
         {
+            try { ActiveWork = await api.ActiveWorkAsync(); }
+            catch (Exception) { ActiveWork = HermesUpdateActiveWork.Empty; }
             var started = Steps.FirstOrDefault()?.Started;
             Steps = [.. Gateway.Select(id => new Step(id, Title(id)) { Detail = Plan(id) })];
             Steps[0].State = HermesUpdateStepState.Done;
@@ -170,6 +179,11 @@ public sealed class HermesUpdate
             Steps[0].Finished = DateTimeOffset.Now;
             Steps[0].Detail = null;
             if (check.RollbackTo is { } held) Note = $"This moves {Name} back to release {held}.";
+            else if (ActiveWork.IsBusy)
+            {
+                var count = Math.Max(ActiveWork.Count, ActiveWork.Items.Count);
+                Note = $"{count} active {(count == 1 ? "task is" : "tasks are")} running — Hermes will wait for them unless forced.";
+            }
             Phase = PhaseKind.Asking;
             Notify();
         }
@@ -182,7 +196,10 @@ public sealed class HermesUpdate
         [CloudUpdateStepId.Ask, CloudUpdateStepId.Reinstall, CloudUpdateStepId.Answer, CloudUpdateStepId.Version];
 
     /// The sheet's Update.
-    public void Confirm()
+    public void Confirm() => Confirm(force: false);
+
+    /// The sheet's Update (pass `force: true` on v1.0.0 gateways to skip waiting for active turns).
+    public void Confirm(bool force)
     {
         if (Phase != PhaseKind.Asking) return;
         if (Kind == HermesUpdateKind.Cloud)
@@ -199,9 +216,32 @@ public sealed class HermesUpdate
         WorkStarted = DateTimeOffset.Now;
         Begin(async () =>
         {
-            try { return await api.StartAsync(); }
+            try
+            {
+                var started = await api.StartDetailedAsync(force: force);
+                ActionId = started.ActionId;
+                return started.Name;
+            }
             catch (HermesUpdateRefusal r) { _refusal = r; throw; }
         });
+    }
+
+    /// [v1.0.0] Escalates a waiting update to force-stop active work (`POST /api/hermes/update` `{escalate: true}`).
+    public async Task EscalateForceAsync(CancellationToken ct = default)
+    {
+        if (_api is not { } api) return;
+        var res = await api.StartDetailedAsync(force: true, escalate: true, actionId: Progress.ActionId ?? ActionId, ct: ct);
+        if (res.ActionId != null) ActionId = res.ActionId;
+        Notify();
+    }
+
+    /// [v1.0.0] Cancels an in-flight update while it is still pre-commit (`POST /api/hermes/update/cancel`).
+    public async Task<HermesUpdateCancelResult> CancelUpdateAsync(CancellationToken ct = default)
+    {
+        if (_api is not { } api) return new HermesUpdateCancelResult(false, false);
+        var res = await api.CancelAsync(Progress.ActionId ?? ActionId, ct);
+        Notify();
+        return res;
     }
 
     /// What Nous reports while a `HermesUpdateKind.Cloud` update runs (`HermesUpdate.cloud(_:)`).

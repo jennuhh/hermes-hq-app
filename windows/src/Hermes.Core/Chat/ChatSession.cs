@@ -134,6 +134,40 @@ public sealed partial class ChatSession : IAsyncDisposable
     public event Action<JsonNode>? InfoChanged;
     /// [v0.23.6] Epoch seconds until this session's prompt cache stays warm (`cache_warm_until` / `prompt_cache_warm_until`).
     public double? CacheWarmUntil { get; private set; }
+    /// [v1.0.0] True once a snapshot advertises `queue_held` (proving `session.interrupt hold_queue` + `prompt.resume_queue`).
+    public bool QueueHoldSupported { get; private set; }
+    /// [v1.0.0] True when the server holds queued prompts after a Stop until resumed or a new message arrives.
+    public bool ServerQueueHeld { get; private set; }
+
+    public void ApplyQueueHeld(JsonNode? snapshot)
+    {
+        if (snapshot is not JsonObject obj || !obj.ContainsKey("queue_held") || obj.Bool("queue_held") is not { } held) return;
+        QueueHoldSupported = true;
+        ServerQueueHeld = held;
+    }
+
+    /// [v1.0.0] Releases queued input held on the server (`prompt.resume_queue`). Returns false on older gateways (-32601).
+    public async Task<bool> ResumeQueueAsync(CancellationToken ct = default)
+    {
+        var rid = _runtimeId;
+        ServerQueueHeld = false;
+        if (!QueueHoldSupported || string.IsNullOrEmpty(rid)) return false;
+        try
+        {
+            await _client.Rpc.RequestAsync("prompt.resume_queue",
+                new JsonObject { ["session_id"] = rid, ["profile"] = Profile }, TimeSpan.FromSeconds(15), ct);
+            return true;
+        }
+        catch (GatewayException e) when (e.RpcCode == -32601)
+        {
+            QueueHoldSupported = false;
+            return false;
+        }
+        catch (GatewayException)
+        {
+            return false;
+        }
+    }
     /// [composer] A reply ended. True when the gateway said it is idle (`session.info running:false`); false at
     /// `message.complete` or an error, when the queue waits a moment for that.
     public event Action<bool>? TurnEnded;
@@ -357,6 +391,7 @@ public sealed partial class ChatSession : IAsyncDisposable
             }
             // [WIN-INFLIGHT-GRAFT] running, the inflight and queued prompts, a lost send that arrived after all
             if (GraftInflight(res, resuming: res.Str("status") == "resuming")) _ = RefreshQuietly();
+            ApplyQueueHeld(res);
             Changed?.Invoke();
             RuntimeBound?.Invoke(_runtimeId);
             if (res.Obj("info") is { } info)
@@ -622,8 +657,10 @@ public sealed partial class ChatSession : IAsyncDisposable
         }
         try
         {
-            await _client.Rpc.RequestAsync("session.interrupt",
-                new JsonObject { ["session_id"] = runtime, ["profile"] = Profile }, InterruptTimeout);
+            var interruptParams = new JsonObject { ["session_id"] = runtime, ["profile"] = Profile };
+            if (QueueHoldSupported) interruptParams["hold_queue"] = true;
+            await _client.Rpc.RequestAsync("session.interrupt", interruptParams, InterruptTimeout);
+            if (QueueHoldSupported) ServerQueueHeld = true;
         }
         catch (GatewayException e) when (e.RpcCode is 4001 or 4007)
         {

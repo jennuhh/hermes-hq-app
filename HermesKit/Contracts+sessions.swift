@@ -54,6 +54,8 @@ nonisolated struct SessionsViewPrefs: Codable, Hashable, Sendable {
     var openClawGrouping: OpenClawChatsGrouping = .zones
     /// [sessions-fresh] Show › Bot Faces: the face on Pinned's and Recent's rows (the chips keep theirs).
     var botFaces = true
+    /// Show › Bot Names in Bar: label each bot pill (`[face] Name`) in the Chats bot strip instead of compact faces-only.
+    var botStripNames = false
     /// Show › Project Chats in Recent: off lists under "Recent" only the chats outside every project (Home's); a
     /// project's chats then show on its card alone (tester, 2026-11-08: "hide it from Recent too").
     var projectChatsInRecent = true
@@ -91,7 +93,7 @@ nonisolated struct SessionsViewPrefs: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case sortBy, groupBy, rowDetail, statusFilter, projectFilter, showArchived, showSnoozed, openClawGrouping
-        case botFaces, projectChatsInRecent, showProjects, recentPreview
+        case botFaces, botStripNames, projectChatsInRecent, showProjects, recentPreview
     }
 
     /// Lenient: a value this build does not know (a file from a newer one) reads as that field's default, never an error.
@@ -106,6 +108,7 @@ nonisolated struct SessionsViewPrefs: Codable, Hashable, Sendable {
         if let value = try? c.decodeIfPresent(Bool.self, forKey: .showSnoozed) { showSnoozed = value }
         if let raw = try? c.decodeIfPresent(String.self, forKey: .openClawGrouping), let value = OpenClawChatsGrouping(rawValue: raw) { openClawGrouping = value }
         if let value = try? c.decodeIfPresent(Bool.self, forKey: .botFaces) { botFaces = value }
+        if let value = try? c.decodeIfPresent(Bool.self, forKey: .botStripNames) { botStripNames = value }
         if let value = try? c.decodeIfPresent(Bool.self, forKey: .projectChatsInRecent) { projectChatsInRecent = value }
         if let value = try? c.decodeIfPresent(Bool.self, forKey: .showProjects) { showProjects = value }
         if let value = try? c.decodeIfPresent(Bool.self, forKey: .recentPreview) { recentPreview = value }
@@ -122,6 +125,7 @@ nonisolated struct SessionsViewPrefs: Codable, Hashable, Sendable {
         try c.encode(showSnoozed, forKey: .showSnoozed)
         try c.encode(openClawGrouping.rawValue, forKey: .openClawGrouping)
         try c.encode(botFaces, forKey: .botFaces)
+        try c.encode(botStripNames, forKey: .botStripNames)
         try c.encode(projectChatsInRecent, forKey: .projectChatsInRecent)
         try c.encode(showProjects, forKey: .showProjects)
         try c.encode(recentPreview, forKey: .recentPreview)

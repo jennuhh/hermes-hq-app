@@ -56,6 +56,8 @@ nonisolated struct SidebarSessionRow: Codable, Sendable, Hashable, Identifiable 
     var openClawSubagentsWorking: Bool?
     /// How many helper (subagent) runs are working for this chat right now; nil when none or unknown.
     var openClawHelpersWorking: Int?
+    /// [v1.0.0] Explicit project id returned on `StoredSessionRow` / `ProjectTreeSession` (`project_id`).
+    var projectId: String? = nil
 
     init(id: String, profile: String, title: String? = nil, preview: String? = nil, source: String? = nil,
          lastActive: Double? = nil, messageCount: Int? = nil, pinned: Bool? = nil, unread: Bool? = nil, hidden: Bool? = nil) {
@@ -107,6 +109,7 @@ nonisolated struct SidebarSessionRow: Codable, Sendable, Hashable, Identifiable 
         openClawNodeHost = RosterText.trimmed(o["oc_node_host"])
         openClawSubagentsWorking = o["oc_subagents_working"]?.bool
         openClawHelpersWorking = RosterText.count(o["oc_helpers_working"]).flatMap { $0 > 0 ? $0 : nil }
+        projectId = RosterText.trimmed(o["project_id"])
     }
 
     /// Live work can still be keyed by a previous segment after compaction. An ordinary fork's parent is not an alias.

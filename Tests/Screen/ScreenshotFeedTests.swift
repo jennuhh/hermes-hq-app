@@ -114,7 +114,7 @@ nonisolated private func rowsAnswer(_ ids: [(String, Double)]) -> Data {
         #expect(ScreenshotRules.heading(.blocked, name: "Ivy", host: nil, blocker: nil).detail == "Meanwhile, Ivy’s latest screenshot shows here.")
         let old = ScreenshotRules.heading(.unavailable, name: "Ivy", host: nil, blocker: nil)
         #expect(old.title == "Screen needs a newer Hermes")
-        #expect(old.detail == "Update Hermes on the computer running Hermes to watch live. Meanwhile, Ivy’s latest screenshot shows here.")
+        #expect(old.detail == "Update Hermes on \(HostWord.updateTarget) to watch live. Meanwhile, Ivy’s latest screenshot shows here.")
         // A Hermes Cloud agent: Nous updates its Hermes, so no update instruction.
         let cloud = ScreenshotRules.heading(.unavailable, name: "Ivy", host: nil, blocker: nil, managed: true)
         #expect(cloud.title == "Screen isn’t on this Hermes Cloud release yet")

@@ -97,6 +97,10 @@ public static class McpCatalog
         return [.. entries.OrderBy(e => rank.GetValueOrDefault(e.Name, int.MaxValue)).ThenBy(e => e.Title, StringComparer.CurrentCultureIgnoreCase)];
     }
 
+    /// Hermes v1.0.0 removed the bundled MCP catalog (`GET /api/mcp/catalog` returns empty `entries`, `POST /api/mcp/catalog/install` returns HTTP 410).
+    public const string CatalogRemovedReason =
+        "The built-in MCP catalog was removed in Hermes v1.0.0. Add MCP servers directly via Add MCP Server.";
+
     /// Slugs logos.composio.dev may know this app by, best first.
     public static List<string> LogoSlugs(McpCatalogEntry entry)
     {
