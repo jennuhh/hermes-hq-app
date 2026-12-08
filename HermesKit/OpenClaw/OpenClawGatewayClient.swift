@@ -1005,9 +1005,10 @@ nonisolated final class OpenClawGatewayClient: GatewayClient, Sendable {
             "plugins.", "plugin.", "mcp.", "memory.", "doctor.", "wiki.", "migrations.",
             "webSearch.", "approval.", "openclaw.", "diagnostics.", "system.",
             "worktrees.", "projects.", "environments.", "crabbox.", "backup.", "storage.",
-            "portal.", "board.", "canvas.", "transcripts.", "logbook.", "users.",
+            "portal.", "board.", "workboard.", "canvas.", "transcripts.", "logbook.", "users.",
             "audit.", "artifacts.", "terminal.", "browser.", "desktop.", "wizard.",
             "commands.", "codex.", "taskSuggestions.", "themes.", "push.web.", "controlUi.",
+            "claws.", "fs.", "a2a.", "geolocation.", "reef.", "policy.",
         ]
         if prefixes.contains(where: { method.hasPrefix($0) }) { return true }
         return method == "config.schema" || method == "config.schema.lookup" || method == "config.patch" || method == "config.apply" || method == "config.set" || method == "config.openFile"

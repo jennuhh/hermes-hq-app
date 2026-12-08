@@ -916,8 +916,9 @@ struct SettingsRootView: View {
         let isOpenClaw = MainTabController.current?.pages?.account?.isOpenClaw == true
         let ids = isOpenClaw
             ? [
+                "openclaw-workboard", "openclaw-dreaming", "openclaw-skill-workshop", "openclaw-dashboards", "openclaw-activity",
                 "openclaw-models", "openclaw-search", "openclaw-config", "openclaw-secrets", "openclaw-approvals",
-                "openclaw-voice", "openclaw-skills", "openclaw-plugins", "openclaw-mcp", "messaging",
+                "openclaw-voice", "openclaw-labs", "openclaw-skills", "openclaw-plugins", "openclaw-mcp", "messaging",
                 "openclaw-memory", "openclaw-systems", "openclaw-custodian", "openclaw-meetings",
                 "openclaw-profile", "openclaw-live", "openclaw-debug", "profiles", "command-center", "import-sessions",
             ]

@@ -488,6 +488,9 @@ struct OpenClawSeparationTests {
             "diagnostics.lanes", "last-heartbeat", "system.info", "commands.list",
             "sessions.search", "sessions.diff", "sessions.github.publish", "sessions.companion.ask",
             "sessions.branches.list", "sessions.storage.status", "terminal.list", "browser.request", "desktop.observe",
+            "workboard.cards.list", "workboard.boards.upsert", "workboard.cards.dispatch", "workboard.sessionsBoard.read",
+            "board.get", "board.widget.grant", "skills.workshop.read", "skills.proposals.inspect", "skills.proposals.requestRevision",
+            "audit.activity.list", "audit.run.inspect", "taskSuggestions.list", "claws.monitors",
         ] {
             #expect(OpenClawGatewayClient.isNativeOpenClawMethod(method), "Expected native OpenClaw method: \(method)")
         }
@@ -506,6 +509,7 @@ struct OpenClawSeparationTests {
             "openclaw-skills", "openclaw-config", "openclaw-secrets", "openclaw-approvals", "openclaw-voice",
             "openclaw-models", "openclaw-search", "openclaw-plugins", "openclaw-mcp", "openclaw-memory",
             "openclaw-systems", "openclaw-custodian", "openclaw-meetings", "openclaw-profile", "openclaw-debug", "openclaw-live",
+            "openclaw-workboard", "openclaw-dreaming", "openclaw-skill-workshop", "openclaw-dashboards", "openclaw-activity", "openclaw-labs",
         ] {
             #expect(TabChoice.pageIDs.contains(id), "TabChoice.pageIDs missing \(id)")
         }
