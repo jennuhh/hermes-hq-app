@@ -181,6 +181,19 @@ final class Theme {
         reload()
     }
 
+    /// [openclaw-themes] The active account's side: OpenClaw's themes and look name on an OpenClaw gateway, Hermes's
+    /// otherwise (no account too). Saved, so the next launch opens on it before the account is back. A DEBUG build
+    /// launched with `-HQDebugThemeSide openclaw` stays on OpenClaw whatever the account (ThemeDebugHooks).
+    func follow(openClaw: Bool) {
+        var side = ThemeSide(openClaw: openClaw)
+        #if DEBUG
+        if let forced = ThemeDebugHooks.forcedSide { side = forced }
+        #endif
+        guard store.side != side else { return }
+        store.setSide(side)
+        reload()
+    }
+
     func setHighContrast(_ on: Bool) {
         store.setHighContrast(on)
         reload()

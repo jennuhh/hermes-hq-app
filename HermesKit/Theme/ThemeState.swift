@@ -51,6 +51,9 @@ nonisolated struct ThemeState: Sendable, Hashable {
     /// replies are plain already unless High Contrast is on, where turning Reply Bubbles off keeps them plain too
     /// (`appliedPlainReplies`).
     var plainReplies = false
+    /// [openclaw-themes] The side the app is on: OpenClaw's themes and look name on an OpenClaw gateway. `skinID` is
+    /// the skin in use on this side (each side keeps its own pick), so an OpenClaw skin is never the standard Nous.
+    var side = ThemeSide.hermes
 
     static let `default` = ThemeState()
     static let scalePresets = [90, 100, 110, 125, 150]
@@ -63,7 +66,7 @@ nonisolated struct ThemeState: Sendable, Hashable {
     static let defaultDesktopRadius = 4
     static let desktopRadiusRange = 0...20
 
-    var skin: Skin { SkinCatalog.resolved(skinID) }
+    var skin: Skin { SkinCatalog.resolved(skinID, side: side) }
     var contrastApplies: Bool { desktopLook && highContrast }
     /// [density] Compact draws only in the iOS look.
     var compact: Bool { !desktopLook && density == .compact }
@@ -290,7 +293,13 @@ nonisolated enum TopEdge: String, Sendable, Hashable, CaseIterable {
 /// Reads and writes the fifteen `hqn.theme.*` keys.
 nonisolated struct ThemeStore: @unchecked Sendable {
     enum Key {
+        /// The Hermes side's pick.
         static let skin = "hqn.theme.skin"
+        /// [openclaw-themes] The OpenClaw side's pick (owner 2026-12-07), so nobody's Hermes theme moves.
+        static let openClawSkin = "hqn.theme.openClawSkin"
+        /// [openclaw-themes] `ThemeSide`'s raw value, stored only for OpenClaw. Follows the active account, so not in
+        /// `all` (Reset keeps it) and not synced between devices.
+        static let side = "hqn.theme.side"
         static let chosen = "hqn.theme.chosen"
         static let desktopLook = "hqn.theme.desktopLook"
         static let skinBeforeLook = "hqn.theme.skinBeforeLook"
@@ -319,7 +328,7 @@ nonisolated struct ThemeStore: @unchecked Sendable {
         static let messageColour = "hqn.theme.messageColour"
         /// [plain-replies] Stored only when on (`true`).
         static let plainReplies = "hqn.theme.plainReplies"
-        static let all = [skin, chosen, desktopLook, skinBeforeLook, highContrast, uiScale, bubbleCorners, glassBubbles, bubbleStyle, topEdge,
+        static let all = [skin, openClawSkin, chosen, desktopLook, skinBeforeLook, highContrast, uiScale, bubbleCorners, glassBubbles, bubbleStyle, topEdge,
                           desktopCorners, desktopRadius, desktopComposer, density, desktopDensity, messageColour, plainReplies]
     }
 
@@ -365,10 +374,22 @@ nonisolated struct ThemeStore: @unchecked Sendable {
         return Int(points)
     }
 
+    /// [openclaw-themes] The side saved last; anything but OpenClaw's raw value is Hermes.
+    var side: ThemeSide { defaults.string(forKey: Key.side) == ThemeSide.openClaw.rawValue ? .openClaw : .hermes }
+
+    /// [openclaw-themes] Hermes is stored as nothing.
+    func setSide(_ side: ThemeSide) {
+        if side == .hermes { defaults.removeObject(forKey: Key.side) } else { defaults.set(side.rawValue, forKey: Key.side) }
+    }
+
+    static func skinKey(for side: ThemeSide) -> String { side == .openClaw ? Key.openClawSkin : Key.skin }
+
     func load() -> ThemeState {
         var state = ThemeState()
+        state.side = side
         // A skin stored as anything but a known id (a number, a retired name) draws as the default, not overwritten.
-        state.skinID = SkinCatalog.resolved(defaults.object(forKey: Key.skin) as? String).id
+        // [openclaw-themes] Each side reads its own key; an id of the other side there draws as this side's default.
+        state.skinID = SkinCatalog.resolved(stored: defaults.object(forKey: Self.skinKey(for: state.side)) as? String, on: state.side).id
         state.desktopLook = lookAllowed && flag(Key.desktopLook)
         state.highContrast = flag(Key.highContrast)
         let stored = defaults.object(forKey: Key.uiScale)
@@ -409,17 +430,21 @@ nonisolated struct ThemeStore: @unchecked Sendable {
         }
     }
 
-    /// The person picked a skin (`markSkinChosen`).
+    /// The person picked a skin (`markSkinChosen`). [openclaw-themes] Saved as the current side's pick; a skin of the
+    /// other side is refused, so neither key ever holds the other's id. `chosen` is the Hermes migration's marker only.
     func pick(skin id: String) {
-        defaults.set(id, forKey: Key.skin)
-        defaults.set("picked", forKey: Key.chosen)
+        let side = side
+        if let owner = SkinCatalog.side(of: id), owner != side { return }
+        defaults.set(id, forKey: Self.skinKey(for: side))
+        if side == .hermes { defaults.set("picked", forKey: Key.chosen) }
     }
 
     /// The Nous hand-off (desktop-look-row.tsx:10-25): iOS System has no desktop counterpart, so turning the look on
-    /// moves it to Nous, and back when the look goes off if nothing else was picked meanwhile.
+    /// moves it to Nous, and back when the look goes off if nothing else was picked meanwhile. [openclaw-themes] The
+    /// look is one switch for both sides; the hand-off is the Hermes pick's on either (OpenClaw's skins all have it).
     func setDesktopLook(_ on: Bool) {
         guard lookAllowed || !on else { return }
-        let skin = SkinCatalog.resolved(defaults.object(forKey: Key.skin) as? String).id
+        let skin = SkinCatalog.resolved(stored: defaults.object(forKey: Key.skin) as? String, on: .hermes).id
         if on {
             if skin == SkinCatalog.iosID {
                 defaults.set(SkinCatalog.iosID, forKey: Key.skinBeforeLook)

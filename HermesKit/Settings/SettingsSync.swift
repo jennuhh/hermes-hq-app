@@ -15,7 +15,7 @@ nonisolated enum SyncedSettingKeys {
     /// Settings by their exact key.
     static let settings: Set<String> = [
         // Appearance and Theme
-        "hqn.appearance", "hqn.theme.skin", "hqn.theme.chosen", "hqn.theme.desktopLook", "hqn.theme.skinBeforeLook",
+        "hqn.appearance", "hqn.theme.skin", "hqn.theme.openClawSkin", "hqn.theme.chosen", "hqn.theme.desktopLook", "hqn.theme.skinBeforeLook",
         "hqn.theme.highContrast", "hqn.theme.bubbleCorners", "hqn.theme.bubbleStyle", "hqn.theme.glassBubbles", "hqn.theme.topEdge",
         "hqn.theme.desktopCorners", "hqn.theme.desktopRadius", "hqn.theme.desktopComposer", "hqn.theme.messageColour",
         "hqn.theme.plainReplies", "hqn.workingRing",

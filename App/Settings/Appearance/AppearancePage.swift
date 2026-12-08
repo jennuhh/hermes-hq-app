@@ -143,7 +143,7 @@ struct AppearanceSections: View {
         let parts = [
             AppearanceSetting.forcedBySkin.map { "\(state.skin.label) has only a \($0 == .dark ? "dark" : "light") look." },
             state.desktopLook ? ThemeContrast.switchNote(state, increaseContrast: increaseContrast) ?? ThemeSettingsView.contrastNote : nil,
-            state.desktopLook ? "Corners sets the border radius across Hermes Look (4 pt is the default)." : nil,
+            state.desktopLook ? "Corners sets the border radius across \(state.side.lookName) (4 pt is the default)." : nil,
             macTransparencyNote,
         ].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
@@ -158,7 +158,7 @@ struct AppearanceSections: View {
     @ViewBuilder private func look(_ state: ThemeState) -> some View {
         Section {
             if ThemeFeature.desktopLook {
-                LookModePicker(desktop: state.desktopLook) { on in
+                LookModePicker(desktop: state.desktopLook, side: state.side) { on in
                     guard on != state.desktopLook else { return }
                     Haptics.play(.selection)
                     Theme.shared.setDesktopLook(on)
@@ -439,9 +439,11 @@ struct AppearanceSections: View {
 
 }
 
-/// Visual two-card Look switcher (`Native` | `Hermes`) at the top of Settings › Appearance.
+/// Visual two-card Look switcher (`Native` | `Hermes`) at the top of Settings › Appearance. [openclaw-themes]
+/// `Native` | `OpenClaw` on OpenClaw's side.
 private struct LookModePicker: View {
     var desktop: Bool
+    var side: ThemeSide
     var pick: (Bool) -> Void
 
     /// The card behind each look's picture. [mac-ui-audit 2026-12-04] On the Mac's see-through card the grouped page
@@ -458,7 +460,7 @@ private struct LookModePicker: View {
     var body: some View {
         HStack(spacing: dp(10)) {
             card(title: "Native", isDesktop: false, selected: !desktop)
-            card(title: "Hermes", isDesktop: true, selected: desktop)
+            card(title: side.lookShortName, isDesktop: true, selected: desktop)
         }
         .hqRowPadding(4)
         .accessibilityElement(children: .contain)
@@ -742,7 +744,7 @@ struct HermesCornersRow: View {
                     draft = value
                     if !dragging { finish() }
                 }), in: Double(Self.range.lowerBound)...Double(Self.range.upperBound)) {
-                    Text("Hermes Corners")
+                    Text("\(Theme.shared.state.side.lookShortName) Corners")   // [openclaw-themes]
                 } minimumValueLabel: {
                     Image(systemName: "square").foregroundStyle(Color.hqLabel2).accessibilityHidden(true)
                 } maximumValueLabel: {

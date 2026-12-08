@@ -16,6 +16,16 @@ final class AppModel: AppServices {
         didSet {
             DefaultProjectFolder.activeAccount = account?.id   // [settings]
             HostWord.gatewayName = account.map { UpdateHermesScreen.name(url: $0.baseURL, label: $0.label) }   // [update-flow]
+            // [openclaw-themes] The themes follow the account's side. A switch clears the account and sets the next in
+            // one go, so no account is acted on a turn later: OpenClaw to OpenClaw doesn't flash Hermes's theme.
+            if let account {
+                Theme.shared.follow(openClaw: account.isOpenClaw)
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.account == nil else { return }
+                    Theme.shared.follow(openClaw: false)
+                }
+            }
         }
     }
     private(set) var client: (any GatewayClient)?

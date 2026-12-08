@@ -105,7 +105,52 @@ nonisolated enum SkinCatalog {
                     ownLook: ownLooks[id], syntax: syntaxColours[id])
     }
 
-    static func skin(_ id: String) -> Skin? { all.first { $0.id == id } }
-    /// A stored id that is not in the catalog (retired, corrupt) draws as the default.
-    static func resolved(_ id: String?) -> Skin { id.flatMap(skin) ?? skin(defaultID) ?? all[0] }
+    /// [openclaw-themes] OpenClaw's own themes, shown instead of `all` on an OpenClaw gateway (owner 2026-12-07: "open
+    /// claw themes, not the same themes that are on the Hermes agent side"). Palettes: OpenClawSkinSeeds.generated.swift.
+    static let openClawDefaultID = "oc-claw"
+    static let openClaw: [Skin] = openClawMeta.compactMap { item in
+        guard let pair = openClawSeeds[item.id] else { return nil }
+        return Skin(id: item.id, label: item.label, description: item.description, sansFamily: item.sans,
+                    light: pair.light, dark: pair.dark)
+    }
+
+    /// [openclaw-themes] The skins the theme picker offers on that side.
+    static func list(for side: ThemeSide) -> [Skin] { side == .openClaw ? openClaw : all }
+    static func defaultID(for side: ThemeSide) -> String { side == .openClaw ? openClawDefaultID : defaultID }
+    /// The side whose list holds this id, nil for an id in neither.
+    static func side(of id: String) -> ThemeSide? {
+        if all.contains(where: { $0.id == id }) { return .hermes }
+        return openClaw.contains { $0.id == id } ? .openClaw : nil
+    }
+
+    /// Either side's skin, so a preview of any card resolves.
+    static func skin(_ id: String) -> Skin? { all.first { $0.id == id } ?? openClaw.first { $0.id == id } }
+    /// That side's skin only.
+    static func skin(_ id: String, on side: ThemeSide) -> Skin? { list(for: side).first { $0.id == id } }
+    /// A stored id that is not in the catalog (retired, corrupt) draws as the default (the side's own).
+    static func resolved(_ id: String?, side: ThemeSide = .hermes) -> Skin {
+        id.flatMap(skin) ?? skin(defaultID(for: side)) ?? all[0]
+    }
+    /// [openclaw-themes] A stored pick read for one side: an id of the other side (or none) is that side's default.
+    static func resolved(stored id: String?, on side: ThemeSide) -> Skin {
+        id.flatMap { skin($0, on: side) } ?? skin(defaultID(for: side)) ?? all[0]
+    }
+}
+
+/// [openclaw-themes] Which app the themes and the look's name follow: Hermes, or OpenClaw while the active account is
+/// an OpenClaw gateway (owner 2026-12-07: "even, like, the toggle between the native and the other type of theming is
+/// gonna need different names"). The Desktop Look keeps its internal name on both.
+nonisolated enum ThemeSide: String, Sendable, Hashable, CaseIterable {
+    case hermes, openClaw
+
+    init(openClaw: Bool) { self = openClaw ? .openClaw : .hermes }
+
+    /// The look's short name: the Look switch's card and the Text Box segment.
+    var lookShortName: String { self == .openClaw ? "OpenClaw" : "Hermes" }
+    /// The look's name in sentences, search and labels.
+    var lookName: String { "\(lookShortName) Look" }
+    var skins: [Skin] { SkinCatalog.list(for: self) }
+
+    /// The side saved last (the active account's), for code off the main actor. Views read `Theme.shared.state.side`.
+    static var current: ThemeSide { ThemeStore().side }
 }

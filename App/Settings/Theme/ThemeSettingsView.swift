@@ -50,7 +50,11 @@ struct ThemeSettingsView: View {
     @Environment(\.colorSchemeContrast) private var systemContrast
     private var theme: Theme { Theme.shared }
 
-    static var lookNote: String { "Draws Hermes HQ like the Hermes desktop app: your theme’s own colors on every screen, square corners and solid bars instead of glass. \(DeviceWord.onlyHere)" }
+    static var lookNote: String {
+        // [openclaw-themes] On OpenClaw's side the look is OpenClaw's Control UI's.
+        let like = ThemeSide.current == .openClaw ? "OpenClaw’s Control UI" : "the Hermes desktop app"
+        return "Draws Hermes HQ like \(like): your theme’s own colors on every screen, square corners and solid bars instead of glass. \(DeviceWord.onlyHere)"
+    }
     static let contrastNote = "Sets your messages, boxes, lines and secondary text further apart from the page, in your theme’s own colors. For themes that look flat."
     /// [density] Both looks on the iPhone and iPad too (it was the Desktop Look's only, the iOS look staying at 100 %).
     static var scaleNote: String { DeviceWord.isMac ? macScaleNote : "Makes text, faces and rows larger or smaller, in both looks, on top of the text size set in \(DeviceWord.settingsApp). \(DeviceWord.onlyHere)" }
@@ -75,6 +79,9 @@ struct ThemeSettingsView: View {
     static let macScaleNote = "Makes text, faces and rows larger or smaller, in both looks. View › Make Text Bigger (⌘+) and Make Text Smaller (⌘−) change it too. Set on this Mac only."
     // UX study #70: plain words for "Desktop palettes only. The selected mode is applied on top."
     static let gridNote = "Themes include the Hermes desktop app's themes and app-only options. Light or Dark (set in Appearance) applies on top."
+    /// [openclaw-themes] The grid on OpenClaw's side holds OpenClaw's own themes only.
+    static let openClawGridNote = "Themes are OpenClaw’s own, from its Control UI. Light or Dark (set in Appearance) applies on top."
+    static func gridNote(_ side: ThemeSide) -> String { side == .openClaw ? openClawGridNote : gridNote }
 
     var body: some View {
         page(theme.state)
@@ -97,7 +104,8 @@ struct ThemeSettingsView: View {
                             grid(state)
                             gridFooter(state).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                         }
-                        DesktopGroup(footer: nil) { DesktopThemeRows(model: installer) }
+                        // [openclaw-themes] Hermes HQ's themes for the Hermes desktop app: Hermes's side only.
+                        if state.side == .hermes { DesktopGroup(footer: nil) { DesktopThemeRows(model: installer) } }
                     }
                     // [mac] Stress test 2026-10-28 round 6: the Mac form's readable width and inset (`hqMacForm`), as on
                     // every other Settings page; the grid spanned the whole pane.
@@ -120,11 +128,13 @@ struct ThemeSettingsView: View {
                     } footer: { HQSectionFooter {
                         gridFooter(state)
                     } }
-                    Section {
-                        DesktopThemeRows(model: installer)
-                    } header: { HQSectionLabel {
-                        Text("Hermes Desktop App")
-                    } }
+                    if state.side == .hermes {   // [openclaw-themes] as above
+                        Section {
+                            DesktopThemeRows(model: installer)
+                        } header: { HQSectionLabel {
+                            Text("Hermes Desktop App")
+                        } }
+                    }
                 }.hqMacSettingsRowInsets() }
                 .hqMacForm(settings: true)   // [mac] Stress test 2026-10-28 #8, #53: the readable width, one inset, small switches
                 .hqGroupedPage()   // [desktoplook] the page follows the skin
@@ -139,9 +149,11 @@ struct ThemeSettingsView: View {
     }
 
     static func desktopChatsNote(_ state: ThemeState) -> String {
-        let base = "How round your messages and the text box are. Follows Hermes Look’s Corners (\(state.desktopRadius) pt) unless changed here."
+        let look = state.side.lookName   // [openclaw-themes]
+        let base = "How round your messages and the text box are. Follows \(look)’s Corners (\(state.desktopRadius) pt) unless changed here."
+        let flat = state.side == .openClaw ? "OpenClaw is the Control UI’s flat box" : "Hermes is the desktop app’s flat box"
         return ThemeState.textBoxIsFixed ? base
-            : "\(base) Liquid Glass is the \(DeviceWord.name)’s own text box, rounded to match; Hermes is the desktop app’s flat box."
+            : "\(base) Liquid Glass is the \(DeviceWord.name)’s own text box, rounded to match; \(flat)."
     }
 
     /// [a11y] iOS Increase Contrast (the debug override too) turns High Contrast on: the switch shows it, and is held.
@@ -152,7 +164,7 @@ struct ThemeSettingsView: View {
     }
 
     private func grid(_ state: ThemeState) -> some View {
-        SkinGrid(selected: state.skinID, dark: scheme == .dark, oneColumn: typeSize.isAccessibilitySize) { id in
+        SkinGrid(selected: state.skinID, dark: scheme == .dark, oneColumn: typeSize.isAccessibilitySize, side: state.side) { id in
             Haptics.play(.selection)
             theme.pick(skin: id)
         }
@@ -160,7 +172,7 @@ struct ThemeSettingsView: View {
 
     private func gridFooter(_ state: ThemeState) -> some View {
         VStack(alignment: .leading, spacing: dp(6)) {
-            Text(Self.gridNote)
+            Text(Self.gridNote(state.side))
             if state.skin.hasOneLook {
                 Text("\(state.skin.label) has one look, so Light and Dark draw the same.")
                     .accessibilityIdentifier("theme.oneLookNote")
@@ -193,8 +205,8 @@ struct ChatBubblesSettingsView: View {
 
     static var note: String {
         GlassBubbles.offered
-            ? "How round the corners of messages in chats are, and how they’re filled: Solid, Liquid Glass in your theme’s colors, or Tinted with the colors of your Chat Background. 12 pt is the standard. With Reduce Transparency on, messages stay solid. The Hermes Look has its own Corners, here once it is on. \(DeviceWord.onlyHere)"
-            : "How round the corners of messages in chats are, and whether they’re Tinted with the colors of your Chat Background. 12 pt is the standard. With Reduce Transparency on, messages stay solid. The Hermes Look has its own Corners, here once it is on. \(DeviceWord.onlyHere)"
+            ? "How round the corners of messages in chats are, and how they’re filled: Solid, Liquid Glass in your theme’s colors, or Tinted with the colors of your Chat Background. 12 pt is the standard. With Reduce Transparency on, messages stay solid. The \(ThemeSide.current.lookName) has its own Corners, here once it is on. \(DeviceWord.onlyHere)"
+            : "How round the corners of messages in chats are, and whether they’re Tinted with the colors of your Chat Background. 12 pt is the standard. With Reduce Transparency on, messages stay solid. The \(ThemeSide.current.lookName) has its own Corners, here once it is on. \(DeviceWord.onlyHere)"
     }
     /// [bubbles-note] One-line summary of each bubble style.
     static func styleLine(_ style: BubbleStyle) -> String {
@@ -245,14 +257,14 @@ struct ChatBubblesSettingsView: View {
 
             replyBubblesRow(
                 state,
-                disabledNote: state.contrastApplies ? nil : "Hermes Look draws replies straight on the page unless High Contrast is on."
+                disabledNote: state.contrastApplies ? nil : "\(state.side.lookName) draws replies straight on the page unless High Contrast is on."
             )
 
             // [mac] The Mac keeps its own message box: no Text Box choice there.
             if !ThemeState.textBoxIsFixed {
                 VStack(alignment: .leading, spacing: dp(10)) {
                     Text("Text Box").foregroundStyle(Color.hqLabel).fixedSize()   // [ui-sizing] whole beside its segments
-                    HQSegmentedPicker("Text Box", options: [("Hermes", DesktopComposer.box), ("Liquid Glass", DesktopComposer.glass)],
+                    HQSegmentedPicker("Text Box", options: [(state.side.lookShortName, DesktopComposer.box), ("Liquid Glass", DesktopComposer.glass)],
                                       selection: Binding(get: { state.desktopComposer }, set: { next in
                                           guard next != state.desktopComposer else { return }
                                           Haptics.play(.selection)
@@ -862,10 +874,12 @@ struct SkinGrid: View {
     var selected: String
     var dark: Bool
     var oneColumn: Bool
+    /// [openclaw-themes] The current side's themes only.
+    var side: ThemeSide = Theme.shared.state.side
     var pick: (String) -> Void
 
-    private var adaptive: [Skin] { SkinCatalog.all.filter { !$0.hasOneLook } }
-    private var darkOnly: [Skin] { SkinCatalog.all.filter { $0.hasOneLook } }
+    private var adaptive: [Skin] { side.skins.filter { !$0.hasOneLook } }
+    private var darkOnly: [Skin] { side.skins.filter { $0.hasOneLook } }
 
     var body: some View {
         // Not a LazyVGrid: Mac download 479 died "stuck in a recursive layout loop" (self-sizing rows not returning the

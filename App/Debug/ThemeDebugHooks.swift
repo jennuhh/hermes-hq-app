@@ -1,6 +1,9 @@
 // desktoplook: DEBUG launch hooks for UI tests and the screenshot tour (spec 3x-desktoplook §11.3). They write the
 // stored theme state before the first frame, exactly as the Theme page would.
 //
+// - `-HQDebugThemeSide openclaw|hermes`   [openclaw-themes] that side's themes and look names whatever the account
+//                                   (screenshots without an OpenClaw gateway); comes before -HQDebugSkin, so an `oc-` id
+//                                   is picked on OpenClaw's side
 // - `-HQDebugSkin <id>`             the skin (as if picked)
 // - `-HQDebugDesktopLook YES|NO`    Desktop Look
 // - `-HQDebugHighContrast YES|NO`   High Contrast
@@ -55,13 +58,26 @@
 import UIKit
 
 enum ThemeDebugHooks {
+    /// [openclaw-themes] `-HQDebugThemeSide`: the side `Theme.follow` keeps whatever the account.
+    static var forcedSide: ThemeSide? {
+        switch UserDefaults.standard.string(forKey: "HQDebugThemeSide")?.lowercased() {
+        case "openclaw": .openClaw
+        case "hermes": .hermes
+        default: nil
+        }
+    }
+
     static func applyBeforeLaunch() {
         let defaults = UserDefaults.standard
         let store = ThemeStore()
         // Hosting the unit tests: they start from the standard look whatever a UI test left stored on this simulator
         // (repair round 1: a stored Midnight made settledCodeIsHighlightedWithTheGitHubColours read Midnight's ink).
         let hostsUnitTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        if hostsUnitTests || defaults.bool(forKey: "HQDebugResetTheme") || defaults.bool(forKey: "HQDebugResetAccounts") { store.reset() }
+        if hostsUnitTests || defaults.bool(forKey: "HQDebugResetTheme") || defaults.bool(forKey: "HQDebugResetAccounts") {
+            store.reset()
+            store.setSide(.hermes)   // [openclaw-themes] Reset keeps the side (it follows the account); these start on Hermes
+        }
+        if let side = forcedSide { store.setSide(side) }
         if let skin = defaults.string(forKey: "HQDebugSkin"), !skin.isEmpty { store.pick(skin: skin) }
         if defaults.object(forKey: "HQDebugDesktopLook") != nil { store.setDesktopLook(defaults.bool(forKey: "HQDebugDesktopLook")) }
         if defaults.object(forKey: "HQDebugHighContrast") != nil { store.setHighContrast(defaults.bool(forKey: "HQDebugHighContrast")) }
@@ -259,7 +275,7 @@ enum ThemeDebugHooks {
     /// Mac 479 crash (2026-10-30): a skin picked on the open Theme page sent its List into a layout loop.
     private static func cycleSkins(from index: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            let all = SkinCatalog.all
+            let all = Theme.shared.state.side.skins   // [openclaw-themes] the grid's own list
             let skin = all[index % all.count]
             if UserDefaults.standard.bool(forKey: "HQDebugCycleScale") {
                 let presets = ThemeState.scalePresets

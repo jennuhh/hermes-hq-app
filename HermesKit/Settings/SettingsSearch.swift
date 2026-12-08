@@ -58,6 +58,11 @@ nonisolated enum SettingsSearch {
     /// [macpass-settings2] And each skin's own name ("rose pine", "midnight" found nothing).
     static let themeKeywords = ["theme", "skin", "colours", "colors", "desktop themes", "accent", "accent color", "rose pine", "high contrast", "light owl"]
         + SkinCatalog.all.map { $0.label.lowercased() }
+    /// [openclaw-themes] On OpenClaw's side the grid holds OpenClaw's themes, and no Hermes desktop app's rows.
+    static let openClawThemeKeywords = ["theme", "skin", "colours", "colors", "openclaw themes", "accent", "accent color",
+                                        "high contrast", "rose"]
+        + SkinCatalog.openClaw.map { $0.label.lowercased() }
+    static func themeKeywords(for side: ThemeSide) -> [String] { side == .openClaw ? openClawThemeKeywords : themeKeywords }
 
     /// Row names the pages and this index share (UX study #68, #69, #71: they say what the row does, and the old names
     /// stay searchable as keywords).
@@ -101,6 +106,18 @@ nonisolated enum SettingsSearch {
         .init(id: "app:high-contrast", label: "High Contrast", context: "Appearance", keywords: ["contrast", "borders", "crisp", "hermes look", "desktop look"], target: .root("row:high-contrast")),
         .init(id: "app:desktop-radius", label: "Corners", context: "Appearance", keywords: ["border radius", "corner radius", "corners", "rounded", "boxy", "square", "hermes look", "desktop look"], target: .root("row:desktop-radius")),
     ] : [])
+
+    /// [openclaw-themes] The rows for a side: on OpenClaw's, the look is the OpenClaw Look and Theme finds its themes.
+    static func appRows(for side: ThemeSide) -> [SettingsSearchEntry] {
+        guard side == .openClaw else { return appRows }
+        return appRows.map { row in
+            var row = row
+            if row.id == "app:desktop-look" { row.label = side.lookName }
+            if row.id == "app:theme" { row.keywords = themeKeywords(for: side) }
+            row.keywords = row.keywords.map { $0 == "hermes look" ? "openclaw look" : $0 }
+            return row
+        }
+    }
 
     private static let appRowsAlways: [SettingsSearchEntry] = [
         .init(id: "app:diagnostics", label: "Diagnostics", context: "About", keywords: ["errors", "bug report", "debug", "logs", "connection details", "copy"], target: .root("diagnostics")),
@@ -280,7 +297,7 @@ nonisolated enum SettingsSearch {
     }
 
     static func index(schema: [String: ConfigFieldSchema] = [:]) -> [SettingsSearchEntry] {
-        rootPages + configEntries(schema: schema) + appRows.filter { (hasHaptics || $0.id != "app:haptics") && (liveActivities || ($0.id != "app:live-activities" && $0.id != "app:live-activities-group")) && (!hasHaptics || !$0.id.hasPrefix("app:new-chat-")) && (hasHaptics || $0.id != "app:shortcut-default-bot") } + actions
+        rootPages + configEntries(schema: schema) + appRows(for: .current).filter { (hasHaptics || $0.id != "app:haptics") && (liveActivities || ($0.id != "app:live-activities" && $0.id != "app:live-activities-group")) && (!hasHaptics || !$0.id.hasPrefix("app:new-chat-")) && (hasHaptics || $0.id != "app:shortcut-default-bot") } + actions
     }
 
     /// Root targets that apply to a stock OpenClaw gateway. Allowlist so Hermes-only features
