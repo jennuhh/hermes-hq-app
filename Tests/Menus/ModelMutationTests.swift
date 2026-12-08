@@ -40,7 +40,7 @@ struct ModelMutationTests {
         #expect(f.params("config.set").allSatisfy { $0["key"] != "model" }, "the refused write is never sent to an authority")
         #expect(f.params("config.set").map { $0["key"] } == ["reasoning"], "reasoning still goes as config.set")
         #expect(f.session.modelState.model == "gpt-5.5" && f.session.modelState.provider == "openai-codex")
-        #expect(f.ui.notices.contains("Model changed to GPT-5.5."))
+        #expect(f.ui.notices.contains("Model changed to GPT 5.5."))
         #expect(f.ui.failures.isEmpty)
     }
 

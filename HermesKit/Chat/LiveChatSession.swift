@@ -278,6 +278,7 @@ final class LiveChatSession: ChatSessionModel {
     /// cannot redirect (4010, -32601): Send Now is not offered while busy from then on.
     var steeringIds: Set<String> = []
     var redirectUnsupported = false
+    var steerUnsupported = false
     /// [composer] The queued row being edited (spec 3x-composer §15.5, LiveChatSession+QueueEdit.swift): it doesn't
     /// send, nor do the rows behind it, until Save or Cancel.
     var queueEditingId: String?
@@ -737,6 +738,7 @@ final class LiveChatSession: ChatSessionModel {
         promptsObserving(true, replay: !(started && !failedOpen && openSettled && !firstPageOwed))
         if !started, opensOnFirstSend, storedSessionId == nil {
             AppLog.trace("chat", "open \(logIds): waits for the first message (a task's chat not made yet)")
+            warmDeferredModel()
             changes.markState(); scheduleFlush()
             return
         }
@@ -875,6 +877,7 @@ final class LiveChatSession: ChatSessionModel {
         connection = state
         if case .ready = state {
             everReady = true
+            warmDeferredModel()
             if !openSettled, !queuedMessages.isEmpty, !isQueueParked, !chatGone, isLive {
                 if openTask != nil {
                     retryQueuedOpenAfterFlight = true

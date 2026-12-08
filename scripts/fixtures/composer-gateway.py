@@ -7,7 +7,9 @@ call log at /__menus/state, /__menus/mode, /__menus/reset, /__fixture/plan and /
 
 This layer adds the modes the composer rows need. Built so far (the rows that are implemented):
 
-  redirect ok | queued | rejected | 4010 | old | hang          `session.redirect` (steering a queued message)
+  redirect ok | queued | rejected | 4010 | old | hang | compressing
+           compressing = redirect refuses a live turn, steer buffers it for the next streamed step.
+           The demo turn stays live for up to 180 seconds (or /__fixture/finish); /__composer/state records corrections.
   models   ok | fail_once | fail_twice | hang | error_text     `model.options`
            fail_once  = the next call fails, the one after answers
            fail_twice = the next two calls fail, the third answers
@@ -48,6 +50,40 @@ DEFAULT_MODE = {'models': 'ok', 'redirect': 'ok', 'complete': 'ok', 'fs': 'ok', 
 MODE = dict(DEFAULT_MODE)
 COUNTERS = {'modelCalls': 0, 'modelFailures': 0, 'failLeft': 0}
 COMPLETE_LOG = []
+CORRECTIONS = []
+_prev_stream = b47.stream
+
+
+def composer_stream(profile, plan):
+    with LOCK:
+        compressing = MODE['redirect'] == 'compressing'
+    if not compressing:
+        return _prev_stream(profile, plan)
+    cancel = b47.CANCEL[profile]
+    text = 'I am summarizing the demo conversation. Corrections can join at my next step.'
+    b47.emit(profile, 'message.start')
+    b47.emit(profile, 'message.delta', {'text': text})
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        if cancel.wait(0.1):
+            return
+        with LOCK:
+            pending = [entry for entry in CORRECTIONS if entry['profile'] == profile
+                       and not entry['acknowledged'] and time.monotonic() >= entry['readyAt']]
+            for entry in pending:
+                entry['acknowledged'] = True
+        for entry in pending:
+            chunk = '\n\nGot your correction at my next step: ' + entry['text']
+            text += chunk
+            b47.emit(profile, 'message.delta', {'text': chunk})
+    row = b47.append(profile, 'assistant', text)
+    b47.RUNNING[profile] = False
+    b47.emit(profile, 'message.complete', {'text': text, 'row_id': row})
+
+
+b47.stream = composer_stream
+menus.ALLOWED['session.redirect'] = {'session_id', 'text', 'profile', 'execution_generation'}
+menus.ALLOWED['session.steer'] = set(menus.ALLOWED['session.redirect'])
 LONG_TEXT = ('The model inventory could not be read because the provider list on this gateway is being rebuilt. ' * 5)[:400]
 
 
@@ -66,6 +102,7 @@ def reset():
         MODE.update(DEFAULT_MODE)
         COUNTERS.update({'modelCalls': 0, 'modelFailures': 0, 'failLeft': 0})
         del COMPLETE_LOG[:]
+        CORRECTIONS.clear()
 
 
 # MARK: - The drawers (docs/spec/3x-composer.md §9.3, §10.3)
@@ -225,12 +262,27 @@ def composer_rpc(method, params):
         return complete_rpc(method, params)
     if method in ('prompt.btw', 'prompt.background'):
         return side_rpc(method, params)
-    if method == 'session.redirect':          # spec 3x-composer §15.4: exactly session_id, text, optional profile
-        extra = set(params) - {'session_id', 'text', 'profile'}
+    if method in ('session.redirect', 'session.steer'):
+        extra = set(params) - {'session_id', 'text', 'profile', 'execution_generation'}
         if extra:
             raise menus.Fault(4000, 'unknown params: ' + ', '.join(sorted(extra)))
         with LOCK:
             mode = MODE['redirect']
+        if mode == 'compressing':
+            profile = b47.owner(params)
+            if method == 'session.redirect' or not b47.RUNNING[profile]:
+                return {'status': 'rejected', 'text': params.get('text', '')}
+            text = params.get('text', '')
+            if not text.strip():
+                raise menus.Fault(4002, 'text is required')
+            row = b47.append(profile, 'user', text)
+            with LOCK:
+                CORRECTIONS.append({'profile': profile, 'text': text, 'acknowledged': False,
+                                    'readyAt': time.monotonic() + 4})
+            with b47.LOCK:
+                b47.LEDGER.append({'method': method, 'profile': profile, 'text': text,
+                                   'row_id': row, 'accepted': True})
+            return {'status': 'queued', 'text': text, 'user_row_id': row}
         if mode == 'hang':
             time.sleep(60)
         if mode == '4010':
@@ -282,7 +334,7 @@ def composer_handler(gateway):
                         counts[call['method']] = counts.get(call['method'], 0) + 1
                 with LOCK:
                     return self.reply(200, {'mode': dict(MODE), 'counts': counts, 'modelCalls': COUNTERS['modelCalls'],
-                                            'modelFailures': COUNTERS['modelFailures'], 'completeLog': list(COMPLETE_LOG),
+                                            'modelFailures': COUNTERS['modelFailures'], 'corrections': list(CORRECTIONS), 'completeLog': list(COMPLETE_LOG),
                                             'pathCwds': [e['params'].get('cwd') for e in COMPLETE_LOG if e['method'] == 'complete.path']})
             parsed = urlparse(self.path)
             if parsed.path == '/api/fs/list':

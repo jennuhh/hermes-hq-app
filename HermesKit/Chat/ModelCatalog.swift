@@ -107,7 +107,9 @@ nonisolated struct ModelOptions: Hashable, Sendable {
         // catalog isn't cached yet), typed as they were (no bracket trimming).
         let prefs = row == nil ? ProviderPrefs.active : nil
         let slug = row?.slug ?? provider
-        let display = row?.modelNames[id] ?? prefs?.modelName(provider: slug, model: id) ?? ModelNames.displayModelName(id)
+        let display = row?.modelNames[id].map(ModelNames.spacesInsteadOfDashes)
+            ?? prefs?.modelName(provider: slug, model: id).map(ModelNames.spacesInsteadOfDashes)
+            ?? ModelNames.displayModelName(id)
         let rowName = row?.name ?? ""
         let fallback = ModelNames.providerDisplayName(provider)
         let source = !rowName.isEmpty ? rowName : (!fallback.isEmpty ? fallback : provider)
