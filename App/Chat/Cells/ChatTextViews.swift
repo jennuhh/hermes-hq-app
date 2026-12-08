@@ -577,7 +577,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
     private func setPieces(_ new: [TextPiece], width: CGFloat?) {
         let old = pieces
         let oldWidth = layoutWidth
-        let same = new.count == old.count && width == oldWidth && zip(new, old).allSatisfy { $0.text === $1.text && $0.frame == $1.frame }
+        let same = new.count == old.count && width == oldWidth && zip(new, old).allSatisfy { $0.text === $1.text && $0.frame == $1.frame && $0.wrap == $1.wrap }
         pieces = new
         layoutWidth = width
         if !same {
@@ -590,7 +590,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
                 let shared = min(old.count, new.count)
                 for (i, view) in pieceViews {
                     if i < shared,
-                       old[i].frame == new[i].frame,
+                       old[i].frame == new[i].frame, old[i].wrap == new[i].wrap,
                        old[i].text === new[i].text || old[i].text.isEqual(to: new[i].text) {
                         view.findHighlights = []
                         view.selection = nil
@@ -683,7 +683,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
         for (i, marks) in findMarks {
             guard let mark = marks.first(where: \.current), pieces.indices.contains(i) else { continue }
             let piece = pieces[i]
-            let layout = pieceViews[i]?.textKit ?? TextKitPool.layout(piece.text, width: layoutWidth)
+            let layout = pieceViews[i]?.textKit ?? TextKitPool.layout(piece.text, width: piece.wrap ?? layoutWidth)
             guard let box = layout.rects(for: mark.range).first else { return nil }
             let match = box.offsetBy(dx: piece.frame.minX, dy: piece.frame.minY)
             if case .code? = block, scroll.contentSize.width > scroll.bounds.width, scroll.bounds.width > 0 {
@@ -721,7 +721,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
                 if view.superview !== content { content.addSubview(view) }
                 view.isHidden = false
                 view.frame = piece.frame
-                view.set(piece.text, width: layoutWidth)
+                view.set(piece.text, width: piece.wrap ?? layoutWidth)
                 view.findHighlights = findMarks[i] ?? []
                 view.selectionColor = selectionTint
                 view.selection = selectionMarks[i]   // after `set`, which drops a selection
@@ -910,7 +910,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
         let p = convert(point, to: content)
         guard let i = SelectionGeometry.nearest(p, in: pieces.map(\.frame)) else { return nil }
         let piece = pieces[i]
-        let layout = pieceViews[i]?.textKit ?? TextKitPool.layout(piece.text, width: layoutWidth)
+        let layout = pieceViews[i]?.textKit ?? TextKitPool.layout(piece.text, width: piece.wrap ?? layoutWidth)
         return (i, layout.insertionIndex(at: CGPoint(x: p.x - piece.frame.minX, y: p.y - piece.frame.minY)))
     }
 
@@ -926,7 +926,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
         let p = convert(point, to: content)
         for (i, range) in selectionMarks where pieces.indices.contains(i) {
             let piece = pieces[i]
-            let layout = pieceViews[i]?.textKit ?? TextKitPool.layout(piece.text, width: layoutWidth)
+            let layout = pieceViews[i]?.textKit ?? TextKitPool.layout(piece.text, width: piece.wrap ?? layoutWidth)
             let local = CGPoint(x: p.x - piece.frame.minX, y: p.y - piece.frame.minY)
             if layout.rects(for: range).contains(where: { $0.insetBy(dx: -dp(2), dy: -dp(2)).contains(local) }) { return true }
         }

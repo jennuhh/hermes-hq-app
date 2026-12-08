@@ -462,6 +462,9 @@ nonisolated struct TextPiece: @unchecked Sendable {
     var text: NSAttributedString
     /// Inside the block's text content (the scrolling area for code and tables).
     var frame: CGRect
+    /// [tables] The width this piece's words wrap at, when it is not its block's (`PlacedBlock.layoutWidth`): a table
+    /// cell narrowed to fit the card wraps at its column's width.
+    var wrap: CGFloat? = nil
 }
 
 nonisolated struct PlacedBlock: @unchecked Sendable {
@@ -1122,7 +1125,7 @@ nonisolated enum TextLayout {
         if !b.mine && maxBubble < replyWidth(width) {
             for (i, block) in blocks.enumerated() {
                 guard case .table(let table) = block else { continue }
-                let laid = tableGrid(table, style: style, keep: keep, minWidth: ChatMetrics.tableStripMinWidth)
+                let laid = tableGrid(table, style: style, keep: keep, minWidth: ChatMetrics.tableStripMinWidth, fit: maxTable)
                 measuredTables[i] = laid
                 let w = min(maxTable, laid.grid.size.width)
                 if w > maxText { maxBubble = max(maxBubble, w + 2 * padH) }
@@ -1232,11 +1235,11 @@ nonisolated enum TextLayout {
                 fullWidth = true
                 y += h
             case .table(let table):
-                // A grid that scrolls sideways when wider than the bubble (spec 03 §9.5), on a card whose footer (the
-                // row count and Expand, which opens the Table page: docs/spec/3x-transcript.md §3.4, L309) never
-                // scrolls, so no control sits over the cells (owner 2026-10-29: the Expand glyph on the header row
+                // A grid that wraps its widest columns to fit (`tableGrid`'s `fit`) and scrolls sideways only when it
+                // still can't (spec 03 §9.5), on a card whose footer (the Expand pill, which opens the Table page:
+                // docs/spec/3x-transcript.md §3.4, L309) never scrolls, so no control sits over the cells (owner 2026-10-29: the Expand glyph on the header row
                 // "meshed together with the text"). Every table has it, so it never comes and goes.
-                let laid = measuredTables[i] ?? tableGrid(table, style: style, keep: keep, minWidth: ChatMetrics.tableStripMinWidth)
+                let laid = measuredTables[i] ?? tableGrid(table, style: style, keep: keep, minWidth: ChatMetrics.tableStripMinWidth, fit: maxTable)
                 let size = laid.grid.size
                 let footer = ChatMetrics.tableFooter(style)
                 let w = min(maxTable, size.width)
@@ -1407,35 +1410,81 @@ nonisolated enum TextLayout {
     }
 
     /// Cells laid out unbounded (one line each; `<br>` breaks lines), columns as wide as their widest cell, rows as tall
-    /// as their tallest; 6 × 10 pt cell padding, top-aligned (spec 03 §9.5). A right or centred column (or a column of
-    /// numbers, `MarkdownTable.alignment`) places each cell in it (the text itself is laid out leading).
+    /// as their tallest; cell padding `tableCellPadV` × `tableCellPadH`, top-aligned (spec 03 §9.5). A right or centred
+    /// column (or a column of numbers, `MarkdownTable.alignment`) places each cell in it (the text itself is laid out
+    /// leading).
     /// A column wider than `ChatMetrics.tableAlignedMaxWidth` holds prose, not figures, and is laid leading whatever it
     /// asked for: its short cells would sit at the far end of it, past the card's edge (owner 2026-11-26: a "rate"
     /// column as wide as one long cell showed that cell and nothing under it, "$118" and "$155" a swipe away).
     /// `minWidth`: a narrower table's last column grows to it (the card's footer needs the room).
-    static func tableGrid(_ table: MarkdownTable, style: ChatStyle, keep: Bool, minWidth: CGFloat = 0) -> (pieces: [TextPiece], grid: TableGrid) {
+    /// [tables] `fit`: the card's widest. A table wider than it narrows its columns until it fits, their words
+    /// wrapping (owner 2026-12-07, option B: a wide table showed its first column alone, the others a swipe away).
+    /// No column goes under its longest word (at most `tableWrapWordShare` of the room) or `tableWrapMinColumn`; a
+    /// table that can't fit even so keeps those widths and scrolls sideways as before.
+    static func tableGrid(_ table: MarkdownTable, style: ChatStyle, keep: Bool, minWidth: CGFloat = 0,
+                          fit: CGFloat = .infinity) -> (pieces: [TextPiece], grid: TableGrid) {
         let columns = table.columnCount
         let all = [table.header] + table.rows
         let padH = ChatMetrics.tableCellPadH, padV = ChatMetrics.tableCellPadV
         var layouts: [[TextKitLayout?]] = []
         var widths = Array(repeating: CGFloat(12), count: columns)
-        var heights: [CGFloat] = []
         let emptyHeight = ceil(style.tableLineHeight)
         for row in all {
             var line: [TextKitLayout?] = []
-            var h: CGFloat = 0
             for c in 0..<columns {
                 guard c < row.count, row[c].length > 0 else { line.append(nil); continue }
                 let tk = TextKitLayout(row[c], width: nil)
-                if keep { TextKitPool.offer(tk, width: nil) }
                 widths[c] = max(widths[c], tk.size.width)
-                h = max(h, tk.size.height)
                 line.append(tk)
             }
             layouts.append(line)
-            heights.append((h > 0 ? h : emptyHeight) + 2 * padV)
         }
         widths = widths.map { ceil($0) }
+        var wraps: [CGFloat?] = Array(repeating: nil, count: columns)
+        let room = fit - CGFloat(columns) * 2 * padH
+        if fit.isFinite, columns > 1, widths.reduce(0, +) > room, room > 0 {
+            let natural = widths
+            let minColumn = ChatMetrics.tableWrapMinColumn(style)
+            let wordCap = max(minColumn, (room * ChatMetrics.tableWrapWordShare).rounded(.down))
+            let floors: [CGFloat] = (0..<columns).map { c in
+                let word = all.reduce(CGFloat(0)) { longest, row in
+                    c < row.count ? max(longest, Self.longestWord(row[c])) : longest
+                }
+                return min(natural[c], max(minColumn, min(word, wordCap)))
+            }
+            if floors.reduce(0, +) >= room {
+                widths = floors
+            } else {
+                // Each column gets its floor, then a share of what's left in proportion to how much more it wants (a
+                // web page's automatic table layout): the long prose column keeps most of the room, a short one its own.
+                let slack = room - floors.reduce(0, +)
+                let wants = (0..<columns).map { natural[$0] - floors[$0] }
+                let wanted = max(1, wants.reduce(0, +))
+                widths = (0..<columns).map { floor(floors[$0] + wants[$0] * slack / wanted) }
+                // The points rounding left go to the column cut the most, so the grid meets the card's edge.
+                if let most = (0..<columns).max(by: { natural[$0] - widths[$0] < natural[$1] - widths[$1] }) {
+                    widths[most] += max(0, floor(room - widths.reduce(0, +)))
+                }
+            }
+            for c in 0..<columns where widths[c] < natural[c] { wraps[c] = widths[c] }
+            for (r, line) in layouts.enumerated() {
+                for (c, tk) in line.enumerated() {
+                    guard tk != nil, let wrap = wraps[c] else { continue }
+                    layouts[r][c] = TextKitLayout(all[r][c], width: wrap)
+                }
+            }
+        }
+        // Every cell of a narrowed column is laid out (and drawn) at the column's width, `TextPiece.wrap`.
+        var heights: [CGFloat] = []
+        for line in layouts {
+            var h: CGFloat = 0
+            for (c, tk) in line.enumerated() {
+                guard let tk else { continue }
+                if keep { TextKitPool.offer(tk, width: wraps[c]) }
+                h = max(h, tk.size.height)
+            }
+            heights.append((h > 0 ? h : emptyHeight) + 2 * padV)
+        }
         let total = widths.reduce(0) { $0 + $1 + 2 * padH }
         if total < minWidth, !widths.isEmpty { widths[widths.count - 1] += minWidth - total }
         var xs: [CGFloat] = [0]
@@ -1448,13 +1497,29 @@ nonisolated enum TextLayout {
             for (c, tk) in line.enumerated() {
                 guard let tk else { continue }
                 let free = widths[c] - tk.size.width
-                let align = widths[c] > alignedMax ? .natural : table.alignment(c)
+                let align = widths[c] > alignedMax || wraps[c] != nil ? .natural : table.alignment(c)
                 let shift = align == .right ? free : align == .center ? (free / 2).rounded() : 0
                 pieces.append(TextPiece(text: tk.text, frame: CGRect(x: xs[c] + padH + shift, y: ys[r] + padV,
-                                                                     width: tk.size.width, height: tk.size.height)))
+                                                                     width: tk.size.width, height: tk.size.height),
+                                        wrap: wraps[c]))
             }
         }
         return (pieces, TableGrid(columns: xs, rows: ys))
+    }
+
+    /// A run with no break in it: no-break spaces join (inline code's narrow padding is one, `InlineCodeText`).
+    private static let wordPattern = try! NSRegularExpression(pattern: #"(?:[^\s]|[\u00A0\u2007\u202F])+"#)
+
+    /// [tables] The widest run of a cell's text with no space in it: a column narrower than this would break a word.
+    static func longestWord(_ text: NSAttributedString) -> CGFloat {
+        let string = text.string as NSString
+        var widest: CGFloat = 0
+        for match in wordPattern.matches(in: text.string, range: NSRange(location: 0, length: string.length)) {
+            let word = text.attributedSubstring(from: match.range)
+            widest = max(widest, ceil(word.boundingRect(with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude),
+                                                         options: [.usesLineFragmentOrigin], context: nil).width))
+        }
+        return widest
     }
 
     // MARK: Tool rows

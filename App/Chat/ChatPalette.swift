@@ -183,6 +183,10 @@ nonisolated enum ChatMetrics {
     /// below it, at least 36 pt.
     static func tableFooter(_ style: ChatStyle) -> CGFloat { max(MacIdiom.pt(36), ceil(style.codeLabel.lineHeight) + MacIdiom.pt(16)) }
     static let tableCellPadV: CGFloat = MacIdiom.pt(6)
+    /// [tables] A narrowed column keeps at least four of its letters' heights, and its longest word unless that word
+    /// takes more than this share of the card (`TextLayout.tableGrid`).
+    static func tableWrapMinColumn(_ style: ChatStyle) -> CGFloat { (style.table.pointSize * 4).rounded() }
+    static let tableWrapWordShare: CGFloat = 0.4
     /// [transcript] The widest column a table card still lays right or centred: 14 of its letters' heights, room for
     /// any figure at any text size. A wider one is prose (`TextLayout.tableGrid`).
     static func tableAlignedMaxWidth(_ style: ChatStyle) -> CGFloat { style.table.pointSize * 14 }

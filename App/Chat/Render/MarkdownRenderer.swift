@@ -354,6 +354,8 @@ nonisolated private struct InlineContext {
     var dest: String?
     var font: UIFont?          // overrides body (headings)
     var color: UIColor?
+    /// [tables] Inline code's size when it isn't the reply's (a table cell's code matches the cell's words).
+    var codeSize: CGFloat?
 }
 
 nonisolated private struct BlockBuilder {
@@ -822,12 +824,16 @@ nonisolated private struct BlockBuilder {
     }
 
     private mutating func appendTable(_ table: Markdown.Table) {
-        let para = MarkdownRenderer.paragraphStyle(lineHeight: style.tableLineHeight, font: style.table, spacingBefore: 0, lineBreak: .byClipping)
+        // [tables] Word wrapping: a cell laid out unbounded is one line all the same; a narrowed column's wrap.
+        let para = MarkdownRenderer.paragraphStyle(lineHeight: style.tableLineHeight, font: style.table, spacingBefore: 0, lineBreak: .byWordWrapping)
         let offset = MarkdownRenderer.baselineOffset(lineHeight: style.tableLineHeight, font: style.table)
+        // [tables] Owner 2026-12-07: code in a cell at the cell's size (it stood a size above the cell's words).
+        let codeSize = (style.table.pointSize * 0.9).rounded()
         func cell(_ c: Markdown.Table.Cell, header: Bool) -> NSAttributedString {
             var ctx = InlineContext()
             ctx.font = header ? style.tableBold : style.table
             if header { ctx.color = theme.secondary }
+            ctx.codeSize = codeSize
             let text = inlineText(c.children, ctx)
             // `<br>` and soft breaks are line breaks inside the cell; trim the ends.
             let trimmed = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -945,7 +951,7 @@ nonisolated private struct BlockBuilder {
                 linked.link = FileLinks.url(path)   // a file the bot names: tapping opens it in Files
             }
             var attrs = attributes(linked)
-            attrs[.font] = style.inlineCode
+            attrs[.font] = ctx.codeSize.map { style.inlineCode.withSize($0) } ?? style.inlineCode
             attrs[.backgroundColor] = theme.inlineCodeFill
             attrs[.inlineCodeBox] = true
             // Code reads left to right even inside a right-to-left sentence (spec 03 §9.5 "forced LTR").

@@ -28,6 +28,7 @@ import UIKit
 /// - `-HQDemoShot <name>` the window as tmp/<name>.png 8 s after the chat opens
 /// - `-HQDemoPage <path>` (`-HQDemoOpenPage` opens it) Otto's reply with a `::preview` page card for the HTML file at <path> on this Mac (2026-10-31)
 /// - `-HQDemoWideTable` [wide-tables] a reply with a three-column table of long rows (tester 2026-11-06)
+/// - `-HQDemoTables` [tables] four replies with the tables bots send most (comparison, numbers, status, wide)
 /// - `-HQDemoDrafts` [drafts] two replies that each hold a draft card (a Slack message, a long email)
 /// - `-HQDemoSkippedQuestion` [questions] a question that went unanswered, then the reply waiting on it (Answer Now);
 ///   `-HQDemoAnswerNow` taps Answer Now, `-HQDemoAnswerSend <text>` sends that answer

@@ -480,7 +480,8 @@ struct TranscriptViewFinishTests {
         #expect(table.frame.width == TextLayout.tableReplyWidth(width) - 2 * padH, "the table reaches the column's edges")
         #expect(b.frame.width == TextLayout.tableReplyWidth(width))
         #expect(words.frame.width <= TextLayout.replyWidth(width) - 2 * padH, "the words wrap where a reply's words always do")
-        #expect(table.contentWidth > table.frame.width, "wider still, the grid scrolls sideways in it")
+        // [tables] 2026-12-07: wider still, its columns wrap to the column's width instead of scrolling sideways.
+        #expect(table.contentWidth == table.frame.width, "the grid wraps to fit; nothing a swipe away")
     }
 
     @Test func aWideTableOnPhoneLetsProseFillTheExpandedBubble() throws {

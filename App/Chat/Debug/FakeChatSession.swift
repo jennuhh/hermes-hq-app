@@ -1026,6 +1026,51 @@ class FakeChatSession: ChatSessionModel, ChatSessionDetails {
         ]
     }
 
+    /// [tables] `-HQDemoTables`: the tables bots send most (a short comparison, money and numbers, a status list with
+    /// links and code, and a wide one), for judging the table card's design (owner 2026-12-07).
+    static func tablesThread(now: Date = Date()) -> [ChatMessage] {
+        let compare = """
+        Here's how the three plans compare:
+
+        | Plan | Price | Storage | Support |
+        |---|---:|---|---|
+        | Basic | $8 | 50 GB | Email |
+        | Plus | $15 | 500 GB | Chat |
+        | Pro | $29 | 2 TB | Phone, 24/7 |
+
+        **Plus** is the best value if you need more than 50 GB.
+        """
+        let numbers = """
+        Last week's runs, by bot:
+
+        | Bot | Runs | Failed | Avg time | Cost |
+        |---|---:|---:|---:|---:|
+        | otto | 142 | 3 | 12.4 s | $4.18 |
+        | herald | 88 | 0 | 8.1 s | $2.02 |
+        | ivy | 61 | 7 | 31.9 s | $6.75 |
+        | wren | 23 | 1 | 5.6 s | $0.41 |
+        | juno | 9 | 0 | 44.0 s | $1.12 |
+        """
+        let status = """
+        Where each item stands:
+
+        | Item | Status | Owner | Link |
+        |---|---|---|---|
+        | Sign-in page | ✅ Done | otto | [PR 412](https://example.com/412) |
+        | `export.csv` dates | 🟡 In review | ivy | [PR 418](https://example.com/418) |
+        | Dark mode icons | 🔴 Blocked | wren | waiting on assets |
+        | Onboarding copy | ⚪️ Not started | — | — |
+        """
+        return [
+            ChatMessage(id: "tb-u1", role: .user, parts: [.text("Compare the plans for me")], timestamp: now.addingTimeInterval(-600), rowId: nil),
+            ChatMessage(id: "tb-a1", role: .assistant, parts: [.text(compare)], timestamp: now.addingTimeInterval(-590), rowId: nil),
+            ChatMessage(id: "tb-u2", role: .user, parts: [.text("How did the bots do last week?")], timestamp: now.addingTimeInterval(-400), rowId: nil),
+            ChatMessage(id: "tb-a2", role: .assistant, parts: [.text(numbers)], timestamp: now.addingTimeInterval(-390), rowId: nil),
+            ChatMessage(id: "tb-u3", role: .user, parts: [.text("And the release list?")], timestamp: now.addingTimeInterval(-200), rowId: nil),
+            ChatMessage(id: "tb-a3", role: .assistant, parts: [.text(status)], timestamp: now.addingTimeInterval(-190), rowId: nil),
+        ] + wideTableThread(now: now)
+    }
+
     /// [transcript] `-HQDemoMath`: a reply of formulas a tester named (2026-11-09): inline, display, aligned, cases
     /// and matrices.
     static func mathThread(now: Date = Date()) -> [ChatMessage] {
@@ -1133,6 +1178,7 @@ class FakeChatSession: ChatSessionModel, ChatSessionDetails {
         if ChatDemo.flag("-HQDemoThreads") { return threadsThread() }   // [threads]
         if ChatDemo.flag("-HQDemoMath") { return mathThread() }
         if ChatDemo.flag("-HQDemoWideTable") { return wideTableThread() }
+        if ChatDemo.flag("-HQDemoTables") { return tablesThread() }   // [tables]
         if ChatDemo.flag("-HQDemoLinks") { return linksThread() }
         if ChatDemo.flag("-HQDemoProse") { return proseThread() }   // [type]
         if ChatDemo.flag("-HQDemoBusy") { return busyThread() }

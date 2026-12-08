@@ -2899,9 +2899,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             for block in b.blocks {
                 for piece in block.pieces.prefix(4) {
                     let id = ObjectIdentifier(piece.text)
-                    if warmRequested.contains(id) || TextKitPool.pooled(piece.text, width: block.layoutWidth) != nil { continue }
+                    if warmRequested.contains(id) || TextKitPool.pooled(piece.text, width: piece.wrap ?? block.layoutWidth) != nil { continue }
                     warmRequested.insert(id)
-                    items.append((piece.text, block.layoutWidth))
+                    items.append((piece.text, piece.wrap ?? block.layoutWidth))
                 }
             }
         }

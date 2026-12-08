@@ -124,8 +124,10 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         code = HQFont.monoFace(ofSize: chatFootnote.pointSize, weight: w(.regular))
         codeLineHeight = (chatFootnote.pointSize * 1.5).rounded(.up)
         codeLabel = chatFont(capped(.caption1, 20, weight: .medium))
-        table = HQFont.face(ofSize: chatFootnote.pointSize, weight: w(.regular))
-        tableBold = HQFont.face(ofSize: chatFootnote.pointSize, weight: w(.semibold))
+        // [tables] Figures of one width (owner 2026-12-07, "it just needs to be better"): a column of numbers lines up
+        // digit under digit.
+        table = HQFont.monoDigitFace(ofSize: chatFootnote.pointSize, weight: w(.regular))
+        tableBold = HQFont.monoDigitFace(ofSize: chatFootnote.pointSize, weight: w(.semibold))
         tableLineHeight = (chatFootnote.pointSize * 1.4).rounded(.up)
         // [type] Flatter headings: weight carries a heading, size only a little (h1 1.2×, h2 1.1×, h3 the text's own size),
         // so a reply's heading sits in its text instead of jumping out of it (was 1.25 / 1.125 / 1.0625).
