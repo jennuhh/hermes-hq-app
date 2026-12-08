@@ -34,6 +34,14 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     override func setViewControllers(_ viewControllers: [UIViewController]?, animated: Bool) {
         // [taborder] Every set goes in the owner's order (Settings › Tabs), whoever builds the list.
         builtTabs = viewControllers ?? []
+        if let oc = openClawRoot, split == nil {
+            super.setViewControllers([oc], animated: false)
+            if isViewLoaded {
+                if !isTabBarHidden { setTabBarHidden(true, animated: false) }
+                desktopTabBar.isHidden = true
+            }
+            return
+        }
         let shown = TabOrder.arranged(builtTabs, tabs: TabOrder.tabs) { $0.tabBarItem.tag }
         lendHiddenLists(shown: shown)
         #if targetEnvironment(macCatalyst)
@@ -153,13 +161,9 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         super.viewDidLayoutSubviews()
         badgeOverlay?.refresh()
         if let oc = openClawRoot, split == nil {
-            if oc.parent !== self {
-                addChild(oc)
-                view.addSubview(oc.view)
-                oc.didMove(toParent: self)
+            if super.viewControllers?.count != 1 || super.viewControllers?.first !== oc {
+                super.setViewControllers([oc], animated: false)
             }
-            oc.view.frame = view.bounds
-            view.bringSubviewToFront(oc.view)
             if !isTabBarHidden { setTabBarHidden(true, animated: false) }
             desktopTabBar.isHidden = true
         }
@@ -248,33 +252,50 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     /// Mounts or tears down the OpenClaw-native workspace shell based on the active account.
     func syncOpenClawWorkspaceShell() {
         guard let account = services.account, account.isOpenClaw,
-              let client = (services as? AppModel)?.gateway else {
+              let client = (services as? PagesServices)?.gateway else {
             if let existing = openClawRoot {
                 existing.store.stop()
-                existing.willMove(toParent: nil)
-                existing.view.removeFromSuperview()
-                existing.removeFromParent()
+                if existing.parent === split {
+                    existing.willMove(toParent: nil)
+                    existing.view.removeFromSuperview()
+                    existing.removeFromParent()
+                }
                 openClawRoot = nil
-                #if !targetEnvironment(macCatalyst)
-                if isTabBarHidden { setTabBarHidden(false, animated: false) }
-                desktopTabBar.isHidden = false
-                desktopTabBar.sync()
-                #endif
+                if split == nil {
+                    setViewControllers(builtTabs, animated: false)
+                    #if !targetEnvironment(macCatalyst)
+                    if isTabBarHidden { setTabBarHidden(false, animated: false) }
+                    desktopTabBar.isHidden = false
+                    desktopTabBar.sync()
+                    #endif
+                }
                 split?.syncOpenClawRoot()
             }
             return
         }
 
         if openClawRoot?.store.account.id == account.id {
-            split?.syncOpenClawRoot()
+            if let oc = openClawRoot, split == nil {
+                if super.viewControllers?.count != 1 || super.viewControllers?.first !== oc {
+                    super.setViewControllers([oc], animated: false)
+                }
+                if isViewLoaded {
+                    if !isTabBarHidden { setTabBarHidden(true, animated: false) }
+                    desktopTabBar.isHidden = true
+                }
+            } else {
+                split?.syncOpenClawRoot()
+            }
             return
         }
 
         if let existing = openClawRoot {
             existing.store.stop()
-            existing.willMove(toParent: nil)
-            existing.view.removeFromSuperview()
-            existing.removeFromParent()
+            if existing.parent === split {
+                existing.willMove(toParent: nil)
+                existing.view.removeFromSuperview()
+                existing.removeFromParent()
+            }
         }
 
         let store = OpenClawWorkspaceStore(client: client, account: account)
@@ -295,13 +316,12 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
 
         if split != nil {
             split?.syncOpenClawRoot()
-        } else if isViewLoaded {
-            addChild(root)
-            root.view.frame = view.bounds
-            view.addSubview(root.view)
-            root.didMove(toParent: self)
-            if !isTabBarHidden { setTabBarHidden(true, animated: false) }
-            desktopTabBar.isHidden = true
+        } else {
+            super.setViewControllers([root], animated: false)
+            if isViewLoaded {
+                if !isTabBarHidden { setTabBarHidden(true, animated: false) }
+                desktopTabBar.isHidden = true
+            }
         }
     }
 

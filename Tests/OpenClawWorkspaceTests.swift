@@ -2,6 +2,7 @@
 
 import Foundation
 import Testing
+import UIKit
 @testable import HermesHQNative
 
 @Suite("OpenClaw Workspace")
@@ -95,4 +96,59 @@ struct OpenClawWorkspaceTests {
         #expect(OpenClawWorkspaceParser.fallbackDisplayName(forKey: "agent:main:telegram:direct:12345") == "Telegram · 12345")
         #expect(OpenClawWorkspaceParser.fallbackDisplayName(forKey: "agent:main:discord:group:guild-9") == "Discord Group")
     }
+
+    @Test("MainTabController replaces Bots/Sessions with OpenClawRootController on OpenClaw accounts")
+    @MainActor
+    func mainTabControllerMountsOpenClawShell() {
+        let openClawAccount = GatewayAccount(
+            id: "oc-test-1",
+            baseURL: URL(string: "https://example.com")!,
+            kind: .openclaw,
+            username: nil,
+            label: "Test OpenClaw"
+        )
+        let fakeServices = FakeOpenClawServices(account: openClawAccount)
+        let tabs = MainTabController(services: fakeServices) { _ in UIViewController() }
+        tabs.loadViewIfNeeded()
+        tabs.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        tabs.view.layoutIfNeeded()
+
+        #expect(tabs.openClawRoot != nil)
+        #expect(tabs.viewControllers?.count == 1)
+        #expect(tabs.viewControllers?.first === tabs.openClawRoot)
+        #expect(tabs.isTabBarHidden == true)
+        #expect(tabs.desktopTabBar.isHidden == true)
+
+        // Even if PagesTabs later calls setViewControllers with Hermes tabs, OpenClaw stays in control.
+        tabs.setViewControllers([UIViewController(), UIViewController()], animated: false)
+        #expect(tabs.viewControllers?.count == 1)
+        #expect(tabs.viewControllers?.first === tabs.openClawRoot)
+        tabs.openClawRoot?.store.stop()
+    }
+}
+
+@MainActor
+private final class FakeOpenClawServices: AppServices, PagesServices {
+    var account: GatewayAccount?
+    var gateway: (any GatewayClient)?
+    var bots: [Bot] = []
+    var sessions: [SessionSummary] = []
+    var connection: ConnectionState = .ready
+    var readOnlyGateway: Bool = false
+    var onBotsChange: (() -> Void)?
+    var onSessionsChange: (() -> Void)?
+    var onConnectionChange: (() -> Void)?
+    var onSignOutPages: (() -> Void)?
+
+    init(account: GatewayAccount) {
+        self.account = account
+        self.gateway = PagesFakeClient { _ in .object([:]) }
+    }
+
+    func refreshBots() {}
+    func refreshSessions() {}
+    func chat(for bot: Bot) -> ChatSessionModel { UnavailableChat(title: bot.name, profile: bot.id, head: bot.head) }
+    func chat(for session: SessionSummary) -> ChatSessionModel { UnavailableChat(title: session.title, profile: session.profile, head: nil) }
+    func markRead(_ bot: Bot) {}
+    func signOut() {}
 }
