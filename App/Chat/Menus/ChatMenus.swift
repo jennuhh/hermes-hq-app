@@ -128,8 +128,8 @@ final class ChatMenus: NSObject, ModelSwitchUI {
 
     var offline: Bool { session.connection != .ready }
 
-    /// The ⋯ in the web's order (S:phone-chat-menu-model.ts `chatMenuModel`): Share · Find · Info, Model, Pin, Mark as
-    /// Read/Unread, Rename…, More ▸ (Files, Changes, Branch, Export Chat), Archive, Delete Chat, then Watch Browser.
+    /// The chat's ⋯: a fresh chat with its bot sits immediately below the top actions, before Model.
+    /// Both the compact mobile menu and Catalyst's grouped menu use the same New Chat action.
     func moreMenuElements() -> [UIMenuElement] {
         context?.warmUp()
         let state = menuState()
@@ -140,7 +140,9 @@ final class ChatMenus: NSObject, ModelSwitchUI {
             var out: [UIMenuElement] = []
             switch slot {
             case .tiles: out.append(tiles(state))
-            case .model: if let row = modelRow() { out.append(row) }
+            case .model:
+                if let row = newChatRow() { out.append(row) }
+                if let row = modelRow() { out.append(row) }
             case .tools: out += toolRows()
             case .pin: if actions != nil, let row = rows.first(where: { $0.id == .pin }) { out.append(menuAction(row)) }
             case .unread: if actions != nil, let row = rows.first(where: { $0.id == .unread }) { out.append(menuAction(row)) }
@@ -235,6 +237,23 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         return (bySlot[.tiles] ?? []) + groups.compactMap { $0 }
     }
     #endif
+
+    /// Reuses /new's navigation and focus path; opening a menu never creates a session.
+    private func newChatRow() -> UIAction? {
+        guard !isTaskChat, !(session is ChatRoomSurface), let enabled = host?.newChatEnabled(for: session) else { return nil }
+        let row = UIAction(title: "New Chat", image: UIImage(systemName: "square.and.pencil"),
+                           attributes: enabled ? [] : .disabled) { [weak self] _ in
+            self?.startNewChat()
+        }
+        row.accessibilityIdentifier = "chat.more.newChat"
+        return row
+    }
+
+    func startNewChat() {
+        guard !isTaskChat, !(session is ChatRoomSurface), let screen, let host,
+              host.newChatEnabled(for: session) == true else { return }
+        _ = host.openNewChat(like: session, draft: "", replacing: screen)
+    }
 
     private func tiles(_ state: ChatMenuState) -> UIMenu {
         var tiles = ChatMenuModel.tiles(state)

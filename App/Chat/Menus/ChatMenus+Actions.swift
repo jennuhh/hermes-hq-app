@@ -5,6 +5,8 @@ import UIKit
 @MainActor protocol ChatMenuHosting: AnyObject {
     /// Pinned / unread / archived as the lists know them (a bot's own chat: its bot's pin and dot).
     func menuState(for chat: any ChatSessionModel) -> ChatMenuState
+    /// nil: no single known bot / no chat starter; false: the gateway is read-only.
+    func newChatEnabled(for chat: any ChatSessionModel) -> Bool?
     func setPinned(_ pinned: Bool, chat: any ChatSessionModel) async throws
     func setUnread(_ unread: Bool, chat: any ChatSessionModel) async throws
     /// After the gateway took the write: the Sessions list drops the row.
@@ -30,6 +32,13 @@ import UIKit
 }
 
 extension ChatMenuHosting {
+    func newChatEnabled(for chat: any ChatSessionModel) -> Bool? {
+        guard !(chat is ChatRoomSurface), let services = self as? AppServices,
+              services is BotChatStarting else { return nil }
+        let profile = !DeviceWord.isMac && chat.profile.isEmpty ? "default" : chat.profile
+        guard services.bots.contains(where: { $0.id == profile }) else { return nil }
+        return !((services as? AppModel)?.readOnlyGateway ?? false)
+    }
     func chatDeleteStarted(_ chat: any ChatSessionModel) {}
     func chatDeleteUndone(_ chat: any ChatSessionModel) {}
     func botInfo(for chat: any ChatSessionModel, over screen: UIViewController) -> (name: String, open: () -> Void)? { nil }
