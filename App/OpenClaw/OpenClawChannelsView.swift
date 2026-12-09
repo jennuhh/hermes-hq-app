@@ -582,6 +582,9 @@ final class OpenClawChannelsModel {
                     if let nextQr = RosterText.trimmed(res["qrDataUrl"]), nextQr != self.qrDataUrl {
                         self.qrDataUrl = nextQr
                         self.qrImage = Self.decodeDataURLImage(nextQr)
+                    } else {
+                        // Avoid a tight spin loop if the server returns immediately with `connected: false` and no new QR.
+                        try? await Task.sleep(for: .milliseconds(750))
                     }
                 } catch is CancellationError {
                     return

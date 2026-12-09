@@ -469,11 +469,14 @@ final class OpenClawSkillsModel {
         errorMessage = nil
         noticeMessage = nil
         defer { busyKey = nil }
-        let params = OpenClawSkillsSupport.buildClawHubUpdateParams(
+        guard let params = OpenClawSkillsSupport.buildClawHubUpdateParams(
             agentId: selectedAgentId.isEmpty ? nil : selectedAgentId,
             slug: slug,
             all: all
-        )
+        ) else {
+            errorMessage = "Specify a skill slug or choose Update All."
+            return
+        }
         do {
             _ = try await client.openClawNativeRequest("skills.update", params: params, timeout: .seconds(90))
             noticeMessage = all ? "Updated ClawHub skills." : "Updated \(slug ?? "skill")."

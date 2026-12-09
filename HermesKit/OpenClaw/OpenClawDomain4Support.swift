@@ -110,18 +110,21 @@ nonisolated enum OpenClawSkillsSupport {
     }
 
     /// `skills.update` ClawHub variant — strictly `slug` XOR `all: true`.
+    /// Returns `nil` if neither `all == true` nor a non-empty `slug` is provided.
     static func buildClawHubUpdateParams(
         agentId: String?,
         slug: String? = nil,
         all: Bool = false,
         force: Bool = false
-    ) -> JSONValue {
+    ) -> JSONValue? {
         var p: [String: JSONValue] = ["source": .string("clawhub")]
         if let agentId, !agentId.isEmpty { p["agentId"] = .string(agentId) }
         if all {
             p["all"] = .bool(true)
-        } else if let slug, !slug.isEmpty {
+        } else if let slug = slug?.trimmingCharacters(in: .whitespacesAndNewlines), !slug.isEmpty {
             p["slug"] = .string(slug)
+        } else {
+            return nil
         }
         if force { p["force"] = .bool(true) }
         return .object(p)
@@ -200,12 +203,11 @@ nonisolated enum OpenClawWorkshopSupport {
     ) -> JSONValue? {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let d = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        let c = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !n.isEmpty, !d.isEmpty, !c.isEmpty else { return nil }
+        guard !n.isEmpty, !d.isEmpty, !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         var p: [String: JSONValue] = [
             "name": .string(n),
             "description": .string(d),
-            "content": .string(c),
+            "content": .string(content),
         ]
         if let agentId, !agentId.isEmpty { p["agentId"] = .string(agentId) }
         if let g = goal?.trimmingCharacters(in: .whitespacesAndNewlines), !g.isEmpty { p["goal"] = .string(g) }
@@ -223,11 +225,10 @@ nonisolated enum OpenClawWorkshopSupport {
         evidence: String? = nil
     ) -> JSONValue? {
         let sn = skillName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let c = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !sn.isEmpty, !c.isEmpty else { return nil }
+        guard !sn.isEmpty, !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         var p: [String: JSONValue] = [
             "skillName": .string(sn),
-            "content": .string(c),
+            "content": .string(content),
         ]
         if let agentId, !agentId.isEmpty { p["agentId"] = .string(agentId) }
         if let d = description?.trimmingCharacters(in: .whitespacesAndNewlines), !d.isEmpty { p["description"] = .string(d) }
@@ -374,17 +375,19 @@ nonisolated enum OpenClawPluginsSupport {
                 || OpenClawErrors.detailCode(for: rpc) == "PLUGIN_CAPABILITY_CONSENT_REQUIRED" else {
             return nil
         }
+        let widenedObj = rpc.data?["widened"]?.object
+        let isWidened = (widenedObj != nil && !(widenedObj?.isEmpty ?? true)) || (rpc.data?["widened"]?.bool == true)
         return ConsentChallenge(
             pluginId: RosterText.trimmed(rpc.data?["pluginId"]),
             reviewToken: RosterText.trimmed(rpc.data?["reviewToken"]),
-            widened: rpc.data?["widened"]?.bool ?? false
+            widened: isWidened
         )
     }
 
     static func needsInstallPolicyWarningAck(_ error: Error) -> Bool {
         guard let rpc = error as? RPCError else { return false }
-        return rpc.data?["installPolicyCode"]?.string == "INSTALL_POLICY_WARNING_ACKNOWLEDGEMENT_REQUIRED"
-            || OpenClawErrors.detailCode(for: rpc) == "INSTALL_POLICY_WARNING_ACKNOWLEDGEMENT_REQUIRED"
+        let code = (rpc.data?["installPolicyCode"]?.string ?? OpenClawErrors.detailCode(for: rpc) ?? "").lowercased()
+        return code == "install_policy_warning_acknowledgement_required"
     }
 
     /// Builds `plugins.install` params using authoritative `local.install` (never forcing clawhub on official plugins

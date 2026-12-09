@@ -200,7 +200,7 @@ final class OpenClawSkillWorkshopModel {
         errorMessage = nil
         defer { busy = false }
         var params: [String: JSONValue] = [
-            "label": .string("Skill Workshop: Learn from Conversations"),
+            "displayName": .string("Skill Workshop: Learn from Conversations"),
             "message": .string(OpenClawWorkshopSupport.learningPrompt),
             "idempotencyKey": .string(UUID().uuidString),
         ]
@@ -382,7 +382,7 @@ final class OpenClawSkillWorkshopModel {
         var sessionKey = detail.originSessionKey ?? ""
         if sessionKey.isEmpty {
             var createParams: [String: JSONValue] = [
-                "label": .string("Skill Workshop: \(detail.proposal.skillName)"),
+                "displayName": .string("Skill Workshop: \(detail.proposal.skillName)"),
                 "idempotencyKey": .string(UUID().uuidString),
             ]
             if !selectedAgentId.isEmpty { createParams["agentId"] = .string(selectedAgentId) }

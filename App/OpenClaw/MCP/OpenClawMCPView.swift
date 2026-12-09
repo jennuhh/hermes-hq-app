@@ -180,7 +180,9 @@ final class OpenClawMCPModel {
                 for ep in srv["entrypoints"]?.array ?? [] {
                     guard let tool = ep["toolName"]?.string, let title = ep["title"]?.string else { continue }
                     let epType = ep["entrypoint"]?["type"]?.string ?? "global"
-                    let qa = ep["entrypoint"]?["quickAction"]?.bool ?? false
+                    // `quickAction` on the wire is an object `{ target: { name, arguments } }` (only valid on `global`).
+                    let rawQA = ep["entrypoint"]?["quickAction"]
+                    let qa = epType == "global" && rawQA != nil && rawQA != .null && rawQA != .bool(false)
                     list.append(AppEntrypoint(serverName: sName, toolName: tool, title: title, entrypointType: epType, quickAction: qa))
                 }
             }
@@ -360,7 +362,11 @@ final class OpenClawMCPModel {
 
     // MARK: MCP Apps (`launch`, `view`, `settings`, `onboard`, `mention`)
 
-    func launchApp(_ ep: AppEntrypoint) async {
+    func launchApp(_ ep: AppEntrypoint, useQuickAction: Bool = false) async {
+        guard ep.entrypointType != "file" else {
+            errorMessage = "File-scoped MCP Apps require selecting a session file from Session Workspace."
+            return
+        }
         busy = true
         errorMessage = nil
         noticeMessage = nil
@@ -371,7 +377,7 @@ final class OpenClawMCPModel {
             "toolName": .string(ep.toolName),
             "entrypointType": .string(ep.entrypointType),
         ]
-        if ep.quickAction { params["quickAction"] = .bool(true) }
+        if useQuickAction && ep.quickAction { params["quickAction"] = .bool(true) }
         do {
             let launched = try await client.openClawNativeRequest("mcp.app.launch", params: .object(params), timeout: .seconds(30))
             if let viewId = RosterText.trimmed(launched["viewId"]) {
@@ -557,10 +563,24 @@ struct OpenClawMCPView: View {
                                         .foregroundStyle(Color.hqLabel2)
                                 }
                                 Spacer()
-                                Button("Launch") { Task { await model.launchApp(ep) } }
-                                    .font(Font.hq(.caption))
-                                    .buttonStyle(.borderedProminent)
-                                    .disabled(model.busy || !model.canWrite)
+                                if ep.entrypointType == "file" {
+                                    Text("Session File")
+                                        .font(Font.hq(.caption2))
+                                        .foregroundStyle(Color.hqLabel3)
+                                } else {
+                                    HStack(spacing: 8) {
+                                        if ep.quickAction {
+                                            Button("Quick") { Task { await model.launchApp(ep, useQuickAction: true) } }
+                                                .font(Font.hq(.caption))
+                                                .buttonStyle(.bordered)
+                                                .disabled(model.busy || !model.canWrite)
+                                        }
+                                        Button("Launch") { Task { await model.launchApp(ep, useQuickAction: false) } }
+                                            .font(Font.hq(.caption))
+                                            .buttonStyle(.borderedProminent)
+                                            .disabled(model.busy || !model.canWrite)
+                                    }
+                                }
                             }
                         }
                     }

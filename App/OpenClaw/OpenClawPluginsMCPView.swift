@@ -328,8 +328,9 @@ final class OpenClawPluginsModel {
 
     func handleProgressEvent(_ event: OpenClawServerEvent) {
         guard event.name == "plugins.install.progress" else { return }
+        guard let expected = activeInstallRequestId else { return }
         let reqId = event.payload["requestId"]?.string ?? ""
-        guard activeInstallRequestId == nil || reqId == activeInstallRequestId else { return }
+        guard reqId == expected else { return }
         let stage = event.payload["stage"]?.string ?? "working"
         let status = event.payload["status"]?.string ?? ""
         installProgressText = "Installing: \(stage.capitalized) (\(status))"

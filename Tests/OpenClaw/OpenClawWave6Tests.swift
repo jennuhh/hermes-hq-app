@@ -56,13 +56,14 @@ struct OpenClawWave6Tests {
         #expect(cfg["agentId"] == nil)
         #expect(cfg["apiKey"]?.string == "")
 
-        // skills.update ClawHub variant is slug XOR all: true
+        // skills.update ClawHub variant is slug XOR all: true (and nil when neither is provided)
+        #expect(OpenClawSkillsSupport.buildClawHubUpdateParams(agentId: "otto", slug: nil, all: false) == nil)
         let allUp = OpenClawSkillsSupport.buildClawHubUpdateParams(agentId: "otto", slug: "ignored", all: true)
-        #expect(allUp["all"]?.bool == true)
-        #expect(allUp["slug"] == nil)
+        #expect(allUp?["all"]?.bool == true)
+        #expect(allUp?["slug"] == nil)
         let oneUp = OpenClawSkillsSupport.buildClawHubUpdateParams(agentId: "otto", slug: "deploy", all: false)
-        #expect(oneUp["slug"]?.string == "deploy")
-        #expect(oneUp["all"] == nil)
+        #expect(oneUp?["slug"]?.string == "deploy")
+        #expect(oneUp?["all"] == nil)
 
         // Library slug validation
         #expect(OpenClawSkillsSupport.isValidLibrarySlug("code-review-2"))
@@ -151,15 +152,16 @@ struct OpenClawWave6Tests {
             "capabilityConsentCode": .string("PLUGIN_CAPABILITY_CONSENT_REQUIRED"),
             "pluginId": .string("workboard"),
             "reviewToken": .string("rev-tok-123"),
-            "widened": .bool(true),
+            "widened": .object(["exec": .array([.string("shell")])]),
         ]))
         let challenge = OpenClawPluginsSupport.extractCapabilityConsent(consentErr)
         #expect(challenge?.pluginId == "workboard")
         #expect(challenge?.reviewToken == "rev-tok-123")
         #expect(challenge?.widened == true)
 
+        // Wire sends lowercase `"install_policy_warning_acknowledgement_required"`!
         let policyErr = RPCError(code: 4000, message: "Policy warning", data: .object([
-            "installPolicyCode": .string("INSTALL_POLICY_WARNING_ACKNOWLEDGEMENT_REQUIRED"),
+            "installPolicyCode": .string("install_policy_warning_acknowledgement_required"),
         ]))
         #expect(OpenClawPluginsSupport.needsInstallPolicyWarningAck(policyErr))
 
