@@ -1296,9 +1296,11 @@ struct ProjectCardHeader: View {
                 // number be just a bit softer?": between the time's grey and the caret's (the caret's is too faint for
                 // words), the time's grey under Increase Contrast.
                 if summary.total > 0 && showCount {
-                    Text(grokRow ? "\(summary.total)" : (summary.total == 1 ? "1 chat" : "\(summary.total) chats"))
-                        .font(Font.hq(desk || grokRow ? .footnote : .subheadline))
-                        .foregroundStyle(grokRow ? Color.hqLabel3 : Color.hqLabel2.opacity(contrast == .increased ? 1 : 0.75))
+                    // [openclaw-chats] One of the gateway's own groups: the bare number, as the web lists a group.
+                    let bare = grokRow || summary.ownGroup
+                    Text(bare ? "\(summary.total)" : (summary.total == 1 ? "1 chat" : "\(summary.total) chats"))
+                        .font(Font.hq(desk || bare ? .footnote : .subheadline))
+                        .foregroundStyle(bare ? Color.hqLabel3 : Color.hqLabel2.opacity(contrast == .increased ? 1 : 0.75))
                         .monospacedDigit()
                         .fixedSize()
                         .modifier(ClosedRowOnly(shown: summary.collapsed, anchor: .leading, gap: 6, gapEdge: .leading))
@@ -1339,7 +1341,8 @@ struct ProjectCardHeader: View {
                 if backed { return (colour ?? .clear).opacity(look.emoji != nil ? 0.32 : 0.20) }
                 return Color(uiColor: carded && !ProjectCard.soft ? ProjectCard.box : ProjectCard.boxOnPage)
             }()
-            let tileEdge: Color? = ProjectCard.edge.map { Color(uiColor: $0) }
+            // [openclaw-chats] A gateway group's folder in the Native look: a soft grey tile with no outline.
+            let tileEdge: Color? = summary.ownGroup && !Theme.isDesktop ? nil : ProjectCard.edge.map { Color(uiColor: $0) }
             Group {
                 if let emoji = look.emoji {
                     Text(emoji).font(.system(size: boxSize * 0.56))     // a11y-font-ok: sized to the face column, as the faces
@@ -1544,6 +1547,8 @@ struct ProjectNewChatRow: View {
     var otherBots: Bool
     var onPick: (String) -> Void
     var onOther: () -> Void
+    /// [openclaw-chats] One of an OpenClaw gateway's own groups: the row says where the chat goes ("New Chat in Add-on").
+    var named = false
     @Environment(\.dynamicTypeSize) private var typeSize
     private var desk: Bool { Theme.isDesktop && !typeSize.isAccessibilitySize }
     private var picked: ProjectBot? { bots.first { $0.profile == pick } ?? bots.first }
@@ -1563,7 +1568,7 @@ struct ProjectNewChatRow: View {
                     .frame(width: ring, height: ring)
                     .overlay(Circle().strokeBorder(Color.hqTint, style: StrokeStyle(lineWidth: dp(1.5), dash: [3, 2.5])))
                     .frame(width: ProjectCard.column)
-                Text("New Chat")
+                Text(named ? "New Chat in \(title)" : "New Chat")
                     .font(desk || Density.compact ? Font.hq(.callout) : Font.hq(.body))   // [ui-sizing] Compact too
                     .foregroundStyle(Color.hqTintText)
                     .lineLimit(1)

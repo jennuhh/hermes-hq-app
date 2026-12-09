@@ -330,6 +330,11 @@ final class MacThinkingSteps: UIControl {
     private let approvalRing = UIView()
     private let facts = MacFactsLine()
     private let offline = UILabel()
+    /// [openclaw-look] An OpenClaw gateway's own Approvals row (Ask: Off / On miss / Always) stands where Hermes'
+    /// Approval Mode does; Fast and YOLO stay away. Why a read or a save failed shows under it, in plain words.
+    private var exec: ChatExecApprovals? { state.showsSettings ? nil : actions.execApprovals }
+    private let execError = UILabel()
+    private var execWatch: NSObjectProtocol?
 
     init(state: ModelPanelState, actions: ModelPanelActions) {
         self.state = state
@@ -353,6 +358,11 @@ final class MacThinkingSteps: UIControl {
         approvalRing.isHidden = true
         approvalRing.layer.cornerCurve = .continuous
         card.addSubview(approvalRing)
+        execError.numberOfLines = 2
+        execError.lineBreakMode = .byTruncatingTail
+        execError.isHidden = true
+        execError.accessibilityIdentifier = "model.panel.exec.error"
+        card.addSubview(execError)
         bar.addTarget(self, action: #selector(levelMoved), for: .valueChanged)
         bar.addTarget(self, action: #selector(effortChosen), for: .primaryActionTriggered)
         fast.onChange = { [weak self] on in self?.chooseFast(on) }
@@ -396,12 +406,41 @@ final class MacThinkingSteps: UIControl {
         recolor()
         apply(state)
         loadApprovalsIfUnknown()
+        if let store = actions.execApprovals {
+            execWatch = NotificationCenter.default.addObserver(forName: ChatExecApprovals.didChange, object: store, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.execChanged() }
+            }
+            Task { @MainActor in await store.load() }
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    isolated deinit {
+        if let execWatch { NotificationCenter.default.removeObserver(execWatch) }
+    }
+
     /// The panel has gone: answers that land after it change nothing on screen.
     func panelClosed() { closed = true }
+
+    /// The gateway's policy was read or saved, or that failed: the row says so (the card grows for the reason).
+    private func execChanged() {
+        guard !closed, exec != nil else { return }
+        let hadError = !execError.isHidden
+        showApprovals()
+        applyEnabled()
+        if hadError != !execError.isHidden { findPanel()?.footChanged() }
+    }
+
+    /// [openclaw-look] The message box's shield opened the selector: its Approvals row opens its choices.
+    /// Returns false while the row is not on screen yet (the pop-over still coming up), so the caller can try again.
+    @discardableResult
+    func openExecApprovals() -> Bool {
+        guard !closed, exec != nil, approvalButton.isEnabled, approvalButton.window != nil, !approvalButton.isHidden,
+              approvalButton.bounds.width > 0 else { return false }
+        approvalButton.performPrimaryAction()
+        return true
+    }
 
     private func recolor() {
         let desktop = Theme.isDesktop
@@ -428,6 +467,8 @@ final class MacThinkingSteps: UIControl {
         approvalRing.layer.borderWidth = HQShape.line(desktop ? 2 : 1.5)
         approvalRing.layer.cornerRadius = desktop ? DesktopRows.radius : 8
         offline.textColor = ChatPalette.orange
+        execError.font = MacType.row
+        execError.textColor = ChatPalette.red
         relabel()
         showApprovals()
     }
@@ -464,7 +505,7 @@ final class MacThinkingSteps: UIControl {
         bar.isEnabled = on
         fast.isEnabled = on && state.fastSupported
         yolo.isEnabled = on
-        approvalButton.isEnabled = on
+        approvalButton.isEnabled = on && (exec.map { !$0.saving } ?? true)
         approvalIcon.alpha = on ? 1 : 0.45
         approvalName.alpha = on ? 1 : 0.45
         // Usage & Limits and Model Prices read the gateway: offline their facts open nothing.
@@ -489,6 +530,27 @@ final class MacThinkingSteps: UIControl {
     }
 
     private func showApprovals() {
+        if let exec {
+            // [openclaw-look] "Approvals … this gateway ……… [Ask: On miss ⌃⌄]", the shield tinted by what is set.
+            let shield = exec.shield
+            approvalIcon.image = UIImage(systemName: shield.symbol + ".fill")
+            approvalIcon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: MacType.row.pagesWeight(.semibold))
+            approvalIcon.tintColor = shield.warning ? ChatPalette.orange : ChatPalette.tint
+            approvalName.text = "Approvals"
+            approvalReach.text = exec.canEdit ? "this gateway" : "this gateway · admin only"
+            let words = exec.saving ? "Saving…" : exec.summary
+            approvalButton.configuration?.attributedTitle = AttributedString(words, attributes: AttributeContainer([.font: MacType.row]))
+            approvalButton.accessibilityLabel = "Approvals"
+            approvalButton.accessibilityValue = [words, "This gateway", exec.error].compactMap { $0 }.joined(separator: ", ")
+            approvalButton.toolTip = "When this gateway asks before a command runs"
+            execError.text = exec.error
+            execError.isHidden = exec.error == nil
+            execError.toolTip = exec.error
+            setNeedsLayout()
+            return
+        }
+        execError.isHidden = true
+        approvalName.text = "Approval Mode"
         let mode = state.approvalMode
         approvalIcon.image = UIImage(systemName: mode == "off" ? "exclamationmark.shield.fill" : "checkmark.shield.fill")
         approvalIcon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: MacType.row.pagesWeight(.semibold))
@@ -509,6 +571,7 @@ final class MacThinkingSteps: UIControl {
     }
 
     private func approvalItems() -> [UIMenuElement] {
+        if let exec { return exec.menuItems { saved in if !saved { Haptics.play(.error) } } }
         let now = actions.state() ?? state
         let modes = ModelPanelModel.approvalModes.map { entry in
             let action = UIAction(title: entry.name, subtitle: entry.line, state: now.approvalMode == entry.mode ? .on : .off) { [weak self] _ in
@@ -594,6 +657,8 @@ final class MacThinkingSteps: UIControl {
         if state.showsSettings {
             if state.fastSupported { out.append(fast) }
             out += [yolo, approvalButton]
+        } else if exec != nil {
+            out.append(approvalButton)
         }
         return out
     }
@@ -643,11 +708,20 @@ final class MacThinkingSteps: UIControl {
         let cardH: CGFloat
         if state.showsSettings {
             cardH = thinkingHeight + (thinkingHeight > 0 ? lineH : 0) + rowH + lineH + rowH + dp(2)
+        } else if exec != nil {
+            cardH = thinkingHeight + (thinkingHeight > 0 ? lineH : 0) + rowH + execErrorHeight(width: width - 2 * Self.side) + dp(2)
         } else {
             cardH = thinkingHeight > 0 ? thinkingHeight + dp(4) : 0
         }
         let offlineH = state.offline ? factsH - 6 : 0
         return (cardH > 0 ? Self.side + cardH + 2 : Self.side) + factsH + offlineH + dp(4)
+    }
+
+    /// The room the reason takes under the Approvals row (none while there is nothing to say).
+    private func execErrorHeight(width cardW: CGFloat) -> CGFloat {
+        guard exec != nil, !execError.isHidden else { return 0 }
+        let fit = execError.sizeThatFits(CGSize(width: max(0, cardW - 2 * Self.inner), height: .greatestFiniteMagnitude))
+        return ceil(fit.height) + dp(8)
     }
 
     override func layoutSubviews() {
@@ -660,10 +734,11 @@ final class MacThinkingSteps: UIControl {
         let wordsH = ceil(MacType.row.lineHeight)
         let showsThinking = !state.efforts.isEmpty
         let showsSettings = state.showsSettings
+        let showsExec = exec != nil
         thinkingTitle.isHidden = !showsThinking
         thinkingValue.isHidden = !showsThinking
         bar.isHidden = state.efforts.count < 2
-        lines[0].isHidden = !(showsThinking && showsSettings)
+        lines[0].isHidden = !(showsThinking && (showsSettings || showsExec))
         if showsThinking {
             y += 2
             let titleW = ceil(thinkingTitle.sizeThatFits(CGSize(width: cardW, height: wordsH)).width)
@@ -678,7 +753,7 @@ final class MacThinkingSteps: UIControl {
                 bar.frame = CGRect(x: inner - 4, y: y, width: cardW - 2 * inner + 8, height: MacThinkingSteps.height)
                 y += MacThinkingSteps.height + dp(2)
             }
-            if showsSettings {
+            if showsSettings || showsExec {
                 lines[0].frame = CGRect(x: inner, y: y, width: cardW - inner, height: lineH)
                 y += lineH
             } else {
@@ -689,20 +764,22 @@ final class MacThinkingSteps: UIControl {
         yolo.isHidden = !showsSettings
         lines[1].isHidden = !showsSettings
         lines[2].isHidden = !showsSettings
-        approvalIcon.isHidden = !showsSettings
-        approvalName.isHidden = !showsSettings
-        approvalButton.isHidden = !showsSettings
-        approvalRing.isHidden = !showsSettings
-        if showsSettings {
-            // Fast | YOLO: two halves with a short upright line between them.
-            let half = (cardW / 2).rounded()
-            fast.frame = CGRect(x: 0, y: y, width: half, height: rowH)
-            yolo.frame = CGRect(x: half, y: y, width: cardW - half, height: rowH)
-            lines[2].frame = CGRect(x: half, y: y + 8, width: lineH, height: rowH - 16)
-            y += rowH
-            lines[1].frame = CGRect(x: inner, y: y, width: cardW - inner, height: lineH)
-            y += lineH
-            // Approval Mode … all Otto chats ……… [Smart ⌃⌄]
+        approvalIcon.isHidden = !(showsSettings || showsExec)
+        approvalName.isHidden = !(showsSettings || showsExec)
+        approvalButton.isHidden = !(showsSettings || showsExec)
+        if !showsExec { approvalRing.isHidden = !showsSettings }   // the OpenClaw row's ring follows `showFocus` alone
+        if showsSettings || showsExec {
+            if showsSettings {
+                // Fast | YOLO: two halves with a short upright line between them.
+                let half = (cardW / 2).rounded()
+                fast.frame = CGRect(x: 0, y: y, width: half, height: rowH)
+                yolo.frame = CGRect(x: half, y: y, width: cardW - half, height: rowH)
+                lines[2].frame = CGRect(x: half, y: y + 8, width: lineH, height: rowH - 16)
+                y += rowH
+                lines[1].frame = CGRect(x: inner, y: y, width: cardW - inner, height: lineH)
+                y += lineH
+            }
+            // Approval Mode … all Otto chats ……… [Smart ⌃⌄]   ([openclaw-look] Approvals … this gateway … [Ask: On miss ⌃⌄])
             let iconSide = MacIcon.rowColumn
             approvalIcon.frame = CGRect(x: inner - 2, y: y + ((rowH - iconSide) / 2).rounded(), width: iconSide, height: iconSide)
             let nameX = approvalIcon.frame.maxX + dp(6)
@@ -720,7 +797,13 @@ final class MacThinkingSteps: UIControl {
             let reachW = ceil(approvalReach.intrinsicContentSize.width)
             approvalReach.isHidden = reachW > reachRoom
             approvalReach.frame = CGRect(x: reachX, y: wordsY, width: min(reachW, max(0, reachRoom)), height: wordsH)
-            y += rowH + dp(2)
+            y += rowH
+            if showsExec, !execError.isHidden {
+                let h = execErrorHeight(width: cardW)
+                execError.frame = CGRect(x: inner, y: y, width: cardW - 2 * inner, height: h - dp(8))
+                y += h
+            }
+            y += dp(2)
         } else {
             approvalReach.isHidden = true
         }

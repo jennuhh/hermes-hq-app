@@ -78,7 +78,9 @@ final class SessionsHeaderModel {
 
     /// The live status chips drawn, in strict triage order (Needs You, Working, New).
     var shownStatus: [SessionStatusChip] {
-        SessionStatusChip.liveChips.filter { (statusChips[$0] ?? 0) > 0 || status == $0 }
+        // [openclaw-chats] The iPhone's Archived side lists the archived chats alone: no live pills over it.
+        if archiveSwitch, status == .done { return [] }
+        return SessionStatusChip.liveChips.filter { (statusChips[$0] ?? 0) > 0 || status == $0 }
     }
 
     var isEmpty: Bool { !hasRail && strip == nil }
@@ -96,6 +98,23 @@ final class SessionsHeaderModel {
     /// starts with a Bots | Projects switch (one tap; Group By follows it).
     var showsSwitch = false
     @ObservationIgnored var onSwitch: (SessionPills) -> Void = { _ in }
+    /// [openclaw-chats] On an OpenClaw gateway the iPhone's switch is Active | Archived: its first side (`.bots`) is
+    /// the active chats, its second (`.projects`) the archived ones alone (the Done chip's list).
+    var archiveSwitch = false
+    /// The side of the switch that is shown.
+    func switchShows(_ view: SessionPills) -> Bool {
+        archiveSwitch ? (view == .projects) == (status == .done) : pills == view
+    }
+    /// A side's word, glyph and identifier.
+    func switchWord(_ view: SessionPills) -> String {
+        archiveSwitch ? (view == .bots ? "Active" : "Archived") : SessionsPillsSwitch.word(view)
+    }
+    func switchSymbol(_ view: SessionPills) -> String {
+        archiveSwitch ? (view == .bots ? "bubble.left.and.bubble.right" : "archivebox") : SessionsPillsSwitch.symbol(view)
+    }
+    func switchIdentifier(_ view: SessionPills) -> String {
+        archiveSwitch ? (view == .bots ? "sessions.side.active" : "sessions.side.archived") : "sessions.pills.\(view.rawValue)"
+    }
     /// [project-pills] A bot pill or a project pill to draw.
     var hasPills: Bool { pills == .projects ? !projects.isEmpty : !bots.isEmpty }
     /// The lit project pill's scroll id (the first picked, in the pills' order).
@@ -499,7 +518,7 @@ struct SessionsHeaderView: View {
     private func iosPrimaryBarContent(phoneIcons: Bool) -> some View {
         HStack(spacing: dp(8)) {
             if model.showsSwitch {
-                SessionsPillsSwitch(model: model, phoneIcons: phoneIcons)
+                SessionsPillsSwitch(model: model, phoneIcons: phoneIcons && !model.archiveSwitch)   // Active | Archived: words alone
                     .fixedSize()
                     .layoutPriority(1)
                     .id("sessions.chip.switch")
@@ -1526,13 +1545,13 @@ struct SessionsPillsSwitch: View {
         let inner = SessionsMacControl.radius - dp(2)
         return HStack(spacing: 0) {
             ForEach([SessionPills.bots, .projects], id: \.self) { view in
-                let here = model.pills == view
+                let here = model.switchShows(view)
                 Button { model.onSwitch(view) } label: {
                     HStack(spacing: dp(4)) {
                         if macIcons {
-                            Image(systemName: Self.symbol(view)).font(Font.hqSystem(size: HQFont.scaled(11), weight: .medium))
+                            Image(systemName: model.switchSymbol(view)).font(Font.hqSystem(size: HQFont.scaled(11), weight: .medium))
                         }
-                        Text(Self.word(view)).lineLimit(1).fixedSize()
+                        Text(model.switchWord(view)).lineLimit(1).fixedSize()
                     }
                     .font(SessionsMacControl.font)
                     .foregroundStyle(here ? Color.hqLabel : Color.hqLabel2)
@@ -1544,8 +1563,8 @@ struct SessionsPillsSwitch: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(here ? Self.word(view) + ": back to the top" : "Show " + Self.word(view))
-                .modifier(SwitchSideAccessibility(view: view, here: here))
+                .help(here ? model.switchWord(view) + ": back to the top" : "Show " + model.switchWord(view))
+                .modifier(SwitchSideAccessibility(word: model.switchWord(view), identifier: model.switchIdentifier(view), here: here))
             }
         }
         .padding(dp(2))
@@ -1583,7 +1602,7 @@ struct SessionsPillsSwitch: View {
             let views: [SessionPills] = [.bots, .projects]
             HStack(spacing: 0) {
                 ForEach(views, id: \.self) { view in
-                    let here = model.pills == view
+                    let here = model.switchShows(view)
                     switchSide(view, here: here, half: half, side: side)
                         .background {
                             if here {
@@ -1609,18 +1628,20 @@ struct SessionsPillsSwitch: View {
                         Button {
                             model.onSwitch(view)
                         } label: {
-                            switchSide(view, here: model.pills == view, half: half, side: side).hidden()
+                            switchSide(view, here: model.switchShows(view), half: half, side: side).hidden()
                                 .padding(view == .bots ? .leading : .trailing, 2 + reach)
                                 .frame(height: touch)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .modifier(SwitchSideAccessibility(view: view, here: model.pills == view))
+                        .modifier(SwitchSideAccessibility(word: model.switchWord(view), identifier: model.switchIdentifier(view),
+                                                          here: model.switchShows(view)))
                     }
                 }
                 .fixedSize()
             }
             .animation(HQMotion.reduced ? nil : .snappy(duration: 0.2), value: model.pills)
+            .animation(HQMotion.reduced ? nil : .snappy(duration: 0.2), value: model.archiveSwitch && model.status == .done)
         }
     }
 
@@ -1644,11 +1665,11 @@ struct SessionsPillsSwitch: View {
     private func switchSide(_ view: SessionPills, here: Bool, half: CGFloat, side: CGFloat) -> some View {
         HStack(spacing: dp(6)) {
             if phoneIcons {
-                Image(systemName: Self.symbol(view))
+                Image(systemName: model.switchSymbol(view))
                     .font(Font.hq(Theme.isDesktop ? .caption : .footnote).weight(.semibold))
                     .foregroundStyle(here ? Theme.pickedPillInk : Color.hqLabel2)
             }
-            Text(Self.word(view))
+            Text(model.switchWord(view))
                 .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
                 .foregroundStyle(here ? Theme.pickedPillInk : Color.hqLabel)
                 .lineLimit(1)
@@ -1682,14 +1703,16 @@ private struct ScopeNameKeep: Layout {
 /// [switch-sides] One side of the Chats | Projects switch to VoiceOver: its view's name, selected while shown (a tap
 /// there goes to that view's home). Its id is the view's (`sessions.pills.bots` is the Chats side).
 private struct SwitchSideAccessibility: ViewModifier {
-    let view: SessionPills
+    /// The side's word and id ([openclaw-chats] Active | Archived on an OpenClaw gateway).
+    let word: String
+    let identifier: String
     let here: Bool
 
     func body(content: Content) -> some View {
         content
-            .accessibilityLabel(SessionsPillsSwitch.word(view))
+            .accessibilityLabel(word)
             .accessibilityAddTraits(here ? .isSelected : [])
-            .accessibilityHint(here ? "Back to the top of " + SessionsPillsSwitch.word(view) : "")
-            .accessibilityIdentifier("sessions.pills.\(view.rawValue)")
+            .accessibilityHint(here ? "Back to the top of " + word : "")
+            .accessibilityIdentifier(identifier)
     }
 }

@@ -311,7 +311,7 @@ final class BubbleShapeView: UIView {
     /// [bubble-card] Picked, a reply in the theme's own colour, and chats show a background (with none there is no
     /// picture for a card to soften: the bubble is solid).
     private var wantsCard: Bool {
-        allowsGlass && !plainReply && ThemeTable.bubbleStyle == .card && fill == ChatPalette.botBubble && Backdrop.chats.shows
+        allowsGlass && !plainReply && ThemeTable.bubbleStyle == .card && fill == ChatPalette.botBubble && Backdrop.chats.showsPicture
     }
 
     private var wantsGlass: Bool { allowsGlass && GlassBubbles.applies && !plainReply }
@@ -457,7 +457,7 @@ final class BubbleShapeView: UIView {
         let tint = GlassBubbles.tint(fill.resolvedColor(with: traitCollection), mine: mine, increaseContrast: contrast,
                                      replyTint: ownTint.map { CGFloat($0) },
                                      ink: (mine ? ChatPalette.meText : ChatPalette.label).resolvedColor(with: traitCollection),
-                                     page: HQPalette.page.resolvedColor(with: traitCollection), overPicture: Backdrop.chats.shows)
+                                     page: HQPalette.page.resolvedColor(with: traitCollection), overPicture: Backdrop.chats.showsPicture)
         if tint != glassTint || view.effect == nil {
             glassTint = tint
             let effect = UIGlassEffect(style: .regular)
@@ -2262,6 +2262,8 @@ final class ChatLineCell: ChatBaseCell {
     private let retry = RetryCapsule()
     /// [Mac AAA 2026-11-16] The tappable line's words as drawn, for the Mac's hover (its target is wider and taller).
     private let tapPlate = UIView()
+    /// [openclaw-chat] The reply arrow before "Replying to …", made on first use.
+    private var glyph: UIImageView?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -2324,9 +2326,14 @@ final class ChatLineCell: ChatBaseCell {
         text.frame = l.frame
         text.set(layout: l.text)
         text.alpha = 1
-        placeBacking(Self.wordsFrame(l).insetBy(dx: -dp(8), dy: -dp(3)), radius: 12)
+        // [openclaw-chat] "Replying to …" and the source line stand on the pill too, the arrow inside it.
+        var words = Self.wordsFrame(l)
+        if let frame = l.glyphFrame { words = words.union(frame) }
+        placeBacking(words.insetBy(dx: -dp(8), dy: -dp(3)), radius: 12)
         text.traitOverrides[PillInkTrait.self] = showsBacking   // [backdrop] its grey words in strong ink on the pill
+        configureGlyph(l.glyphFrame)
         accessibilityLabel = l.text.text.string
+        if case .contextLine(let line) = row.kind { accessibilityLabel = line.words }
         accessibilityCustomActions = linkActions(l.text.text)
         if let capsule = l.retryFrame, let target = l.retryTap {
             retry.isHidden = false
@@ -2356,6 +2363,27 @@ final class ChatLineCell: ChatBaseCell {
             accessibilityHint = nil
             accessibilityIdentifier = nil
         }
+    }
+
+    /// [openclaw-chat] The reply arrow at `frame`, in the line's own ink (strong on the pill); hidden without one.
+    private func configureGlyph(_ frame: CGRect?) {
+        guard let frame else {
+            glyph?.isHidden = true
+            return
+        }
+        let view = glyph ?? {
+            let made = UIImageView()
+            made.contentMode = .scaleAspectFit
+            made.isAccessibilityElement = false
+            contentView.addSubview(made)
+            glyph = made
+            return made
+        }()
+        view.isHidden = false
+        view.frame = frame
+        view.tintColor = showsBacking ? ChatPalette.label : ChatPalette.label2   // as `ChatPalette.lineInk` reads
+        view.image = UIImage(systemName: "arrowshape.turn.up.left",
+                             withConfiguration: UIImage.SymbolConfiguration(pointSize: frame.height * 0.8, weight: .medium))
     }
 
     /// [backdrop] Where the line's words are drawn: its frame spans the chat, and TextKit places them in it (centred,

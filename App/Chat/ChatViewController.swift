@@ -57,7 +57,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// Tapping the title (Bot Info, later).
     var onTitleTap: (() -> Void)? { didSet { titleView.onTap = onTitleTap } }
     /// [tasks-first] A menu the bar's title opens in place of its tap (a task's view: the list it is in, to move it).
-    var titleMenu: UIMenu? { didSet { syncTitleMenu(); sizeTitle() } }
+    var titleMenu: UIMenu? { didSet { syncTitleMenu(); syncCrumb(); sizeTitle() } }
     /// UX study #121: the "Signed Out" status pill signs in again (OfflineHub.signInAgain).
     var onSignInAgain: (() -> Void)? { didSet { statusPill.onSignIn = onSignInAgain } }
     /// The ⋯ menu; the button shows only when a menu is set.
@@ -126,6 +126,17 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// The queue card's gap above the composer (0 while it is empty) and its collapsed height.
     private var queueGap: NSLayoutConstraint!
     private var queueCollapsed: NSLayoutConstraint!
+    /// [openclaw-look] Task progress (an OpenClaw gateway's chats only): docked between the queue card and the message
+    /// box. `queueGap` ties the queue card to its top; `progressGap` ties it to the box (or, with a question up, the
+    /// dock: `promptQueueGap`). `syncDockGaps` keeps the three constants.
+    private let progressCard = ChatProgressCard()
+    private var progressStore: ChatProgressStore?
+    private var progressGap: NSLayoutConstraint!
+    private var progressCollapsed: NSLayoutConstraint!
+    /// [openclaw-look] The live approval, docked over the queue card on an OpenClaw gateway (App/Questions/ApprovalDockCard.swift).
+    private let approvalCard = ApprovalDockCard()
+    private var approvalGap: NSLayoutConstraint!
+    private var approvalCollapsed: NSLayoutConstraint!
     // VOICE (spec 1x-voice): voice memos on this screen — the mic, recorder, draft chip, notice card and tips.
     private(set) lazy var voice = ChatVoiceHost(screen: self)
     /// VOICE: the memo notice card's gap above the queue card and its collapsed height.
@@ -820,6 +831,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                                          now: Date(), scope: scope, modelName: details?.modelName,
                                          prompts: promptsUI?.rowsInput)   // [questions]
         input.media = (session as? ChatAttachmentSending)?.mediaSnapshot ?? .empty             // [attachments]
+        input.openClaw = (session as? LiveChatSession)?.client.account.isOpenClaw == true      // [openclaw-chat] work line counts
         #if DEBUG
         if let demo = ChatDemo.pageContext { input.media.context = demo }   // -HQDemoPage: page cards read this Mac's disk
         input.media.attachments.merge(ChatDemo.photoAttachments) { mine, _ in mine }   // -HQDemoPhotos: your photos
@@ -1189,6 +1201,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             }
         }
         view.addSubview(queueCard)
+        installProgressCard()           // [openclaw-look]
+        installApprovalCard()           // [openclaw-look]
         installComposerNotices()        // [transcript]
         let memoNotice = voice.notice   // VOICE
         view.addSubview(memoNotice)
@@ -1219,10 +1233,20 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         composer.translatesAutoresizingMaskIntoConstraints = false
         jumpButton.translatesAutoresizingMaskIntoConstraints = false
         queueCard.translatesAutoresizingMaskIntoConstraints = false
-        queueGap = queueCard.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: 0)
+        // [openclaw-look] The queue card sits on Task progress, which sits on the box. With no progress card (every
+        // Hermes chat) that card is 0 pt tall and the queue card rests on the box as before.
+        progressCard.translatesAutoresizingMaskIntoConstraints = false
+        queueGap = queueCard.bottomAnchor.constraint(equalTo: progressCard.topAnchor, constant: 0)
         queueCollapsed = queueCard.heightAnchor.constraint(equalToConstant: 0)
+        progressGap = progressCard.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: 0)
+        progressCollapsed = progressCard.heightAnchor.constraint(equalToConstant: 0)
         memoNotice.translatesAutoresizingMaskIntoConstraints = false   // VOICE
-        composerNoticesGap = composerNotices.bottomAnchor.constraint(equalTo: queueCard.topAnchor, constant: 0)   // [transcript]
+        // [openclaw-look] The live approval sits on the queue card; with none waiting (every Hermes chat) it is 0 pt
+        // tall and the notices rest on the queue card as before.
+        approvalCard.translatesAutoresizingMaskIntoConstraints = false
+        approvalGap = approvalCard.bottomAnchor.constraint(equalTo: queueCard.topAnchor, constant: 0)
+        approvalCollapsed = approvalCard.heightAnchor.constraint(equalToConstant: 0)
+        composerNoticesGap = composerNotices.bottomAnchor.constraint(equalTo: approvalCard.topAnchor, constant: 0)   // [transcript]
         composerNoticesCollapsed = composerNotices.heightAnchor.constraint(equalToConstant: 0)
         noticeGap = memoNotice.bottomAnchor.constraint(equalTo: composerNotices.topAnchor, constant: 0)
         noticeCollapsed = memoNotice.heightAnchor.constraint(equalToConstant: 0)
@@ -1247,7 +1271,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // at a tie a tall shelf + queue card + keyboard let the button's top limit squash the composer and the queue
         // card instead (verify round 1: the field dropped half under the keys while Stop stayed put).
         jumpAboveQueue.priority = UILayoutPriority(UILayoutPriority.defaultHigh.rawValue - 10)
-        for docked in [composer, queueCard, memoNotice, composerNotices] as [UIView] {
+        for docked in [composer, queueCard, progressCard, approvalCard, memoNotice, composerNotices] as [UIView] {
             docked.setContentCompressionResistancePriority(UILayoutPriority(UILayoutPriority.defaultHigh.rawValue + 10), for: .vertical)
         }
         [queueCard, memoNotice, composerNotices].forEach(ThemeChrome.followCorners)   // [desktop-corners]
@@ -1255,6 +1279,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // row's side edges (26 pt resting, 8 pt over the keys or beside the question dock), as one column.
         dockSides = [queueCard.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: ChatMetrics.composerSideDown),
                      view.safeAreaLayoutGuide.trailingAnchor.constraint(equalTo: queueCard.trailingAnchor, constant: ChatMetrics.composerSideDown),
+                     progressCard.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: ChatMetrics.composerSideDown),
+                     view.safeAreaLayoutGuide.trailingAnchor.constraint(equalTo: progressCard.trailingAnchor, constant: ChatMetrics.composerSideDown),
+                     approvalCard.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: ChatMetrics.composerSideDown),
+                     view.safeAreaLayoutGuide.trailingAnchor.constraint(equalTo: approvalCard.trailingAnchor, constant: ChatMetrics.composerSideDown),
                      memoNotice.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: ChatMetrics.composerSideDown),
                      view.safeAreaLayoutGuide.trailingAnchor.constraint(equalTo: memoNotice.trailingAnchor, constant: ChatMetrics.composerSideDown),
                      composerNotices.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: ChatMetrics.composerSideDown),
@@ -1283,6 +1311,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             DeviceWord.isMac ? macJumpTrailing
                 : jumpButton.trailingAnchor.constraint(equalTo: columnGuide.trailingAnchor, constant: -ChatMetrics.jumpTrailing),
             queueGap, queueCollapsed,
+            progressGap, progressCollapsed,   // [openclaw-look]
+            approvalGap, approvalCollapsed,   // [openclaw-look]
             // VOICE: the memo notice card sits on top of the dock; the jump button above it.
             noticeGap, noticeCollapsed,
             composerNoticesGap, composerNoticesCollapsed,
@@ -1314,6 +1344,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         if titleOverride == nil, let line = (session as? LiveChatSession)?.headerSubtitle { titleView.subtitle = line }   // [openclaw-from]
         titleView.onTap = onTitleTap
         syncTitleMenu()
+        syncCrumb()   // [openclaw-chat]
         titleView.onSizeChange = { [weak self] in self?.sizeTitle() }
         sizeTitle()
         updateMoreButton()
@@ -1957,7 +1988,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         } else if let line = composer.macAccessoryTop, composer.window != nil, !composer.isHidden, composer.alpha > 0.01 {
             lower(composer.convert(CGPoint(x: 0, y: line), to: view).y - clear)
         }
-        [queueCard, composerNotices, voice.notice].forEach(lift)
+        [queueCard, progressCard, approvalCard, composerNotices, voice.notice].forEach(lift)
         // [Mac AAA 2026-11-17] And the "/" and @ list: the words showed in its 8 pt gap above the box, and through its veil
         // the owner's green message tinted the list green.
         if let panel = drawer?.panel { lift(panel) }
@@ -1989,7 +2020,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         for item in pinned where item.overrideUserInterfaceStyle != style { item.overrideUserInterfaceStyle = style }
         // These follow the chat's own view (the window's style, or a style the chat page itself was given on purpose).
         let own = view.traitCollection.userInterfaceStyle
-        for item in [composer, queueCard, jumpButton, activity.shelf] as [UIView] where item.overrideUserInterfaceStyle != own {
+        for item in [composer, queueCard, progressCard, approvalCard, jumpButton, activity.shelf] as [UIView] where item.overrideUserInterfaceStyle != own {
             item.overrideUserInterfaceStyle = own
         }
     }
@@ -2023,9 +2054,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             }
             followTitleOverhang()   // [Mac AAA 2026-11-17]
             updateMacTranscriptClip()
-            let base = (queueCollapsed.isActive ? 0 : -8) - macBoxRise
-            if abs(queueGap.constant - base) > 0.25 { queueGap.constant = base }
+            syncDockGaps()   // [openclaw-look] the box's rise changed: the cards above it follow
         }
+        if progressStore != nil, progressCard.held != progressHeld { DispatchQueue.main.async { [weak self] in self?.syncProgressHeld() } }
         if edgeHost.contentSize != edgeHost.bounds.size { edgeHost.contentSize = edgeHost.bounds.size }
         #if targetEnvironment(macCatalyst)
         keepHeaderTips()   // [Mac UI check 2026-11-13] V24
@@ -2165,7 +2196,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
               let stack = navigationController?.viewControllers else { return }
         let others = appearing ? Array(stack.dropLast()) : stack.filter { $0 !== self }
         guard !others.contains(where: \.hidesBottomBarWhenPushed) else { return }
-        let bar = ([composer, composerNotices, queueCard, voice.notice, promptDock, drawer?.panel] as [UIView?])
+        let bar = ([composer, composerNotices, queueCard, progressCard, approvalCard, voice.notice, promptDock, drawer?.panel] as [UIView?])
             .compactMap { $0 }.filter { !$0.isHidden && $0.alpha > 0.01 }
         let alphas = bar.map(\.alpha)
         let restore = { zip(bar, alphas).forEach { view, alpha in view.alpha = alpha } }
@@ -2451,6 +2482,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private func updateMoreButton() {
         guard isViewLoaded else { return }
         barButtonsChrome = ChatTitleView.macChrome
+        titleView.crumbMenu = moreMenu   // [openclaw-chat] the Mac's breadcrumb hangs the chat's menu from the chat's name
         let ocTrailing = openClawTrailingItem.map { [$0] } ?? []
         if let ocLeading = openClawLeadingItem {
             navigationItem.leftBarButtonItem = ocLeading
@@ -2689,6 +2721,163 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
     }
 
+    // MARK: Task progress [openclaw-look]
+
+    /// The gaps of the column docked on the message box, bottom up: the box (or the question dock), Task progress, the
+    /// queue card. Each card that shows stands 8 pt above what is under it; a card that is away takes no room. On the
+    /// Mac the lowest gap also clears the box's rise.
+    private func syncDockGaps() {
+        guard queueGap != nil, progressGap != nil, approvalGap != nil else { return }
+        let queueShown = !queueCollapsed.isActive, progressShown = !progressCollapsed.isActive
+        let approvalShown = !approvalCollapsed.isActive   // the live approval, on top of the column
+        let step: CGFloat = DeviceWord.isMac ? -8 : dp(-8)
+        let onBox = queueShown || progressShown || approvalShown ? step : 0
+        let between = queueShown && progressShown ? step : 0
+        let underApproval = approvalShown && (queueShown || progressShown) ? step : 0
+        let lowest = onBox - macBoxRise
+        if abs(progressGap.constant - lowest) > 0.25 { progressGap.constant = lowest }
+        if abs(queueGap.constant - between) > 0.25 { queueGap.constant = between }
+        if abs(approvalGap.constant - underApproval) > 0.25 { approvalGap.constant = underApproval }
+        if let gap = promptQueueGap, abs(gap.constant - onBox) > 0.25 { gap.constant = onBox }
+    }
+
+    /// Something else is up over the message box (a question or an approval in the dock, the reply or edit banner, a
+    /// memo recording):
+    /// Task progress keeps to its one line, as drawn on the mockup's three iPhones.
+    private var progressHeld: Bool {
+        promptDock != nil || composer.editBanner != nil || composer.recorderContent != nil || approvalCard.hasContent
+    }
+
+    private func syncProgressHeld() {
+        guard progressCard.held != progressHeld else { return }
+        progressCard.held = progressHeld
+    }
+
+    // MARK: The live approval [openclaw-look]
+
+    /// A live approval docks above the message box instead of sitting in the transcript: on an OpenClaw gateway only
+    /// (owner 2026-12-08). A Hermes gateway's chat keeps its card in the chat.
+    var docksLiveApprovals: Bool {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "HQDebugDockApprovals") { return true }   // the demo chat, for a look at the card
+        #endif
+        return (session as? LiveChatSession)?.client.account.isOpenClaw == true
+    }
+
+    private func installApprovalCard() {
+        approvalCard.isHidden = true
+        approvalCard.onButton = { [weak self] id, button in self?.promptsUI?.cardTapped(id, button) }
+        approvalCard.onShowAll = { [weak self] id in self?.promptsUI?.showAll(id) }
+        approvalCard.expiryLabel = { [weak self] seen in self?.promptsUI?.expiryLabel(firstSeen: seen) ?? "" }
+        approvalCard.onResize = { [weak self] in
+            guard let self else { return }
+            self.view.layoutIfNeeded()
+            self.updateInsets()
+        }
+        view.addSubview(approvalCard)
+    }
+
+    /// The approval that waits now (nil: none). The card comes in over the queue card, Task progress folds to its
+    /// line, and the transcript's bottom follows; answered, it goes and its one line stays in the chat.
+    func setLiveApproval(_ row: ApprovalCardRow?) {
+        guard isViewLoaded, approvalCollapsed != nil else { return }
+        let changed = approvalCard.update(row)
+        let show = approvalCard.hasContent
+        guard changed || show == approvalCard.isHidden else { return }
+        let animate = view.window != nil && !HQMotion.reduced && UIView.areAnimationsEnabled
+        if show && approvalCard.isHidden { approvalCard.alpha = 0; approvalCard.isHidden = false }
+        approvalCollapsed.isActive = !show
+        syncDockGaps()
+        syncProgressHeld()
+        let changes = {
+            self.approvalCard.alpha = show ? 1 : 0
+            if self.isLoadingView {
+                self.view.setNeedsLayout()
+            } else {
+                self.view.layoutIfNeeded()
+            }
+        }
+        // Only while it is still meant to be away (as the queue card: shown again during the fade-out, it stays).
+        let done: (Bool) -> Void = { _ in
+            if !show, self.approvalCollapsed.isActive { self.approvalCard.isHidden = true }
+            self.updateInsets()
+        }
+        if animate {
+            UIView.animate(withDuration: HQMotion.pane, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: changes, completion: done)   // motion-ok: `animate` is false under Reduce Motion
+        } else {
+            changes(); done(true)
+        }
+        if show, changed { UIAccessibility.post(notification: .layoutChanged, argument: approvalCard) }
+    }
+
+    private func installProgressCard() {
+        progressCard.isHidden = true
+        progressCard.onRefresh = { [weak self] in
+            guard let store = self?.progressStore else { return }
+            Task { @MainActor in await store.refresh() }
+        }
+        progressCard.onDismiss = { [weak self] in self?.progressStore?.dismiss() }
+        // Opened or folded: the card grows or shrinks in place; the queue card above it and the insets follow.
+        progressCard.onResize = { [weak self] in
+            guard let self else { return }
+            let apply = { self.view.layoutIfNeeded() }
+            if self.view.window != nil && !HQMotion.reduced {
+                UIView.animate(withDuration: HQMotion.pane, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: apply) { _ in self.updateInsets() }   // motion-ok: off under Reduce Motion
+            } else {
+                apply(); self.updateInsets()
+            }
+        }
+        view.addSubview(progressCard)
+    }
+
+    /// Starts reading the chat's progress card once the chat has its session key. Only an OpenClaw gateway keeps one:
+    /// a Hermes chat never makes the store, so its card stays away.
+    private func startProgressStoreIfNeeded() {
+        guard progressStore == nil, let live = session as? LiveChatSession else { return }
+        var wanted = live.client.account.isOpenClaw
+        #if DEBUG
+        if ChatProgressStore.debugOn { wanted = true }
+        #endif
+        guard wanted, let key = live.storedSessionId ?? live.runtimeSessionId, !key.isEmpty else { return }
+        let store = ChatProgressStore(client: live.client, sessionKey: key, agentId: live.profileParam)
+        store.onChange = { [weak self] in self?.updateProgressCard() }
+        store.onError = { [weak self] words in self?.showNotice(words) }
+        progressStore = store
+        store.start()
+    }
+
+    private func updateProgressCard() {
+        guard isViewLoaded else { return }
+        startProgressStoreIfNeeded()
+        let store = progressStore
+        let changed = progressCard.update(store?.shownCard, refreshing: store?.refreshing ?? false, canRefresh: store?.canRefresh ?? false)
+        let show = progressCard.hasContent
+        guard changed || show == progressCard.isHidden else { return }
+        progressCard.held = progressHeld
+        let animate = view.window != nil && !HQMotion.reduced && UIView.areAnimationsEnabled
+        if show && progressCard.isHidden { progressCard.alpha = 0; progressCard.isHidden = false }
+        progressCollapsed.isActive = !show
+        syncDockGaps()
+        let changes = {
+            self.progressCard.alpha = show ? 1 : 0
+            if self.isLoadingView {
+                self.view.setNeedsLayout()
+            } else {
+                self.view.layoutIfNeeded()
+            }
+        }
+        // Only while it is still meant to be away (as the queue card: shown again during the fade-out, it stays).
+        let done: (Bool) -> Void = { _ in
+            if !show, self.progressCollapsed.isActive { self.progressCard.isHidden = true }
+            self.updateInsets()
+        }
+        if animate {
+            UIView.animate(withDuration: HQMotion.pane, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: changes, completion: done)   // motion-ok: `animate` is false under Reduce Motion
+        } else {
+            changes(); done(true)
+        }
+    }
+
     private func updateQueueCard() {
         guard let queue = session as? ChatQueueing, isViewLoaded else { return }
         let items = queue.queuedMessages
@@ -2700,8 +2889,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let animate = view.window != nil && !HQMotion.reduced && UIView.areAnimationsEnabled
         if show && queueCard.isHidden { queueCard.alpha = 0; queueCard.isHidden = false }
         queueCollapsed.isActive = !show
-        queueGap.constant = (show ? dp(-8) : 0) - macBoxRise
-        promptQueueGap?.constant = show ? dp(-8) : 0   // [questions] the queue card sits 8 pt above the dock too (Q13)
+        syncDockGaps()   // [questions] the queue card sits 8 pt above the dock too (Q13)
         let changes = {
             self.queueCard.alpha = show ? 1 : 0
             if self.isLoadingView {
@@ -3003,7 +3191,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         case .phoneResult: reuse = PhoneResultCell.reuse
         case .modelFallback: reuse = ModelFallbackCell.reuse
         case .toolRun, .thought, .backgroundResult: reuse = ChatToolCell.reuse
-        case .day, .notice, .caption, .stoppedEarly, .sendState, .slashOutput: reuse = ChatLineCell.reuse
+        case .day, .notice, .caption, .stoppedEarly, .sendState, .slashOutput, .contextLine: reuse = ChatLineCell.reuse
         case .error: reuse = ChatErrorCell.reuse
         case .waiting: reuse = ChatWaitingCell.reuse
         case .actions: reuse = ChatActionsCell.reuse
@@ -3348,6 +3536,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             }
         }
         updateQueueCard()
+        updateProgressCard()             // [openclaw-look] Task progress (an OpenClaw gateway's chats)
         updateComposerNotices()          // [transcript] the chat's problem card, "Couldn’t Send"
         firstWords?.changed()            // [first-run] the first run's last beat follows the chat it is in
         // [transcript] §4.2: the link came back: a failed read of earlier messages tries once by itself.
@@ -3448,6 +3637,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             subtitle = nil   // [tasks-first] the page's own words stand alone (a task's list)
             modelBadge = nil
         }
+        syncCrumb()   // [openclaw-chat]
         titleView.pullRequest = titleOverride == nil ? sessionPR : nil
         if titleView.title != shownTitle || titleView.subtitle != subtitle || titleView.subtitleProject != projectSubtitle || titleView.subtitleModel != modelBadge {
             let renamed = titleView.title != shownTitle
@@ -3459,6 +3649,32 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             if renamed { updatePlaceholder(animated: false) }   // a named chat drops the intro's Name Chat
         }
         syncTitleMenu()
+    }
+
+    /// [openclaw-chat] The Mac's breadcrumb on an OpenClaw gateway ("otto / Main", App/Chat/ChatCrumb.swift): the bot,
+    /// then Main or the side chat's own title, the dot green while a turn runs, and who is in the chat while helpers
+    /// work. A Hermes gateway's chat, a group room, a task's page and a title with words or a menu of its own keep the
+    /// title as it was (nil), as do the iPhone and iPad.
+    private func syncCrumb() {
+        #if targetEnvironment(macCatalyst)
+        var crumb: ChatCrumb?
+        if let live = session as? LiveChatSession, live.client.account.isOpenClaw, titleOverride == nil, titleMenu == nil,
+           menus?.isTaskChat != true, !(session is ChatRoomSurface) {
+            let main = live.isBotChat
+            let bot = live.botName.trimmingCharacters(in: .whitespaces)
+            let chat = main ? ChatCrumb.mainName : shownTitle.trimmingCharacters(in: .whitespaces)
+            if !bot.isEmpty, !chat.isEmpty, main || bot != chat {
+                crumb = ChatCrumb(bot: bot, chat: chat, isMain: main, working: session.isRunning,
+                                  helpers: (session as? ChatActivityProviding)?.activity.liveSubagents.count ?? 0)
+            }
+        }
+        if let crumb, crumb.helpers > 0, titleView.crumbFace == nil {
+            let face = HeadView(side: dp(18))
+            face.configure(raw: session.head, profile: session.profile)
+            titleView.crumbFace = face
+        }
+        titleView.crumb = crumb
+        #endif
     }
 
     /// UX study #248: a bell.slash after the name while this chat's bot is muted (a group room has its own mute).
@@ -5872,6 +6088,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// The top of everything that sits at the bottom of the screen.
     private var bottomStackTop: CGFloat {
         var top = queueCard.isHidden ? bottomChromeTop : min(bottomChromeTop, queueCard.frame.minY)
+        if !progressCard.isHidden { top = min(top, progressCard.frame.minY) }   // [openclaw-look] Task progress
+        if !approvalCard.isHidden { top = min(top, approvalCard.frame.minY) }   // [openclaw-look] the live approval
         if !composerNotices.isHidden { top = min(top, composerNotices.frame.minY) }   // [transcript]
         if !voice.notice.isHidden { top = min(top, voice.notice.frame.minY) }   // VOICE
         top = activity.dockTop(base: top)                                        // [activity] the shelf
@@ -5893,6 +6111,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         var out: [String: CGRect] = [:]
         if let chip = promptChip, !chip.isHidden, chip.alpha > 0.01 { out["chip"] = chip.frame }
         if !queueCard.isHidden, queueCard.frame.height > 0 { out["queue"] = queueCard.frame }
+        if !progressCard.isHidden, progressCard.frame.height > 0 { out["progress"] = progressCard.frame }
+        if !approvalCard.isHidden, approvalCard.frame.height > 0 { out["approval"] = approvalCard.frame }
         if !voice.notice.isHidden, voice.notice.frame.height > 0 { out["memo"] = voice.notice.frame }
         if !activity.shelf.isHidden, activity.shelf.frame.height > 0 { out["shelf"] = activity.shelf.frame }
         out["composer"] = composer.frame
@@ -5910,6 +6130,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         updateVerificationCodeBanner()
         scheduleFlush()
         if promptsUI?.prompts.needsInput != nil { onLivePromptWaiting?() }
+        menus?.syncApprovalsShield()   // [openclaw-look] the Mac box's shield takes the accent while an approval waits
     }
 
     /// Shows or clears the inline `.oneTimeCode` AutoFill bar above the composer when the agent's latest message asks
@@ -6073,10 +6294,14 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             promptDockRestingBottom = [followResting]
             promptDockKeyboardBottom = []
             promptDockKeysGap = keys
-            let gap = queueCard.bottomAnchor.constraint(equalTo: dock.topAnchor, constant: queueGap.constant + macBoxRise)
-            queueGap.isActive = false
+            // [openclaw-look] Task progress (and the queue card on it) sits on the dock; with no progress card it is
+            // 0 pt tall and the queue card rests on the dock as before.
+            let gap = progressCard.bottomAnchor.constraint(equalTo: dock.topAnchor, constant: 0)
+            progressGap.isActive = false
             promptQueueGap?.isActive = false
             promptQueueGap = gap
+            syncDockGaps()
+            syncProgressHeld()
             // The shelf is the top of what sits on the dock; the dock's page scrolls inside what is left.
             let stackTop = activity.shelf.topAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.topAnchor,
                                                                constant: ChatMetrics.statusLineHeight + dp(8))
@@ -6110,7 +6335,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             promptQueueGap = nil
             promptStackTop?.isActive = false
             promptStackTop = nil
-            queueGap.isActive = true
+            progressGap.isActive = true
+            syncDockGaps()
+            syncProgressHeld()
             composer.isHidden = false
             // [talk] The mic and the circle return under the finger that just dismissed the card: a second tap there
             // (a double tap on End) starts nothing.

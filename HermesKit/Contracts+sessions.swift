@@ -21,7 +21,7 @@ nonisolated enum OpenClawChatsGrouping: String, Codable, CaseIterable, Sendable 
 
     var title: String {
         switch self {
-        case .zones: "Zones"
+        case .zones: "Kind"   // [openclaw-chats] it was "Zones"; the web's table calls the column Kind
         case .flat: "Sessions"
         case .recent: "Recent"
         case .repo: "Repo"

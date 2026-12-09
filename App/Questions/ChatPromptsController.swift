@@ -128,6 +128,7 @@ import UIKit
         }
         presented = nil
         presentedNav = nil
+        if chat?.docksLiveApprovals == true { chat?.setLiveApproval(nil) }   // [openclaw-look] the docked card goes with the screen
         if ownsSheets { sheets.removeAll() }
         guard installed else { return }
         installed = false
@@ -144,16 +145,9 @@ import UIKit
     var rowsInput: PromptRowsInput? {
         var out = PromptRowsInput()
         let asker = (prompting as? ChatRoomSurface)?.promptAsker   // [groups] a room names the member who asks
-        if let first = prompts.approvals.first {
-            let total = max(prompts.approvalStackTotal, prompts.approvals.count)
-            out.approval = ApprovalCardRow(
-                id: first.id, stackExpired: prompts.approvals.allSatisfy { expired.contains($0.id) },
-                command: first.command, description: first.description, showsDescription: first.showsDescription,
-                position: max(1, total - prompts.approvals.count + 1), total: total, allowSession: first.allowSession,
-                allowAlways: first.allowAlways, expired: expired.contains(first.id), answering: first.answering,
-                leaving: first.leaving, clockKey: first.clockKey, firstSeen: first.firstSeen, asker: asker, botName: chat?.botName,
-                kind: first.kind, path: first.path, access: first.access, host: first.host, label: first.label, risk: first.risk)
-        }
+        // [openclaw-look] On an OpenClaw gateway the live approval is docked above the message box (`liveApproval`),
+        // not drawn in the transcript; its answered line still is (`receipts`).
+        if chat?.docksLiveApprovals != true { out.approval = liveApproval }
         if let clarify = prompts.clarify {
             out.clarifyNote = .asked(count: clarify.questions.count,
                                      first: clarify.questions.first?.question ?? "",
@@ -167,6 +161,27 @@ import UIKit
         }
         out.receipts = receipts   // [receipts]
         return out.approval == nil && out.clarifyNote == nil && out.receipts.isEmpty ? nil : out
+    }
+
+    /// The approval that waits now (the oldest of the stack), as its card shows it: the transcript's card on a Hermes
+    /// gateway, the docked card on an OpenClaw one.
+    var liveApproval: ApprovalCardRow? {
+        guard let first = prompts.approvals.first else { return nil }
+        let asker = (prompting as? ChatRoomSurface)?.promptAsker   // [groups] a room names the member who asks
+        let total = max(prompts.approvalStackTotal, prompts.approvals.count)
+        return ApprovalCardRow(
+            id: first.id, stackExpired: prompts.approvals.allSatisfy { expired.contains($0.id) },
+            command: first.command, description: first.description, showsDescription: first.showsDescription,
+            position: max(1, total - prompts.approvals.count + 1), total: total, allowSession: first.allowSession,
+            allowAlways: first.allowAlways, expired: expired.contains(first.id), answering: first.answering,
+            leaving: first.leaving, clockKey: first.clockKey, firstSeen: first.firstSeen, asker: asker, botName: chat?.botName,
+            kind: first.kind, path: first.path, access: first.access, host: first.host, label: first.label, risk: first.risk)
+    }
+
+    /// [openclaw-look] Shows, changes or takes away the docked card (nothing on a Hermes gateway).
+    private func syncApprovalDock() {
+        guard let chat, chat.docksLiveApprovals else { return }
+        chat.setLiveApproval(liveApproval)
     }
 
     /// [receipts] Notes each open card's place and choice; a card that went leaves its line. Returns the messages whose
@@ -222,6 +237,7 @@ import UIKit
             lastDisplayedApprovalId = nil
         }
         updateDock(animated: previous.clarify?.id != prompts.clarify?.id)
+        syncApprovalDock()   // [openclaw-look]
         updateSheets()
         dropStaleConfirm()
         // An answered card that faded out now goes: the rows above glide into its place.
@@ -270,7 +286,10 @@ import UIKit
                 changed = true
             }
         }
-        if changed { chat?.promptsDidChange() }
+        if changed {
+            syncApprovalDock()   // [openclaw-look] the docked card shows Dismiss once its time ran out
+            chat?.promptsDidChange()
+        }
     }
 
     func expiryLabel(firstSeen: Date) -> String {

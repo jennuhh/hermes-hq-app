@@ -699,6 +699,13 @@ nonisolated struct ChatMessage: Identifiable, Hashable, Sendable {
     var pluginCard: PluginCard? = nil
     /// [v0.23.x] Non-nil when this row is a safety-refused user turn (`display_kind == "content_refused"`).
     var contentRefusedNotice: String? = nil
+    /// [openclaw-chat] Where the message came from when that is not this app, which message a reply answers, and the
+    /// ids the gateway knows the message by (a reply names one). Set from an OpenClaw gateway's history only
+    /// (`MessageThreading`); a Hermes gateway's messages leave all three empty. Not kept in the transcript cache: a
+    /// chat opened from it gets them with its first fresh page.
+    var source: MessageSource? = nil
+    var replyTo: MessageReplyRef? = nil
+    var externalIds: [String] = []
 
     /// The row `message.react` addresses; nil for a message not stored yet.
     var reactionTarget: Int? { reactionRow ?? rowId }

@@ -930,6 +930,91 @@ nonisolated enum UpdateGroups {
         words.replacingOccurrences(of: #"(\d) "#, with: "$1\u{00A0}", options: .regularExpression)
     }
 
+    // MARK: Step counts
+
+    /// [openclaw-chat] What a step was, for the count on a reply's work line. OpenClaw's tool names and Hermes' both
+    /// fall into these (a chat may hold steps of either after a move between gateways).
+    enum StepKind: Int, CaseIterable {
+        case command, read, edit, search, page, browser, message, image, other
+
+        /// "command" / "commands": the OpenClaw web chat's words where it has them ("2 reads", "3 commands").
+        var nouns: (one: String, many: String) {
+            switch self {
+            case .command: return ("command", "commands")
+            case .read: return ("read", "reads")
+            case .edit: return ("edit", "edits")
+            case .search: return ("search", "searches")
+            case .page: return ("page", "pages")
+            case .browser: return ("browser action", "browser actions")
+            case .message: return ("message", "messages")
+            case .image: return ("image", "images")
+            case .other: return ("step", "steps")
+            }
+        }
+    }
+
+    static func stepKind(_ name: String) -> StepKind {
+        let tool = name.trimmingCharacters(in: .whitespaces).lowercased()
+        switch tool {
+        case "exec", "bash", "shell", "process", "terminal", "execute_code", "run", "command": return .command
+        case "read", "read_file", "view", "cat", "list_files", "ls", "list": return .read
+        case "write", "edit", "multi_edit", "apply_patch", "patch", "write_file", "edit_file": return .edit
+        case "web_search", "search", "search_files", "grep", "glob", "find", "memory_search", "sessions_search",
+             "session_search_recall": return .search
+        case "web_fetch", "fetch", "web_extract", "browser_navigate": return .page
+        case "message", "sessions_send", "message_agent", "send_message": return .message
+        case "image", "image_generate", "vision_analyze": return .image
+        default: return tool == "browser" || tool.hasPrefix("browser_") || tool.hasPrefix("browser.") ? .browser : .other
+        }
+    }
+
+    /// How many kinds the line names before the rest fold into "2 more".
+    static let stepKindsShown = 3
+
+    /// "2 reads", "3 commands, 1 read", "4 commands, 2 edits, 1 read, 3 more": the steps counted by kind, the kind
+    /// there is most of first (ties in the order they first ran). Steps HQ has no word for are "steps" when they are
+    /// all there is and "more" after named kinds; so is every kind past the third. Empty for no steps. A step that
+    /// never draws (`ChatRunSummary.isSilent`) isn't counted, as on the line's "5 steps".
+    static func stepCounts(_ steps: [ToolCall]) -> String {
+        var order: [StepKind] = []
+        var counts: [StepKind: Int] = [:]
+        for step in steps where !ChatRunSummary.isSilent(step.name) || step.state == .failed {
+            let kind = stepKind(step.name)
+            if counts[kind] == nil { order.append(kind) }
+            counts[kind, default: 0] += 1
+        }
+        let total = counts.values.reduce(0, +)
+        guard total > 0 else { return "" }
+        let named = order.filter { $0 != .other }
+            .enumerated()
+            .sorted { a, b in
+                let ca = counts[a.element] ?? 0, cb = counts[b.element] ?? 0
+                return ca != cb ? ca > cb : a.offset < b.offset
+            }
+            .map(\.element)
+        guard !named.isEmpty else { return plural(total, StepKind.other.nouns) }
+        let shown = named.prefix(stepKindsShown)
+        var parts = shown.map { plural(counts[$0] ?? 0, $0.nouns) }
+        let rest = total - shown.reduce(0) { $0 + (counts[$1] ?? 0) }
+        if rest > 0 { parts.append("\(rest) more") }
+        return parts.joined(separator: ", ")
+    }
+
+    private static func plural(_ n: Int, _ nouns: (one: String, many: String)) -> String {
+        "\(n) \(n == 1 ? nouns.one : nouns.many)"
+    }
+
+    /// `words` is a count `stepCounts` makes ("3 commands, 1 read", "2 more" inside one): a work line's part that its
+    /// sheet's preview says in full already. "2 helpers" and "1 failed" are not.
+    static func isStepCounts(_ words: String) -> Bool {
+        let nouns = Set(StepKind.allCases.flatMap { [$0.nouns.one, $0.nouns.many] } + ["more"])
+        let parts = words.components(separatedBy: ", ")
+        return !parts.isEmpty && parts.allSatisfy { part in
+            guard let space = part.firstIndex(of: " "), Int(part[..<space]) != nil else { return false }
+            return nouns.contains(String(part[part.index(after: space)...]))
+        }
+    }
+
     /// A member's id in its sheet: its own row's id and this.
     static let memberSuffix = "|in"
 
@@ -959,7 +1044,10 @@ nonisolated enum UpdateGroups {
                 // preview says what its steps did, then its helpers ("Edited overview.md, ran 2 commands, delegated 1 task
                 // · 1 helper"). The line's own "3 steps" goes: it counted the helpers apart and disagreed with the list.
                 row.title = parts[0]
-                let extras = parts.dropFirst().filter { $0.range(of: #"^\d+ steps?$"#, options: .regularExpression) == nil }
+                // [openclaw-chat] …and so does an OpenClaw line's "3 commands, 1 read": the preview says it in full.
+                let extras = parts.dropFirst().filter {
+                    $0.range(of: #"^\d+ steps?$"#, options: .regularExpression) == nil && !isStepCounts($0)
+                }
                 row.preview = counted(([ChatRunSummary.summarize(t.tools, live: false)] + extras).joined(separator: " · "))
             } else if t.tools.count > 1 {
                 // A work line's preview is what its steps did, when there is more than one ("Ran 2 commands, delegated 1 task").

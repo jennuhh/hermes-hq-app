@@ -215,8 +215,12 @@ nonisolated struct SessionFilterState: Hashable, Sendable {
     var anySpend = false
     /// Either unread source holds a Sessions chat.
     var hasUnread = false
-    /// Stock OpenClaw gateway: hides Hermes-only Projects, Outside Chats, and enables OpenClaw-native Zones/Snoozed controls.
+    /// Stock OpenClaw gateway: hides Hermes-only Projects and Outside Chats, and offers OpenClaw's own Group By (Kind,
+    /// Sessions, Recent, Repo, Agent).
     var openClaw = false
+    /// [openclaw-chats] The menu ends with "Manage Sessions…" (the table of keys, kinds, status and tokens): the
+    /// iPhone's way into it, on an OpenClaw gateway with that page on hand. The Mac has it at the foot of its list.
+    var manageSessions = false
     /// OpenClaw gateway currently has coding/worktree sessions with repository metadata (enables Group By › Repo).
     var anyOpenClawRepo = false
 }
@@ -333,8 +337,8 @@ nonisolated enum SessionFilterWords {
     /// never named.
     static func showSubtitle(_ state: SessionFilterState) -> String {
         if state.openClaw {
-            let on = [state.prefs.showSnoozed ? "Snoozed" : nil,
-                      state.prefs.showArchived ? "Archived" : nil,
+            // [openclaw-chats] No Snoozed here: Snoozed is always a folded line at the foot of the list.
+            let on = [state.prefs.showArchived ? "Archived" : nil,
                       state.showBackgroundRuns ? "Background Runs" : nil].compactMap { $0 }
             guard on.count > 1 else { return on.first ?? "Active" }
             return on.map { $0.components(separatedBy: " ")[0] }.joined(separator: ", ")
@@ -418,6 +422,8 @@ nonisolated enum SessionFilterAction: Hashable, Sendable {
     case showProjects
     case clear
     case readAll
+    /// [openclaw-chats] "Manage Sessions…": opens the sessions table (nothing in the list changes).
+    case manageSessions
 }
 
 /// One row of the menu: an action, a submenu, or an inline group.
@@ -446,6 +452,11 @@ nonisolated enum SessionFilterMenuModel {
     nonisolated enum End: Hashable, Sendable { case clear, readAll }
 
     static func end(_ state: SessionFilterState) -> End { SessionFilterWords.filtersActive(state) ? .clear : .readAll }
+
+    /// [openclaw-chats] The menu's row, and the Mac list's foot row ("Manage sessions", no dots: it is a row there).
+    static let manageSessionsTitle = "Manage Sessions…"
+    static let manageSessionsSubtitle = "Keys, kinds, status and tokens"
+    static let manageSessionsRowTitle = "Manage sessions"
 
     static func nodes(_ state: SessionFilterState, end: End? = nil) -> [SessionFilterNode] {
         typealias W = SessionFilterWords
@@ -531,8 +542,7 @@ nonisolated enum SessionFilterMenuModel {
             }
         }
         let showRows: [SessionFilterNode] = state.openClaw
-            ? faces + [check("sessions.filter.snoozed", "Snoozed", prefs.showSnoozed, .snoozed, symbol: "moon.zzz"),
-                       check("sessions.filter.archived", "Archived", prefs.showArchived, .archived, symbol: "archivebox"),
+            ? faces + [check("sessions.filter.archived", "Archived", prefs.showArchived, .archived, symbol: "archivebox"),
                        check("sessions.filter.runs", "Background Runs", state.showBackgroundRuns, .runs, symbol: "gearshape.2")]
             : faces + [check("sessions.filter.outside", "Outside Chats", state.showOutsideChats, .outside,
                              symbol: "bubble.left.and.bubble.right"),
@@ -552,11 +562,19 @@ nonisolated enum SessionFilterMenuModel {
                                      disabled: active || !state.hasUnread, kind: .action(.readAll))
         }
         let view = [sort, group, detail]
-        return [
+        var sections = [
             SessionFilterNode(id: "sessions.filter.view", title: "", kind: .inline, children: view),
             SessionFilterNode(id: "sessions.filter.filters", title: "Filter", kind: .inline, children: filter),
             SessionFilterNode(id: "sessions.filter.end", title: "", kind: .inline, children: [last]),
         ]
+        // [openclaw-chats] The way into the sessions table, under everything else (selecting many chats lives there).
+        if state.openClaw, state.manageSessions {
+            sections.append(SessionFilterNode(id: "sessions.filter.manage-section", title: "", kind: .inline, children: [
+                SessionFilterNode(id: "sessions.filter.manage", title: manageSessionsTitle, subtitle: manageSessionsSubtitle,
+                                  symbol: "tablecells", kind: .action(.manageSessions)),
+            ]))
+        }
+        return sections
     }
 }
 
@@ -592,7 +610,7 @@ nonisolated enum SessionFilterApply {
         case .projectChatsInRecent: state.prefs.projectChatsInRecent.toggle()
         case .showProjects: state.prefs.showProjects.toggle()
         case .clear: clear(&state)
-        case .newProject, .readAll, .reorderGroups: return false
+        case .newProject, .readAll, .reorderGroups, .manageSessions: return false
         }
         return true
     }

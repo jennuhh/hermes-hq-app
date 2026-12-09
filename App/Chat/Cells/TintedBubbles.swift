@@ -76,7 +76,7 @@ import UIKit
     /// Picked, the look is the iOS one, Reduce Transparency is off, and chats show a background.
     static var applies: Bool {
         // [bubble-card] Card draws your own messages (and a reply in a bot's own colour) as Tinted does.
-        (ThemeTable.bubbleStyle == .tinted || ThemeTable.bubbleStyle == .card) && !HQAccessibility.reduceTransparency && Backdrop.chats.shows
+        (ThemeTable.bubbleStyle == .tinted || ThemeTable.bubbleStyle == .card) && !HQAccessibility.reduceTransparency && Backdrop.chats.showsPicture
     }
 
     /// The soft copy of a picture, and its pixels for the contrast check.

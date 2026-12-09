@@ -991,6 +991,9 @@ struct SessionProjectSummary {
     var look = ProjectLook()
     /// Project key used for deterministic subtle default folder tints shared with `ProjectPageHeader`.
     var key: String = ""
+    /// [openclaw-chats] One of an OpenClaw gateway's own groups ("Your groups"), not a project: the bare count beside
+    /// its name ("Add-on 6"), and in the Native look a folder tile with no outline.
+    var ownGroup = false
     /// Strict triage counts for Option 2A compact project rows.
     var needs = 0
     var busy = 0
@@ -1057,6 +1060,13 @@ struct SessionDateHeaderView: View {
     var onFoldCaption: (() -> Void)? = nil
     /// The "See All N" action on the projects caption.
     var seeAll: SessionSeeAll? = nil
+    /// [openclaw-chats] What the caption stands over: the projects, or an OpenClaw gateway's own groups ("Your groups":
+    /// its count and fold arrow beside the name in both looks, and Edit opens the Session Groups sheet).
+    var captionKind: CaptionKind = .projects
+    enum CaptionKind { case projects, groups }
+    /// [openclaw-chats] A quiet one-line fold (the job runs: a clock, "3 automation sessions", the newest run's time)
+    /// in place of a caption.
+    var quiet: SessionQuietLine? = nil
     /// [project-unfold] Which of the header this view draws. Under "Projects" the list draws the caption apart
     /// (SessionHeaderCell) and this view only keeps its place, so the row can move down the header while it stays.
     var part: Part = .whole
@@ -1121,6 +1131,8 @@ struct SessionDateHeaderView: View {
                 ProjectCardHeader(title: title, summary: summary, favorite: order?.favorite == true, folds: fold != nil,
                                   opensPage: fold?.opensPage == true, dropTarget: dropTarget, motion: motion, menuSpot: hasMenu,
                                   over: overRow)
+            } else if let quiet {
+                quietRow(quiet)
             } else {
                 captionRow
             }
@@ -1205,8 +1217,50 @@ struct SessionDateHeaderView: View {
             // closed projects, rows on the page, stand as close as Pinned's.
             // [soft-cards] On a card a group's name starts where the rows' column does, as "Projects" does.
             .padding(.leading, summary == nil ? Self.captionLead : 0)
-            .padding(.trailing, summary == nil ? ProjectCard.gutter - 4 : 0)
-            .padding(.top, topGap)
+            .padding(.trailing, summary == nil ? (quiet == nil ? ProjectCard.gutter - 4 : ProjectCard.pageTrailing) : 0)
+            .padding(.top, quiet == nil ? topGap : Self.quietBreak)
+    }
+
+    /// [openclaw-chats] The room over the job runs' line: less than a caption's break, it is the list's foot.
+    static var quietBreak: CGFloat { Density.compact ? 8 : 12 }
+
+    /// [openclaw-chats] The job runs' one line: a clock on a small tile (outlined in the OpenClaw Look, a soft grey tile
+    /// in Native), its words in the second ink, the fold arrow, and the newest run's time on the far right.
+    private func quietRow(_ quiet: SessionQuietLine) -> some View {
+        let side = ProjectCard.face
+        let radius: CGFloat = desk ? dp(6) : dp(8)
+        return HStack(spacing: ProjectCard.columnGap) {
+            Image(systemName: quiet.symbol)
+                .font(Font.hqSystem(size: side * 0.5, weight: .medium))
+                .foregroundStyle(Color.hqLabel2)
+                .frame(width: side, height: side)
+                .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Color(uiColor: ProjectCard.boxOnPage)))
+                .overlay {
+                    if Theme.isDesktop {
+                        RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline)
+                    }
+                }
+                .frame(width: ProjectCard.column, alignment: .leading)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(Font.hq(desk || DeviceWord.isMac ? .footnote : .subheadline))
+                .foregroundStyle(ink(over && fold != nil))
+                .lineLimit(1)
+                .layoutPriority(1)
+            caret(fold?.collapsed ?? true)
+            Spacer(minLength: dp(8))
+            if !quiet.time.isEmpty {
+                Text(quiet.time)
+                    .font(Font.hq(desk ? .caption2 : DeviceWord.isMac ? .caption : .footnote))
+                    .foregroundStyle(Color.hqLabel3)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+        .padding(.vertical, ProjectCard.rowPad)
+        .animation(motion, value: fold?.collapsed)   // motion-ok: nil unless a fold's unfold runs (reload skips it under Reduce Motion)
+        .geometryGroup()
     }
 
     /// [header-menus] Room kept at a caption's end for its + and ⋯ (each 44 pt; the first reaches 8 pt over the caption).
@@ -1285,7 +1339,8 @@ struct SessionDateHeaderView: View {
             if let badge, badge > 0 { countBadge(badge) }   // [sessions-layout] New for You's count
             if let tally {
                 Text("\(tally)")
-                    .font(Font.hq(DeviceWord.isMac ? .footnote : .subheadline))
+                    // [openclaw-chats] Beside the OpenClaw Look's small capitals (a Hermes gateway's look keeps its size).
+                    .font(Font.hq(desk && Theme.shared.state.side == .openClaw ? .caption : DeviceWord.isMac ? .footnote : .subheadline))
                     .foregroundStyle(Color.hqHeadCount(contrast, phone: .hqLabel3))   // [Mac AAA 2026-11-16] one count ink (L17)
                     .monospacedDigit()
                     .accessibilityIdentifier("sessions.header.tally")
@@ -1328,6 +1383,9 @@ struct SessionDateHeaderView: View {
     /// "Projects", as the other groups' captions are drawn, and Edit on the right (Reorder Projects…).
     private func sectionCaption(_ caption: String) -> some View {
         let grokCaption = !Theme.isDesktop && captionCount != nil
+        // [openclaw-chats] "Your groups 3 ⌄": the count and the fold arrow beside the name, in both looks.
+        let ownGroups = captionKind == .groups
+        let things = ownGroups ? "groups" : "projects"
         return HStack(spacing: dp(8)) {
             // [sessions-collapse] The name, its caret and the room after it close every project (as a group's caption
             // closes its group); See All and Edit keep their own taps.
@@ -1338,13 +1396,14 @@ struct SessionDateHeaderView: View {
                 }
                 .foregroundStyle(ink(overCaption && onFoldCaption != nil))
                 .hqDesktopLabel(color: ink(overCaption && onFoldCaption != nil))
-                if grokCaption, let captionCount, captionCount > 0 {
+                if grokCaption || ownGroups, let captionCount, captionCount > 0 {
                     Text("\(captionCount)")
-                        .font(Font.hq(.footnote))
+                        .font(Font.hq(desk ? .caption : .footnote))
                         .foregroundStyle(Color.hqLabel3)
                         .monospacedDigit()
                         .accessibilityHidden(true)
-                } else if onFoldCaption != nil {
+                }
+                if onFoldCaption != nil, ownGroups || !(grokCaption && (captionCount ?? 0) > 0) {
                     Image(systemName: "chevron.down")
                         .font(Font.hq(.caption).weight(.semibold))
                         .foregroundStyle(Color.hqLabel3)
@@ -1358,10 +1417,10 @@ struct SessionDateHeaderView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel(caption)
             .accessibilityValue(onFoldCaption == nil ? "" : "Expanded")
-            .accessibilityHint(onFoldCaption == nil ? "" : "Hides the projects.")
+            .accessibilityHint(onFoldCaption == nil ? "" : "Hides the \(things).")
             .accessibilityAddTraits(onFoldCaption == nil ? .isHeader : [.isHeader, .isButton])
             .accessibilityAction { onFoldCaption?() }
-            .accessibilityIdentifier("sessions.projects.caption")
+            .accessibilityIdentifier("sessions.\(things).caption")
             if let seeAll { seeAllButton(seeAll) }
             if let onEditCaption {
                 Button("Edit", action: onEditCaption)
@@ -1370,8 +1429,8 @@ struct SessionDateHeaderView: View {
                     .buttonStyle(.plain)
                     .frame(minWidth: dp(44), minHeight: Self.captionHeight, alignment: .trailing)
                     .contentShape(.interaction, RaisedHitShape(above: Self.hitAbove))
-                    .accessibilityLabel("Reorder Projects")
-                    .accessibilityIdentifier("sessions.projects.edit")
+                    .accessibilityLabel(ownGroups ? "Edit Groups" : "Reorder Projects")
+                    .accessibilityIdentifier("sessions.\(things).edit")
             }
         }
         .frame(minHeight: Self.captionHeight)
@@ -1445,6 +1504,54 @@ struct SessionDateHeaderView: View {
             parts.append(SessionHeaderFold.countWords(total: badge, unread: 0))
         }
         return parts.joined(separator: ", ")
+    }
+}
+
+/// [openclaw-chats] A quiet fold's line (the job runs): its glyph and the newest one's time.
+struct SessionQuietLine {
+    var symbol: String
+    var time: String
+}
+
+/// [openclaw-chats] "Manage sessions": the Mac list's last row on an OpenClaw gateway, the way into the sessions table
+/// (keys, kinds, status and tokens). A rule over it, the table's glyph, its name and an arrow.
+struct SessionsManageRow: View {
+    var column = ProjectCard.column
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var desk: Bool { Theme.isDesktop && !typeSize.isAccessibilitySize }
+
+    var body: some View {
+        HStack(spacing: ProjectCard.columnGap) {
+            Image(systemName: "tablecells")
+                .font(Font.hq(desk ? .caption : .footnote).weight(.medium))
+                .foregroundStyle(Color.hqLabel2)
+                .frame(width: ProjectCard.column, alignment: .leading)
+                .accessibilityHidden(true)
+            Text(SessionFilterMenuModel.manageSessionsRowTitle)
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel2)
+                .lineLimit(1)
+            Spacer(minLength: dp(8))
+            Image(systemName: "chevron.right")
+                .font(Font.hq(.caption2).weight(.semibold))
+                .foregroundStyle(Color.hqLabel3)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, dp(10))
+        .padding(.leading, ProjectCard.lead)
+        .padding(.trailing, ProjectCard.pageTrailing)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color(uiColor: HQPalette.separator)).frame(height: HQShape.hairline)
+                .padding(.horizontal, ProjectCard.gutter)
+                .accessibilityHidden(true)
+        }
+        .padding(.top, dp(8))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(SessionFilterMenuModel.manageSessionsRowTitle)
+        .accessibilityHint(SessionFilterMenuModel.manageSessionsSubtitle)
+        .accessibilityAddTraits(.isButton)
     }
 }
 

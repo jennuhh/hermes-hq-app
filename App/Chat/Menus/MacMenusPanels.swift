@@ -407,6 +407,10 @@ import UIKit
         AppLog.trace("chatui", "model selector opened (\(selector.chip == nil ? "off the box" : "off the model's name"))")
     }
 
+    /// [openclaw-look] The message box's shield opened the selector: the foot's Approvals row opens its choices.
+    @discardableResult
+    func openExecApprovals() -> Bool { foot?.openExecApprovals() ?? false }
+
     /// A pick: the switch goes ahead (its alerts, its notice), the row says so until it lands, then the tick moves,
     /// the name in the box changes and the foot shows the new model's thinking levels and Fast. The panel stays.
     private func switchTo(_ model: ModelChoice) {

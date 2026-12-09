@@ -152,6 +152,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         var mark: SessionProjectState?
         var tally: Int?
         var firstProject: Bool
+        var firstOwnGroup: Bool
+        var quietTime: String?
         var projectsCount: Int?
         var hasNewChat: Bool
         var hasLook: Bool
@@ -630,7 +632,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
 
     /// [project-cards] An open project's card (its rows are set in to the card's edges).
     private func isOpenCard(_ section: Int) -> Bool {
-        !searching && section >= 0 && section < groups.count && SessionListPipeline.isProject(groups[section].id) && !groups[section].collapsed
+        !searching && section >= 0 && section < groups.count && SessionListPipeline.isCard(groups[section].id) && !groups[section].collapsed
     }
 
     private var codingProjectPage: Bool {
@@ -860,7 +862,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         let moreRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, id in
             guard let self, let group = self.groups.first(where: { $0.id == Self.groupId(moreKey: id) }) else { return }
             let more = group.more
-            let inCard = !self.searching && SessionListPipeline.isProject(group.id)    // [project-cards] a node on the line
+            let inCard = !self.searching && SessionListPipeline.isCard(group.id)    // [project-cards] a node on the line
             if inCard {
                 cell.contentConfiguration = UIHostingConfiguration { ProjectShowMoreRow(more: more) }.hqMargins().margins(.all, 0).minSize(height: 0)
             } else {
@@ -906,6 +908,25 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             cell.accessibilityIdentifier = "sessions.project.newChatRow"
             cell.backgroundConfiguration = .clear()
         }
+        // [openclaw-chats] The Mac list's foot on an OpenClaw gateway: "Manage sessions" opens the sessions table.
+        let manageRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, String> { cell, _, _ in
+            cell.contentConfiguration = UIHostingConfiguration { SessionsManageRow() }.hqMargins().margins(.all, 0).minSize(height: 0)
+            cell.accessibilityIdentifier = "sessions.manage"
+            cell.configurationUpdateHandler = { cell, state in
+                #if targetEnvironment(macCatalyst)
+                if DeviceWord.isMac {
+                    var s = state
+                    s.isSelected = false
+                    cell.backgroundConfiguration = MacListFocus.background(cell, s)
+                    return
+                }
+                #endif
+                if Theme.isDesktop { cell.backgroundConfiguration = DesktopLayout.rowBackground(state); return }
+                var background = UIBackgroundConfiguration.clear()
+                background.backgroundColor = state.isHighlighted ? HQPalette.cellPressed : .clear
+                cell.backgroundConfiguration = background
+            }
+        }
         let headerRegistration = UICollectionView.SupplementaryRegistration<SessionHeaderCell>(
             elementKind: UICollectionView.elementKindSectionHeader) { [weak self] header, _, indexPath in
             self?.configureHeader(header, section: indexPath.section)
@@ -916,6 +937,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                 cell = collectionView.dequeueConfiguredReusableCell(using: appsRegistration, for: indexPath, item: id)
             } else if id == Self.pageKey {
                 cell = collectionView.dequeueConfiguredReusableCell(using: pageRegistration, for: indexPath, item: id)
+            } else if id == Self.manageKey {
+                cell = collectionView.dequeueConfiguredReusableCell(using: manageRegistration, for: indexPath, item: id)
             } else if Self.groupId(moreKey: id) != nil {
                 cell = collectionView.dequeueConfiguredReusableCell(using: moreRegistration, for: indexPath, item: id)
             } else if Self.groupId(newKey: id) != nil {
@@ -972,7 +995,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         let order = store != nil && !searching ? headerOrder(for: group, section: section) : nil
         let fold: SessionHeaderFold? = store != nil && !searching && SessionListPipeline.folds(group)
             ? SessionHeaderFold(collapsed: group.collapsed, total: group.total, unread: group.unread,
-                                unit: id == SessionListPipeline.projectsId ? "project" : "chat",
+                                unit: id == SessionListPipeline.projectsId ? "project"
+                                    : id == SessionListPipeline.openClawYourGroupsId ? "group" : "chat",
                                 opensPage: store?.projectRowsOpenPages == true && SessionListPipeline.isProject(id)) { [weak self] in self?.toggleGroup(id) }
             : nil
         let dropTarget = id == dropTargetGroup
@@ -999,16 +1023,18 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             return { [weak self] in self?.organizer?.newChat(inProject: key, profile: nil, asks: true) }
         }
         // [sessions-layout] A project's header is its compact 2-line live-digest row (`2A`).
-        let summary: SessionProjectSummary? = !searching && SessionListPipeline.isProject(id)
+        // [openclaw-chats] One of an OpenClaw gateway's own groups is the same row and card (no look, page or + of its own).
+        let ownGroup = !searching && SessionListPipeline.isOpenClawGroup(id)
+        let summary: SessionProjectSummary? = !searching && SessionListPipeline.isCard(id)
             ? SessionProjectSummary(bots: projectBots(group), total: group.total, unread: group.unread,
                                     latestTitle: group.latestTitle, time: ListTime.string(group.newest), collapsed: group.collapsed,
                                     working: group.working, whole: group.whole, home: key == SessionProjects.homeKey,
-                                    afterCard: section > 0 && SessionListPipeline.isProject(groups[section - 1].id)
+                                    afterCard: section > 0 && SessionListPipeline.isCard(groups[section - 1].id)
                                         && !groups[section - 1].collapsed,
                                     hasNested: nestedProjectIDs.contains(id),
                                     afterNested: section > 0 && nestedProjectIDs.contains(groups[section - 1].id),
                                     look: key.map { store?.projectLook($0) ?? ProjectLook() } ?? ProjectLook(),
-                                    key: key ?? "",
+                                    key: key ?? "", ownGroup: ownGroup,
                                     needs: group.needs, busy: group.busy, ready: group.ready,
                                     digestSubtitle: group.digestSubtitle, digestBotName: digestBotName,
                                     digestState: group.digestState, onOpenDigest: onOpenDigest,
@@ -1017,13 +1043,20 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         // [sessions-layout] New for You says how many it holds.
         let badge = !searching && id == SessionListPipeline.newId ? group.total : nil
         // [sessions-layout] "Projects" over the first project, with Edit (Reorder Projects…).
-        let firstProject = summary != nil && (section == 0 || !SessionListPipeline.isProject(groups[section - 1].id))
+        // [openclaw-chats] "Your groups" over the first of the gateway's own groups, with Edit (the Session Groups sheet).
+        let firstOwnGroup = ownGroup && (section == 0 || !SessionListPipeline.isOpenClawGroup(groups[section - 1].id))
+        let firstProject = summary != nil && !ownGroup && (section == 0 || !SessionListPipeline.isProject(groups[section - 1].id))
+        // The caption over the first row of a run of cards: "Projects", or "Your groups".
+        let captioned = firstProject || firstOwnGroup
         // [sessions-fresh] Group By Recent's "Projects" says See All (its rows' hold menu keeps Reorder Projects…).
-        let onEdit = firstProject && !freshLayout ? order?.onReorder : nil
+        let onEdit: (() -> Void)? = firstOwnGroup
+            ? (organizer == nil ? nil : { [weak self] in self?.organizer?.openOpenClawGroupsManager() })
+            : firstProject && !freshLayout ? order?.onReorder : nil
         // [sessions-collapse] "Projects" closes every project to one closed header (a status or project filter shows
-        // them all, as it opens every group).
-        let foldsProjects = firstProject && store != nil && !searching && !listFiltered
-        let onFoldCaption: (() -> Void)? = foldsProjects ? { [weak self] in self?.toggleGroup(SessionListPipeline.projectsId) } : nil
+        // them all, as it opens every group). "Your groups" closes the gateway's groups the same way.
+        let foldsProjects = captioned && store != nil && !searching && !listFiltered
+        let captionFoldId = firstOwnGroup ? SessionListPipeline.openClawYourGroupsId : SessionListPipeline.projectsId
+        let onFoldCaption: (() -> Void)? = foldsProjects ? { [weak self] in self?.toggleGroup(captionFoldId) } : nil
         let seeAll: SessionSeeAll?
         if firstProject, !searching, let total = group.projectsTotal {
             seeAll = SessionSeeAll(total: total, expanded: group.projectsAll, kind: "Projects") { [weak self] in
@@ -1035,16 +1068,20 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         // [project-unfold] The same group's header again (not a reused view given another): it moves with the rows.
         let motion = headerShows.updateValue(id, forKey: ObjectIdentifier(header)) == id ? headerMotion : nil
         headerRowTops[ObjectIdentifier(header)] = summary.map {
-            SessionDateHeaderView.rowShift(collapsed: $0.collapsed, afterCard: $0.afterCard, caption: firstProject)
+            SessionDateHeaderView.rowShift(collapsed: $0.collapsed, afterCard: $0.afterCard, caption: captioned)
         }
         headerCardPads[ObjectIdentifier(header)] = summary.map { ProjectCardHeader.topPad(open: !$0.collapsed) }
         // [project-sections] A project page's section: its state's mark and its count.
         let pageSection = !searching && SessionListPipeline.isPageSection(id)
         let projectsCount: Int? = firstProject
             ? (group.projectsTotal ?? groups.filter { SessionListPipeline.isProject($0.id) }.count)
+            : firstOwnGroup ? groups.filter { SessionListPipeline.isOpenClawGroup($0.id) }.count
             : nil
         let mark = pageSection ? SessionListPipeline.pageSectionState(id) : nil
-        let tally = (summary == nil && badge == nil && !searching && group.total > 0) ? group.total : nil
+        // [openclaw-chats] The job runs' one quiet line: a clock, "3 automation sessions", the newest run's time.
+        let quiet: SessionQuietLine? = !searching && id == SessionListPipeline.openClawAutomationsId
+            ? SessionQuietLine(symbol: "clock", time: ListTime.string(group.newest)) : nil
+        let tally = (summary == nil && quiet == nil && badge == nil && !searching && group.total > 0) ? group.total : nil
         let signature = HeaderSignature(
             section: section,
             id: id,
@@ -1054,6 +1091,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             mark: mark,
             tally: tally,
             firstProject: firstProject,
+            firstOwnGroup: firstOwnGroup,
+            quietTime: quiet?.time,
             projectsCount: projectsCount,
             hasNewChat: onNewChat != nil,
             hasLook: onLook != nil,
@@ -1111,17 +1150,19 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                                          // [project-by-status] By Status's sections do.
                                          mark: mark,
                                          tally: tally,
-                                         caption: firstProject ? SessionListPipeline.projectsTitle : nil,
+                                         caption: firstOwnGroup ? SessionListPipeline.openClawYourGroupsTitle
+                                             : firstProject ? SessionListPipeline.projectsTitle : nil,
                                          captionCount: projectsCount, onEditCaption: onEdit,
                                          onFoldCaption: onFoldCaption, seeAll: seeAll,
+                                         captionKind: firstOwnGroup ? .groups : .projects, quiet: quiet,
                                          first: section == 0, motion: motion)
         header.contentConfiguration = UIHostingConfiguration {
-            view.with(part: firstProject ? .belowCaption : .whole)
+            view.with(part: captioned ? .belowCaption : .whole)
                 // [project-unfold] From the top, as the list grows or shrinks it (see unfold).
                 .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
         }.hqMargins().margins(.all, 0)
         // [project-unfold] "Projects" apart from the content, which the list moves as the row opens: it stays.
-        header.caption = firstProject ? UIHostingConfiguration { view.with(part: .caption) }.hqMargins().margins(.all, 0) : nil
+        header.caption = captioned ? UIHostingConfiguration { view.with(part: .caption) }.hqMargins().margins(.all, 0) : nil
         header.backgroundConfiguration = .clear()
     }
 
@@ -1157,7 +1198,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         let collapsed: Bool
         if let group = groups.first(where: { $0.id == id }) {
             collapsed = group.collapsed
-        } else if id == SessionListPipeline.projectsId {
+        } else if id == SessionListPipeline.projectsId || id == SessionListPipeline.openClawYourGroupsId {
             collapsed = false
         } else {
             return
@@ -1254,7 +1295,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         }
         endUnfold(interrupted: true)
         let old = dataSource.snapshot()
-        let sectionId = group.id + "|" + group.title
+        let sectionId = Self.sectionId(group)
         let header = UICollectionView.elementKindSectionHeader
         // Read from the screen, not the layout: the layout already has the group's new insets waiting. The headers on
         // screen are drawn from the new groups, by section, before the change: the sections must stay the same.
@@ -1711,6 +1752,18 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     /// [project-cards] New Chat at the foot of a project's card: the project's bots (the picked chip's, else the one
     /// with its newest chat, ticked); Other Bots… opens Choose a Bot. Home's chats start in no project.
     private func newChatRow(_ group: SessionGroup) -> ProjectNewChatRow {
+        // [openclaw-chats] "New Chat in {group}": the chat starts in the group's default folder.
+        if SessionListPipeline.isOpenClawGroup(group.id) {
+            // The list's group id ("oc-group-…"): the organizer takes the prefix off once.
+            let groupId = group.id
+            let bots = projectBots(group)
+            let others = Set(services.bots.map(\.id)).subtracting(bots.map(\.profile))
+            return ProjectNewChatRow(
+                title: group.title, bots: bots, pick: pickedBot ?? bots.first?.profile, otherBots: !others.isEmpty,
+                onPick: { [weak self] profile in self?.organizer?.newChat(inOpenClawGroup: groupId, profile: profile) },
+                onOther: { [weak self] in self?.organizer?.newChat(inOpenClawGroup: groupId, profile: nil) },
+                named: true)
+        }
         let key = SessionListPipeline.projectKey(group.id) ?? SessionProjects.homeKey
         let home = key == SessionProjects.homeKey
         let bots = projectBots(group)
@@ -1760,6 +1813,15 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     static let otherAppsKey = "\u{1F}other-apps"
     /// [project-pills] The project page's header item.
     static let pageKey = "\u{1F}project-page"
+    /// A group's section in the list: its id and its title ("Today" becomes "Yesterday" for the same day). [openclaw-chats]
+    /// The job runs' line keeps one section while its count ("3 automation sessions") changes.
+    static func sectionId(_ group: SessionGroup) -> String {
+        group.id == SessionListPipeline.openClawAutomationsId ? group.id + "|" : group.id + "|" + group.title
+    }
+
+    /// [openclaw-chats] The Mac list's last row on an OpenClaw gateway ("Manage sessions"), and its section's group id.
+    static let manageKey = "\u{1F}manage-sessions"
+    static let manageGroupId = "oc-manage"
 
     /// Other Apps: a page with a section per platform; its rows open and act as the list's rows do.
     func openOtherApps() {
@@ -1921,6 +1983,11 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             store.holdNew()
             groups = store.listGroups(order: chipBots.map(\.id), botNames: names)
             sessions = groups.flatMap(\.sessions)
+            // [openclaw-chats] The Mac's way into the sessions table: the list's last row (the iPhone's is in Filter).
+            if isOpenClaw, DeviceWord.isMac, store.statusChip == nil, !sessions.isEmpty || groups.contains(where: \.collapsed),
+               OpenClawManageSessions.isAvailable {
+                groups.append(SessionGroup(id: Self.manageGroupId, title: "", sessions: []))
+            }
         } else if isOpenClaw {
             let deduped = base.filter { seen.insert(Self.key($0)).inserted }
             let names = Dictionary(Set(deduped.map(\.profile)).map { ($0, owners[$0]?.name ?? Self.readableProfileName($0)) },
@@ -1972,11 +2039,11 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         let recentKeys = fresh ? Set(groups.filter { SessionListPipeline.isRecent($0.id) }.flatMap { $0.sessions.map(Self.key) }) : []
         // The title is part of the section's identity: at midnight "Today" becomes "Yesterday" for the same day.
         for group in groups {
-            let section = group.id + "|" + group.title
+            let section = Self.sectionId(group)
             snapshot.appendSections([section])
             // [project-cards] A project draws its chats in New for You as well: that second row has an id of its own.
             // [sessions-shape] A closed project's live chats are plain one-line rows under its row, not a card's.
-            let card = !searching && SessionListPipeline.isProject(group.id) && !group.collapsed
+            let card = !searching && SessionListPipeline.isCard(group.id) && !group.collapsed
             let recent = SessionListPipeline.isRecent(group.id) || SessionListPipeline.isTriage(group.id)
             let items = group.sessions.map { session -> String in
                 let key = Self.key(session)
@@ -1988,7 +2055,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             }
             if card { for item in items { cardKeys[item] = group.title } }
             if !searching, group.id == SessionListPipeline.statePrefix + "pinned" { pagePinnedKeys.formUnion(items) }   // [page-pinned-no-pin]
-            let openClawSide = isOpenClaw && (SessionListPipeline.isOpenClawSideSection(group.id) || group.id.hasPrefix(SessionListPipeline.botPrefix))
+            // [openclaw-chats] A group's open card draws its chats as a project's card does, not as Recent's rows.
+            let openClawSide = isOpenClaw && !card && (SessionListPipeline.isOpenClawSideSection(group.id) || group.id.hasPrefix(SessionListPipeline.botPrefix))
             if !searching && ((fresh && recent) || openClawSide || group.id == SessionListPipeline.chipId || (projectLayout && !card)) { freshKeys.formUnion(items) }
             if !searching, group.id == "yesterday" || group.id == SessionListPipeline.recentId + "-yesterday" {
                 yesterdayKeys.formUnion(items)
@@ -2002,6 +2070,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             snapshot.appendItems(items, toSection: section)
             if group.id == SessionListPipeline.otherAppsId { snapshot.appendItems([Self.otherAppsKey], toSection: section) }
             if group.id == SessionListPipeline.pageId { snapshot.appendItems([Self.pageKey], toSection: section) }
+            if group.id == Self.manageGroupId { snapshot.appendItems([Self.manageKey], toSection: section) }
             if !group.collapsed, group.more > 0 || group.expanded {
                 snapshot.appendItems([Self.moreKey(group.id)], toSection: section)
             }
@@ -2074,7 +2143,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             next[Self.moreKey(group.id)] = group.more
         }
         // [project-cards] New Chat redraws when the project's bots or the chip change.
-        for group in groups where !group.collapsed && SessionListPipeline.isProject(group.id) {
+        for group in groups where !group.collapsed && SessionListPipeline.isCard(group.id) {
             next[Self.newKey(group.id)] = newChatSign(group)
         }
         #if DEBUG
@@ -2115,6 +2184,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         // group draws no rows but its header is there: every group closed is not "No Chats Yet" (owner, 2026-10-29).
         let listEmpty = sessions.isEmpty && !groups.contains {
             $0.id == SessionListPipeline.otherAppsId || ($0.id == SessionListPipeline.pageId && store?.statusChip != .working) || $0.collapsed
+                || $0.id == Self.manageGroupId
         }
         if listEmpty {
             if searching {
@@ -2144,6 +2214,14 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             } else if case .failed(let title, let reason) = loadEmptyState {
                 // UX study 2026-10-19 #27: a failed read with nothing on hand says so, with Try Again, never "No Chats Yet".
                 showEmptyState(PageStates.error(title: title, reason: reason) { [weak self] in self?.retryLoad() })
+            } else if store?.statusChip == .done, headerModel.archiveSwitch {
+                // [openclaw-chats] The iPhone's Archived side, empty: it says so, and how a chat gets there. The switch
+                // is the way back, so no button.
+                var empty = UIContentUnavailableConfiguration.empty().hqScaled()
+                empty.image = UIImage(systemName: "archivebox")
+                empty.text = "No Archived Chats"
+                empty.secondaryText = "Chats you archive are kept here. Swipe a chat to the left to archive it."
+                showEmptyState(empty)
             } else if let chip = store?.statusChip {
                 var empty = UIContentUnavailableConfiguration.empty().hqScaled()
                 switch chip {
@@ -2211,7 +2289,9 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     private var loadEmptyState: SessionsEmptyState {
         guard let store else { return .usual }
         let main = SessionsEmptyState.choose(store.loadState, holdsRows: store.holdsRows, archived: false, retrying: retryingLoad)
-        guard showArchived, main == .usual else { return main }
+        // [openclaw-chats] The archived side reads the archived chats too: Loading until that read answers.
+        let archivedSide = services.account?.isOpenClaw == true && store.statusChip == .done
+        guard showArchived || archivedSide, main == .usual else { return main }
         return .choose(store.archivedLoadState, holdsRows: !store.archivedRows.isEmpty, archived: true, retrying: retryingLoad)
     }
 
@@ -2411,6 +2491,11 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             return
         }
         if id == Self.pageKey { collectionView.deselectItem(at: indexPath, animated: false); return }   // [project-pills]
+        if id == Self.manageKey {
+            collectionView.deselectItem(at: indexPath, animated: false)
+            organizer?.openOpenClawManageSessions()
+            return
+        }
         if let group = Self.groupId(moreKey: id) {
             collectionView.deselectItem(at: indexPath, animated: false)
             toggleShowMore(group)
@@ -2680,7 +2765,7 @@ extension SessionsViewController {
 
     /// [backdrop-cards] A project's section: its rows are cards of their own.
     func isProjectSection(_ section: Int) -> Bool {
-        !searching && section >= 0 && section < groups.count && SessionListPipeline.isProject(groups[section].id)
+        !searching && section >= 0 && section < groups.count && SessionListPipeline.isCard(groups[section].id)
     }
 
     func drawsHeader(_ section: Int) -> Bool {
@@ -2695,6 +2780,8 @@ extension SessionsViewController {
             state.openClaw = true
             state.projects = []
             if state.prefs.groupBy == .project { state.prefs.groupBy = .date }
+            // [openclaw-chats] The iPhone's way into the sessions table (the Mac has the list's last row).
+            state.manageSessions = !DeviceWord.isMac && OpenClawManageSessions.isAvailable
         }
         return state
     }
@@ -2732,6 +2819,10 @@ extension SessionsViewController {
         case .reorderGroups:
             Haptics.play(.selection)
             openGroupOrder(bots: state.prefs.groupBy == .bot)
+            return
+        case .manageSessions:
+            Haptics.play(.selection)
+            organizer?.openOpenClawManageSessions()
             return
         case .readAll:
             // Ignored if a filter came on after the menu opened (`filter-apply.ts:77-78`): no tap, no buzz.
@@ -2812,6 +2903,17 @@ extension SessionsViewController {
             store.setStatusChip(chip)
             if self.searching { self.rerunSearch() } else { self.reload(animated: false) }
         }
+    }
+
+    /// [openclaw-chats] The iPhone's Active | Archived switch on an OpenClaw gateway (where Chats | Projects sits on a
+    /// Hermes one). Archived is the Done pill's list: the archived chats alone. The side already shown goes to its top.
+    func pickArchivedSide(_ archived: Bool) {
+        guard let store else { return }
+        guard (store.statusChip == .done) != archived else {
+            collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: !HQMotion.reduced)
+            return
+        }
+        pickStatus(archived ? .done : nil)
     }
 
     /// [projects-switch] The rail's Bots | Projects switch: Projects is Group By Project; Bots goes back to the grouping
@@ -3284,7 +3386,12 @@ extension SessionsViewController {
         if headerModel.pickedProjects != pickedProjects { headerModel.pickedProjects = pickedProjects; headerChanged = true }
         if headerModel.botPicked != (state.botFilter != nil) { headerModel.botPicked = state.botFilter != nil; headerChanged = true }
         // [projects-switch] The Bots | Projects switch, once there are projects to show (or while they are shown).
-        let showsSwitch = !state.openClaw && (pills == .projects || state.projects.contains { $0.key != SessionProjects.homeKey })   // [mac-switch] the Mac's row too
+        // [openclaw-chats] On an OpenClaw gateway the iPhone's switch is Active | Archived instead (the Mac has its Done
+        // pill for the archived chats).
+        let archiveSwitch = services.account?.isOpenClaw == true && !DeviceWord.isMac
+        let showsSwitch = archiveSwitch
+            || (!state.openClaw && (pills == .projects || state.projects.contains { $0.key != SessionProjects.homeKey }))   // [mac-switch] the Mac's row too
+        if headerModel.archiveSwitch != archiveSwitch { headerModel.archiveSwitch = archiveSwitch; headerChanged = true }
         if headerModel.showsSwitch != showsSwitch { headerModel.showsSwitch = showsSwitch; headerChanged = true }
         let scope = searchScope(respectingChoice: false)
         let botName = scope.bot.map { owners[$0]?.name ?? Self.readableProfileName($0) }
@@ -3577,7 +3684,11 @@ extension SessionsViewController {
         headerModel.onPickStatus = { [weak self] chip in self?.pickStatus(chip) }
         headerModel.onPickAll = { [weak self] in self?.pickAll() }
         headerModel.onPickProject = { [weak self] key in self?.pickProject(key) }
-        headerModel.onSwitch = { [weak self] pills in self?.pickPills(pills) }
+        headerModel.onSwitch = { [weak self] pills in
+            guard let self else { return }
+            // [openclaw-chats] Active | Archived: the switch's second side is Archived.
+            if self.headerModel.archiveSwitch { self.pickArchivedSide(pills == .projects) } else { self.pickPills(pills) }
+        }
         headerModel.onArchiveProject = { [weak self] key, on in
             Haptics.play(.selection)
             self?.store?.setArchivedProject(key, on)

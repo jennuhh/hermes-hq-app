@@ -613,6 +613,8 @@ nonisolated struct LineLayout: @unchecked Sendable {
     /// "Stopped before <Bot> replied": the Retry capsule as drawn, and its 44 pt target (spec 06 §5.6.3).
     var retryFrame: CGRect? = nil
     var retryTap: CGRect? = nil
+    /// [openclaw-chat] "Replying to …": the reply arrow before its words.
+    var glyphFrame: CGRect? = nil
 }
 
 nonisolated struct ErrorLayout: @unchecked Sendable {
@@ -832,6 +834,8 @@ nonisolated enum TextLayout {
             let tk = TextKitLayout(line(text, font: style.caption, color: ChatPalette.lineInk, align: .natural), width: width - 2 * ChatMetrics.sideInset)
             return RowLayout(height: ceil(gap + tk.size.height + dp(2)),
                              content: .line(LineLayout(text: tk, frame: CGRect(x: ChatMetrics.sideInset, y: gap, width: width - 2 * ChatMetrics.sideInset, height: tk.size.height))))
+        case .contextLine(let line):
+            return contextLine(line, gap: gap, width: width, style: style)
         case .stoppedEarly(let text, let retry):
             // The line, then a Retry capsule 12 pt after it (under it when it doesn't fit), 4 pt above and below; the
             // row is at least the capsule's 44 pt target tall (spec 06 §5.6.3). A row that offers no Retry (an older
@@ -909,6 +913,47 @@ nonisolated enum TextLayout {
                 face: face, capsule: capsule,
                 textFrame: CGRect(x: textX, y: gap + (h - textH) / 2, width: max(0, width - textX - 16), height: textH))))
         }
+    }
+
+    /// [openclaw-chat] "Replying to Ivy  Is the release ready…" over a reply (leading, the reply arrow before it) and
+    /// "Ivy · via Telegram" under your message (trailing, as "Sending…" sits): one line each, cut at its end, the
+    /// name in the strong ink and the rest in the line's grey (which turns strong on the frosted pill).
+    static func contextLine(_ c: ContextLineRow, gap: CGFloat, width: CGFloat, style: ChatStyle) -> RowLayout {
+        let side = ChatMetrics.sideInset
+        let font = style.notice
+        let strong = HQFont.face(ofSize: font.pointSize, weight: .semibold)
+        let p = NSMutableParagraphStyle()
+        p.alignment = c.mine ? .right : .natural
+        p.lineBreakMode = .byTruncatingTail
+        let plain: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ChatPalette.lineInk, .paragraphStyle: p]
+        let named: [NSAttributedString.Key: Any] = [.font: strong, .foregroundColor: ChatPalette.label, .paragraphStyle: p]
+        let text = NSMutableAttributedString()
+        switch c.what {
+        case .replyingTo:
+            text.append(NSAttributedString(string: "Replying to ", attributes: plain))
+            text.append(NSAttributedString(string: c.name, attributes: named))
+            if !c.rest.isEmpty { text.append(NSAttributedString(string: "  " + c.rest, attributes: plain)) }
+        case .source:
+            if !c.name.isEmpty {
+                text.append(NSAttributedString(string: c.name, attributes: named))
+                text.append(NSAttributedString(string: " · ", attributes: plain))
+            }
+            text.append(NSAttributedString(string: c.rest, attributes: plain))
+        }
+        // Your side keeps the 6 pt the send line keeps from the bubble's edge; a reply's line starts where its words do.
+        let pad: CGFloat = c.mine ? dp(6) : 0
+        let glyph: CGFloat = c.what == .replyingTo ? ceil(font.pointSize) : 0
+        let lead = glyph > 0 ? glyph + dp(5) : 0
+        let available = max(0, min(width - 2 * side, c.mine ? .greatestFiniteMagnitude : ChatMetrics.replyMaxWidth) - 2 * pad - lead)
+        let tk = TextKitLayout(text, width: available)
+        let rowH = tk.size.height + dp(8)
+        let y = gap + dp(4)
+        let x = c.mine ? width - side - pad - available : side + pad + lead
+        var layout = LineLayout(text: tk, frame: CGRect(x: x, y: y, width: available, height: tk.size.height))
+        if glyph > 0 {
+            layout.glyphFrame = CGRect(x: side + pad, y: y + ((tk.size.height - glyph) / 2).rounded(), width: glyph, height: glyph)
+        }
+        return RowLayout(height: ceil(max(0, gap + rowH)), content: .line(layout))
     }
 
     static func line(_ text: String, font: UIFont, color: UIColor, align: NSTextAlignment) -> NSAttributedString {

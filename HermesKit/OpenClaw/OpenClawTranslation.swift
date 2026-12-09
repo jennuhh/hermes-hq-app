@@ -521,13 +521,23 @@ nonisolated enum OpenClawTranslation {
                 toolCalls.append(contentsOf: existingCalls)
             }
 
-            let joinedText = textParts.joined(separator: "\n")
+            var joinedText = textParts.joined(separator: "\n")
             let joinedThinking = thinkingParts.joined(separator: "\n")
             let normalizedRole: String = switch role {
             case "user", "human": "user"
             case "system", "developer": "system"
             default: "assistant"
             }
+            // [openclaw-chat] Which message a reply answers (its text's reply tags, which never show, or the gateway's
+            // own field) and the channel a message came in on: `MessageThreading` reads them from the row.
+            var replyRef: MessageReplyRef?
+            if normalizedRole == "assistant" {
+                let tagged = MessageThreading.strippingReplyTags(joinedText)
+                joinedText = tagged.text
+                replyRef = tagged.reply ?? MessageThreading.reply(ofOpenClaw: msg)
+            }
+            let source = normalizedRole == "user" ? MessageThreading.source(ofOpenClaw: msg) : nil
+            let externalIds = normalizedRole == "system" ? [] : MessageThreading.ids(ofOpenClaw: msg)
 
             if !joinedText.isEmpty || !joinedThinking.isEmpty || !toolCalls.isEmpty {
                 var row: [String: JSONValue] = [
@@ -539,6 +549,17 @@ nonisolated enum OpenClawTranslation {
                 if !joinedThinking.isEmpty { row["reasoning"] = .string(joinedThinking) }
                 if !toolCalls.isEmpty { row["tool_calls"] = .array(toolCalls) }
                 if let ts { row["timestamp"] = .number(ts) }
+                if let source {
+                    var record: [String: JSONValue] = ["channel": .string(source.channel)]
+                    if let name = source.name { record["name"] = .string(name) }
+                    row[Hydration.sourceKey] = .object(record)
+                }
+                switch replyRef {
+                case .current?: row[Hydration.replyKey] = .string("current")
+                case .id(let id)?: row[Hydration.replyKey] = .string("id:" + id)
+                case nil: break
+                }
+                if !externalIds.isEmpty { row[Hydration.idsKey] = .array(externalIds.map(JSONValue.string)) }
                 rows.append(.object(row))
             }
 

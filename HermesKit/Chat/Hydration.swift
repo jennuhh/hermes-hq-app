@@ -39,6 +39,23 @@ nonisolated enum Hydration {
         return out
     }
 
+    // [openclaw-chat] The keys `OpenClawTranslation.historyPage` writes on a row for `MessageThreading`.
+    static let sourceKey = "oc_source", replyKey = "oc_reply", idsKey = "oc_ids"
+
+    static func messageSource(_ row: [String: JSONValue]) -> MessageSource? {
+        guard let channel = row[sourceKey]?["channel"]?.string, !channel.isEmpty else { return nil }
+        return MessageSource(name: row[sourceKey]?["name"]?.string, channel: channel)
+    }
+
+    static func replyRef(_ row: [String: JSONValue]) -> MessageReplyRef? {
+        guard let value = row[replyKey]?.string, !value.isEmpty else { return nil }
+        return value == "current" ? .current : .id(value.hasPrefix("id:") ? String(value.dropFirst(3)) : value)
+    }
+
+    static func externalIds(_ row: [String: JSONValue]) -> [String] {
+        row[idsKey]?.array?.compactMap(\.string) ?? []
+    }
+
     /// Strips a leading gateway message-origin routing header when present.
     static func strippingOrigin(_ text: String) -> String {
         guard text.hasPrefix("Gateway message origin ") else { return text }
@@ -784,6 +801,10 @@ nonisolated private struct HMessage {
     var pluginCard: PluginCard?
     /// [v0.23.x] Safety-refusal notice for `content_refused` rows.
     var contentRefusedNotice: String?
+    /// [openclaw-chat] `MessageThreading`: the message's channel, the message a reply answers, its ids.
+    var source: MessageSource?
+    var replyTo: MessageReplyRef?
+    var externalIds: [String] = []
 }
 
 nonisolated private struct Folder {
@@ -1098,6 +1119,8 @@ nonisolated private struct Folder {
                         if let rowId, parts.contains(where: \.isText) { result[ai].reactionRow = rowId }
                         if let rowId, rowReactions.contains(where: \.isMine) { result[ai].mineReactionRow = rowId }
                         result[ai].durableComplete = durableComplete
+                        if result[ai].replyTo == nil { result[ai].replyTo = Hydration.replyRef(row) }   // [openclaw-chat]
+                        for id in Hydration.externalIds(row) where !result[ai].externalIds.contains(id) { result[ai].externalIds.append(id) }
                         result[ai].timestamp = Folder.earliest([result[ai].timestamp, ts] + parts.map(\.timestamp))
                         result[ai].serverRowSpan = (result[ai].serverRowSpan ?? 1) + 1
                         result[ai].firstRowId = Folder.minRow(Folder.minRow(result[ai].firstRowId, rowId), absorbedMinRow)
@@ -1138,6 +1161,10 @@ nonisolated private struct Folder {
                     ?? Hydration.contentRefusedDefaultNotice
             }
             if row["_synthetic"] == .bool(true) { message.serverRowSpan = 0 }
+            // [openclaw-chat] Only an OpenClaw gateway's rows carry these (`OpenClawTranslation.historyPage`).
+            if displayRole == .user { message.source = Hydration.messageSource(row) }
+            if displayRole == .assistant { message.replyTo = Hydration.replyRef(row) }
+            message.externalIds = Hydration.externalIds(row)
             result.append(message)
             activeAssistantIndex = role == "assistant" ? result.count - 1 : nil
         }
@@ -1201,6 +1228,9 @@ nonisolated private struct Folder {
             message.job = h.job
             message.pluginCard = h.pluginCard
             message.contentRefusedNotice = h.contentRefusedNotice
+            message.source = h.source              // [openclaw-chat]
+            message.replyTo = h.replyTo
+            message.externalIds = h.externalIds
             if let row = h.mineReactionRow ?? h.reactionRow, row != h.rowId { message.reactionRow = row }
             messages.append(message)
             if !meta.isDefault { metas[h.id] = meta }

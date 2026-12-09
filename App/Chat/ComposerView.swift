@@ -88,6 +88,35 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     private var commandsInRow: Bool { showsCommands && !ComposerStyle.isCompact }
     var commandsEnabled = true { didSet { commandsButton.isEnabled = commandsEnabled } }
     let commandsButton = ComposerGlassButton(symbol: "line.3.horizontal", label: "Commands", identifier: "composer.commands")
+    // [openclaw-look] The Approvals shield (owner 2026-12-08): in the Mac's message box on an OpenClaw gateway, after ☰
+    // and +. Its symbol and colour say what the gateway's exec-approval policy is (orange while nothing asks first or
+    // the policy could not be read) and it takes the look's accent while an approval waits. A click opens the model
+    // selector at its Approvals row. nil (every Hermes chat, the iPhone): no shield.
+    struct ApprovalsShield: Equatable {
+        var symbol: String
+        var warning: Bool
+        /// A live approval waits for an answer.
+        var waiting: Bool
+        /// What VoiceOver and the tool tip say: "Ask: On miss", "An approval is waiting", or why the policy is not known.
+        var words: String
+    }
+    var approvalsShield: ApprovalsShield? {
+        didSet {
+            guard approvalsShield != oldValue else { return }
+            if let shield = approvalsShield {
+                let tint: UIColor? = shield.waiting ? ChatPalette.tint : (shield.warning ? ChatPalette.orange : nil)
+                shieldButton.setSymbol(shield.waiting ? shield.symbol + ".fill" : shield.symbol, tint: tint)
+                shieldButton.accessibilityValue = shield.words
+                #if targetEnvironment(macCatalyst)
+                shieldButton.toolTip = "Approvals · \(shield.words)"
+                #endif
+            }
+            setNeedsLayout()
+        }
+    }
+    var onApprovals: (() -> Void)? { didSet { shieldButton.onTap = onApprovals } }
+    let shieldButton = ComposerGlassButton(symbol: "checkmark.shield", label: "Approvals", identifier: "composer.approvals")
+    private var shieldInRow: Bool { DeviceWord.isMac && Self.oneBox && approvalsShield != nil }
     /// [compact-composer] The + button when installed, used as popover anchor in Compact mode.
     var plusAnchor: UIView? { leadingAccessories.first { $0 is ComposerPlusButton } ?? leadingAccessories.first }
 
@@ -163,7 +192,8 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// the circle at the other end.
     private var leadingViews: [UIView] {
         let commands: [UIView] = commandsInRow ? [commandsButton] : []
-        return barMode ? leadingAccessories + commands : commands + leadingAccessories
+        let shield: [UIView] = shieldInRow ? [shieldButton] : []   // [openclaw-look] last of the leading buttons
+        return barMode ? leadingAccessories + commands + shield : commands + leadingAccessories + shield
     }
     private let glassContainer: UIVisualEffectView = {
         if ComposerView.oneBox { return UIVisualEffectView(effect: nil) }
@@ -292,7 +322,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             let wide = recorderContent != nil
             guard window != nil, !HQMotion.reduced else { leadingHeld = false; return }
             if wide {
-                for view in leadingViews where !(recorderKeepsPlus && view !== commandsButton) {
+                for view in leadingViews where !(recorderKeepsPlus && view !== commandsButton && view !== shieldButton) {
                     view.isHidden = true
                 }
             }
@@ -650,6 +680,8 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         glassContainer.contentView.addSubview(field)
         commandsButton.isHidden = true                 // MENUS
         glassContainer.contentView.addSubview(commandsButton)
+        shieldButton.isHidden = true                   // [openclaw-look]
+        glassContainer.contentView.addSubview(shieldButton)
 
         let style = ChatStyleCache.shared.style(for: traitCollection.preferredContentSizeCategory)
         textView.backgroundColor = .clear
@@ -940,12 +972,13 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         // recorder, they keep their own places (verify round 2: both sat at the leading edge, on top of each other, and
         // + slid out from under ☰ when they came back).
         if !commandsInRow, !commandsButton.isHidden { commandsButton.isHidden = true }   // in the row the loop below shows it
+        if !shieldInRow, !shieldButton.isHidden { shieldButton.isHidden = true }           // [openclaw-look]
         var slot = side + pad
         let keepsPlusInRecorder = recorderTakesRow && recorderKeepsPlus && !leadingHeld
         let hideLeading = (recorderTakesRow && !keepsPlusInRecorder) || leadingHeld
         for accessory in leadingViews {
             if keepsPlusInRecorder {
-                let hide = accessory === commandsButton
+                let hide = accessory === commandsButton || accessory === shieldButton
                 accessory.frame = CGRect(x: slot, y: chip + fieldHeight - c - pad, width: c, height: c)
                 if accessory.isHidden != hide { accessory.isHidden = hide }
                 if !hide { slot += leadingStep }
@@ -2521,7 +2554,7 @@ final class ComposerPullGate: NSObject, UIGestureRecognizerDelegate {
 
     /// The tint the bar's glass takes for `traits`; nil for plain glass.
     static func tint(_ traits: UITraitCollection) -> UIColor? {
-        guard traits.userInterfaceStyle == .dark, Backdrop.chats.shows else { return nil }
+        guard traits.userInterfaceStyle == .dark, Backdrop.chats.showsPicture else { return nil }
         return ChatPalette.page.resolvedColor(with: traits).withAlphaComponent(alpha)
     }
 

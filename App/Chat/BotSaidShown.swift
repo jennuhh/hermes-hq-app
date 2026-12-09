@@ -121,7 +121,8 @@ nonisolated extension BotSaidRules {
         case .error, .prompt, .slashOutput:
             return true
         case .toolRun, .thought, .day, .notice, .modelFallback, .caption, .stoppedEarly, .waiting, .sendState, .actions,
-             .activity, .reactions, .thread:   // [threads] a thread speaks for itself (its own chat's row)
+             .activity, .reactions, .thread,   // [threads] a thread speaks for itself (its own chat's row)
+             .contextLine:
             return false
         }
     }

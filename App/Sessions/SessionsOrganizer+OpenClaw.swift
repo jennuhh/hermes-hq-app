@@ -17,6 +17,36 @@ extension SessionsOrganizer {
         sheet.modalPresentationStyle = .formSheet
         surface?.present(sheet, animated: true)
     }
+
+    /// [openclaw-chats] "New Chat in {group}": the chat starts in the group's default folder when it has one. The
+    /// gateway files a chat under a group only once its session exists, so the new chat is not in the group yet.
+    /// No `profile`: the New Chat sheet.
+    func newChat(inOpenClawGroup groupId: String, profile: String?) {
+        guard let profile else { compose(profile: nil); return }
+        let prefix = SessionListPipeline.openClawGroupPrefix
+        let id = groupId.hasPrefix(prefix) ? String(groupId.dropFirst(prefix.count)) : groupId
+        let folder = store?.openClawGroups.first { $0.id == id }?.defaultDirectory
+        newChat(profile: profile, folder: folder?.isEmpty == false ? folder : nil)
+    }
+
+    /// [openclaw-chats] Manage Sessions…: the sessions table (keys, kinds, status and tokens), as a sheet with Done.
+    func openOpenClawManageSessions() {
+        guard let host, let make = OpenClawManageSessions.make, let pages = services as? PagesServices,
+              let client = pages.gateway, let account = pages.account else { return }
+        let page = make(client, account)
+        let nav = UINavigationController(rootViewController: page)
+        page.navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: nil, action: nil)
+        page.navigationItem.leftBarButtonItem?.primaryAction = UIAction { [weak nav] _ in nav?.dismiss(animated: true) }
+        host.present(nav, animated: true)
+    }
+}
+
+/// [openclaw-chats] The sessions table page, set by whoever builds it. Until it is set, the list shows no
+/// "Manage Sessions…" row (no row that opens nothing).
+@MainActor
+enum OpenClawManageSessions {
+    static var make: ((any GatewayClient, GatewayAccount) -> UIViewController)?
+    static var isAvailable: Bool { make != nil }
 }
 
 nonisolated struct OpenClawGroupEntry: Identifiable, Equatable, Sendable {

@@ -370,8 +370,9 @@ extension AppModel: SessionsServices {}
         let snoozing = Task { try await store.setSnoozed(session, until: wakeDate) }
         let pill = store.readOnlyGateway ? nil : UndoPill.show(
             label: "Snoozed “\(SessionRowView.title(session))”",
-            wayBack: "Find it in Filter and Sort › Show › Snoozed.",
-            showsWayBack: !store.view.showSnoozed,
+            // [openclaw-chats] Snoozed is always a folded line at the foot of the list (Show › Snoozed is gone).
+            wayBack: "Find it in Snoozed at the foot of the list.",
+            showsWayBack: true,
             in: surface
         ) { [weak self] in
             Task { [weak self] in

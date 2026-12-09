@@ -390,6 +390,7 @@ extension SessionStore {
                                                     projectPipelineBucket: projectPipelineFilter.flatMap { view.projectFilter == [$0.key] && isCodingProject($0.key) ? $0.bucket : nil },
                                                     liveUnderProjects: false,
                                                     openClaw: account.isOpenClaw, openClawGroups: openClawGroups,
+                                                    automations: account.isOpenClaw ? cronSessions : [],
                                                     now: now, calendar: calendar))
     }
 
@@ -519,7 +520,7 @@ extension SessionStore {
             onChange?()
             return
         }
-        if SessionListPipeline.isPageSection(id) || id == SessionListPipeline.recentOlderId || id == SessionListPipeline.openClawCodingId {
+        if SessionListPipeline.isPageSection(id) || id == SessionListPipeline.recentOlderId || SessionListPipeline.openClawStartsClosed(id) {
             // [project-sections] A project page's pile, [sessions-shape] and Recent's Older: one that starts closed, so
             // both are kept: closed by the user, and opened by the user.
             var closed = collapsedGroups, opened = openGroups

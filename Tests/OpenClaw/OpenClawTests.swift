@@ -308,15 +308,21 @@ struct OpenClawTests {
             return s
         }
 
-        // Default Option A (.zones): untitled Main Chat -> Pinned -> Work -> Messages -> Groups -> Coding (collapsed). Snoozed hidden.
-        // (The Telegram chat is the only plain side chat, and it is a chat with a person: Messages, not Sessions.)
+        // Default (.zones, "Kind"): untitled Main Chat -> Pinned -> Work (one of "Your groups", a closed row) -> Messages
+        // -> Groups -> Coding (closed) -> Snoozed (always there, closed, at the foot).
+        // (The Telegram chat is the only plain side chat, and it is a chat with a person: Messages, not Side chats.)
         let groups = SessionListPipeline.groups(SessionListInput(
             live: summaries,
             openClaw: true,
             openClawGroups: sidebar.openClawGroups,
             now: now
         ))
-        #expect(groups.map(\.id) == ["oc-main", "pinned", "oc-group-work", "oc-zone-messages", "oc-zone-groups", "oc-zone-coding"])
+        #expect(groups.map(\.id) == ["oc-main", "pinned", "oc-group-work", "oc-zone-messages", "oc-zone-groups", "oc-zone-coding", "oc-snoozed"])
+        #expect(groups[2].collapsed == true)
+        #expect(groups[2].total == 1)
+        #expect(groups[6].title == "Snoozed")
+        #expect(groups[6].collapsed == true)
+        #expect(groups[6].total == 1)
         #expect(groups[0].title == "")
         #expect(!SessionListPipeline.folds(groups[0]))
         #expect(groups[1].title == "Pinned")
@@ -328,13 +334,10 @@ struct OpenClawTests {
         #expect(groups[5].collapsed == true)
         #expect(groups[5].total == 1)
 
-        // Opening Coding expands it cleanly, and enabling showSnoozed adds Snoozed at the end.
-        var prefs = SessionsViewPrefs()
-        prefs.showSnoozed = true
+        // Opening Coding and Snoozed expands them cleanly; Snoozed stays last.
         let expanded = SessionListPipeline.groups(SessionListInput(
             live: summaries,
-            prefs: prefs,
-            openGroups: [SessionListPipeline.openClawCodingId],
+            openGroups: [SessionListPipeline.openClawCodingId, SessionListPipeline.openClawSnoozedId],
             openClaw: true,
             openClawGroups: sidebar.openClawGroups,
             now: now
@@ -353,9 +356,10 @@ struct OpenClawTests {
         let simpleGroups = SessionListPipeline.groups(SessionListInput(live: simple, openClaw: true, now: now))
         #expect(simpleGroups.map(\.id) == ["oc-main", "oc-zone-other"])
         #expect(simpleGroups[0].title == "")
-        #expect(simpleGroups[1].title == "Sessions")
+        #expect(simpleGroups[1].title == "Side chats")
 
-        // Filter menu on OpenClaw exposes Zones/Sessions/Recent/Repo/Agent + Snoozed/Archived/Background Runs.
+        // Filter menu on OpenClaw exposes Kind/Sessions/Recent/Repo/Agent + Archived/Background Runs. Snoozed is
+        // always a folded line in the list, so Show has no Snoozed row.
         let filterState = SessionFilterState(botCount: 2, openClaw: true, anyOpenClawRepo: true)
         let menuNodes = SessionFilterMenuModel.nodes(filterState)
         let allIDs = menuNodes.flatMap { [$0.id] + $0.children.flatMap { [$0.id] + $0.children.map(\.id) } }
@@ -364,8 +368,123 @@ struct OpenClawTests {
         #expect(allIDs.contains("sessions.filter.ocgroup.recent"))
         #expect(allIDs.contains("sessions.filter.ocgroup.repo"))
         #expect(allIDs.contains("sessions.filter.ocgroup.agent"))
-        #expect(allIDs.contains("sessions.filter.snoozed"))
+        #expect(!allIDs.contains("sessions.filter.snoozed"))
         #expect(allIDs.contains("sessions.filter.archived"))
+        #expect(!allIDs.contains("sessions.filter.manage"))
+        #expect(OpenClawChatsGrouping.zones.title == "Kind")
+        // Manage Sessions… is the menu's last row once the sessions table is there to open.
+        var managed = filterState
+        managed.manageSessions = true
+        let last = try #require(SessionFilterMenuModel.nodes(managed).last)
+        #expect(([last.id] + last.children.map(\.id)).contains("sessions.filter.manage"))
+        #expect(SessionFilterMenuModel.manageSessionsTitle == "Manage Sessions…")
+    }
+
+    /// A chat for the list tests: `minutes` before `now`.
+    private func chat(_ id: String, _ title: String, minutes: Double, now: Date, zone: String? = nil, group: String? = nil,
+                      pinned: Bool = false, main: Bool = false, snoozed: Bool = false, archived: Bool = false) -> SessionSummary {
+        var s = SessionSummary(id: id, profile: "otto", title: title, preview: nil,
+                               lastActive: now.addingTimeInterval(-minutes * 60), source: "desktop", unread: false, isRunning: false)
+        s.openClawZone = zone
+        s.openClawGroupId = group
+        s.pinned = pinned
+        s.isMainChat = main
+        s.archived = archived
+        if snoozed { s.openClawSnoozedUntil = now.addingTimeInterval(3600) }
+        return s
+    }
+
+    @Test("Chats list order: Main, Pinned, Your groups, Side chats, Messages, Groups, Coding, Snoozed, then the automations line")
+    func openClawChatsOrder() throws {
+        let now = Date(timeIntervalSince1970: 1_774_001_000)
+        let live = [
+            chat("agent:otto:acp:lint", "Lint pass", minutes: 1, now: now, zone: "coding"),
+            chat("agent:otto:later", "Later", minutes: 2, now: now, snoozed: true),
+            chat("agent:otto:room", "Design room", minutes: 3, now: now, zone: "groups"),
+            chat("agent:otto:dm", "Ivy", minutes: 4, now: now, zone: "messages"),
+            chat("agent:otto:side", "Draft the notes", minutes: 5, now: now),
+            chat("agent:otto:addon-1", "Add-on check", minutes: 6, now: now, group: "addon"),
+            chat("agent:otto:addon-2", "Add-on notes", minutes: 7, now: now, group: "addon", pinned: true),
+            chat("agent:otto:site", "Site copy", minutes: 8, now: now, group: "site"),
+            chat("agent:otto:main", "", minutes: 9, now: now, main: true),
+        ]
+        let runs = [
+            chat("agent:otto:cron:a", "Morning brief", minutes: 30, now: now),
+            chat("agent:otto:cron:b", "Backup", minutes: 10, now: now),
+            chat("agent:otto:cron:c", "Digest", minutes: 20, now: now),
+        ]
+        let own = [
+            OpenClawCustomGroup(id: "addon", name: "Add-on", order: 0, defaultDirectory: "/Users/me/addon", defaultCheckoutMode: nil),
+            OpenClawCustomGroup(id: "site", name: "Site", order: 1, defaultDirectory: nil, defaultCheckoutMode: nil),
+        ]
+        let groups = SessionListPipeline.groups(SessionListInput(live: live, openClaw: true, openClawGroups: own, automations: runs, now: now))
+        #expect(groups.map(\.id) == ["oc-main", "pinned", "oc-group-addon", "oc-group-site", "oc-zone-other", "oc-zone-messages",
+                                     "oc-zone-groups", "oc-zone-coding", "oc-snoozed", "oc-automations"])
+        #expect(groups.map(\.title) == ["", "Pinned", "Add-on", "Site", "Side chats", "Messages", "Groups", "Coding", "Snoozed",
+                                        "3 automation sessions"])
+        // A group is a closed one-line row counting its chats, its pinned one too (which is in Pinned as well).
+        let addon = groups[2]
+        #expect(addon.collapsed && addon.sessions.isEmpty && addon.total == 2)
+        #expect(groups[1].sessions.map(\.id) == ["agent:otto:addon-2"])
+        #expect(SessionListPipeline.isCard(addon.id) && !SessionListPipeline.isProject(addon.id))
+        // Side chats, Messages and Groups are open; Coding, Snoozed and the automations line start closed.
+        #expect(groups[4...6].allSatisfy { !$0.collapsed })
+        #expect(groups[7...9].allSatisfy { $0.collapsed && $0.sessions.isEmpty && SessionListPipeline.folds($0) })
+        #expect(groups[8].total == 1)
+
+        // The automations line: one quiet fold, newest run first once it is open.
+        let line = groups[9]
+        #expect(line.total == 3)
+        #expect(line.newest == now.addingTimeInterval(-600))
+        let open = SessionListPipeline.groups(SessionListInput(
+            live: live, openGroups: [SessionListPipeline.openClawAutomationsId, "oc-group-addon", SessionListPipeline.openClawSnoozedId],
+            openClaw: true, openClawGroups: own, automations: runs, now: now))
+        #expect(open.last?.sessions.map(\.id) == ["agent:otto:cron:b", "agent:otto:cron:c", "agent:otto:cron:a"])
+        #expect(open[2].sessions.map(\.id) == ["agent:otto:addon-1", "agent:otto:addon-2"])
+        #expect(open[8].sessions.map(\.id) == ["agent:otto:later"])
+        #expect(SessionListPipeline.automationWords(1) == "1 automation session")
+        // Job runs alone still list (a gateway with nothing else); a Hermes gateway never gets the line.
+        #expect(SessionListPipeline.groups(SessionListInput(openClaw: true, automations: runs, now: now)).map(\.id) == ["oc-automations"])
+        #expect(!SessionListPipeline.groups(SessionListInput(live: live, automations: runs, now: now)).contains { $0.id == "oc-automations" })
+
+        // "Your groups" closed: the groups draw as one closed header counting them.
+        let shut = SessionListPipeline.groups(SessionListInput(
+            live: live, collapsedGroups: [SessionListPipeline.openClawYourGroupsId], openClaw: true, openClawGroups: own, now: now))
+        #expect(shut.map(\.id) == ["oc-main", "pinned", "oc-your-groups", "oc-zone-other", "oc-zone-messages", "oc-zone-groups",
+                                   "oc-zone-coding", "oc-snoozed"])
+        #expect(shut[2].title == "Your groups" && shut[2].total == 2 && shut[2].collapsed)
+    }
+
+    @Test("Archived side lists the archived chats alone; a snoozed chat is in no status run")
+    func openClawArchivedPool() throws {
+        let now = Date(timeIntervalSince1970: 1_774_001_000)
+        let live = [
+            chat("agent:otto:main", "", minutes: 9, now: now, main: true),
+            chat("agent:otto:side", "Draft the notes", minutes: 5, now: now),
+            chat("agent:otto:later", "Later", minutes: 2, now: now, snoozed: true),
+        ]
+        let archived = [
+            chat("agent:otto:old-1", "Old plan", minutes: 90, now: now, archived: true),
+            chat("agent:otto:old-2", "Older plan", minutes: 60, now: now, group: "addon", archived: true),
+        ]
+        let own = [OpenClawCustomGroup(id: "addon", name: "Add-on", order: 0, defaultDirectory: nil, defaultCheckoutMode: nil)]
+        let runs = [chat("agent:otto:cron:a", "Morning brief", minutes: 30, now: now)]
+        let side = SessionListPipeline.groups(SessionListInput(
+            live: live, archived: archived, statusChip: .done, openClaw: true, openClawGroups: own, automations: runs, now: now))
+        #expect(side.map(\.id) == [SessionListPipeline.chipId])
+        #expect(side.first?.sessions.map(\.id) == ["agent:otto:old-2", "agent:otto:old-1"])
+        // Nothing archived: the archived side is empty (no live chat leaks in).
+        #expect(SessionListPipeline.groups(SessionListInput(live: live, statusChip: .done, openClaw: true, now: now)).isEmpty)
+        // The active side has none of them, and keeps the snoozed chat in its folded line.
+        let active = SessionListPipeline.groups(SessionListInput(live: live, archived: archived, openClaw: true, openClawGroups: own, now: now))
+        #expect(active.map(\.id) == ["oc-main", "oc-zone-other", "oc-snoozed"])
+        #expect(!active.flatMap(\.sessions).contains { $0.archived })
+        // A snoozed unread chat is in no pill's list, so the New pill does not count it either.
+        var waiting = chat("agent:otto:wait", "Wait", minutes: 1, now: now, snoozed: true)
+        waiting.unread = true
+        #expect(SessionListPipeline.chipCounts(SessionListInput(live: [waiting], openClaw: true, now: now))[.new] == nil)
+        waiting.openClawSnoozedUntil = nil
+        #expect(SessionListPipeline.chipCounts(SessionListInput(live: [waiting], openClaw: true, now: now))[.new] == 1)
     }
 
     @Test("Main chat counts its helpers, side chats know where they came from, people chats go to Messages by name")

@@ -267,7 +267,7 @@ final class ChatPlaceholderView: UIView {
         // whose state really changes: a row leaving fades as the stack folds it away (and one coming back fades in as it
         // opens), in the same curve as the card. Hiding the face with no fade left it drawn whole above the shrinking card
         // until the keys settled, then it vanished.
-        let verticalInset: CGFloat = Backdrop.chats.shows ? 20 : 0
+        let verticalInset: CGFloat = Backdrop.chats.showsPicture ? 20 : 0
         let topInset = verticalInset + topClearance
         let availableHeight = max(0, bounds.height - verticalInset - topInset)
         var fit: CGSize = .zero
@@ -313,7 +313,7 @@ final class ChatPlaceholderView: UIView {
     /// [backdrop] The card hugs what the intro shows (the stack spans the column; its rows are centred in it), 20 pt
     /// around it. Only on a chat background: on the page the intro stays as it was.
     private func placeCard() {
-        card.isHidden = stack.isHidden || !Backdrop.chats.shows
+        card.isHidden = stack.isHidden || !Backdrop.chats.showsPicture
         guard !card.isHidden else { return }
         stack.layoutIfNeeded()
         let shown = stack.arrangedSubviews.filter { !$0.isHidden }.map(\.frame)

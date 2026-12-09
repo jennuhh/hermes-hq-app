@@ -23,6 +23,7 @@ import UIKit
                 perform(action, item)
             }
             item.accessibilityIdentifier = node.id
+            if let subtitle = node.subtitle { item.subtitle = subtitle }   // [openclaw-chats] Manage Sessions…'s second line
             return item
         case .submenu(let single):
             let menu = UIMenu(title: node.title, subtitle: node.subtitle, image: image, identifier: UIMenu.Identifier(node.id),

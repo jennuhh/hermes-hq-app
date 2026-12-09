@@ -231,6 +231,21 @@ struct BackgroundPage: View {
                     .accessibilityIdentifier("theme.backgroundSame")
                 }
 
+                if place == .chats, BackdropLines.offered {
+                    // [openclaw-chat] The OpenClaw Look's own chat background, on until turned off.
+                    Toggle(isOn: Binding(get: { backdrop.lookLines }, set: { on in
+                        Haptics.play(.selection)
+                        backdrop.setLookLines(on)
+                    })) {
+                        Text(BackdropLines.title).foregroundStyle(Color.hqLabel)
+                    }
+                    .tint(Color.hqTint)
+                    .padding(.horizontal, dp(14))
+                    .padding(.vertical, dp(10))
+                    .background(Color(uiColor: HQPalette.card), in: RoundedRectangle(cornerRadius: dp(14), style: .continuous))
+                    .accessibilityIdentifier("theme.backgroundLines")
+                }
+
                 if !backdrop.followsApp {
                     categoryChips
                 }
@@ -258,7 +273,7 @@ struct BackgroundPage: View {
                         .background(Color(uiColor: HQPalette.card), in: RoundedRectangle(cornerRadius: dp(16), style: .continuous))
                     }
                     if Theme.isDesktop {
-                        Text(BackdropWords.desktopNote)
+                        Text(place == .chats && BackdropLines.offered ? BackdropLines.note : BackdropWords.desktopNote)
                             .font(Font.hq(.footnote))
                             .foregroundStyle(Color.hqLabel2)
                             .padding(.horizontal, dp(4))

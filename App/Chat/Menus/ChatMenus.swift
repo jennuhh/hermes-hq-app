@@ -72,6 +72,7 @@ final class ChatMenus: NSObject, ModelSwitchUI {
                 }
                 PhoneChatChip.install(on: screen, live: live)   // [phone-calls] a call on shows on the chat's shelf
             }
+            menus.installApprovalsShield()         // [openclaw-look] the Mac box's shield on an OpenClaw gateway
             screen.composer.showsCommands = true   // [m9/ipad] D12: iPad has the same one composer, so ☰ shows there too
             screen.composer.onCommands = { [weak screen] in screen?.presentCommandsSheet() }
             // [composer-expand] The two-row bar's model chip; [model-panel] a tap opens the model panel.
@@ -621,8 +622,64 @@ final class ChatMenus: NSObject, ModelSwitchUI {
                     open()
                 }
             },
-            bot: Self.debugBot(self.host?.botInfo(for: screen.session, over: screen)))
+            bot: Self.debugBot(self.host?.botInfo(for: screen.session, over: screen)),
+            execApprovals: execApprovals)
     }
+
+    // MARK: Approvals on an OpenClaw gateway [openclaw-look]
+
+    /// The chat's gateway's exec-approval policy (the shield in the Mac's message box, the Approvals row of the model
+    /// selector and card); nil on a Hermes gateway.
+    var execApprovals: ChatExecApprovals? { live.flatMap { ChatExecApprovals.shared(for: $0.client) } }
+
+    private var execWatch: NSObjectProtocol?
+
+    isolated deinit {
+        if let execWatch { NotificationCenter.default.removeObserver(execWatch) }
+    }
+
+    /// The shield in the Mac's message box: it follows the gateway's policy and the chat's waiting approvals.
+    private func installApprovalsShield() {
+        guard DeviceWord.isMac, execWatch == nil, let store = execApprovals, let screen else { return }
+        screen.composer.onApprovals = { [weak self] in self?.presentExecApprovals() }
+        execWatch = NotificationCenter.default.addObserver(forName: ChatExecApprovals.didChange, object: store, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncApprovalsShield() }
+        }
+        syncApprovalsShield()
+        Task { @MainActor in await store.load() }
+    }
+
+    /// The policy was read or saved, or the chat's open approvals changed: the shield's symbol, colour and words.
+    func syncApprovalsShield() {
+        guard DeviceWord.isMac, let screen, let store = execApprovals else { return }
+        let waiting = screen.promptsUI?.prompts.approvals.contains { !$0.leaving } ?? false
+        let shield = store.shield
+        let words = waiting ? "An approval is waiting" : (store.error ?? store.summary)
+        screen.composer.approvalsShield = .init(symbol: shield.symbol, warning: shield.warning, waiting: waiting, words: words)
+    }
+
+    /// The shield: the Mac's model selector opens with the Approvals row's choices out. (The iPhone has no shield; its
+    /// model card carries the row.)
+    func presentExecApprovals() {
+        guard execApprovals != nil else { return }
+        #if targetEnvironment(macCatalyst)
+        presentMacModelPicker(query: nil)
+        // Once the pop-over has come up: a menu asked of a button that is not in a window yet does not open. It is
+        // asked again every 0.1 s for up to 1.5 s, so a slow first layout still opens it.
+        openExecApprovalsWhenShown(tries: 15)
+        #else
+        presentModelPanel()
+        #endif
+    }
+
+    #if targetEnvironment(macCatalyst)
+    private func openExecApprovalsWhenShown(tries: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self, let models = self.macModels else { return }
+            if !models.openExecApprovals(), tries > 1 { self.openExecApprovalsWhenShown(tries: tries - 1) }
+        }
+    }
+    #endif
 
     /// [Mac model selector] Screenshots of a long bot name (`-HQDebugModelPanelBotName <name>`); otherwise as given.
     private static func debugBot(_ bot: (name: String, open: () -> Void)?) -> (name: String, open: () -> Void)? {
@@ -664,13 +721,15 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         let picker = MacModelsPanel(anchor: anchor, clearOf: screen.composer, context: context, query: query, bot: bot?.name,
                                     selector: .init(actions: actions, head: (screen.session.head, screen.session.profile), chip: onChip ? chip : nil),
                                     onPick: { _ in }, onCancel: { [weak screen] in screen?.focusComposer() })
-        if let top = MenusSheet.top(screen), MacPickPanel.present(picker.panel, from: top) { macPicker = picker.panel }
+        if let top = MenusSheet.top(screen), MacPickPanel.present(picker.panel, from: top) { macPicker = picker.panel; macModels = picker }
         AppLog.trace("chatui", "model selector opened \(AppLog.tag(logScope))")
         // A context window models.dev lists shows on the next open once its copy is fetched (a day old at most).
         Task { _ = await ModelsDevCache.shared.load() }
     }
 
     private weak var macPicker: MacPickPanel?
+    /// [openclaw-look] The selector's own object, for the shield (it opens the foot's Approvals choices).
+    private weak var macModels: MacModelsPanel?
     #endif
 
     /// [Mac model selector] Chat › Choose Model… can open the selector: a live chat whose model can be switched.

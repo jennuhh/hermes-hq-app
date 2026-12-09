@@ -41,6 +41,9 @@ nonisolated struct ChatRow: @unchecked Sendable {
         case reactions(ReactionsRow)
         /// [threads] A thread of this chat, open in place under the message it hangs under (Threads/ThreadRows.swift).
         case thread(ThreadRow)
+        /// [openclaw-chat] A small line beside a message: "Replying to …" over a reply, "… · via Telegram" under a
+        /// message from another channel (`MessageThreading`).
+        case contextLine(ContextLineRow)
     }
 
     /// Stable across content changes: "<message id>|<what>".
@@ -59,6 +62,29 @@ nonisolated struct ChatRow: @unchecked Sendable {
     var variant: Int
 
     var isBubble: Bool { if case .bubble = kind { return true } else { return false } }
+}
+
+/// [openclaw-chat] One small line beside a message (owner, 2026-12-08). Over a reply, which message it answers, when
+/// that is not the one right above it: "Replying to Ivy  Is the release ready…". Under a message from another channel,
+/// where it came from: "Ivy · via Telegram". Both stand on the frosted pill over a chat background, as the work line
+/// does.
+nonisolated struct ContextLineRow: Hashable {
+    enum What: Hashable { case replyingTo, source }
+    var what: What
+    /// The words in strong ink: who is answered ("you", "Ivy"), or who sent it ("Ivy"; empty when unknown).
+    var name: String
+    /// The rest, in the line's grey: the answered message's first words, or "via Telegram".
+    var rest: String
+    /// On your side of the chat (trailing), as the message it stands under.
+    var mine: Bool
+
+    /// The whole line as it reads (VoiceOver, tests): "Replying to Ivy: Is the release ready…", "Ivy · via Telegram".
+    var words: String {
+        switch what {
+        case .replyingTo: return "Replying to \(name)" + (rest.isEmpty ? "" : ": " + rest)
+        case .source: return name.isEmpty ? rest : "\(name) · \(rest)"
+        }
+    }
 }
 
 nonisolated struct BubbleRow {
@@ -386,6 +412,10 @@ nonisolated enum ChatRowBuilder {
         var voiceFoldedRowIds: Set<Int> = []
         /// [voice record] True only while the currently running turn is answering a `VoiceChatRecord` (`NO_REPLY`).
         var answeringVoiceRecord = false
+        /// [openclaw-chat] The chat is on an OpenClaw gateway: a reply's timed work line names what its steps were
+        /// ("Worked for 42s · 3 commands, 1 read", `UpdateGroups.stepCounts`). Off, a Hermes chat's lines stay as
+        /// they were ("· 4 steps").
+        var openClaw = false
 
         var speakerName: String {
             let name = botName.trimmingCharacters(in: .whitespaces)
@@ -576,6 +606,48 @@ nonisolated enum ChatRowBuilder {
     // MARK: Per message
 
     static func appendRows(for m: ChatMessage, at index: Int, input: Input, voiceFolded: Bool = false, into rows: inout [ChatRow]) {
+        let before = rows.count
+        appendOwnRows(for: m, at: index, input: input, voiceFolded: voiceFolded, into: &rows)
+        appendContextLines(for: m, at: index, input: input, from: before, into: &rows)
+    }
+
+    /// [openclaw-chat] The message's small lines (`MessageThreading`): "Replying to …" over a reply's first words when
+    /// it answers a message other than the one right above it, and the source under a message of yours that came in
+    /// from another channel. Only a message that drew its words gets one. A Hermes gateway's messages carry neither
+    /// field, so nothing is added there.
+    static func appendContextLines(for m: ChatMessage, at index: Int, input: Input, from start: Int, into rows: inout [ChatRow]) {
+        guard m.replyTo != nil || m.source != nil, rows.count > start else { return }
+        switch m.role {
+        case .assistant:
+            guard let first = rows[start...].firstIndex(where: { if case .bubble(let b) = $0.kind { return !b.mine } else { return false } }),
+                  let line = replyLine(at: index, input: input) else { return }
+            rows.insert(ChatRow(id: "\(m.id)|re", messageId: m.id, scope: input.scope, fingerprint: line.hashValue,
+                                kind: .contextLine(line), gapAbove: ChatMetrics.turnGap, variant: 0), at: first)
+        case .user:
+            guard rows[start...].contains(where: { if case .bubble(let b) = $0.kind { return b.mine } else { return false } }),
+                  let source = MessageThreading.shownSource(m) else { return }
+            let line = ContextLineRow(what: .source, name: source.name ?? "", rest: "via \(source.channel)", mine: true)
+            rows.append(ChatRow(id: "\(m.id)|src", messageId: m.id, scope: input.scope, fingerprint: line.hashValue,
+                                kind: .contextLine(line), gapAbove: 2, variant: 0))
+        case .system:
+            return
+        }
+    }
+
+    /// [openclaw-chat] "Replying to Ivy  Is the release ready…" for the reply at `index`; nil when it answers the
+    /// message right above it. A message of yours typed here is named "you", one from a channel by its sender.
+    static func replyLine(at index: Int, input: Input) -> ContextLineRow? {
+        guard let at = MessageThreading.shownTarget(of: index, in: input.messages) else { return nil }
+        let target = input.messages[at]
+        let name = target.role == .user ? (target.source?.name ?? "you") : input.speakerName
+        var words = target.plainText
+        if let memo = VoiceMemo.parse(words) { words = memo.rest.isEmpty ? memo.title : memo.rest }
+        var excerpt = MessageThreading.excerpt(words)
+        if excerpt.isEmpty, !(input.media.attachments[target.id] ?? []).isEmpty { excerpt = "Attachment" }
+        return ContextLineRow(what: .replyingTo, name: name, rest: excerpt, mine: false)
+    }
+
+    private static func appendOwnRows(for m: ChatMessage, at index: Int, input: Input, voiceFolded: Bool = false, into rows: inout [ChatRow]) {
         switch m.role {
         case .system:
             let text = m.parts.compactMap { if case .text(let t) = $0 { return t } else { return nil } }.joined(separator: "\n")
@@ -869,7 +941,8 @@ nonisolated enum ChatRowBuilder {
             }
         case .bubble(let b):
             return bubbleHasDeliverable(b)
-        case .toolRun, .thought, .caption, .stoppedEarly, .day, .notice, .modelFallback, .waiting, .sendState, .actions:
+        case .toolRun, .thought, .caption, .stoppedEarly, .day, .notice, .modelFallback, .waiting, .sendState, .actions,
+             .contextLine:
             return false
         }
     }
@@ -1351,7 +1424,11 @@ nonisolated enum ChatRowBuilder {
                 title = whole < 1 ? "Worked briefly" : "Worked for \(SubagentRules.formatElapsed(whole))"
                 // [updates] The helpers are counted apart, not as steps.
                 let own = steps.count - (helpers.isEmpty ? 0 : steps.filter { $0.name == "delegate_task" }.count)
-                if own > 1 { title += " · \(own) steps" }
+                // [openclaw-chat] On an OpenClaw gateway the line names what the steps were, the web chat's way
+                // ("3 commands, 1 read"), one step too; elsewhere it counts them.
+                let counted = input.openClaw
+                    ? UpdateGroups.stepCounts(helpers.isEmpty ? steps : steps.filter { $0.name != "delegate_task" }) : ""
+                if !counted.isEmpty { title += " · " + counted } else if own > 1 { title += " · \(own) steps" }
             } else {
                 title = ChatRunSummary.summarize(steps, live: false)
                 // The summary can be cut short on its one line; the count sits apart, where it never is.
@@ -1582,6 +1659,10 @@ nonisolated enum ChatRowBuilder {
             // bubbles 2 and 6 pt apart. No gap above it or under it.
             if centredWorkLine(rows[r]) { rows[r].gapAbove = min(rows[r].gapAbove, 0) }
             if centredWorkLine(rows[r - 1]), case .bubble = rows[r].kind { rows[r].gapAbove = 0 }
+            // [openclaw-chat] "Replying to …" belongs to the words under it: close over them, and straight under the
+            // reply's work line as the words would be.
+            if case .contextLine(let line) = rows[r - 1].kind, line.what == .replyingTo, case .bubble = rows[r].kind { rows[r].gapAbove = 2 }
+            if centredWorkLine(rows[r - 1]), case .contextLine = rows[r].kind { rows[r].gapAbove = 0 }
             // [calm-chat] Adjacent quiet folded rows stack tightly; speaker changes (including across cards) get full
             // turn breathing room; a quiet folded stack steps cleanly back from the active turn below it.
             if isQuietFolded(rows[r - 1]) && isQuietFolded(rows[r]) {
@@ -1602,7 +1683,7 @@ nonisolated enum ChatRowBuilder {
         case .sendState: return true
         case .reactions(let r): return r.mine
         case .prompt, .activity, .error, .waiting, .phoneResult, .caption, .stoppedEarly, .actions: return false
-        case .day, .notice, .modelFallback, .backgroundResult, .toolRun, .thought, .slashOutput, .thread: return nil
+        case .day, .notice, .modelFallback, .backgroundResult, .toolRun, .thought, .slashOutput, .thread, .contextLine: return nil
         }
     }
 

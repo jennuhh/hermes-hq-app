@@ -600,21 +600,9 @@ final class OpenClawDashboardsModel {
         }
     }
 
+    /// The reply's card, read by the one parser the chat's Task progress card uses too (App/Chat/ChatProgressCard.swift).
     private func parseProgressCardResponse(_ res: JSONValue) {
-        guard let card = res["card"], card.object != nil else {
-            progressCard = nil
-            return
-        }
-        let steps: [ProgressStep] = (card["steps"]?.array ?? []).enumerated().compactMap { idx, st in
-            guard let text = RosterText.trimmed(st["step"]) else { return nil }
-            return ProgressStep(index: idx, step: text, status: st["status"]?.string ?? "pending")
-        }
-        progressCard = ProgressCardState(
-            revision: max(1, card["revision"]?.int ?? 1),
-            updatedAtMs: card["updatedAt"]?.double ?? 0,
-            markdown: card["markdown"]?.string ?? "",
-            steps: steps
-        )
+        progressCard = Self.progressCardState(from: res)
     }
 
     func handleLiveEvent(_ event: OpenClawServerEvent) async {

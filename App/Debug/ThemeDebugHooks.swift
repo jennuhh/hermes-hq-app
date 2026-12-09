@@ -27,6 +27,7 @@
 // - `-HQDebugAppBackground <path | id>` the same for Theme › App Background (`none` for either: as never chosen)
 // - `-HQDebugChatBackgroundDim <percent>`, `-HQDebugChatBackgroundBlur YES|NO`  its Dim and Blur (and `…AppBackground…`)
 // - `-HQDebugChatBackgroundSame YES|NO` Chat Background's Use App Background
+// - `-HQDebugChatBackgroundLines YES|NO` [openclaw-chat] the OpenClaw Look's contour lines behind chats (on until set)
 // - `-HQDebugAppBackgroundCards YES|NO` [backdrop-cards] App Background's Soft Cards
 // - `-HQDebugFlipCardsAt <seconds>`  [backdrop-cards] Soft Cards flips that long after launch (live relayout)
 // - `-HQDebugAppBackgroundCardStyle solid|glass|tinted` [soft-card-style] Soft Cards › Style
@@ -147,6 +148,11 @@ enum ThemeDebugHooks {
         }
         if defaults.object(forKey: "HQDebugChatBackgroundSame") != nil {
             defaults.set(defaults.bool(forKey: "HQDebugChatBackgroundSame"), forKey: Backdrop.keys(.chats).sameAsApp)
+        }
+        // [openclaw-chat] `-HQDebugChatBackgroundLines YES|NO`: the OpenClaw Look's contour lines behind chats.
+        if defaults.object(forKey: "HQDebugChatBackgroundLines") != nil {
+            let keys = Backdrop.keys(.chats)
+            if defaults.bool(forKey: "HQDebugChatBackgroundLines") { defaults.removeObject(forKey: keys.lookLines) } else { defaults.set(false, forKey: keys.lookLines) }
         }
     }
 
