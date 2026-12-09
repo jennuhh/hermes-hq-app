@@ -36,6 +36,8 @@ nonisolated struct MessageAlertCardGeometry: @unchecked Sendable {
     var buttons: [(MessageAlertButton, CGRect)]
     /// The link's glyph: the arrow after "Open in Slack", the camera before "Join Zoom".
     var linkIcon: CGRect? = nil
+    /// The soft capsule behind each action word; `true` = tinted (Reply, a meeting's Join).
+    var pills: [(CGRect, Bool)] = []
     var buttonFont: UIFont
     var stacked: Bool
     var linkTitle: String
@@ -354,7 +356,7 @@ nonisolated enum MessageAlertCardLayout {
             spoken.append(reply.delivery == .failed ? statusMeta.lead : "\(statusMeta.lead): \(reply.text)")
         }
 
-        // 6. Action line, text only: Reply / Respond / Investigate, Thread, More … Open / Join at the trailing edge.
+        // 6. Action line, words on small soft pills: Reply / Respond / Investigate, Thread, More … Open / Join at the trailing edge.
         let actionFont = font(.subheadline, category, weight: .medium, cap: 24)
         var linkTitle = a.link?.title ?? MessageAlertCards.defaultLinkTitle(a.app, url: a.link?.url)
         let actionTitle = a.action.buttonTitle
@@ -374,16 +376,20 @@ nonisolated enum MessageAlertCardLayout {
         var bodyToggle: CGRect?
         var threadToggle: CGRect?
         var stacked = false
+        var pills: [(CGRect, Bool)] = []
 
         if showReply || showOpen || !threadTitle.isEmpty || !moreTitle.isEmpty {
             let lineH = ceil(actionFont.lineHeight)
             let hitH = max(44, lineH + dp(12))
-            let wordGap: CGFloat = dp(22)
+            // Each action is a word on a small soft pill (owner, 2026-12-08: "The pills help.").
+            let padX: CGFloat = dp(11)
+            let pillH = lineH + dp(10)
+            let wordGap: CGFloat = dp(8)
             let leftWidths = [showReply ? textW(actionTitle) : nil, threadTitle.isEmpty ? nil : textW(threadTitle),
-                              moreTitle.isEmpty ? nil : textW(moreTitle)].compactMap { $0 }
+                              moreTitle.isEmpty ? nil : textW(moreTitle)].compactMap { $0 }.map { $0 + 2 * padX }
             let leftTotal = leftWidths.reduce(0, +) + CGFloat(max(0, leftWidths.count - 1)) * wordGap
             func fits(_ title: String) -> Bool {
-                leftTotal + (showOpen ? (leftWidths.isEmpty ? 0 : wordGap) + openW(title) : 0) <= innerW
+                leftTotal + (showOpen ? (leftWidths.isEmpty ? 0 : wordGap) + openW(title) + 2 * padX : 0) <= innerW
             }
             if ax {
                 stacked = true
@@ -422,28 +428,42 @@ nonisolated enum MessageAlertCardLayout {
                     first = false
                     return y
                 }
-                if showReply { placedButtons.append((.reply, word(actionTitle, x, nextLine(), replyColor))) }
-                if !threadTitle.isEmpty { threadToggle = word(threadTitle, x, nextLine()) }
-                if !moreTitle.isEmpty { bodyToggle = word(moreTitle, x, nextLine()) }
-                if showOpen { placedButtons.append((.openLink, open(x, nextLine()))) }
+                func plate(_ lineY: CGFloat, _ w: CGFloat, _ tinted: Bool) {
+                    pills.append((CGRect(x: x, y: lineY - ((pillH - lineH) / 2).rounded(), width: min(innerW, w + 2 * padX), height: pillH), tinted))
+                }
+                if showReply { let ly = nextLine(); plate(ly, textW(actionTitle), !card.hasReplied); placedButtons.append((.reply, word(actionTitle, x + padX, ly, replyColor))) }
+                if !threadTitle.isEmpty { let ly = nextLine(); plate(ly, textW(threadTitle), false); threadToggle = word(threadTitle, x + padX, ly) }
+                if !moreTitle.isEmpty { let ly = nextLine(); plate(ly, textW(moreTitle), false); bodyToggle = word(moreTitle, x + padX, ly) }
+                if showOpen { let ly = nextLine(); plate(ly, openW(linkTitle), a.isMeetingLink); placedButtons.append((.openLink, open(x + padX, ly))) }
                 y += lineH + ((hitH - lineH) / 2).rounded() - dp(6)
             } else {
                 var lx = x
+                let ly = y + ((pillH - lineH) / 2).rounded()
+                func plate(_ minX: CGFloat, _ w: CGFloat, _ tinted: Bool) {
+                    pills.append((CGRect(x: minX, y: y, width: w + 2 * padX, height: pillH), tinted))
+                }
                 if showReply {
-                    placedButtons.append((.reply, word(actionTitle, lx, y, replyColor)))
-                    lx += textW(actionTitle) + wordGap
+                    plate(lx, textW(actionTitle), !card.hasReplied)
+                    placedButtons.append((.reply, word(actionTitle, lx + padX, ly, replyColor)))
+                    lx += textW(actionTitle) + 2 * padX + wordGap
                 }
                 if !threadTitle.isEmpty {
-                    let frame = word(threadTitle, lx, y)
+                    plate(lx, textW(threadTitle), false)
+                    let frame = word(threadTitle, lx + padX, ly)
                     threadToggle = frame
-                    lx += textW(threadTitle) + wordGap
+                    lx += textW(threadTitle) + 2 * padX + wordGap
                 }
-                if !moreTitle.isEmpty { bodyToggle = word(moreTitle, lx, y) }
+                if !moreTitle.isEmpty {
+                    plate(lx, textW(moreTitle), false)
+                    bodyToggle = word(moreTitle, lx + padX, ly)
+                }
                 if showOpen {
-                    placedButtons.append((.openLink, open(x + innerW - openW(linkTitle), y)))
+                    let start = x + innerW - openW(linkTitle) - 2 * padX
+                    plate(start, openW(linkTitle), a.isMeetingLink)
+                    placedButtons.append((.openLink, open(start + padX, ly)))
                 }
                 // The words' 44 pt tap targets end inside the card at every text size.
-                y += lineH + max(0, ceil((hitH - lineH) / 2) - padV)
+                y += pillH + max(0, ceil((hitH - pillH) / 2) - padV)
             }
         }
 
@@ -465,6 +485,7 @@ nonisolated enum MessageAlertCardLayout {
             bodyWord: moreTitle,
             buttons: placedButtons,
             linkIcon: linkIcon,
+            pills: pills,
             buttonFont: actionFont,
             stacked: stacked,
             linkTitle: linkTitle,
@@ -494,6 +515,8 @@ final class MessageAlertCardView: UIView {
     private let threadToggle = AlertWordControl()
     private var actionButtons: [MessageAlertButton: AlertWordControl] = [:]
     private let linkIcon = UIImageView()
+    private var pillViews: [UIView] = []
+    private var pillTinted: [Bool] = []
     private var linkTinted = false
     private var severity: MessageAlertCards.Severity = .normal
 
@@ -544,13 +567,12 @@ final class MessageAlertCardView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// The Mac pointer's outline around a text action: the words plus a little air, not the whole 44 pt hit area.
-    private static func outline(_ control: UIView) {
+    /// The Mac pointer's outline around an action: its pill, not the whole 44 pt hit area.
+    private static func outline(_ control: AlertWordControl) {
         PointerEffects.outline(control) { [weak control] in
-            guard let box = control?.bounds, box.width > 0, box.height > 0 else { return nil }
-            let h = min(box.height, max(26, ceil(HQFont.preferred(.subheadline).lineHeight) + MacIdiom.pt(8)))
-            let rect = CGRect(x: dp(2), y: ((box.height - h) / 2).rounded(), width: max(0, box.width - dp(4)), height: h)
-            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(6, .control), strong: false)
+            guard let control, control.bounds.width > 0, control.bounds.height > 0 else { return nil }
+            let rect = control.plateRect
+            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule), strong: false)
         }
     }
 
@@ -582,11 +604,25 @@ final class MessageAlertCardView: UIView {
 
         ordered = []
 
+        while pillViews.count < g.pills.count {
+            let v = UIView(); v.isUserInteractionEnabled = false; v.layer.cornerCurve = .continuous
+            insertSubview(v, at: 0); pillViews.append(v)
+        }
+        pillTinted = g.pills.map(\.1)
+        func pill(under frame: CGRect) -> CGRect? {
+            g.pills.first { frame.contains(CGPoint(x: $0.0.midX, y: $0.0.midY)) }.map { $0.0.offsetBy(dx: -frame.minX, dy: -frame.minY) }
+        }
+        for (i, v) in pillViews.enumerated() {
+            v.isHidden = i >= g.pills.count
+            if i < g.pills.count { v.frame = g.pills[i].0; v.layer.cornerRadius = HQShape.radius(g.pills[i].0.height / 2, .capsule) }
+        }
+
         var shownButtons = Set<MessageAlertButton>()
         for (kind, frame) in g.buttons {
             let button = actionButtons[kind] ?? makeActionButton(kind)
             button.isHidden = false
             button.frame = frame
+            button.pill = pill(under: frame)
             button.accessibilityLabel = kind == .reply ? (g.actionTitle.isEmpty ? "Reply" : g.actionTitle) : g.linkTitle
             button.isEnabled = kind == .openLink || !g.disabled
             PointerEffects.outlineDidLayout(button)
@@ -608,6 +644,7 @@ final class MessageAlertCardView: UIView {
         if let tt = g.threadToggle {
             threadToggle.isHidden = false
             threadToggle.frame = tt
+            threadToggle.pill = pill(under: tt)
             threadToggle.accessibilityLabel = g.threadToggleTitle
             threadToggle.accessibilityUserInputLabels = [g.threadWord, g.threadToggleTitle].filter { !$0.isEmpty }
             PointerEffects.outlineDidLayout(threadToggle)
@@ -619,6 +656,7 @@ final class MessageAlertCardView: UIView {
         if let bt = g.bodyToggle {
             bodyToggle.isHidden = false
             bodyToggle.frame = bt
+            bodyToggle.pill = pill(under: bt)
             bodyToggle.accessibilityLabel = g.bodyToggleTitle
             bodyToggle.accessibilityUserInputLabels = [g.bodyWord, g.bodyToggleTitle].filter { !$0.isEmpty }
             PointerEffects.outlineDidLayout(bodyToggle)
@@ -651,6 +689,10 @@ final class MessageAlertCardView: UIView {
     }
 
     private func recolor() {
+        for (i, v) in pillViews.enumerated() where i < pillTinted.count {
+            v.backgroundColor = (pillTinted[i] ? ChatPalette.tintText.withAlphaComponent(0.12) : ChatPalette.label.withAlphaComponent(0.06))
+                .resolvedColor(with: traitCollection)
+        }
         linkIcon.tintColor = (linkTinted ? ChatPalette.tintText : ChatPalette.label2).resolvedColor(with: traitCollection)
         switch severity {
         case .critical: accentBar.backgroundColor = Self.railCritical.resolvedColor(with: traitCollection)
@@ -676,11 +718,18 @@ final class AlertWordControl: UIControl {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// The action's pill in this control's coordinates: where the press tint and the pointer's outline go.
+    var pill: CGRect? { didSet { setNeedsLayout() } }
+    var plateRect: CGRect {
+        if let pill { return pill }
+        let h = min(bounds.height, 30)
+        return CGRect(x: dp(2), y: ((bounds.height - h) / 2).rounded(), width: max(0, bounds.width - dp(4)), height: h)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        let h = min(bounds.height, 30)
-        plate.frame = CGRect(x: dp(2), y: ((bounds.height - h) / 2).rounded(), width: max(0, bounds.width - dp(4)), height: h)
-        plate.layer.cornerRadius = HQShape.radius(6, .control)
+        plate.frame = plateRect
+        plate.layer.cornerRadius = HQShape.radius(plate.frame.height / 2, .capsule)
     }
 
     override var isHighlighted: Bool {
