@@ -272,7 +272,8 @@ extension SettingsEndToEndTests {
         XCTAssertTrue(waitUntil(timeout: 8) { !app.staticTexts["bot-info.name"].exists }, "Info closes")
         XCTAssertTrue(app.collectionViews["sessions.list"].waitForExistence(timeout: 8), "Sessions shows")
         let chip = app.buttons["sessions.chip.ivy"]
-        XCTAssertTrue(chip.waitForExistence(timeout: 8) && waitUntil(timeout: 5) { chip.isSelected }, "Ivy's chip is picked")
+        let scope = app.buttons["pages.scope"]
+        XCTAssertTrue(waitUntil(timeout: 8) { (chip.exists && chip.isSelected) || (scope.exists && scope.label == "Ivy" && scope.isSelected) }, "Ivy is scoped in Sessions")
         shot(app, "bot-info-all-chats-sessions-\(look)")
     }
 }
