@@ -34,6 +34,8 @@ nonisolated struct SessionStoreTiming: Sendable {
     var startedRowSettle: Duration = .seconds(5)
     /// Read each shown chat's newest message for its row (SessionStore+Latest.swift).
     var readsLatest = true
+    /// Read the push plugin's unread-membership capability and list.
+    var readsUnreadMembership = true
     static let standard = SessionStoreTiming()
 }
 
@@ -702,7 +704,6 @@ final class SessionStore {
         // read, 1–3 s of work thrown away while the gateway was busiest).
         if wentToBackground {
             backgroundEpoch &+= 1
-            if started, !stopped { refreshAfterReconnect() }
         }
         wentToBackground = false
         throttle?.pump()
@@ -1399,6 +1400,7 @@ final class SessionStore {
     /// Refresh even when the sidebar's limit-1 probe matches: an old chat's read mark may
     /// change without moving that probe. Missing capability preserves the legacy page-only path.
     func refreshUnreadMembership() async {
+        guard timing.readsUnreadMembership else { return }
         let began = ContinuousClock.now
         do {
             if unreadCapability == nil || unreadCapabilityAt.map({ began - $0 >= .seconds(600) }) == true {

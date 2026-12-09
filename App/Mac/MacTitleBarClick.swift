@@ -17,6 +17,7 @@ final class MacTitleBarClick: NSObject, UIGestureRecognizerDelegate {
     static let gap: CGFloat = MacIdiom.pt(54)
 
     static func install(on window: UIWindow) {
+        guard !(window.gestureRecognizers ?? []).contains(where: { $0.name == "hq.mac.titleBarDoubleClick" }) else { return }
         let click = UITapGestureRecognizer(target: shared, action: #selector(doubleClicked(_:)))
         click.numberOfTapsRequired = 2
         click.cancelsTouchesInView = false

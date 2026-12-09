@@ -198,20 +198,10 @@ nonisolated struct GatewayEvent: Sendable {
     var generation: Int? = nil
 }
 
-/// Structured OpenClaw Protocol v4 error metadata attached to `RPCError` without altering `data` or conforming
-/// `RPCError` to `LocalizedError` (Hermes curated error copy relies on `RPCError` not being a `LocalizedError`).
-nonisolated struct OpenClawErrorMeta: Sendable, Equatable, Hashable {
-    var code: String?
-    var detailCode: String?
-    var retryable: Bool = false
-    var retryAfterMs: Int? = nil
-}
-
 nonisolated struct RPCError: Error, Sendable, CustomStringConvertible {
     var code: Int
     var message: String
     var data: JSONValue?
-    var openClaw: OpenClawErrorMeta? = nil
     var description: String { "RPC \(code): \(message)" }
 }
 

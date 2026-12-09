@@ -260,19 +260,9 @@ extension SessionsTests {
         return pill
     }
 
-    /// Picks a bot by tapping its chip if present, or opening the `[All Bots ⌄]` scope dropdown menu.
+    /// Taps a bot's pill, dragging the rail to it first when it is off the screen.
     @MainActor func tapChip(_ app: XCUIApplication, _ profile: String) {
-        let direct = chip(app, profile)
-        if direct.exists {
-            onScreen(app, direct).tap()
-            return
-        }
-        let scope = app.buttons["pages.scope"]
-        guard scope.waitForExistence(timeout: 5) else { return }
-        scope.tap()
-        let name = profile == "default" ? "Hermes" : profile.prefix(1).uppercased() + profile.dropFirst()
-        let item = app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", name, name + ",")).firstMatch
-        if item.waitForExistence(timeout: 4) { item.tap() }
+        onScreen(app, chip(app, profile)).tap()
     }
 
     /// [chats-projects] Show › Projects on (off by default): the Chats side draws the projects' shortcut above Recent
@@ -306,19 +296,11 @@ extension SessionsTests {
     /// No pill is lit: no bot, project, New or Working (the switch's side drawn was All; All itself, when the rail has
     /// no switch, is not counted).
     @MainActor func nothingPicked(_ app: XCUIApplication) -> Bool {
-        let scope = app.buttons["pages.scope"]
-        if scope.exists, scope.isSelected { return false }
-        return app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sessions.chip.' AND identifier != 'sessions.chip.all' AND selected == true")).count == 0
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sessions.chip.' AND identifier != 'sessions.chip.all' AND selected == true")).count == 0
     }
 
-    /// Clears the pick as a finger does: resets the bot scope dropdown to All Bots and taps any lit status/project pill off.
+    /// Clears the pick as a finger does: a tap on the lit pill (it goes back to everything).
     @MainActor func clearPick(_ app: XCUIApplication) {
-        let scope = app.buttons["pages.scope"]
-        if scope.exists, scope.isSelected {
-            scope.tap()
-            let all = app.buttons.matching(NSPredicate(format: "label == 'All Bots' OR label BEGINSWITH 'All Bots,'")).firstMatch
-            if all.waitForExistence(timeout: 4) { all.tap() }
-        }
         let lit = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sessions.chip.' AND identifier != 'sessions.chip.all' AND selected == true")).firstMatch
         if lit.exists { lit.tap() }
         _ = waitUntil(5) { self.nothingPicked(app) }

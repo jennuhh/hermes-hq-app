@@ -4185,7 +4185,12 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
         if following || rows.isEmpty { return .bottom(refs: visibleRefs()) }
         // The row at the visual top of the screen (the highest index on screen), and the rows under it as fallbacks.
-        guard let visible = tableView.indexPathsForVisibleRows, let top = visible.max(by: { $0.row < $1.row }) else {
+        var visible = tableView.indexPathsForVisibleRows ?? []
+        if visible.isEmpty {
+            tableView.layoutIfNeeded()
+            visible = tableView.indexPathsForVisibleRows ?? []
+        }
+        guard let top = visible.max(by: { $0.row < $1.row }) else {
             return .bottom(refs: [])
         }
         let rect = tableView.rectForRow(at: top)
@@ -4221,7 +4226,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                     glideStart = (GlideClock.started(), tableView.contentOffset.y)
                 }
                 AppLog.trace("scroll", "restore \(logTag): jump glide in flight, growth=\(Int(growth))")
-            } else {
+            } else if following {
                 tableView.contentOffset.y = minOffset
                 AppLog.trace("scroll", "restore \(logTag): stayed pinned to bottom, growth=\(Int(growth))")
                 // Where the text was before this update: the hold, if it engages, glides from there.
@@ -6660,6 +6665,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         following = false
         tableView.contentOffset.y = min(tableView.contentOffset.y + points,
                                         max(minOffset, tableView.contentSize.height + topInset - tableView.bounds.height))
+        tableView.layoutIfNeeded()
         updateJumpButton()
         revealIfNeeded()
     }

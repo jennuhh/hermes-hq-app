@@ -303,7 +303,11 @@ nonisolated struct BrowserPacing: Sendable, Equatable {
         dials += 1
         let dial = dials
         link = stalled ? .stalled : (attempt > 0 || page != nil) ? .reconnecting : .connecting
-        let path = BrowserWire.watchPath(rowId, base: base) ?? ""
+        guard let path = BrowserWire.watchPath(rowId, base: base) else {
+            AppLog.note("browser", "watch ended: invalid watch path")
+            finish()
+            return
+        }
         work = Task { [weak self] in
             guard let self else { return }
             do {
@@ -444,7 +448,7 @@ nonisolated struct BrowserPacing: Sendable, Equatable {
         socket = nil
         decoder?.close(); decoder = nil
         watchdog?.cancel(); watchdog = nil
-        if code == 4404 { finish(); return }
+        if code == 4404 || code == 4000 { finish(); return }
         scheduleRetry()
     }
 

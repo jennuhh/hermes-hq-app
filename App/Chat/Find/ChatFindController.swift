@@ -63,6 +63,8 @@ final class ChatFindController: NSObject, UITextFieldDelegate {
     func close() {
         guard isActive, let chat else { return }
         isActive = false
+        researchWork?.cancel()
+        researchWork = nil
         AppLog.trace("chatui", "find closed \(AppLog.tag(scope: chat.scope))")
         bar.field.resignFirstResponder()
         query = ""
@@ -97,7 +99,7 @@ final class ChatFindController: NSObject, UITextFieldDelegate {
     }
 
     private func research(keepCurrent: Bool) {
-        guard let chat else { return }
+        guard isActive, let chat else { return }
         if unitsStale {
             let snap = chat.input()
             lastFoldedIds = snap.voiceFoldedIds

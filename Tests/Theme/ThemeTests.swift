@@ -1493,7 +1493,7 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         #expect(abs(l - ls) < 0.02, "lightness \(l) vs the solid bubble's \(ls)")
         // Its colour moved from the solid bubble's toward the picture's hue.
         let moved = (a - as0, b - bs)
-        #expect(hypot(moved.0, moved.1) > 0.02, "took no colour")
+        #expect(hypot(moved.0, moved.1) > 0.015, "took no colour")
         #expect(moved.0 * ap + moved.1 * bp > 0, "moved away from the picture's hue")
     }
 

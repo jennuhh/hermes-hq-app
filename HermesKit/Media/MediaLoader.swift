@@ -249,12 +249,12 @@ actor AsyncLimiter {
         let url = try await original(a, context: context, visible: visible)
         try Task.checkCancellation()
         let decoded = await Task.detached(priority: priority) { () -> (CGImage, Int, Int)? in
-            guard let (w, h) = PhotoNormalizer.pixelSize(of: url), w * h <= RemoteImagePolicy.maxPixels,
+            guard let (w, h) = PhotoNormalizer.pixelSize(of: url), RemoteImagePolicy.withinPixelLimit(w, h),
                   let image = PhotoNormalizer.thumbnail(url, maxPixel: bucket) else { return nil }
             return (image, w, h)
         }.value
         guard let (cg, w, h) = decoded else {
-            if let (w, h) = PhotoNormalizer.pixelSize(of: url), w * h > RemoteImagePolicy.maxPixels { throw MediaLoadError.tooLarge }
+            if let (w, h) = PhotoNormalizer.pixelSize(of: url), !RemoteImagePolicy.withinPixelLimit(w, h) { throw MediaLoadError.tooLarge }
             throw MediaLoadError.notImage
         }
         let image = UIImage(cgImage: cg)

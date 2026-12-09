@@ -279,9 +279,9 @@ import UIKit
         let folder = URL(fileURLWithPath: NSTemporaryDirectory())
         Task { @MainActor in
             var log: [String] = []
-            func row() -> (ChatViewController, FileRowView)? {
+            @MainActor func row() -> (ChatViewController, FileRowView)? {
                 guard let chat = MainTabController.current?.chatOnShow else { return nil }
-                func find(_ view: UIView) -> FileRowView? {
+                @MainActor func find(_ view: UIView) -> FileRowView? {
                     if let row = view as? FileRowView, row.item?.attachment.name == name { return row }
                     for sub in view.subviews { if let found = find(sub) { return found } }
                     return nil

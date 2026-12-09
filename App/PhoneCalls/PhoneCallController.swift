@@ -586,8 +586,16 @@ nonisolated struct PhoneCallRecord: Identifiable, Equatable, Codable, Sendable {
             try await api.deliverAnswer(callControlID: id, toolCallIDs: ids, question: question.text, answer: answer,
                                         commandID: UUID().uuidString, quiet: true)
         }
-        guard let j = index(id) else { return }
-        if case .success = sent { calls[j].answered.formUnion(ids); save() }
+        guard let j = index(id) else {
+            if case .failure = sent { quietlyAnswered.subtract(ids) }
+            return
+        }
+        if case .success = sent {
+            calls[j].answered.formUnion(ids)
+            save()
+        } else {
+            quietlyAnswered.subtract(ids)
+        }
     }
 
     /// What the reads say about the call (PhoneVerdict.derive), applied to it.

@@ -326,18 +326,9 @@ import UIKit
 
     private func finish(_ take: Take) async {
         // [#602] Hold a short background task so hitting the limit while in another app still finishes transcribing.
-        var backgroundTask = UIBackgroundTaskIdentifier.invalid
-        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "hq.dictation.finish") {
-            let expired = backgroundTask
-            backgroundTask = .invalid
-            if expired != .invalid { UIApplication.shared.endBackgroundTask(expired) }
-        }
-        defer {
-            if backgroundTask != .invalid {
-                UIApplication.shared.endBackgroundTask(backgroundTask)
-                backgroundTask = .invalid
-            }
-        }
+        let bgTask = BackgroundTaskHolder()
+        _ = bgTask.begin(name: "hq.dictation.finish") {}
+        defer { bgTask.end() }
         // [live words] The words settle while the file closes (a moment at most).
         let heard = take.listener
         let settling = Task { await Self.settledWords(heard) }

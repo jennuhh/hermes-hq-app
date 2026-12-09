@@ -53,16 +53,18 @@ final class QuestionDictationView: UIView {
         max(60, (bounds.width > 0 ? bounds.width : 280) - Self.inset.left - Self.inset.right)
     }
 
-    /// The row's 44 pt, and the words above it when they show.
+    /// The row's scaled 44 pt, and the words above it when they show.
     func height(for width: CGFloat) -> CGFloat {
-        guard heardShown else { return 44 }
+        let rowHeight = dp(44)
+        guard heardShown else { return rowHeight }
         let words = heardView.height(for: max(60, width - Self.inset.left - Self.inset.right))
-        return 44 + Self.inset.top + words + Self.gap
+        return rowHeight + Self.inset.top + words + Self.gap
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        row.frame = CGRect(x: 0, y: bounds.height - 44, width: bounds.width, height: dp(44))
+        let rowHeight = dp(44)
+        row.frame = CGRect(x: 0, y: bounds.height - rowHeight, width: bounds.width, height: rowHeight)
         if heardShown {
             heardView.frame = CGRect(x: Self.inset.left, y: Self.inset.top, width: wordsWidth, height: heardView.height(for: wordsWidth))
         }

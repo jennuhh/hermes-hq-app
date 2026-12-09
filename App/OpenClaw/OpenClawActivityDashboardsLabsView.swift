@@ -1,5 +1,5 @@
-// Dedicated OpenClaw Activity (Sessions Feed, Live Runs/Tools, Audit & Run Inspector, Task Suggestions, Artifacts)
-// and Labs (`OpenClawLabsEngine` backed by `OpenClawConfigPatcher` reading `sourceConfig ?? resolved ?? config`).
+// Dedicated OpenClaw Activity & Audit, Dashboards, and Labs screens backed by `audit.*`, `artifacts.list`,
+// `taskSuggestions.*`, `board.*`, `sessions.list`, and `config.get` / `config.patch`.
 
 import Observation
 import SwiftUI
@@ -22,408 +22,146 @@ enum OpenClawActivityScreen {
 @MainActor @Observable
 final class OpenClawActivityModel {
     enum Tab: String, CaseIterable, Identifiable {
-        case feed = "Feed"
-        case live = "Live"
-        case audit = "Audit"
-        case suggestions = "Tasks"
+        case feed = "Activity"
+        case suggestions = "Suggestions"
         case artifacts = "Artifacts"
         var id: String { rawValue }
     }
 
-    struct SessionFeedRow: Identifiable, Hashable {
-        var id: String { key }
-        var key: String
-        var title: String
-        var agentId: String
-        var status: String
-        var summaryHeadline: String?
-        var summaryText: String?
-        var updatedAtMs: Double
-        var branch: String?
-    }
-
-    struct LiveToolEvent: Identifiable, Hashable {
+    struct AuditEvent: Identifiable, Hashable {
         var id: String
-        var sessionKey: String
-        var runId: String?
-        var toolName: String
-        var status: String // running | done | error
+        var kind: String
+        var title: String
         var detail: String
-        var receivedAt: Date
+        var status: String
+        var runId: String?
+        var sessionKey: String?
+        var timestamp: String
     }
 
-    typealias AuditEvent = OpenClawActivitySupport.AuditEventRow
-    typealias TaskSuggestion = OpenClawActivitySupport.TaskSuggestionRow
-    typealias ArtifactRow = OpenClawActivitySupport.ArtifactSummaryRow
+    struct TaskSuggestion: Identifiable, Hashable {
+        var id: String
+        var title: String
+        var detail: String
+        var status: String
+    }
 
-    @ObservationIgnored let client: any GatewayClient
-    @ObservationIgnored let account: GatewayAccount
+    struct ArtifactRow: Identifiable, Hashable {
+        var id: String
+        var title: String
+        var kind: String
+        var path: String
+    }
+
+    let client: any GatewayClient
+    let account: GatewayAccount
 
     var selectedTab: Tab = .feed
-
-    // Sessions Activity Feed
-    var feedSessions: [SessionFeedRow] = []
-    var pulseCounts: [Int] = []
-    var feedPeople: [(id: String, label: String)] = []
-    var feedPeopleFilter = "__all__"
-
-    // Live Activity
-    var activeSessions: [SessionFeedRow] = []
-    var liveEvents: [LiveToolEvent] = []
-    var liveFilterText = ""
-    var liveStatusFilter = "all"
-
-    // Audit Activity
     var events: [AuditEvent] = []
-    var auditKindFilter = "all" // all | agent_run | tool_action | message
-    var auditStatusFilter = "all"
-    var auditNextCursor: String?
-    var loadingMoreAudit = false
-
-    // Task Suggestions
     var suggestions: [TaskSuggestion] = []
-    var acceptModeByTask: [String: String] = [:] // taskId -> worktree | local | cloud | session
-
-    // Artifacts (strictly requires sessionKey or runId!)
-    var artifactSessions: [(key: String, label: String, agentId: String)] = []
-    var selectedArtifactSessionKey = ""
-    var artifactRunIdFilter = ""
-    var artifactImagesOnly = false
     var artifacts: [ArtifactRow] = []
-    var artifactPreviewImage: UIImage?
-    var artifactPreviewTitle = ""
-    var showArtifactImagePreview = false
-
-    // Inspector
-    var inspectorModel: OpenClawRunInspectorModel?
-
     var loading = false
     var busy = false
     var banner: String?
     var errorMessage: String?
+
+    // Run audit inspector
+    var inspectedRunId = ""
+    var inspectedRunJSON = ""
+    var showRunSheet = false
 
     init(client: any GatewayClient, account: GatewayAccount) {
         self.client = client
         self.account = account
     }
 
-    var handshake: OpenClawHandshakeInfo? { client.openClawHandshakeInfo }
-
-    var isAdmin: Bool {
-        guard let h = handshake, h.isPopulated else { return true }
-        return h.hasScope("operator.admin", method: "taskSuggestions.accept")
-    }
-
-    var canWrite: Bool {
-        guard let h = handshake, h.isPopulated else { return true }
-        return h.hasScope("operator.write", method: "taskSuggestions.dismiss")
-    }
-
-    var filteredLiveEvents: [LiveToolEvent] {
-        let q = liveFilterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return liveEvents.filter { ev in
-            if liveStatusFilter != "all" && ev.status != liveStatusFilter { return false }
-            if !q.isEmpty {
-                let hay = "\(ev.toolName) \(ev.sessionKey) \(ev.detail)".lowercased()
-                if !hay.contains(q) { return false }
-            }
-            return true
-        }
-    }
-
-    func openSession(_ key: String, agentId: String? = nil) {
-        guard !key.isEmpty else { return }
-        NotificationHub.shared.openChat?(key, agentId)
-    }
-
-    func openInspector(runId: String = "", executionId: String = "") {
-        inspectorModel = OpenClawRunInspectorModel(client: client, runId: runId, executionId: executionId)
-    }
-
-    // MARK: Load All Tabs
-
     func load() async {
         loading = true
         errorMessage = nil
         defer { loading = false }
 
-        await loadSessionsFeed()
-        await loadActiveSessions()
-        await loadAudit(append: false)
-        await loadSuggestions()
-        await loadArtifacts()
-    }
-
-    func loadSessionsFeed() async {
-        let nowMs = Date().timeIntervalSince1970 * 1000
-        let hourMs = 3_600_000.0
-        let boundaries = (0...12).map { nowMs - Double(12 - $0) * hourMs }
-        var params: [String: JSONValue] = [
-            "includeActivitySummary": .bool(true),
-            "activityPulseBoundaries": .array(boundaries.map(JSONValue.number)),
-            "sortBy": .string("activity"),
-            "includePeople": .bool(true),
-            "limit": .number(40),
-        ]
-        if feedPeopleFilter == "__me__" {
-            params["involvingMe"] = .bool(true)
-        } else if feedPeopleFilter != "__all__" {
-            params["involvingProfileId"] = .string(feedPeopleFilter)
-        }
-
-        do {
-            let res = try await client.openClawNativeRequest("sessions.list", params: .object(params), timeout: .seconds(15))
-            let rows = (res["sessions"]?.array ?? []).compactMap(parseSessionFeedRow)
-            feedSessions = rows
-            artifactSessions = rows.map { ($0.key, $0.title, $0.agentId) }
-            if selectedArtifactSessionKey.isEmpty, let first = rows.first {
-                selectedArtifactSessionKey = first.key
-            }
-
-            if let buckets = res["activityPulse"]?["buckets"]?.array ?? res["activityPulse"]?.array {
-                pulseCounts = buckets.map { $0["count"]?.int ?? $0.int ?? 0 }
-            }
-            feedPeople = (res["people"]?.array ?? []).compactMap { p in
-                guard let id = RosterText.trimmed(p["profileId"]) ?? RosterText.trimmed(p["id"]) else { return nil }
-                return (id: id, label: RosterText.trimmed(p["displayName"]) ?? RosterText.trimmed(p["label"]) ?? id)
-            }
-
-            // Ensure durable summaries in a single small batch (<= 20) for rows lacking one
-            let missing = rows.filter { $0.summaryHeadline == nil && $0.summaryText == nil }.prefix(20)
-            if !missing.isEmpty, canWrite, handshake?.supportsMethod("sessions.activitySummary.ensure") != false {
-                let batch: [JSONValue] = missing.map { .object(["key": .string($0.key), "agentId": .string($0.agentId)]) }
-                if let ensured = try? await client.openClawNativeRequest("sessions.activitySummary.ensure", params: .object(["sessions": .array(batch)]), timeout: .seconds(15)) {
-                    var summaryByKey: [String: (String?, String?)] = [:]
-                    for row in ensured["sessions"]?.array ?? [] {
-                        if let k = row["key"]?.string {
-                            let s = row["activitySummary"]
-                            summaryByKey[k] = (RosterText.trimmed(s?["headline"]), RosterText.trimmed(s?["summary"]) ?? RosterText.trimmed(s?["text"]))
-                        }
-                    }
-                    if !summaryByKey.isEmpty {
-                        feedSessions = feedSessions.map { r in
-                            var copy = r
-                            if let got = summaryByKey[r.key] {
-                                copy.summaryHeadline = got.0 ?? copy.summaryHeadline
-                                copy.summaryText = got.1 ?? copy.summaryText
-                            }
-                            return copy
-                        }
-                    }
-                }
-            }
-        } catch {
-            errorMessage = OpenClawErrors.message(for: error)
-        }
-    }
-
-    func loadActiveSessions() async {
-        if let res = try? await client.openClawNativeRequest("sessions.list", params: .object([
-            "activeOnly": .bool(true),
-            "limit": .number(30),
-        ]), timeout: .seconds(12)) {
-            activeSessions = (res["sessions"]?.array ?? []).compactMap(parseSessionFeedRow)
-        }
-    }
-
-    func loadAudit(append: Bool) async {
-        if append { loadingMoreAudit = true }
-        defer { loadingMoreAudit = false }
-
-        var params: [String: JSONValue] = ["limit": .number(60)]
-        if auditKindFilter != "all" { params["kind"] = .string(auditKindFilter) }
-        if auditStatusFilter != "all" { params["status"] = .string(auditStatusFilter) }
-        if append, let cursor = auditNextCursor, !cursor.isEmpty { params["cursor"] = .string(cursor) }
-
         do {
             let res: JSONValue
-            do {
-                res = try await client.openClawNativeRequest("audit.activity.list", params: .object(params), timeout: .seconds(15))
-            } catch let err where OpenClawErrors.isUnknownMethod(err) {
-                var legacy = params
-                if legacy["kind"]?.string == "message" { legacy.removeValue(forKey: "kind") }
-                res = try await client.openClawNativeRequest("audit.list", params: .object(legacy), timeout: .seconds(15))
+            if let act = try? await client.call("audit.activity.list", .object(["limit": .number(60)]), timeout: .seconds(15)) {
+                res = act
+            } else {
+                res = try await client.call("audit.list", .object(["limit": .number(60)]), timeout: .seconds(15))
             }
             let raw = res["events"]?.array ?? res["items"]?.array ?? []
-            let parsed = raw.enumerated().map { OpenClawActivitySupport.parseAuditEvent($0.element, fallbackIndex: events.count + $0.offset) }
-            if append {
-                let seen = Set(events.map(\.id))
-                events.append(contentsOf: parsed.filter { !seen.contains($0.id) })
-            } else {
-                events = parsed
+            events = raw.enumerated().map { idx, e in
+                let id = e["id"]?.string ?? e["eventId"]?.string ?? "ev-\(idx)"
+                let kind = e["kind"]?.string ?? e["type"]?.string ?? "event"
+                let title = e["title"]?.string ?? e["summary"]?.string ?? e["action"]?.string ?? kind
+                let detail = e["detail"]?.string ?? e["reason"]?.string ?? e["sessionKey"]?.string ?? ""
+                let status = e["status"]?.string ?? e["outcome"]?.string ?? ""
+                let runId = e["runId"]?.string
+                let sessionKey = e["sessionKey"]?.string
+                let ts = e["timestamp"]?.string ?? e["createdAt"]?.string ?? ""
+                return AuditEvent(id: id, kind: kind, title: title, detail: detail, status: status, runId: runId, sessionKey: sessionKey, timestamp: ts)
             }
-            auditNextCursor = RosterText.trimmed(res["nextCursor"])
         } catch {
-            errorMessage = OpenClawErrors.message(for: error)
+            errorMessage = error.localizedDescription
+        }
+
+        if let sug = try? await client.call("taskSuggestions.list", .object([:]), timeout: .seconds(12)) {
+            let raw = sug["suggestions"]?.array ?? sug["items"]?.array ?? []
+            suggestions = raw.compactMap { s in
+                guard let id = s["id"]?.string, !id.isEmpty else { return nil }
+                return TaskSuggestion(
+                    id: id,
+                    title: s["title"]?.string ?? s["prompt"]?.string ?? id,
+                    detail: s["description"]?.string ?? s["reason"]?.string ?? "",
+                    status: s["status"]?.string ?? "pending"
+                )
+            }
+        }
+
+        if let art = try? await client.call("artifacts.list", .object(["limit": .number(50)]), timeout: .seconds(12)) {
+            let raw = art["artifacts"]?.array ?? art["items"]?.array ?? []
+            artifacts = raw.enumerated().map { idx, a in
+                ArtifactRow(
+                    id: a["id"]?.string ?? "art-\(idx)",
+                    title: a["title"]?.string ?? a["name"]?.string ?? a["path"]?.string ?? "Artifact",
+                    kind: a["kind"]?.string ?? a["mimeType"]?.string ?? "file",
+                    path: a["path"]?.string ?? a["sessionKey"]?.string ?? ""
+                )
+            }
         }
     }
 
-    func loadSuggestions() async {
+    func inspectRun(_ runId: String) async {
+        busy = true
+        defer { busy = false }
         do {
-            let sug = try await client.openClawNativeRequest("taskSuggestions.list", params: .object([:]), timeout: .seconds(12))
-            let raw = sug["suggestions"]?.array ?? []
-            suggestions = raw.compactMap(OpenClawActivitySupport.parseTaskSuggestion)
-        } catch let err where !OpenClawErrors.isUnknownMethod(err) {
-            errorMessage = OpenClawErrors.message(for: err)
-        } catch {}
+            let res = try await client.call("audit.run.inspect", .object(["runId": .string(runId)]), timeout: .seconds(15))
+            let data = try res.encoded()
+            if let obj = try? JSONSerialization.jsonObject(with: data),
+               let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
+               let str = String(data: pretty, encoding: .utf8) {
+                inspectedRunJSON = str
+            } else {
+                inspectedRunJSON = String(data: data, encoding: .utf8) ?? "{}"
+            }
+            inspectedRunId = runId
+            showRunSheet = true
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     func actOnSuggestion(_ suggestion: TaskSuggestion, accept: Bool) async {
-        if accept && !isAdmin {
-            errorMessage = "Accepting task suggestions requires operator.admin scope."
-            return
-        }
         busy = true
         errorMessage = nil
         banner = nil
         defer { busy = false }
+        let method = accept ? "taskSuggestions.accept" : "taskSuggestions.dismiss"
         do {
-            if accept {
-                let mode = acceptModeByTask[suggestion.id] ?? "worktree"
-                let params = OpenClawActivitySupport.buildTaskAcceptParams(
-                    taskId: suggestion.id,
-                    mode: mode,
-                    cwd: suggestion.cwd.isEmpty ? nil : suggestion.cwd
-                )
-                let res = try await client.openClawNativeRequest("taskSuggestions.accept", params: params, timeout: .seconds(25))
-                banner = "Accepted \"\(suggestion.title)\" (\(mode))."
-                await loadSuggestions()
-                if let key = RosterText.trimmed(res["key"]) {
-                    openSession(key, agentId: suggestion.agentId)
-                }
-            } else {
-                let params = OpenClawActivitySupport.buildTaskDismissParams(taskId: suggestion.id)
-                _ = try await client.openClawNativeRequest("taskSuggestions.dismiss", params: params, timeout: .seconds(15))
-                banner = "Dismissed \"\(suggestion.title)\"."
-                await loadSuggestions()
-            }
+            _ = try await client.call(method, .object(["id": .string(suggestion.id)]), timeout: .seconds(15))
+            banner = accept ? "Accepted \"\(suggestion.title)\"." : "Dismissed \"\(suggestion.title)\"."
+            await load()
         } catch {
-            errorMessage = OpenClawErrors.message(for: error)
+            errorMessage = error.localizedDescription
         }
-    }
-
-    func loadArtifacts() async {
-        guard let params = OpenClawActivitySupport.buildArtifactsListParams(
-            sessionKey: selectedArtifactSessionKey,
-            runId: artifactRunIdFilter,
-            imagesOnly: artifactImagesOnly,
-            limit: artifactImagesOnly ? 4 : nil
-        ) else {
-            artifacts = []
-            return
-        }
-        do {
-            let res = try await client.openClawNativeRequest("artifacts.list", params: params, timeout: .seconds(15))
-            artifacts = (res["artifacts"]?.array ?? []).compactMap {
-                OpenClawActivitySupport.parseArtifact(
-                    $0,
-                    fallbackSessionKey: selectedArtifactSessionKey.isEmpty ? nil : selectedArtifactSessionKey,
-                    fallbackRunId: artifactRunIdFilter.isEmpty ? nil : artifactRunIdFilter
-                )
-            }
-        } catch {
-            artifacts = []
-            if !OpenClawErrors.isUnknownMethod(error) {
-                errorMessage = OpenClawErrors.message(for: error)
-            }
-        }
-    }
-
-    func downloadArtifact(_ art: ArtifactRow) async {
-        var params: [String: JSONValue] = ["artifactId": .string(art.id)]
-        if let sk = art.sessionKey, !sk.isEmpty { params["sessionKey"] = .string(sk) }
-        else if !selectedArtifactSessionKey.isEmpty { params["sessionKey"] = .string(selectedArtifactSessionKey) }
-        if let rid = art.runId, !rid.isEmpty { params["runId"] = .string(rid) }
-        else if !artifactRunIdFilter.isEmpty { params["runId"] = .string(artifactRunIdFilter) }
-
-        busy = true
-        errorMessage = nil
-        defer { busy = false }
-        do {
-            let res = try await client.openClawNativeRequest("artifacts.download", params: .object(params), timeout: .seconds(30))
-            let filename = art.filename ?? "\(art.title)"
-            if let b64 = res["data"]?.string, !b64.isEmpty {
-                if (art.mimeType ?? "").hasPrefix("image/") || art.type == "image",
-                   let img = await OpenClawShareHelper.decodeImage(fromBase64: b64) {
-                    artifactPreviewImage = img
-                    artifactPreviewTitle = art.title
-                    showArtifactImagePreview = true
-                } else if let data = await OpenClawShareHelper.decodeBase64(b64) {
-                    OpenClawShareHelper.share(data: data, filename: filename)
-                }
-            } else if let rawUrl = RosterText.trimmed(res["url"]),
-                      let resolved = URL(string: rawUrl, relativeTo: account.baseURL)?.absoluteURL {
-                var req = URLRequest(url: resolved)
-                req.timeoutInterval = 25
-                if OpenClawDashboardsSupport.sameOrigin(resolved, account.baseURL) {
-                    for (k, v) in client.openClawHTTPHeaders { req.setValue(v, forHTTPHeaderField: k) }
-                }
-                let (data, resp) = try await URLSession.shared.data(for: req)
-                if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                    errorMessage = "Artifact download failed (HTTP \(http.statusCode))."
-                    return
-                }
-                if (art.mimeType ?? "").hasPrefix("image/") || art.type == "image",
-                   let img = UIImage(data: data) {
-                    artifactPreviewImage = img
-                    artifactPreviewTitle = art.title
-                    showArtifactImagePreview = true
-                } else {
-                    OpenClawShareHelper.share(data: data, filename: filename)
-                }
-            }
-        } catch {
-            errorMessage = OpenClawErrors.message(for: error)
-        }
-    }
-
-    func handleLiveEvent(_ ev: OpenClawServerEvent) async {
-        switch ev.name {
-        case "task.suggestion":
-            await loadSuggestions()
-        case "sessions.changed":
-            await loadActiveSessions()
-        case "agent", "session.tool":
-            let p = ev.payload
-            let sk = RosterText.trimmed(p["sessionKey"]) ?? ""
-            let rid = RosterText.trimmed(p["runId"])
-            let stream = p["stream"]?.string ?? ev.name
-            let toolName = RosterText.trimmed(p["data"]?["name"]) ?? RosterText.trimmed(p["toolName"]) ?? stream
-            let phase = (p["data"]?["phase"]?.string ?? p["phase"]?.string ?? p["status"]?.string ?? "").lowercased()
-            let mappedStatus: String
-            if phase.contains("err") || phase.contains("fail") { mappedStatus = "error" }
-            else if phase.contains("end") || phase.contains("done") || phase.contains("result") { mappedStatus = "done" }
-            else { mappedStatus = "running" }
-            let detail = RosterText.trimmed(p["data"]?["summary"]) ?? RosterText.trimmed(p["data"]?["error"]) ?? phase
-            let item = LiveToolEvent(
-                id: "\(ev.seq ?? 0)-\(UUID().uuidString.prefix(6))",
-                sessionKey: sk,
-                runId: rid,
-                toolName: toolName,
-                status: mappedStatus,
-                detail: detail,
-                receivedAt: ev.receivedAt
-            )
-            liveEvents.insert(item, at: 0)
-            if liveEvents.count > 120 { liveEvents.removeLast(liveEvents.count - 120) }
-        default:
-            break
-        }
-    }
-
-    private func parseSessionFeedRow(_ s: JSONValue) -> SessionFeedRow? {
-        guard let key = RosterText.trimmed(s["key"]) ?? RosterText.trimmed(s["sessionKey"]) else { return nil }
-        let summary = s["activitySummary"]
-        return SessionFeedRow(
-            key: key,
-            title: RosterText.trimmed(s["label"]) ?? RosterText.trimmed(s["derivedTitle"]) ?? key,
-            agentId: RosterText.trimmed(s["agentId"]) ?? "main",
-            status: s["status"]?.string ?? "idle",
-            summaryHeadline: RosterText.trimmed(summary?["headline"]),
-            summaryText: RosterText.trimmed(summary?["summary"]) ?? RosterText.trimmed(summary?["text"]),
-            updatedAtMs: s["updatedAt"]?.double ?? s["lastActivityAt"]?.double ?? 0,
-            branch: RosterText.trimmed(s["gitBranch"]) ?? RosterText.trimmed(s["branch"])
-        )
     }
 }
 
@@ -435,14 +173,18 @@ struct OpenClawActivityView: View {
             if let banner = model.banner {
                 Section {
                     HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.hqGreen)
-                        Text(banner).font(Font.hqSystem(.footnote))
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                        Text(banner)
+                            .font(Font.hqSystem(.footnote))
                     }
                 }
             }
             if let err = model.errorMessage {
                 Section {
-                    Text(err).font(Font.hqSystem(.footnote)).foregroundStyle(Color.hqRed)
+                    Text(err)
+                        .font(Font.hqSystem(.footnote))
+                        .foregroundStyle(.red)
                 }
             }
 
@@ -452,381 +194,355 @@ struct OpenClawActivityView: View {
             }
 
             switch model.selectedTab {
-            case .feed: feedSections
-            case .live: liveSections
-            case .audit: auditSections
-            case .suggestions: suggestionsSections
-            case .artifacts: artifactsSections
+            case .feed:
+                Section("Audit & Run Activity (\(model.events.count))") {
+                    if model.loading && model.events.isEmpty {
+                        ProgressView("Loading activity…")
+                    } else if model.events.isEmpty {
+                        Text("No recent audit activity.")
+                            .foregroundStyle(Color.hqLabel2)
+                    } else {
+                        ForEach(model.events) { ev in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(ev.title)
+                                        .font(Font.hqSystem(.body, weight: .medium))
+                                    Spacer()
+                                    if !ev.status.isEmpty {
+                                        Text(ev.status)
+                                            .font(Font.hqSystem(.caption, weight: .semibold))
+                                            .foregroundStyle(Color.hqLabel2)
+                                    }
+                                }
+                                if !ev.detail.isEmpty {
+                                    Text(ev.detail)
+                                        .font(Font.hqSystem(.footnote))
+                                        .foregroundStyle(Color.hqLabel2)
+                                        .lineLimit(2)
+                                }
+                                HStack(spacing: 10) {
+                                    Text(ev.kind)
+                                        .font(Font.hqSystem(.caption, design: .monospaced))
+                                        .foregroundStyle(Color.hqLabel2)
+                                    if let runId = ev.runId, !runId.isEmpty {
+                                        Button("Inspect Run") {
+                                            Task { await model.inspectRun(runId) }
+                                        }
+                                        .font(Font.hqSystem(.caption, weight: .semibold))
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+
+            case .suggestions:
+                Section("Task Suggestions (\(model.suggestions.count))") {
+                    if model.suggestions.isEmpty {
+                        Text("No pending task suggestions.")
+                            .foregroundStyle(Color.hqLabel2)
+                    } else {
+                        ForEach(model.suggestions) { s in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(s.title)
+                                    .font(Font.hqSystem(.body, weight: .medium))
+                                if !s.detail.isEmpty {
+                                    Text(s.detail)
+                                        .font(Font.hqSystem(.footnote))
+                                        .foregroundStyle(Color.hqLabel2)
+                                }
+                                HStack(spacing: 12) {
+                                    Button("Accept") {
+                                        Task { await model.actOnSuggestion(s, accept: true) }
+                                    }
+                                    .disabled(model.busy)
+                                    Button("Dismiss", role: .destructive) {
+                                        Task { await model.actOnSuggestion(s, accept: false) }
+                                    }
+                                    .disabled(model.busy)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+
+            case .artifacts:
+                Section("Generated Artifacts (\(model.artifacts.count))") {
+                    if model.artifacts.isEmpty {
+                        Text("No artifacts recorded.")
+                            .foregroundStyle(Color.hqLabel2)
+                    } else {
+                        ForEach(model.artifacts) { art in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(art.title)
+                                        .font(Font.hqSystem(.body, weight: .medium))
+                                    Spacer()
+                                    Text(art.kind)
+                                        .font(Font.hqSystem(.caption, design: .monospaced))
+                                        .foregroundStyle(Color.hqLabel2)
+                                }
+                                if !art.path.isEmpty {
+                                    Text(art.path)
+                                        .font(Font.hqSystem(.caption, design: .monospaced))
+                                        .foregroundStyle(Color.hqLabel2)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         .hqGroupedPage()
         .refreshable { await model.load() }
-        .onOpenClawEvents(client: model.client, matching: ["task.suggestion", "sessions.changed", "agent", "session.tool"]) { ev in
-            await model.handleLiveEvent(ev)
-        }
-        .sheet(item: $model.inspectorModel) { insp in
-            OpenClawRunInspectorSheet(model: insp)
-        }
-        .sheet(isPresented: $model.showArtifactImagePreview) {
+        .sheet(isPresented: $model.showRunSheet) {
             NavigationStack {
-                Group {
-                    if let img = model.artifactPreviewImage {
-                        ScrollView([.horizontal, .vertical]) {
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFit()
-                                .padding(16)
-                        }
-                    }
+                ScrollView {
+                    Text(model.inspectedRunJSON)
+                        .font(Font.hqSystem(.caption, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                        .textSelection(.enabled)
                 }
-                .background(Color.hqGroupedPage)
-                .navigationTitle(model.artifactPreviewTitle)
+                .navigationTitle("Run \(model.inspectedRunId.prefix(8))")
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { model.showArtifactImagePreview = false }
+                        Button("Done") { model.showRunSheet = false }
                     }
                 }
             }
         }
     }
+}
 
-    @ViewBuilder
-    private var feedSections: some View {
-        if !model.pulseCounts.isEmpty {
-            Section("Recent Activity Pulse") {
-                let peak = max(1, model.pulseCounts.max() ?? 1)
-                HStack(alignment: .bottom, spacing: 4) {
-                    ForEach(Array(model.pulseCounts.enumerated()), id: \.offset) { _, count in
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(count > 0 ? Color.hqTint : Color.hqFill3)
-                            .frame(height: max(4, CGFloat(count) / CGFloat(peak) * 34))
-                    }
-                }
-                .frame(height: 38, alignment: .bottom)
+// MARK: - Dashboards Screen
+
+@MainActor
+enum OpenClawDashboardsScreen {
+    static func make(client: any GatewayClient, account: GatewayAccount) -> UIViewController {
+        let model = OpenClawDashboardsModel(client: client, account: account)
+        let page = MorePageController(title: "Dashboards", identifier: "openclaw.dashboards.page", OpenClawDashboardsView(model: model))
+        page.retained = [model]
+        page.keyRefresh = { [weak model] in Task { await model?.load() } }
+        page.onAppear = { [weak model] in Task { await model?.load() } }
+        return page
+    }
+}
+
+@MainActor @Observable
+final class OpenClawDashboardsModel {
+    struct DashboardSession: Identifiable, Hashable {
+        var id: String { sessionKey }
+        var sessionKey: String
+        var title: String
+        var agentId: String
+        var status: String
+    }
+
+    struct WidgetItem: Identifiable, Hashable {
+        var id: String { "\(name)-\(instanceId ?? "")" }
+        var name: String
+        var title: String
+        var kind: String
+        var grantState: String
+        var revision: Int
+        var instanceId: String?
+        var summary: String
+    }
+
+    let client: any GatewayClient
+    let account: GatewayAccount
+
+    var sessions: [DashboardSession] = []
+    var selectedSessionKey = ""
+    var widgets: [WidgetItem] = []
+    var tabNames: [String] = []
+    var loading = false
+    var busy = false
+    var banner: String?
+    var errorMessage: String?
+
+    init(client: any GatewayClient, account: GatewayAccount) {
+        self.client = client
+        self.account = account
+    }
+
+    func load() async {
+        loading = true
+        errorMessage = nil
+        defer { loading = false }
+
+        do {
+            let res = try await client.call("sessions.list", .object([
+                "rowMode": .string("compact"),
+                "limit": .number(100),
+            ]), timeout: .seconds(15))
+            let raw = res["sessions"]?.array ?? []
+            let boardSessions = raw.filter { row in
+                row["hasBoard"]?.bool == true || row["board"] != nil || (row["widgetCount"]?.int ?? 0) > 0
             }
+            let list = boardSessions.isEmpty ? Array(raw.prefix(20)) : boardSessions
+            sessions = list.compactMap { s in
+                guard let key = s["key"]?.string ?? s["sessionKey"]?.string, !key.isEmpty else { return nil }
+                return DashboardSession(
+                    sessionKey: key,
+                    title: s["label"]?.string ?? s["derivedTitle"]?.string ?? key,
+                    agentId: s["agentId"]?.string ?? "main",
+                    status: s["status"]?.string ?? "idle"
+                )
+            }
+            if selectedSessionKey.isEmpty, let first = sessions.first {
+                selectedSessionKey = first.sessionKey
+            }
+            if !selectedSessionKey.isEmpty {
+                await loadBoard(sessionKey: selectedSessionKey)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
         }
+    }
 
-        Section("Sessions Activity Feed (\(model.feedSessions.count))") {
-            if !model.feedPeople.isEmpty {
-                Picker("People", selection: $model.feedPeopleFilter) {
-                    Text("Everyone").tag("__all__")
-                    Text("Involving Me").tag("__me__")
-                    ForEach(model.feedPeople, id: \.id) { p in
-                        Text(p.label).tag(p.id)
+    func loadBoard(sessionKey: String) async {
+        guard !sessionKey.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let snap = try await client.call("board.get", .object(["sessionKey": .string(sessionKey)]), timeout: .seconds(15))
+            let rawTabs = snap["tabs"]?.array ?? []
+            tabNames = rawTabs.compactMap { $0["title"]?.string ?? $0["label"]?.string ?? $0["id"]?.string }
+            let rawWidgets = snap["widgets"]?.array ?? []
+            widgets = rawWidgets.compactMap { w in
+                guard let name = w["name"]?.string, !name.isEmpty else { return nil }
+                let title = w["title"]?.string ?? name
+                let kind = w["contentKind"]?.string ?? w["kind"]?.string ?? "widget"
+                let grant = w["grantState"]?.string ?? "none"
+                let rev = w["revision"]?.int ?? 0
+                let inst = w["instanceId"]?.string
+                let summary = w["description"]?.string ?? w["url"]?.string ?? w["pluginKind"]?.string ?? ""
+                return WidgetItem(name: name, title: title, kind: kind, grantState: grant, revision: rev, instanceId: inst, summary: summary)
+            }
+        } catch {
+            widgets = []
+            tabNames = []
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func grantWidget(_ widget: WidgetItem, allow: Bool) async {
+        guard !selectedSessionKey.isEmpty else { return }
+        busy = true
+        errorMessage = nil
+        banner = nil
+        defer { busy = false }
+        var params: [String: JSONValue] = [
+            "sessionKey": .string(selectedSessionKey),
+            "name": .string(widget.name),
+            "decision": .string(allow ? "grant" : "reject"),
+            "revision": .number(Double(widget.revision)),
+        ]
+        if let inst = widget.instanceId { params["instanceId"] = .string(inst) }
+        do {
+            _ = try await client.call("board.widget.grant", .object(params), timeout: .seconds(15))
+            banner = allow ? "Granted widget \"\(widget.title)\"." : "Rejected widget \"\(widget.title)\"."
+            await loadBoard(sessionKey: selectedSessionKey)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+struct OpenClawDashboardsView: View {
+    @Bindable var model: OpenClawDashboardsModel
+
+    var body: some View {
+        List {
+            if let banner = model.banner {
+                Section {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                        Text(banner)
+                            .font(Font.hqSystem(.footnote))
                     }
                 }
-                .onChange(of: model.feedPeopleFilter) { _, _ in
-                    Task { await model.loadSessionsFeed() }
+            }
+            if let err = model.errorMessage {
+                Section {
+                    Text(err)
+                        .font(Font.hqSystem(.footnote))
+                        .foregroundStyle(.red)
                 }
             }
-            if model.loading && model.feedSessions.isEmpty {
-                ProgressView("Loading activity feed…")
-            } else if model.feedSessions.isEmpty {
-                Text("No recent session activity.")
-                    .foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.feedSessions) { s in
-                    Button {
-                        model.openSession(s.key, agentId: s.agentId)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
+
+            Section("Session Dashboard") {
+                if model.sessions.isEmpty {
+                    Text(model.loading ? "Loading sessions…" : "No dashboards created in sessions yet.")
+                        .foregroundStyle(Color.hqLabel2)
+                } else {
+                    Picker("Session", selection: $model.selectedSessionKey) {
+                        ForEach(model.sessions) { s in
+                            Text("\(s.title) (\(s.agentId))").tag(s.sessionKey)
+                        }
+                    }
+                    .onChange(of: model.selectedSessionKey) { _, next in
+                        Task { await model.loadBoard(sessionKey: next) }
+                    }
+                }
+
+                if !model.tabNames.isEmpty {
+                    LabeledContent("Board Tabs", value: model.tabNames.joined(separator: ", "))
+                }
+            }
+
+            Section("Widgets (\(model.widgets.count))") {
+                if model.widgets.isEmpty {
+                    Text("No widgets on this session's dashboard.")
+                        .foregroundStyle(Color.hqLabel2)
+                } else {
+                    ForEach(model.widgets) { widget in
+                        VStack(alignment: .leading, spacing: 6) {
                             HStack {
-                                Text(s.title).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
+                                Text(widget.title)
+                                    .font(Font.hqSystem(.body, weight: .medium))
                                 Spacer()
-                                Text(s.status).font(Font.hq(.caption).weight(.semibold))
-                                    .foregroundStyle(s.status == "running" ? Color.hqTint : Color.hqLabel2)
+                                Text(widget.kind)
+                                    .font(Font.hqSystem(.caption, design: .monospaced))
+                                    .foregroundStyle(Color.hqLabel2)
                             }
-                            if let hl = s.summaryHeadline {
-                                Text(hl).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel)
+                            if !widget.summary.isEmpty {
+                                Text(widget.summary)
+                                    .font(Font.hqSystem(.footnote))
+                                    .foregroundStyle(Color.hqLabel2)
                             }
-                            if let txt = s.summaryText, txt != s.summaryHeadline {
-                                Text(txt).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(2)
-                            }
-                            HStack(spacing: 8) {
-                                Text(s.agentId).font(Font.hqSystem(.caption2, design: .monospaced)).foregroundStyle(Color.hqLabel3)
-                                if let br = s.branch {
-                                    Text(br).font(Font.hqSystem(.caption2, design: .monospaced)).foregroundStyle(Color.hqTint)
+                            HStack(spacing: 12) {
+                                Text("Grant: \(widget.grantState)")
+                                    .font(Font.hqSystem(.caption))
+                                    .foregroundStyle(widget.grantState == "pending" ? Color.hqOrange : Color.hqLabel2)
+                                if widget.grantState == "pending" {
+                                    Button("Allow") {
+                                        Task { await model.grantWidget(widget, allow: true) }
+                                    }
+                                    .disabled(model.busy)
+                                    Button("Reject", role: .destructive) {
+                                        Task { await model.grantWidget(widget, allow: false) }
+                                    }
+                                    .disabled(model.busy)
                                 }
                             }
                         }
                         .padding(.vertical, 2)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
-    }
-
-    @ViewBuilder
-    private var liveSections: some View {
-        Section("Current Work (\(model.activeSessions.count))") {
-            if model.activeSessions.isEmpty {
-                Text("No sessions actively running right now.")
-                    .foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.activeSessions) { s in
-                    Button {
-                        model.openSession(s.key, agentId: s.agentId)
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(s.title).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                Text(s.agentId).font(Font.hqSystem(.caption, design: .monospaced)).foregroundStyle(Color.hqLabel2)
-                            }
-                            Spacer()
-                            Label("Running", systemImage: "bolt.fill")
-                                .font(Font.hq(.caption))
-                                .foregroundStyle(Color.hqTint)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-
-        Section("Live Tool Stream (\(model.filteredLiveEvents.count))") {
-            HStack {
-                TextField("Filter live events…", text: $model.liveFilterText)
-                if !model.liveEvents.isEmpty {
-                    Button("Clear") { model.liveEvents.removeAll() }
-                        .font(Font.hq(.caption))
-                }
-            }
-            HQSegmentedPicker("Status", options: [
-                ("All", "all"),
-                ("Running", "running"),
-                ("Done", "done"),
-                ("Error", "error"),
-            ], selection: $model.liveStatusFilter)
-            .labelsHidden()
-
-            if model.filteredLiveEvents.isEmpty {
-                Text("Listening for live agent and tool activity events…")
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.filteredLiveEvents) { ev in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(ev.toolName).font(Font.hqSystem(.subheadline, design: .monospaced))
-                            Spacer()
-                            Text(ev.status)
-                                .font(Font.hq(.caption).weight(.semibold))
-                                .foregroundStyle(ev.status == "error" ? Color.hqRed : (ev.status == "done" ? Color.hqGreen : Color.hqTint))
-                        }
-                        if !ev.detail.isEmpty {
-                            Text(ev.detail).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(2)
-                        }
-                        HStack(spacing: 10) {
-                            Text(ev.receivedAt.formatted(date: .omitted, time: .standard))
-                                .font(Font.hqSystem(.caption2, design: .monospaced))
-                                .foregroundStyle(Color.hqLabel3)
-                            if let rid = ev.runId, !rid.isEmpty {
-                                Button("Inspect Run") { model.openInspector(runId: rid) }
-                                    .font(Font.hq(.caption).weight(.semibold))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var auditSections: some View {
-        Section("Audit Filters") {
-            Picker("Kind", selection: $model.auditKindFilter) {
-                Text("All Kinds").tag("all")
-                Text("Agent Runs").tag("agent_run")
-                Text("Tool Actions").tag("tool_action")
-                Text("Messages").tag("message")
-            }
-            .onChange(of: model.auditKindFilter) { _, _ in Task { await model.loadAudit(append: false) } }
-
-            Picker("Status", selection: $model.auditStatusFilter) {
-                Text("All Statuses").tag("all")
-                ForEach(["started", "succeeded", "failed", "cancelled", "timed_out", "blocked"], id: \.self) { st in
-                    Text(st.replacingOccurrences(of: "_", with: " ").capitalized).tag(st)
-                }
-            }
-            .onChange(of: model.auditStatusFilter) { _, _ in Task { await model.loadAudit(append: false) } }
-
-            Button {
-                model.openInspector()
-            } label: {
-                Label("Open Run / Execution Inspector", systemImage: "magnifyingglass.circle")
-            }
-        }
-
-        Section("Audit Events (\(model.events.count))") {
-            if model.loading && model.events.isEmpty {
-                ProgressView("Loading audit events…")
-            } else if model.events.isEmpty {
-                Text("No audit activity matches these filters.")
-                    .foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.events) { ev in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(ev.title).font(Font.hqSystem(.body, weight: .medium))
-                            Spacer()
-                            if !ev.status.isEmpty {
-                                Text(ev.status)
-                                    .font(Font.hqSystem(.caption, weight: .semibold))
-                                    .foregroundStyle(ev.status == "failed" || ev.status == "blocked" ? Color.hqRed : Color.hqLabel2)
-                            }
-                        }
-                        if !ev.detail.isEmpty {
-                            Text(ev.detail)
-                                .font(Font.hqSystem(.footnote))
-                                .foregroundStyle(Color.hqLabel2)
-                                .lineLimit(2)
-                        }
-                        HStack(spacing: 10) {
-                            Text(ev.kind).font(Font.hqSystem(.caption2, design: .monospaced)).foregroundStyle(Color.hqLabel3)
-                            if let ms = ev.occurredAtMs, ms > 0 {
-                                Text(Date(timeIntervalSince1970: ms / 1000.0).formatted(date: .omitted, time: .shortened))
-                                    .font(Font.hqSystem(.caption2))
-                                    .foregroundStyle(Color.hqLabel3)
-                            }
-                            if let dur = ev.durationMs {
-                                Text("\(dur) ms").font(Font.hqSystem(.caption2, design: .monospaced)).foregroundStyle(Color.hqLabel3)
-                            }
-                            if let runId = ev.runId, !runId.isEmpty {
-                                Button("Inspect Run") { model.openInspector(runId: runId) }
-                                    .font(Font.hqSystem(.caption, weight: .semibold))
-                            }
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-
-                if model.auditNextCursor != nil {
-                    Button(model.loadingMoreAudit ? "Loading…" : "Load Older Events") {
-                        Task { await model.loadAudit(append: true) }
-                    }
-                    .disabled(model.loadingMoreAudit)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var suggestionsSections: some View {
-        Section("Task Suggestions (\(model.suggestions.count))") {
-            if model.suggestions.isEmpty {
-                Text("No pending task suggestions.")
-                    .foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.suggestions) { s in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(s.title).font(Font.hqSystem(.body, weight: .medium))
-                        if !s.tldr.isEmpty {
-                            Text(s.tldr).font(Font.hqSystem(.footnote)).foregroundStyle(Color.hqLabel2)
-                        }
-                        if !s.cwd.isEmpty {
-                            Text(s.cwd).font(Font.hqSystem(.caption2, design: .monospaced)).foregroundStyle(Color.hqLabel3)
-                        }
-                        if model.isAdmin {
-                            HQSegmentedPicker("Mode", options: [
-                                ("Worktree", "worktree"),
-                                ("Local", "local"),
-                                ("Cloud", "cloud"),
-                                ("Session", "session"),
-                            ], selection: Binding(
-                                get: { model.acceptModeByTask[s.id] ?? "worktree" },
-                                set: { model.acceptModeByTask[s.id] = $0 }
-                            ))
-                            .labelsHidden()
-                        }
-                        HStack(spacing: 12) {
-                            if model.isAdmin {
-                                Button("Accept & Start") {
-                                    Task { await model.actOnSuggestion(s, accept: true) }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(model.busy)
-                            } else {
-                                Text("Accept requires operator.admin").font(Font.hq(.caption)).foregroundStyle(Color.hqOrange)
-                            }
-                            if model.canWrite {
-                                Button("Dismiss", role: .destructive) {
-                                    Task { await model.actOnSuggestion(s, accept: false) }
-                                }
-                                .buttonStyle(.bordered)
-                                .disabled(model.busy)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var artifactsSections: some View {
-        Section("Artifact Scope (Session or Run Required)") {
-            if !model.artifactSessions.isEmpty {
-                Picker("Session", selection: $model.selectedArtifactSessionKey) {
-                    Text("None").tag("")
-                    ForEach(model.artifactSessions, id: \.key) { item in
-                        Text("\(item.label) (\(item.agentId))").tag(item.key)
-                    }
-                }
-                .onChange(of: model.selectedArtifactSessionKey) { _, _ in
-                    Task { await model.loadArtifacts() }
-                }
-            }
-            TextField("Run ID (optional)", text: $model.artifactRunIdFilter)
-                .font(Font.hqSystem(.footnote, design: .monospaced))
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-            Toggle("Images Only (max 4)", isOn: $model.artifactImagesOnly)
-                .onChange(of: model.artifactImagesOnly) { _, _ in
-                    Task { await model.loadArtifacts() }
-                }
-            Button("Query Artifacts") {
-                Task { await model.loadArtifacts() }
-            }
-            .disabled(model.selectedArtifactSessionKey.isEmpty && model.artifactRunIdFilter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-
-        Section("Artifacts (\(model.artifacts.count))") {
-            if model.selectedArtifactSessionKey.isEmpty && model.artifactRunIdFilter.isEmpty {
-                Text("Select a session or enter a Run ID to browse generated artifacts.")
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(Color.hqLabel2)
-            } else if model.artifacts.isEmpty {
-                Text("No artifacts found for this session/run.")
-                    .foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.artifacts) { art in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(art.title).font(Font.hqSystem(.body, weight: .medium))
-                            let meta = [art.mimeType ?? art.type, art.sizeBytes.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }].compactMap { $0 }.joined(separator: " · ")
-                            Text(meta).font(Font.hqSystem(.caption, design: .monospaced)).foregroundStyle(Color.hqLabel2)
-                        }
-                        Spacer()
-                        Button("Download") {
-                            Task { await model.downloadArtifact(art) }
-                        }
-                        .font(Font.hq(.caption))
-                        .buttonStyle(.bordered)
-                        .disabled(model.busy)
-                    }
-                }
-            }
-        }
+        .hqGroupedPage()
+        .refreshable { await model.load() }
     }
 }
 
-extension OpenClawRunInspectorModel: Identifiable {
-    var id: ObjectIdentifier { ObjectIdentifier(self) }
-}
-
-// MARK: - Labs Screen (1:1 Parity with OpenClaw 2026.10.2 `labs-registry.ts`)
+// MARK: - Labs Screen (Official OpenClaw 2026.10.2 Experimental Features)
 
 @MainActor
 enum OpenClawLabsScreen {
@@ -842,18 +558,18 @@ enum OpenClawLabsScreen {
 
 @MainActor @Observable
 final class OpenClawLabsModel {
-    @ObservationIgnored let client: any GatewayClient
-    @ObservationIgnored let account: GatewayAccount
-    @ObservationIgnored private let authBrowser = OpenClawAuthBrowser()
+    let client: any GatewayClient
+    let account: GatewayAccount
 
-    var effectiveConfig: JSONValue = .object([:])
-    var baseHash: String?
-    var configValid = false
-    var loaded = false
-
-    var states: [OpenClawLabsEngine.FeatureID: OpenClawLabsEngine.FeatureState] = [:]
+    var decisionAssistance = false
+    var codeMode = true
     var codeModeExecutor = "node"
+    var toolSearch = true
+    var customPluginUi = false
+    var hostDesktop = false
+    var workerDesktop = false
 
+    var baseHash = ""
     var loading = false
     var busy = false
     var banner: String?
@@ -862,106 +578,73 @@ final class OpenClawLabsModel {
     init(client: any GatewayClient, account: GatewayAccount) {
         self.client = client
         self.account = account
-        recomputeDerivedState()
-    }
-
-    var handshake: OpenClawHandshakeInfo? { client.openClawHandshakeInfo }
-
-    var isAdmin: Bool {
-        guard let h = handshake, h.isPopulated else { return true }
-        return h.hasScope("operator.admin", method: "config.patch")
-    }
-
-    var canEdit: Bool {
-        loaded && configValid && !busy && !loading && isAdmin && (baseHash?.isEmpty == false)
-    }
-
-    func state(for feature: OpenClawLabsEngine.FeatureID) -> OpenClawLabsEngine.FeatureState {
-        states[feature] ?? OpenClawLabsEngine.resolveState(config: effectiveConfig, feature: feature)
-    }
-
-    func openDocs(_ raw: String) {
-        guard let url = URL(string: raw) else { return }
-        authBrowser.open(url)
     }
 
     func load() async {
         loading = true
         errorMessage = nil
-        loaded = false
         defer { loading = false }
         do {
-            // Reads `sourceConfig ?? resolved ?? config` via `OpenClawConfigPatcher` (never swallows errors!).
-            let snap = try await OpenClawConfigPatcher.fetch(client: client, timeout: .seconds(15))
-            effectiveConfig = snap.effectiveConfig
-            baseHash = snap.hash
-            configValid = snap.valid
-            loaded = true
-            recomputeDerivedState()
+            let res = try await client.call("config.get", .object([:]), timeout: .seconds(15))
+            baseHash = res["hash"]?.string ?? ""
+            let root = res["config"] ?? res["parsed"] ?? .object([:])
+
+            decisionAssistance = root["agents"]?["defaults"]?["experimental"]?["decisionAssistance"]?.bool ?? false
+
+            let cm = root["tools"]?["codeMode"]
+            if cm == nil {
+                codeMode = true
+                codeModeExecutor = "node"
+            } else if let b = cm?.bool {
+                codeMode = b
+                codeModeExecutor = "node"
+            } else if let s = cm?.string {
+                codeMode = (s == "auto")
+                codeModeExecutor = "node"
+            } else {
+                let en = cm?["enabled"]
+                codeMode = (en == nil) || (en?.bool == true) || (en?.string == "auto")
+                codeModeExecutor = cm?["executor"]?.string == "quickjs" ? "quickjs" : "node"
+            }
+
+            let ts = root["tools"]?["toolSearch"]
+            if ts == nil {
+                toolSearch = true
+            } else if let b = ts?.bool {
+                toolSearch = b
+            } else {
+                toolSearch = ts?["enabled"]?.bool ?? true
+            }
+
+            customPluginUi = root["gateway"]?["controlUi"]?["experimental"]?["customPlugins"]?.bool ?? false
+            hostDesktop = root["desktop"]?["host"]?["enabled"]?.bool ?? false
+            workerDesktop = root["cloudWorkers"]?["desktop"]?.bool ?? false
         } catch {
-            effectiveConfig = .object([:])
-            baseHash = nil
-            configValid = false
-            loaded = false
-            recomputeDerivedState()
-            errorMessage = OpenClawErrors.message(for: error)
+            errorMessage = error.localizedDescription
         }
     }
 
-    func toggle(_ feature: OpenClawLabsEngine.FeatureID, to next: Bool) async {
-        guard canEdit else { return }
-        let previousStates = states
-        var updated = state(for: feature)
-        updated.enabled = next
-        states[feature] = updated
-
-        let patch = OpenClawLabsEngine.togglePatch(config: effectiveConfig, feature: feature, targetEnabled: next)
-        let ok = await patchLab(patch, note: "labs: \(feature.rawValue)")
-        if !ok {
-            states = previousStates
-        }
-    }
-
-    func setCodeModeExecutor(_ next: String) async {
-        guard canEdit else { return }
-        let previous = codeModeExecutor
-        codeModeExecutor = next
-        let patch = OpenClawLabsEngine.codeModeExecutorPatch(config: effectiveConfig, executor: next)
-        let ok = await patchLab(patch, note: "labs: codeModeExecutor")
-        if !ok {
-            codeModeExecutor = previous
-        }
-    }
-
-    private func patchLab(_ patch: JSONValue, note: String) async -> Bool {
+    func patchLab(_ patch: JSONValue, note: String) async {
         busy = true
         errorMessage = nil
         banner = nil
         defer { busy = false }
         do {
-            _ = try await OpenClawConfigPatcher.patch(
-                client: client,
-                patchObject: patch,
-                note: note,
-                baseHash: baseHash,
-                timeout: .seconds(25)
-            )
+            let current = try await client.call("config.get", .object([:]), timeout: .seconds(12))
+            let hash = current["hash"]?.string ?? baseHash
+            let data = try patch.encoded()
+            let raw = String(data: data, encoding: .utf8) ?? "{}"
+            var params: [String: JSONValue] = [
+                "raw": .string(raw),
+                "note": .string(note),
+            ]
+            if !hash.isEmpty { params["baseHash"] = .string(hash) }
+            _ = try await client.call("config.patch", .object(params), timeout: .seconds(20))
             banner = "Updated \(note)."
             await load()
-            return true
         } catch {
-            errorMessage = OpenClawErrors.message(for: error)
-            return false
+            errorMessage = error.localizedDescription
         }
-    }
-
-    private func recomputeDerivedState() {
-        var next: [OpenClawLabsEngine.FeatureID: OpenClawLabsEngine.FeatureState] = [:]
-        for f in OpenClawLabsEngine.FeatureID.allCases {
-            next[f] = OpenClawLabsEngine.resolveState(config: effectiveConfig, feature: f)
-        }
-        states = next
-        codeModeExecutor = OpenClawLabsEngine.resolveCodeModeExecutor(config: effectiveConfig)
     }
 }
 
@@ -970,78 +653,136 @@ struct OpenClawLabsView: View {
 
     var body: some View {
         List {
-            if !model.isAdmin {
-                Section {
-                    Label("Read-only: modifying Labs settings requires operator.admin scope.", systemImage: "lock.shield")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqOrange)
-                }
-            }
             if let banner = model.banner {
                 Section {
                     HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.hqGreen)
-                        Text(banner).font(Font.hqSystem(.footnote))
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                        Text(banner)
+                            .font(Font.hqSystem(.footnote))
                     }
                 }
             }
             if let err = model.errorMessage {
                 Section {
-                    Text(err).font(Font.hqSystem(.footnote)).foregroundStyle(Color.hqRed)
+                    Text(err)
+                        .font(Font.hqSystem(.footnote))
+                        .foregroundStyle(.red)
                 }
             }
-            if model.loaded && !model.configValid {
-                Section {
-                    Label("Gateway config has validation errors; fix them in Gateway Config before changing Labs flags.", systemImage: "exclamationmark.triangle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqOrange)
-                }
+
+            Section {
+                Text("Experimental OpenClaw agent, tool, plugin UI, and desktop capabilities.")
+                    .font(Font.hqSystem(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
             }
 
             Section("Experimental Capabilities") {
-                ForEach(OpenClawLabsEngine.FeatureID.allCases) { feature in
-                    let st = model.state(for: feature)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Toggle(feature.title, isOn: Binding(
-                            get: { st.enabled },
-                            set: { v in Task { await model.toggle(feature, to: v) } }
-                        ))
-                        .disabled(!model.canEdit)
-
-                        Text(feature.description)
-                            .font(Font.hq(.caption))
-                            .foregroundStyle(Color.hqLabel2)
-
-                        HStack(spacing: 8) {
-                            let defText = st.defaultEnabled ? "Default: On" : "Default: Off"
-                            Text(st.overridden ? "\(defText) · Overridden" : defText)
-                                .font(Font.hq(.caption2))
-                                .foregroundStyle(st.overridden ? Color.hqTint : Color.hqLabel3)
-                            Spacer()
-                            Button("Docs") { model.openDocs(feature.docsURL) }
-                                .font(Font.hq(.caption2))
+                Toggle("Decision Assistance", isOn: Binding(
+                    get: { model.decisionAssistance },
+                    set: { v in
+                        model.decisionAssistance = v
+                        Task {
+                            await model.patchLab(
+                                .object(["agents": .object(["defaults": .object(["experimental": .object(["decisionAssistance": .bool(v)])])])]),
+                                note: "labs: decisionAssistance"
+                            )
                         }
                     }
-                    .padding(.vertical, 2)
+                ))
+                .disabled(model.busy)
 
-                    // Native `labs-page.ts:246`: Executor picker stays visible even when Code Mode is off (per-model overrides!).
-                    if feature == .codeMode {
-                        Picker("Code Mode Executor", selection: Binding(
-                            get: { model.codeModeExecutor },
-                            set: { v in Task { await model.setCodeModeExecutor(v) } }
-                        )) {
-                            Text("Node.js (Default)").tag("node")
-                            Text("QuickJS Sandbox").tag("quickjs")
+                Toggle("Code Mode", isOn: Binding(
+                    get: { model.codeMode },
+                    set: { v in
+                        model.codeMode = v
+                        Task {
+                            await model.patchLab(
+                                .object(["tools": .object(["codeMode": .object(["enabled": v ? .string("auto") : .bool(false)])])]),
+                                note: "labs: codeMode"
+                            )
                         }
-                        .disabled(!model.canEdit)
                     }
+                ))
+                .disabled(model.busy)
+
+                if model.codeMode {
+                    Picker("Code Mode Executor", selection: Binding(
+                        get: { model.codeModeExecutor },
+                        set: { v in
+                            model.codeModeExecutor = v
+                            Task {
+                                await model.patchLab(
+                                    .object(["tools": .object(["codeMode": .object(["enabled": .string("auto"), "executor": v == "node" ? .null : .string(v)])])]),
+                                    note: "labs: codeModeExecutor"
+                                )
+                            }
+                        }
+                    )) {
+                        Text("Node.js").tag("node")
+                        Text("QuickJS Sandbox").tag("quickjs")
+                    }
+                    .disabled(model.busy)
                 }
+
+                Toggle("Tool Search", isOn: Binding(
+                    get: { model.toolSearch },
+                    set: { v in
+                        model.toolSearch = v
+                        Task {
+                            await model.patchLab(
+                                .object(["tools": .object(["toolSearch": .object(["enabled": .bool(v), "mode": .string("tools")])])]),
+                                note: "labs: toolSearch"
+                            )
+                        }
+                    }
+                ))
+                .disabled(model.busy)
+
+                Toggle("Custom Plugin UI", isOn: Binding(
+                    get: { model.customPluginUi },
+                    set: { v in
+                        model.customPluginUi = v
+                        Task {
+                            await model.patchLab(
+                                .object(["gateway": .object(["controlUi": .object(["experimental": .object(["customPlugins": .bool(v)])])])]),
+                                note: "labs: customPluginUi"
+                            )
+                        }
+                    }
+                ))
+                .disabled(model.busy)
+
+                Toggle("Host Desktop Control", isOn: Binding(
+                    get: { model.hostDesktop },
+                    set: { v in
+                        model.hostDesktop = v
+                        Task {
+                            await model.patchLab(
+                                .object(["desktop": .object(["host": .object(["enabled": .bool(v)])])]),
+                                note: "labs: hostDesktop"
+                            )
+                        }
+                    }
+                ))
+                .disabled(model.busy)
+
+                Toggle("Cloud Worker Desktop", isOn: Binding(
+                    get: { model.workerDesktop },
+                    set: { v in
+                        model.workerDesktop = v
+                        Task {
+                            await model.patchLab(
+                                .object(["cloudWorkers": .object(["desktop": .bool(v)])]),
+                                note: "labs: workerDesktop"
+                            )
+                        }
+                    }
+                ))
+                .disabled(model.busy)
             }
         }
         .hqGroupedPage()
         .refreshable { await model.load() }
-        .onOpenClawEvents(client: model.client, matching: ["config.changed"]) { _ in
-            await model.load()
-        }
     }
 }

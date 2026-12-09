@@ -1452,6 +1452,7 @@ final class OfflineEndToEndTests: XCTestCase {
     // MARK: Helpers
 
     @MainActor private func launch(reset: Bool, _ arguments: [String] = []) {
+        XCUIDevice.shared.appearance = darkSession ? .dark : .light
         let app = XCUIApplication()
         app.launchArguments = (reset ? ["-HQDebugResetAccounts", "YES"] : []) + ["-HQDebugExposeStatus", "YES"] + arguments
         if reset {

@@ -492,8 +492,8 @@ extension ReconnectShareTests {
         let asset = try #require(UIColor(named: "LaunchBackground", in: Bundle(for: AppModel.self), compatibleWith: nil))
         #expect(rgb(asset, .light) == rgb(HQPalette.page, .light))
         #expect(rgb(asset, .dark) == rgb(HQPalette.page, .dark))
-        #expect(rgb(asset, .light) == [0xFE, 0xFE, 0xFE, 255])
-        #expect(rgb(asset, .dark) == [0x0D, 0x10, 0x15, 255])
+        #expect(rgb(asset, .light) == [0xFF, 0xFF, 0xFF, 255])
+        #expect(rgb(asset, .dark) == [0x16, 0x16, 0x16, 255])
     }
 
     @Test func theLaunchScreenIsDeclaredWithTheAssets() throws {

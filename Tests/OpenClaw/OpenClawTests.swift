@@ -436,18 +436,16 @@ struct OpenClawTests {
         #expect(state.isUnread(past))
     }
 
-    @Test("Stale build-1578 cache with pinned Main chat never renders under Pinned; sessions.list uses archived:true and never includeArchived")
+    @Test("Stale build-1578 cache with pinned Main chat never renders under Pinned; sessions.list omits includeArchived on normal reads")
     @MainActor
     func staleCacheAndSessionsListParams() throws {
-        // 1. OpenClaw SessionsListParamsSchema has additionalProperties: false; archived filter is `archived`, never `includeArchived`.
+        // 1. Normal tier-0 sessions.list params must NOT send includeArchived (OpenClaw schema has additionalProperties: false).
         let normalParams = OpenClawGatewayClient.sessionsListParams(tier: 0, archivedOnly: false)
         #expect(normalParams["includeArchived"] == nil)
-        #expect(normalParams["archived"] == nil)
         #expect(normalParams["includeLastMessage"]?.bool == true)
         #expect(normalParams["includeDerivedTitles"]?.bool == true)
         let archivedParams = OpenClawGatewayClient.sessionsListParams(tier: 0, archivedOnly: true)
-        #expect(archivedParams["includeArchived"] == nil)
-        #expect(archivedParams["archived"]?.bool == true)
+        #expect(archivedParams["includeArchived"]?.bool == true)
         // Tier 2 keeps previews without rowMode; tier 3 falls back to compact params guaranteed on all OpenClaw gateways.
         let noRowModeParams = OpenClawGatewayClient.sessionsListParams(tier: 2, archivedOnly: false)
         #expect(noRowModeParams["rowMode"] == nil)
@@ -582,7 +580,7 @@ struct OpenClawTests {
         #expect(mapped.row["expires_at"]?.double == 1_774_000_999)
 
         #expect(OpenClawTranslation.openClawApprovalDecision(from: "once") == "allow-once")
-        #expect(OpenClawTranslation.openClawApprovalDecision(from: "session") == "allow-once")
+        #expect(OpenClawTranslation.openClawApprovalDecision(from: "session") == "allow-always")
         #expect(OpenClawTranslation.openClawApprovalDecision(from: "always") == "allow-always")
         #expect(OpenClawTranslation.openClawApprovalDecision(from: "deny") == "deny")
     }

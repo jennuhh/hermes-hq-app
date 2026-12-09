@@ -76,6 +76,7 @@ enum ThemeDebugHooks {
         if hostsUnitTests || defaults.bool(forKey: "HQDebugResetTheme") || defaults.bool(forKey: "HQDebugResetAccounts") {
             store.reset()
             store.setSide(.hermes)   // [openclaw-themes] Reset keeps the side (it follows the account); these start on Hermes
+            defaults.removeObject(forKey: AppearanceSetting.key)
         }
         if let side = forcedSide { store.setSide(side) }
         if let skin = defaults.string(forKey: "HQDebugSkin"), !skin.isEmpty { store.pick(skin: skin) }

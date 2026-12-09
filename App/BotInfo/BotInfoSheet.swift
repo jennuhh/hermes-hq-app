@@ -523,22 +523,6 @@ final class BotInfoModel {
         navigation.pushViewController(page, animated: true)
     }
 
-    func openDreaming() {
-        guard let navigation = host?.navigationController,
-              let app = services as? AppModel, let client = app.gateway, let account = app.account else { return }
-        let page = OpenClawDreamingScreen.make(client: client, account: account, bots: services.bots, initialAgentId: botId)
-        page.navigationItem.largeTitleDisplayMode = .never
-        navigation.pushViewController(page, animated: true)
-    }
-
-    func openMemoryWiki() {
-        guard let navigation = host?.navigationController,
-              let app = services as? AppModel, let client = app.gateway, let account = app.account else { return }
-        let page = OpenClawMemoryWikiScreen.make(client: client, account: account, bots: services.bots, initialAgentId: botId)
-        page.navigationItem.largeTitleDisplayMode = .never
-        navigation.pushViewController(page, animated: true)
-    }
-
     func newSection() {
         guard let editing else { return }
         let bot = self.bot
@@ -1143,11 +1127,7 @@ struct BotInfoModelSection: View {
             link(model.isOpenClaw ? "Skills & Tools" : "Skills", id: "bot-info.skills") { model.openSkills() }
             // UX study #190: the instructions editor, also here and not only under More › Bot Profiles.
             if model.soulAvailable { link("Instructions", id: "bot-info.soul") { model.openSoul() } }
-            if model.isOpenClaw {
-                link("Agent Files & Workspace", id: "bot-info.agent-files") { model.openAgentFiles() }
-                link("Dreaming", id: "bot-info.dreaming") { model.openDreaming() }
-                link("Memory & Wiki", id: "bot-info.memory-wiki") { model.openMemoryWiki() }
-            }
+            if model.isOpenClaw { link("Agent Files & Workspace", id: "bot-info.agent-files") { model.openAgentFiles() } }
         } footer: { HQSectionFooter {
             if model.soulAvailable { Text(BotInfoWords.instructionsFooter(botName: model.bot.name)) }
         } }

@@ -200,10 +200,21 @@ import UIKit
         applyBadge(NotificationPrefs.load().enabled ? badge.count : 0)
     }
 
+    private var badgeTask: Task<Void, Never>?
+
     private func applyBadge(_ count: Int) {
         guard count != badgeCount else { return }
         badgeCount = count
-        Task { try? await UNUserNotificationCenter.current().setBadgeCount(count) }
+        guard badgeTask == nil else { return }
+        badgeTask = Task { @MainActor [weak self] in
+            var applied = -1
+            while let self, applied != self.badgeCount {
+                let target = self.badgeCount
+                applied = target
+                try? await UNUserNotificationCenter.current().setBadgeCount(target)
+            }
+            self?.badgeTask = nil
+        }
     }
 
     // MARK: Local alerts

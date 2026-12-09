@@ -193,8 +193,12 @@ extension Notification.Name {
 
     func acquireIfNeeded(for session: StreamSpeechSession) async throws {
         guard session === self.session, session.owner != .conversation, !heldSession else { return }
-        heldSession = true
         try await AudioSessionCoordinator.shared.acquire(.speech)
+        if session === self.session {
+            heldSession = true
+        } else {
+            AudioSessionCoordinator.shared.release(.speech)
+        }
     }
 
     /// The session speaks with the iPhone's voice from here on. `tell`: the computer's voice failed (not a choice):

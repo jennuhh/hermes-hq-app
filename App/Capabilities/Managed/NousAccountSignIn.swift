@@ -79,11 +79,21 @@ final class NousAccountModel {
                 open(url)
                 let interval = max(2, started["poll_interval"]?.int ?? 5)
                 let deadline = Date().addingTimeInterval(TimeInterval(started["expires_in"]?.int ?? 900))
+                let encodedSession = session.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? session
                 while !Task.isCancelled, self.pollGeneration == generation, Date() < deadline {
                     try await Task.sleep(for: .seconds(interval))
                     guard !Task.isCancelled, self.pollGeneration == generation else { return }
-                    let poll = try JSONValue.parse(try await client.rest("GET", "/api/providers/oauth/nous/poll/\(session)",
+                    let poll: JSONValue
+                    do {
+                        poll = try JSONValue.parse(try await client.rest("GET", "/api/providers/oauth/nous/poll/\(encodedSession)",
                                                                          query: query(profile), body: nil))
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        // Transient network blip during device-code polling: retry until deadline.
+                        AppLog.swallowed("auth", "poll nous device-code sign-in", error)
+                        continue
+                    }
                     guard !Task.isCancelled, self.pollGeneration == generation else { return }
                     switch RosterText.trimmed(poll["status"]) ?? "pending" {
                     case "pending": continue

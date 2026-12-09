@@ -121,8 +121,8 @@ private final class KeyboardScrollTestSession: ChatSessionModel, ChatActivityPro
         chat.debugSendComposer()
         await settle(chat, seconds: 0.5)
 
-        // ~380 pt reply: overflows the ~284 pt keyboard-up viewport, fits comfortably in the ~600 pt keyboard-down room.
-        let mediumReply = (1...11).map { "Line \($0): concise status update." }.joined(separator: "\n")
+        // Overflows both compact (~335 pt) and classic (~284 pt) keyboard-up viewports; fits comfortably keyboard-down.
+        let mediumReply = (1...14).map { "Line \($0): concise status update." }.joined(separator: "\n")
         session.deliverReply(mediumReply)
         await settle(chat, seconds: 1.0) { chat.holdingAnchorForTests }
         #expect(chat.holdingAnchorForTests, "the medium reply engages the top hold while the keyboard is up")
@@ -279,8 +279,8 @@ private final class KeyboardScrollTestSession: ChatSessionModel, ChatActivityPro
         chat.composer.text = "Give me a medium-long list."
         chat.debugSendComposer()
         await settle(chat, seconds: 0.4)
-        // ~640 pt reply: overflows the ~590 pt keyboard-down viewport by ~40 pt (< 80 pt).
-        let barelyTallReply = (1...25).map { "Item \($0): short status line." }.joined(separator: "\n")
+        // Overflows the compact (~635 pt) keyboard-down viewport by < 80 pt.
+        let barelyTallReply = (1...27).map { "Item \($0): short status line." }.joined(separator: "\n")
         session.deliverReply(barelyTallReply)
         await settle(chat, seconds: 1.0) { chat.holdingAnchorForTests }
         #expect(chat.holdingAnchorForTests && !chat.followingForTests)

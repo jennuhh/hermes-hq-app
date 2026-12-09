@@ -333,20 +333,6 @@ import Testing
         #expect(SessionsHeaderModel.scopeTitle(projects: true, pickedProjects: ["/gone"], labels: labels, bot: nil) == "All Projects")
         #expect(SessionsHeaderModel.scopeTitle(projects: false, pickedProjects: [], labels: labels, bot: "Otto") == "Otto")
         #expect(SessionsHeaderModel.scopeTitle(projects: false, pickedProjects: [], labels: labels, bot: nil) == "All Bots")
-        // Bot scope dropdown sorts bots by urgency (Needs You -> Working -> New -> Quiet), keeping roster order within each tier.
-        let head = Head.resolve(nil, profile: "default")
-        let roster = [
-            SessionChipBot(id: "quiet1", name: "Quiet A", head: head, isWorking: false),
-            SessionChipBot(id: "new1", name: "New", head: head, isWorking: false),
-            SessionChipBot(id: "work1", name: "Working", head: head, isWorking: true),
-            SessionChipBot(id: "needs1", name: "Needs", head: head, isWorking: false),
-            SessionChipBot(id: "quiet2", name: "Quiet B", head: head, isWorking: false),
-        ]
-        let sorted = SessionsHeaderView.urgencySorted(roster, counts: [
-            "needs1": [.needsYou: 1],
-            "new1": [.new: 2],
-        ])
-        #expect(sorted.map(\.id) == ["needs1", "work1", "new1", "quiet1", "quiet2"])
     }
 
     /// [chats-projects] A tester, 2026-11-20: projects on both sides of the switch confused. Off by default, the Chats side

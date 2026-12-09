@@ -95,8 +95,8 @@ import UIKit
             let answer = await call(OnePasswordAllowWire.route + "/move/" + job, "GET", nil)
             guard !Task.isCancelled else { return }
             if answer.status == 404 { phase = .failed("Hermes restarted before this finished. Try again.", code: "gone"); return }
-            guard answer.status == 200, let now = OnePasswordAllowWire.moveJob(answer.body) else { continue }
             looks += 1
+            guard answer.status == 200, let now = OnePasswordAllowWire.moveJob(answer.body) else { continue }
             switch now.job {
             case .waiting, .moving: continue
             case .found(let matches):

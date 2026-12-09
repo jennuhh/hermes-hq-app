@@ -42,7 +42,7 @@ nonisolated struct TasksAPI: Sendable {
     /// `DELETE /tasks/{id}/made/{made}`: takes a file, link or note off the task.
     @concurrent
     func detach(_ id: String, made: String) async throws -> TodoTask {
-        try Self.task(try await PagesREST.send(client, "DELETE", path(id) + "/made/" + made))
+        try Self.task(try await PagesREST.send(client, "DELETE", path(id) + "/made/" + PagesREST.segment(made)))
     }
 
     @concurrent

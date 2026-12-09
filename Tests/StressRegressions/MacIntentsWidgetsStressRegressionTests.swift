@@ -472,7 +472,7 @@ struct MacIntentsWidgetsRuntimeTests {
             let vc = QuickActionsViewController(inSheet: true)
             #expect(vc.observers.isEmpty)
             vc.loadViewIfNeeded()
-            #expect(vc.observers.count == 9, "all 9 NotificationCenter observer tokens must be retained for deinit removal")
+            #expect(vc.observers.count == 12, "all 12 NotificationCenter observer tokens must be retained for deinit removal")
             weakVC = vc
         }
 

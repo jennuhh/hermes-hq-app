@@ -159,16 +159,22 @@ import UIKit
     }
 
     /// One pass at a time; a call while one runs makes it go round once more (a request may have come meanwhile).
+    private var againFallback = false
+
     func fetch(fallback: Bool = false) async {
         if let running {
             again = true
+            if fallback { againFallback = true }
             await running.value
             return
         }
         let task = Task { @MainActor in
+            var useFallback = fallback
             repeat {
                 again = false
-                await pass(fallback: fallback)
+                againFallback = false
+                await pass(fallback: useFallback)
+                useFallback = againFallback
             } while again
         }
         running = task

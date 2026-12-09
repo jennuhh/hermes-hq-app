@@ -930,6 +930,12 @@ actor GatewayConnection {
             socket.send(.string(RPCFrame.request(id: id, method: "client.hello", params: params))) { _ in }
             AppLog.trace("stream", "ready: resumed_handshake client.hello sent for \(sessions.count) session(s)")
             publish(payload)
+            replayTask?.cancel()
+            replayTask = Task {
+                try? await Task.sleep(for: .seconds(10))
+                guard !Task.isCancelled, self.helloCallId == id, self.socketEpoch == epoch else { return }
+                self.helloFailed(RPCError(code: -32000, message: "client.hello timed out"), epoch: epoch)
+            }
         } else {
             // [questions] `client.capabilities` is the first frame on every socket (spec 1x §2.1, replaces D1), written
             // before the replay and before any caller may use the socket.

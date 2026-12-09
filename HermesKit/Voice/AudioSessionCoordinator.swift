@@ -131,6 +131,10 @@ nonisolated enum AudioWork {
             VoiceEvents.note("audio session: \(owner.rawValue) ends the conversation")
             await endConversation?()
         }
+        if self.owner == .conversation, owner != .conversation, !owner.plays {
+            // Another conversation started while the previous one was shutting down.
+            await endConversation?()
+        }
         if let current = self.owner, current != owner {
             switch current {
             case .memoPlayback: if owner != .memoPlayback { onPlaybackPreempted?() }
@@ -163,7 +167,7 @@ nonisolated enum AudioWork {
                     try? AVAudioApplication.shared.setInputMuted(false)
                 }
             }
-            if owner == .conversation {
+            if owner == .conversation, self.owner == .conversation, self.grant == held {
                 watchRoute()
                 watchInputMute()
             }

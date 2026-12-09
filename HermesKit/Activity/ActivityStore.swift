@@ -247,6 +247,11 @@ final class ActivityObservation {
             guard processes.removeValue(forKey: runtimeId) != nil else { return }
         } else {
             guard processes[runtimeId]?.claims != claims else { return }
+            if let storedId, !storedId.isEmpty {
+                for (key, entry) in processes where key != runtimeId && entry.storedId == storedId {
+                    processes.removeValue(forKey: key)
+                }
+            }
             let version = (processes[runtimeId]?.version ?? 0) + 1
             processes[runtimeId] = ProcessState(profile: profile, storedId: storedId, claims: claims, version: version)
         }

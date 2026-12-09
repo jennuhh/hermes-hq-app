@@ -2696,6 +2696,7 @@ extension SessionsViewController {
             state.projects = []
             if state.prefs.groupBy == .project { state.prefs.groupBy = .date }
         }
+        state.hasBotStrip = !DeviceWord.isMac
         return state
     }
 
@@ -2756,6 +2757,7 @@ extension SessionsViewController {
             case .snoozed: item.state = state.prefs.showSnoozed ? .on : .off
             case .archived: item.state = state.prefs.showArchived ? .on : .off
             case .botFaces: item.state = state.prefs.botFaces ? .on : .off
+            case .botStripNames: item.state = state.prefs.botStripNames ? .on : .off
             case .projectChatsInRecent: item.state = state.prefs.projectChatsInRecent ? .on : .off
             case .showProjects: item.state = state.prefs.showProjects ? .on : .off
             default: break
@@ -3283,6 +3285,7 @@ extension SessionsViewController {
         let pickedProjects = SessionFilterWords.effectiveProjects(state)
         if headerModel.pickedProjects != pickedProjects { headerModel.pickedProjects = pickedProjects; headerChanged = true }
         if headerModel.botPicked != (state.botFilter != nil) { headerModel.botPicked = state.botFilter != nil; headerChanged = true }
+        if headerModel.botStripNames != state.prefs.botStripNames { headerModel.botStripNames = state.prefs.botStripNames; headerChanged = true }
         // [projects-switch] The Bots | Projects switch, once there are projects to show (or while they are shown).
         let showsSwitch = !state.openClaw && (pills == .projects || state.projects.contains { $0.key != SessionProjects.homeKey })   // [mac-switch] the Mac's row too
         if headerModel.showsSwitch != showsSwitch { headerModel.showsSwitch = showsSwitch; headerChanged = true }
@@ -3576,6 +3579,7 @@ extension SessionsViewController {
         }
         headerModel.onPickStatus = { [weak self] chip in self?.pickStatus(chip) }
         headerModel.onPickAll = { [weak self] in self?.pickAll() }
+        headerModel.onToggleBotStripNames = { [weak self] in self?.perform(.botStripNames, nil) }
         headerModel.onPickProject = { [weak self] key in self?.pickProject(key) }
         headerModel.onSwitch = { [weak self] pills in self?.pickPills(pills) }
         headerModel.onArchiveProject = { [weak self] key, on in

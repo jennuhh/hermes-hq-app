@@ -147,7 +147,7 @@ internal static class ProactivityBetaPane
             pollTimer.IsRepeating = true;
             pollTimer.Tick += async (_, _) =>
             {
-                if (disposed || asked != profile || ++pollTicks > 36 || AppState.Client is not { } client)
+                if (disposed || AppShutdown.Stopping || asked != profile || ++pollTicks > 36 || AppState.Client is not { } client)
                 {
                     StopPoll();
                     return;
@@ -155,7 +155,7 @@ internal static class ProactivityBetaPane
                 try
                 {
                     var fresh = await new ProactivityBetaApi(client.Session).StatusAsync(asked);
-                    if (disposed || asked != profile) return;
+                    if (disposed || AppShutdown.Stopping || asked != profile) return;
                     confirmedStatus = fresh;
                     RecomputeStatus();
                     Dispatch(RequestDraw);

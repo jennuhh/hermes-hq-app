@@ -202,11 +202,10 @@ struct OpenClawSeparationTests {
         #expect(SettingsCategory.gateway.title(isOpenClaw: false) == "Hermes")
     }
 
-    @Test("MoreSearch actions hide Hermes-only actions on OpenClaw while allowing New Agent")
+    @Test("MoreSearch actions hide Hermes-only actions on OpenClaw")
     func moreSearchActionsSeparatedByEngine() {
         let openClawActions = MoreSearch.actions(.init(writable: true, kanban: true, commandCenter: true, version: "2026.4", openClaw: true))
-        #expect(openClawActions.map(\.id) == ["new-chat", "new-bot"])
-        #expect(openClawActions.first(where: { $0.id == "new-bot" })?.title == "New Agent")
+        #expect(openClawActions.map(\.id) == ["new-chat"])
 
         let hermesActions = MoreSearch.actions(.init(writable: true, kanban: true, commandCenter: true, version: "0.24.0", openClaw: false))
         let hermesIDs = Set(hermesActions.map(\.id))

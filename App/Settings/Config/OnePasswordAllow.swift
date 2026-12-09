@@ -168,8 +168,8 @@ import UIKit
                 phase = .failed("Hermes restarted before this finished. Try again.", code: "gone")
                 return
             }
-            guard answer.status == 200, let now = OnePasswordAllowWire.job(answer.body) else { continue }
             looks += 1
+            guard answer.status == 200, let now = OnePasswordAllowWire.job(answer.body) else { continue }
             if case .choose = now.job { privateVault = OnePasswordAllowWire.privateVault(answer.body) }
             if case .done = now.job { unmoved = OnePasswordAllowWire.unmoved(answer.body) }
             if settled(now.job) { show(now.job); return }

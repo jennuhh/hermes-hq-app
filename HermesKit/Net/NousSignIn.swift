@@ -42,6 +42,7 @@ import UIKit
 
     func open(_ url: URL, userCancelled: @escaping @MainActor () -> Void) -> Bool {
         if CloudflareSignIn.needsWebView(headers) { return openCloudflare(url, userCancelled: userCancelled) }
+        guard window != nil || UIApplication.shared.connectedScenes.contains(where: { $0 is UIWindowScene }) else { return false }
         // Explicitly @Sendable (not main-actor): AuthenticationServices doesn't say which queue runs the handler, so a
         // main-actor closure would trip Swift 6's isolation check when it runs elsewhere. It hops to the main actor.
         let handler: @convention(block) @Sendable (NSURL?, NSError?) -> Void = { _, error in

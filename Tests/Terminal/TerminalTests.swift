@@ -176,7 +176,7 @@ final class TerminalConnectionTests {
     }
 
     func make() -> TerminalConnection {
-        let connection = TerminalConnection(session: String(repeating: "b", count: 32)) { [unowned self] query in
+        let connection = TerminalConnection(session: String(repeating: "b", count: 32), visibility: AppVisibility()) { [unowned self] query in
             queries.append(query)
             let socket = FakeTerminalSocket()
             sockets.append(socket)
@@ -193,7 +193,10 @@ final class TerminalConnectionTests {
         #expect(condition(), "\(what)")
     }
 
-    func since(_ index: Int) -> String? { queries[index].first { $0.name == "since" }?.value }
+    func since(_ index: Int) -> String? {
+        guard queries.indices.contains(index) else { return nil }
+        return queries[index].first { $0.name == "since" }?.value
+    }
 
     @Test func typedBeforeReadyWaitsThenGoesInOrder() async {
         let connection = make()

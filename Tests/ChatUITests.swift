@@ -331,9 +331,8 @@ struct ChatRowBuilderTests {
     }
 
     @Test func rangeBuildMatchesFullBuild() {
-        let messages: [ChatMessage] = (0..<20).map { i in
-            let step: Double = i % 5 == 0 ? 4000 : 100
-            return msg("m\(i)", i % 3 == 0 ? .assistant : .user, [.text("text \(i)")], at: Double(i) * step)
+        let messages = (0..<20).map { i in
+            msg("m\(i)", i % 3 == 0 ? .assistant : .user, [.text("text \(i)")], at: Double(i) * (i % 5 == 0 ? 4000 : 100))
         }
         let input = ChatRowBuilder.Input(messages: messages, isRunning: false, botName: "Hermes", expanded: [])
         let full = ChatRowBuilder.build(input)

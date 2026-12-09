@@ -692,10 +692,6 @@ extension MacOpenQuickly {
             guard root.pages?.moreSections().flatMap({ $0.rows() }).contains(where: { $0.id == id }) == true else { return nil }
             return (.more(id), nil)
         default:
-            if root.pages?.account?.isOpenClaw == true,
-               SettingsRootView.movedFromMore().contains(where: { $0.id == id }) {
-                return (.more(id), nil)
-            }
             return nil
         }
     }

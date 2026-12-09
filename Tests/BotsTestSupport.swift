@@ -154,6 +154,7 @@ extension SessionStoreTiming {
         t.fallbackOnScreenPoll = .seconds(3600)
         t.fallbackOffScreenPoll = .seconds(3600)
         t.readsLatest = false        // the newest-message reads have their own tests (SessionLatestTests)
+        t.readsUnreadMembership = false   // tested by SessionUnreadMembershipTests
         return t
     }
 }

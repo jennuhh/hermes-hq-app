@@ -51,28 +51,44 @@ import Testing
         #expect(project.children.last?.children.map(\.title) == ["New Project…"])
         #expect(project.children.map(\.id).prefix(2) == ["sessions.filter.project.0", "sessions.filter.project.1"])
         let show = try #require(node("sessions.filter.show", in: nodes))
-        // [sessions-fresh] Bot Faces first, on by default, under Group By Recent alone. [chats-projects] Then Projects,
-        // off by default; Project Chats in Recent (on by default) only while Projects is on.
-        #expect(show.children.map(\.title) == ["Bot Faces", "Projects", "Outside Chats", "Background Runs", "Archived"])
-        #expect(show.children.map(\.id) == ["sessions.filter.faces", "sessions.filter.projects",
+        // [sessions-fresh] Bot Faces first, on by default, under Group By Recent alone; Bot Names in Bar beside it when
+        // the Chats horizontal bot strip is shown. [chats-projects] Then Projects, off by default; Project Chats in
+        // Recent (on by default) only while Projects is on.
+        #expect(show.children.map(\.title) == ["Bot Faces", "Bot Names in Bar", "Projects", "Outside Chats", "Background Runs", "Archived"])
+        #expect(show.children.map(\.id) == ["sessions.filter.faces", "sessions.filter.botstripnames", "sessions.filter.projects",
                                             "sessions.filter.outside", "sessions.filter.runs", "sessions.filter.archived"])
-        #expect(show.children.prefix(2).map(\.checked) == [true, false] && show.children.prefix(2).allSatisfy(\.keepsOpen))
+        #expect(show.children.prefix(3).map(\.checked) == [true, true, false] && show.children.prefix(3).allSatisfy(\.keepsOpen))
         var shown = state()
         SessionFilterApply.apply(.showProjects, to: &shown, homeBot: "default")
         #expect(shown.prefs.showProjects && SessionFilterWords.filterCount(shown) == 0)
         let withProjects = try #require(node("sessions.filter.show", in: SessionFilterMenuModel.nodes(shown)))
-        #expect(withProjects.children.map(\.title).prefix(3) == ["Bot Faces", "Projects", "Project Chats in Recent"])
-        #expect(withProjects.children.prefix(3).map(\.checked) == [true, true, true] && withProjects.children.prefix(3).allSatisfy(\.keepsOpen))
+        #expect(withProjects.children.map(\.title).prefix(4) == ["Bot Faces", "Bot Names in Bar", "Projects", "Project Chats in Recent"])
+        #expect(withProjects.children.prefix(4).map(\.checked) == [true, true, true, true] && withProjects.children.prefix(4).allSatisfy(\.keepsOpen))
         SessionFilterApply.clear(&shown)
         #expect(shown.prefs.showProjects, "Clear Filters keeps Show's choices")
-        // Kept with the other choices; a file from before it reads as off (and legacy removed keys decode leniently).
+        // Kept with the other choices; a file from before it reads as off.
         #expect(try JSONDecoder().decode(SessionsViewPrefs.self, from: JSONEncoder().encode(shown.prefs)).showProjects)
-        #expect(try JSONDecoder().decode(SessionsViewPrefs.self, from: Data("{\"projectChatsInRecent\":true,\"showBotNamesInBar\":false}".utf8)).showProjects == false)
+        #expect(try JSONDecoder().decode(SessionsViewPrefs.self, from: Data("{\"projectChatsInRecent\":true}".utf8)).showProjects == false)
         let byProject = SessionFilterMenuModel.nodes(state { $0.prefs.groupBy = .project })
-        // [projects-switch] Owner 2026-11-15 ("an option to hide bot faces"): Bot Faces under Group By Project too.
+        // [projects-switch] Owner 2026-11-15 ("an option to hide bot faces"): Bot Faces under Group By Project too;
+        // Bot Names in Bar applies only to the Chats horizontal bot strip.
         #expect(node("sessions.filter.faces", in: byProject) != nil)
+        #expect(node("sessions.filter.botstripnames", in: byProject) == nil)
         #expect(node("sessions.filter.projectchats", in: byProject) == nil && node("sessions.filter.projects", in: byProject) == nil)
         #expect(node("sessions.filter.faces", in: SessionFilterMenuModel.nodes(state { $0.prefs.groupBy = .status })) == nil)
+        // Mac (no horizontal bot strip) and single-bot rosters omit Bot Names in Bar.
+        #expect(node("sessions.filter.botstripnames", in: SessionFilterMenuModel.nodes(state { $0.hasBotStrip = false })) == nil)
+        #expect(node("sessions.filter.botstripnames", in: SessionFilterMenuModel.nodes(state { $0.botCount = 1 })) == nil)
+        // Toggling Bot Names in Bar persists across Codable round-trips, defaults on for older/legacy data, and survives Clear Filters.
+        var compact = state()
+        SessionFilterApply.apply(.botStripNames, to: &compact, homeBot: "default")
+        #expect(!compact.prefs.botStripNames && SessionFilterWords.filterCount(compact) == 0)
+        #expect(node("sessions.filter.botstripnames", in: SessionFilterMenuModel.nodes(compact))?.checked == false)
+        SessionFilterApply.clear(&compact)
+        #expect(!compact.prefs.botStripNames)
+        #expect(try JSONDecoder().decode(SessionsViewPrefs.self, from: JSONEncoder().encode(compact.prefs)).botStripNames == false)
+        #expect(try JSONDecoder().decode(SessionsViewPrefs.self, from: Data("{}".utf8)).botStripNames == true)
+        #expect(try JSONDecoder().decode(SessionsViewPrefs.self, from: Data("{\"botStripNames\":false}".utf8)).botStripNames == true)
         var hidden = state()
         SessionFilterApply.apply(.projectChatsInRecent, to: &hidden, homeBot: "default")
         #expect(!hidden.prefs.projectChatsInRecent && SessionFilterWords.filterCount(hidden) == 0)
@@ -326,8 +342,8 @@ import Testing
         func show(_ group: SessionGroupBy) -> [String] {
             node("sessions.filter.show", in: SessionFilterMenuModel.nodes(state { $0.prefs.groupBy = group }))?.children.map(\.title) ?? []
         }
-        #expect(show(.project).first == "Bot Faces" && !show(.project).contains("Project Chats in Recent") && !show(.project).contains("Projects"))
-        #expect(show(.date).prefix(2) == ["Bot Faces", "Projects"] && !show(.status).contains("Bot Faces") && !show(.status).contains("Projects"))
+        #expect(show(.project).first == "Bot Faces" && !show(.project).contains("Bot Names in Bar") && !show(.project).contains("Project Chats in Recent") && !show(.project).contains("Projects"))
+        #expect(show(.date).prefix(3) == ["Bot Faces", "Bot Names in Bar", "Projects"] && !show(.status).contains("Bot Faces") && !show(.status).contains("Projects"))
         #expect(ProjectPageHeader.meta(folder: "/Users/me/code/site", branch: "main", bots: ["Otto", "Ivy"]) == "~/code/site · main · Otto, Ivy")
         #expect(ProjectPageHeader.meta(folder: "id:x/p", branch: nil, bots: ["Otto", "Ivy", "Wren", "Juno"]) == "Otto, Ivy and 2 more")
         // [project-header-repo] A linked repository's folder is the one the header says; the branch only when it is that folder's.

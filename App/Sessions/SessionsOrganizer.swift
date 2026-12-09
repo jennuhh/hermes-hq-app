@@ -87,8 +87,7 @@ extension AppModel: SessionsServices {}
                     main.append(BotMenuNode(title: "Snooze", image: "moon.zzz", kind: .submenu(presets)))
                 }
             }
-            do {
-                let customGroups = store?.openClawGroups ?? []
+            if let customGroups = store?.openClawGroups, !customGroups.isEmpty {
                 var groupItems = customGroups.map { group in
                     BotMenuNode(title: group.name, image: "folder", checked: session.openClawGroupId == group.id, kind: .action({ [weak self] in
                         self?.moveOpenClawSession(session, toGroup: group.id)
@@ -101,11 +100,6 @@ extension AppModel: SessionsServices {}
                         },
                     ])))
                 }
-                groupItems.append(BotMenuNode(title: "", kind: .inline([
-                    .action("Manage Groups…", "folder.badge.gearshape") { [weak self] in
-                        self?.openOpenClawGroupsManager()
-                    },
-                ])))
                 main.append(BotMenuNode(title: "Move to Group", image: "folder", kind: .submenu(groupItems)))
             }
             main += [

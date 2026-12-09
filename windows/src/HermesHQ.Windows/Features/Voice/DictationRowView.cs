@@ -177,6 +177,8 @@ public sealed class DictationRowView : UserControl
         if (state.Phase == DictationPhase.Starting && !state.StartingShown)
         {
             Visibility = Visibility.Collapsed;
+            _animTimer.Stop();
+            _spinner.IsActive = false;
             return;
         }
 

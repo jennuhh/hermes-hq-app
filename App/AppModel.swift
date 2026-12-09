@@ -39,8 +39,6 @@ final class AppModel: AppServices {
     /// [activity] Profiles whose chat runs a turn (a bot says Working… for a turn or a live child, §8.4).
     private var turnWorking = TurnWorking()
     private(set) var connection: ConnectionState = .connecting
-    /// Increments whenever the gateway connection leaves `.ready`, so restart watchers never miss a fast reconnect.
-    private(set) var connectionDropGeneration: UInt64 = 0
     /// [questions] The account's open approvals, questions and password prompts (spec 1x §3.2); nil under the
     /// `HQNNoServerRequests` kill switch (M1 behaviour).
     private(set) var serverRequests: ServerRequestCenter?
@@ -795,6 +793,7 @@ final class AppModel: AppServices {
         if let group = DebugHooks.sessionsGroupBy { sessions.setView { $0.groupBy = group } }
         if let project = DebugHooks.sessionsProject { sessions.setView { $0.projectFilter = [project] } }
         if let on = DebugHooks.sessionsPreview { sessions.setView { $0.recentPreview = on } }
+        if let on = DebugHooks.sessionsBotStripNames { sessions.setView { $0.botStripNames = on } }
         for key in DebugHooks.sessionsOpen { sessions.setGroupCollapsed(SessionListPipeline.projectPrefix + key, false) }
         for id in DebugHooks.sessionsFold { sessions.setGroupCollapsed(id, true) }
         if !DebugHooks.sessionsRunning.isEmpty {
@@ -1208,7 +1207,6 @@ final class AppModel: AppServices {
         }
         // [presence] The link is back: plugin sockets waiting out a back-off dial now (spec 3x-presence §11).
         if BrowserLinkRule.restored(from: connection, to: state) { browser?.linkRestored() }
-        if state != .ready { connectionDropGeneration &+= 1 }
         connection = state
         groupsHub.connectionChanged(state)            // [groups]
         offlineHub.connectionChanged(state, failure: client?.lastFailure)   // [offline] §5.1, before the headers read it

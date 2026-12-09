@@ -467,11 +467,11 @@ extension LiveGatewayClient: GatewayFileTransfers {
     }
 
     /// Begins (or keeps) the task; false when the system grants no background time.
-    func begin(expired: @escaping @Sendable () -> Void) -> Bool {
+    func begin(name: String = "Hermes HQ socket grace", expired: @escaping @Sendable () -> Void) -> Bool {
         end()
         guard !Self.quitting else { return false }
         Self.live.add(self)
-        identifier = UIApplication.shared.beginBackgroundTask(withName: "Hermes HQ socket grace") { [weak self] in
+        identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
             expired()
             MainActor.assumeIsolated { self?.end() }
         }

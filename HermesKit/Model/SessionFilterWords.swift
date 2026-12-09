@@ -219,6 +219,8 @@ nonisolated struct SessionFilterState: Hashable, Sendable {
     var openClaw = false
     /// OpenClaw gateway currently has coding/worktree sessions with repository metadata (enables Group By › Repo).
     var anyOpenClawRepo = false
+    /// Whether the horizontal bot strip is drawn on Chats (iPhone/iPad: true; Mac uses the named Bots dropdown).
+    var hasBotStrip = true
 }
 
 nonisolated enum SessionFilterWords {
@@ -412,6 +414,8 @@ nonisolated enum SessionFilterAction: Hashable, Sendable {
     case archived
     /// [sessions-fresh] Show › Bot Faces.
     case botFaces
+    /// Show › Bot Names in Bar (horizontal Chats bot strip).
+    case botStripNames
     /// Show › Project Chats in Recent.
     case projectChatsInRecent
     /// [chats-projects] Show › Projects (the Chats side's projects).
@@ -521,6 +525,9 @@ nonisolated enum SessionFilterMenuModel {
         if prefs.recentRows, (!state.openClaw || state.botCount > 1) {
             faces.append(check("sessions.filter.faces", "Bot Faces", prefs.botFaces, .botFaces, symbol: "face.smiling"))
         }
+        if state.hasBotStrip, state.botCount > 1, prefs.pills == .bots {
+            faces.append(check("sessions.filter.botstripnames", "Bot Names in Bar", prefs.botStripNames, .botStripNames, symbol: "person.text.rectangle"))
+        }
         // [chats-projects] Projects (off by default) brings the projects back above Recent; Project Chats in Recent
         // shows only while it is on (with no projects above it, Recent holds every chat whatever it says).
         if !state.openClaw, SessionListPipeline.isFresh(prefs) {
@@ -589,6 +596,7 @@ nonisolated enum SessionFilterApply {
         case .snoozed: state.prefs.showSnoozed.toggle()
         case .archived: state.prefs.showArchived.toggle()
         case .botFaces: state.prefs.botFaces.toggle()
+        case .botStripNames: state.prefs.botStripNames.toggle()
         case .projectChatsInRecent: state.prefs.projectChatsInRecent.toggle()
         case .showProjects: state.prefs.showProjects.toggle()
         case .clear: clear(&state)

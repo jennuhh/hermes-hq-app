@@ -117,7 +117,7 @@ class DirectComposerTests(unittest.TestCase):
             'void Install() { var opening = _ctx; var ctx = opening;', line(self.page, '_composerFit = new('),
             line(self.page, 'opening.SetModelChip ='), line(self.controller, 'ctx.ComposerKeys.Add(OnKey)'), '}',
             'record Args(string Title); public void Title(string title) { var args = new Args(title);',
-            line(self.page, '_composerFit.SetTitle('), '}',
+            line(self.page, '_composerFit.SetTitle(args.Title)'), '}',
             'public void Model(string? name, bool options = false) { _c.Options = options ? new() : null;',
             'var current = (Id: name == null ? "" : "fixture", Name: name ?? "");', line(self.controller, '_ctx.SetModelChip('), '}',
             method(self.controller, 'private static bool Down(VirtualKey key)'),

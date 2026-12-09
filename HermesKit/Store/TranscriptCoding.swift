@@ -124,8 +124,9 @@ nonisolated struct TranscriptEntry: Sendable, Equatable {
     /// "HQT5" (log study 2026-10-28): a message's meta ends with the highest row it covers. An HQT3/HQT4 file still
     /// reads (no last row); a build that knows only HQT4 reads an HQT5 file as a miss.
     /// HQT6 retains structured helper report ownership (message flag bit 4). Older entries still read safely.
-    static let magic: [UInt8] = Array("HQT6".utf8)
-    static let readableMagics: [[UInt8]] = [Array("HQT3".utf8), Array("HQT4".utf8), Array("HQT5".utf8), Array("HQT6".utf8)]
+    /// HQT7 retains `latestTimestamp` (message flag bit 16) for multi-row assistant messages.
+    static let magic: [UInt8] = Array("HQT7".utf8)
+    static let readableMagics: [[UInt8]] = [Array("HQT3".utf8), Array("HQT4".utf8), Array("HQT5".utf8), Array("HQT6".utf8), Array("HQT7".utf8)]
 
     func encoded() -> Data {
         var w = BinaryWriter(capacity: 8192)
@@ -150,7 +151,7 @@ nonisolated struct TranscriptEntry: Sendable, Equatable {
         messages.reserveCapacity(count)
         var meta: [String: MessageMeta] = [:]
         for _ in 0..<count {
-            let (m, mm) = try read(&r, hasLastRow: head == Array("HQT5".utf8) || head == magic)
+            let (m, mm) = try read(&r, hasLastRow: head != Array("HQT3".utf8) && head != Array("HQT4".utf8))
             messages.append(m)
             if let mm { meta[m.id] = mm }
         }
@@ -174,9 +175,10 @@ nonisolated struct TranscriptEntry: Sendable, Equatable {
         w.optionalInt(m.rowId)
         let reacted = !m.reactions.isEmpty || m.reactionRow != nil
         let scheduledWake = m.role == .system && m.job != nil
-        w.byte((m.interrupted ? 1 : 0) | (reacted ? 2 : 0) | (m.helperReport != nil ? 4 : 0) | (scheduledWake ? 8 : 0))
+        w.byte((m.interrupted ? 1 : 0) | (reacted ? 2 : 0) | (m.helperReport != nil ? 4 : 0) | (scheduledWake ? 8 : 0) | (m.latestTimestamp != nil ? 16 : 0))
         w.optionalString(m.error)
         if let report = m.helperReport { w.json(report.json) }
+        if let latest = m.latestTimestamp { w.double(latest.timeIntervalSince1970) }
         if reacted {
             w.varint(UInt64(m.reactions.count))
             for r in m.reactions { w.string(r.emoji); w.string(r.author); w.optionalDouble(r.at) }
@@ -244,6 +246,7 @@ nonisolated struct TranscriptEntry: Sendable, Equatable {
         let flags = try r.byte()
         let error = try r.optionalString()
         let helperReport = flags & 4 != 0 ? HelperReport(json: try r.json()) : nil
+        let latestTimestamp = flags & 16 != 0 ? Date(timeIntervalSince1970: try r.double()) : nil
         var reactions: [MessageReaction] = []
         var reactionRow: Int?
         if flags & 2 != 0 {
@@ -277,6 +280,7 @@ nonisolated struct TranscriptEntry: Sendable, Equatable {
         message.interrupted = flags & 1 != 0
         message.error = error
         message.helperReport = helperReport
+        message.latestTimestamp = latestTimestamp
         message.reactions = reactions
         message.reactionRow = reactionRow
         if role == .system, flags & 8 != 0 { message.job = message.plainText }

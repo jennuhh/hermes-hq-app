@@ -511,7 +511,7 @@ final class PagesTabs {
             .filter { $0.card == nil && TabChoice.pageIDs.contains($0.id) && !chosen.contains($0.id) && !tools.contains($0.id) }.map(\.id)
         let extraToolPages = account?.isOpenClaw == true
             ? [
-                "openclaw-workboard", "openclaw-dreaming", "openclaw-memory", "openclaw-memory-import", "openclaw-skill-workshop", "openclaw-dashboards", "openclaw-activity",
+                "openclaw-workboard", "openclaw-dreaming", "openclaw-skill-workshop", "openclaw-dashboards", "openclaw-activity",
                 "openclaw-skills", "openclaw-plugins", "openclaw-mcp", "messaging", "command-center",
                 "openclaw-models", "openclaw-labs", "openclaw-debug",
             ]
