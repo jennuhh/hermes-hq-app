@@ -204,7 +204,8 @@ public static class PluginUpdateReminder
     public static void Report(string account, string profile, IEnumerable<PluginInfo> list)
     {
         if (string.IsNullOrEmpty(account) || string.IsNullOrEmpty(profile)) return;
-        var items = list.Where(Counts).Select(p => new Item(p.Name, p.Version, p.NewVersion)).ToList();
+        var all = list as IList<PluginInfo> ?? list.ToList();
+        var items = all.Where(Counts).Select(p => new Item(p.Name, p.Version, p.NewVersion)).ToList();
         var fire = false;
         lock (Gate)
         {
@@ -217,6 +218,10 @@ public static class PluginUpdateReminder
             if (items.Count == 0) _saved.Items.Remove(profile);
             else _saved.Items[profile] = items;
             _saved.ReadMs[profile] = _now().ToUnixTimeMilliseconds();
+            foreach (var p in all)
+            {
+                if (!p.UpdateAvailable) _saved.Computer.Remove(p.Name);
+            }
             SaveStateLocked(account, _saved);
             var after = ComputeNamesLocked(_saved);
             fire = !before.SequenceEqual(after, StringComparer.Ordinal);
@@ -279,6 +284,41 @@ public static class PluginUpdateReminder
     {
         lock (Gate)
             return _saved.Computer.TryGetValue(name, out var held) && string.Equals(held, to ?? "", StringComparison.Ordinal);
+    }
+
+    /// Clears cached computer-only holds (all of them when `names` is null, or only the named plugins).
+    public static void ClearNeedsComputer(string account, IEnumerable<string>? names = null)
+    {
+        if (string.IsNullOrEmpty(account)) return;
+        var fire = false;
+        lock (Gate)
+        {
+            if (account != _account)
+            {
+                _account = account;
+                _saved = LoadStateLocked(account);
+            }
+            if (_saved.Computer.Count == 0) return;
+            var before = ComputeNamesLocked(_saved);
+            var changed = false;
+            if (names == null)
+            {
+                _saved.Computer.Clear();
+                changed = true;
+            }
+            else
+            {
+                foreach (var name in names)
+                {
+                    if (_saved.Computer.Remove(name)) changed = true;
+                }
+            }
+            if (!changed) return;
+            SaveStateLocked(account, _saved);
+            var after = ComputeNamesLocked(_saved);
+            fire = !before.SequenceEqual(after, StringComparer.Ordinal);
+        }
+        if (fire) Changed?.Invoke();
     }
 
     /// True if `profile` was read within `Keep` (timestamps ahead of the clock count as stale).
