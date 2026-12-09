@@ -74,72 +74,41 @@ public sealed partial class ChatPage : Page
         if (glass)
         {
             HeaderBar.BorderThickness = new Thickness(0);
-            HeaderBar.Background = new SolidColorBrush(Features.Settings.ThemeService.ToColor(
-                dark ? Rgba.Hex(0x1A1726, 0.28) : Rgba.White.Alpha(0.22)));
+            HeaderBar.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.Header, dark);
             TitleText.Foreground = new SolidColorBrush(Features.Settings.ThemeService.ToColor(
                 dark ? Rgba.Hex(0xF0E9FA) : Rgba.Hex(0x342A4A)));
 
-            ComposerBox.CornerRadius = new CornerRadius(24);
+            ComposerBox.CornerRadius = new CornerRadius(26);
             ComposerBox.Padding = new Thickness(12, 7, 10, 7);
-            ComposerBox.BorderThickness = new Thickness(1.25);
-
-            var composerFill = new LinearGradientBrush
-            {
-                StartPoint = new Windows.Foundation.Point(0.2, 0),
-                EndPoint = new Windows.Foundation.Point(0.8, 1),
-            };
-            if (dark)
-            {
-                composerFill.GradientStops.Add(new GradientStop { Offset = 0.0, Color = Features.Settings.ThemeService.ToColor(Rgba.Hex(0x362D54, 0.84)) });
-                composerFill.GradientStops.Add(new GradientStop { Offset = 1.0, Color = Features.Settings.ThemeService.ToColor(Rgba.Hex(0x292240, 0.78)) });
-            }
-            else
-            {
-                composerFill.GradientStops.Add(new GradientStop { Offset = 0.0, Color = Features.Settings.ThemeService.ToColor(Rgba.White.Alpha(0.88)) });
-                composerFill.GradientStops.Add(new GradientStop { Offset = 0.5, Color = Features.Settings.ThemeService.ToColor(Rgba.Hex(0xFBF8FF, 0.82)) });
-                composerFill.GradientStops.Add(new GradientStop { Offset = 1.0, Color = Features.Settings.ThemeService.ToColor(Rgba.Hex(0xF6EFFD, 0.76)) });
-            }
-            ComposerBox.Background = composerFill;
-
-            var composerEdge = new LinearGradientBrush
-            {
-                StartPoint = new Windows.Foundation.Point(0.5, 0),
-                EndPoint = new Windows.Foundation.Point(0.5, 1),
-            };
-            if (dark)
-            {
-                composerEdge.GradientStops.Add(new GradientStop { Offset = 0.0, Color = Features.Settings.ThemeService.ToColor(Rgba.Hex(0xF5EEFF, 0.40)) });
-                composerEdge.GradientStops.Add(new GradientStop { Offset = 0.35, Color = Features.Settings.ThemeService.ToColor(Rgba.Hex(0xE8DCFF, 0.16)) });
-                composerEdge.GradientStops.Add(new GradientStop { Offset = 1.0, Color = Features.Settings.ThemeService.ToColor(Rgba.Hex(0x0E0A1A, 0.30)) });
-            }
-            else
-            {
-                composerEdge.GradientStops.Add(new GradientStop { Offset = 0.0, Color = Features.Settings.ThemeService.ToColor(Rgba.White.Alpha(0.96)) });
-                composerEdge.GradientStops.Add(new GradientStop { Offset = 0.4, Color = Features.Settings.ThemeService.ToColor(Rgba.White.Alpha(0.56)) });
-                composerEdge.GradientStops.Add(new GradientStop { Offset = 1.0, Color = Features.Settings.ThemeService.ToColor(Rgba.Hex(0xC4B3E6, 0.36)) });
-            }
-            ComposerBox.BorderBrush = composerEdge;
+            ComposerBox.BorderThickness = new Thickness(1.35);
+            ComposerBox.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.Composer, dark);
+            ComposerBox.BorderBrush = LiquidGlass.PrismaticRimBrush(dark, accent: true);
             ComposerBox.Shadow = new ThemeShadow();
-            ComposerBox.Translation = new System.Numerics.Vector3(0, 0, 18);
+            ComposerBox.Translation = new System.Numerics.Vector3(0, 0, 22);
+            LiquidGlass.AttachCursorGlint(ComposerBox, ComposerRow, dark, new CornerRadius(20), enabled: true);
 
-            ComposerModel.Background = new SolidColorBrush(Features.Settings.ThemeService.ToColor(
-                dark ? Rgba.Hex(0x3E345E, 0.78) : Rgba.Hex(0xEFE6FA, 0.84)));
-            ComposerModel.BorderBrush = new SolidColorBrush(Features.Settings.ThemeService.ToColor(
-                dark ? Rgba.Hex(0x645391, 0.48) : Rgba.Hex(0xD5C5EE, 0.65)));
+            ComposerModel.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.Chip, dark);
+            ComposerModel.BorderBrush = LiquidGlass.PrismaticRimBrush(dark);
             ComposerModel.BorderThickness = new Thickness(1);
             ComposerModel.CornerRadius = new CornerRadius(14);
             ComposerModel.Foreground = new SolidColorBrush(Features.Settings.ThemeService.ToColor(
                 dark ? Rgba.Hex(0xDFD5F8) : Rgba.Hex(0x4A3D6B)));
+            LiquidGlass.AttachSpring(ComposerModel, 1.035f, 0.95f);
 
             SendButton.Background = new SolidColorBrush(Features.Settings.ThemeService.ToColor(
                 dark ? Rgba.Hex(0xA98CE8) : Rgba.Hex(0x9578D6)));
-            SendButton.BorderThickness = new Thickness(0);
+            SendButton.BorderBrush = LiquidGlass.PrismaticRimBrush(dark, accent: true);
+            SendButton.BorderThickness = new Thickness(1);
+            SendButton.Shadow = new ThemeShadow();
+            SendButton.Translation = new System.Numerics.Vector3(0, 0, 10);
+            LiquidGlass.AttachSpring(SendButton, 1.06f, 0.92f);
         }
         else
         {
             HeaderBar.BorderThickness = new Thickness(0, 0, 0, 1);
             HeaderBar.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             TitleText.ClearValue(TextBlock.ForegroundProperty);
+            LiquidGlass.AttachCursorGlint(ComposerBox, ComposerRow, dark, default, enabled: false);
 
             ComposerBox.CornerRadius = new CornerRadius(state.DesktopLook
                 ? state.ShapeRadius(ShapeRole.Field, 18)
@@ -157,7 +126,10 @@ public sealed partial class ChatPage : Page
             ComposerModel.ClearValue(Control.ForegroundProperty);
 
             SendButton.ClearValue(Control.BackgroundProperty);
+            SendButton.ClearValue(Control.BorderBrushProperty);
             SendButton.ClearValue(Control.BorderThicknessProperty);
+            SendButton.Shadow = null;
+            SendButton.Translation = default;
         }
 
         Background = Features.Settings.BackdropPainter.CreateBrush(BackdropPlace.Chats)

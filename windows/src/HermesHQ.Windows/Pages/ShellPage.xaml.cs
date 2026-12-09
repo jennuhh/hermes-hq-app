@@ -1125,6 +1125,25 @@ public sealed partial class ShellPage : Page
         }
     }
 
+    private void ApplyPopOutDropZoneLook()
+    {
+        if (LiquidGlass.IsActive)
+        {
+            var dark = ThemeService.Dark;
+            PopOutDropZone.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.Pill, dark);
+            PopOutDropZone.BorderBrush = LiquidGlass.PrismaticRimBrush(dark, accent: true);
+            PopOutDropZone.Shadow = new Microsoft.UI.Xaml.Media.ThemeShadow();
+            PopOutDropZone.Translation = new System.Numerics.Vector3(0, 0, 18);
+        }
+        else
+        {
+            PopOutDropZone.Background = ThemeBrushes.Get("HQSoftCardBrush");
+            PopOutDropZone.BorderBrush = ThemeBrushes.Get("AccentFillColorDefaultBrush");
+            PopOutDropZone.Shadow = null;
+            PopOutDropZone.Translation = default;
+        }
+    }
+
     private void OnPlaceDragStateChanged(string? placeId)
     {
         if (_detached || AppShutdown.Stopping) return;
@@ -1133,8 +1152,7 @@ public sealed partial class ShellPage : Page
             if (_detached || AppShutdown.Stopping) return;
             var active = !string.IsNullOrEmpty(placeId);
             PopOutDropZone.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
-            if (!active)
-                PopOutDropZone.Background = ThemeBrushes.Get("HQSoftCardBrush");
+            ApplyPopOutDropZoneLook();
         });
     }
 
@@ -1154,14 +1172,11 @@ public sealed partial class ShellPage : Page
         e.Handled = true;
     }
 
-    private void PopOutDropZone_DragLeave(object sender, DragEventArgs e)
-    {
-        PopOutDropZone.Background = ThemeBrushes.Get("HQSoftCardBrush");
-    }
+    private void PopOutDropZone_DragLeave(object sender, DragEventArgs e) => ApplyPopOutDropZoneLook();
 
     private void PopOutDropZone_Drop(object sender, DragEventArgs e)
     {
-        PopOutDropZone.Background = ThemeBrushes.Get("HQSoftCardBrush");
+        ApplyPopOutDropZoneLook();
         PopOutDropZone.Visibility = Visibility.Collapsed;
         var placeId = PlaceWindow.ActiveDragPlaceId;
         var tabId = PlaceWindow.ActiveDragTabId;

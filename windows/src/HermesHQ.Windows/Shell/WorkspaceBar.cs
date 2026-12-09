@@ -386,7 +386,8 @@ public sealed partial class WorkspaceBar : Grid
         grid.Children.Add(closeBtn);
         host.Child = grid;
 
-        var pill = new TabPill(tab, host, selectBtn, closeBtn, closeIcon, titleBlock, icon, dot);
+        var pill = new TabPill(tab, host, selectBtn, closeBtn, closeIcon, titleBlock, icon, dot, grid);
+        LiquidGlass.AttachSpring(host, 1.026f, 0.955f);
         host.PointerEntered += (_, _) => { pill.Hovered = true; ColorPill(pill); };
         host.PointerExited += (_, _) => { pill.Hovered = false; ColorPill(pill); };
         ColorPill(pill);
@@ -501,6 +502,7 @@ public sealed partial class WorkspaceBar : Grid
         AutomationProperties.SetAutomationId(btn, automationId);
         ToolTipService.SetToolTip(btn, tooltip);
         btn.Click += (_, _) => onClick();
+        LiquidGlass.AttachSpring(btn, 1.06f, 0.92f);
         return btn;
     }
 
@@ -558,8 +560,23 @@ public sealed partial class WorkspaceBar : Grid
         pill.CloseIcon.Foreground = ThemeBrushes.Get("HQLabel2Brush");
         pill.CloseButton.Opacity = (pill.Hovered || active) ? 0.85 : 0;
 
-        if (active)
+        var radius = ThemeService.State.ShapeRadius(ShapeRole.Control, 9);
+        var liquid = LiquidGlass.IsActive;
+        LiquidGlass.AttachCursorGlint(pill.Host, pill.GlintHost, dark, new CornerRadius(radius), enabled: liquid);
+
+        if (active && liquid)
         {
+            pill.Host.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.Chip, dark);
+            pill.Host.BorderBrush = LiquidGlass.PrismaticRimBrush(dark, accent: true);
+            pill.Host.BorderThickness = new Thickness(1.2);
+            pill.Host.Shadow = new ThemeShadow();
+            pill.Host.Translation = new System.Numerics.Vector3(0, 0, 12);
+        }
+        else if (active)
+        {
+            pill.Host.BorderThickness = new Thickness(1);
+            pill.Host.Shadow = null;
+            pill.Host.Translation = default;
             pill.Host.Background = new SolidColorBrush(dark
                 ? Color.FromArgb((byte)Math.Round(255 * 0.12), 255, 255, 255)
                 : Color.FromArgb((byte)Math.Round(255 * 0.78), 255, 255, 255));
@@ -569,6 +586,9 @@ public sealed partial class WorkspaceBar : Grid
         }
         else if (pill.Hovered)
         {
+            pill.Host.BorderThickness = new Thickness(1);
+            pill.Host.Shadow = null;
+            pill.Host.Translation = default;
             pill.Host.Background = new SolidColorBrush(dark
                 ? Color.FromArgb((byte)Math.Round(255 * 0.07), 255, 255, 255)
                 : Color.FromArgb((byte)Math.Round(255 * 0.045), 0, 0, 0));
@@ -576,6 +596,9 @@ public sealed partial class WorkspaceBar : Grid
         }
         else
         {
+            pill.Host.BorderThickness = new Thickness(1);
+            pill.Host.Shadow = null;
+            pill.Host.Translation = default;
             pill.Host.Background = new SolidColorBrush(Colors.Transparent);
             pill.Host.BorderBrush = new SolidColorBrush(Colors.Transparent);
         }
@@ -589,7 +612,8 @@ public sealed partial class WorkspaceBar : Grid
         FontIcon closeIcon,
         TextBlock title,
         FontIcon? icon,
-        Ellipse? dot)
+        Ellipse? dot,
+        Grid glintHost)
     {
         public WorkspaceBarTab Tab { get; } = tab;
         public Border Host { get; } = host;
@@ -599,6 +623,7 @@ public sealed partial class WorkspaceBar : Grid
         public TextBlock Title { get; } = title;
         public FontIcon? Icon { get; } = icon;
         public Ellipse? Dot { get; } = dot;
+        public Grid GlintHost { get; } = glintHost;
         public bool Hovered { get; set; }
     }
 }

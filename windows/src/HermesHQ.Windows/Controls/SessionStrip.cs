@@ -359,7 +359,7 @@ public sealed class SessionStrip : UserControl
         var pillCorner = new CornerRadius(glass ? 10 : ThemeService.State.DesktopLook ? 5 : 6);
         var restFill = entry.Current
             ? (glass
-                ? new SolidColorBrush(ThemeService.ToColor(dark ? Rgba.Hex(0x443968, 0.82) : Rgba.White.Alpha(0.88)))
+                ? LiquidGlass.BackdropBrush(LiquidGlassKind.Chip, dark)
                 : CurrentTabFill())
             : new SolidColorBrush(Colors.Transparent);
         var pill = new Border
@@ -367,9 +367,9 @@ public sealed class SessionStrip : UserControl
             Child = row,
             CornerRadius = pillCorner,
             Background = restFill,
-            BorderThickness = new Thickness(glass && entry.Current ? 1 : 0),
+            BorderThickness = new Thickness(glass && entry.Current ? 1.1 : 0),
             BorderBrush = glass && entry.Current
-                ? new SolidColorBrush(ThemeService.ToColor(dark ? Rgba.Hex(0x7E69B5, 0.48) : Rgba.Hex(0xD7C7F2, 0.65)))
+                ? LiquidGlass.PrismaticRimBrush(dark, accent: true)
                 : null,
             Margin = new Thickness(1, 3, 1, 3),
             Padding = new Thickness(glass ? 10 : 8, 3, glass ? 10 : 8, 3),
@@ -404,6 +404,8 @@ public sealed class SessionStrip : UserControl
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch,
         };
+
+        if (glass) LiquidGlass.AttachSpring(button, 1.028f, 0.955f);
 
         if (!entry.Current)
         {
@@ -569,16 +571,20 @@ public sealed class SessionStrip : UserControl
             _frame.HorizontalAlignment = HorizontalAlignment.Stretch;
             _frame.Margin = new Thickness(12, 2, 12, 6);
             _frame.Padding = new Thickness(8, 2, 8, 2);
-            _frame.CornerRadius = new CornerRadius(14);
-            _frame.BorderThickness = new Thickness(1);
-            _frame.Background = new SolidColorBrush(ThemeService.ToColor(
-                dark ? Rgba.Hex(0x28213D, 0.52) : Rgba.White.Alpha(0.46)));
-            _frame.BorderBrush = new SolidColorBrush(ThemeService.ToColor(
-                dark ? Rgba.Hex(0xE8DCFF, 0.18) : Rgba.White.Alpha(0.68)));
+            _frame.CornerRadius = new CornerRadius(16);
+            _frame.BorderThickness = new Thickness(1.25);
+            _frame.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.Pill, dark);
+            _frame.BorderBrush = LiquidGlass.PrismaticRimBrush(dark);
+            _frame.Shadow = new ThemeShadow();
+            _frame.Translation = new System.Numerics.Vector3(0, 0, 16);
+            if (_frame.Child is Panel panel)
+                LiquidGlass.AttachCursorGlint(_frame, panel, dark, new CornerRadius(14), enabled: true);
             _leftRule.Opacity = _rightRule.Opacity = 0.35;
         }
         else
         {
+            if (_frame.Child is Panel panel)
+                LiquidGlass.AttachCursorGlint(_frame, panel, dark, default, enabled: false);
             _frame.MaxWidth = double.PositiveInfinity;
             _frame.Margin = new Thickness(0);
             _frame.Padding = new Thickness(8, 0, 10, 0);
@@ -586,6 +592,8 @@ public sealed class SessionStrip : UserControl
             _frame.BorderThickness = new Thickness(0, 0, 0, 1);
             _frame.Background = null;
             _frame.BorderBrush = ThemeBrushes.Get("CardStrokeColorDefaultBrush");
+            _frame.Shadow = null;
+            _frame.Translation = default;
             _leftRule.Opacity = _rightRule.Opacity = 1.0;
         }
     }

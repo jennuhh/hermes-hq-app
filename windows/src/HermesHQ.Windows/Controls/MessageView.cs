@@ -573,86 +573,16 @@ public sealed partial class MessageView : ContentControl
 
         if (style == BubbleStyle.Glass)
         {
-            // Liquid Glass: luminous translucent frosted fill with a glossy top-to-bottom specular sheen,
-            // crisp top-edge highlight border, and soft hovering elevation over the ombré backdrop.
-            var glassFill = new LinearGradientBrush
-            {
-                StartPoint = new Windows.Foundation.Point(0.2, 0),
-                EndPoint = new Windows.Foundation.Point(0.8, 1),
-            };
-            if (dark)
-            {
-                if (mine)
-                {
-                    glassFill.GradientStops.Add(new GradientStop { Offset = 0.0, Color = ThemeService.ToColor(Rgba.Hex(0x6D54A6, 0.86)) });
-                    glassFill.GradientStops.Add(new GradientStop { Offset = 0.5, Color = ThemeService.ToColor(Rgba.Hex(0x57418A, 0.80)) });
-                    glassFill.GradientStops.Add(new GradientStop { Offset = 1.0, Color = ThemeService.ToColor(Rgba.Hex(0x694580, 0.76)) });
-                }
-                else
-                {
-                    glassFill.GradientStops.Add(new GradientStop { Offset = 0.0, Color = ThemeService.ToColor(Rgba.Hex(0x362D54, 0.82)) });
-                    glassFill.GradientStops.Add(new GradientStop { Offset = 0.5, Color = ThemeService.ToColor(Rgba.Hex(0x2A2342, 0.76)) });
-                    glassFill.GradientStops.Add(new GradientStop { Offset = 1.0, Color = ThemeService.ToColor(Rgba.Hex(0x241E3A, 0.72)) });
-                }
-            }
-            else
-            {
-                if (mine)
-                {
-                    glassFill.GradientStops.Add(new GradientStop { Offset = 0.0, Color = ThemeService.ToColor(Rgba.Hex(0xDDD0FB, 0.92)) });
-                    glassFill.GradientStops.Add(new GradientStop { Offset = 0.5, Color = ThemeService.ToColor(Rgba.Hex(0xCEBCF8, 0.88)) });
-                    glassFill.GradientStops.Add(new GradientStop { Offset = 1.0, Color = ThemeService.ToColor(Rgba.Hex(0xE3CAF0, 0.85)) });
-                }
-                else
-                {
-                    glassFill.GradientStops.Add(new GradientStop { Offset = 0.0, Color = ThemeService.ToColor(Rgba.White.Alpha(0.88)) });
-                    glassFill.GradientStops.Add(new GradientStop { Offset = 0.45, Color = ThemeService.ToColor(Rgba.Hex(0xFDFBFF, 0.80)) });
-                    glassFill.GradientStops.Add(new GradientStop { Offset = 1.0, Color = ThemeService.ToColor(Rgba.Hex(0xF8F3FD, 0.74)) });
-                }
-            }
-
-            var glassEdge = new LinearGradientBrush
-            {
-                StartPoint = new Windows.Foundation.Point(0.5, 0),
-                EndPoint = new Windows.Foundation.Point(0.5, 1),
-            };
-            if (dark)
-            {
-                if (mine)
-                {
-                    glassEdge.GradientStops.Add(new GradientStop { Offset = 0.0, Color = ThemeService.ToColor(Rgba.Hex(0xF5EEFF, 0.46)) });
-                    glassEdge.GradientStops.Add(new GradientStop { Offset = 0.35, Color = ThemeService.ToColor(Rgba.Hex(0xDFD0FF, 0.20)) });
-                    glassEdge.GradientStops.Add(new GradientStop { Offset = 1.0, Color = ThemeService.ToColor(Rgba.Hex(0x100B1E, 0.30)) });
-                }
-                else
-                {
-                    glassEdge.GradientStops.Add(new GradientStop { Offset = 0.0, Color = ThemeService.ToColor(Rgba.Hex(0xF5EEFF, 0.34)) });
-                    glassEdge.GradientStops.Add(new GradientStop { Offset = 0.35, Color = ThemeService.ToColor(Rgba.Hex(0xE8DCFF, 0.14)) });
-                    glassEdge.GradientStops.Add(new GradientStop { Offset = 1.0, Color = ThemeService.ToColor(Rgba.Hex(0x0E0A1A, 0.28)) });
-                }
-            }
-            else
-            {
-                if (mine)
-                {
-                    glassEdge.GradientStops.Add(new GradientStop { Offset = 0.0, Color = ThemeService.ToColor(Rgba.White.Alpha(0.90)) });
-                    glassEdge.GradientStops.Add(new GradientStop { Offset = 0.4, Color = ThemeService.ToColor(Rgba.Hex(0xC7B1EC, 0.48)) });
-                    glassEdge.GradientStops.Add(new GradientStop { Offset = 1.0, Color = ThemeService.ToColor(Rgba.Hex(0x9F84D6, 0.36)) });
-                }
-                else
-                {
-                    glassEdge.GradientStops.Add(new GradientStop { Offset = 0.0, Color = ThemeService.ToColor(Rgba.White.Alpha(0.96)) });
-                    glassEdge.GradientStops.Add(new GradientStop { Offset = 0.35, Color = ThemeService.ToColor(Rgba.White.Alpha(0.55)) });
-                    glassEdge.GradientStops.Add(new GradientStop { Offset = 1.0, Color = ThemeService.ToColor(Rgba.Hex(0xC7BAE4, 0.32)) });
-                }
-            }
-            box.Background = glassFill;
-            box.BorderBrush = glassEdge;
-            box.BorderThickness = new Thickness(1.25);
+            // Liquid Glass: live GPU backdrop blur + chromatic specular bezel + depth elevation over the ombré backdrop.
+            box.Background = HermesHQ.Shell.LiquidGlass.BackdropBrush(
+                mine ? HermesHQ.Shell.LiquidGlassKind.UserBubble : HermesHQ.Shell.LiquidGlassKind.AssistantBubble,
+                dark);
+            box.BorderBrush = HermesHQ.Shell.LiquidGlass.PrismaticRimBrush(dark, accent: mine);
+            box.BorderThickness = new Thickness(1.35);
             box.Padding = mine ? new Thickness(16, 10, 16, 10) : new Thickness(20, 14, 20, 14);
-            box.CornerRadius = new CornerRadius(Math.Max(18, ChatBubbles.MessageCorner(state)));
+            box.CornerRadius = new CornerRadius(Math.Max(20, ChatBubbles.MessageCorner(state)));
             box.Shadow = new ThemeShadow();
-            box.Translation = new System.Numerics.Vector3(0, 0, mine ? 16 : 14);
+            box.Translation = new System.Numerics.Vector3(0, 0, mine ? 20 : 16);
             var topGap = lane.Margin.Top <= ChatVisualTokens.RunGap + 0.5 ? 6 : 14;
             lane.Margin = new Thickness(lane.Margin.Left, topGap, lane.Margin.Right, lane.Margin.Bottom);
             var inkColor = dark

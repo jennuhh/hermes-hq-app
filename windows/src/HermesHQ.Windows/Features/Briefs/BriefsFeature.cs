@@ -240,13 +240,17 @@ public static class BriefsFeature
             grid.Children.Add(openBtn);
             grid.Children.Add(dismissBtn);
 
+            var liquid = LiquidGlass.IsActive;
+            var dark = HermesHQ.Features.Settings.ThemeService.Dark;
             var card = new Border
             {
                 CornerRadius = new CornerRadius(14),
                 Padding = new Thickness(6, 4, 6, 4),
-                Background = ThemeBrushes.Get("HQSoftCardBrush"),
-                BorderBrush = ThemeBrushes.Get("HQSoftCardStrokeBrush"),
-                BorderThickness = new Thickness(1),
+                Background = liquid ? LiquidGlass.BackdropBrush(LiquidGlassKind.Pill, dark) : ThemeBrushes.Get("HQSoftCardBrush"),
+                BorderBrush = liquid ? LiquidGlass.PrismaticRimBrush(dark, accent: true) : ThemeBrushes.Get("HQSoftCardStrokeBrush"),
+                BorderThickness = new Thickness(liquid ? 1.25 : 1),
+                Shadow = liquid ? new ThemeShadow() : null,
+                Translation = liquid ? new System.Numerics.Vector3(0, 0, 14) : default,
                 Child = grid,
             };
             AutomationProperties.SetAutomationId(card, "chat.since-you-were-here");
