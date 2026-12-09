@@ -675,11 +675,11 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     private weak var app: AppModel?
     /// [bot-tabs-seamless] The Mac's strip shares the top bar's exact surface: Desktop Look's 94 % page frost
     /// (`DesktopFrostView`). In the iOS look it is clear, as the bar is ([soft-chat-bar] 2026-11-28: the rows stop at the foot
-    /// of the strip, `ChatViewController.macBarFoot`); `macIOSBand` is kept for `setTopBandShown`, which nothing turns on.
+    /// of the strip, `ChatViewController.macBarFoot`).
+    /// [refine 2026-12-08] The iOS look's frosted band (`macIOSBand`, its veil and `setTopBandShown`) is deleted: nothing
+    /// had turned it on since [soft-chat-bar], and a full-width frost behind the tabs is what the owner called "a
+    /// little out of place".
     private let macDesktopFrost = DesktopFrostView()
-    private let macIOSBand = UIVisualEffectView(effect: nil)
-    private let macIOSVeil = UIView()
-    private var topBandShown = false
     private var reloadScheduled = false
     private var reloadDeferredWhileHidden = false
     /// [bot-tabs-seamless] Whether this mobile strip currently has active chats to display, so `ChatViewController`
@@ -966,14 +966,6 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
             macDesktopFrost.translatesAutoresizingMaskIntoConstraints = false
             macDesktopFrost.fade = .none
             view.addSubview(macDesktopFrost)
-            macIOSBand.isUserInteractionEnabled = false
-            macIOSBand.translatesAutoresizingMaskIntoConstraints = false
-            macIOSVeil.isUserInteractionEnabled = false
-            macIOSVeil.backgroundColor = ChatPalette.popupVeil
-            macIOSVeil.frame = macIOSBand.contentView.bounds
-            macIOSVeil.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            macIOSBand.contentView.addSubview(macIOSVeil)
-            view.addSubview(macIOSBand)
         } else {
             phoneCluster.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(phoneCluster)
@@ -1105,10 +1097,6 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
                 macDesktopFrost.trailingAnchor.constraint(equalTo: view.trailingAnchor),
                 macDesktopFrost.topAnchor.constraint(equalTo: view.topAnchor),
                 macDesktopFrost.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-                macIOSBand.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                macIOSBand.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                macIOSBand.topAnchor.constraint(equalTo: view.topAnchor),
-                macIOSBand.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             ]
         } else {
             let hugContent = scroller.widthAnchor.constraint(equalTo: scroller.contentLayoutGuide.widthAnchor)
@@ -1204,14 +1192,6 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         reload(animated: false)
     }
 
-    /// [bot-tabs-seamless] The strip's backing follows the Mac's iOS look bar so both read as one surface. The bar is
-    /// always clear since [soft-chat-bar] (`ChatViewController.updateTopBand`), so this is only ever told false.
-    func setTopBandShown(_ shown: Bool) {
-        guard tabs, topBandShown != shown else { return }
-        topBandShown = shown
-        if isViewLoaded { applyLook() }
-    }
-
     /// Mac: exact match to `ThemeChrome.solidBar(frosted: true)` in Desktop Look, and `ChatViewController.barClear`
     /// in iOS Look.
     /// iPhone/iPad: transparent over `ChatViewController.edgeStandIn` down to its bottom hairline in both looks.
@@ -1223,10 +1203,6 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
             macDesktopFrost.effectView.isHidden = solid
             macDesktopFrost.color = HQPalette.barSurface
             macDesktopFrost.tintAlpha = solid ? 1 : DesktopFrost.barTintAlpha
-            macIOSBand.isHidden = desktop || !topBandShown
-            macIOSBand.effect = (solid || !topBandShown) ? nil : UIBlurEffect(style: .systemUltraThinMaterial)
-            macIOSVeil.backgroundColor = solid ? ChatPalette.page : ChatPalette.popupVeil
-            macIOSBand.alpha = topBandShown ? 1 : 0
             rule.backgroundColor = Self.ruleColor
             leftRule.backgroundColor = Self.ruleColor
             rightRule.backgroundColor = Self.ruleColor

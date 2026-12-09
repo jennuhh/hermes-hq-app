@@ -43,12 +43,20 @@ final class ChatThreadCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         press.addTarget(self, action: #selector(open), for: .touchUpInside)
         press.addTarget(self, action: #selector(pressDown), for: [.touchDown, .touchDragEnter])
         press.addTarget(self, action: #selector(pressUp), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
+        #if targetEnvironment(macCatalyst)
+        // [refine 2026-12-08] Mac: removed the hover plate the size of the whole row. It lay over the thread's header,
+        // its line and the bubbles inside it, as wide as the chat (owner: "full width backgrounds behind bubbles that
+        // pop up"). The pointer lifts the header's ink instead (`recolor`); the scout gives the row no fill.
+        MacHover.drawsOwnHover(press)
+        press.addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
+        #else
         PointerEffects.outline(press) { [weak press] in
             guard let press else { return nil }
             let box = press.bounds
             guard box.width > 0, box.height > 0 else { return nil }
             return PointerEffects.Outline(rect: box, radius: HQShape.radius(8, .control), strong: false)
         }
+        #endif
         contentView.addSubview(press)
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -62,11 +70,27 @@ final class ChatThreadCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     private var tint: ThreadTint = .label2
     private var problem = false
 
+    /// [refine 2026-12-08] The Mac's pointer over the row: the name and glyph go from label 2 to the primary label and
+    /// the chevron a step up. Always false on the iPhone and iPad.
+    private var hovering = false
+
+    #if targetEnvironment(macCatalyst)
+    @objc private func hovered(_ recognizer: UIHoverGestureRecognizer) {
+        let over = recognizer.state == .began || recognizer.state == .changed
+        guard over != hovering else { return }
+        hovering = over
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        recolor()
+        CATransaction.commit()
+    }
+    #endif
+
     private func recolor() {
-        glyph.strokeColor = ChatPalette.label2.resolvedColor(with: traitCollection).cgColor
-        nameLabel.textColor = ChatPalette.label2
+        glyph.strokeColor = (hovering ? ChatPalette.label : ChatPalette.label2).resolvedColor(with: traitCollection).cgColor
+        nameLabel.textColor = hovering ? ChatPalette.label : ChatPalette.label2
         tailLabel.textColor = problem ? .systemRed : ChatPalette.label3
-        chevron.tintColor = ChatPalette.label3
+        chevron.tintColor = hovering ? ChatPalette.label2 : ChatPalette.label3
         switch tint {
         case .accent(let red, let green, let blue): line.backgroundColor = UIColor(red: red, green: green, blue: blue, alpha: 1)
         case .label: line.backgroundColor = ChatPalette.label

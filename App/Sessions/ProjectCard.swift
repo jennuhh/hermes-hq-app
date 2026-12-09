@@ -1097,11 +1097,17 @@ struct ProjectCardHeader: View {
                     Rectangle()
                         .fill(Color.hqOrange)
                         .frame(width: dp(2.5))   // scale-ok: crisp 2.5pt Needs You leading accent rail
-                    LinearGradient(
-                        colors: [Color.hqOrange.opacity(dark ? 0.10 : 0.06), Color.hqOrange.opacity(0)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
+                    // [refine 2026-12-08] Mac: the rail alone, as the chat rows' (`SessionRowView`): no orange wash
+                    // across the whole row. The iPhone and iPad keep it.
+                    if DeviceWord.isMac {
+                        Spacer(minLength: 0)
+                    } else {
+                        LinearGradient(
+                            colors: [Color.hqOrange.opacity(dark ? 0.10 : 0.06), Color.hqOrange.opacity(0)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    }
                 }
                 .accessibilityHidden(true)
             }

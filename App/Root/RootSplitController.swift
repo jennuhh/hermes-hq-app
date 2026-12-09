@@ -55,10 +55,10 @@ final class RootSplitController: UIViewController {
     private let macBackdrop = MacShellBackdrop()
     /// [mac] Unified top navigation & workspace tab bar aligned with the traffic lights.
     private(set) lazy var macWorkspaceBar = MacWorkspaceBar(split: self, tabs: tabs)
-    /// [mac] Ambient drop-shadow host for the floating rounded content canvas card.
-    private let macCanvasShadow = UIView()
-    private var lastCanvasShadowBounds: CGRect = .zero
-    /// [mac] Rounded, clipped elevated card holding the list, detail, and inspector panes.
+    /// [mac] Rounded, clipped card holding the list, detail, and inspector panes.
+    /// [refine 2026-12-08] Its drop shadow and the host view that carried it are gone: the shadow spilled above the
+    /// card's top edge and fell away under the tab row, a dark fringe outside the rim. The card reads by its own
+    /// tone and one hairline (`MacGlassShell.canvasBorderColor`).
     let macCanvas = UIView()
     /// [mac-settings-in-window] In-window Settings mode: swaps the sidebar to the Settings nav and `macCanvas` to
     /// the Settings detail stack, keeping the user's chats/tabs/inspector untouched underneath.
@@ -145,20 +145,13 @@ final class RootSplitController: UIViewController {
         view.isOpaque = false
         macBackdrop.autoresizingMask = []
         view.addSubview(macBackdrop)
-        macCanvasShadow.autoresizingMask = []
-        macCanvasShadow.backgroundColor = .clear
-        macCanvasShadow.isOpaque = false
-        macCanvasShadow.layer.shadowColor = UIColor.black.cgColor
-        macCanvasShadow.layer.shadowOffset = CGSize(width: 0, height: dp(2))
-        macCanvasShadow.layer.shadowRadius = dp(12)
-        view.addSubview(macCanvasShadow)
         macCanvas.autoresizingMask = []
         macCanvas.clipsToBounds = true
         macCanvas.isOpaque = false
         macCanvas.layer.cornerRadius = MacGlassShell.canvasCornerRadius
         macCanvas.layer.cornerCurve = .continuous
         macCanvas.accessibilityIdentifier = "mac-canvas"
-        macCanvasShadow.addSubview(macCanvas)
+        view.addSubview(macCanvas)
         // [mac-settings-in-window] Clear UIKit's default flexibleWidth/Height on every pane inside `macCanvas` so
         // resizing `macCanvas` (opening/closing Settings or collapsing the sidebar) never stretches or overlaps panes.
         tabs.view.autoresizingMask = []
@@ -326,9 +319,6 @@ final class RootSplitController: UIViewController {
         macCanvas.backgroundColor = MacGlassShell.canvasSurfaceColor
         macCanvas.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
         macCanvas.layer.borderColor = MacGlassShell.canvasBorderColor.resolvedColor(with: traitCollection).cgColor
-        macCanvasShadow.layer.shadowOffset = CGSize(width: 0, height: dark ? 3 : 2)
-        macCanvasShadow.layer.shadowRadius = dark ? 14 : 12
-        macCanvasShadow.layer.shadowOpacity = dark ? 0.30 : 0.075
         hairline.backgroundColor = dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.06)
         macBackdrop.refresh()
     }
@@ -545,13 +535,8 @@ final class RootSplitController: UIViewController {
         if macBackdrop.frame != windowRect { macBackdrop.frame = windowRect }
         if macSidebar.frame != shell.sidebar { macSidebar.frame = shell.sidebar }
         if macWorkspaceBar.frame != shell.topBar { macWorkspaceBar.frame = shell.topBar }
-        if macCanvasShadow.frame != shell.canvas { macCanvasShadow.frame = shell.canvas }
-        let canvasBounds = CGRect(origin: .zero, size: shell.canvas.size)
-        if macCanvas.frame != canvasBounds { macCanvas.frame = canvasBounds }
-        if lastCanvasShadowBounds != canvasBounds {
-            lastCanvasShadowBounds = canvasBounds
-            macCanvasShadow.layer.shadowPath = UIBezierPath(roundedRect: canvasBounds, cornerRadius: MacGlassShell.canvasCornerRadius).cgPath
-        }
+        if macCanvas.frame != shell.canvas { macCanvas.frame = shell.canvas }
+        let canvasBounds = CGRect(origin: .zero, size: shell.canvas.size)   // the panes' own space, inside the card
         if macSidebar.isHidden { macSidebar.isHidden = false }
         #endif
         if tabs.view.frame != tabsFrame { tabs.view.frame = tabsFrame }

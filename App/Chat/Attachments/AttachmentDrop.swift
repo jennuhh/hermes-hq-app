@@ -187,8 +187,9 @@ nonisolated enum AttachmentDrop {
     #endif
 }
 
-/// [mac] What a drag of files over the chat shows: the chat dimmed inside a dashed tinted outline and, in the middle, a
+/// [mac] What a drag of files over the chat shows: a dashed tinted outline with a faint tint inside and, in the middle, a
 /// glass card "Drop to Attach" with the number of files (or, with the tray full, that no more fit). Touches pass through.
+/// On the iPhone and iPad the chat under it is dimmed toward the page's colour; on the Mac it is not.
 final class AttachmentDropOverlay: UIView {
     private let outline = CAShapeLayer()
     private let card = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
@@ -200,7 +201,9 @@ final class AttachmentDropOverlay: UIView {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         accessibilityIdentifier = "chat.dropOverlay"
-        backgroundColor = HQPalette.page.withAlphaComponent(0.56)
+        // [refine 2026-12-08] Mac: no page-colour dim over the whole chat (it was 56 %): the dashed outline, its faint
+        // tint inside and the card say where the files land. One wash, not three. The iPhone and iPad keep the dim.
+        if !DeviceWord.isMac { backgroundColor = HQPalette.page.withAlphaComponent(0.56) }
         outline.lineWidth = 2
         outline.lineDashPattern = [8, 6]
         layer.addSublayer(outline)

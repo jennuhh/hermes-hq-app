@@ -379,11 +379,18 @@ struct SessionRowView: View {
                     Rectangle()
                         .fill(Color.hqOrange)
                         .frame(width: dp(2.5))   // scale-ok: crisp 2.5pt Needs You leading accent rail
-                    LinearGradient(
-                        colors: [Color.hqOrange.opacity(dark ? 0.12 : 0.08), Color.hqOrange.opacity(0)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
+                    // [refine 2026-12-08] Mac: the rail alone. The orange wash across the whole row is not drawn
+                    // there (the rail and the orange status words already say the row needs you); the iPhone
+                    // and iPad keep it.
+                    if DeviceWord.isMac {
+                        Spacer(minLength: 0)
+                    } else {
+                        LinearGradient(
+                            colors: [Color.hqOrange.opacity(dark ? 0.12 : 0.08), Color.hqOrange.opacity(0)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    }
                 }
                 .accessibilityHidden(true)
             }

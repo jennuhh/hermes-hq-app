@@ -291,20 +291,13 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private var topClimb: (messages: Int, hops: Int)?
     /// [backdrop] Theme › Chat Background: the person's own picture behind everything, bars and message bar included.
     private let backdrop = BackdropView(place: .chats)
-    #if targetEnvironment(macCatalyst)
-    /// [mac] Stress test 2026-10-31 #1: the Mac draws no soft edge under the clear bar, so words scrolled under it ran
-    /// straight through the bot's name and face. A backing behind the bar comes in once a row reaches under it; at rest
-    /// it is clear. [mac-top-glass] Owner 2026-11-15: "a translucent bar across the top of chats just like we have in the
-    /// ios app", then, of Mac 1008's frost that faded out below the bar: "that doesn't look like the hard banner type
-    /// that we have on the ios app". It is the iPhone's hard top edge (Theme › Top Edge › Hard): a frosted band of the
-    /// transcript the bar's height, cut off on a straight line at the bar's foot. Over a Chat Background too.
-    private let barBlur = UIVisualEffectView(effect: nil)
-    private var barBlurActive = false
-    private var barBackingWatch: NSKeyValueObservation?
-    /// Keeps an active notice or status legible when the transcript scrolls underneath it.
-    private let noticeBacking = UIView()
-    private var noticeBackingStyled = false
-    #endif
+    // [refine 2026-12-08] Owner: "we have AI-slopped the UI on the mac app ... full width backgrounds behind bubbles
+    // that pop up that shouldn't have any background at all much less take up the full width of the chat". Two Mac
+    // layers lived here and are gone. `noticeBacking`: a page-colour band across the whole chat behind the status
+    // capsule, the notice, the Earlier pill and the Find bar; each of those keeps only the backing in its own shape.
+    // `barBlur`: a second frosted band under the Desktop Look's bar, which is frosted already (`applyChatLook`,
+    // `ThemeChrome.solidBar(frosted:)`): that one band is the owner's 2026-11-15 "translucent bar across the top of
+    // chats", cut off on a straight line at the bar's foot.
 
     // MARK: Rows
 
@@ -1032,13 +1025,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             transcriptClipView.backgroundColor = .clear
             edgeHost.addSubview(transcriptClipView)
             transcriptClipView.addSubview(tableView)
-            // Sand soft vertical scroll-edge fade overlays (single-pass alpha blend, zero offscreen mask cost).
-            topScrollFade.startPoint = CGPoint(x: 0.5, y: 0)
-            topScrollFade.endPoint = CGPoint(x: 0.5, y: 1)
-            bottomScrollFade.startPoint = CGPoint(x: 0.5, y: 0)
-            bottomScrollFade.endPoint = CGPoint(x: 0.5, y: 1)
-            transcriptClipView.layer.addSublayer(topScrollFade)
-            transcriptClipView.layer.addSublayer(bottomScrollFade)
+            // [refine 2026-12-08] Owner: "things we don't need and should get rid of (like the shadow that fades away
+            // at the top of the chat". The two page-colour gradients over the rows (22 pt under the bar, 30 pt above
+            // the box) are gone: the rows are cut cleanly at the bar's foot and end behind the message box.
         } else {
             edgeHost.addSubview(tableView)
         }
@@ -1047,7 +1036,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             // [Mac AAA 2026-11-17] The owner: white title, "Working…", face and buttons on a pale bar, with one of his
             // blue messages under it. The bar read the transcript (its content scroll view, the edge's element) and,
             // judging what lay under it dark, drew everything on it light-on-dark while its band stayed light. On the
-            // Mac the chat draws and decides its own band (`updateTopBand`, `barBlur`), so the bar is given a still,
+            // Mac the chat draws and decides its own band (`updateTopBand`, `applyChatLook`), so the bar is given a still,
             // empty scroll view to watch: nothing the transcript shows can reach it. (The list places' "still" too.)
             let still = UIScrollView()
             still.isScrollEnabled = false
@@ -1061,25 +1050,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             setContentScrollView(edgeHost, for: .top)
         }
         #if targetEnvironment(macCatalyst)
-        barBlur.isUserInteractionEnabled = false
-        barBlur.alpha = 0
-        barBlur.isHidden = true
-        barBlur.accessibilityIdentifier = "chat.barBlur"
-        view.insertSubview(barBlur, aboveSubview: edgeHost)
-        barBackingWatch = tableView.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.updateBarBacking() }
-        }
-        noticeBacking.isUserInteractionEnabled = false
-        noticeBacking.alpha = 0
-        noticeBacking.accessibilityIdentifier = "chat.noticeBacking"
-        view.insertSubview(noticeBacking, aboveSubview: barBlur)   // under the status line and the notice, added later
-        noticeToast.onShowingChange = { [weak self] in
-            self?.view.setNeedsLayout()
-            self?.updateBarBacking()
-        }
-        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (vc: ChatViewController, _) in
-            vc.updateMacScrollFades()
-        }
+        noticeToast.onShowingChange = { [weak self] in self?.view.setNeedsLayout() }
         #else
         // Sand `--sand-ts-peek`: leftward horizontal drag peeks the quiet right-edge timestamp rail on visible bubbles.
         timestampPeekPan.addTarget(self, action: #selector(handleTimestampPeek(_:)))
@@ -1211,7 +1182,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         view.addSubview(statusPill)
         // [Mac AAA 2026-11-17] Whoever changes the status words, a notice under them steps down (or up into their
         // place) with them: the two are never drawn over each other.
-        statusPill.onChange = { [weak self] in self?.updateNoticeTop(); self?.updateBarBacking() }
+        statusPill.onChange = { [weak self] in self?.updateNoticeTop() }
         installEarlierPill()            // [transcript] under the toast
         view.addSubview(noticeToast)
 
@@ -1776,8 +1747,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     private let transcriptClipView = UIView()
-    private let topScrollFade = CAGradientLayer()
-    private let bottomScrollFade = CAGradientLayer()
     #if !targetEnvironment(macCatalyst)
     private let timestampPeekPan = UIPanGestureRecognizer()
     private let timestampPeekGate = TimestampPeekGate()
@@ -1830,37 +1799,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                 UIView.performWithoutAnimation { transcriptClipView.frame = frame }
             }
         }
-        updateMacScrollFades()
-    }
-
-    private func updateMacScrollFades(live: Bool = false) {
-        guard DeviceWord.isMac else { return }
-        let activeBounds = live ? (transcriptClipView.layer.presentation()?.bounds ?? transcriptClipView.bounds) : transcriptClipView.bounds
-        let show = !Theme.isDesktop && !Backdrop.chats.shows && activeBounds.height > 80
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if topScrollFade.isHidden == show { topScrollFade.isHidden = !show }
-        if bottomScrollFade.isHidden == show { bottomScrollFade.isHidden = !show }
-        if show {
-            let w = activeBounds.width
-            let h = activeBounds.height
-            let topH: CGFloat = 22
-            let botH: CGFloat = 30
-            let topRect = CGRect(x: 0, y: 0, width: w, height: topH)
-            let botRect = CGRect(x: 0, y: h - botH, width: w, height: botH)
-            if topScrollFade.frame != topRect { topScrollFade.frame = topRect }
-            if bottomScrollFade.frame != botRect { bottomScrollFade.frame = botRect }
-            if !live || topScrollFade.colors == nil {
-                let page = ChatPalette.page.resolvedColor(with: traitCollection)
-                let solid = page.cgColor
-                let clear = page.withAlphaComponent(0).cgColor
-                topScrollFade.colors = [solid, clear]
-                bottomScrollFade.colors = [clear, solid]
-                topScrollFade.zPosition = 20
-                bottomScrollFade.zPosition = 20
-            }
-        }
-        CATransaction.commit()
     }
 
     /// [mac] Animates composer height changes: 1:1 immediate during top-edge drag, silky interruptible spring with
@@ -1891,7 +1829,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                     self.composerExpandAnimator = nil
                     self.stopComposerMaskLink()
                     self.composer.finishHeightAnimation()
-                    self.updateMacScrollFades()
                 }
             }
             composerExpandAnimator = animator
@@ -1931,7 +1868,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             stopComposerMaskLink()
             return
         }
-        if DeviceWord.isMac { updateMacScrollFades(live: true) }
         composer.syncLiveAnimationLayers()
     }
 
@@ -1943,7 +1879,16 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         return view.convert(CGPoint(x: 0, y: foot), to: edgeHost).y
     }
 
-    /// Only auxiliary panels need clearance. With the text field alone, messages can scroll to the pane edge.
+    /// Where the rows end at the foot of the pane, and the few panels that still need clearance above them.
+    /// [refine 2026-12-08] Two changes, both the owner's "full width backgrounds ... that shouldn't have any background
+    /// at all" and his picture of words showing in the gap under the message box.
+    /// The rows end BEHIND the message box (`ComposerView.macBoxClipLine`, just inside its bottom edge where the box
+    /// is still its full width), so nothing shows between the box and the window's bottom. It is a clip, not a cover:
+    /// no colour is drawn, and the cut is hidden by the box itself; a frosted box, which shows the rows through it,
+    /// has them run to its bottom edge instead. (The 30 pt page-colour fade used to smudge it.)
+    /// And the rows are no longer cut off across the whole chat above the attachment tray, the reply / edit banner,
+    /// the queue card or the notice cards: those are opaque in their own shape (the tiles, the banner's one surface,
+    /// `ChatQueueCard.backing`), so the rows pass under them as they do under the activity pill ([no-pill-band]).
     private func macTranscriptOverlayBoundary() -> CGFloat? {
         var top: CGFloat?
         func lower(_ y: CGFloat) { top = min(top ?? y, y) }
@@ -1954,10 +1899,14 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
         if let dock = promptDock {
             lift(dock)
-        } else if let line = composer.macAccessoryTop, composer.window != nil, !composer.isHidden, composer.alpha > 0.01 {
-            lower(composer.convert(CGPoint(x: 0, y: line), to: view).y - clear)
+        } else if let line = composer.macBoxClipLine, composer.window != nil, !composer.isHidden, composer.alpha > 0.01 {
+            lower(composer.convert(CGPoint(x: 0, y: line), to: view).y)
         }
-        [queueCard, composerNotices, voice.notice].forEach(lift)
+        // [refine 2026-12-08] The problem, send-failure and waiting cards and the voice memo notice no longer cut the
+        // rows off across the whole chat either: each has the page's colour under its glass in its own shape now
+        // (`ChatNoticeCard.backing`, `MemoNoticeCard.backing`). The first run's guest card (pings, starters) has no
+        // surface of its own, so it alone keeps the clearance.
+        if guestCard != nil { lift(composerNotices) }
         // [Mac AAA 2026-11-17] And the "/" and @ list: the words showed in its 8 pt gap above the box, and through its veil
         // the owner's green message tinted the list green.
         if let panel = drawer?.panel { lift(panel) }
@@ -2039,7 +1988,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             sizeTitle()
         }
         #endif
-        updateBarBacking()
         // The table always covers the whole view: an inverted table pins its content to its frame's bottom, so a
         // frame that shrank with the keyboard would carry everything up with it. The keyboard only changes the
         // visual-bottom inset (`updateInsets`). Bounds and centre, never `frame`, on a transformed view.
@@ -2755,8 +2703,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // pane's own bar instead (the look's frost, no hairline, `ListBarAppearance`), and that edge stays off.
         edgeHost.topEdgeEffect.isHidden = true   // [Mac AAA 2026-11-17] in both looks (see `viewDidLoad`'s still view)
         view.setNeedsLayout()   // The transcript clip follows the header appearance.
-        updateMacScrollFades()
-        updateBarBacking()
         if desktop {
             clear = ThemeChrome.solidBar(frosted: true)
             // [mac-ui-audit] When the session strip sits directly under the bar in Hermes Look, the strip draws the
@@ -2783,7 +2729,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     #if !targetEnvironment(macCatalyst)
     /// [desktop-hard-edge] Owner 2026-11-15: the Desktop Look's chat top on the iPhone as on the Mac (Mac 1009,
-    /// `barBlur`): the hard edge, a frosted band cut off on a straight line, instead of the soft fade. The Native look
+    /// its frosted bar): the hard edge, a frosted band cut off on a straight line, instead of the soft fade. The Native look
     /// keeps the soft fade ([chat-soft-edge]), except when a bot chat's extra-chats strip is active at the top — then
     /// the top banner becomes the same solid translucent sheet so the extra chats live cleanly inside it.
     private var usesHardTopBanner: Bool {
@@ -2834,7 +2780,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         navigationItem.scrollEdgeAppearance = look
         navigationItem.compactAppearance = look
         navigationItem.compactScrollEdgeAppearance = look
-        (topAccessory as? SessionStripController)?.setTopBandShown(false)
     }
     #endif
 
@@ -4619,90 +4564,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     // MARK: Scrolling
 
-    /// [mac] The bar's backing (`barBlur`): how far the transcript reaches up under the bar sets how much shows.
-    private func updateBarBacking() {
-        #if targetEnvironment(macCatalyst)
-        guard barBlur.superview != nil else { return }
-        let desktop = Theme.isDesktop
-        let statusShown = statusPill.text != nil
-        let noticeShown = noticeToast.isShowing
-        let earlierShown = !earlierPill.isHidden && earlierPill.alpha > 0.01
-        let findShown = findInset > 0
-        // Fast path: Native look with no floating banners under the bar — nothing to cover.
-        if !desktop && !statusShown && !noticeShown && !earlierShown && !findShown {
-            if barBlurActive {
-                barBlurActive = false
-                barBlur.effect = nil
-                barBlur.alpha = 0
-                barBlur.isHidden = true
-            }
-            if noticeBacking.alpha != 0 {
-                HQMotion.animate(0.3, options: [.beginFromCurrentState], changes: { self.noticeBacking.alpha = 0 })
-            }
-            return
-        }
-        let barBottom = view.safeAreaInsets.top
-        // The table is flipped: the end of its content is the transcript's top on screen.
-        let contentTop = tableView.convert(CGPoint(x: 0, y: tableView.contentSize.height), to: view).y
-        let under = barBottom - contentTop
-        // [soft-chat-bar] The Desktop Look's alone: the iOS look's bar is clear and the rows stop at its foot.
-        let alpha = desktop ? min(max(under / 10, 0), 1) : 0
-        let wantBlur = desktop && alpha > 0.001
-        if wantBlur != barBlurActive {
-            barBlurActive = wantBlur
-            barBlur.effect = wantBlur ? UIBlurEffect(style: .systemThinMaterial) : nil
-            barBlur.isHidden = !wantBlur
-        }
-        if wantBlur {
-            let blurFrame = CGRect(x: 0, y: 0, width: view.bounds.width, height: barBottom)
-            if barBlur.frame != blurFrame {
-                CATransaction.begin(); CATransaction.setDisableActions(true)
-                barBlur.frame = blurFrame
-                CATransaction.commit()
-            }
-            if barBlur.alpha != alpha { barBlur.alpha = alpha }
-        } else if barBlur.alpha != 0 {
-            barBlur.alpha = 0
-        }
-        // The notice's backing: from the top down past the notice, in at the notice's pace and out at its fade.
-        var lowest: CGFloat = 0
-        if statusShown { lowest = max(lowest, statusPill.frame.maxY) }
-        if noticeShown { lowest = max(lowest, noticeToast.frame.maxY) }
-        if earlierShown { lowest = max(lowest, earlierPill.frame.maxY) }
-        if findShown {
-            for under in view.subviews where under is ChatFindBar && !under.isHidden && under.alpha > 0.01 {
-                lowest = max(lowest, under.frame.maxY)
-            }
-        }
-        let showing = lowest > 0
-        let noticeBottom = (showing ? lowest : noticeToast.frame.maxY) + ChatMetrics.macFloatGap
-        let noticeFrame = CGRect(x: 0, y: 0, width: view.bounds.width, height: noticeBottom)
-        if noticeBacking.frame != noticeFrame, noticeBottom > ChatMetrics.macFloatGap {
-            // With the stack's own motion when it moves inside an animation (a notice or the Find bar coming or going).
-            let step = UIView.inheritedAnimationDuration
-            CATransaction.begin()
-            if step > 0 { CATransaction.setAnimationDuration(step) } else { CATransaction.setDisableActions(true) }
-            noticeBacking.frame = noticeFrame
-            CATransaction.commit()
-        }
-        if !noticeBackingStyled {
-            noticeBackingStyled = true
-            noticeBacking.backgroundColor = ChatPalette.page
-        }
-        let covers: CGFloat = showing && contentTop < noticeBottom ? 1 : 0
-        if noticeBacking.alpha != covers {
-            HQMotion.animate(covers > 0 ? 0.2 : 0.3, options: [.beginFromCurrentState], changes: { self.noticeBacking.alpha = covers })
-        }
-        #endif
-    }
-
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if drivingLiftOffset {
-            updateBarBacking()
-            return
-        }
+        if drivingLiftOffset { return }
         if scrollView.isDecelerating { lastMomentum = CACurrentMediaTime() }
-        updateBarBacking()
         let y = scrollView.contentOffset.y
         if abs(y - lastWarmOffset) > 1 {
             warmAhead(towardOlder: y > lastWarmOffset)
@@ -6720,7 +6584,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// [Mac AAA 2026-11-17] Tours: the Search Earlier pill in a state, as at the top of what is loaded.
     func debugEarlier(_ state: ChatEarlierPill.State) {
         earlierPill.set(state)
-        updateBarBacking()
     }
 
     /// [Mac AAA 2026-11-17] Tours: the light or dark the top bar and everything on it is drawn in, against the window's,

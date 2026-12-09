@@ -499,7 +499,7 @@ struct SessionsHeaderView: View {
     private func iosPrimaryBarContent(phoneIcons: Bool) -> some View {
         HStack(spacing: dp(8)) {
             if model.showsSwitch {
-                SessionsPillsSwitch(model: model, phoneIcons: phoneIcons)
+                SessionsPillsSwitch(model: model, phoneIcons: phoneIcons, neutralThumb: true)
                     .fixedSize()
                     .layoutPriority(1)
                     .id("sessions.chip.switch")
@@ -1509,10 +1509,23 @@ struct SessionsPillsSwitch: View {
     var model: SessionsHeaderModel
     /// [mac-top] The Mac's switch names its sides; icons default off for a clean native segmented control.
     var macIcons = false
-    /// On iPhone/iPad, icons show beside Chats and Projects (falling back to words-only only if horizontal space overflows).
+    /// On iPhone's two-row header, words-only keeps the switch compact beside the labeled status pills.
     var phoneIcons = true
+    /// Keeps the active segment a crisp neutral raised thumb when Row 2's `All` pill already owns the accent fill.
+    var neutralThumb = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.hqFlatPicks) private var flatPicks
+    /// The side drawn is the tint while nothing is picked (unless `neutralThumb`), a soft raised pill otherwise.
+    private var allPicked: Bool {
+        guard !neutralThumb else { return false }
+        return model.pills == .projects ? model.pickedProjects.isEmpty && model.status == nil && !model.botPicked
+            : model.picked == nil && model.status == nil
+    }
+
+    /// Pure rule for whether the phone segmented switch draws a recessed Liquid Glass track and crisper raised thumb.
+    nonisolated static func usesRecessedGlassTrack(desktop: Bool, flatPicks: Bool, flatPills: Bool) -> Bool {
+        !desktop && !flatPicks && !flatPills
+    }
 
     var body: some View {
         if DeviceWord.isMac { macBody } else { phoneBody }
@@ -1553,52 +1566,44 @@ struct SessionsPillsSwitch: View {
         .background(Color.hqFill3, in: RoundedRectangle(cornerRadius: SessionsMacControl.radius, style: .continuous))
     }
 
-    /// Joined Liquid Glass toggle (`[Chats | Projects]`) styled to match the app-wide `SessionPill` chrome on Tiles,
-    /// Tasks, and Favorites: clear untinted Liquid Glass track (matching `[All Bots ⌄]` and unselected page pills) with
-    /// the active side highlighted in the same accent blue (`Color.hqTint` / dark-adjusted tint) and `Theme.pickedPillInk`.
     private var phoneBody: some View {
         Group {
             let _ = Theme.touch()
-            let glass = !Theme.isDesktop && !flatPicks && !Theme.flatPills
+            let glass = Self.usesRecessedGlassTrack(desktop: Theme.isDesktop, flatPicks: flatPicks, flatPills: Theme.flatPills)
             let dark = colorScheme == .dark
-            let paper = Theme.paperPills
-            let thumbFill: Color = {
-                if !Theme.isDesktop && (flatPicks || Theme.flatPills), paper == .soft {
-                    return Color(uiColor: HQPalette.iconTile)
-                }
-                if glass && dark && Theme.inkIcons == nil {
-                    return Color.hqTint.mix(with: .black, by: 0.3)
-                }
-                if !Theme.isDesktop && (flatPicks || Theme.flatPills) && dark && paper == nil {
-                    return Color.hqTint.mix(with: .black, by: 0.3)
-                }
-                return Color.hqTint
-            }()
+            let trackTint: Color? = glass ? (dark ? Color.black.opacity(0.24) : Color.hqLabel.opacity(0.06)) : nil
+            let thumbFill: Color = allPicked ? Color.hqTint : glass ? (dark ? Color.hqLabel.opacity(0.18) : Color(uiColor: ChatPalette.elevated)) : Color.hqLabel.opacity(0.12)
+            let thumbEdge: Color = Color(uiColor: ChatPalette.strokeSecondary)
             let side: CGFloat = Theme.isDesktop ? HQFont.scaled(24) : HQFont.scaled(30)
             let half = side + dp(8)
             // Each side's touch reaches this far past the capsule (into the rail's margin, and the gap before the
-            // next control), so it is 44 pt wide as every pill's is.
+            // next pill), so it is 44 pt wide as every pill's is.
             let reach = max(0, 44 - half - 2)
             let touch: CGFloat = dp(44)
             let views: [SessionPills] = [.bots, .projects]
+            // The drawing: glyphs in the glass (the glass takes its content, as every pill's does).
             HStack(spacing: 0) {
                 ForEach(views, id: \.self) { view in
                     let here = model.pills == view
                     switchSide(view, here: here, half: half, side: side)
+                        // [switch-neutral] Owner 2026-11-18: "idk why the background to Projects is black?" With a
+                        // pill lit, the view's side is a raised pill thumb (a segmented control's), not solid black.
+                        .foregroundStyle(!here ? Color.hqLabel2 : allPicked ? Color.hqOnTint : Color.hqLabel)
+                        // [switch-thumb] Owner 2026-11-19 (Desktop Look on the iPhone: "the pill showing which is
+                        // selected doesn't look right"): the Desktop Look's track is a 4 pt-corner box, so the side shown
+                        // is a box of its corner inset by the track's 2 pt, not a capsule rounding past the track's own corners.
                         .background {
                             if here {
-                                thumbBackground(fill: thumbFill)
+                                thumbBackground(fill: thumbFill, edge: thumbEdge, showEdge: !allPicked && glass)
                             }
                         }
                 }
             }
             .padding(dp(2))
             .background {
-                if Theme.isDesktop {
-                    RoundedRectangle(cornerRadius: DesktopRows.radius, style: .continuous).fill(Color.hqFill3)
-                }
+                if Theme.isDesktop { RoundedRectangle(cornerRadius: DesktopRows.radius, style: .continuous).fill(Color.hqFill3) }
             }
-            .hqPickGlass(false, in: Capsule(), prominent: true)
+            .hqPickGlass(false, in: Capsule(), prominent: true, glassTint: trackTint)
             .accessibilityHidden(true)
             .frame(height: touch)
             // [switch-sides] The touch: a clear button over each side (its own drawing, unseen, sizes it), the outer one
@@ -1620,7 +1625,6 @@ struct SessionsPillsSwitch: View {
                 }
                 .fixedSize()
             }
-            .animation(HQMotion.reduced ? nil : .snappy(duration: 0.2), value: model.pills)
         }
     }
 
@@ -1632,25 +1636,27 @@ struct SessionsPillsSwitch: View {
     static func symbol(_ view: SessionPills) -> String { view == .bots ? "bubble.left.and.bubble.right" : "folder" }
 
     /// [switch-thumb] The side shown: concentric with the track (the Desktop Look's box, else the glass capsule).
-    @ViewBuilder private func thumbBackground(fill: Color) -> some View {
+    @ViewBuilder private func thumbBackground(fill: Color, edge: Color, showEdge: Bool) -> some View {
         if Theme.isDesktop {
             RoundedRectangle(cornerRadius: max(2, DesktopRows.radius - 2), style: .continuous).fill(fill)
         } else {
             Capsule().fill(fill)
+                .overlay {
+                    if showEdge {
+                        Capsule().strokeBorder(edge, lineWidth: HQShape.line(0.5))
+                    }
+                }
         }
     }
 
-    /// One side of the switch: its icon (when shown) and name, styled with `SessionPill` typography and ink.
+    /// One side of the switch: its name, and optionally its glyph.
     private func switchSide(_ view: SessionPills, here: Bool, half: CGFloat, side: CGFloat) -> some View {
         HStack(spacing: dp(6)) {
             if phoneIcons {
-                Image(systemName: Self.symbol(view))
-                    .font(Font.hq(Theme.isDesktop ? .caption : .footnote).weight(.semibold))
-                    .foregroundStyle(here ? Theme.pickedPillInk : Color.hqLabel2)
+                Image(systemName: Self.symbol(view)).font(Font.hqSystem(size: HQFont.scaled(13), weight: .medium))
             }
             Text(Self.word(view))
-                .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
-                .foregroundStyle(here ? Theme.pickedPillInk : Color.hqLabel)
+                .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(here ? .semibold : .medium))
                 .lineLimit(1)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .fixedSize()

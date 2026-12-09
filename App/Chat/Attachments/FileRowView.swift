@@ -46,7 +46,12 @@ final class FileRowView: UIControl {
         detail.isUserInteractionEnabled = false
         addSubview(detail)
         addTarget(self, action: #selector(tapped), for: .touchUpInside)
-        PointerEffects.surface(self, radius: 8)   // [mac] Feel list B: lit under the pointer, deeper while pressed
+        #if targetEnvironment(macCatalyst)
+        // [refine 2026-12-08] Removed the row-wide fill under the pointer ([mac] Feel list B). The detail line lifts
+        // to the name's ink instead (`recolor`) and a press dims the row; the scout gives it no fill of its own.
+        MacHover.drawsOwnHover(self)
+        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
+        #endif
         isContextMenuInteractionEnabled = true
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -56,8 +61,25 @@ final class FileRowView: UIControl {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override var isHighlighted: Bool {
-        didSet { UIView.animate(withDuration: isHighlighted ? 0 : 0.15) { /* motion-ok: opacity only */ self.alpha = PointerEffects.dim(self.isHighlighted, to: 0.55) } }
+        didSet {
+            UIView.animate(withDuration: isHighlighted ? 0 : 0.15) { /* motion-ok: opacity only */
+                // [refine 2026-12-08] The Mac dims too now: its press was the hover fill going deeper, and that fill is gone.
+                self.alpha = self.isHighlighted ? 0.55 : 1
+            }
+        }
     }
+
+    /// [refine 2026-12-08] The Mac's pointer over the row. Always false on the iPhone and iPad.
+    private var hovering = false
+
+    #if targetEnvironment(macCatalyst)
+    @objc private func hovered(_ recognizer: UIHoverGestureRecognizer) {
+        let over = recognizer.state == .began || recognizer.state == .changed
+        guard over != hovering else { return }
+        hovering = over
+        recolor()
+    }
+    #endif
 
     func configure(_ row: FileRowLayout, style: ChatStyle, frame: CGRect) {
         self.frame = frame
@@ -118,12 +140,12 @@ final class FileRowView: UIControl {
             circle.backgroundColor = ChatPalette.meText.resolvedColor(with: traitCollection).withAlphaComponent(0.24)
             glyph.tintColor = ChatPalette.meText
             name.textColor = ChatPalette.meText
-            detail.textColor = ChatPalette.meTime
+            detail.textColor = hovering ? ChatPalette.meText : ChatPalette.meTime
         } else {
             circle.backgroundColor = ChatPalette.tint.withAlphaComponent(0.18)
             glyph.tintColor = ChatPalette.tintText
             name.textColor = ChatPalette.label
-            detail.textColor = ChatPalette.label2
+            detail.textColor = hovering ? ChatPalette.label : ChatPalette.label2
         }
     }
 
@@ -230,10 +252,14 @@ private final class PaperAttachmentThumb: UIView {
         layer.cornerCurve = .continuous
         layer.borderWidth = 0.5
         layer.borderColor = UIColor(red: 28 / 255, green: 28 / 255, blue: 28 / 255, alpha: 0.18).cgColor
-        layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.18
-        layer.shadowRadius = 2.5
-        layer.shadowOffset = CGSize(width: 0, height: 1)
+        // [refine 2026-12-08] Mac: the paper thumbnail keeps its hairline as its one edge; the contact shadow under
+        // it is not drawn there. The iPhone keeps both.
+        if !DeviceWord.isMac {
+            layer.shadowColor = UIColor.black.cgColor
+            layer.shadowOpacity = 0.18
+            layer.shadowRadius = 2.5
+            layer.shadowOffset = CGSize(width: 0, height: 1)
+        }
         for line in lines {
             line.backgroundColor = UIColor(red: 28 / 255, green: 28 / 255, blue: 28 / 255, alpha: 0.24)
             line.layer.cornerRadius = 2
