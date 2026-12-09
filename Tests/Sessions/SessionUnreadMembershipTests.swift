@@ -11,6 +11,7 @@ import Testing
     private func make(_ client: BotsFakeGatewayClient) -> SessionStore {
         var timing = SessionStoreTiming.fast
         timing.readsLatest = false
+        timing.readsUnreadMembership = true
         return SessionStore(client: client, account: .botsTestAccount, cacheDirectory: BotsTest.tempDirectory(), timing: timing)
     }
 

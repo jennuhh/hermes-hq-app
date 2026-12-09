@@ -276,9 +276,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// The Mac keeps it too (its chat bar draws its own band, `updateTopBand`).
     @MainActor static var topEdgeBelowStatus: CGFloat { topEdgeBelowStatus(hardTop: Theme.isDesktop) }
     @MainActor static func topEdgeBelowStatus(hardTop: Bool) -> CGFloat {
-        // [refine 2026-12-08] The Mac's iOS look ends its edge at the bar's foot as the iPhone does (`macSoftTop`).
+        // [refine 2026-12-08] The Mac's iOS look uses a frosted sheet ending cleanly at the bar's foot (no 10 pt
+        // overhang below the bar).
         if hardTop { return 10 }
-        return -(ChatMetrics.statusLineHeight + ChatMetrics.statusPillTop) + topEdgeTail
+        let tail: CGFloat = DeviceWord.isMac ? 0 : topEdgeTail
+        return -(ChatMetrics.statusLineHeight + ChatMetrics.statusPillTop) + tail
     }
     /// The chat is on an OpenClaw gateway.
     private var isOpenClawChat: Bool { (session as? LiveChatSession)?.client.account.isOpenClaw == true }
@@ -2929,9 +2931,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // after the host's first size change (nothing scrolls it, so nothing brings it back). The chat takes the list
         // pane's own bar instead (the look's frost, no hairline, `ListBarAppearance`), and that edge stays off.
         edgeHost.topEdgeEffect.isHidden = true   // [Mac AAA 2026-11-17] in both looks (see `viewDidLoad`'s still view)
-        // [refine 2026-12-08] The iOS look's see-through top: the iPhone's soft edge, kept for good (no system edge
-        // takes over here). The Desktop Look's frosted bar needs none.
-        edgeStandIn.hard = false
+        // [refine 2026-12-09] Match iOS's hard-line frosted backdrop (`hard = true`, `showsHairline = true`, unmasked
+        // `.systemThinMaterial` `nativeSheet`) so scrolling messages blur cleanly behind the bar with a crisp bottom
+        // edge. The Desktop Look's frosted nav bar needs none.
+        edgeStandIn.hard = true
+        edgeStandIn.showsHairline = true
         edgeStandIn.keeps = true
         edgeStandIn.isHidden = desktop
         view.setNeedsLayout()   // The transcript clip follows the header appearance.
