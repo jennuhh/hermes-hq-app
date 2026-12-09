@@ -8,6 +8,7 @@
 #if DEBUG && targetEnvironment(macCatalyst)
 import UIKit
 import UniformTypeIdentifiers
+import WebKit
 
 enum MacShots {
     /// [icon-study] The drawn ink of each icon: its box (points, in the icon view), its share of the view, its area.
@@ -253,6 +254,25 @@ enum MacShots {
                     post(folder.appending(path: "\(name)-bar.txt"))
                 }
                 if UserDefaults.standard.bool(forKey: "HQDebugMacShotsMenu") { dumpMoreMenu(window, name: name, folder: folder) }
+                // [mac-tiles] `-HQDebugTileFrames YES`: each Tiles cell's frame and what stands in it (the picture, the
+                // live page's box and web view), in the window's points, as `<name>-tiles.txt`.
+                if UserDefaults.standard.bool(forKey: "HQDebugTileFrames"),
+                   let page = find(ArtifactsViewController.self, in: window.rootViewController), let list = page.collectionView {
+                    var out = "list \(list.convert(list.bounds, to: window)) content \(list.contentSize) scale \(ArtifactsViewController.tileScale)\n"
+                    func inner(_ view: UIView, _ depth: Int) {
+                        let name = String(describing: type(of: view))
+                        if view is WKWebView || name.contains("LiveTile") || depth <= 5 {
+                            out += String(repeating: "  ", count: depth) + "\(name) \(view.convert(view.bounds, to: window)) transform \(view.transform.a)\n"
+                        }
+                        view.subviews.forEach { inner($0, depth + 1) }
+                    }
+                    for cell in list.visibleCells.sorted(by: { ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX) }) {
+                        out += "\(cell.accessibilityIdentifier ?? "-") cell \(cell.frame)\n"
+                        inner(cell, 1)
+                    }
+                    try? out.write(to: folder.appending(path: "\(name)-tiles.txt"), atomically: true, encoding: .utf8)
+                    post(folder.appending(path: "\(name)-tiles.txt"))
+                }
                 // [page-tabs] A Mac sheet is a window of its own (Bot Info, Settings from `-HQDebugTour`): it too.
                 var top = window.rootViewController
                 while let next = top?.presentedViewController { top = next }
