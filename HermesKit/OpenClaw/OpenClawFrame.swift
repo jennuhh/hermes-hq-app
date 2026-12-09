@@ -6,6 +6,8 @@ nonisolated struct OpenClawErrorPayload: Sendable, Hashable {
     var code: String
     var message: String
     var details: JSONValue?
+    var retryable: Bool = false
+    var retryAfterMs: Int? = nil
 
     var detailCode: String? { details?["code"]?.string }
 
@@ -55,13 +57,25 @@ nonisolated struct OpenClawErrorPayload: Sendable, Hashable {
     }
 
     func toRPCError() -> RPCError {
-        let numericCode: Int = switch code.uppercased() {
-        case "INVALID_REQUEST": -32602
-        case "NOT_FOUND", "UNKNOWN_METHOD": -32601
-        case "UNAUTHORIZED", "FORBIDDEN": 4001
-        default: 5000
+        let upper = code.uppercased()
+        let isUnknownMethod = upper == "NOT_FOUND" || upper == "UNKNOWN_METHOD"
+            || (upper == "INVALID_REQUEST" && message.lowercased().hasPrefix("unknown method:"))
+        let numericCode: Int = if isUnknownMethod {
+            -32601
+        } else {
+            switch upper {
+            case "INVALID_REQUEST": -32602
+            case "UNAUTHORIZED", "FORBIDDEN": 4001
+            default: 5000
+            }
         }
-        return RPCError(code: numericCode, message: message.isEmpty ? code : message, data: details)
+        let meta = OpenClawErrorMeta(
+            code: code.isEmpty ? nil : code,
+            detailCode: detailCode,
+            retryable: retryable,
+            retryAfterMs: retryAfterMs
+        )
+        return RPCError(code: numericCode, message: message.isEmpty ? code : message, data: details, openClaw: meta)
     }
 }
 
@@ -84,6 +98,11 @@ nonisolated enum OpenClawFrame {
         "approvals",
         "exec-approvals",
         "tool-events",
+        "usage-refreshing",
+        "skill-curator-live-inventory",
+        "terminal-offset-seq",
+        "terminal-session-metadata",
+        "terminal-upload-path-style",
     ]
 
     static func encodeRequest(id: String, method: String, params: JSONValue = .object([:])) throws -> String {
@@ -119,7 +138,9 @@ nonisolated enum OpenClawFrame {
             let err = OpenClawErrorPayload(
                 code: errObj?["code"]?.string ?? "ERROR",
                 message: errObj?["message"]?.string ?? "OpenClaw request failed",
-                details: errObj?["details"]
+                details: errObj?["details"],
+                retryable: errObj?["retryable"]?.bool ?? false,
+                retryAfterMs: errObj?["retryAfterMs"]?.int
             )
             return .response(id: id, ok: false, payload: root["payload"], error: err)
         default:
@@ -223,6 +244,184 @@ nonisolated enum OpenClawFrame {
     }
 }
 
+/// Plugin-registered Control UI tab descriptor advertised in `hello-ok.controlUiTabs`.
+nonisolated struct OpenClawControlUITab: Sendable, Equatable, Hashable {
+    var pluginId: String
+    var id: String
+    var slug: String
+    var title: String
+    var url: String?
+}
+
+/// Complete parsed snapshot of OpenClaw `hello-ok` capabilities, scopes, policy limits, and URLs.
+nonisolated struct OpenClawHandshakeInfo: Sendable, Equatable {
+    var serverVersion: String = ""
+    var connId: String = ""
+    var authMethod: String = ""
+    var authRole: String = "operator"
+    var grantedScopes: Set<String> = []
+    var advertisedMethods: Set<String> = []
+    var advertisedEvents: Set<String> = []
+    var serverCapabilities: Set<String> = []
+    var maxPayload: Int? = nil
+    var maxBufferedBytes: Int? = nil
+    var tickIntervalMs: Int? = nil
+    var controlUiUrl: String? = nil
+    var pluginSurfaceUrls: [String: String] = [:]
+    var controlUiTabs: [OpenClawControlUITab] = []
+    var isPopulated: Bool = false
+
+    static let empty = OpenClawHandshakeInfo()
+
+    var isAdmin: Bool {
+        grantedScopes.contains("operator.admin")
+    }
+
+    /// Exact port of OpenClaw 2026.10.2 `operatorScopeSatisfied` (`src/shared/operator-scope-compat.ts`).
+    static func operatorScopeSatisfied(_ requestedScope: String, granted: Set<String>) -> Bool {
+        guard requestedScope.hasPrefix("operator.") else { return false }
+        if granted.contains(requestedScope) || granted.contains("operator.admin") {
+            return true
+        }
+        if (requestedScope == "operator.read"
+            || requestedScope == "operator.talk"
+            || requestedScope == "operator.sessions.read"
+            || requestedScope == "operator.sessions.write")
+            && granted.contains("operator.write") {
+            return true
+        }
+        if requestedScope == "operator.sessions.read"
+            && (granted.contains("operator.read") || granted.contains("operator.sessions.write")) {
+            return true
+        }
+        return false
+    }
+
+    /// Exact OpenClaw 2026.10.2 `SESSION_READ_METHODS` (`dist/session-method-scopes-base-CcbSY8lP.mjs:4-41`).
+    static let sessionReadMethods: Set<String> = [
+        "agent.identity.get", "agents.list", "canvas.document.preview", "models.list", "progressCard.get",
+        "projects.list", "session.suggestions.list", "session.reactions.list", "sessions.groups.list",
+        "sessions.list", "sessions.subscribe", "sessions.messages.subscribe", "sessions.messages.unsubscribe",
+        "sessions.viewers.set", "sessions.preview", "sessions.describe", "sessions.branches.list", "sessions.get",
+        "sessions.github.options", "sessions.github.status", "sessions.resolve", "sessions.search",
+        "sessions.files.list", "sessions.files.get", "sessions.files.assets", "sessions.setInvolvement",
+        "chat.history", "chat.startup", "chat.metadata", "chat.message.get", "session.members.list",
+        "session.members.listEvidence", "themes.get", "themes.list", "users.prefs.get", "users.self",
+    ]
+
+    /// Exact OpenClaw 2026.10.2 `SESSION_WRITE_METHODS` (`dist/session-method-scopes-base-CcbSY8lP.mjs:42-60`).
+    static let sessionWriteMethods: Set<String> = [
+        "question.request", "question.waitAnswer", "question.resolve", "question.get", "question.list",
+        "chat.send", "chat.abort", "sessions.create", "sessions.patch", "sessions.patchMany", "sessions.fork",
+        "sessions.recover", "sessions.send", "sessions.steer", "sessions.abort", "sessions.goal.update",
+        "sessions.goal.clear",
+    ]
+
+    /// Checks whether this connection's granted scopes satisfy `requiredScope` (exact port of OpenClaw 2026.10.2
+    /// `authorizeOperatorScopesForRequiredScope`, including `operator.sessions.read` for session-read methods and
+    /// `operator.sessions.write` for session-write / `question.*` methods).
+    /// When the gateway omitted `auth.scopes` on an older/legacy handshake (`grantedScopes.isEmpty`), returns `true`
+    /// so we don't lock out valid connections.
+    func hasScope(_ requiredScope: String, method: String? = nil) -> Bool {
+        guard !grantedScopes.isEmpty else { return true }
+        if Self.operatorScopeSatisfied(requiredScope, granted: grantedScopes) {
+            return true
+        }
+        if let method {
+            if requiredScope == "operator.read",
+               Self.sessionReadMethods.contains(method),
+               Self.operatorScopeSatisfied("operator.sessions.read", granted: grantedScopes) {
+                return true
+            }
+            if (requiredScope == "operator.write" || (requiredScope == "operator.questions" && method.hasPrefix("question."))),
+               Self.sessionWriteMethods.contains(method),
+               Self.operatorScopeSatisfied("operator.sessions.write", granted: grantedScopes) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// True when the gateway advertised `method` in `hello-ok.features.methods` (or handshake hasn't populated yet).
+    func supportsMethod(_ method: String) -> Bool {
+        guard !advertisedMethods.isEmpty else { return true }
+        return advertisedMethods.contains(method)
+    }
+
+    func hasCapability(_ capability: String) -> Bool {
+        serverCapabilities.contains(capability)
+    }
+
+    static func parse(from hello: JSONValue) -> OpenClawHandshakeInfo {
+        let serverVersion = hello["server"]?["version"]?.string ?? ""
+        let connId = hello["server"]?["connId"]?.string ?? ""
+        let auth = hello["auth"]
+        let authMethod = auth?["method"]?.string ?? ""
+        let authRole = auth?["role"]?.string ?? "operator"
+
+        var scopes = Set(auth?["scopes"]?.array?.compactMap(\.string) ?? [])
+        if scopes.isEmpty, let tokens = auth?["deviceTokens"]?.array {
+            for entry in tokens where entry["role"]?.string == authRole {
+                for s in entry["scopes"]?.array?.compactMap(\.string) ?? [] {
+                    scopes.insert(s)
+                }
+            }
+        }
+
+        let features = hello["features"]
+        let methods = Set(features?["methods"]?.array?.compactMap(\.string) ?? [])
+        let events = Set(features?["events"]?.array?.compactMap(\.string) ?? [])
+        let caps = Set(features?["capabilities"]?.array?.compactMap(\.string) ?? [])
+
+        let policy = hello["policy"]
+        let maxPayload = policy?["maxPayload"]?.int
+        let maxBufferedBytes = policy?["maxBufferedBytes"]?.int
+        let tickIntervalMs = policy?["tickIntervalMs"]?.int
+
+        let controlUiUrl = hello["controlUiUrl"]?.string
+            ?? hello["server"]?["controlUiUrl"]?.string
+            ?? hello["urls"]?["controlUi"]?.string
+
+        var surfaceUrls: [String: String] = [:]
+        if let rawSurfaces = hello["pluginSurfaceUrls"]?.object {
+            for (k, v) in rawSurfaces {
+                if let str = v.string, !str.isEmpty { surfaceUrls[k] = str }
+            }
+        }
+
+        let tabs: [OpenClawControlUITab] = (hello["controlUiTabs"]?.array ?? []).compactMap { row in
+            guard let pluginId = row["pluginId"]?.string ?? row["plugin"]?.string,
+                  let id = row["id"]?.string else { return nil }
+            return OpenClawControlUITab(
+                pluginId: pluginId,
+                id: id,
+                slug: row["slug"]?.string ?? id,
+                title: row["title"]?.string ?? row["label"]?.string ?? id,
+                url: row["url"]?.string
+            )
+        }
+
+        let populated = !serverVersion.isEmpty || !connId.isEmpty || !methods.isEmpty || !scopes.isEmpty
+        return OpenClawHandshakeInfo(
+            serverVersion: serverVersion,
+            connId: connId,
+            authMethod: authMethod,
+            authRole: authRole,
+            grantedScopes: scopes,
+            advertisedMethods: methods,
+            advertisedEvents: events,
+            serverCapabilities: caps,
+            maxPayload: maxPayload,
+            maxBufferedBytes: maxBufferedBytes,
+            tickIntervalMs: tickIntervalMs,
+            controlUiUrl: controlUiUrl,
+            pluginSurfaceUrls: surfaceUrls,
+            controlUiTabs: tabs,
+            isPopulated: populated
+        )
+    }
+}
+
 /// Result of a verified OpenClaw handshake (used during sign-in before saving to Keychain).
 nonisolated struct OpenClawHandshakeResult: Sendable {
     var serverVersion: String
@@ -231,6 +430,7 @@ nonisolated struct OpenClawHandshakeResult: Sendable {
     var methods: Set<String>
     var events: Set<String>
     var rawHello: JSONValue
+    var info: OpenClawHandshakeInfo { OpenClawHandshakeInfo.parse(from: rawHello) }
 }
 
 /// Lightweight probe to detect whether an address is an OpenClaw gateway (`GET /healthz`).

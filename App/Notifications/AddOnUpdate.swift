@@ -1011,7 +1011,8 @@ struct AddOnUpdateView: View {
         switch update.phase {
         case .asking:
             VStack(spacing: 0) {
-                action(update.setUp ? "Set Up" : "Update", id: "addon-update.go", bottom: update.offersRestartChoice ? 4 : 12) { update.confirm() }
+                let goTitle = update.setUp ? "Set Up" : (update.pluginRun && update.plugins.count > 1 ? "Update All" : "Update")
+                action(goTitle, id: "addon-update.go", bottom: update.offersRestartChoice ? 4 : 12) { update.confirm() }
                 if update.offersRestartChoice { restartChooser }
             }
         case .ended(.unreachable), .ended(.failed):

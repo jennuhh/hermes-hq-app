@@ -209,6 +209,27 @@ nonisolated struct CronJob: Codable, Sendable, Hashable, Identifiable {
     /// A bot is still working on what the latest run handed it ("queued" or "claimed"). A Bot Chat job's run closes
     /// at the handoff, so Hermes's list can't say this: `JobsStore` sets it from the Hermes HQ add-on (0.9.2+).
     var botWorking: String?
+    // Optional OpenClaw 2026.10.2 job metadata (all optional so older Hermes Codable caches decode cleanly).
+    var ocSessionTarget: String? = nil
+    var ocPayloadKind: String? = nil
+    var ocScheduleKind: String? = nil
+    var ocScheduleTz: String? = nil
+    var ocScheduleStaggerMs: Int? = nil
+    var ocScheduleAnchorMs: Int? = nil
+    var ocScheduleEveryMs: Int? = nil
+    var ocWakeMode: String? = nil
+    var ocThinking: String? = nil
+    var ocTimeoutSeconds: Int? = nil
+    var ocDeleteAfterRun: Bool? = nil
+    var ocDescription: String? = nil
+    var ocDeliveryMode: String? = nil
+    var ocDeliveryTo: String? = nil
+    var ocDeliveryAccountId: String? = nil
+    var ocDeliveryThreadId: String? = nil
+    var ocDeliveryBestEffort: Bool? = nil
+    var ocConfigRevision: String? = nil
+    var ocConsecutiveErrors: Int? = nil
+    var ocAutoDisabledReason: String? = nil
 
     init(id: String) { self.id = id }
 
@@ -237,6 +258,26 @@ nonisolated struct CronJob: Codable, Sendable, Hashable, Identifiable {
         hermesHome = json["hermes_home"]?.string
         latestRunStatus = json["latest_execution"]?["status"]?.string
         latestRunClaimedAt = json["latest_execution"]?["claimed_at"]?.string
+        ocSessionTarget = json["oc_session_target"]?.string
+        ocPayloadKind = json["oc_payload_kind"]?.string
+        ocScheduleKind = json["oc_schedule_kind"]?.string
+        ocScheduleTz = json["oc_schedule_tz"]?.string
+        ocScheduleStaggerMs = json["oc_schedule_stagger_ms"]?.int
+        ocScheduleAnchorMs = json["oc_schedule_anchor_ms"]?.int
+        ocScheduleEveryMs = json["oc_schedule_every_ms"]?.int
+        ocWakeMode = json["oc_wake_mode"]?.string
+        ocThinking = json["oc_thinking"]?.string
+        ocTimeoutSeconds = json["oc_timeout_seconds"]?.int
+        ocDeleteAfterRun = json["oc_delete_after_run"]?.bool
+        ocDescription = json["oc_description"]?.string
+        ocDeliveryMode = json["oc_delivery_mode"]?.string
+        ocDeliveryTo = json["oc_delivery_to"]?.string
+        ocDeliveryAccountId = json["oc_delivery_account_id"]?.string
+        ocDeliveryThreadId = json["oc_delivery_thread_id"]?.string
+        ocDeliveryBestEffort = json["oc_delivery_best_effort"]?.bool
+        ocConfigRevision = json["oc_config_revision"]?.string ?? json["oc_config_revision"]?.int.map(String.init)
+        ocConsecutiveErrors = json["oc_consecutive_errors"]?.int
+        ocAutoDisabledReason = json["oc_auto_disabled_reason"]?.string
     }
 
     /// The profile that owns the job: per-job calls name it (§3.1).
@@ -267,6 +308,17 @@ nonisolated struct CronRun: Codable, Sendable, Hashable, Identifiable {
     var endedAt: Double?
     var isActive: Bool = false
     var profile: String?
+    // Optional OpenClaw 2026.10.2 run log fields (for `cron.history` & run telemetry).
+    var ocRunId: String? = nil
+    var ocRunAtMs: Int? = nil
+    var ocSessionKey: String? = nil
+    var ocStatus: String? = nil
+    var ocDurationMs: Int? = nil
+    var ocModel: String? = nil
+    var ocDeliveryStatus: String? = nil
+    var ocCacheReadTokens: Int? = nil
+    var ocCacheWriteTokens: Int? = nil
+    var ocTotalTokens: Int? = nil
 
     init(id: String) { self.id = id }
 
@@ -282,6 +334,16 @@ nonisolated struct CronRun: Codable, Sendable, Hashable, Identifiable {
         endedAt = json["ended_at"]?.pgSeconds
         isActive = json["is_active"]?.bool ?? false
         profile = json["profile"]?.string
+        ocRunId = json["oc_run_id"]?.string
+        ocRunAtMs = json["oc_run_at_ms"]?.int
+        ocSessionKey = json["oc_session_key"]?.string
+        ocStatus = json["oc_status"]?.string
+        ocDurationMs = json["oc_duration_ms"]?.int
+        ocModel = json["oc_model"]?.string
+        ocDeliveryStatus = json["oc_delivery_status"]?.string
+        ocCacheReadTokens = json["oc_cache_read_tokens"]?.int
+        ocCacheWriteTokens = json["oc_cache_write_tokens"]?.int
+        ocTotalTokens = json["oc_total_tokens"]?.int
     }
 
     static func list(_ json: JSONValue) -> [CronRun] {

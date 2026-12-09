@@ -19,7 +19,10 @@ extension MorePages {
 @MainActor
 enum UsagePage {
     static func make(context: MorePages.Context) -> UIViewController {
-        let model = UsagePageModel(api: CommandCenterAPI(client: context.client))
+        let model = UsagePageModel(
+            api: CommandCenterAPI(client: context.client),
+            openClawExtra: context.account.isOpenClaw ? OpenClawUsageExtraModel(client: context.client) : nil
+        )
         let page = MorePageController(title: CommandCenterNames.usage, identifier: "more-usage.page", UsagePageView(model: model))
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.read() } }   // [Mac UI check 2026-11-13] ⌘R, as a pull (the Mac has no pull)
@@ -37,6 +40,8 @@ final class UsagePageModel {
     }
 
     @ObservationIgnored let api: CommandCenterAPI
+    let openClawExtra: OpenClawUsageExtraModel?
+    var isOpenClaw: Bool { openClawExtra != nil }
 
     var days = 30 {
         didSet { if days != oldValue { PagesHaptics.selection(); Task { await read() } } }   // a pick (spec 1x §2.6)
@@ -50,8 +55,9 @@ final class UsagePageModel {
     @ObservationIgnored private var readSerial = 0
     @ObservationIgnored private var appeared = false
 
-    init(api: CommandCenterAPI) {
+    init(api: CommandCenterAPI, openClawExtra: OpenClawUsageExtraModel? = nil) {
         self.api = api
+        self.openClawExtra = openClawExtra
     }
 
     func appear() {
@@ -69,6 +75,9 @@ final class UsagePageModel {
         let serial = readSerial, asked = days
         busy = true
         defer { if serial == readSerial { busy = false } }
+        if let extra = openClawExtra {
+            Task { await extra.loadAll() }
+        }
         do {
             let report = try await api.usage(days: asked)
             guard serial == readSerial else { return }
@@ -202,10 +211,13 @@ struct UsageSections: View {
                             LabeledContent(row.id, value: UsageFormat.actions(row.count))
                         }
                     } header: { HQSectionLabel {
-                        Text("Top Skills")
+                        Text(model.isOpenClaw ? "Top Tools" : "Top Skills")
                     } }
                 }
             }
+        }
+        if let extra = model.openClawExtra {
+            OpenClawUsageExtraSections(model: extra)
         }
     }
 

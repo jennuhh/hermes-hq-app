@@ -149,7 +149,16 @@ actor OpenClawConnection {
 
     // MARK: RPC
 
-    func request(_ method: String, params: JSONValue = .object([:]), timeout: Duration = .seconds(30)) async throws -> JSONValue {
+    func request(_ method: String, params: JSONValue = .object([:]), timeout: Duration = .seconds(30),
+                 requestId: String? = nil) async throws -> JSONValue {
+        if let blocked = OpenClawSafetyPolicy.denylistedReason(method: method, params: params) {
+            throw RPCError(
+                code: -32601,
+                message: blocked,
+                data: nil,
+                openClaw: OpenClawErrorMeta(code: "CLIENT_BLOCKED", detailCode: "CLIENT_BLOCKED")
+            )
+        }
         if stopped { throw RPCError.notSent(.connectionChanged) }
         if !ready {
             let becameReady = await waitForReady(timeout: min(timeout, .seconds(15)))
@@ -162,7 +171,16 @@ actor OpenClawConnection {
             throw RPCError.notSent(lastFailureValue ?? .socketDead)
         }
         nextReqSeq += 1
-        let id = "hq-\(socketEpoch)-\(nextReqSeq)"
+        let trimmedOverride = requestId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let id = (trimmedOverride?.isEmpty == false) ? trimmedOverride! : "hq-\(socketEpoch)-\(nextReqSeq)"
+        if pending[id] != nil {
+            throw RPCError(
+                code: -32602,
+                message: "Duplicate in-flight OpenClaw requestId: \(id)",
+                data: nil,
+                openClaw: OpenClawErrorMeta(code: "INVALID_REQUEST", detailCode: "DUPLICATE_REQUEST_ID")
+            )
+        }
         let encoded: String
         do {
             encoded = try OpenClawFrame.encodeRequest(id: id, method: method, params: params)
@@ -288,7 +306,20 @@ actor OpenClawConnection {
             guard let entry = pending.removeValue(forKey: id) else { return }
             entry.timer?.cancel()
             if ok {
-                entry.continuation.resume(returning: payload ?? .null)
+                let resultPayload = payload ?? .null
+                // A4: When rotating this device's own operator token, the gateway disconnects every client
+                // of this device immediately after the reply. Atomically update live credentials + persist
+                // to Keychain inside the actor BEFORE resuming the caller so any reconnect uses the new token.
+                if entry.method == "device.token.rotate",
+                   resultPayload["tokenDelivery"]?.string == "in-band",
+                   resultPayload["role"]?.string == "operator",
+                   let rotated = resultPayload["token"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !rotated.isEmpty {
+                    credentials.deviceToken = rotated
+                    credentials.bootstrapToken = nil
+                    callbacks.onDeviceToken(rotated)
+                }
+                entry.continuation.resume(returning: resultPayload)
             } else {
                 let rpcError = error?.toRPCError() ?? RPCError(code: 5000, message: "request failed", data: nil)
                 entry.continuation.resume(throwing: rpcError)

@@ -21,7 +21,10 @@ import UIKit
 
 final class ThemeSettingsController: UIHostingController<HQScaledRoot<ThemeSettingsView>> {
     init(services: (any AppServices)?) {
-        super.init(rootView: HQScaledRoot(ThemeSettingsView(installer: DesktopThemeInstallerModel(services: services))))
+        super.init(rootView: HQScaledRoot(ThemeSettingsView(
+            installer: DesktopThemeInstallerModel(services: services),
+            openClawThemeSync: OpenClawThemeSyncViewModel(services: services)
+        )))
         title = "Theme"
         navigationItem.largeTitleDisplayMode = .never
         view.accessibilityIdentifier = "settings.theme"
@@ -45,6 +48,7 @@ final class ThemeSettingsController: UIHostingController<HQScaledRoot<ThemeSetti
 
 struct ThemeSettingsView: View {
     @State var installer: DesktopThemeInstallerModel
+    @State var openClawThemeSync: OpenClawThemeSyncViewModel = OpenClawThemeSyncViewModel(services: nil)
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var systemContrast
@@ -129,6 +133,8 @@ struct ThemeSettingsView: View {
                         } header: { HQSectionLabel {
                             Text("Hermes Desktop App")
                         } }
+                    } else if state.side == .openClaw {
+                        OpenClawThemeSyncSection(model: openClawThemeSync)
                     }
                 }.hqMacSettingsRowInsets() }
                 .hqMacForm(settings: true)   // [mac] Stress test 2026-10-28 #8, #53: the readable width, one inset, small switches

@@ -317,7 +317,7 @@ public static class AddOnUpdateDialog
                 }
                 else
                 {
-                    var result = await api.PluginAsync(new PluginAction.Update(pluginName, Accept: true, Force: false), "default");
+                    var result = await api.PluginAsync(new PluginAction.Update(pluginName, Accept: true, Force: true), "default");
                     if (result.ScanBlocked)
                         throw new CapabilityException($"Couldn’t Update {title}", PluginUpdateWords.ScanBlocked);
                     if (!result.Ok && !result.Unchanged)

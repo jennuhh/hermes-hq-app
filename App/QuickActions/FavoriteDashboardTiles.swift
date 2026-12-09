@@ -105,7 +105,7 @@ struct FavoriteTileFace: View {
 
     var body: some View {
         PinTileView(pin: pin, picture: picture, fills: pin.kind == .image, busy: busy, showsName: ArtifactPins.showsNames,
-                    health: health, editing: false, live: live, hover: hover, failed: failed, working: working, unpin: nil)
+                    health: health, editing: false, live: live, liveZoom: ArtifactsViewController.tileScale, hover: hover, failed: failed, working: working, unpin: nil)
             .frame(minHeight: height, idealHeight: height, maxHeight: .infinity)
             .opacity(dimmed ? 0.4 : 1)
     }

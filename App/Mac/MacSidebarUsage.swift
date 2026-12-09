@@ -41,16 +41,17 @@ final class SidebarUsageStore {
 
     private weak var services: (any AppServices)?
     private let engine = SidebarUsageEngine()
+    private let openClawSource = OpenClawPlanUsageSource()
     private var observers: [NSObjectProtocol] = []
     #if DEBUG
     private var demoOverride: (blocks: [UsageBlock], updatedAt: Date)?
     #endif
 
     var blocks: [UsageBlock] {
-        if services?.account?.isOpenClaw == true { return [] }
         #if DEBUG
         if let demoOverride { return demoOverride.blocks }
         #endif
+        if services?.account?.isOpenClaw == true { return openClawSource.blocks }
         return engine.blocks
     }
 
@@ -58,6 +59,7 @@ final class SidebarUsageStore {
         #if DEBUG
         if let demoOverride { return demoOverride.updatedAt }
         #endif
+        if services?.account?.isOpenClaw == true { return openClawSource.updatedAt }
         return engine.updatedAt
     }
 
@@ -65,6 +67,7 @@ final class SidebarUsageStore {
         #if DEBUG
         if demoOverride != nil { return false }
         #endif
+        if services?.account?.isOpenClaw == true { return openClawSource.isRefreshing }
         return engine.isRefreshing
     }
 
@@ -87,6 +90,7 @@ final class SidebarUsageStore {
         }
         engine.onChange = { [weak self] in self?.announce() }
         engine.onLog = { message in AppLog.note("mac", message) }
+        openClawSource.onChange = { [weak self] in self?.announce() }
     }
 
     /// The sidebar is up: subscribe to catalog & turn events and load once. Zero repeating timer.
@@ -130,10 +134,16 @@ final class SidebarUsageStore {
     /// Asks the gateway only when the triggering event justifies a read and the last answer is stale enough.
     /// A failed read keeps what was shown.
     func refresh(reason: RefreshReason = .foreground) {
-        guard Self.shown, services?.account?.isOpenClaw != true else { return }
+        guard Self.shown else { return }
         #if DEBUG
         if applyDemoIfNeeded() { return }
         #endif
+        if services?.account?.isOpenClaw == true {
+            if let client = (services as? AppModel)?.gateway {
+                openClawSource.refresh(client: client, force: reason == .manual || reason == .initial)
+            }
+            return
+        }
         engine.refresh(reason: reason)
     }
 

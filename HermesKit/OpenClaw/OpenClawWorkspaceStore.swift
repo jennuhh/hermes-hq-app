@@ -141,11 +141,11 @@ final class OpenClawWorkspaceStore {
 
         do {
             async let agentsTask = client.call("agents.list", .object([:]), timeout: .seconds(15))
-            async let sessionsTask = client.call("sessions.list", .object([
+            async let sessionsTask = client.openClawNativeRequest("sessions.list", params: .object([
                 "rowMode": .string("compact"),
                 "limit": .number(300),
                 "includeGlobal": .bool(true),
-                "includeArchived": .bool(true),
+                "archived": .string("all"),
             ]), timeout: .seconds(15))
             async let groupsTask: JSONValue? = try? await client.call("sessions.groups.list", .object([:]), timeout: .seconds(10))
 
@@ -177,7 +177,7 @@ final class OpenClawWorkspaceStore {
             self.hasLoadedOnce = true
             self.errorMessage = nil
         } catch {
-            if !silent { errorMessage = error.localizedDescription }
+            if !silent { errorMessage = OpenClawErrors.message(for: error) }
         }
     }
 
@@ -524,7 +524,8 @@ final class OpenClawWorkspaceStore {
         mutateLocal(key) { $0.snoozedUntil = ts }
         var params: [String: JSONValue] = ["key": .string(key)]
         if let ts {
-            params["snoozedUntil"] = .number(ts * 1000.0)
+            let ms = max(1, Int((ts * 1000.0).rounded()))
+            params["snoozedUntil"] = .number(Double(ms))
         } else {
             params["snoozedUntil"] = .null
         }
@@ -575,7 +576,12 @@ final class OpenClawWorkspaceStore {
     }
 
     func forkSession(_ key: String) async throws -> String {
-        let res = try await client.call("sessions.fork", .object(["key": .string(key)]), timeout: .seconds(15))
+        let res = try await client.openClawNativeRequest("sessions.create", params: .object([
+            "parentSessionKey": .string(key),
+            "fork": .bool(true),
+            "forkFrom": .string("last-completed"),
+            "idempotencyKey": .string(UUID().uuidString),
+        ]), timeout: .seconds(20))
         let newKey = RosterText.trimmed(res["key"] ?? res["sessionKey"]) ?? key
         await refresh(silent: true)
         return newKey
@@ -603,13 +609,39 @@ final class OpenClawWorkspaceStore {
     func createGroup(name: String) async {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        _ = try? await client.call("sessions.groups.create", .object(["name": .string(trimmed)]), timeout: .seconds(10))
+        var names = customGroups.map(\.name)
+        if !names.contains(trimmed) { names.append(trimmed) }
+        _ = try? await client.openClawNativeRequest("sessions.groups.put", params: .object([
+            "names": .array(names.map(JSONValue.string)),
+        ]), timeout: .seconds(10))
         await refresh(silent: true)
     }
 
-    func deleteGroup(_ groupId: String) async {
-        customGroups.removeAll { $0.id == groupId }
-        _ = try? await client.call("sessions.groups.delete", .object(["id": .string(groupId)]), timeout: .seconds(10))
+    func renameGroup(name: String, to newName: String) async {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != name else { return }
+        _ = try? await client.openClawNativeRequest("sessions.groups.rename", params: .object([
+            "name": .string(name),
+            "to": .string(trimmed),
+        ]), timeout: .seconds(10))
+        await refresh(silent: true)
+    }
+
+    func deleteGroup(_ groupName: String) async {
+        customGroups.removeAll { $0.id == groupName || $0.name == groupName }
+        _ = try? await client.openClawNativeRequest("sessions.groups.delete", params: .object([
+            "name": .string(groupName),
+        ]), timeout: .seconds(10))
+        await refresh(silent: true)
+    }
+
+    func updateGroupDefaults(name: String, cwd: String?, worktree: Bool) async {
+        let trimmedCwd = cwd?.trimmingCharacters(in: .whitespacesAndNewlines)
+        _ = try? await client.openClawNativeRequest("sessions.groups.update", params: .object([
+            "name": .string(name),
+            "cwd": (trimmedCwd?.isEmpty == false) ? .string(trimmedCwd!) : .null,
+            "worktree": .bool(worktree),
+        ]), timeout: .seconds(10))
         await refresh(silent: true)
     }
 

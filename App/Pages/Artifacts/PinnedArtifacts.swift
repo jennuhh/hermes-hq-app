@@ -173,6 +173,8 @@ struct PinTileView: View {
     var editing = false
     /// [live-tiles] The tile's page running live (its picture stays under it until the page has drawn).
     var live: WKWebView? = nil
+    /// [mac-tiles] How much the live page is grown, as its picture is (`ArtifactsViewController.tileZoom`).
+    var liveZoom: CGFloat = 1
     /// [tiles-v2] True when this tile wants to run live but is temporarily static because the 8-live-tile cap is full.
     var liveCapped = false
     /// [mac] The pointer is over it (`PinHover`).
@@ -232,7 +234,7 @@ struct PinTileView: View {
                     }
                 }
                 .overlay {
-                    if let live, !editing { LiveTileHost(web: live) }   // [live-tiles]
+                    if let live, !editing { LiveTileHost(web: live, zoom: liveZoom) }   // [live-tiles]
                 }
                 .overlay { if let working { TileChangingVeil(words: working) } }   // [tiles]
                 .overlay { if ringed { TileChangedRing() } }

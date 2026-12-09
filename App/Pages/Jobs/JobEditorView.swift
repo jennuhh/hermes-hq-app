@@ -48,6 +48,7 @@ struct JobEditorView: View {
                     scheduleSection
                     deliverySections.id("job.editor.deliver")
                     if model.showsModelRow { modelSection }
+                    if model.isOpenClaw { openClawOptionsSection }
                 }
                 if !model.isEdit { runNowSection.id("job.editor.end") }
             }
@@ -75,6 +76,54 @@ struct JobEditorView: View {
     }
 
     private var offersBlueprints: Bool { !model.isEdit && !model.blueprints.isEmpty }
+
+    @ViewBuilder private var openClawOptionsSection: some View {
+        if model.isOpenClawReadOnly {
+            Section {
+                Label("Admin scope (`operator.admin`) is required to save OpenClaw cron changes.", systemImage: "lock.shield")
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqOrange)
+            }
+            .jobCard(cardGutter)
+        }
+        Section {
+            Picker("Session Target", selection: $model.form.ocSessionTarget) {
+                Text("Isolated").tag("isolated")
+                Text("Main Session").tag("main")
+                Text("Current").tag("current")
+            }
+            Picker("Wake Mode", selection: $model.form.ocWakeMode) {
+                Text("Now").tag("now")
+                Text("Next Heartbeat").tag("next-heartbeat")
+            }
+            TextField("Timezone (IANA, e.g. America/Chicago)", text: $model.form.ocScheduleTz)
+                .font(Font.hq(.body))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            if model.form.ocSessionTarget != "main" {
+                Picker("Thinking", selection: $model.form.ocThinking) {
+                    Text("Default").tag("")
+                    Text("Off").tag("off")
+                    Text("Low").tag("low")
+                    Text("Medium").tag("medium")
+                    Text("High").tag("high")
+                }
+                TextField("Timeout seconds (optional)", text: $model.form.ocTimeoutSeconds)
+                    .keyboardType(.numberPad)
+            }
+            TextField("Delivery Target / Peer (optional)", text: $model.form.ocDeliveryTo)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            TextField("Delivery Thread ID (optional)", text: $model.form.ocDeliveryThreadId)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Toggle("Best-effort delivery", isOn: $model.form.ocDeliveryBestEffort)
+            Toggle("Delete job after run", isOn: $model.form.ocDeleteAfterRun)
+        } header: {
+            HQSectionLabel { Text("OpenClaw Options") }
+        }
+        .jobCard(cardGutter)
+    }
 
     /// The first section's header carries `job.editor.top` (UI tests scroll back to it).
     private enum Top { case bot, templates, prompt }

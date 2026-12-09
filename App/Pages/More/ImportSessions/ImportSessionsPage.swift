@@ -327,8 +327,15 @@ final class ImportPreviewModel {
     isolated deinit { linkTask?.cancel() }
 
     var canImport: Bool { coordinator.canImport }
+    var isOpenClaw: Bool { coordinator.context.account.isOpenClaw }
+    var client: any GatewayClient { coordinator.context.client }
+    var profile: String { store.profile }
     var botName: String { coordinator.context.botName(store.profile) }
     var manyBots: Bool { coordinator.bots.count > 1 }
+
+    func openExternalChat(_ sessionId: String) {
+        coordinator.openChat(sessionId: sessionId, title: ForeignSessions.title(session), from: host)
+    }
 
     /// The bar's one action: Import ("Importing…" while it runs), or Open in Hermes for a conversation already here.
     /// Nothing shows until the preview has answered, and a read-only gateway never gets Import.
@@ -496,6 +503,14 @@ struct ImportPreviewView: View {
             }
             if preview.truncated {
                 notice(ForeignSessions.previewLimit, symbol: "text.badge.minus", identifier: "import-sessions.preview.shortened")
+            }
+            if model.isOpenClaw {
+                OpenClawImportPreviewActions(
+                    client: model.client,
+                    profile: model.profile,
+                    session: model.session,
+                    onOpenChat: { sessionId in model.openExternalChat(sessionId) }
+                )
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

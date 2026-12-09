@@ -1,5 +1,6 @@
 // OpenClaw-native Workboard (Kanban Cards & Sessions Boards) backed by the bundled OpenClaw `workboard` plugin
-// (`workboard.boards.*`, `workboard.cards.*`, `workboard.sessionsBoard.*`, and `plugins.setEnabled` for 1-tap enable).
+// (`workboard.boards.*`, `workboard.cards.*`, `workboard.sessionsBoard.*`, `plugins.setEnabled`, and live
+// `plugin.workboard.changed` WS updates).
 
 import Observation
 import SwiftUI
@@ -11,7 +12,7 @@ enum OpenClawWorkboardScreen {
         let model = OpenClawWorkboardModel(client: client, account: account, bots: bots)
         let page = MorePageController(title: "Workboard", identifier: "openclaw.workboard.page", OpenClawWorkboardView(model: model))
         page.retained = [model]
-        page.keyRefresh = { [weak model] in Task { await model?.load() } }
+        page.keyRefresh = { [weak model] in Task { await model?.load(refreshDiagnostics: true) } }
         page.onAppear = { [weak model] in Task { await model?.load() } }
         return page
     }
@@ -19,71 +20,45 @@ enum OpenClawWorkboardScreen {
 
 @MainActor @Observable
 final class OpenClawWorkboardModel {
-    struct Board: Identifiable, Hashable {
-        var id: String
-        var name: String
-        var kind: String // "cards" or "sessions"
-        var description: String
-        var archived: Bool
-        var color: String?
+    typealias Board = OpenClawWorkboardSupport.BoardSummary
+    typealias Comment = OpenClawWorkboardSupport.CardComment
+    typealias Card = OpenClawWorkboardSupport.Card
+    typealias SessionTile = OpenClawWorkboardSupport.SessionTile
+    typealias SessionsColumn = OpenClawWorkboardSupport.SessionsColumn
+
+    enum AttentionFilter: String, CaseIterable, Identifiable {
+        case all = "All"
+        case failures = "Failed"
+        case missingProof = "No Proof"
+        var id: String { rawValue }
     }
 
-    struct Comment: Identifiable, Hashable {
-        var id: String
-        var author: String
-        var body: String
-        var createdAt: String?
-    }
-
-    struct Card: Identifiable, Hashable {
-        var id: String
-        var boardId: String
-        var title: String
-        var notes: String
-        var status: String
-        var priority: String
-        var assignee: String?
-        var sessionKey: String?
-        var updatedAt: Double?
-        var archived: Bool
-        var tags: [String]
-        var comments: [Comment]
-        var commentCount: Int
-        var attemptCount: Int
-        var failureCount: Int
-    }
-
-    struct SessionTile: Identifiable, Hashable {
-        var id: String { key }
-        var key: String
-        var title: String
-        var agentId: String
-        var runState: String
-        var reason: String
-        var prSummary: String?
-    }
-
-    struct SessionsColumn: Identifiable, Hashable {
-        var id: String
-        var label: String
-        var description: String
-        var sessions: [SessionTile]
-    }
-
-    let client: any GatewayClient
-    let account: GatewayAccount
-    let bots: [Bot]
+    @ObservationIgnored let client: any GatewayClient
+    @ObservationIgnored let account: GatewayAccount
+    @ObservationIgnored let bots: [Bot]
 
     var boards: [Board] = []
     var cards: [Card] = []
-    var statuses: [String] = ["backlog", "todo", "in_progress", "review", "blocked", "done"]
+    var statuses: [String] = OpenClawWorkboardSupport.canonicalStatuses
     var selectedBoardId: String = "__all__"
     var selectedStatus: String = "all"
+    var selectedPriority: String = "all"
+    var selectedAgentFilter: String = "all"
+    var attentionFilter: AttentionFilter = .all
     var searchText = ""
     var showArchived = false
+    var showArchivedBoards = false
+
+    // Bulk multi-select
+    var bulkMode = false
+    var selectedBulkCardIds: Set<String> = []
 
     // Sessions board state
     var sessionsColumns: [SessionsColumn] = []
+    var sessionsPeople: [(id: String, label: String)] = []
+    var sessionsPeopleFilter: String = "__all__" // __all__ | __me__ | <profileId>
+    var sessionsWarning: String?
+    var sessionsAgentKey: String?
     var sessionsLoading = false
 
     // Status & UI state
@@ -93,9 +68,14 @@ final class OpenClawWorkboardModel {
     var banner: String?
     var errorMessage: String?
 
+    // Conflict recovery state
+    var conflictServerCard: Card?
+
     // Sheets
     var showNewCardSheet = false
     var showNewBoardSheet = false
+    var editingBoard: Board?
+    var showSessionsColumnsSheet = false
     var selectedCard: Card?
 
     // Draft new card
@@ -104,17 +84,31 @@ final class OpenClawWorkboardModel {
     var draftStatus = "todo"
     var draftPriority = "normal"
     var draftAssignee = ""
+    var draftLabels = ""
     var draftBoardId = ""
 
-    // Draft new board
+    // Draft new/edit board
     var draftBoardName = ""
     var draftBoardKind = "cards"
     var draftBoardDescription = ""
+    var draftBoardColor = ""
 
     init(client: any GatewayClient, account: GatewayAccount, bots: [Bot]) {
         self.client = client
         self.account = account
         self.bots = bots
+    }
+
+    var handshake: OpenClawHandshakeInfo? { client.openClawHandshakeInfo }
+
+    var isAdmin: Bool {
+        guard let h = handshake, h.isPopulated else { return true }
+        return h.hasScope("operator.admin", method: "plugins.setEnabled")
+    }
+
+    var canWrite: Bool {
+        guard let h = handshake, h.isPopulated else { return true }
+        return h.hasScope("operator.write", method: "workboard.cards.update")
     }
 
     var selectedBoard: Board? {
@@ -125,14 +119,33 @@ final class OpenClawWorkboardModel {
         selectedBoard?.kind == "sessions"
     }
 
+    var visibleBoards: [Board] {
+        showArchivedBoards ? boards : boards.filter { !$0.archived }
+    }
+
+    var availableAssignees: [String] {
+        var set = Set(bots.map(\.id))
+        for c in cards {
+            if let a = c.assignee, !a.isEmpty { set.insert(a) }
+        }
+        return set.sorted()
+    }
+
     var filteredCards: [Card] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return cards.filter { c in
             if !showArchived && c.archived { return false }
             if selectedBoardId != "__all__" && c.boardId != selectedBoardId { return false }
             if selectedStatus != "all" && c.status.lowercased() != selectedStatus.lowercased() { return false }
+            if selectedPriority != "all" && c.priority.lowercased() != selectedPriority.lowercased() { return false }
+            if selectedAgentFilter != "all" && (c.assignee ?? "") != selectedAgentFilter { return false }
+            switch attentionFilter {
+            case .all: break
+            case .failures: if c.failureCount == 0 && c.diagnostics.isEmpty { return false }
+            case .missingProof: if !c.proofs.isEmpty { return false }
+            }
             if !q.isEmpty {
-                let hay = "\(c.title) \(c.notes) \(c.assignee ?? "") \(c.tags.joined(separator: " "))".lowercased()
+                let hay = "\(c.title) \(c.notes) \(c.assignee ?? "") \(c.labels.joined(separator: " "))".lowercased()
                 if !hay.contains(q) { return false }
             }
             return true
@@ -148,102 +161,141 @@ final class OpenClawWorkboardModel {
         }.count
     }
 
+    func openSession(_ sessionKey: String, agentId: String? = nil) {
+        guard !sessionKey.isEmpty else { return }
+        NotificationHub.shared.openChat?(sessionKey, agentId)
+    }
+
+    // MARK: Loading
+
     func load(refreshDiagnostics: Bool = false) async {
         loading = true
         errorMessage = nil
         pluginDisabled = false
         defer { loading = false }
 
-        if refreshDiagnostics {
-            _ = try? await client.call("workboard.cards.diagnostics.refresh", .object([:]), timeout: .seconds(12))
+        if let h = handshake, h.isPopulated, !h.supportsMethod("workboard.cards.list") {
+            pluginDisabled = true
+            return
+        }
+
+        if refreshDiagnostics, canWrite {
+            _ = try? await client.openClawNativeRequest("workboard.cards.diagnostics.refresh", params: .object([:]), timeout: .seconds(12))
         }
 
         do {
-            let res = try await client.call("workboard.cards.list", .object([:]), timeout: .seconds(15))
+            let res = try await client.openClawNativeRequest("workboard.cards.list", params: .object([:]), timeout: .seconds(15))
             applyCardsListPayload(res)
             if selectedBoard?.kind == "sessions" {
                 await loadSessionsBoard(boardId: selectedBoardId)
             }
         } catch {
-            let msg = error.localizedDescription
-            let lower = msg.lowercased()
-            if lower.contains("unknown method") || lower.contains("not found") || lower.contains("disabled") || lower.contains("unavailable") || lower.contains("workboard") {
+            if OpenClawErrors.isUnknownMethod(error) || OpenClawErrors.code(for: error) == "PLUGIN_DISABLED" {
                 pluginDisabled = true
             }
-            errorMessage = msg
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
     func enableWorkboardPlugin() async {
+        guard isAdmin else {
+            errorMessage = "Enabling the Workboard plugin requires operator.admin scope."
+            return
+        }
         busy = true
         errorMessage = nil
         banner = nil
         defer { busy = false }
         do {
-            _ = try await client.call("plugins.setEnabled", .object([
-                "id": .string("workboard"),
+            _ = try await client.openClawNativeRequest("plugins.setEnabled", params: .object([
+                "pluginId": .string("workboard"),
                 "enabled": .bool(true),
-            ]), timeout: .seconds(20))
+            ]), timeout: .seconds(25))
             banner = "Enabled Workboard plugin. Loading boards…"
             pluginDisabled = false
             try? await Task.sleep(for: .milliseconds(800))
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
     func loadSessionsBoard(boardId: String) async {
         sessionsLoading = true
+        sessionsWarning = nil
         defer { sessionsLoading = false }
+        let involvingMe = (sessionsPeopleFilter == "__me__")
+        let profileId: String? = (sessionsPeopleFilter != "__all__" && sessionsPeopleFilter != "__me__") ? sessionsPeopleFilter : nil
+        let params = OpenClawWorkboardSupport.sessionsBoardReadParams(
+            boardId: boardId,
+            includePeople: true,
+            involvingMe: involvingMe,
+            involvingProfileId: profileId
+        )
         do {
-            let res = try await client.call("workboard.sessionsBoard.read", .object([
-                "boardId": .string(boardId),
-                "view": .object(["includeAll": .bool(true)]),
-            ]), timeout: .seconds(15))
-            let rawCols = res["columns"]?.array ?? res["board"]?["columns"]?.array ?? []
-            sessionsColumns = rawCols.compactMap { col in
-                guard let id = col["id"]?.string, !id.isEmpty else { return nil }
-                let label = col["label"]?.string ?? id
-                let desc = col["description"]?.string ?? ""
-                let rawSessions = col["sessions"]?.array ?? col["items"]?.array ?? []
-                let tiles: [SessionTile] = rawSessions.compactMap { s in
-                    guard let key = s["key"]?.string ?? s["sessionKey"]?.string, !key.isEmpty else { return nil }
-                    let title = s["label"]?.string ?? s["derivedTitle"]?.string ?? key
-                    let agentId = s["agentId"]?.string ?? "main"
-                    let run = s["run"]?.string ?? s["status"]?.string ?? "idle"
-                    let reason = s["reason"]?.string ?? ""
-                    let prs = s["pullRequests"]?.array ?? []
-                    let prText: String? = prs.isEmpty ? nil : prs.compactMap { pr -> String? in
-                        guard let num = pr["number"]?.int else { return nil }
-                        let st = pr["state"]?.string ?? ""
-                        return st.isEmpty ? "#\(num)" : "#\(num) (\(st))"
-                    }.joined(separator: ", ")
-                    return SessionTile(key: key, title: title, agentId: agentId, runState: run, reason: reason, prSummary: prText)
-                }
-                return SessionsColumn(id: id, label: label, description: desc, sessions: tiles)
-            }
+            let res = try await client.openClawNativeRequest("workboard.sessionsBoard.read", params: params, timeout: .seconds(15))
+            let snap = OpenClawWorkboardSupport.parseSessionsBoard(res)
+            sessionsColumns = snap.columns
+            sessionsPeople = snap.people
+            sessionsWarning = snap.warning
+            sessionsAgentKey = snap.agentSessionKey
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
     func moveSession(_ sessionKey: String, toColumn columnId: String) async {
         guard selectedBoard?.kind == "sessions" else { return }
         busy = true
+        errorMessage = nil
         defer { busy = false }
         do {
-            _ = try await client.call("workboard.sessionsBoard.move", .object([
+            let res = try await client.openClawNativeRequest("workboard.sessionsBoard.move", params: .object([
                 "boardId": .string(selectedBoardId),
                 "sessionKey": .string(sessionKey),
                 "columnId": .string(columnId),
-            ]), timeout: .seconds(12))
+            ]), timeout: .seconds(15))
+            let snap = OpenClawWorkboardSupport.parseSessionsBoard(res)
+            if !snap.columns.isEmpty {
+                sessionsColumns = snap.columns
+                sessionsWarning = snap.warning
+            } else {
+                await loadSessionsBoard(boardId: selectedBoardId)
+            }
             banner = "Moved session to column."
-            await loadSessionsBoard(boardId: selectedBoardId)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
+
+    func saveSessionsBoardColumns(_ updatedColumns: [SessionsColumn]) async {
+        guard selectedBoard?.kind == "sessions" else { return }
+        busy = true
+        errorMessage = nil
+        defer { busy = false }
+        let colJSON: [JSONValue] = updatedColumns.map { col in
+            var obj: [String: JSONValue] = [
+                "id": .string(col.id),
+                "label": .string(col.label),
+            ]
+            if !col.description.isEmpty { obj["description"] = .string(col.description) }
+            if let c = col.color, !c.isEmpty { obj["color"] = .string(c) }
+            return .object(obj)
+        }
+        do {
+            _ = try await client.openClawNativeRequest("workboard.sessionsBoard.update", params: .object([
+                "boardId": .string(selectedBoardId),
+                "patch": .object(["columns": .array(colJSON)]),
+            ]), timeout: .seconds(15))
+            showSessionsColumnsSheet = false
+            banner = "Updated Sessions board columns."
+            await loadSessionsBoard(boardId: selectedBoardId)
+        } catch {
+            errorMessage = OpenClawErrors.message(for: error)
+        }
+    }
+
+    // MARK: Board CRUD
 
     func createBoard() async {
         let name = draftBoardName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -251,32 +303,98 @@ final class OpenClawWorkboardModel {
         busy = true
         errorMessage = nil
         defer { busy = false }
+        let existingIds = Set(boards.map(\.id))
+        let id = OpenClawWorkboardSupport.uniqueBoardId(fromName: name, existingIds: existingIds)
+        var params: [String: JSONValue] = [
+            "id": .string(id),
+            "name": .string(name),
+            "kind": .string(draftBoardKind),
+        ]
+        let desc = draftBoardDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !desc.isEmpty { params["description"] = .string(desc) }
+        let color = draftBoardColor.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !color.isEmpty { params["color"] = .string(color) }
         do {
-            let slug = name.lowercased()
-                .replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-            let id = slug.isEmpty ? "board-\(UUID().uuidString.prefix(6).lowercased())" : slug
-            var params: [String: JSONValue] = [
-                "id": .string(id),
-                "name": .string(name),
-                "kind": .string(draftBoardKind),
-            ]
-            let desc = draftBoardDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !desc.isEmpty { params["description"] = .string(desc) }
-            _ = try await client.call("workboard.boards.upsert", .object(params), timeout: .seconds(15))
+            _ = try await client.openClawNativeRequest("workboard.boards.upsert", params: .object(params), timeout: .seconds(15))
+            let createdKind = draftBoardKind
             draftBoardName = ""
             draftBoardDescription = ""
+            draftBoardColor = ""
             showNewBoardSheet = false
             banner = "Created board \"\(name)\"."
             await load()
             selectedBoardId = id
-            if draftBoardKind == "sessions" {
+            if createdKind == "sessions" {
                 await loadSessionsBoard(boardId: id)
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
+
+    func updateBoard(_ board: Board, name: String, description: String, color: String) async {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return }
+        busy = true
+        errorMessage = nil
+        defer { busy = false }
+        var params: [String: JSONValue] = [
+            "id": .string(board.id),
+            "name": .string(trimmedName),
+            "description": .string(description.trimmingCharacters(in: .whitespacesAndNewlines)),
+        ]
+        let trimmedColor = color.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedColor.isEmpty {
+            params["clearAppearance"] = .bool(true)
+        } else {
+            params["color"] = .string(trimmedColor)
+        }
+        do {
+            _ = try await client.openClawNativeRequest("workboard.boards.upsert", params: .object(params), timeout: .seconds(15))
+            editingBoard = nil
+            banner = "Updated board \"\(trimmedName)\"."
+            await load()
+        } catch {
+            errorMessage = OpenClawErrors.message(for: error)
+        }
+    }
+
+    func archiveBoard(_ board: Board, archived: Bool) async {
+        busy = true
+        errorMessage = nil
+        defer { busy = false }
+        do {
+            _ = try await client.openClawNativeRequest("workboard.boards.archive", params: .object([
+                "id": .string(board.id),
+                "archived": .bool(archived),
+            ]), timeout: .seconds(15))
+            editingBoard = nil
+            if archived && selectedBoardId == board.id { selectedBoardId = "__all__" }
+            banner = archived ? "Archived board \"\(board.name)\"." : "Restored board \"\(board.name)\"."
+            await load()
+        } catch {
+            errorMessage = OpenClawErrors.message(for: error)
+        }
+    }
+
+    func deleteBoard(_ board: Board) async {
+        busy = true
+        errorMessage = nil
+        defer { busy = false }
+        do {
+            _ = try await client.openClawNativeRequest("workboard.boards.delete", params: .object([
+                "id": .string(board.id),
+            ]), timeout: .seconds(15))
+            editingBoard = nil
+            if selectedBoardId == board.id { selectedBoardId = "__all__" }
+            banner = "Deleted board \"\(board.name)\"."
+            await load()
+        } catch {
+            errorMessage = OpenClawErrors.message(for: error)
+        }
+    }
+
+    // MARK: Card Actions
 
     func createCard() async {
         let title = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -284,26 +402,29 @@ final class OpenClawWorkboardModel {
         busy = true
         errorMessage = nil
         defer { busy = false }
+        var params: [String: JSONValue] = [
+            "title": .string(title),
+            "status": .string(draftStatus),
+            "priority": .string(draftPriority),
+        ]
+        let notes = draftNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !notes.isEmpty { params["notes"] = .string(notes) }
+        let assignee = draftAssignee.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !assignee.isEmpty { params["agentId"] = .string(assignee) }
+        let parsedLabels = draftLabels.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if !parsedLabels.isEmpty { params["labels"] = .array(parsedLabels.map(JSONValue.string)) }
+        let bId = !draftBoardId.isEmpty ? draftBoardId : (selectedBoardId != "__all__" ? selectedBoardId : (boards.first(where: { $0.kind != "sessions" && !$0.archived })?.id ?? ""))
+        if !bId.isEmpty { params["boardId"] = .string(bId) }
         do {
-            var params: [String: JSONValue] = [
-                "title": .string(title),
-                "status": .string(draftStatus),
-                "priority": .string(draftPriority),
-            ]
-            let notes = draftNotes.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !notes.isEmpty { params["notes"] = .string(notes) }
-            let assignee = draftAssignee.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !assignee.isEmpty { params["agentId"] = .string(assignee) }
-            let bId = !draftBoardId.isEmpty ? draftBoardId : (selectedBoardId != "__all__" ? selectedBoardId : (boards.first(where: { $0.kind != "sessions" })?.id ?? ""))
-            if !bId.isEmpty { params["boardId"] = .string(bId) }
-            _ = try await client.call("workboard.cards.create", .object(params), timeout: .seconds(15))
+            _ = try await client.openClawNativeRequest("workboard.cards.create", params: .object(params), timeout: .seconds(15))
             draftTitle = ""
             draftNotes = ""
+            draftLabels = ""
             showNewCardSheet = false
             banner = "Created card \"\(title)\"."
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -311,74 +432,110 @@ final class OpenClawWorkboardModel {
         busy = true
         errorMessage = nil
         defer { busy = false }
+        var params: [String: JSONValue] = [:]
+        if selectedBoardId != "__all__" { params["boardId"] = .string(selectedBoardId) }
         do {
-            var params: [String: JSONValue] = [:]
-            if selectedBoardId != "__all__" { params["boardId"] = .string(selectedBoardId) }
-            let res = try await client.call("workboard.cards.dispatch", .object(params), timeout: .seconds(25))
-            let dispatched = res["dispatched"]?.int ?? res["started"]?.array?.count ?? res["count"]?.int ?? 0
-            banner = dispatched > 0 ? "Dispatched \(dispatched) ready card(s)." : "Dispatch checked (no ready cards started)."
+            let res = try await client.openClawNativeRequest("workboard.cards.dispatch", params: .object(params), timeout: .seconds(30))
+            banner = OpenClawWorkboardSupport.formatDispatchBanner(res)
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
-    func startCard(_ card: Card) async {
+    func canStartCard(_ card: Card) -> Bool {
+        let st = card.status.lowercased()
+        if st == "running" || st == "done" || st == "scheduled" || card.archived { return false }
+        if card.hasClaim { return false }
+        return true
+    }
+
+    func startCard(_ card: Card, provider: String? = nil, model: String? = nil) async {
         busy = true
         errorMessage = nil
         defer { busy = false }
+        var params: [String: JSONValue] = ["id": .string(card.id)]
+        if let p = provider?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty { params["provider"] = .string(p) }
+        if let m = model?.trimmingCharacters(in: .whitespacesAndNewlines), !m.isEmpty { params["model"] = .string(m) }
         do {
-            _ = try await client.call("workboard.cards.start", .object(["id": .string(card.id)]), timeout: .seconds(25))
+            _ = try await client.openClawNativeRequest("workboard.cards.start", params: .object(params), timeout: .seconds(30))
             banner = "Started \"\(card.title)\"."
             await load()
             selectedCard = cards.first { $0.id == card.id }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
-    func moveCard(_ card: Card, toStatus status: String) async {
+    func stopCard(_ card: Card) async {
         busy = true
         errorMessage = nil
         defer { busy = false }
         do {
+            if let key = card.sessionKey, !key.isEmpty {
+                var abortParams: [String: JSONValue] = ["sessionKey": .string(key)]
+                if let rid = card.runId, !rid.isEmpty { abortParams["runId"] = .string(rid) }
+                _ = try? await client.openClawNativeRequest("chat.abort", params: .object(abortParams), timeout: .seconds(15))
+            }
             var params: [String: JSONValue] = [
                 "id": .string(card.id),
-                "status": .string(status),
+                "status": .string("review"),
             ]
             if let ts = card.updatedAt { params["expectedUpdatedAt"] = .number(ts) }
-            _ = try await client.call("workboard.cards.move", .object(params), timeout: .seconds(15))
+            _ = try await client.openClawNativeRequest("workboard.cards.move", params: .object(params), timeout: .seconds(15))
+            banner = "Stopped \"\(card.title)\" and moved to Review."
+            await load()
+            selectedCard = cards.first { $0.id == card.id }
+        } catch {
+            handleCardMutationError(error)
+        }
+    }
+
+    func moveCard(_ card: Card, toStatus status: String, forceOverwrite: Bool = false) async {
+        busy = true
+        errorMessage = nil
+        conflictServerCard = nil
+        defer { busy = false }
+        var params: [String: JSONValue] = [
+            "id": .string(card.id),
+            "status": .string(status),
+        ]
+        if !forceOverwrite, let ts = card.updatedAt { params["expectedUpdatedAt"] = .number(ts) }
+        do {
+            _ = try await client.openClawNativeRequest("workboard.cards.move", params: .object(params), timeout: .seconds(15))
             banner = "Moved \"\(card.title)\" to \(Self.statusLabel(status))."
             await load()
             selectedCard = cards.first { $0.id == card.id }
         } catch {
-            errorMessage = error.localizedDescription
+            handleCardMutationError(error)
         }
     }
 
-    func updateCard(_ card: Card, title: String, notes: String, priority: String, assignee: String) async {
+    func updateCard(_ card: Card, title: String, notes: String, priority: String, assignee: String, labels: [String], forceOverwrite: Bool = false) async {
         busy = true
         errorMessage = nil
+        conflictServerCard = nil
         defer { busy = false }
+        var patch: [String: JSONValue] = [
+            "title": .string(title.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "notes": .string(notes),
+            "priority": .string(priority),
+            "labels": .array(labels.map(JSONValue.string)),
+        ]
+        let a = assignee.trimmingCharacters(in: .whitespacesAndNewlines)
+        patch["agentId"] = a.isEmpty ? .null : .string(a)
+        var params: [String: JSONValue] = [
+            "id": .string(card.id),
+            "patch": .object(patch),
+        ]
+        if !forceOverwrite, let ts = card.updatedAt { params["expectedUpdatedAt"] = .number(ts) }
         do {
-            var patch: [String: JSONValue] = [
-                "title": .string(title.trimmingCharacters(in: .whitespacesAndNewlines)),
-                "notes": .string(notes),
-                "priority": .string(priority),
-            ]
-            let a = assignee.trimmingCharacters(in: .whitespacesAndNewlines)
-            patch["agentId"] = a.isEmpty ? .null : .string(a)
-            var params: [String: JSONValue] = [
-                "id": .string(card.id),
-                "patch": .object(patch),
-            ]
-            if let ts = card.updatedAt { params["expectedUpdatedAt"] = .number(ts) }
-            _ = try await client.call("workboard.cards.update", .object(params), timeout: .seconds(15))
+            _ = try await client.openClawNativeRequest("workboard.cards.update", params: .object(params), timeout: .seconds(15))
             banner = "Saved card edits."
             await load()
             selectedCard = cards.first { $0.id == card.id }
         } catch {
-            errorMessage = error.localizedDescription
+            handleCardMutationError(error)
         }
     }
 
@@ -389,7 +546,7 @@ final class OpenClawWorkboardModel {
         errorMessage = nil
         defer { busy = false }
         do {
-            _ = try await client.call("workboard.cards.comment", .object([
+            _ = try await client.openClawNativeRequest("workboard.cards.comment", params: .object([
                 "id": .string(card.id),
                 "body": .string(trimmed),
             ]), timeout: .seconds(15))
@@ -397,7 +554,52 @@ final class OpenClawWorkboardModel {
             await load()
             selectedCard = cards.first { $0.id == card.id }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = OpenClawErrors.message(for: error)
+        }
+    }
+
+    func addProof(to card: Card, label: String, command: String, url: String, note: String) async {
+        let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedLabel.isEmpty else { return }
+        busy = true
+        errorMessage = nil
+        defer { busy = false }
+        var params: [String: JSONValue] = [
+            "id": .string(card.id),
+            "label": .string(trimmedLabel),
+            "status": .string("passed"),
+        ]
+        let cmd = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cmd.isEmpty { params["command"] = .string(cmd) }
+        let u = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !u.isEmpty { params["url"] = .string(u) }
+        let n = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !n.isEmpty { params["note"] = .string(n) }
+        do {
+            _ = try await client.openClawNativeRequest("workboard.cards.proof", params: .object(params), timeout: .seconds(15))
+            banner = "Added proof entry."
+            await load()
+            selectedCard = cards.first { $0.id == card.id }
+        } catch {
+            errorMessage = OpenClawErrors.message(for: error)
+        }
+    }
+
+    func linkDependency(parentId: String, childId: String) async {
+        guard !parentId.isEmpty, !childId.isEmpty, parentId != childId else { return }
+        busy = true
+        errorMessage = nil
+        defer { busy = false }
+        do {
+            _ = try await client.openClawNativeRequest("workboard.cards.linkDependency", params: .object([
+                "parentId": .string(parentId),
+                "childId": .string(childId),
+            ]), timeout: .seconds(15))
+            banner = "Linked card dependency."
+            await load()
+            if let sel = selectedCard { selectedCard = cards.first { $0.id == sel.id } }
+        } catch {
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
@@ -405,18 +607,18 @@ final class OpenClawWorkboardModel {
         busy = true
         errorMessage = nil
         defer { busy = false }
+        var params: [String: JSONValue] = [
+            "id": .string(card.id),
+            "archived": .bool(archived),
+        ]
+        if let ts = card.updatedAt { params["expectedUpdatedAt"] = .number(ts) }
         do {
-            var params: [String: JSONValue] = [
-                "id": .string(card.id),
-                "archived": .bool(archived),
-            ]
-            if let ts = card.updatedAt { params["expectedUpdatedAt"] = .number(ts) }
-            _ = try await client.call("workboard.cards.archive", .object(params), timeout: .seconds(15))
+            _ = try await client.openClawNativeRequest("workboard.cards.archive", params: .object(params), timeout: .seconds(15))
             banner = archived ? "Archived card." : "Restored card."
             selectedCard = nil
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            handleCardMutationError(error)
         }
     }
 
@@ -424,89 +626,90 @@ final class OpenClawWorkboardModel {
         busy = true
         errorMessage = nil
         defer { busy = false }
+        var params: [String: JSONValue] = ["id": .string(card.id)]
+        if let ts = card.updatedAt { params["expectedUpdatedAt"] = .number(ts) }
         do {
-            var params: [String: JSONValue] = ["id": .string(card.id)]
-            if let ts = card.updatedAt { params["expectedUpdatedAt"] = .number(ts) }
-            _ = try await client.call("workboard.cards.delete", .object(params), timeout: .seconds(15))
+            _ = try await client.openClawNativeRequest("workboard.cards.delete", params: .object(params), timeout: .seconds(15))
             banner = "Deleted card."
             selectedCard = nil
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            handleCardMutationError(error)
+        }
+    }
+
+    func bulkMove(toStatus status: String) async {
+        let ids = Array(selectedBulkCardIds)
+        guard !ids.isEmpty else { return }
+        busy = true
+        errorMessage = nil
+        defer { busy = false }
+        do {
+            _ = try await client.openClawNativeRequest("workboard.cards.bulk", params: .object([
+                "ids": .array(ids.map(JSONValue.string)),
+                "patch": .object(["status": .string(status)]),
+            ]), timeout: .seconds(20))
+            banner = "Moved \(ids.count) card(s) to \(Self.statusLabel(status))."
+            selectedBulkCardIds.removeAll()
+            bulkMode = false
+            await load()
+        } catch {
+            errorMessage = OpenClawErrors.message(for: error)
+        }
+    }
+
+    func bulkArchive(_ archived: Bool) async {
+        let ids = Array(selectedBulkCardIds)
+        guard !ids.isEmpty else { return }
+        busy = true
+        errorMessage = nil
+        defer { busy = false }
+        do {
+            _ = try await client.openClawNativeRequest("workboard.cards.bulk", params: .object([
+                "ids": .array(ids.map(JSONValue.string)),
+                "archived": .bool(archived),
+            ]), timeout: .seconds(20))
+            banner = archived ? "Archived \(ids.count) card(s)." : "Restored \(ids.count) card(s)."
+            selectedBulkCardIds.removeAll()
+            bulkMode = false
+            await load()
+        } catch {
+            errorMessage = OpenClawErrors.message(for: error)
+        }
+    }
+
+    private func handleCardMutationError(_ error: Error) {
+        if OpenClawWorkboardSupport.isCardConflict(error) {
+            conflictServerCard = OpenClawWorkboardSupport.conflictCard(from: error)
+            errorMessage = "Card changed on the gateway while editing. Reload the latest version or overwrite."
+        } else {
+            errorMessage = OpenClawErrors.message(for: error)
         }
     }
 
     private func applyCardsListPayload(_ res: JSONValue) {
-        let rawBoards = res["boards"]?.array ?? []
-        boards = rawBoards.compactMap { b in
-            guard let id = b["id"]?.string, !id.isEmpty else { return nil }
-            let name = b["name"]?.string ?? id
-            let kind = b["kind"]?.string ?? "cards"
-            let desc = b["description"]?.string ?? ""
-            let archived = b["archived"]?.bool ?? false
-            let color = b["color"]?.string ?? b["appearance"]?["color"]?.string
-            return Board(id: id, name: name, kind: kind, description: desc, archived: archived, color: color)
-        }
-
+        boards = OpenClawWorkboardSupport.parseBoards(res["boards"]?.array ?? [])
         if let rawStatuses = res["statuses"]?.array {
             let parsed = rawStatuses.compactMap { $0.string ?? $0["id"]?.string }
             if !parsed.isEmpty { statuses = parsed }
         }
-
-        let rawCards = res["cards"]?.array ?? []
-        cards = rawCards.compactMap { c in
-            guard let id = c["id"]?.string, !id.isEmpty else { return nil }
-            let boardId = c["boardId"]?.string ?? ""
-            let title = c["title"]?.string ?? id
-            let notes = c["notes"]?.string ?? c["description"]?.string ?? ""
-            let status = c["status"]?.string ?? "todo"
-            let priority = c["priority"]?.string ?? "normal"
-            let assignee = c["agentId"]?.string ?? c["assignee"]?.string
-            let sessionKey = c["sessionKey"]?.string ?? c["metadata"]?["sessionKey"]?.string
-            let updatedAt = c["updatedAt"]?.double
-            let archived = c["archived"]?.bool ?? false
-            let tags = (c["tags"]?.array ?? []).compactMap(\.string)
-            let rawComments = c["comments"]?.array ?? []
-            let comments: [Comment] = rawComments.enumerated().compactMap { idx, cm in
-                let body = cm["body"]?.string ?? cm["text"]?.string ?? ""
-                guard !body.isEmpty else { return nil }
-                let cid = cm["id"]?.string ?? "\(id)-c-\(idx)"
-                let author = cm["author"]?.string ?? cm["actor"]?.string ?? "agent"
-                let created = cm["createdAt"]?.string
-                return Comment(id: cid, author: author, body: body, createdAt: created)
-            }
-            let commentCount = c["commentCount"]?.int ?? comments.count
-            let attempts = c["attemptCount"]?.int ?? c["attempts"]?.int ?? 0
-            let failures = c["failureCount"]?.int ?? c["failures"]?.int ?? 0
-            return Card(
-                id: id,
-                boardId: boardId,
-                title: title,
-                notes: notes,
-                status: status,
-                priority: priority,
-                assignee: assignee,
-                sessionKey: sessionKey,
-                updatedAt: updatedAt,
-                archived: archived,
-                tags: tags,
-                comments: comments,
-                commentCount: commentCount,
-                attemptCount: attempts,
-                failureCount: failures
-            )
+        cards = (res["cards"]?.array ?? []).compactMap(OpenClawWorkboardSupport.parseCard)
+        if let sel = selectedCard, let refreshed = cards.first(where: { $0.id == sel.id }) {
+            selectedCard = refreshed
         }
     }
 
     static func statusLabel(_ status: String) -> String {
         switch status.lowercased() {
         case "all": "All"
+        case "triage": "Triage"
         case "backlog": "Backlog"
         case "todo": "To Do"
-        case "in_progress", "in-progress", "active": "In Progress"
+        case "scheduled": "Scheduled"
+        case "ready": "Ready"
+        case "running": "Running"
         case "review": "Review"
         case "blocked": "Blocked"
-        case "scheduled": "Scheduled"
         case "done", "completed": "Done"
         default: status.replacingOccurrences(of: "_", with: " ").capitalized
         }
@@ -514,11 +717,13 @@ final class OpenClawWorkboardModel {
 
     static func statusTint(_ status: String) -> Color {
         switch status.lowercased() {
-        case "in_progress", "in-progress", "active": .blue
+        case "triage": .teal
+        case "ready": .cyan
+        case "running": .blue
         case "review": .purple
-        case "blocked": .red
-        case "done", "completed": .green
-        case "scheduled": .orange
+        case "blocked": Color.hqRed
+        case "done", "completed": Color.hqGreen
+        case "scheduled": Color.hqOrange
         default: Color.hqLabel2
         }
     }
@@ -533,7 +738,7 @@ struct OpenClawWorkboardView: View {
                 Section {
                     HStack(spacing: 8) {
                         Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
+                            .foregroundStyle(Color.hqGreen)
                         Text(banner)
                             .font(Font.hqSystem(.footnote))
                     }
@@ -541,21 +746,29 @@ struct OpenClawWorkboardView: View {
             }
 
             if model.pluginDisabled {
-                Section("Workboard Plugin") {
+                Section {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Workboard is bundled with OpenClaw but disabled on this gateway.")
                             .font(Font.hqSystem(.subheadline))
                         Text("Enable the Workboard plugin to manage Kanban cards, agent dispatch, and rule-based Sessions boards.")
                             .font(Font.hqSystem(.footnote))
                             .foregroundStyle(Color.hqLabel2)
-                        Button {
-                            Task { await model.enableWorkboardPlugin() }
-                        } label: {
-                            Label(model.busy ? "Enabling…" : "Enable Workboard Plugin", systemImage: "power.circle.fill")
+                        if model.isAdmin {
+                            Button {
+                                Task { await model.enableWorkboardPlugin() }
+                            } label: {
+                                Label(model.busy ? "Enabling…" : "Enable Workboard Plugin", systemImage: "power.circle.fill")
+                            }
+                            .disabled(model.busy)
+                        } else {
+                            Text("Enabling plugins requires operator.admin access.")
+                                .font(Font.hqSystem(.caption))
+                                .foregroundStyle(Color.hqOrange)
                         }
-                        .disabled(model.busy)
                     }
                     .padding(.vertical, 4)
+                } header: {
+                    HQSectionLabel { Text("Workboard Plugin") }
                 }
             } else {
                 if let err = model.errorMessage {
@@ -578,6 +791,12 @@ struct OpenClawWorkboardView: View {
         .hqGroupedPage()
         .searchable(text: $model.searchText, prompt: "Filter cards")
         .refreshable { await model.load(refreshDiagnostics: true) }
+        .onOpenClawEvents(client: model.client, matching: ["plugin.workboard.changed"]) { _ in
+            // Avoid interrupting active modal edits while keeping live updates responsive.
+            if !model.showNewCardSheet && !model.showNewBoardSheet && model.editingBoard == nil && !model.showSessionsColumnsSheet {
+                await model.load()
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -594,6 +813,12 @@ struct OpenClawWorkboardView: View {
         .sheet(isPresented: $model.showNewBoardSheet) {
             OpenClawNewWorkboardBoardSheet(model: model)
         }
+        .sheet(item: $model.editingBoard) { board in
+            OpenClawEditWorkboardBoardSheet(model: model, board: board)
+        }
+        .sheet(isPresented: $model.showSessionsColumnsSheet) {
+            OpenClawSessionsColumnsEditorSheet(model: model)
+        }
         .sheet(item: $model.selectedCard) { card in
             OpenClawWorkboardCardDetailSheet(model: model, card: card)
         }
@@ -601,17 +826,18 @@ struct OpenClawWorkboardView: View {
 
     @ViewBuilder
     private var boardControlsSection: some View {
-        let activeBoards = model.boards.filter { !$0.archived }
         let activeCount = model.cards.filter { !$0.archived }.count
         Section {
             Picker("Board", selection: $model.selectedBoardId) {
                 Text("All Cards Boards (\(activeCount))").tag("__all__")
-                ForEach(activeBoards) { board in
-                    let suffix = board.kind == "sessions" ? " (Sessions)" : ""
-                    Text("\(board.name)\(suffix)").tag(board.id)
+                ForEach(model.visibleBoards) { board in
+                    let kindTag = board.kind == "sessions" ? " (Sessions)" : " (\(board.activeCount)/\(board.totalCount))"
+                    let archTag = board.archived ? " [Archived]" : ""
+                    Text("\(board.name)\(kindTag)\(archTag)").tag(board.id)
                 }
             }
             .onChange(of: model.selectedBoardId) { _, next in
+                model.selectedBulkCardIds.removeAll()
                 if model.boards.first(where: { $0.id == next })?.kind == "sessions" {
                     Task { await model.loadSessionsBoard(boardId: next) }
                 }
@@ -624,7 +850,7 @@ struct OpenClawWorkboardView: View {
                 } label: {
                     Label("New Card", systemImage: "plus.rectangle.on.rectangle")
                 }
-                .disabled(model.busy || model.isSessionsBoardSelected)
+                .disabled(model.busy || model.isSessionsBoardSelected || !model.canWrite)
 
                 Spacer()
 
@@ -633,23 +859,54 @@ struct OpenClawWorkboardView: View {
                 } label: {
                     Label("New Board", systemImage: "rectangle.stack.badge.plus")
                 }
-                .disabled(model.busy)
+                .disabled(model.busy || !model.canWrite)
             }
 
-            if !model.isSessionsBoardSelected {
-                Button {
-                    Task { await model.dispatchReady() }
-                } label: {
-                    Label(model.busy ? "Dispatching…" : "Dispatch Ready Cards", systemImage: "paperplane.fill")
+            if let board = model.selectedBoard, model.canWrite {
+                HStack(spacing: 12) {
+                    Button {
+                        model.editingBoard = board
+                    } label: {
+                        Label("Edit Board", systemImage: "slider.horizontal.3")
+                    }
+                    .disabled(model.busy)
+
+                    if board.kind == "sessions" {
+                        Spacer()
+                        Button {
+                            model.showSessionsColumnsSheet = true
+                        } label: {
+                            Label("Edit Columns", systemImage: "rectangle.split.3x1")
+                        }
+                        .disabled(model.busy)
+                    }
                 }
-                .disabled(model.busy)
+            }
+
+            if !model.isSessionsBoardSelected, model.canWrite {
+                HStack(spacing: 12) {
+                    Button {
+                        Task { await model.dispatchReady() }
+                    } label: {
+                        Label(model.busy ? "Dispatching…" : "Dispatch Ready Cards", systemImage: "paperplane.fill")
+                    }
+                    .disabled(model.busy)
+
+                    Spacer()
+
+                    Button(model.bulkMode ? "Done Selecting" : "Bulk Select") {
+                        model.bulkMode.toggle()
+                        if !model.bulkMode { model.selectedBulkCardIds.removeAll() }
+                    }
+                    .font(Font.hqSystem(.footnote))
+                }
             }
         }
     }
 
     @ViewBuilder
     private var cardsBoardSections: some View {
-        Section("Columns") {
+        Section("Filters") {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     statusChip("all", label: "All", count: model.countForStatus("all"))
@@ -659,7 +916,61 @@ struct OpenClawWorkboardView: View {
                 }
                 .padding(.vertical, 4)
             }
-            Toggle("Show Archived", isOn: $model.showArchived)
+
+            Picker("Priority", selection: $model.selectedPriority) {
+                Text("All Priorities").tag("all")
+                ForEach(OpenClawWorkboardSupport.canonicalPriorities, id: \.self) { p in
+                    Text(p.capitalized).tag(p)
+                }
+            }
+
+            if !model.availableAssignees.isEmpty {
+                Picker("Agent", selection: $model.selectedAgentFilter) {
+                    Text("All Agents").tag("all")
+                    ForEach(model.availableAssignees, id: \.self) { a in
+                        Text(a).tag(a)
+                    }
+                }
+            }
+
+            HQSegmentedPicker(
+                "Attention",
+                options: OpenClawWorkboardModel.AttentionFilter.allCases.map { ($0.rawValue, $0) },
+                selection: $model.attentionFilter
+            )
+            .labelsHidden()
+
+            Toggle("Show Archived Cards", isOn: $model.showArchived)
+            if model.boards.contains(where: \.archived) {
+                Toggle("Show Archived Boards", isOn: $model.showArchivedBoards)
+            }
+        }
+
+        if model.bulkMode && !model.selectedBulkCardIds.isEmpty {
+            Section("Bulk Actions (\(model.selectedBulkCardIds.count) selected)") {
+                HStack(spacing: 12) {
+                    Menu("Move to…") {
+                        ForEach(model.statuses, id: \.self) { st in
+                            Button(OpenClawWorkboardModel.statusLabel(st)) {
+                                Task { await model.bulkMove(toStatus: st) }
+                            }
+                        }
+                    }
+                    .disabled(model.busy)
+
+                    Spacer()
+
+                    Button("Archive") {
+                        Task { await model.bulkArchive(true) }
+                    }
+                    .disabled(model.busy)
+
+                    Button("Restore") {
+                        Task { await model.bulkArchive(false) }
+                    }
+                    .disabled(model.busy)
+                }
+            }
         }
 
         Section("Cards (\(model.filteredCards.count))") {
@@ -677,26 +988,44 @@ struct OpenClawWorkboardView: View {
     }
 
     private func cardRow(_ card: OpenClawWorkboardModel.Card) -> some View {
-        Button {
-            model.selectedCard = card
+        let isSelected = model.selectedBulkCardIds.contains(card.id)
+        return Button {
+            if model.bulkMode {
+                if isSelected { model.selectedBulkCardIds.remove(card.id) }
+                else { model.selectedBulkCardIds.insert(card.id) }
+            } else {
+                model.conflictServerCard = nil
+                model.selectedCard = card
+            }
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(card.title)
-                        .font(Font.hqSystem(.body, weight: .medium))
-                        .foregroundStyle(Color.hqLabel)
-                    Spacer()
-                    Text(OpenClawWorkboardModel.statusLabel(card.status))
-                        .font(Font.hqSystem(.caption, weight: .semibold))
-                        .foregroundStyle(OpenClawWorkboardModel.statusTint(card.status))
+            HStack(spacing: 10) {
+                if model.bulkMode {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(isSelected ? Color.hqTint : Color.hqLabel3)
                 }
-                if !card.notes.isEmpty {
-                    Text(card.notes)
-                        .font(Font.hqSystem(.footnote))
-                        .foregroundStyle(Color.hqLabel2)
-                        .lineLimit(2)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(card.title)
+                            .font(Font.hqSystem(.body, weight: .medium))
+                            .foregroundStyle(Color.hqLabel)
+                        Spacer()
+                        Text(OpenClawWorkboardModel.statusLabel(card.status))
+                            .font(Font.hqSystem(.caption, weight: .semibold))
+                            .foregroundStyle(OpenClawWorkboardModel.statusTint(card.status))
+                    }
+                    if !card.notes.isEmpty {
+                        Text(card.notes)
+                            .font(Font.hqSystem(.footnote))
+                            .foregroundStyle(Color.hqLabel2)
+                            .lineLimit(2)
+                    }
+                    if !card.labels.isEmpty {
+                        Text(card.labels.map { "#\($0)" }.joined(separator: " "))
+                            .font(Font.hqSystem(.caption2, design: .monospaced))
+                            .foregroundStyle(Color.hqTint)
+                    }
+                    cardMetaRow(card)
                 }
-                cardMetaRow(card)
             }
             .padding(.vertical, 2)
         }
@@ -721,16 +1050,53 @@ struct OpenClawWorkboardView: View {
                     .font(Font.hqSystem(.caption))
                     .foregroundStyle(Color.hqLabel2)
             }
+            if card.attemptCount > 0 {
+                Label("\(card.attemptCount) runs", systemImage: "arrow.triangle.2.circlepath")
+                    .font(Font.hqSystem(.caption))
+                    .foregroundStyle(Color.hqLabel2)
+            }
             if card.failureCount > 0 {
                 Label("\(card.failureCount) failed", systemImage: "exclamationmark.triangle.fill")
                     .font(Font.hqSystem(.caption))
                     .foregroundStyle(Color.hqRed)
+            }
+            if card.archived {
+                Text("ARCHIVED")
+                    .font(Font.hqSystem(.caption2, weight: .semibold))
+                    .foregroundStyle(Color.hqLabel3)
             }
         }
     }
 
     @ViewBuilder
     private var sessionsBoardSections: some View {
+        Section("People Filter") {
+            Picker("Show Sessions", selection: $model.sessionsPeopleFilter) {
+                Text("Everyone").tag("__all__")
+                Text("Involving Me").tag("__me__")
+                ForEach(model.sessionsPeople, id: \.id) { p in
+                    Text(p.label).tag(p.id)
+                }
+            }
+            .onChange(of: model.sessionsPeopleFilter) { _, _ in
+                Task { await model.loadSessionsBoard(boardId: model.selectedBoardId) }
+            }
+
+            if let warn = model.sessionsWarning {
+                Label(warn, systemImage: "exclamationmark.triangle")
+                    .font(Font.hqSystem(.caption))
+                    .foregroundStyle(Color.hqOrange)
+            }
+
+            if let agentKey = model.sessionsAgentKey {
+                Button {
+                    model.openSession(agentKey)
+                } label: {
+                    Label("Open Board Agent Session", systemImage: "bubble.left.and.text.bubble.right")
+                }
+            }
+        }
+
         if model.sessionsLoading && model.sessionsColumns.isEmpty {
             Section {
                 ProgressView("Loading sessions board…")
@@ -759,35 +1125,60 @@ struct OpenClawWorkboardView: View {
 
     private func sessionTileRow(_ tile: OpenClawWorkboardModel.SessionTile, in col: OpenClawWorkboardModel.SessionsColumn) -> some View {
         let isRunning = tile.runState == "active" || tile.runState == "running"
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(tile.title)
-                    .font(Font.hqSystem(.body, weight: .medium))
-                Spacer()
-                Text(tile.runState)
-                    .font(Font.hqSystem(.caption, weight: .semibold))
-                    .foregroundStyle(isRunning ? Color.accentColor : Color.hqLabel2)
-            }
-            HStack(spacing: 8) {
-                Text(tile.agentId)
-                    .font(Font.hqSystem(.caption, design: .monospaced))
-                    .foregroundStyle(Color.hqLabel2)
-                if let pr = tile.prSummary {
-                    Text(pr)
+        return Button {
+            model.openSession(tile.key, agentId: tile.agentId)
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(tile.title)
+                        .font(Font.hqSystem(.body, weight: .medium))
+                        .foregroundStyle(Color.hqLabel)
+                    Spacer()
+                    Text(tile.runState)
+                        .font(Font.hqSystem(.caption, weight: .semibold))
+                        .foregroundStyle(isRunning ? Color.hqTint : Color.hqLabel2)
+                }
+                if let headline = tile.headline {
+                    Text(headline)
+                        .font(Font.hqSystem(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(2)
+                }
+                HStack(spacing: 8) {
+                    Text(tile.agentId)
+                        .font(Font.hqSystem(.caption, design: .monospaced))
+                        .foregroundStyle(Color.hqLabel2)
+                    if let pr = tile.prSummary {
+                        Text(pr)
+                            .font(Font.hqSystem(.caption))
+                            .foregroundStyle(.purple)
+                    }
+                    if tile.source == "operator" {
+                        Text("Pinned")
+                            .font(Font.hqSystem(.caption2, weight: .semibold))
+                            .foregroundStyle(Color.hqOrange)
+                    }
+                }
+                if !tile.reason.isEmpty {
+                    Text(tile.reason)
                         .font(Font.hqSystem(.caption))
-                        .foregroundStyle(.purple)
+                        .foregroundStyle(Color.hqLabel3)
                 }
             }
-            if !tile.reason.isEmpty {
-                Text(tile.reason)
-                    .font(Font.hqSystem(.caption))
-                    .foregroundStyle(Color.hqLabel2)
-            }
+            .padding(.vertical, 2)
         }
+        .buttonStyle(.plain)
         .contextMenu {
-            ForEach(model.sessionsColumns.filter { $0.id != col.id }) { target in
-                Button("Move to \(target.label)") {
-                    Task { await model.moveSession(tile.key, toColumn: target.id) }
+            Button {
+                model.openSession(tile.key, agentId: tile.agentId)
+            } label: {
+                Label("Open Session", systemImage: "bubble.left")
+            }
+            if model.canWrite {
+                ForEach(model.sessionsColumns.filter { $0.id != col.id }) { target in
+                    Button("Move to \(target.label)") {
+                        Task { await model.moveSession(tile.key, toColumn: target.id) }
+                    }
                 }
             }
         }
@@ -802,208 +1193,10 @@ struct OpenClawWorkboardView: View {
                 .font(Font.hqSystem(.caption, weight: selected ? .semibold : .regular))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(selected ? Color.accentColor.opacity(0.18) : Color.hqLabel2.opacity(0.12))
-                .foregroundStyle(selected ? Color.accentColor : Color.hqLabel)
+                .background(selected ? Color.hqTint.opacity(0.18) : Color.hqFill3)
+                .foregroundStyle(selected ? Color.hqTint : Color.hqLabel)
                 .clipShape(Capsule())
         }
         .buttonStyle(.plain)
-    }
-}
-
-private struct OpenClawNewWorkboardCardSheet: View {
-    @Bindable var model: OpenClawWorkboardModel
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Card") {
-                    TextField("Title", text: $model.draftTitle)
-                    TextField("Notes / Spec", text: $model.draftNotes, axis: .vertical)
-                        .lineLimit(3...8)
-                }
-                Section("Placement") {
-                    if !model.boards.isEmpty {
-                        Picker("Board", selection: $model.draftBoardId) {
-                            Text("Default").tag("")
-                            ForEach(model.boards.filter { $0.kind != "sessions" && !$0.archived }) { b in
-                                Text(b.name).tag(b.id)
-                            }
-                        }
-                    }
-                    Picker("Status", selection: $model.draftStatus) {
-                        ForEach(model.statuses, id: \.self) { st in
-                            Text(OpenClawWorkboardModel.statusLabel(st)).tag(st)
-                        }
-                    }
-                    Picker("Priority", selection: $model.draftPriority) {
-                        Text("Low").tag("low")
-                        Text("Normal").tag("normal")
-                        Text("High").tag("high")
-                        Text("Urgent").tag("urgent")
-                    }
-                    TextField("Agent ID (optional)", text: $model.draftAssignee)
-                        .autocorrectionDisabled()
-                }
-            }
-            .hqGroupedPage()
-            .navigationTitle("New Workboard Card")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Create") {
-                        Task { await model.createCard() }
-                    }
-                    .disabled(model.draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy)
-                }
-            }
-        }
-    }
-}
-
-private struct OpenClawNewWorkboardBoardSheet: View {
-    @Bindable var model: OpenClawWorkboardModel
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Board") {
-                    TextField("Board Name", text: $model.draftBoardName)
-                    Picker("Kind", selection: $model.draftBoardKind) {
-                        Text("Cards Board").tag("cards")
-                        Text("Sessions Board").tag("sessions")
-                    }
-                    TextField("Description (optional)", text: $model.draftBoardDescription, axis: .vertical)
-                        .lineLimit(2...5)
-                }
-            }
-            .hqGroupedPage()
-            .navigationTitle("New Board")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Create") {
-                        Task { await model.createBoard() }
-                    }
-                    .disabled(model.draftBoardName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy)
-                }
-            }
-        }
-    }
-}
-
-private struct OpenClawWorkboardCardDetailSheet: View {
-    @Bindable var model: OpenClawWorkboardModel
-    let card: OpenClawWorkboardModel.Card
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var title: String
-    @State private var notes: String
-    @State private var priority: String
-    @State private var assignee: String
-    @State private var newComment = ""
-
-    init(model: OpenClawWorkboardModel, card: OpenClawWorkboardModel.Card) {
-        self.model = model
-        self.card = card
-        _title = State(initialValue: card.title)
-        _notes = State(initialValue: card.notes)
-        _priority = State(initialValue: card.priority)
-        _assignee = State(initialValue: card.assignee ?? "")
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Actions") {
-                    Button {
-                        Task { await model.startCard(card) }
-                    } label: {
-                        Label("Start / Run Card on Agent", systemImage: "play.fill")
-                    }
-                    .disabled(model.busy)
-
-                    Picker("Move Column", selection: Binding(
-                        get: { card.status },
-                        set: { next in Task { await model.moveCard(card, toStatus: next) } }
-                    )) {
-                        ForEach(model.statuses, id: \.self) { st in
-                            Text(OpenClawWorkboardModel.statusLabel(st)).tag(st)
-                        }
-                    }
-                }
-
-                Section("Details") {
-                    TextField("Title", text: $title)
-                    TextField("Notes", text: $notes, axis: .vertical)
-                        .lineLimit(3...10)
-                    Picker("Priority", selection: $priority) {
-                        Text("Low").tag("low")
-                        Text("Normal").tag("normal")
-                        Text("High").tag("high")
-                        Text("Urgent").tag("urgent")
-                    }
-                    TextField("Agent ID", text: $assignee)
-                        .autocorrectionDisabled()
-                    Button("Save Changes") {
-                        Task { await model.updateCard(card, title: title, notes: notes, priority: priority, assignee: assignee) }
-                    }
-                    .disabled(model.busy)
-                }
-
-                if let key = card.sessionKey, !key.isEmpty {
-                    Section("Linked Session") {
-                        Text(key)
-                            .font(Font.hqSystem(.caption, design: .monospaced))
-                            .textSelection(.enabled)
-                    }
-                }
-
-                Section("Comments (\(card.comments.count))") {
-                    ForEach(card.comments) { comment in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(comment.author)
-                                .font(Font.hqSystem(.caption, weight: .semibold))
-                                .foregroundStyle(Color.hqLabel2)
-                            Text(comment.body)
-                                .font(Font.hqSystem(.footnote))
-                        }
-                    }
-                    HStack(spacing: 8) {
-                        TextField("Add comment…", text: $newComment)
-                        Button("Post") {
-                            let body = newComment
-                            newComment = ""
-                            Task { await model.addComment(to: card, body: body) }
-                        }
-                        .disabled(newComment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy)
-                    }
-                }
-
-                Section {
-                    Button(card.archived ? "Unarchive Card" : "Archive Card") {
-                        Task { await model.archiveCard(card, archived: !card.archived) }
-                    }
-                    .disabled(model.busy)
-
-                    Button("Delete Card", role: .destructive) {
-                        Task { await model.deleteCard(card) }
-                    }
-                    .disabled(model.busy)
-                }
-            }
-            .hqGroupedPage()
-            .navigationTitle("Card")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-        }
     }
 }

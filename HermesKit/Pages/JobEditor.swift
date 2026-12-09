@@ -30,6 +30,18 @@ final class JobEditorModel {
         var slots: [String: String] = [:]
         /// Create only: run the new job once as soon as it exists (`JobsStore.runNow`), so its result can be checked.
         var runNow = false
+        // Optional OpenClaw 2026.10.2 job fields (only serialized on OpenClaw gateways).
+        var ocSessionTarget = "isolated"
+        var ocPayloadKind = "agentTurn"
+        var ocWakeMode = "now"
+        var ocScheduleTz = ""
+        var ocThinking = ""
+        var ocTimeoutSeconds = ""
+        var ocDeleteAfterRun = false
+        var ocDeliveryMode = ""
+        var ocDeliveryTo = ""
+        var ocDeliveryThreadId = ""
+        var ocDeliveryBestEffort = false
     }
 
     let store: JobsStore
@@ -89,6 +101,17 @@ final class JobEditorModel {
         form.deliver = deliver.isEmpty ? JobDelivery.fallback : deliver
         let model = (job.model ?? "").pgTrim
         form.model = model.isEmpty ? nil : JobModelChoice(provider: (job.provider ?? "").pgTrim, model: model)
+        form.ocSessionTarget = job.ocSessionTarget ?? "isolated"
+        form.ocPayloadKind = job.ocPayloadKind ?? (form.ocSessionTarget == "main" ? "systemEvent" : "agentTurn")
+        form.ocWakeMode = job.ocWakeMode ?? "now"
+        form.ocScheduleTz = job.ocScheduleTz ?? ""
+        form.ocThinking = job.ocThinking ?? ""
+        form.ocTimeoutSeconds = job.ocTimeoutSeconds.map(String.init) ?? ""
+        form.ocDeleteAfterRun = job.ocDeleteAfterRun ?? false
+        form.ocDeliveryMode = job.ocDeliveryMode ?? ""
+        form.ocDeliveryTo = job.ocDeliveryTo ?? ""
+        form.ocDeliveryThreadId = job.ocDeliveryThreadId ?? ""
+        form.ocDeliveryBestEffort = job.ocDeliveryBestEffort ?? false
         return form
     }
 
@@ -109,6 +132,11 @@ final class JobEditorModel {
     // MARK: What the form is
 
     var isEdit: Bool { if case .edit = mode { return true }; return false }
+    var isOpenClaw: Bool { store.client.account.isOpenClaw }
+    var isOpenClawReadOnly: Bool {
+        guard isOpenClaw, let h = store.client.openClawHandshakeInfo, h.isPopulated else { return false }
+        return !h.isAdmin
+    }
     var job: CronJob? { if case .edit(let job) = mode { return job }; return nil }
     var scriptOnly: Bool { job.map(JobWords.jobIsScriptOnly) ?? false }
     var title: String { isEdit ? "Edit Job" : "New Job" }
@@ -295,6 +323,21 @@ final class JobEditorModel {
             body["model"] = .string(model.model)
             body["provider"] = .string(model.provider)
         }
+        if isOpenClaw {
+            body["oc_session_target"] = .string(form.ocSessionTarget)
+            body["oc_payload_kind"] = .string(form.ocSessionTarget == "main" ? "systemEvent" : form.ocPayloadKind)
+            body["oc_wake_mode"] = .string(form.ocWakeMode)
+            let tz = form.ocScheduleTz.pgTrim
+            if !tz.isEmpty { body["oc_schedule_tz"] = .string(tz) }
+            let thinking = form.ocThinking.pgTrim
+            if !thinking.isEmpty { body["oc_thinking"] = .string(thinking) }
+            if let sec = Int(form.ocTimeoutSeconds.pgTrim), sec > 0 { body["oc_timeout_seconds"] = .number(Double(sec)) }
+            if form.ocDeleteAfterRun { body["oc_delete_after_run"] = .bool(true) }
+            if !form.ocDeliveryMode.isEmpty { body["oc_delivery_mode"] = .string(form.ocDeliveryMode) }
+            if !form.ocDeliveryTo.pgTrim.isEmpty { body["oc_delivery_to"] = .string(form.ocDeliveryTo.pgTrim) }
+            if !form.ocDeliveryThreadId.pgTrim.isEmpty { body["oc_delivery_thread_id"] = .string(form.ocDeliveryThreadId.pgTrim) }
+            if form.ocDeliveryBestEffort { body["oc_delivery_best_effort"] = .bool(true) }
+        }
         return .object(body)
     }
 
@@ -326,6 +369,55 @@ final class JobEditorModel {
         if !scriptOnly, form.model != baseline.model {
             out["model"] = form.model.map { .string($0.model) } ?? .null
             out["provider"] = form.model.flatMap { $0.provider.isEmpty ? nil : .string($0.provider) } ?? .null
+        }
+        if isOpenClaw {
+            if form.ocSessionTarget != baseline.ocSessionTarget {
+                out["oc_session_target"] = .string(form.ocSessionTarget)
+            }
+            if form.ocWakeMode != baseline.ocWakeMode {
+                out["oc_wake_mode"] = .string(form.ocWakeMode)
+            }
+            if form.ocScheduleTz.pgTrim != baseline.ocScheduleTz.pgTrim {
+                out["schedule"] = .string(scheduleToSend)
+                out["oc_schedule_tz"] = .string(form.ocScheduleTz.pgTrim)
+            } else if out["schedule"] != nil, !form.ocScheduleTz.pgTrim.isEmpty {
+                out["oc_schedule_tz"] = .string(form.ocScheduleTz.pgTrim)
+            }
+            if out["schedule"] != nil {
+                if let stg = job?.ocScheduleStaggerMs { out["oc_schedule_stagger_ms"] = .number(Double(stg)) }
+                if let anc = job?.ocScheduleAnchorMs { out["oc_schedule_anchor_ms"] = .number(Double(anc)) }
+            }
+            if form.ocThinking.pgTrim != baseline.ocThinking.pgTrim {
+                out["oc_thinking"] = form.ocThinking.pgTrim.isEmpty ? .null : .string(form.ocThinking.pgTrim)
+            }
+            if form.ocTimeoutSeconds.pgTrim != baseline.ocTimeoutSeconds.pgTrim {
+                if let sec = Int(form.ocTimeoutSeconds.pgTrim), sec > 0 {
+                    out["oc_timeout_seconds"] = .number(Double(sec))
+                } else {
+                    out["oc_timeout_seconds"] = .null
+                }
+            }
+            if form.ocDeleteAfterRun != baseline.ocDeleteAfterRun {
+                out["oc_delete_after_run"] = .bool(form.ocDeleteAfterRun)
+            }
+            if form.ocDeliveryMode != baseline.ocDeliveryMode || form.ocDeliveryTo.pgTrim != baseline.ocDeliveryTo.pgTrim
+                || form.ocDeliveryThreadId.pgTrim != baseline.ocDeliveryThreadId.pgTrim
+                || form.ocDeliveryBestEffort != baseline.ocDeliveryBestEffort {
+                out["deliver"] = .string(JobDelivery.parse(form.deliver).joined(separator: ","))
+                if !form.ocDeliveryMode.isEmpty { out["oc_delivery_mode"] = .string(form.ocDeliveryMode) }
+                if !form.ocDeliveryTo.pgTrim.isEmpty { out["oc_delivery_to"] = .string(form.ocDeliveryTo.pgTrim) }
+                if !form.ocDeliveryThreadId.pgTrim.isEmpty { out["oc_delivery_thread_id"] = .string(form.ocDeliveryThreadId.pgTrim) }
+                out["oc_delivery_best_effort"] = .bool(form.ocDeliveryBestEffort)
+            }
+            if !out.isEmpty {
+                // Always carry preserved OpenClaw payload kind & optimistic concurrency revision so `main` / `systemEvent`
+                // jobs are never corrupted into `agentTurn`.
+                let effectiveKind = form.ocSessionTarget == "main" ? "systemEvent" : (job?.ocPayloadKind ?? form.ocPayloadKind)
+                out["oc_payload_kind"] = .string(effectiveKind)
+                if let rev = job?.ocConfigRevision, !rev.isEmpty {
+                    out["oc_config_revision"] = .string(rev)
+                }
+            }
         }
         return out.isEmpty ? nil : .object(out)
     }

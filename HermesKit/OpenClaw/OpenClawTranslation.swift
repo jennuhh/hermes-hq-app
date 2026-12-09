@@ -73,8 +73,21 @@ nonisolated enum OpenClawTranslation {
                 ?? id
             let description = RosterText.trimmed(identity?["theme"])
                 ?? RosterText.trimmed(agent["description"])
-            let model = RosterText.trimmed(agent["model"]?["primary"])
+            let rawModel = RosterText.trimmed(agent["model"]?["primary"])
                 ?? RosterText.trimmed(agent["model"])
+            let (provider, model): (String?, String?) = {
+                guard let rawModel, !rawModel.isEmpty else { return (nil, nil) }
+                if let slash = rawModel.firstIndex(of: "/") {
+                    let p = String(rawModel[..<slash])
+                    let m = String(rawModel[rawModel.index(after: slash)...])
+                    return (p.isEmpty ? nil : p, m.isEmpty ? rawModel : m)
+                }
+                return (nil, rawModel)
+            }()
+            let workspace = RosterText.trimmed(agent["workspace"])
+            let emoji = RosterText.trimmed(identity?["emoji"])
+            let avatarUrl = RosterText.trimmed(identity?["avatarUrl"])
+            let hasAvatar = avatarUrl != nil || RosterText.trimmed(identity?["avatar"]) != nil
 
             let mainSessionKey = canonicalSessionKey(agentId: id, mainKey: mainKey)
             let canonicalRow = sessionByKey[mainSessionKey]
@@ -85,11 +98,28 @@ nonisolated enum OpenClawTranslation {
                 "is_default": .bool(id == defaultId),
                 "display_name": .string(displayName),
                 "canonical_session": canonicalRef,
-                "has_avatar": .bool(false),
+                "has_avatar": .bool(hasAvatar),
                 "ui_meta": .object([:]),
             ]
+            if let workspace { obj["path"] = .string(workspace) }
             if let description { obj["description"] = .string(description) }
-            if let model { obj["model"] = .string(model) }
+            if let rawModel { obj["model"] = .string(rawModel) }
+            if let provider { obj["provider"] = .string(provider) }
+            if let emoji { obj["emoji"] = .string(emoji) }
+            if let avatarUrl { obj["avatar_url"] = .string(avatarUrl) }
+            if let fallbacks = agent["model"]?["fallbacks"]?.array, !fallbacks.isEmpty {
+                obj["fallbacks"] = .array(fallbacks)
+            }
+            if let thinking = RosterText.trimmed(agent["thinkingDefault"]) {
+                obj["thinking_default"] = .string(thinking)
+            }
+            if let utility = RosterText.trimmed(agent["utilityModel"]) {
+                obj["utility_model"] = .string(utility)
+            }
+            if let status = RosterText.trimmed(agent["status"]) {
+                obj["status"] = .string(status)
+            }
+            if let model, obj["model"] == nil { obj["model"] = .string(model) }
             if let newest = newestByAgent[id],
                let key = newest.row["key"]?.string ?? newest.row["sessionKey"]?.string {
                 obj["last_session"] = rosterSessionRef(key: key, row: newest.row, isBotChat: key == mainSessionKey)
@@ -556,23 +586,64 @@ nonisolated enum OpenClawTranslation {
         return ""
     }
 
-    // MARK: Exec Approvals
+    // MARK: Unified Approvals & Questions
 
-    /// Converts an OpenClaw `exec.approval.requested` event payload into HQ's `approval.pending` entry shape.
-    static func pendingApprovalRow(from payload: JSONValue) -> (sessionKey: String, requestId: String, row: JSONValue)? {
+    /// Converts an OpenClaw approval payload (`exec`, `plugin`, or `system-agent`) into HQ's `approval.pending` entry shape.
+    /// - Never offers `"session"` (`allow_session: false`) on OpenClaw (OpenClaw has no session-only grant; mapping `"session"`
+    ///   to `"allow-always"` would silently create a persistent allow rule!).
+    /// - Filters `"always"` strictly by the approval's `allowedDecisions` and hides it on `system-agent` approvals.
+    static func pendingApprovalRow(from payload: JSONValue, defaultKind: String = "exec") -> (sessionKey: String, requestId: String, kind: String, row: JSONValue)? {
         let reqObj = payload["request"]?.object ?? payload.object ?? [:]
-        guard let id = payload["id"]?.string ?? reqObj["id"]?.string, !id.isEmpty else { return nil }
+        guard let id = payload["id"]?.string ?? reqObj["id"]?.string ?? payload["requestId"]?.string, !id.isEmpty else { return nil }
+        let kind = RosterText.trimmed(payload["kind"] ?? reqObj["kind"]) ?? defaultKind
         let sessionKey = payload["sessionKey"]?.string
             ?? reqObj["sessionKey"]?.string
+            ?? payload["session"]?["key"]?.string
             ?? ""
-        let command = reqObj["command"]?.string ?? payload["command"]?.string ?? ""
-        let description = reqObj["description"]?.string
+        let presentation = payload["presentation"]?.object ?? reqObj["presentation"]?.object
+        let command = reqObj["commandText"]?.string
+            ?? reqObj["commandPreview"]?.string
+            ?? reqObj["command"]?.string
+            ?? presentation?["commandText"]?.string
+            ?? payload["commandText"]?.string
+            ?? payload["command"]?.string
+            ?? ""
+        let title = presentation?["title"]?.string
+            ?? reqObj["title"]?.string
+            ?? payload["title"]?.string
+        let descBase = presentation?["description"]?.string
+            ?? reqObj["description"]?.string
             ?? reqObj["reason"]?.string
             ?? payload["description"]?.string
-            ?? (command.isEmpty ? "Approve command execution" : "Run shell command")
+            ?? payload["reason"]?.string
+        let description: String = {
+            if let title, !title.isEmpty, let descBase, !descBase.isEmpty, title != descBase {
+                return "\(title): \(descBase)"
+            }
+            if let descBase, !descBase.isEmpty { return descBase }
+            if let title, !title.isEmpty { return title }
+            if kind == "system-agent" { return "Approve OpenClaw system change" }
+            if kind == "plugin" { return "Approve plugin action" }
+            return command.isEmpty ? "Approve command execution" : "Run shell command"
+        }()
         let cwd = reqObj["cwd"]?.string ?? payload["cwd"]?.string
-        let host = reqObj["host"]?.string ?? payload["host"]?.string
+        let host = reqObj["host"]?.string ?? reqObj["nodeId"]?.string ?? payload["host"]?.string
         let expiresAt = unixSeconds(payload["expiresAtMs"] ?? payload["expiresAt"] ?? reqObj["expiresAtMs"])
+        let warningLines = (reqObj["commandAnalysis"]?["warningLines"]?.array
+            ?? payload["commandAnalysis"]?["warningLines"]?.array
+            ?? []).compactMap(\.string).filter { !$0.isEmpty }
+        let allowed = (payload["allowedDecisions"]?.array ?? reqObj["allowedDecisions"]?.array)?.compactMap(\.string)
+
+        let allowAlways: Bool = {
+            if kind == "system-agent" { return false }
+            if let allowed, !allowed.isEmpty {
+                return allowed.contains("allow-always")
+            }
+            return true
+        }()
+        let choices: [JSONValue] = allowAlways
+            ? [.string("once"), .string("always"), .string("deny")]
+            : [.string("once"), .string("deny")]
 
         var row: [String: JSONValue] = [
             "request_id": .string(id),
@@ -580,20 +651,105 @@ nonisolated enum OpenClawTranslation {
             "command": .string(command),
             "description": .string(description),
             "kind": .string("command"),
+            "oc_kind": .string(kind),
+            "allow_session": .bool(false),
+            "allow_permanent": .bool(allowAlways),
+            "choices": .array(choices),
         ]
         if let cwd, !cwd.isEmpty { row["path"] = .string(cwd) }
         if let host, !host.isEmpty { row["host"] = .string(host) }
         if let expiresAt { row["expires_at"] = .number(expiresAt) }
-        return (sessionKey, id, .object(row))
+        if !warningLines.isEmpty { row["risk"] = .string(warningLines.joined(separator: "\n")) }
+        return (sessionKey, id, kind, .object(row))
     }
 
-    /// Maps HQ's `approval.respond` choice (`once`, `session`, `always`, `deny`) to OpenClaw's `exec.approval.resolve` decision.
+    /// Maps HQ's `approval.respond` choice (`once`, `always`, `deny`) to OpenClaw's `approval.resolve` decision.
+    /// Never upgrades `"session"` to persistent `"allow-always"`.
     static func openClawApprovalDecision(from choice: String) -> String {
         switch choice.lowercased() {
-        case "once", "allow", "allow_once", "allow-once": "allow-once"
-        case "session", "always", "allow_always", "allow-always": "allow-always"
+        case "once", "allow", "allow_once", "allow-once", "session": "allow-once"
+        case "always", "allow_always", "allow-always": "allow-always"
         default: "deny"
         }
+    }
+
+    /// Translates an OpenClaw `QuestionRecord` into a `clarify` server-request params object when it can be
+    /// answered in HQ's native QuestionDockView (non-secret-store questions with a `sessionKey`).
+    static func clarifyParams(fromQuestionRecord record: JSONValue) -> (id: String, sessionKey: String, questionIds: [String], multiSelectIds: Set<String>, optionValueByLabel: [String: [String: String]], params: JSONValue)? {
+        guard let id = record["id"]?.string, !id.isEmpty else { return nil }
+        let status = record["status"]?.string?.lowercased() ?? "pending"
+        guard status == "pending" else { return nil }
+        let sessionKey = record["sessionKey"]?.string ?? ""
+        guard !sessionKey.isEmpty else { return nil }
+        let rawQuestions = record["questions"]?.array ?? []
+        guard !rawQuestions.isEmpty else { return nil }
+        // Secret-store, secret-flagged, form, resource-picker, or strict closed-option questions must be answered
+        // in the full native OpenClaw Questions screen (HQ's plain Clarify dock allows arbitrary free text).
+        let recordPresentation = record["presentation"]?.string?.lowercased()
+        if recordPresentation == "form" { return nil }
+        if rawQuestions.contains(where: { q in
+            if q["isSecret"]?.bool == true || q["secretStore"]?.object != nil { return true }
+            if q["presentation"]?.string?.lowercased() == "form" { return true }
+            if q["resource"]?.object != nil { return true }
+            let opts = q["options"]?.array ?? []
+            if !opts.isEmpty && q["isOther"]?.bool != true { return true }
+            return false
+        }) {
+            return nil
+        }
+
+        var questionIds: [String] = []
+        var multiSelectIds: Set<String> = []
+        var optionValueByLabel: [String: [String: String]] = [:]
+        var outQuestions: [JSONValue] = []
+
+        for q in rawQuestions {
+            guard let qid = q["questionId"]?.string, !qid.isEmpty,
+                  let text = q["question"]?.string, !text.isEmpty else { continue }
+            questionIds.append(qid)
+            let multi = q["multiSelect"]?.bool == true
+            if multi { multiSelectIds.insert(qid) }
+            var labelMap: [String: String] = [:]
+            let choices: [JSONValue] = (q["options"]?.array ?? []).compactMap { opt in
+                guard let label = opt["label"]?.string, !label.isEmpty else { return nil }
+                if let val = opt["value"]?.string, !val.isEmpty {
+                    labelMap[label] = val
+                }
+                return .string(label)
+            }
+            if !labelMap.isEmpty { optionValueByLabel[qid] = labelMap }
+            let header = RosterText.trimmed(q["header"])
+            let promptText = (header != nil && !text.hasPrefix(header!)) ? "\(header!): \(text)" : text
+            outQuestions.append(.object([
+                "qid": .string(qid),
+                "question": .string(promptText),
+                "choices": .array(choices),
+                "multi_select": .bool(multi && !choices.isEmpty),
+            ]))
+        }
+        guard !outQuestions.isEmpty else { return nil }
+        let params: JSONValue = .object([
+            "session_id": .string(sessionKey),
+            "questions": .array(outQuestions),
+        ])
+        return (id, sessionKey, questionIds, multiSelectIds, optionValueByLabel, params)
+    }
+
+    /// Converts a single HQ `clarify.lock` answer string (which encodes multi-select as a JSON string array)
+    /// into OpenClaw `question.resolve` `answers.answers[qid]: [String]`.
+    static func openClawQuestionAnswerArray(
+        rawAnswer: String?,
+        isMultiSelect: Bool,
+        valueByLabel: [String: String]
+    ) -> [String] {
+        guard let rawAnswer else { return [] }
+        let trimmed = rawAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        if isMultiSelect, let data = trimmed.data(using: .utf8),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [String] {
+            return arr.map { valueByLabel[$0] ?? $0 }
+        }
+        return [valueByLabel[trimmed] ?? trimmed]
     }
 
     // MARK: Tier-2 helpers (models.list, sessions.patch, cron.list, skills.status)
@@ -703,9 +859,10 @@ nonisolated enum OpenClawTranslation {
             "state": .string(enabled ? "active" : "paused"),
         ]
 
-        // Schedule object matching HQ's CronSchedule ({kind, expr, display, minutes, run_at})
+        // Schedule object matching HQ's CronSchedule ({kind, expr, display, minutes, run_at}) plus OpenClaw metadata
         if let sched = j["schedule"]?.object {
             let kind = sched["kind"]?.string ?? "cron"
+            out["oc_schedule_kind"] = .string(kind)
             var schedOut: [String: JSONValue] = ["kind": .string(kind)]
             var display: String?
             switch kind {
@@ -714,18 +871,47 @@ nonisolated enum OpenClawTranslation {
                     schedOut["expr"] = .string(expr)
                     display = expr
                 }
+                if let tz = RosterText.trimmed(sched["tz"]) {
+                    out["oc_schedule_tz"] = .string(tz)
+                    if let d = display { display = "\(d) (\(tz))" }
+                }
+                if let stagger = sched["staggerMs"]?.int { out["oc_schedule_stagger_ms"] = .number(Double(stagger)) }
             case "every":
                 if let ms = sched["everyMs"]?.double, ms > 0 {
+                    out["oc_schedule_every_ms"] = .number(ms.rounded())
                     let mins = max(1, ms / 60_000.0)
                     schedOut["minutes"] = .number(mins)
-                    display = mins >= 60 && mins.truncatingRemainder(dividingBy: 60) == 0
-                        ? "Every \(Int(mins / 60))h"
-                        : "Every \(Int(mins.rounded()))m"
+                    if ms < 60_000 {
+                        display = "Every \(max(1, Int((ms / 1000.0).rounded())))s"
+                    } else {
+                        display = mins >= 60 && mins.truncatingRemainder(dividingBy: 60) == 0
+                            ? "Every \(Int(mins / 60))h"
+                            : "Every \(Int(mins.rounded()))m"
+                    }
                 }
+                if let anchor = sched["anchorMs"]?.int { out["oc_schedule_anchor_ms"] = .number(Double(anchor)) }
             case "at":
                 if let at = sched["at"]?.string {
                     schedOut["run_at"] = .string(at)
                     display = at
+                } else if let atIso = isoTimestamp(sched["at"]) {
+                    schedOut["run_at"] = .string(atIso)
+                    display = atIso
+                }
+            case "on-exit":
+                if let cmd = sched["command"]?.string, !cmd.isEmpty {
+                    display = "On exit: \(cmd)"
+                } else {
+                    display = "On process exit"
+                }
+            case "stream":
+                if let arr = sched["command"]?.array {
+                    let joined = arr.compactMap(\.string).joined(separator: " ")
+                    display = joined.isEmpty ? "Stream trigger" : "Stream: \(joined)"
+                } else if let cmd = sched["command"]?.string, !cmd.isEmpty {
+                    display = "Stream: \(cmd)"
+                } else {
+                    display = "Stream trigger"
                 }
             default:
                 if let cmd = sched["command"]?.string { display = cmd }
@@ -736,13 +922,23 @@ nonisolated enum OpenClawTranslation {
             }
             out["schedule"] = .object(schedOut)
         } else if let expr = j["schedule"]?.string, !expr.isEmpty {
+            out["oc_schedule_kind"] = .string("cron")
             out["schedule"] = .object(["kind": .string("cron"), "expr": .string(expr), "display": .string(expr)])
             out["schedule_display"] = .string(expr)
+        }
+
+        if let st = RosterText.trimmed(j["sessionTarget"]) { out["oc_session_target"] = .string(st) }
+        if let wm = RosterText.trimmed(j["wakeMode"]) { out["oc_wake_mode"] = .string(wm) }
+        if let desc = RosterText.trimmed(j["description"]) { out["oc_description"] = .string(desc) }
+        if let delAfter = j["deleteAfterRun"]?.bool { out["oc_delete_after_run"] = .bool(delAfter) }
+        if let rev = RosterText.trimmed(j["configRevision"]) ?? j["configRevision"]?.int.map(String.init) {
+            out["oc_config_revision"] = .string(rev)
         }
 
         // Payload (agentTurn / systemEvent / script / command)
         if let payload = j["payload"]?.object {
             let pKind = payload["kind"]?.string ?? "agentTurn"
+            out["oc_payload_kind"] = .string(pKind)
             if let msg = payload["message"]?.string ?? payload["text"]?.string {
                 out["prompt"] = .string(msg)
             } else if let script = payload["script"]?.string {
@@ -753,6 +949,8 @@ nonisolated enum OpenClawTranslation {
                 out["no_agent"] = .bool(true)
             }
             if pKind == "command" || pKind == "script" { out["no_agent"] = .bool(true) }
+            if let thinking = RosterText.trimmed(payload["thinking"]) { out["oc_thinking"] = .string(thinking) }
+            if let timeoutSec = payload["timeoutSeconds"]?.int { out["oc_timeout_seconds"] = .number(Double(timeoutSec)) }
             if let model = RosterText.trimmed(payload["model"]) {
                 if let slash = model.firstIndex(of: "/") {
                     out["provider"] = .string(String(model[..<slash]))
@@ -768,6 +966,11 @@ nonisolated enum OpenClawTranslation {
         // Delivery
         if let delivery = j["delivery"]?.object {
             let mode = delivery["mode"]?.string ?? "none"
+            out["oc_delivery_mode"] = .string(mode)
+            if let to = RosterText.trimmed(delivery["to"]) { out["oc_delivery_to"] = .string(to) }
+            if let accountId = RosterText.trimmed(delivery["accountId"]) { out["oc_delivery_account_id"] = .string(accountId) }
+            if let threadId = RosterText.trimmed(delivery["threadId"]) { out["oc_delivery_thread_id"] = .string(threadId) }
+            if let bestEffort = delivery["bestEffort"]?.bool { out["oc_delivery_best_effort"] = .bool(bestEffort) }
             if mode == "none" {
                 out["deliver"] = .string("local")
             } else if let ch = RosterText.trimmed(delivery["channel"]) {
@@ -794,6 +997,8 @@ nonisolated enum OpenClawTranslation {
         if let err = stateObj?["lastError"]?.string ?? j["lastRunError"]?.string, !err.isEmpty {
             out["last_error"] = .string(err)
         }
+        if let errs = stateObj?["consecutiveErrors"]?.int { out["oc_consecutive_errors"] = .number(Double(errs)) }
+        if let autoDisabled = RosterText.trimmed(stateObj?["autoDisabledReason"]) { out["oc_auto_disabled_reason"] = .string(autoDisabled) }
         if let runningMs = stateObj?["runningAtMs"], let runningIso = isoTimestamp(runningMs) {
             out["latest_execution"] = .object([
                 "status": .string("running"),
@@ -825,8 +1030,9 @@ nonisolated enum OpenClawTranslation {
         return .object(["jobs": .array(mapped)])
     }
 
-    /// Parses a HQ schedule string (cron expression, `every 30m` / `every 2h`, or ISO timestamp) into an OpenClaw `CronSchedule`.
-    static func openClawCronSchedule(from raw: String) -> JSONValue {
+    /// Parses a HQ schedule string (cron expression, `every 30m` / `every 2h`, or ISO timestamp) into an OpenClaw `CronSchedule`,
+    /// preserving optional `tz`, `staggerMs`, and `anchorMs`.
+    static func openClawCronSchedule(from raw: String, tz: String? = nil, staggerMs: Int? = nil, anchorMs: Int? = nil) -> JSONValue {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let low = s.lowercased()
         if low.hasPrefix("every ") {
@@ -838,17 +1044,65 @@ nonisolated enum OpenClawTranslation {
                     else if unit.hasPrefix("h") { 3_600_000 }
                     else if unit.hasPrefix("s") { 1_000 }
                     else { 60_000 }
-                return .object([
+                var obj: [String: JSONValue] = [
                     "kind": .string("every"),
                     "everyMs": .number(max(1000, (value * multiplier).rounded())),
-                ])
+                ]
+                if let anchorMs, anchorMs >= 0 { obj["anchorMs"] = .number(Double(anchorMs)) }
+                return .object(obj)
             }
         }
         // ISO-8601 one-shot timestamp
         if s.contains("T"), s.count >= 16, s.first?.isNumber == true {
             return .object(["kind": .string("at"), "at": .string(s)])
         }
-        return .object(["kind": .string("cron"), "expr": .string(s)])
+        var obj: [String: JSONValue] = ["kind": .string("cron"), "expr": .string(s)]
+        if let tz = tz?.trimmingCharacters(in: .whitespacesAndNewlines), !tz.isEmpty {
+            obj["tz"] = .string(tz)
+        }
+        if let staggerMs, staggerMs >= 0 {
+            obj["staggerMs"] = .number(Double(staggerMs))
+        }
+        return .object(obj)
+    }
+
+    private static func buildOpenClawCronDelivery(
+        deliver: String?,
+        explicitMode: String?,
+        to: String?,
+        accountId: String?,
+        threadId: String?,
+        bestEffort: Bool?
+    ) -> JSONValue? {
+        var out: [String: JSONValue] = [:]
+        if let explicitMode, !explicitMode.isEmpty {
+            out["mode"] = .string(explicitMode)
+            if explicitMode == "announce", let deliver, !deliver.isEmpty, deliver.lowercased() != "local", deliver.lowercased() != "none" {
+                let firstTarget = deliver.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? deliver
+                if !firstTarget.hasPrefix("http://"), !firstTarget.hasPrefix("https://"), !firstTarget.hasPrefix("bot-chat:") {
+                    out["channel"] = .string(firstTarget)
+                }
+            }
+        } else if let deliver, !deliver.isEmpty {
+            let low = deliver.lowercased()
+            if low == "local" || low == "none" || low.hasPrefix("bot-chat:") {
+                out["mode"] = .string("none")
+            } else if low.hasPrefix("http://") || low.hasPrefix("https://") {
+                out["mode"] = .string("webhook")
+                out["to"] = .string(deliver)
+            } else {
+                let firstTarget = deliver.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? deliver
+                out["mode"] = .string("announce")
+                out["channel"] = .string(firstTarget)
+            }
+        } else {
+            return nil
+        }
+        if let to, !to.isEmpty { out["to"] = .string(to) }
+        if let accountId, !accountId.isEmpty { out["accountId"] = .string(accountId) }
+        if let threadId, !threadId.isEmpty { out["threadId"] = .string(threadId) }
+        if let bestEffort { out["bestEffort"] = .bool(bestEffort) }
+        return .object(out)
     }
 
     /// Builds OpenClaw `cron.add` params from HQ's `POST /api/cron/jobs` JSON body.
@@ -856,105 +1110,231 @@ nonisolated enum OpenClawTranslation {
         let prompt = RosterText.trimmed(body["prompt"]) ?? ""
         let name = RosterText.trimmed(body["name"]) ?? (prompt.isEmpty ? "Scheduled Job" : String(prompt.prefix(48)))
         let scheduleRaw = RosterText.trimmed(body["schedule"]) ?? "0 9 * * *"
-        let schedule = openClawCronSchedule(from: scheduleRaw)
+        let tz = RosterText.trimmed(body["oc_schedule_tz"])
+        let staggerMs = body["oc_schedule_stagger_ms"]?.int
+        let anchorMs = body["oc_schedule_anchor_ms"]?.int
+        let schedule = openClawCronSchedule(from: scheduleRaw, tz: tz, staggerMs: staggerMs, anchorMs: anchorMs)
 
-        var payload: [String: JSONValue] = [
-            "kind": .string("agentTurn"),
-            "message": .string(prompt),
-        ]
-        if let model = RosterText.trimmed(body["model"]), !model.isEmpty {
-            let provider = RosterText.trimmed(body["provider"])
-            let ref = (provider != nil && !provider!.isEmpty && provider != "openclaw" && !model.contains("/"))
-                ? "\(provider!)/\(model)" : model
-            payload["model"] = .string(ref)
+        let sessionTarget = RosterText.trimmed(body["oc_session_target"]) ?? "isolated"
+        let wakeMode = RosterText.trimmed(body["oc_wake_mode"]) ?? "now"
+        let isMainTarget = sessionTarget == "main" || RosterText.trimmed(body["oc_payload_kind"]) == "systemEvent"
+
+        var payload: [String: JSONValue]
+        if isMainTarget {
+            payload = [
+                "kind": .string("systemEvent"),
+                "text": .string(prompt),
+            ]
+        } else {
+            payload = [
+                "kind": .string("agentTurn"),
+                "message": .string(prompt),
+            ]
+            if let model = RosterText.trimmed(body["model"]), !model.isEmpty {
+                let provider = RosterText.trimmed(body["provider"])
+                let ref = (provider != nil && !provider!.isEmpty && provider != "openclaw" && !model.contains("/"))
+                    ? "\(provider!)/\(model)" : model
+                payload["model"] = .string(ref)
+            }
+            if let thinking = RosterText.trimmed(body["oc_thinking"]), !thinking.isEmpty {
+                payload["thinking"] = .string(thinking)
+            }
+            if let timeoutSec = body["oc_timeout_seconds"]?.int, timeoutSec > 0 {
+                payload["timeoutSeconds"] = .number(Double(timeoutSec))
+            }
         }
 
         var params: [String: JSONValue] = [
             "name": .string(name),
             "schedule": schedule,
-            "sessionTarget": .string("isolated"),
-            "wakeMode": .string("now"),
+            "sessionTarget": .string(sessionTarget),
+            "wakeMode": .string(wakeMode),
             "payload": .object(payload),
             "enabled": .bool(true),
         ]
         if let profile, !profile.isEmpty, profile != "all" {
             params["agentId"] = .string(profile)
         }
-        if let deliver = RosterText.trimmed(body["deliver"]), !deliver.isEmpty {
-            let low = deliver.lowercased()
-            if low == "local" || low == "none" {
-                params["delivery"] = .object(["mode": .string("none")])
-            } else if low.hasPrefix("http://") || low.hasPrefix("https://") {
-                params["delivery"] = .object(["mode": .string("webhook"), "to": .string(deliver)])
-            } else {
-                let firstTarget = deliver.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? deliver
-                params["delivery"] = .object(["mode": .string("announce"), "channel": .string(firstTarget)])
-            }
+        if let desc = RosterText.trimmed(body["oc_description"]), !desc.isEmpty {
+            params["description"] = .string(desc)
+        }
+        if let deleteAfterRun = body["oc_delete_after_run"]?.bool {
+            params["deleteAfterRun"] = .bool(deleteAfterRun)
+        }
+        if let delivery = buildOpenClawCronDelivery(
+            deliver: RosterText.trimmed(body["deliver"]),
+            explicitMode: RosterText.trimmed(body["oc_delivery_mode"]),
+            to: RosterText.trimmed(body["oc_delivery_to"]),
+            accountId: RosterText.trimmed(body["oc_delivery_account_id"]),
+            threadId: RosterText.trimmed(body["oc_delivery_thread_id"]),
+            bestEffort: body["oc_delivery_best_effort"]?.bool
+        ) {
+            params["delivery"] = delivery
         }
         return .object(params)
     }
 
     /// Builds OpenClaw `cron.update` patch from HQ's `PUT /api/cron/jobs/{id}` JSON body (`{updates: {...}}`).
-    static func openClawCronUpdatePatch(from body: JSONValue) -> JSONValue {
+    /// Preserves `payload.kind` (`systemEvent` on `main` jobs; leaves `command`/`script` payloads untouched),
+    /// supports explicit `model: .null` clear, and preserves `tz`/`staggerMs`/`anchorMs`.
+    static func openClawCronUpdatePatch(from body: JSONValue) -> (patch: JSONValue, expectedConfigRevision: String?) {
         let updates = body["updates"] ?? body
+        let updatesDict = updates.object ?? [:]
         var patch: [String: JSONValue] = [:]
         if let name = RosterText.trimmed(updates["name"]) {
             patch["name"] = .string(name)
         }
+        if let desc = updates["oc_description"] {
+            patch["description"] = desc.isNull ? .null : .string(desc.string ?? "")
+        }
+        if let sessionTarget = RosterText.trimmed(updates["oc_session_target"]) {
+            patch["sessionTarget"] = .string(sessionTarget)
+        }
+        if let wakeMode = RosterText.trimmed(updates["oc_wake_mode"]) {
+            patch["wakeMode"] = .string(wakeMode)
+        }
+        if let deleteAfterRun = updates["oc_delete_after_run"]?.bool {
+            patch["deleteAfterRun"] = .bool(deleteAfterRun)
+        }
         if let scheduleRaw = RosterText.trimmed(updates["schedule"]) {
-            patch["schedule"] = openClawCronSchedule(from: scheduleRaw)
+            let tz = RosterText.trimmed(updates["oc_schedule_tz"])
+            let staggerMs = updates["oc_schedule_stagger_ms"]?.int
+            let anchorMs = updates["oc_schedule_anchor_ms"]?.int
+            patch["schedule"] = openClawCronSchedule(from: scheduleRaw, tz: tz, staggerMs: staggerMs, anchorMs: anchorMs)
         }
+
+        let targetKind = RosterText.trimmed(updates["oc_payload_kind"])
+            ?? (RosterText.trimmed(updates["oc_session_target"]) == "main" ? "systemEvent" : "agentTurn")
+        let hasModelKey = updatesDict.keys.contains("model")
         let prompt = RosterText.trimmed(updates["prompt"])
-        let model = RosterText.trimmed(updates["model"])
-        let provider = RosterText.trimmed(updates["provider"])
-        if prompt != nil || model != nil {
-            var payload: [String: JSONValue] = ["kind": .string("agentTurn")]
-            if let prompt { payload["message"] = .string(prompt) }
-            if let model, !model.isEmpty {
-                let ref = (provider != nil && !provider!.isEmpty && provider != "openclaw" && !model.contains("/"))
-                    ? "\(provider!)/\(model)" : model
-                payload["model"] = .string(ref)
+        let hasThinkingKey = updatesDict.keys.contains("oc_thinking")
+        let hasTimeoutKey = updatesDict.keys.contains("oc_timeout_seconds")
+
+        if targetKind == "systemEvent" {
+            if let prompt {
+                patch["payload"] = .object([
+                    "kind": .string("systemEvent"),
+                    "text": .string(prompt),
+                ])
             }
-            patch["payload"] = .object(payload)
+        } else if targetKind != "command", targetKind != "script" {
+            if prompt != nil || hasModelKey || hasThinkingKey || hasTimeoutKey {
+                var payload: [String: JSONValue] = ["kind": .string("agentTurn")]
+                if let prompt { payload["message"] = .string(prompt) }
+                if hasModelKey {
+                    if let rawModel = updatesDict["model"], rawModel.isNull {
+                        payload["model"] = .null
+                    } else if let model = RosterText.trimmed(updatesDict["model"]), !model.isEmpty {
+                        let provider = RosterText.trimmed(updatesDict["provider"])
+                        let ref = (provider != nil && !provider!.isEmpty && provider != "openclaw" && !model.contains("/"))
+                            ? "\(provider!)/\(model)" : model
+                        payload["model"] = .string(ref)
+                    } else {
+                        payload["model"] = .null
+                    }
+                }
+                if hasThinkingKey {
+                    let t = RosterText.trimmed(updatesDict["oc_thinking"])
+                    payload["thinking"] = (t?.isEmpty == false) ? .string(t!) : .null
+                }
+                if hasTimeoutKey {
+                    if let sec = updatesDict["oc_timeout_seconds"]?.int, sec > 0 {
+                        payload["timeoutSeconds"] = .number(Double(sec))
+                    } else {
+                        payload["timeoutSeconds"] = .null
+                    }
+                }
+                patch["payload"] = .object(payload)
+            }
         }
-        if let deliver = RosterText.trimmed(updates["deliver"]) {
-            let low = deliver.lowercased()
-            if low == "local" || low == "none" {
-                patch["delivery"] = .object(["mode": .string("none")])
-            } else if low.hasPrefix("http://") || low.hasPrefix("https://") {
-                patch["delivery"] = .object(["mode": .string("webhook"), "to": .string(deliver)])
-            } else {
-                let firstTarget = deliver.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? deliver
-                patch["delivery"] = .object(["mode": .string("announce"), "channel": .string(firstTarget)])
+
+        if updatesDict.keys.contains("deliver") || updatesDict.keys.contains("oc_delivery_mode")
+            || updatesDict.keys.contains("oc_delivery_to") || updatesDict.keys.contains("oc_delivery_thread_id")
+            || updatesDict.keys.contains("oc_delivery_best_effort") {
+            if let delivery = buildOpenClawCronDelivery(
+                deliver: RosterText.trimmed(updates["deliver"]),
+                explicitMode: RosterText.trimmed(updates["oc_delivery_mode"]),
+                to: RosterText.trimmed(updates["oc_delivery_to"]),
+                accountId: RosterText.trimmed(updates["oc_delivery_account_id"]),
+                threadId: RosterText.trimmed(updates["oc_delivery_thread_id"]),
+                bestEffort: updates["oc_delivery_best_effort"]?.bool
+            ) {
+                patch["delivery"] = delivery
             }
         }
         if let enabled = updates["enabled"]?.bool {
             patch["enabled"] = .bool(enabled)
         }
-        return .object(patch)
+        let expectedRev = RosterText.trimmed(updates["oc_config_revision"]) ?? RosterText.trimmed(body["expectedConfigRevision"])
+        return (.object(patch), expectedRev)
     }
 
     /// Translates OpenClaw `cron.runs` (`{entries: [...]}`) into HQ's `{runs: [...]}`.
-    static func cronRunsPayload(from runsPayload: JSONValue, defaultProfile: String? = nil) -> JSONValue {
+    /// - Builds guaranteed-unique stable IDs (includes skipped runs, never collides across shared `sessionKey`s,
+    ///   and does not shift IDs when newer runs are prepended).
+    /// - Parses real 2026.10.2 timestamps (`runAtMs`, `ts` finish time, `durationMs`) and `usage.cache_write_tokens`.
+    static func cronRunsPayload(from runsPayload: JSONValue, jobId: String = "", defaultProfile: String? = nil) -> JSONValue {
         let entries = runsPayload["entries"]?.array ?? runsPayload["runs"]?.array ?? []
-        let runs: [JSONValue] = entries.compactMap { e in
-            let id = e["sessionKey"]?.string ?? e["runId"]?.string ?? e["id"]?.string ?? ""
-            guard !id.isEmpty else { return nil }
+        var seenBaseCounts: [String: Int] = [:]
+        let runs: [JSONValue] = entries.map { e in
+            let resolvedJobId = e["jobId"]?.string ?? jobId
+            let runId = RosterText.trimmed(e["runId"])
+            let runAtMs = e["runAtMs"]?.int
+            let finishMs = e["ts"]?.int
+            let durationMs = e["durationMs"]?.int
+            let sessionKey = RosterText.trimmed(e["sessionKey"])
             let status = e["status"]?.string ?? e["lastRunStatus"]?.string ?? ""
-            let summary = RosterText.trimmed(e["summary"]) ?? RosterText.trimmed(e["error"]) ?? status
+            let baseId: String
+            if let runId {
+                baseId = "ocrun:\(resolvedJobId):\(runId)"
+            } else if let runAtMs {
+                baseId = "ocrun:\(resolvedJobId):at:\(runAtMs):\(status)"
+            } else if let finishMs {
+                baseId = "ocrun:\(resolvedJobId):ts:\(finishMs):\(status)"
+            } else {
+                baseId = "ocrun:\(resolvedJobId):\(status)"
+            }
+            let dupCount = seenBaseCounts[baseId, default: 0]
+            seenBaseCounts[baseId] = dupCount + 1
+            let uniqueId = dupCount == 0 ? baseId : "\(baseId)#\(dupCount)"
+            let summary = RosterText.trimmed(e["summary"])
+                ?? RosterText.trimmed(e["error"])
+                ?? RosterText.trimmed(e["errorReason"])
+                ?? (status.isEmpty ? "Completed" : status.capitalized)
+
             var row: [String: JSONValue] = [
-                "id": .string(id),
-                "source": .string(e["sessionKey"]?.string != nil ? "cron" : "cron_output"),
+                "id": .string(uniqueId),
+                "source": .string("openclaw_cron_run"),
                 "title": .string(RosterText.trimmed(e["jobName"]) ?? "Job Run"),
                 "preview": .string(summary),
             ]
-            if let started = unixSeconds(e["startedAtMs"] ?? e["runAtMs"] ?? e["ts"]) {
-                row["started_at"] = .number(started)
-                row["last_active"] = .number(started)
+            if let runId { row["oc_run_id"] = .string(runId) }
+            if let runAtMs { row["oc_run_at_ms"] = .number(Double(runAtMs)) }
+            if let sessionKey { row["oc_session_key"] = .string(sessionKey) }
+            if !status.isEmpty { row["oc_status"] = .string(status) }
+            if let durationMs { row["oc_duration_ms"] = .number(Double(durationMs)) }
+            if let model = RosterText.trimmed(e["model"]) { row["oc_model"] = .string(model) }
+            if let delStatus = RosterText.trimmed(e["deliveryStatus"]) { row["oc_delivery_status"] = .string(delStatus) }
+
+            if let usage = e["usage"]?.object {
+                if let cr = usage["cache_read_tokens"]?.int { row["oc_cache_read_tokens"] = .number(Double(cr)) }
+                if let cw = usage["cache_write_tokens"]?.int { row["oc_cache_write_tokens"] = .number(Double(cw)) }
+                if let tot = usage["total_tokens"]?.int { row["oc_total_tokens"] = .number(Double(tot)) }
             }
-            if let ended = unixSeconds(e["endedAtMs"] ?? e["finishedAtMs"]) {
-                row["ended_at"] = .number(ended)
-                row["last_active"] = .number(ended)
+
+            let startSec = unixSeconds(e["runAtMs"] ?? e["startedAtMs"])
+                ?? ((finishMs != nil && durationMs != nil) ? Double(max(0, finishMs! - durationMs!)) / 1000.0 : nil)
+                ?? unixSeconds(e["ts"])
+            let endSec = unixSeconds(e["ts"] ?? e["endedAtMs"] ?? e["finishedAtMs"])
+                ?? ((startSec != nil && durationMs != nil) ? startSec! + Double(durationMs!) / 1000.0 : nil)
+
+            if let startSec {
+                row["started_at"] = .number(startSec)
+                row["last_active"] = .number(startSec)
+            }
+            if let endSec {
+                row["ended_at"] = .number(endSec)
+                row["last_active"] = .number(endSec)
             }
             if let profile = e["agentId"]?.string ?? defaultProfile {
                 row["profile"] = .string(profile)
@@ -1011,16 +1391,19 @@ nonisolated enum OpenClawTranslation {
         let totalsSrc = costPayload?["totals"] ?? sessionsUsagePayload?["totals"]
         let totalInput = totalsSrc?["input"]?.int ?? 0
         let totalOutput = totalsSrc?["output"]?.int ?? 0
+        let totalCacheRead = totalsSrc?["cacheRead"]?.int ?? 0
+        let totalCacheWrite = totalsSrc?["cacheWrite"]?.int ?? 0
+        let totalAll = totalsSrc?["totalTokens"]?.int ?? (totalInput + totalOutput + totalCacheRead + totalCacheWrite)
         let totalCost = totalsSrc?["totalCost"]?.double ?? 0
         let sessionCount = sessionsUsagePayload?["aggregates"]?["sessionCount"]?.int
             ?? sessionsUsagePayload?["sessions"]?.array?.count
             ?? 0
 
-        // Index per-day session counts from sessions.usage aggregates.daily if present.
-        var sessionsByDay: [String: Int] = [:]
+        // Index per-day message counts from sessions.usage aggregates.daily if present (labeled "Daily Messages" on OpenClaw).
+        var messagesByDay: [String: Int] = [:]
         for row in sessionsUsagePayload?["aggregates"]?["daily"]?.array ?? [] {
             if let day = row["date"]?.string {
-                sessionsByDay[day] = row["messages"]?.int ?? row["sessions"]?.int ?? 0
+                messagesByDay[day] = row["messages"]?.int ?? row["sessions"]?.int ?? 0
             }
         }
 
@@ -1030,12 +1413,17 @@ nonisolated enum OpenClawTranslation {
         let daily: [JSONValue] = rawDaily.compactMap { row in
             guard let day = row["date"]?.string, !day.isEmpty else { return nil }
             let input = row["input"]?.int ?? 0
+            let cacheRead = row["cacheRead"]?.int ?? 0
+            let cacheWrite = row["cacheWrite"]?.int ?? 0
             let output = row["output"]?.int ?? 0
-            let count = sessionsByDay[day] ?? ((input + output) > 0 ? 1 : 0)
+            let effectiveInput = input + cacheRead + cacheWrite
+            let count = messagesByDay[day] ?? ((effectiveInput + output) > 0 ? 1 : 0)
             return .object([
                 "day": .string(day),
-                "input_tokens": .number(Double(input)),
+                "input_tokens": .number(Double(effectiveInput)),
                 "output_tokens": .number(Double(output)),
+                "cache_read_tokens": .number(Double(cacheRead)),
+                "cache_write_tokens": .number(Double(cacheWrite)),
                 "sessions": .number(Double(count)),
             ])
         }
@@ -1047,12 +1435,15 @@ nonisolated enum OpenClawTranslation {
                 guard let model = RosterText.trimmed(row["model"]) else { continue }
                 let totals = row["totals"] ?? row
                 let input = totals["input"]?.int ?? row["inputTokens"]?.int ?? 0
+                let cacheRead = totals["cacheRead"]?.int ?? 0
+                let cacheWrite = totals["cacheWrite"]?.int ?? 0
                 let output = totals["output"]?.int ?? row["outputTokens"]?.int ?? 0
-                let totalTok = totals["totalTokens"]?.int ?? row["tokens"]?.int ?? (input + output)
+                let totalTok = totals["totalTokens"]?.int ?? row["tokens"]?.int ?? (input + cacheRead + cacheWrite + output)
                 let estCost = totals["totalCost"]?.double ?? row["cost"]?.double
+                let inputWithCache = max(input + cacheRead + cacheWrite, max(0, totalTok - output))
                 var m: [String: JSONValue] = [
                     "model": .string(model),
-                    "input_tokens": .number(Double(input > 0 ? input : totalTok)),
+                    "input_tokens": .number(Double(inputWithCache)),
                     "output_tokens": .number(Double(output)),
                 ]
                 if let count = row["count"]?.int { m["sessions"] = .number(Double(count)) }
@@ -1096,6 +1487,9 @@ nonisolated enum OpenClawTranslation {
             "totals": .object([
                 "total_input": .number(Double(totalInput)),
                 "total_output": .number(Double(totalOutput)),
+                "cache_read_tokens": .number(Double(totalCacheRead)),
+                "cache_write_tokens": .number(Double(totalCacheWrite)),
+                "total_tokens": .number(Double(totalAll)),
                 "total_sessions": .number(Double(sessionCount)),
                 "total_estimated_cost": .number(totalCost),
             ]),
@@ -1129,11 +1523,14 @@ nonisolated enum OpenClawTranslation {
         let entries: [JSONValue] = (payload["entries"]?.array ?? []).compactMap { e in
             guard let name = e["name"]?.string, let path = e["path"]?.string else { return nil }
             let isDir = (e["kind"]?.string ?? "").lowercased() == "directory"
-            return .object([
+            var row: [String: JSONValue] = [
                 "name": .string(name),
                 "path": .string(path),
                 "isDirectory": .bool(isDir),
-            ])
+            ]
+            if let size = e["size"]?.int { row["size"] = .number(Double(size)) }
+            if let mtime = unixSeconds(e["updatedAtMs"]) { row["mtime"] = .number(mtime) }
+            return .object(row)
         }
         return .object(["entries": .array(entries)])
     }
@@ -1153,34 +1550,130 @@ nonisolated enum OpenClawTranslation {
         return .object(out)
     }
 
-    // MARK: Session Catalog Import (sessions.catalog.list -> session.foreign.list)
+    // MARK: Session Catalog Import (sessions.catalog.list/read/import/continue/archive/startTerminal)
 
-    static func foreignSessionsListPayload(from catalogPayload: JSONValue) -> JSONValue {
+    nonisolated struct CatalogHandle: Codable, Equatable, Sendable {
+        var catalogId: String
+        var hostId: String
+        var threadId: String
+        var sourceHomeId: String?
+        var sessionKey: String?
+        var cwd: String?
+        var canContinue: Bool?
+        var canArchive: Bool?
+        var canOpenTerminal: Bool?
+        var archived: Bool?
+
+        static let prefix = "occat:"
+
+        func encode() -> String {
+            guard let data = try? JSONEncoder().encode(self) else {
+                return "\(catalogId)|\(hostId)|\(threadId)|\(sourceHomeId ?? "")"
+            }
+            let b64 = data.base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+            return Self.prefix + b64
+        }
+
+        /// Decodes structured `occat:<base64url>` handles AND legacy `|`-delimited handles for backwards compatibility.
+        static func decode(_ raw: String) -> CatalogHandle? {
+            if raw.hasPrefix(Self.prefix) {
+                var b64 = String(raw.dropFirst(Self.prefix.count))
+                    .replacingOccurrences(of: "-", with: "+")
+                    .replacingOccurrences(of: "_", with: "/")
+                let rem = b64.count % 4
+                if rem > 0 { b64 += String(repeating: "=", count: 4 - rem) }
+                guard let data = Data(base64Encoded: b64),
+                      let decoded = try? JSONDecoder().decode(CatalogHandle.self, from: data),
+                      !decoded.catalogId.isEmpty, !decoded.hostId.isEmpty, !decoded.threadId.isEmpty else {
+                    return nil
+                }
+                return decoded
+            }
+            let parts = raw.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count >= 3, !parts[0].isEmpty, !parts[1].isEmpty, !parts[2].isEmpty else { return nil }
+            let sourceHome = (parts.count >= 4 && !parts[3].isEmpty) ? parts[3] : nil
+            return CatalogHandle(catalogId: parts[0], hostId: parts[1], threadId: parts[2], sourceHomeId: sourceHome)
+        }
+    }
+
+    static func foreignSessionsListPayload(
+        from catalogPayload: JSONValue,
+        sourceFilter: String? = nil,
+        includeArchived: Bool = false
+    ) -> JSONValue {
         var sessions: [JSONValue] = []
         var firstHost: String?
+        var hostNotices: [String] = []
+        var pendingHosts = 0
+        var unreadable = 0
+        let normalizedFilter = sourceFilter?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         for catalog in catalogPayload["catalogs"]?.array ?? [] {
             let catalogId = catalog["id"]?.string ?? ""
             let catalogLabel = catalog["label"]?.string ?? catalogId
+            if let catErr = RosterText.trimmed(catalog["error"]?["message"] ?? catalog["error"]) {
+                hostNotices.append("\(catalogLabel): \(catErr)")
+                unreadable += 1
+            }
+            let caps = catalog["capabilities"]
             for host in catalog["hosts"]?.array ?? [] {
-                let hostId = host["hostId"]?.string ?? ""
+                let hostId = host["hostId"]?.string ?? host["id"]?.string ?? ""
                 let hostLabel = host["label"]?.string ?? hostId
                 if firstHost == nil, !hostLabel.isEmpty { firstHost = hostLabel }
+                if host["pending"]?.bool == true {
+                    pendingHosts += 1
+                }
+                if let hostErr = RosterText.trimmed(host["error"]?["message"] ?? host["error"]) {
+                    hostNotices.append("\(hostLabel): \(hostErr)")
+                    unreadable += 1
+                }
                 for item in host["sessions"]?.array ?? [] {
                     guard let threadId = item["threadId"]?.string, !threadId.isEmpty else { continue }
-                    // Opaque handle encoding catalogId|hostId|threadId|sourceHomeId for import round-trip.
-                    let sourceHome = item["sourceHomeId"]?.string ?? ""
-                    let handle = "\(catalogId)|\(hostId)|\(threadId)|\(sourceHome)"
-                    let title = RosterText.trimmed(item["name"]) ?? threadId
+                    let isArchived = item["archived"]?.bool ?? false
+                    if isArchived && !includeArchived { continue }
                     let source = item["source"]?.string ?? catalogId
+                    if let f = normalizedFilter, !f.isEmpty, f != "all" {
+                        let hay = "\(catalogId) \(catalogLabel) \(source)".lowercased()
+                        if !hay.contains(f) { continue }
+                    }
+                    let sourceHome = RosterText.trimmed(item["sourceHomeId"])
+                    let existingKey = RosterText.trimmed(item["sessionKey"])
+                    let cwd = RosterText.trimmed(item["cwd"])
+                    let canContinue = item["canContinue"]?.bool ?? caps?["continueSession"]?.bool ?? false
+                    let canArchive = item["canArchive"]?.bool ?? caps?["archive"]?.bool ?? false
+                    let canTerminal = item["canOpenTerminal"]?.bool ?? caps?["openTerminal"]?.bool ?? caps?["startTerminal"]?.bool ?? false
+
+                    let handle = CatalogHandle(
+                        catalogId: catalogId,
+                        hostId: hostId,
+                        threadId: threadId,
+                        sourceHomeId: sourceHome,
+                        sessionKey: existingKey,
+                        cwd: cwd,
+                        canContinue: canContinue,
+                        canArchive: canArchive,
+                        canOpenTerminal: canTerminal,
+                        archived: isArchived
+                    ).encode()
+
+                    let title = RosterText.trimmed(item["name"]) ?? threadId
+                    var excerptParts: [String] = []
+                    if existingKey != nil { excerptParts.append("Imported") }
+                    if isArchived { excerptParts.append("Archived") }
+                    if let branch = RosterText.trimmed(item["gitBranch"]) { excerptParts.append(branch) }
+                    else if let st = RosterText.trimmed(item["status"]) { excerptParts.append(st) }
+
                     var row: [String: JSONValue] = [
                         "id": .string(handle),
                         "source": .string(source),
                         "label": .string(catalogLabel),
                         "title": .string(title),
-                        "turn_count": .number(0),
-                        "excerpt": .string(item["gitBranch"]?.string ?? item["status"]?.string ?? ""),
+                        "turn_count": .number(Double(item["turnCount"]?.int ?? item["messageCount"]?.int ?? 0)),
+                        "excerpt": .string(excerptParts.joined(separator: " · ")),
                     ]
-                    if let cwd = RosterText.trimmed(item["cwd"]) { row["cwd"] = .string(cwd) }
+                    if let cwd { row["cwd"] = .string(cwd) }
                     if let mtime = unixSeconds(item["updatedAt"] ?? item["recencyAt"] ?? item["createdAt"]) {
                         row["mtime"] = .number(mtime)
                     }
@@ -1190,9 +1683,65 @@ nonisolated enum OpenClawTranslation {
         }
         var out: [String: JSONValue] = [
             "sessions": .array(sessions),
-            "unreadable": .number(0),
+            "unreadable": .number(Double(unreadable)),
         ]
-        if let firstHost { out["host"] = .string(firstHost) }
+        if let firstHost {
+            if pendingHosts > 0 {
+                out["host"] = .string("\(firstHost) (scanning \(pendingHosts) more…)")
+            } else if !hostNotices.isEmpty {
+                out["host"] = .string("\(firstHost) · \(hostNotices.first!)")
+            } else {
+                out["host"] = .string(firstHost)
+            }
+        } else if let firstNotice = hostNotices.first {
+            out["host"] = .string(firstNotice)
+        }
+        return .object(out)
+    }
+
+    /// Translates OpenClaw `sessions.catalog.read` (`{ hostId, label?, threadId, items: [...], nextCursor? }`)
+    /// into HQ's `session.foreign.preview` payload (`{ messages, total, truncated, already_imported?, cwd? }`).
+    static func foreignSessionPreviewPayload(from readPayload: JSONValue, handle: CatalogHandle) -> JSONValue {
+        let items = readPayload["items"]?.array ?? []
+        var messages: [JSONValue] = []
+        for item in items {
+            let kind = item["type"]?.string ?? ""
+            let text = RosterText.trimmed(item["text"] ?? item["content"] ?? item["output"]) ?? ""
+            switch kind {
+            case "userMessage":
+                if !text.isEmpty {
+                    messages.append(.object(["role": .string("user"), "content": .string(text)]))
+                }
+            case "agentMessage":
+                if !text.isEmpty {
+                    messages.append(.object(["role": .string("assistant"), "content": .string(text)]))
+                }
+            case "toolCall":
+                let name = RosterText.trimmed(item["name"] ?? item["toolName"]) ?? "tool"
+                messages.append(.object(["role": .string("assistant"), "content": .string("[ran tool: \(name)]")]))
+            case "reasoning", "toolResult", "other":
+                if !text.isEmpty {
+                    messages.append(.object(["role": .string("assistant"), "content": .string(text)]))
+                }
+            default:
+                if !text.isEmpty {
+                    let role = (item["role"]?.string?.lowercased() == "user") ? "user" : "assistant"
+                    messages.append(.object(["role": .string(role), "content": .string(text)]))
+                }
+            }
+        }
+        let hasMore = RosterText.trimmed(readPayload["nextCursor"]) != nil
+        var out: [String: JSONValue] = [
+            "messages": .array(messages),
+            "total": .number(Double(messages.count)),
+            "truncated": .bool(hasMore),
+        ]
+        if let existing = handle.sessionKey, !existing.isEmpty {
+            out["already_imported"] = .string(existing)
+        }
+        if let cwd = handle.cwd, !cwd.isEmpty {
+            out["cwd"] = .string(cwd)
+        }
         return .object(out)
     }
 
