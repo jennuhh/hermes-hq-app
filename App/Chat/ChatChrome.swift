@@ -1,21 +1,52 @@
 import UIKit
 
+/// [refine 2026-12-08] The one surface of the small things that float over the Mac's transcript (the status capsule,
+/// the notice, the jump arrow, the reply / edit banner). Owner: "we have AI-slopped the UI on the mac app". Each was
+/// Liquid Glass laid over a page-coloured plate: glass, which exists to show what is behind it, on a backing put there
+/// so nothing shows. The Mac draws the plate alone now, with one faint line so it reads on the page: the page's colour
+/// and the message box's line in the iOS look; in the Desktop Look the fill, line and corner the look already gave
+/// these once it had flattened their glass (`ThemeChrome.solidify`), so that look draws as before. No shadow.
+/// The iPhone and the iPad keep their glass.
+enum MacFloatSurface {
+    /// The effect of the view that holds such a thing's words: none on the Mac, glass elsewhere.
+    static func glass() -> UIVisualEffect? { DeviceWord.isMac ? nil : UIGlassEffect(style: .regular) }
+
+    /// `radius`: the plate's own corner (half its height for a capsule). `fill`: the iOS look's surface (the page's
+    /// colour; the menu surface for a list that opens over the chat). Called from the owner's layout pass, so the line
+    /// follows light and dark and the look.
+    static func style(_ plate: UIView, radius: CGFloat, traits: UITraitCollection, fill: UIColor = ChatPalette.page) {
+        let desktop = Theme.isDesktop
+        plate.backgroundColor = desktop ? ChatPalette.editor : fill
+        plate.layer.borderWidth = desktop ? HQShape.hairline : HQShape.pixel(traits.displayScale)
+        plate.layer.borderColor = (desktop ? ChatPalette.strokeSecondary : MacMessageBox.line).resolvedColor(with: traits).cgColor
+        plate.layer.cornerRadius = desktop ? min(radius, HQShape.desktopRadius(.card)) : radius
+        plate.layer.cornerCurve = .continuous
+    }
+}
+
 /// Jump to latest (spec 06 §4.4): a 44 pt interactive glass circle with a down chevron. The spec shows no count and
 /// no dot (the owner rejected unread numbers); `showsCount` exists for the brief's optional count, off by default.
 final class JumpButton: UIView {
     static var showsCount = false
     var onTap: (() -> Void)?
     private let glass: UIVisualEffectView = {
-        let effect = UIGlassEffect(style: .regular)
-        effect.isInteractive = true
-        let view = UIVisualEffectView(effect: effect)
+        let view = UIVisualEffectView(effect: JumpButton.jumpGlass(tinted: false))
         view.cornerConfiguration = .capsule()
         return view
     }()
+    /// [refine 2026-12-08] The Mac's iOS look draws no glass here: the circle is `backing` alone (`MacFloatSurface`).
+    private static func jumpGlass(tinted: Bool) -> UIVisualEffect? {
+        guard !DeviceWord.isMac else { return nil }
+        let effect = UIGlassEffect(style: .regular)
+        effect.isInteractive = true
+        if tinted { effect.tintColor = ChatPalette.tint }
+        return effect
+    }
     private let chevron = UIImageView()
     private let countLabel = UILabel()
-    /// [Mac AAA 2026-11-17] The page's colour under the glass on the Mac (the iOS look), as the Find bar's and the
-    /// activity pill's: over a dark message the glass alone took its colour and its words read through.
+    /// [Mac AAA 2026-11-17] The page's colour on the Mac (the iOS look), as the Find bar's and the activity pill's: over
+    /// a dark message glass alone took its colour and its words read through. [refine 2026-12-08] It is the whole
+    /// circle now, with one faint line; "Approval needed" and "Question waiting" are the accent's own capsule.
     private let backing = UIView()
     private(set) var isShown = false
     /// Capsule modes for the floating jump control: plain jump-to-latest circle, "Approval needed", or
@@ -121,10 +152,7 @@ final class JumpButton: UIView {
         mode = next
         let capsule = next.isCapsule
         defer { if desktop { applyLook(); onSizeChange?() } }   // [desktop-frost] the round button's accent
-        let effect = UIGlassEffect(style: .regular)
-        effect.isInteractive = true
-        if capsule { effect.tintColor = ChatPalette.tint }
-        glass.effect = effect
+        glass.effect = Self.jumpGlass(tinted: capsule)
         approvalLabel.text = next.title
         flatLabel.text = next.title
         approvalLabel.isHidden = !capsule
@@ -142,8 +170,6 @@ final class JumpButton: UIView {
         super.init(frame: frame)
         if DeviceWord.isMac {
             backing.isUserInteractionEnabled = false
-            backing.backgroundColor = ChatPalette.page
-            backing.cornerConfiguration = .capsule()
             addSubview(backing)
         }
         addSubview(glass)
@@ -201,6 +227,9 @@ final class JumpButton: UIView {
             view.setNeedsLayout()
             view.onSizeChange?()
         }
+        if DeviceWord.isMac {   // [refine 2026-12-08] the circle's line follows light and dark
+            registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: JumpButton, _) in view.setNeedsLayout() }
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -212,6 +241,13 @@ final class JumpButton: UIView {
         glass.frame = bounds
         backing.frame = bounds
         backing.isHidden = desktop || !DeviceWord.isMac || glass.isHidden
+        if !backing.isHidden {
+            MacFloatSurface.style(backing, radius: bounds.height / 2, traits: traitCollection)
+            if mode.isCapsule {   // the accent's capsule under the white words: no line
+                backing.backgroundColor = ChatPalette.tint
+                backing.layer.borderWidth = 0
+            }
+        }
         if desktop {
             flat.frame = bounds
             let d = min(Self.desktopDiameter, bounds.width, bounds.height)
@@ -931,7 +967,7 @@ final class ChatStatusPill: UIView {
     /// Weak registry of status pills currently attached to a window (lets `ConnectionBanner` check in O(1) instead of walking the full UIWindow tree).
     static let activePills = NSHashTable<ChatStatusPill>.weakObjects()
     private let glass: UIVisualEffectView = {
-        let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+        let view = UIVisualEffectView(effect: MacFloatSurface.glass())
         view.cornerConfiguration = .capsule()
         return view
     }()
@@ -942,7 +978,9 @@ final class ChatStatusPill: UIView {
     var onSignIn: (() -> Void)? { didSet { updateTappable() } }
     /// [Mac AAA 2026-11-17] The words came or went (the chat moves a notice under them).
     var onChange: (() -> Void)?
-    /// [Mac AAA 2026-11-17] The page's colour under the glass on the Mac (the activity pill's backing).
+    /// [Mac AAA 2026-11-17] The page's colour on the Mac (the activity pill's backing). [refine 2026-12-08] It is the
+    /// capsule's one surface there: no glass over it, and no band across the chat behind it (`MacFloatSurface`). It
+    /// hugs the words, which is what keeps them readable over a message.
     private let backing = UIView()
     /// [Mac AAA 2026-11-17] The Mac's capsule is the activity pill's sibling: its height (34), padding (14), text size
     /// and weight, the working dots before the words with its glyph's 4 pt gap, the page under its glass. The owner:
@@ -958,9 +996,8 @@ final class ChatStatusPill: UIView {
         super.init(frame: frame)
         if Self.mac {
             backing.isUserInteractionEnabled = false
-            backing.backgroundColor = ChatPalette.page
-            backing.cornerConfiguration = .capsule()
             addSubview(backing)
+            registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: ChatStatusPill, _) in view.setNeedsLayout() }
         }
         addSubview(glass)
         label.lineBreakMode = .byTruncatingTail
@@ -1095,7 +1132,10 @@ final class ChatStatusPill: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         glass.frame = bounds
-        backing.frame = bounds.insetBy(dx: 1, dy: 1)
+        if Self.mac {
+            backing.frame = bounds
+            MacFloatSurface.style(backing, radius: bounds.height / 2, traits: traitCollection)
+        }
         var x: CGFloat = Self.pad
         if dots.first?.isHidden == false {
             let mid = (bounds.height - dotSize) / 2
@@ -1134,7 +1174,7 @@ final class ChatStatusPill: UIView {
 /// chat's working notices ("Switching to …", with a spinner) until they are replaced.
 final class ChatNoticeToast: UIView {
     private let glass: UIVisualEffectView = {
-        let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+        let view = UIVisualEffectView(effect: MacFloatSurface.glass())
         view.cornerConfiguration = .capsule()
         return view
     }()
@@ -1151,7 +1191,7 @@ final class ChatNoticeToast: UIView {
     }
     /// MENUS (spec 1x §5.3): leads a notice that stays while something runs ("Switching to …").
     private let spinner = UIActivityIndicatorView(style: .medium)
-    /// [mac] Shown, until `hide()`: the chat draws a page-coloured backing behind it meanwhile.
+    /// [mac] Shown, until `hide()`: the chat steps the Earlier pill and the Find bar down under it meanwhile.
     private(set) var isShowing = false
     var onShowingChange: (() -> Void)?
 
@@ -1160,11 +1200,11 @@ final class ChatNoticeToast: UIView {
         isUserInteractionEnabled = false
         alpha = 0
         #if targetEnvironment(macCatalyst)
-        // [Mac AAA 2026-11-17] The status capsule's sibling on the Mac: the page's colour under the glass, its height and
-        // its words (the activity pill's), so a notice and the status line read as one family.
-        backgroundColor = ChatPalette.page
-        layer.cornerCurve = .continuous
+        // [Mac AAA 2026-11-17] The status capsule's sibling on the Mac: the page's colour, its height and its words (the
+        // activity pill's), so a notice and the status line read as one family. [refine 2026-12-08] The page's colour
+        // is its one surface: no glass over it (`MacFloatSurface`, styled in `layoutSubviews`).
         heightAnchor.constraint(greaterThanOrEqualToConstant: ChatMetrics.statusLineHeight).isActive = true
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: ChatNoticeToast, _) in view.setNeedsLayout() }
         #endif
         addSubview(glass)
         glass.translatesAutoresizingMaskIntoConstraints = false
@@ -1226,7 +1266,8 @@ final class ChatNoticeToast: UIView {
     #if targetEnvironment(macCatalyst)
     override func layoutSubviews() {
         super.layoutSubviews()
-        layer.cornerRadius = bounds.height / 2   // [Mac AAA 2026-11-17] the backing in the glass capsule's shape
+        // [Mac AAA 2026-11-17] A capsule (two lines: the same round ends). [refine 2026-12-08] Its one surface.
+        MacFloatSurface.style(self, radius: bounds.height / 2, traits: traitCollection)
     }
     #endif
 
@@ -1484,8 +1525,11 @@ final class ChatEdgeStandIn: UIView {
         // point is … a blur that fades away". Kept, it is the blur alone on a picture and a light veil of the page
         // colour over it otherwise (the clock stays readable); the conversation and the picture show through it.
         let veil: CGFloat = picture.showsOwnPicture ? 0 : 1
+        // [refine 2026-12-08] The Mac's bar holds a plain title (no glass pills round it as on the iPhone), so its
+        // veil is firmer behind the title and still runs out to nothing at the bar's foot.
         wash.colors = solid
             ? [page.cgColor, page.cgColor, page.withAlphaComponent(0).cgColor]
+            : keeps && DeviceWord.isMac ? [page.withAlphaComponent(max(0.72 * veil, 0.3)).cgColor, page.withAlphaComponent(max(0.6 * veil, 0.2)).cgColor, page.withAlphaComponent(0).cgColor]
             : keeps ? [page.withAlphaComponent(0.5 * veil).cgColor, page.withAlphaComponent(0.25 * veil).cgColor, page.withAlphaComponent(0).cgColor]
             : [page.withAlphaComponent(0.92).cgColor, page.withAlphaComponent(0.56).cgColor, page.withAlphaComponent(0).cgColor]
         placeStops()
@@ -1517,10 +1561,12 @@ final class ChatEdgeStandIn: UIView {
         guard !hard else { return }
         let solid = HQAccessibility.reduceTransparency
         if keeps, bounds.height > 0 {
-            let whole = min((window?.safeAreaInsets.top ?? 0) * 0.75, bounds.height * 0.5)
+            // [refine 2026-12-08] The Mac has no clock to hold the blur behind: whole over the title, thinning from
+            // 60 % of the way down.
+            let whole = DeviceWord.isMac ? bounds.height * 0.6 : min((window?.safeAreaInsets.top ?? 0) * 0.75, bounds.height * 0.5)
             let hold = NSNumber(value: Double(solid ? max(0, (bounds.height - Self.keptRun) / bounds.height) : whole / bounds.height))
             blurMask.locations = [0, hold, 1]
-            wash.locations = [0, solid ? hold : 0.5, 1]
+            wash.locations = [0, solid ? hold : DeviceWord.isMac ? 0.6 : 0.5, 1]
         } else {
             blurMask.locations = [0, 0.55, 1]
             wash.locations = solid ? [0, 0.8, 1] : [0, 0.45, 1]

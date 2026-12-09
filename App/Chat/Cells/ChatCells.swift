@@ -159,7 +159,56 @@ class ChatBaseCell: UITableViewCell {
     func hoverBacking(_ on: Bool) {
         backing?.contentView.backgroundColor = on ? MacHover.rowFill : .clear
     }
+
+    /// [refine 2026-12-08] A clickable line drawn straight on the page (a folded "3 files changed", a tasks line)
+    /// answers the Mac's pointer with its ink, never with a plate behind its words: `changed` is told as the pointer
+    /// comes and goes and lifts the line's inks one step. Over a Chat Background the line's own frosted pill, already
+    /// there, takes the hover tint as a work line's does. The scout gives `control` no fill of its own.
+    func inkHover(_ control: UIControl, _ changed: @escaping (Bool) -> Void) {
+        MacHover.drawsOwnHover(control)
+        let hover = InkHover(cell: self, control: control, changed: changed)
+        control.addGestureRecognizer(UIHoverGestureRecognizer(target: hover, action: #selector(InkHover.moved(_:))))
+        objc_setAssociatedObject(control, &Self.inkHoverKey, hover, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
+    private static var inkHoverKey = 0
+
+    @MainActor private final class InkHover: NSObject {
+        weak var cell: ChatBaseCell?
+        weak var control: UIControl?
+        let changed: (Bool) -> Void
+        var over = false
+
+        init(cell: ChatBaseCell, control: UIControl, changed: @escaping (Bool) -> Void) {
+            self.cell = cell
+            self.control = control
+            self.changed = changed
+        }
+
+        @objc func moved(_ recognizer: UIHoverGestureRecognizer) {
+            let on = (recognizer.state == .began || recognizer.state == .changed) && control?.isEnabled == true
+            guard on != over else { return }
+            over = on
+            if let cell, cell.showsBacking, control?.isTracking != true { cell.hoverBacking(on) }
+            changed(on)
+        }
+    }
     #endif
+
+    /// [refine 2026-12-08] A line's words one ink up, for the Mac's hover: label 2 to the primary label, label 3 to
+    /// label 2. Other inks (a red, a green, the tint) stay.
+    static func liftedInk(_ text: NSAttributedString) -> NSAttributedString {
+        let out = NSMutableAttributedString(attributedString: text)
+        out.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: out.length)) { value, range, _ in
+            guard let ink = value as? UIColor else { return }
+            if ink == ChatPalette.label2 {
+                out.addAttribute(.foregroundColor, value: ChatPalette.label, range: range)
+            } else if ink == ChatPalette.label3 {
+                out.addAttribute(.foregroundColor, value: ChatPalette.label2, range: range)
+            }
+        }
+        return out
+    }
 
     /// [m9/ipad] In a pane wider than the readable column (760 pt) the row's content is laid out for the column and
     /// sits centred in the pane; the cell still spans the pane, so the margins scroll the transcript too.
@@ -601,7 +650,6 @@ final class BubbleShapeView: UIView {
             }
             return
         }
-        let dark = traitCollection.userInterfaceStyle == .dark
         let isBot = fill == ChatPalette.botBubble
         let isUser = fill == ChatPalette.meBubble
         let highContrast = traitCollection.accessibilityContrast == .high || HQAccessibility.overrides.contrast
@@ -616,8 +664,9 @@ final class BubbleShapeView: UIView {
         if macDefaultBot {
             shapeLayer.fillColor = MacGlassShell.replyFrostColor.resolvedColor(with: traitCollection).cgColor
             let edge = MacGlassShell.replyFrostEdge.resolvedColor(with: traitCollection)
-            shapeLayer.lineWidth = edge.cgColor.alpha > 0.001 ? HQShape.pixel(traitCollection.displayScale) : 0
-            shapeLayer.strokeColor = edge.cgColor.alpha > 0.001 ? edge.cgColor : nil
+            let showEdge = edge.cgColor.alpha > 0.001
+            shapeLayer.lineWidth = showEdge ? HQShape.pixel(traitCollection.displayScale) : 0
+            shapeLayer.strokeColor = showEdge ? edge.cgColor : nil
             return
         }
         #else
@@ -641,13 +690,16 @@ final class BubbleShapeView: UIView {
             shapeLayer.strokeColor = line.cgColor
         } else if isUser || isBot {
             #if targetEnvironment(macCatalyst)
+            // [refine 2026-12-08] Mac: removed the 1 px white rim round your bubble (a lit edge on a solid shape adds
+            // nothing). The reply bubble's style stays: a skin's whisper hairline (`MacGlassShell.replyFrostEdge`,
+            // [type-mac-light]), a skin's own reply line (`replyLine`, above) and Increase Contrast's edge are
+            // untouched.
             let botEdge = MacGlassShell.replyFrostEdge.resolvedColor(with: traitCollection)
-            let showStroke = isUser || botEdge.cgColor.alpha > 0.001
+            let showStroke = isBot && botEdge.cgColor.alpha > 0.001
             shapeLayer.lineWidth = showStroke ? HQShape.pixel(traitCollection.displayScale) : 0
-            shapeLayer.strokeColor = showStroke ? (isUser
-                ? UIColor(white: 1, alpha: dark ? 0.11 : 0.15)
-                : botEdge).cgColor : nil
+            shapeLayer.strokeColor = showStroke ? botEdge.cgColor : nil
             #else
+            let dark = traitCollection.userInterfaceStyle == .dark
             shapeLayer.lineWidth = HQShape.pixel(traitCollection.displayScale)
             let botEdge = ChatPalette.strokeTertiary.resolvedColor(with: traitCollection)
             shapeLayer.strokeColor = (isUser
@@ -1740,6 +1792,9 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     /// [updates] An update group's line: its marks (other bots' faces, glyphs) before its centred words.
     private var marks: [(view: UIView, shape: CAShapeLayer, head: HeadView?)] = []
     private var isGroup = false
+    /// [refine 2026-12-08] A group line's words as laid out (their inks are in the string), for the Mac's hover ink.
+    private var groupWords: NSAttributedString?
+    private var metaIsError = false
     /// [updates] A soft caret after a group line's words when it opens: down while shut, up while open.
     private let caret = CAShapeLayer()
     private weak var linkTap: UITapGestureRecognizer?
@@ -1786,16 +1841,10 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         // row stays folded.
         rowButton.addInteraction(UIContextMenuInteraction(delegate: self))
         #if targetEnvironment(macCatalyst)
-        PointerEffects.outline(rowButton) { [weak self] in
-            guard let self, self.rowButton.isEnabled else { return nil }
-            if self.showsBacking { return nil }
-            let box = self.rowButton.bounds
-            guard box.width > 0, box.height > 0 else { return nil }
-            let contentH = max(self.titleLabel.bounds.height, self.glyph.bounds.height)
-            let h = min(box.height, max(dp(26), ceil(contentH) + dp(8)))
-            let rect = CGRect(x: 0, y: ((box.height - h) / 2).rounded(), width: box.width, height: h)
-            return PointerEffects.Outline(rect: rect, radius: HQShape.radius(dp(8), .control), strong: false)
-        }
+        // [refine 2026-12-08] Removed: the hover band as wide as the reply column (the whole chat column on a centred
+        // group line) behind a few grey words (owner: "full width backgrounds behind bubbles that pop up"). The pointer
+        // now lifts the line's ink (`applyHoverInk`); the scout gives the row no fill of its own.
+        MacHover.drawsOwnHover(rowButton)
         rowButton.addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
         #endif
         styleChatCard(card)
@@ -1842,10 +1891,14 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     /// label 2 (label 2 / label 3 measured 2.9:1 and less on the dark glass pills; owner, 2026-11-01).
     private var onPill: Bool { Backdrop.chats.shows }
 
+    /// [refine 2026-12-08] The Mac's pointer over the line: its words and glyph take the primary label and the chevron
+    /// label 2, the inks the line already has on a pill. No fill is drawn.
+    private var lifted: Bool { onPill || hovering }
+
     private func updateColors() {
-        glyph.strokeColor = (onPill ? ChatPalette.label : ChatPalette.label2).resolvedColor(with: traitCollection).cgColor
+        glyph.strokeColor = (lifted ? ChatPalette.label : ChatPalette.label2).resolvedColor(with: traitCollection).cgColor
         for mark in marks { mark.shape.strokeColor = glyph.strokeColor }
-        chevron.strokeColor = (onPill ? ChatPalette.label2 : ChatPalette.label3).resolvedColor(with: traitCollection).cgColor
+        chevron.strokeColor = (lifted ? ChatPalette.label2 : ChatPalette.label3).resolvedColor(with: traitCollection).cgColor
         caret.strokeColor = chevron.strokeColor
         styleChatCard(card)
     }
@@ -1889,16 +1942,37 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         updateColors()
         CATransaction.commit()
         titleLabel.font = style.tool
-        titleLabel.textColor = onPill ? ChatPalette.label : ChatPalette.label2
+        titleLabel.textColor = lifted ? ChatPalette.label : ChatPalette.label2
         titleLabel.text = t.title
         metaLabel.font = style.toolMeta
         metaLabel.text = t.meta
-        metaLabel.textColor = t.metaIsError ? ChatPalette.red : onPill ? ChatPalette.label : ChatPalette.label2
+        metaIsError = t.metaIsError
+        metaLabel.textColor = t.metaIsError ? ChatPalette.red : lifted ? ChatPalette.label : ChatPalette.label2
         let metaW = t.meta.map { ceil(($0 as NSString).size(withAttributes: [.font: style.toolMeta]).width) } ?? 0
         let titleX = ChatMetrics.toolRowPadH + g + ChatMetrics.toolGap
         let metaX = chevron.frame.minX - dp(8) - metaW
         metaLabel.frame = CGRect(x: metaX, y: 0, width: metaW, height: h)
         titleLabel.frame = CGRect(x: titleX, y: 0, width: max(0, (t.meta == nil ? chevron.frame.minX - dp(8) : metaX - 8) - titleX), height: h)
+        // [refine 2026-12-08] Mac, over a Chat Background: the line's frosted pill was as wide as the reply column
+        // behind a short phrase, because the chevron sat at the column's far end. The meta and the chevron now follow
+        // the words and the press area ends after the chevron, so the pill placed below hugs what is drawn. The
+        // iPhone, and a line with no background, keep the chevron at the column's end.
+        if DeviceWord.isMac, onPill, t.group == nil {
+            let words = min(titleLabel.frame.width, ceil((t.title as NSString).size(withAttributes: [.font: style.tool]).width))
+            // Reduce Motion's still dot (`setLive`) sits between the words and what follows them.
+            let dotRoom = t.live && HQMotion.reduced ? 7 + dp(8) : 0
+            var x = titleX + words + dotRoom + dp(8)
+            titleLabel.frame.size.width = words
+            if t.meta != nil {
+                metaLabel.frame.origin.x = x
+                x += metaW + dp(8)
+            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            chevron.frame.origin.x = x
+            CATransaction.commit()
+            rowButton.frame.size.width = min(t.rowFrame.width, x + c + ChatMetrics.toolRowPadH)
+        }
         spinner.frame = glyph.frame.insetBy(dx: -dp(2), dy: -dp(2))
         rowButton.accessibilityLabel = (t.spokenTitle ?? t.title) + (t.meta.map { ", " + $0 } ?? "")
         // A run of one opens its step sheet; longer runs open in place.
@@ -1909,6 +1983,7 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         rowButton.isEnabled = true
         rowButton.accessibilityTraits = .button
         if let group = t.group { layoutGroup(group, t: t, style: style) } else {
+            groupWords = nil
             for mark in marks { mark.view.isHidden = true }
             caret.isHidden = true
         }
@@ -1989,7 +2064,8 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         let fit = Self.fitGroup(group, title: t.title, width: t.rowFrame.width, style: style)
         let text = fit.text, shown = fit.shown, side = fit.side, spacing = fit.spacing, pad = fit.pad
         let lead = fit.lead, room = fit.room, caretW = fit.caretW, caretGap = fit.caretGap, trail = fit.trail
-        titleLabel.attributedText = text
+        groupWords = text
+        titleLabel.attributedText = hovering && !onPill ? Self.liftedInk(text) : text
         while marks.count < shown.count {
             let view = UIView()
             view.isUserInteractionEnabled = false
@@ -2144,7 +2220,10 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
             // The running step reads as fully as the finished ones; its spinner marks it.
             title.textColor = ChatPalette.label
             title.frame = CGRect(x: 0, y: 0, width: step.frame.width - metaW - (metaW > 0 ? 8 : 0), height: step.frame.height)
-            sep.isHidden = i == 0 && t.showAllFrame == nil
+            // [refine 2026-12-08] Mac: the card's fill and edge already group a short list of one-line steps, so the
+            // hairline over every step is gone there. The one rule left sets "Show All N Steps" apart from the steps
+            // under it (and "Show Less" keeps its own). The iPhone draws every rule as before.
+            sep.isHidden = DeviceWord.isMac ? !(i == 0 && t.showAllFrame != nil) : i == 0 && t.showAllFrame == nil
             sep.frame = CGRect(x: 0, y: 0, width: step.frame.width, height: hairline)
             control.accessibilityLabel = step.title + (step.meta.map { ", " + $0 } ?? "")
         }
@@ -2213,7 +2292,7 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         live = false
         liveDot.isHidden = true
         Shimmer.set(false, on: titleLabel)
-        if hovering { hovering = false; rowButton.backgroundColor = .clear }
+        if hovering { hovering = false; rowButton.backgroundColor = .clear; applyHoverInk() }
     }
 
     @objc private func toggle() {
@@ -2237,13 +2316,32 @@ final class ChatToolCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     }
 
     /// [mac] Stress test 2026-10-31: a step, a group line or a delivery is a button, but nothing under the pointer said
-    /// so (the transcript is left out of `PointerEffects`). The press's own shape takes the list rows' hover fill.
+    /// so (the transcript is left out of `PointerEffects`).
+    /// [refine 2026-12-08] The answer is ink, not a surface: the words go from label 2 to the primary label (a group
+    /// line's count from label 3 to label 2) and the chevron a step up. Over a Chat Background the line's own frosted
+    /// pill, which is already there and already carries the primary ink, takes the hover tint as before.
     private var hovering = false
     private var restingFill: UIColor { .clear }
 
+    private func applyHoverInk() {
+        if let groupWords {
+            titleLabel.attributedText = hovering && !onPill ? Self.liftedInk(groupWords) : groupWords
+        } else {
+            titleLabel.textColor = lifted ? ChatPalette.label : ChatPalette.label2
+            metaLabel.textColor = metaIsError ? ChatPalette.red : lifted ? ChatPalette.label : ChatPalette.label2
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        updateColors()
+        CATransaction.commit()
+    }
+
     #if targetEnvironment(macCatalyst)
     @objc private func hovered(_ recognizer: UIHoverGestureRecognizer) {
-        hovering = (recognizer.state == .began || recognizer.state == .changed) && rowButton.isEnabled
+        let over = (recognizer.state == .began || recognizer.state == .changed) && rowButton.isEnabled
+        guard over != hovering else { return }
+        hovering = over
+        applyHoverInk()
         guard !rowButton.isTracking else { return }
         if showsBacking { hoverBacking(hovering) }
     }
@@ -2745,7 +2843,10 @@ final class ChatWaitingCell: ChatBaseCell {
         capsule.layer.cornerRadius = w.capsule.height / 2
         // On the pill the dots stand on the pill in the words' ink, with no grey capsule of their own (owner, 2026-11-01:
         // the solid capsule inside the glass "looks cheap"), 12 pt in from its round end and 11 pt before the words.
-        capsule.backgroundColor = inset > 0 ? .clear : ChatPalette.botBubble
+        // [refine 2026-12-08] Mac: no grey capsule behind the three dots on a plain page either. The dots and the
+        // words read without a plate (the same "looks cheap" call, applied off the pill too). The dots keep their
+        // place, so nothing in the row moves. The iPhone keeps its capsule.
+        capsule.backgroundColor = inset > 0 || DeviceWord.isMac ? .clear : ChatPalette.botBubble
         let side: CGFloat = 6, spacing: CGFloat = 5
         var x = inset > 0 ? 12 - inset : ((w.capsule.width - (3 * side + 2 * spacing)) / 2).rounded()
         for dot in dots {

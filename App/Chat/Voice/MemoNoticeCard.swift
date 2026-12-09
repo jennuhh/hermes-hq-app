@@ -22,10 +22,21 @@ final class MemoNoticeCard: UIView {
     private let copyButton = UIButton(type: .system).hqPad()
     private let closeButton = UIButton(type: .system).hqPad()
     private let buttons = UIStackView()
+    /// [refine 2026-12-08] The page's colour under the glass on the Mac's iOS look, in the card's own shape (as
+    /// `ChatQueueCard.backing`): the rows are no longer cut off across the whole chat above this card, so a message
+    /// passing under it must not tint it. (The Desktop Look's card is solid already.)
+    private let backing = UIView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         accessibilityIdentifier = "memo.notice"
+        if DeviceWord.isMac {
+            backing.isUserInteractionEnabled = false
+            backing.backgroundColor = ChatPalette.page
+            backing.layer.cornerRadius = dp(20)
+            backing.layer.cornerCurve = .continuous
+            addSubview(backing)
+        }
         addSubview(glass)
         glass.translatesAutoresizingMaskIntoConstraints = false
 
@@ -132,6 +143,14 @@ final class MemoNoticeCard: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if backing.superview != nil {   // [refine 2026-12-08]
+            backing.frame = glass.frame.insetBy(dx: 1, dy: 1)
+            backing.isHidden = Theme.isDesktop
+        }
+    }
 
     func show(_ notice: MemoNotice) {
         self.notice = notice

@@ -68,7 +68,11 @@ final class AttachmentTrayView: UIView {
         desktop = ComposerView.oneBox   // [mac] the opaque strip over the Mac's box, not glass
         if desktop {
             if panel.effect != nil { panel.effect = nil }
-            panel.backgroundColor = ChatPalette.page
+            // [refine 2026-12-08] Owner: "full width backgrounds behind bubbles that pop up that shouldn't have any
+            // background at all much less take up the full width of the chat". On the Mac the tiles stand above the
+            // box with no band behind them: each tile is opaque already (its own page-coloured card), which is what
+            // keeps the transcript from reading through it. The iPhone's Desktop text box keeps its strip.
+            panel.backgroundColor = DeviceWord.isMac ? nil : ChatPalette.page
             panel.cornerConfiguration = .corners(radius: .fixed(0))
             scroll.cornerConfiguration = .corners(radius: .fixed(0))
         } else {

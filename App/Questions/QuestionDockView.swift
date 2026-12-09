@@ -343,7 +343,9 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
             if !(card.effect is UIGlassEffect) { card.effect = UIGlassEffect(style: .regular) }
             card.backgroundColor = nil
         }
-        layer.shadowOpacity = desktop ? 0.16 : 0
+        // [refine 2026-12-08] No upward shadow on the Mac: the transcript is clipped above the dock there, so nothing
+        // lies under the panel for a shadow to lift it off, and the hairline already outlines it. The iPhone keeps it.
+        layer.shadowOpacity = desktop && !DeviceWord.isMac ? 0.16 : 0
         hairline.isHidden = !desktop
         textCard.isHidden = desktop
         textCard.backgroundColor = DockFill.textCard(traitCollection, solid: Self.wantsSolidTextCard)

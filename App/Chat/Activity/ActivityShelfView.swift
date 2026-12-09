@@ -67,9 +67,13 @@ final class ActivityShelfView: UIView {
         callNotice.isUserInteractionEnabled = false
         callNotice.isAccessibilityElement = false
         callNotice.layer.cornerCurve = .continuous
-        callNotice.layer.shadowOpacity = 0.10
-        callNotice.layer.shadowRadius = dp(6)
-        callNotice.layer.shadowOffset = CGSize(width: 0, height: dp(2))
+        if !DeviceWord.isMac {
+            // [refine 2026-12-08] No drop shadow on the Mac: the notice is a solid card that already stands off the
+            // rows by its own fill. The iPhone keeps it.
+            callNotice.layer.shadowOpacity = 0.10
+            callNotice.layer.shadowRadius = dp(6)
+            callNotice.layer.shadowOffset = CGSize(width: 0, height: dp(2))
+        }
         addSubview(callNotice)
         // The header is outside the glass so the invisible 5 pt margins remain tappable.
         addSubview(summaryHeader)

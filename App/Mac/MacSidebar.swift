@@ -352,38 +352,20 @@ final class MacSidebar: UIView {
     /// Watch on the saved gateways for the foot's gateway line and switcher.
     private var gatewayWatch: (token: UUID, gateways: any GatewayAccounts)?
     private var badgeWatch: [NSKeyValueObservation] = []
-    /// [sidebar-light] The watch on the panes beside the strip (`neighbourMayChange`).
-    private var neighbourToken: NSObjectProtocol?
     private var sceneTokens: [NSObjectProtocol] = []
-    private var neighbourPending = false
-    /// Tries left to read the page beside the strip before the window has drawn (`followNeighbour`).
-    private var neighbourRetries = 0
     private var themeToken: NSObjectProtocol?
-    private let edge = UIView()
-    /// [glass-mac] Owner 2026-10-30 "more Liquid Glass": in the iOS look the sidebar is a glass panel floating inside its
-    /// strip, a hair off the window's edges, as macOS 26's sidebars float (Mail, Finder). The rows sit on it; nothing
-    /// covers the list. The Desktop Look keeps its solid raised panel (`ChatPalette.sidebar`) and no glass.
-    private let glass = UIVisualEffectView()
-    /// [sidebar-light] The tint the glass was made with (resolved), so a theme or appearance change makes it again.
-    private var glassTint: UIColor?
+    // [refine 2026-12-08] The floating glass panel, its tint, the strip's colour read from the page beside it and
+    // the hidden line at the strip's edge are deleted: none drew since the owner's 2026-11-09 choice of one plain
+    // strip ("let's just do it where it's a solid color for that entire section … keep it simple"). The sidebar is
+    // clear over the window's own shell (`MacGlassShell`) and that is its only surface.
     private var stackLeading: NSLayoutConstraint!
     private var stackTrailing: NSLayoutConstraint!
     private var toggleBottom: NSLayoutConstraint!
-    /// The glass panel's gap from the window's edges and its corners (about 8 and 17 pt on the screen at 77 %).
-    static let glassInset: CGFloat = MacIdiom.pt(10)
-    /// The glass panel's top: under the window's close, minimise and zoom buttons (about 12 to 30 pt down, so 10 below them
-    /// as at the sides), not round them. Owner 2026-11-03: the buttons "sit almost inside that little bubble".
-    static let glassTop: CGFloat = MacIdiom.pt(40)
-    static let glassRadius: CGFloat = MacIdiom.pt(22)
-    /// [sidebar-solid] Owner 2026-11-09: the strip round the floating glass panel took the colour of the page beside it,
-    /// so it was often a different colour from everything else ("let's just do it where it's a solid color for that
-    /// entire section … keep it simple"). The whole strip is now one solid colour in the iOS look too (the glass panel's
-    /// tint made solid, `panelColor`), with the Desktop Look's hairline at its edge. True brings the floating panel back.
-    static let floats = false
-    /// The strip is one solid panel: the Desktop Look, or the iOS look while the panel doesn't float.
-    static var solid: Bool { Theme.isDesktop || !floats }
-    /// The rows' and the toggle's gap from the strip's edges: inside the glass panel while it floats.
-    static var contentInset: CGFloat { solid ? inset : inset + glassInset }
+    /// Where the bots' list began before Search and New Chat moved above it: under the window's close, minimise
+    /// and zoom buttons (`layoutSubviews` measures the list's room from here).
+    static let rowsTop: CGFloat = MacIdiom.pt(40)
+    /// The rows' and the toggle's gap from the strip's edges.
+    static var contentInset: CGFloat { inset }
     private let toggle = UIButton(type: .system).hqPad()
     /// [mac-sidebar] The foot's +: Add to Sidebar ▸ and Sidebar Settings…, the menu a right click on the sidebar gives.
     private let addButton = UIButton(type: .system).hqPad()
@@ -422,8 +404,6 @@ final class MacSidebar: UIView {
     private let dropLine = UIView()
     private var toggleLeading: NSLayoutConstraint!
     private var toggleCentre: NSLayoutConstraint!
-    /// The trailing edge line's width: one pixel of the display the window is on now.
-    private var edgeWidth: NSLayoutConstraint!
     private var toggleSize: [NSLayoutConstraint] = []
     /// [rail-names] The folded rail's edge: dragged, it widens to show the names or narrows to the faces alone.
     private let railGrip = UIView()
@@ -496,10 +476,6 @@ final class MacSidebar: UIView {
         dropLine.isHidden = true
         dropLine.isUserInteractionEnabled = false
         scroll.addSubview(dropLine)
-        glass.isUserInteractionEnabled = false
-        glass.cornerConfiguration = .corners(radius: .fixed(Self.glassRadius))
-        DesktopLayout.keepOwnLook(glass)   // the look's solid panel is this view's own colour, not ThemeChrome's editor box
-        addSubview(glass)
         addSubview(scroll)
         addSubview(footScroll)
         footEdge.translatesAutoresizingMaskIntoConstraints = false
@@ -509,9 +485,6 @@ final class MacSidebar: UIView {
         usage.translatesAutoresizingMaskIntoConstraints = false
         usage.onOpen = { [weak self] source in self?.openUsage(from: source) }
         addSubview(usage)
-        edge.isUserInteractionEnabled = false
-        edge.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(edge)
         toggle.translatesAutoresizingMaskIntoConstraints = false
         toggle.isPointerInteractionEnabled = true
         // [sidebar-feel] Foot icon buttons match the sidebar chrome's rounded-square hover (never jumping circle ↔ square).
@@ -636,9 +609,6 @@ final class MacSidebar: UIView {
         stackTrailing = scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.contentInset)
         toggleBottom = toggle.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -Self.contentInset)
         toggleCentre = toggle.centerXAnchor.constraint(equalTo: centerXAnchor)
-        // [mac-audit #12] Owner 2026-11-02: one pixel of the window's own display (traitCollection), not the main
-        // screen's: a Mac window on a 1x external display next to a 2x built-in one drew a blurred two-pixel line.
-        edgeWidth = edge.widthAnchor.constraint(equalToConstant: HQShape.pixel(traitCollection.displayScale))
         // [sidebar-usage] The usage block ends above the footer hairline so scrolled rows never ghost behind footer icons.
         footBottom = usage.bottomAnchor.constraint(equalTo: toggle.topAnchor, constant: -dp(12))
         usageGap = footScroll.bottomAnchor.constraint(equalTo: usage.topAnchor)
@@ -680,8 +650,6 @@ final class MacSidebar: UIView {
             stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
             stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
-            edge.topAnchor.constraint(equalTo: topAnchor), edge.bottomAnchor.constraint(equalTo: bottomAnchor),
-            edge.trailingAnchor.constraint(equalTo: trailingAnchor), edgeWidth,
         ])
         // [mac-sidebar] A right click: a row's own menu over a row, Add to Sidebar ▸ anywhere else; a row drags to a new
         // place (`SidebarEditing`).
@@ -690,9 +658,6 @@ final class MacSidebar: UIView {
         foot.addInteraction(UIDropInteraction(delegate: self))   // the places' rows sit there beside the bots
         themeToken = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.recolor() }
-        }
-        neighbourToken = NotificationCenter.default.addObserver(forName: Self.neighbourMayChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.followNeighbourSoon() }
         }
         // [chats-under] Chats Under Bots or its line style changed (the right click, a bot's menu, Settings).
         chatsToken = [BotChatsPrefs.changed, BotChatsStyle.changed].map { name in
@@ -739,21 +704,8 @@ final class MacSidebar: UIView {
         let flip = UserDefaults.standard.double(forKey: "HQDebugBotsInSidebarFlip")
         if flip > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + flip) { Self.botsInSidebar.toggle() } }
         #endif
-        // Owner 2026-11-03 (Mac 720): "The bar had black behind it and now doesn't after I moved the window": the first
-        // read ran before the window had drawn. Read again whenever the window comes forward or becomes key.
-        for name in [UIScene.didActivateNotification, UIWindow.didBecomeKeyNotification, UIWindow.didBecomeVisibleNotification] {
-            sceneTokens.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.neighbourRetries = 8
-                    self?.followNeighbourSoon()
-                }
-            })
-        }
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitPreferredContentSizeCategory.self]) {
             (bar: MacSidebar, _) in bar.rebuild()
-        }
-        registerForTraitChanges([UITraitDisplayScale.self]) { (bar: MacSidebar, _) in
-            bar.edgeWidth.constant = HQShape.pixel(bar.traitCollection.displayScale)
         }
         // [sidebar-intent] The window went behind another (or another app came in front), or came back: its accent
         // mark goes grey and comes back (`MacSelection.windowActive`).
@@ -771,7 +723,6 @@ final class MacSidebar: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         shownAt = window == nil ? .greatestFiniteMagnitude : CACurrentMediaTime()
-        if window != nil { followNeighbourSoon() }
         SidebarUsageStore.shared.setVisible(usageFits && window != nil)
         windowActiveChanged()
         #if DEBUG
@@ -795,7 +746,6 @@ final class MacSidebar: UIView {
     isolated deinit {
         if let themeToken { NotificationCenter.default.removeObserver(themeToken) }
         if let connectionToken { NotificationCenter.default.removeObserver(connectionToken) }
-        if let neighbourToken { NotificationCenter.default.removeObserver(neighbourToken) }
         chatsToken.forEach { NotificationCenter.default.removeObserver($0) }
         sceneTokens.forEach { NotificationCenter.default.removeObserver($0) }
         if let gatewayWatch { gatewayWatch.gateways.stopObserving(gatewayWatch.token) }
@@ -1772,9 +1722,10 @@ final class MacSidebar: UIView {
             return "  \(label) y \(Int(frame.minY))-\(Int(frame.maxY)) offset \(Int(list.contentOffset.y)) below \(Int(below)) mask \(list.layer.mask != nil ? stops : "none") cut \(cut)"
         }.joined(separator: "\n") + "\n  foot bar top \(Int(toggle.convert(toggle.bounds, to: self).minY))"
     }
-    /// [sidebar-light] The glass's effect and tint, and the page and ink it is mixed from.
+    /// [sidebar-light] The page and ink the sidebar sits beside (`MacShots` writes it beside a picture). It has no
+    /// glass panel of its own to report since [refine 2026-12-08].
     var debugGlass: String {
-        "glass \(glass.effect.map { String(describing: type(of: $0)) } ?? "none") hidden \(glass.isHidden) tint \(glassTint.map { "\($0)" } ?? "-") page \(HQPalette.page.resolvedColor(with: traitCollection)) ink \(HQPalette.label.resolvedColor(with: traitCollection)) style \(traitCollection.userInterfaceStyle.rawValue) desktop \(Theme.isDesktop)"
+        "glass none page \(HQPalette.page.resolvedColor(with: traitCollection)) ink \(HQPalette.label.resolvedColor(with: traitCollection)) style \(traitCollection.userInterfaceStyle.rawValue) desktop \(Theme.isDesktop)"
     }
     /// [icon-study] Each row's name and its icon's view (`MacShots` measures the drawn ink).
     var debugIcons: [(String, UIView)] { rows.map { ($0.title ?? "?", $0.debugIcon) } }
@@ -2135,12 +2086,9 @@ final class MacSidebar: UIView {
             usageFits = fits
             showUsage()
         }
-        let panel = CGRect(x: Self.glassInset, y: Self.glassTop, width: max(0, bounds.width - 2 * Self.glassInset),
-                           height: max(0, bounds.height - Self.glassInset - Self.glassTop))
-        if glass.frame != panel { glass.frame = panel }
-        // [rail-names] The rail's outer edge, a little either side of the panel's edge in the iOS look.
+        // [rail-names] The rail's outer edge.
         let rightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        let gripWidth: CGFloat = Self.solid ? 8 : Self.glassInset + dp(6)
+        let gripWidth: CGFloat = 8
         railGrip.frame = CGRect(x: rightToLeft ? 0 : bounds.maxX - gripWidth, y: 0, width: gripWidth, height: bounds.height)
         railGrip.isHidden = false   // [sidebar-width] open, the same edge drags the sidebar's width
         bringSubviewToFront(railGrip)
@@ -2153,7 +2101,7 @@ final class MacSidebar: UIView {
             // which started just under the panel's top (or the gateway switcher). Now that they sit above it, the
             // list takes that much less, so the foot keeps the room it had (the folded rail in a short window lost
             // its Tools button to the bots' list, and "+" showed where it hadn't).
-            let startedAt = Self.glassTop + dp(8)
+            let startedAt = Self.rowsTop + dp(8)
             let headerEnd = openHeader?.frame.maxY ?? startedAt
             let lead = max(0, headerEnd + stack.spacing - startedAt)
             var room = max(Self.botsMinHeight - lead, min(content, (bounds.height * 0.5).rounded() - lead))
@@ -2294,17 +2242,6 @@ final class MacSidebar: UIView {
         // because the floating rounded content canvas card beside the sidebar provides clean spatial separation.
         backgroundColor = .clear
         isOpaque = false
-        if glass.effect != nil { glass.effect = nil }
-        glass.isHidden = true
-        edge.isHidden = true
-        let inset = Self.contentInset
-        if stackLeading.constant != inset {
-            stackLeading.constant = inset
-            stackTrailing.constant = -inset
-            toggleLeading.constant = inset
-            addTrailing.constant = -inset
-            toggleBottom.constant = -inset
-        }
         let iconInk = HQPalette.label.withAlphaComponent(traitCollection.userInterfaceStyle == .dark ? 0.68 : 0.62)
         toggle.tintColor = iconInk
         addButton.tintColor = iconInk
@@ -2328,96 +2265,9 @@ final class MacSidebar: UIView {
         openHeader?.recolor()
     }
 
-    /// [sidebar-light] A pane beside the strip laid out (a page pushed or popped, the list folded or opened).
+    /// [sidebar-light] A pane beside the strip laid out (a page pushed or popped, the list folded or opened). The
+    /// sidebar no longer listens ([refine 2026-12-08]); the empty right pane still does (`DetailPlaceholderViewController`).
     static let neighbourMayChange = Notification.Name("hq.macSidebar.neighbourMayChange")
-
-    /// Once per turn of the run loop however many panes laid out.
-    private func followNeighbourSoon() {
-        guard !Self.solid else { return }
-        neighbourRetries = max(neighbourRetries, 8)
-        guard !neighbourPending else { return }
-        neighbourPending = true
-        DispatchQueue.main.async { [weak self] in
-            self?.neighbourPending = false
-            self?.followNeighbour()
-        }
-    }
-
-    /// [sidebar-light] Owner 2026-11-03: behind the panel "it's all white… it's not the background color of the rest of
-    /// the app". In the iOS look the strip round the glass panel showed the window's plain page whatever was beside it,
-    /// so beside a grouped page (Settings, Bot Info: grey) it was a white band. It takes the colour drawn just past its
-    /// edge now, read from the window itself (one point at the page's top, after a pane laid out): a view's own colour there can sit
-    /// under another (Nous dark's Settings read 30 where the page drew 13).
-    private func followNeighbour() {
-        guard !Self.solid else { return }
-        guard let window, !bounds.isEmpty else { fallBackToPage(); return }
-        let rightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        // 16 pt past the edge and 20 down, over the glass panel's top: clear of its shadow, which reaches past the strip
-        // (it read 237 beside a 254 list), and above any row, bubble or card in the page.
-        let point = convert(CGPoint(x: rightToLeft ? bounds.minX - dp(16) : bounds.maxX + dp(16), y: dp(20)), to: window)
-        guard window.bounds.contains(point) else { return }
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        var pixel = [UInt8](repeating: 0, count: 4)
-        let image = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1), format: format).image { _ in
-            _ = window.drawHierarchy(in: CGRect(origin: CGPoint(x: -point.x, y: -point.y), size: window.bounds.size), afterScreenUpdates: false)
-        }
-        guard let cg = image.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let read = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
-                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-        read.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        // A window that hasn't drawn yet (just opened, or behind another) reads as pure black: keep the page's own colour
-        // and try again shortly, unless the page really is black (iOS dark). Mac polish #56: in light mode anything near
-        // black too (mid-draw, the folded rail got a near-black frame).
-        if SidebarRules.undrawn(red: pixel[0], green: pixel[1], blue: pixel[2], light: traitCollection.userInterfaceStyle != .dark,
-                                pageIsBlack: Self.pageIsBlack(traitCollection), picture: Backdrop.app.shows) {
-            fallBackToPage()
-            if neighbourRetries > 0 {
-                neighbourRetries -= 1
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.followNeighbour() }
-            }
-            return
-        }
-        let next = UIColor(red: CGFloat(pixel[0]) / 255, green: CGFloat(pixel[1]) / 255, blue: CGFloat(pixel[2]) / 255, alpha: 1)
-        if backgroundColor != next { backgroundColor = next }
-    }
-
-    /// Until the page beside it can be read, the strip is the theme's page colour (never black or clear).
-    private func fallBackToPage() {
-        let page = HQPalette.page.resolvedColor(with: traitCollection)
-        if backgroundColor == nil || backgroundColor == .clear || isBlack(backgroundColor) { backgroundColor = page }
-    }
-
-    private func isBlack(_ color: UIColor?) -> Bool {
-        guard let color else { return false }
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        color.getRed(&r, green: &g, blue: &b, alpha: &a)
-        let byte = { (value: CGFloat) in UInt8(max(0, min(255, (value * 255).rounded()))) }
-        return SidebarRules.undrawn(red: byte(r), green: byte(g), blue: byte(b), light: traitCollection.userInterfaceStyle != .dark,
-                                    pageIsBlack: Self.pageIsBlack(traitCollection))
-    }
-
-    private static func pageIsBlack(_ traits: UITraitCollection) -> Bool {
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        HQPalette.page.resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a)
-        return r < 0.02 && g < 0.02 && b < 0.02
-    }
-
-    /// [sidebar-light] The glass panel's tint: the page's colour 5 % of the way to its ink in light, 9 % in dark (where a
-    /// step reads smaller), nearly opaque, so the panel is the page's own hue, a shade apart from it.
-    static let glassTintColor = UIColor { @Sendable traits in
-        let dark = traits.userInterfaceStyle == .dark
-        var page = (r: CGFloat(0), g: CGFloat(0), b: CGFloat(0), a: CGFloat(0)), ink = page
-        HQPalette.page.resolvedColor(with: traits).getRed(&page.r, green: &page.g, blue: &page.b, alpha: &page.a)
-        HQPalette.label.resolvedColor(with: traits).getRed(&ink.r, green: &ink.g, blue: &ink.b, alpha: &ink.a)
-        let t: CGFloat = dark ? 0.14 : 0.10
-        return UIColor(red: page.r + (ink.r - page.r) * t, green: page.g + (ink.g - page.g) * t,
-                       blue: page.b + (ink.b - page.b) * t, alpha: 0.8)
-    }
-
-    /// The strip's colour: the solid panel (`panelColor`); while the glass panel floats, the page beside it shows round it.
-    static var background: UIColor { solid ? panelColor : .clear }
 
     /// [1A] Rebuilds the foldable Projects list nested under `Sessions` in the open Mac sidebar (`All Chats`,
     /// each active project with its status-safe tinted folder icon + live amber/working/blue count, and `+ New Project`).
@@ -3196,13 +3046,7 @@ private final class Row: UIControl {
             backgroundColor = MacSelection.fill(selected: isMarked, pressed: isHighlighted, in: .sidebar) ?? (hovered ? MacSidebar.rowHover : .clear)   // [Mac AAA 2026-11-16] one hover fill (four copies of it before)
         }
         layer.cornerRadius = MacSelection.radius
-        MacSelection.lens(self, on: isMarked && !tiled)   // [mac-inside-glass]
         accessibilityTraits = isMarked ? [.button, .selected] : .button
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        MacSelection.updateLensShadowPath(self)
     }
 
     override func tintColorDidChange() {
@@ -3389,13 +3233,7 @@ private final class MacSidebarProjectRow: UIControl {
 
         backgroundColor = MacSelection.fill(selected: isMarked, pressed: isHighlighted, in: .sidebar) ?? (hovered ? MacSidebar.rowHover : .clear)
         layer.cornerRadius = MacSelection.radius
-        MacSelection.lens(self, on: isMarked)
         accessibilityTraits = isMarked ? [.button, .selected] : .button
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        MacSelection.updateLensShadowPath(self)
     }
 }
 
