@@ -262,7 +262,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// The Desktop Look's hard band keeps its old foot, 10 pt under the (empty) status row.
     /// The Mac keeps it too (its chat bar draws its own band, `updateTopBand`).
     @MainActor static var topEdgeBelowStatus: CGFloat {
-        if DeviceWord.isMac || Theme.isDesktop { return 10 }
+        // [refine 2026-12-08] The Mac's iOS look ends its edge at the bar's foot as the iPhone does (`macSoftTop`).
+        if Theme.isDesktop { return 10 }
         return -(ChatMetrics.statusLineHeight + ChatMetrics.statusPillTop) + topEdgeTail
     }
     /// How far past the bar's foot the fade runs out (the system's ran ~30 pt).
@@ -1064,7 +1065,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         topEdgeElement.isUserInteractionEnabled = false
         topEdgeElement.backgroundColor = .clear
         view.addSubview(topEdgeElement)
-        edgeStandIn.isHidden = DeviceWord.isMac
+        edgeStandIn.isHidden = DeviceWord.isMac   // the Mac's iOS look shows it from `applyChatLook`
         edgeStandIn.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(edgeStandIn)
         if !DeviceWord.isMac {   // [Mac AAA 2026-11-17] the Mac's top reads nothing from the rows (above)
@@ -1782,7 +1783,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// Clip only the scrolling rows. The header, composer and floating controls keep their own backgrounds.
     private func updateMacTranscriptClip() {
         let bounds = edgeHost.bounds
-        let headerBottom = macBarFoot()
+        // [refine 2026-12-08] Owner: "the top bar should be somewhat see through like it is on iOS". The rows are no
+        // longer cut at the bar's foot in the iOS look: they run on under the bar, seen through the iPhone's soft
+        // edge (`edgeStandIn`, a blur that thins out to nothing at the bar's foot). The Desktop Look's bar is frosted
+        // and was never cut.
+        let headerBottom: CGFloat? = nil
         let overlayTop = macTranscriptOverlayBoundary()
         let frame: CGRect
         if headerBottom != nil || overlayTop != nil {
@@ -1869,14 +1874,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             return
         }
         composer.syncLiveAnimationLayers()
-    }
-
-    /// The clear header includes any session tabs and the title's overhang. Desktop Look draws its own frosted bar.
-    private func macBarFoot() -> CGFloat? {
-        guard DeviceWord.isMac, !Theme.isDesktop else { return nil }
-        let foot = view.safeAreaLayoutGuide.layoutFrame.minY + macTitleOverhang
-        guard foot > 1 else { return nil }
-        return view.convert(CGPoint(x: 0, y: foot), to: edgeHost).y
     }
 
     /// Where the rows end at the foot of the pane, and the few panels that still need clearance above them.
@@ -2670,7 +2667,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     /// [edge-fade-height] How far down the top soft edge reaches: the bar's foot, or past the status capsule while one shows.
     private func updateTopEdgeReach() {
-        let edge = statusPill.text == nil ? Self.topEdgeBelowStatus : Self.topEdgeBelowShownStatus
+        // [refine 2026-12-08] On the Mac the status capsule is its own opaque plate, so the edge never runs on past
+        // it: it ends at the bar's foot whether a status shows or not.
+        let macSoft = DeviceWord.isMac && !Theme.isDesktop
+        let edge = statusPill.text == nil || macSoft ? Self.topEdgeBelowStatus : Self.topEdgeBelowShownStatus
         if let topEdgeBottom, topEdgeBottom.constant != edge { topEdgeBottom.constant = edge }
     }
 
@@ -2702,6 +2702,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // after the host's first size change (nothing scrolls it, so nothing brings it back). The chat takes the list
         // pane's own bar instead (the look's frost, no hairline, `ListBarAppearance`), and that edge stays off.
         edgeHost.topEdgeEffect.isHidden = true   // [Mac AAA 2026-11-17] in both looks (see `viewDidLoad`'s still view)
+        // [refine 2026-12-08] The iOS look's see-through top: the iPhone's soft edge, kept for good (no system edge
+        // takes over here). The Desktop Look's frosted bar needs none.
+        edgeStandIn.hard = false
+        edgeStandIn.keeps = true
+        edgeStandIn.isHidden = desktop
         view.setNeedsLayout()   // The transcript clip follows the header appearance.
         if desktop {
             clear = ThemeChrome.solidBar(frosted: true)
@@ -2762,7 +2767,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// [soft-chat-bar] The iOS look's chat bar on the Mac is clear: no frost, no line. Until 2026-11-28 it took a light
     /// frost ending in the panes' line whenever a message ran under it ([Mac AAA 2026-11-16]), which is nearly always,
     /// so the chat's header read as a grey slab beside the list pane's plain one (the owner: "looks a little out of
-    /// place"). The rows are clipped at its foot (`macBarFoot`), and the other-chats strip
+    /// place"). Since 2026-12-08 the rows run on under it, seen through the soft edge (`edgeStandIn`), and the other-chats strip
     /// under it stays clear down to its own bottom rule. False: not set yet.
     private var topBandCleared = false
     private static let barClear: UINavigationBarAppearance = {

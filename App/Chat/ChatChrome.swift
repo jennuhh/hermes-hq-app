@@ -1411,8 +1411,11 @@ final class ChatEdgeStandIn: UIView {
         // point is … a blur that fades away". Kept, it is the blur alone on a picture and a light veil of the page
         // colour over it otherwise (the clock stays readable); the conversation and the picture show through it.
         let veil: CGFloat = picture.showsPicture ? 0 : 1
+        // [refine 2026-12-08] The Mac's bar holds a plain title (no glass pills round it as on the iPhone), so its
+        // veil is firmer behind the title and still runs out to nothing at the bar's foot.
         wash.colors = solid
             ? [page.cgColor, page.cgColor, page.withAlphaComponent(0).cgColor]
+            : keeps && DeviceWord.isMac ? [page.withAlphaComponent(max(0.72 * veil, 0.3)).cgColor, page.withAlphaComponent(max(0.6 * veil, 0.2)).cgColor, page.withAlphaComponent(0).cgColor]
             : keeps ? [page.withAlphaComponent(0.5 * veil).cgColor, page.withAlphaComponent(0.25 * veil).cgColor, page.withAlphaComponent(0).cgColor]
             : [page.withAlphaComponent(0.92).cgColor, page.withAlphaComponent(0.56).cgColor, page.withAlphaComponent(0).cgColor]
         placeStops()
@@ -1444,10 +1447,12 @@ final class ChatEdgeStandIn: UIView {
         guard !hard else { return }
         let solid = HQAccessibility.reduceTransparency
         if keeps, bounds.height > 0 {
-            let whole = min((window?.safeAreaInsets.top ?? 0) * 0.75, bounds.height * 0.5)
+            // [refine 2026-12-08] The Mac has no clock to hold the blur behind: whole over the title, thinning from
+            // 60 % of the way down.
+            let whole = DeviceWord.isMac ? bounds.height * 0.6 : min((window?.safeAreaInsets.top ?? 0) * 0.75, bounds.height * 0.5)
             let hold = NSNumber(value: Double(solid ? max(0, (bounds.height - Self.keptRun) / bounds.height) : whole / bounds.height))
             blurMask.locations = [0, hold, 1]
-            wash.locations = [0, solid ? hold : 0.5, 1]
+            wash.locations = [0, solid ? hold : DeviceWord.isMac ? 0.6 : 0.5, 1]
         } else {
             blurMask.locations = [0, 0.55, 1]
             wash.locations = solid ? [0, 0.8, 1] : [0, 0.45, 1]

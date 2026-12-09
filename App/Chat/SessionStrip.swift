@@ -675,7 +675,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     private weak var app: AppModel?
     /// [bot-tabs-seamless] The Mac's strip shares the top bar's exact surface: Desktop Look's 94 % page frost
     /// (`DesktopFrostView`). In the iOS look it is clear, as the bar is ([soft-chat-bar] 2026-11-28: the rows stop at the foot
-    /// of the strip, `ChatViewController.macBarFoot`).
+    /// of the strip, the chat's soft top edge).
     /// [refine 2026-12-08] The iOS look's frosted band (`macIOSBand`, its veil and `setTopBandShown`) is deleted: nothing
     /// had turned it on since [soft-chat-bar], and a full-width frost behind the tabs is what the owner called "a
     /// little out of place".
