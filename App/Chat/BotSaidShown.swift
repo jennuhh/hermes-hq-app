@@ -22,9 +22,14 @@ nonisolated extension BotSaidRules {
     /// The bot's newest words to you among `raw` (oldest first), as its chat draws them.
     static func shown(_ raw: [ChatMessage], own: DeliveryMessages.Seat, seats: [DeliveryMessages.Seat]) -> Shown {
         let (messages, rows) = chatRows(raw, own: own, seats: seats)
-        for at in messages.indices.reversed() where messages[at].role == .assistant {
+        for at in messages.indices.reversed() where messages[at].role == .assistant || messages[at].job != nil {
             for (r, row) in rows.at(at).enumerated().reversed() {
-                guard UpdateGroups.isBotsReply(row), case .bubble(let bubble) = row.kind, isOwnWords(bubble.text),
+                guard case .bubble(let bubble) = row.kind, !bubble.mine, !bubble.text.isEmpty else { continue }
+                if bubble.job != nil {
+                    let line = bubble.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                    return Shown(text: line.count > 200 ? String(line.prefix(200)) : line, settled: true)
+                }
+                guard UpdateGroups.isBotsReply(row), isOwnWords(bubble.text),
                       !rows.interim(UpdateGroups.Member(message: at, row: r)) else { continue }
                 let line = bubble.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
                 return Shown(text: line.count > 200 ? String(line.prefix(200)) : line,

@@ -19,6 +19,57 @@ public static class CronDeliveries
     private static readonly TranscriptRx Rule = new(@"^-{3,}[ \t]*\n");
     private static readonly TranscriptRx Footer = new(@"\n+(?:To stop or manage this job, send me a new message[^\n]*|Note: The agent cannot see this message[^\n]*)\s*$");
     private static readonly TranscriptRx ImportantNote = new(@"^\[IMPORTANT:\s*([\s\S]*?)\]?\s*$");
+    private static readonly TranscriptRx QuestionJob = new(@"\bquestions?\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    private static readonly TranscriptRx NumberedLine = new(@"^\s*\d+[.)]\s+");
+    private static readonly TranscriptRx UrlPattern = new(@"https?://\S+", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    private static string WithoutUrls(string text) =>
+        text.Contains("://", StringComparison.Ordinal) ? UrlPattern.Replace(text, "") : text;
+
+    /// True when a scheduled job's delivery directly asks the user questions (e.g. "Morning context questions" or a
+    /// numbered list of questions), rather than handing off a background status report for the bot to triage.
+    public static bool AsksUserQuestions(string job, string body)
+    {
+        var trimmed = body.Trim();
+        if (trimmed.Length == 0 || trimmed == "[SILENT]") return false;
+        var clean = WithoutUrls(trimmed);
+        var questionMarks = clean.Count(c => c == '?');
+        if (questionMarks < 1) return false;
+        if (QuestionJob.Test(job)) return true;
+        var numberedQuestions = clean.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Count(line => NumberedLine.Test(line) && line.Contains('?'));
+        return numberedQuestions >= 2;
+    }
+
+    /// True when the assistant's immediate reply after `messages[index]` already repeats the questions in the chat.
+    public static bool ReplyRepeatsQuestions(string body, IReadOnlyList<Chat.ChatMessage> messages, int index)
+    {
+        var bodyQ = WithoutUrls(body).Count(c => c == '?');
+        if (bodyQ < 1) return false;
+        for (var i = index + 1; i < messages.Count; i++)
+        {
+            var next = messages[i];
+            if (next.Role == Chat.Role.User) return false;
+            if (next.Role == Chat.Role.System)
+            {
+                if (next.Job != null) return false;
+                continue;
+            }
+            if (next.Role == Chat.Role.Assistant)
+            {
+                if (next.IsStreaming) return false;
+                var trimmed = next.Text.Trim();
+                if (trimmed.Length == 0 || TimelineNotes.IsSilentWords(trimmed)) return false;
+                var replyQ = WithoutUrls(trimmed).Count(c => c == '?');
+                return bodyQ == 1 ? replyQ >= 1 : replyQ >= 2;
+            }
+        }
+        return false;
+    }
+
+    /// Whether a cron delivery should appear as an incoming chat bubble instead of folding into a clock pill.
+    public static bool SurfacesAsBubble(string job, string body, IReadOnlyList<Chat.ChatMessage> messages, int index) =>
+        AsksUserQuestions(job, body) && !ReplyRepeatsQuestions(body, messages, index);
 
     private static bool SameWords(string a, string b) =>
         CultureInfo.InvariantCulture.CompareInfo.Compare(a, b, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) == 0;

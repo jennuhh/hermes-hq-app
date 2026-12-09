@@ -49,6 +49,64 @@ nonisolated enum CronDeliveries {
     private static let rule = TRx(#"^-{3,}[ \t]*\n"#)
     private static let footer = TRx(#"\n+(?:To stop or manage this job, send me a new message[^\n]*|Note: The agent cannot see this message[^\n]*)\s*$"#)
     private static let importantNote = TRx(#"^\[IMPORTANT:\s*([\s\S]*?)\]?\s*$"#)
+    private static let questionJob = TRx(#"\bquestions?\b"#, [.caseInsensitive])
+    private static let numberedLine = TRx(#"^\s*\d+[.)]\s+"#)
+    private static let urlPattern = TRx(#"https?://\S+"#, [.caseInsensitive])
+
+    /// Strip URLs so query strings (`?id=1`) are never counted as user-facing questions.
+    private static func withoutURLs(_ text: String) -> String {
+        text.contains("://") ? urlPattern.replace(text, with: "") : text
+    }
+
+    /// True when a scheduled job's delivery directly asks the user questions (e.g. "Morning context questions" or a
+    /// numbered list of questions), rather than handing off a background status report for the bot to triage.
+    static func asksUserQuestions(job: String, body: String) -> Bool {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "[SILENT]" else { return false }
+        let clean = withoutURLs(trimmed)
+        let questionMarks = clean.filter { $0 == "?" }.count
+        guard questionMarks >= 1 else { return false }
+        if questionJob.test(job) { return true }
+        let numberedQuestions = clean.split(separator: "\n", omittingEmptySubsequences: true).reduce(into: 0) { count, line in
+            let s = String(line)
+            if numberedLine.test(s), s.contains("?") { count += 1 }
+        }
+        return numberedQuestions >= 2
+    }
+
+    /// True when the assistant's immediate reply after `messages[index]` already repeats the questions in the chat,
+    /// so showing the cron delivery as its own bubble would duplicate them.
+    static func replyRepeatsQuestions(body: String, messages: [ChatMessage], after index: Int) -> Bool {
+        let bodyQ = withoutURLs(body).filter { $0 == "?" }.count
+        guard bodyQ >= 1 else { return false }
+        var i = index + 1
+        while i < messages.count {
+            let next = messages[i]
+            if next.role == .user { return false }
+            if next.role == .system {
+                if next.job != nil { return false }
+                i += 1
+                continue
+            }
+            if next.role == .assistant {
+                if next.isStreaming { return false }
+                if next.silentNote { return false }
+                let replyText = next.parts.compactMap { if case .text(let t) = $0 { return t } else { return nil } }.joined(separator: "\n")
+                let trimmed = replyText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty || Hydration.isSilentWords(trimmed) { return false }
+                let replyQ = withoutURLs(trimmed).filter { $0 == "?" }.count
+                return replyQ >= min(bodyQ, 2) && (bodyQ == 1 ? replyQ >= 1 : replyQ >= 2)
+            }
+            i += 1
+        }
+        return false
+    }
+
+    /// Whether a cron delivery should appear as an incoming chat bubble instead of folding into a clock pill:
+    /// it asks the user questions directly, and the bot's reply right below didn't already repeat them.
+    static func surfacesAsBubble(job: String, body: String, messages: [ChatMessage], at index: Int) -> Bool {
+        asksUserQuestions(job: job, body: body) && !replyRepeatsQuestions(body: body, messages: messages, after: index)
+    }
 
     /// A cron card's name line: "<bot> · <job>", the bot named once. A job titled after its bot ("Ivy morning brief")
     /// drops that leading name ("Ivy · Morning brief"); a job that is only the bot's name leaves the name alone.

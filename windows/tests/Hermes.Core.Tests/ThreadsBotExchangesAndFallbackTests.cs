@@ -644,4 +644,41 @@ public class ThreadsBotExchangesAndFallbackTests
         Assert.Null(ModelFallbackRow.DetailModel.SanitizeInitialCommand("claude auth login\0id"));
         Assert.Null(ModelFallbackRow.DetailModel.SanitizeInitialCommand("claude auth login\u2028id"));
     }
+
+    [Fact]
+    public void CronContextQuestions_SurfaceAsChatBubbleUnlessReplyRepeatsThem()
+    {
+        var questions = "Three quick ones for today:\n1. Should Thursday's reviews be combined?\n2. Where should weekly notes live?";
+        var cron = "[Cronjob \"Morning context questions\" output — scheduled job, not the user.]\n\n" + questions;
+
+        // Short side-note reply does not repeat the questions: both questions and note appear as bubbles.
+        var sideNoteMsgs = new[]
+        {
+            Msg("c1", Role.User, cron),
+            Msg("a1", Role.Assistant, "You can skip #2. We already have a folder for weekly notes."),
+        };
+        var sideNoteRows = new UpdateGroups.Rows(new UpdateGroups.Input(sideNoteMsgs, "Hermes"));
+        Assert.Equal(UpdateRowKind.Bubble, sideNoteRows.At(0)[0].Kind);
+        Assert.Equal(questions, sideNoteRows.At(0)[0].Text);
+        Assert.Equal(UpdateRowKind.Bubble, sideNoteRows.At(1)[0].Kind);
+
+        // Silent reply: questions still surface as a chat bubble.
+        var silentMsgs = new[]
+        {
+            Msg("c2", Role.User, cron),
+            Msg("a2", Role.Assistant, "[SILENT]"),
+        };
+        var silentRows = new UpdateGroups.Rows(new UpdateGroups.Input(silentMsgs, "Hermes"));
+        Assert.Equal(UpdateRowKind.Bubble, silentRows.At(0)[0].Kind);
+
+        // Reply repeats the questions: cron hand-off stays a pill to avoid duplicates.
+        var repeatedMsgs = new[]
+        {
+            Msg("c3", Role.User, cron),
+            Msg("a3", Role.Assistant, questions),
+        };
+        var repeatedRows = new UpdateGroups.Rows(new UpdateGroups.Input(repeatedMsgs, "Hermes"));
+        Assert.Equal(UpdateRowKind.BackgroundResult, repeatedRows.At(0)[0].Kind);
+        Assert.Equal(UpdateRowKind.Bubble, repeatedRows.At(1)[0].Kind);
+    }
 }

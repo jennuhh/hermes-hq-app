@@ -734,4 +734,105 @@ struct BotExchangeFoldTests {
         ])
         #expect(bubbles(voiceRows) == ["a1|b0"], "reply after voice chat stays visible: \(voiceRows.map(\.id))")
     }
+
+    /// Scheduled jobs that directly ask the user questions (e.g. "Morning context questions") must appear as an
+    /// incoming chat bubble instead of hiding in a clock pill whenever the bot's reply below didn't already repeat
+    /// those questions (a short side note like "You can skip #2", or `[SILENT]`). When the bot's reply DOES repeat
+    /// the questions, the cron hand-off stays in its pill to avoid duplicates.
+    @Test func cronContextQuestionsSurfaceInChatUnlessReplyRepeatsThem() throws {
+        let t0 = 1_790_000_000.0
+        let seats = Self.roster
+        let questionsBody = """
+            Three quick ones so I can help today:
+            1. Should Thursday's overlapping design reviews be consolidated?
+            2. Do you want the weekly notes archived to the project folder?
+            3. Should I pause the staging alerts while the migration runs?
+
+            Answer any or none; skip with a quick reply.
+            """
+        let cronHeader = "[Cronjob \"Morning context questions\" output — scheduled job, not the user. Review it, act on anything that needs action, and summarize for the chat.]\n\n"
+
+        func buildFromStored(_ stored: [JSONValue]) -> ([ChatRow], ChatRowBuilder.Input) {
+            let page = Hydration.fold(stored)
+            var messages = DeliveryMessages.resolve(page.messages, roster: seats).messages
+            messages = BotDMs.resolve(messages, roster: seats).messages
+            messages = CronDeliveries.resolve(messages, roster: seats, own: seats[0]).messages
+            messages = TimelineNotes.resolve(messages)
+            var inp = ChatRowBuilder.Input(messages: messages, isRunning: false, botName: "Hermes", expanded: [], scope: "t")
+            inp.bots = seats
+            inp.ownFace = ChatSender(key: "default", name: "Hermes", head: Self.head("butter"), profile: "default", colorHex: nil)
+            for (id, meta) in page.meta {
+                if let report = meta.asyncResult { inp.backgroundResults[id] = BackgroundResults.readable(report) }
+            }
+            return (ChatRowBuilder.build(inp), inp)
+        }
+
+        // 1. Short side-note reply ("You can skip #2…") after an earlier silent cron run:
+        //    questions surface as their own chat bubble right above the side note, never folded into a pill.
+        let sideNoteStored: [JSONValue] = [
+            ["id": 1, "role": "user", "display_kind": "internal_notification", "timestamp": .number(t0),
+             "content": "[Cronjob \"Podcast sync\" output — scheduled job, not the user.]\n\nChecked feeds; nothing new. https://example.com/feed?v=1"],
+            ["id": 2, "role": "assistant", "content": "[SILENT]", "timestamp": .number(t0 + 4)],
+            ["id": 3, "role": "user", "display_kind": "internal_notification", "timestamp": .number(t0 + 3600),
+             "content": .string(cronHeader + questionsBody)],
+            ["id": 4, "role": "assistant", "content": "You can skip #2. You already told me to keep weekly notes in the project folder.",
+             "timestamp": .number(t0 + 3605)],
+        ]
+        let (sideNoteRows, _) = buildFromStored(sideNoteStored)
+        let sideNoteBubbles = sideNoteRows.compactMap { row -> String? in
+            if case .bubble(let b) = row.kind, !b.mine { return b.text }
+            return nil
+        }
+        #expect(sideNoteBubbles.count == 2, "expected questions bubble + side-note bubble, got \(sideNoteRows.map(\.id))")
+        #expect(sideNoteBubbles.first == questionsBody)
+        #expect(sideNoteBubbles.last?.hasPrefix("You can skip #2.") == true)
+        #expect(!lines(sideNoteRows).contains { $0.row.title.contains("Morning context questions") },
+                "questions must not be hidden in a pill")
+
+        // 2. Assistant replied `[SILENT]` after morning context questions: questions still surface in chat and Bots preview.
+        let silentReplyStored: [JSONValue] = [
+            ["id": 10, "role": "user", "display_kind": "internal_notification", "timestamp": .number(t0),
+             "content": .string(cronHeader + questionsBody)],
+            ["id": 11, "role": "assistant", "content": "[SILENT]", "timestamp": .number(t0 + 5)],
+        ]
+        let (silentRows, _) = buildFromStored(silentReplyStored)
+        let silentBubbles = silentRows.compactMap { row -> String? in
+            if case .bubble(let b) = row.kind, !b.mine { return b.text }
+            return nil
+        }
+        #expect(silentBubbles == [questionsBody])
+        let shown = BotSaidRules.shown(rows: silentReplyStored, own: seats[0], seats: seats)
+        #expect(shown.text?.hasPrefix("Three quick ones so I can help today:") == true)
+        #expect(BotSaidRules.newsForYou(rows: silentReplyStored, since: t0 - 60, own: seats[0], seats: seats, whole: true))
+
+        // 3. Assistant repeated the questions verbatim: cron hand-off stays in its pill so there is no duplicate.
+        let repeatedStored: [JSONValue] = [
+            ["id": 20, "role": "user", "display_kind": "internal_notification", "timestamp": .number(t0),
+             "content": .string(cronHeader + questionsBody)],
+            ["id": 21, "role": "assistant", "content": .string(questionsBody), "timestamp": .number(t0 + 5)],
+        ]
+        let (repeatedRows, _) = buildFromStored(repeatedStored)
+        let repeatedBubbles = repeatedRows.compactMap { row -> String? in
+            if case .bubble(let b) = row.kind, !b.mine { return b.text }
+            return nil
+        }
+        #expect(repeatedBubbles == [questionsBody], "must not duplicate questions when reply already repeats them")
+        #expect(lines(repeatedRows).count == 1)
+
+        // 4. Cached `.system` "Background update" holding morning context questions also recovers as a chat bubble.
+        let cachedCron = ChatMessage(id: "c-q", role: .system, parts: [.text("Background update")],
+                                     timestamp: now, rowId: 30)
+        let cachedReply = ChatMessage(id: "a-q", role: .assistant, parts: [.text("You can skip #2.")],
+                                      timestamp: now.addingTimeInterval(5), rowId: 31)
+        var cachedInput = ChatRowBuilder.Input(messages: [cachedCron, cachedReply], isRunning: false,
+                                               botName: "Hermes", expanded: [], scope: "t")
+        cachedInput.bots = seats
+        cachedInput.ownFace = ChatSender(key: "default", name: "Hermes", head: Self.head("butter"), profile: "default", colorHex: nil)
+        cachedInput.backgroundResults["c-q"] = cronHeader + questionsBody
+        let cachedBubbles = ChatRowBuilder.build(cachedInput).compactMap { row -> String? in
+            if case .bubble(let b) = row.kind, !b.mine { return b.text }
+            return nil
+        }
+        #expect(cachedBubbles == [questionsBody, "You can skip #2."])
+    }
 }

@@ -388,7 +388,7 @@ nonisolated enum UpdateGroups {
     /// report: each ends a talk between bots so context around questions never folds away into "With … · N messages".
     static func endsTalk(_ row: ChatRow) -> Bool {
         switch row.kind {
-        case .bubble(let b): return b.mine
+        case .bubble(let b): return b.mine || b.job != nil
         case .backgroundResult(let b): return b.cron || b.voice
         case .prompt: return true
         default: return false
@@ -432,9 +432,9 @@ nonisolated enum UpdateGroups {
         return message.plainText.trimmingCharacters(in: .whitespacesAndNewlines) == Hydration.silentRunText
     }
 
-    /// [exchange] A bubble of this chat's own bot (not a room member's).
+    /// [exchange] A bubble of this chat's own bot (not a room member's, and not a surfaced cron question delivery).
     static func isBotsReply(_ row: ChatRow) -> Bool {
-        if case .bubble(let b) = row.kind { return !b.mine && b.sender == nil }
+        if case .bubble(let b) = row.kind { return !b.mine && b.sender == nil && b.job == nil }
         return false
     }
 

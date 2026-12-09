@@ -703,13 +703,26 @@ nonisolated enum ChatRowBuilder {
                     row.cron = false
                     row.face = sender
                     h.combine(sender)
-                } else if !row.cron, let parsed = CronDeliveries.parse(Hydration.strippingOrigin(result)) {
+                } else if !row.cron, let parsed = CronDeliveries.parse(Hydration.strippingOrigin(Hydration.strippingTurnContext(result))) {
                     // [transcript] A cron delivery cached or stored as a generic "Background update" draws as its job's
-                    // clock line (wrapper stripped) and ends any preceding bot talk.
+                    // clock line (wrapper stripped) and ends any preceding bot talk — or as a chat bubble when it asks
+                    // the user questions directly and the bot's reply below didn't already repeat them.
                     if parsed.body == "[SILENT]" { return }
                     let own = input.bots.first { $0.profile == input.ownFace?.profile }
                         ?? DeliveryMessages.Seat(profile: input.ownFace?.profile ?? "", name: input.botName, head: input.ownFace?.head)
                     let sender = CronDeliveries.sender(job: parsed.job, roster: input.bots, own: own)
+                    if CronDeliveries.surfacesAsBubble(job: parsed.job, body: parsed.body, messages: input.messages, at: index) {
+                        let bubbleId = "\(m.id)|b0"
+                        var bubble = BubbleRow(mine: false, text: parsed.body, markdown: true, partIndex: 0, joinsAbove: false,
+                                               joinsBelow: false, tail: false, time: nil, pending: false, streaming: false,
+                                               speaker: sender.name, expanded: true)
+                        bubble.job = parsed.job
+                        rows.append(ChatRow(id: bubbleId, messageId: m.id, scope: input.scope,
+                                            fingerprint: bubbleFingerprint(parsed.body, mine: false,
+                                                                           speaker: CronDeliveries.header(sender: sender.name, job: parsed.job)),
+                                            kind: .bubble(bubble), gapAbove: ChatMetrics.turnGap, variant: 0))
+                        return
+                    }
                     row.title = DeliveryRows.title(sender: CronDeliveries.jobName(parsed.job, bot: sender.name),
                                                    text: CronDeliveries.withoutJobLead(parsed.body, job: parsed.job))
                     row.result = BackgroundResults.readable(parsed.body)
@@ -797,6 +810,20 @@ nonisolated enum ChatRowBuilder {
             }
             if m.job != nil, text.hasSuffix(Hydration.silentRunText) { return }   // [updates] a silent scheduled run
             if let sender = m.sender, let job = m.job {
+                // [transcript] A cron delivery that directly asks the user questions (e.g. morning context questions)
+                // stays visible as an incoming chat bubble unless the bot's reply right below already repeated them.
+                if CronDeliveries.surfacesAsBubble(job: job, body: text, messages: input.messages, at: index) {
+                    let id = "\(m.id)|b0"
+                    var bubble = BubbleRow(mine: false, text: text, markdown: true, partIndex: 0, joinsAbove: false,
+                                           joinsBelow: false, tail: false, time: nil, pending: false, streaming: false,
+                                           speaker: sender.name, expanded: true)
+                    bubble.job = job
+                    rows.append(ChatRow(id: id, messageId: m.id, scope: input.scope,
+                                        fingerprint: bubbleFingerprint(text, mine: false,
+                                                                       speaker: CronDeliveries.header(sender: sender.name, job: job)),
+                                        kind: .bubble(bubble), gapAbove: ChatMetrics.turnGap, variant: 0))
+                    return
+                }
                 // [transcript] A cron run: one line, "Inbox watch: 1 new inbound email", that opens on the whole report,
                 // as a delivery's row. Drawn as a bubble its report filled the chat (owner, 2026-10-23).
                 // Never expand cron hand-off inputs into rich alert cards: the bot's own reply right below is what
