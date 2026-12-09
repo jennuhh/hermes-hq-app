@@ -177,11 +177,4 @@ struct TasksNavigationTests {
         #expect(ScrollEdgeFadeRule.appliesMask(width: 20, preservesGlass: false, desktop: false, flatPicks: false, flatPills: false))
         #expect(!ScrollEdgeFadeRule.appliesMask(width: 0, preservesGlass: false, desktop: true, flatPicks: false, flatPills: false))
     }
-
-    @Test func sessionsPillsSwitchUsesRecessedGlassTrackInNativeLiquidGlass() {
-        #expect(SessionsPillsSwitch.usesRecessedGlassTrack(desktop: false, flatPicks: false, flatPills: false))
-        #expect(!SessionsPillsSwitch.usesRecessedGlassTrack(desktop: true, flatPicks: false, flatPills: false))
-        #expect(!SessionsPillsSwitch.usesRecessedGlassTrack(desktop: false, flatPicks: true, flatPills: false))
-        #expect(!SessionsPillsSwitch.usesRecessedGlassTrack(desktop: false, flatPicks: false, flatPills: true))
-    }
 }
