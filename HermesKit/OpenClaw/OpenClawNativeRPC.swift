@@ -176,11 +176,15 @@ nonisolated protocol OpenClawNativeRPC: GatewayClient {
 
     /// Canonical default session key (`agent:<defaultAgentId>:<mainKey>`) discovered from `agents.list`.
     var openClawDefaultSessionKey: String { get }
+
+    /// Ed25519 device ID (`sha256(publicKey)`) of this HQ client instance, used to mark self rows safely.
+    var openClawSelfDeviceId: String { get }
 }
 
 nonisolated extension OpenClawNativeRPC {
     var openClawAccessHeaders: [String: String] { [:] }
     var openClawDefaultSessionKey: String { "agent:main:main" }
+    var openClawSelfDeviceId: String { "" }
 }
 
 nonisolated extension GatewayClient {
@@ -210,5 +214,10 @@ nonisolated extension GatewayClient {
     /// Canonical default session key (`agent:<defaultAgentId>:<mainKey>`), avoiding hardcoded `"agent:main:main"`.
     var openClawDefaultSessionKey: String {
         (self as? any OpenClawNativeRPC)?.openClawDefaultSessionKey ?? "agent:main:main"
+    }
+
+    /// Ed25519 device ID of this HQ client instance (empty when unavailable).
+    var openClawSelfDeviceId: String {
+        (self as? any OpenClawNativeRPC)?.openClawSelfDeviceId ?? ""
     }
 }

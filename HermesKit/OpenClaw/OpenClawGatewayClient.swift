@@ -25,6 +25,7 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
     private let vault: AccountVault
     private let storedKey: String
     private let storedAccessHeaders: [String: String]
+    private let selfDeviceId: String
 
     /// Mutable runtime translation state protected by a Mutex (active runs, seq counters, pending approvals,
     /// inline attachments staged by `image.attach_bytes`, default agent metadata).
@@ -103,6 +104,7 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
             devicePrivateKey: OpenClawDeviceIdentity.generatePrivateKey(),
             clientId: OpenClawDeviceIdentity.defaultClientId()
         )
+        self.selfDeviceId = (try? OpenClawDeviceIdentity(privateKeyData: creds.devicePrivateKey))?.deviceId ?? ""
 
         let events = eventHub
         let handshakeLock = handshakeInfo
@@ -176,6 +178,8 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
     var openClawDefaultSessionKey: String {
         bridge.withLock { "agent:\($0.defaultAgentId):\($0.mainKey)" }
     }
+
+    var openClawSelfDeviceId: String { selfDeviceId }
 
     var state: ConnectionState { stateHub.value }
     var connectionState: ConnectionState { stateHub.value }
@@ -1393,7 +1397,8 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
     /// Native OpenClaw Protocol v4 RPC namespaces passed directly to `connection.request`.
     static func isNativeOpenClawMethod(_ method: String) -> Bool {
         if method == "plugins.manage" { return false } // Hermes-only RPC
-        if method == "health" || method == "status" || method == "system-presence" || method == "last-heartbeat" {
+        if method == "health" || method == "status" || method == "system-presence" || method == "last-heartbeat"
+            || method == "set-heartbeats" || method == "system-event" || method == "wake" || method == "presence.activity" {
             return true
         }
         let prefixes = [
@@ -1407,6 +1412,7 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
             "audit.", "artifacts.", "terminal.", "browser.", "desktop.", "wizard.",
             "commands.", "codex.", "taskSuggestions.", "themes.", "controlUi.",
             "claws.", "fs.", "a2a.", "geolocation.", "reef.", "policy.",
+            "gateway.", "computer.", "worker.",
         ]
         if prefixes.contains(where: { method.hasPrefix($0) }) { return true }
         return method == "config.schema" || method == "config.schema.lookup" || method == "config.patch" || method == "config.apply" || method == "config.set" || method == "config.openFile"
@@ -1541,10 +1547,13 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
         "device.pair.requested",
         "device.pair.resolved",
         "device.pair.changed",
+        "device.pair.setup.completed",
+        "device.pair.setup.deliveryUncertain",
         "node.pair.requested",
         "node.pair.resolved",
         "node.presence",
         "node.hostStats",
+        "node.runnerInventory.changed",
         "update.available",
         "update.run.changed",
         "models.snapshot",

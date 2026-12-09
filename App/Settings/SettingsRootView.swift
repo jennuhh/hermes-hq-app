@@ -1372,6 +1372,10 @@ struct SettingsRootView: View {
                         router.push(OpenClawDebugScreen.make(client: client, account: account))
                     }
                     .accessibilityIdentifier("settings.openclaw.debug")
+                    NavRow(title: "About OpenClaw", systemImage: "info.circle") {
+                        router.push(OpenClawAboutScreen.make(client: client, account: account))
+                    }
+                    .accessibilityIdentifier("settings.openclaw.about")
                 } header: { HQSectionLabel {
                     Text("OpenClaw")
                 } }
@@ -1443,6 +1447,10 @@ struct SettingsRootView: View {
                     router.push(OpenClawSystemsWorktreesScreen.make(client: client, account: account))
                 }
                 .accessibilityIdentifier("settings.openclaw.systems")
+                NavRow(title: "Portals", systemImage: "globe") {
+                    router.push(OpenClawSystemsWorktreesScreen.make(client: client, account: account, initialTab: .portals))
+                }
+                .accessibilityIdentifier("settings.openclaw.portals")
                 NavRow(title: "Terminal, Browser & Desktop", systemImage: "apple.terminal") {
                     router.push(OpenClawLiveWorkspaceScreen.make(client: client, account: account))
                 }

@@ -7,13 +7,13 @@ extension SettingsNavigator {
     static func openClawCategory(of id: String) -> SettingsCategory? {
         switch id {
         case "openclaw:models", "openclaw:search", "openclaw:config", "openclaw:approvals", "openclaw:questions",
-             "openclaw:voice", "openclaw:devices", "openclaw:status", "openclaw:labs", "openclaw:debug":
+             "openclaw:voice", "openclaw:devices", "openclaw:status", "openclaw:labs", "openclaw:debug", "openclaw:about":
             return .gateway
         case "openclaw:secrets", "openclaw:profile":
             return .accounts
         case "openclaw:skills", "openclaw:skill-workshop", "openclaw:plugins", "openclaw:mcp",
              "openclaw:channels", "openclaw:dreaming", "openclaw:memory", "openclaw:workboard",
-             "openclaw:dashboards", "openclaw:activity", "openclaw:systems", "openclaw:live",
+             "openclaw:dashboards", "openclaw:activity", "openclaw:systems", "openclaw:portals", "openclaw:live",
              "openclaw:custodian", "openclaw:meetings", "openclaw:files":
             return .tools
         default:
@@ -38,6 +38,7 @@ extension SettingsNavigator {
         case "openclaw:status": OpenClawGatewayControlScreen.make(client: client, account: account, initialTab: .status)
         case "openclaw:labs": OpenClawLabsScreen.make(client: client, account: account)
         case "openclaw:debug": OpenClawDebugScreen.make(client: client, account: account)
+        case "openclaw:about": OpenClawAboutScreen.make(client: client, account: account)
         case "openclaw:secrets": OpenClawSecretsScreen.make(client: client, account: account)
         case "openclaw:profile": OpenClawProfileActivityScreen.make(client: client, account: account, bots: app.bots)
         case "openclaw:skills": OpenClawSkillsScreen.make(client: client, account: account)
@@ -52,6 +53,7 @@ extension SettingsNavigator {
         case "openclaw:dashboards": OpenClawDashboardsScreen.make(client: client, account: account)
         case "openclaw:activity": OpenClawActivityScreen.make(client: client, account: account)
         case "openclaw:systems": OpenClawSystemsWorktreesScreen.make(client: client, account: account)
+        case "openclaw:portals": OpenClawSystemsWorktreesScreen.make(client: client, account: account, initialTab: .portals)
         case "openclaw:live": OpenClawLiveWorkspaceScreen.make(client: client, account: account)
         case "openclaw:custodian": OpenClawCustodianScreen.make(client: client, account: account)
         case "openclaw:meetings": OpenClawMeetingsLogbookScreen.make(client: client, account: account)
