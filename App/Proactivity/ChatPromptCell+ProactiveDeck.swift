@@ -17,7 +17,7 @@ extension ChatPromptCell {
         let view = proactiveDeckViews.deck ?? makeProactiveDeckView()
         proactiveDeckViews.row = row
         view.isHidden = false
-        view.frame = contentView.bounds
+        view.frame = overlayFrame
         view.configure(row, g)
     }
 

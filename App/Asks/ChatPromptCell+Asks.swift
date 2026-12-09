@@ -20,7 +20,7 @@ extension ChatPromptCell {
         let view = askViews.view ?? makeAskView()
         askViews.row = row
         view.isHidden = false
-        view.frame = contentView.bounds
+        view.frame = overlayFrame
         // Place interactive choice row backgrounds right above `card` and below every TextDrawView so drawn text
         // renders razor-sharp above highlight washes, tags, chips, and reply paper.
         contentView.insertSubview(view, aboveSubview: askHostCard)

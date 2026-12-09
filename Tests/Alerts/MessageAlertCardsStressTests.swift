@@ -641,6 +641,41 @@ struct MessageAlertCardsStressTests {
         view.cancelLoads()
     }
 
+    @Test func widePaneReconfigureKeepsAlertOverlayAlignedWithCard() throws {
+        let paneWidth: CGFloat = 1100
+        let fit = ReadableColumn.fit(pane: paneWidth)
+        #expect(fit.margin > 0)
+
+        let alert = try #require(MessageAlertCards.parse(toolCall([
+            "app": .string("Slack"), "workspace": .string("Acme"), "from": .string("Dana Reyes"),
+            "where": .string("#launch"), "when": .string("11:03 AM"),
+            "body": .string((1...10).map { "Line \($0): status update for the pilot rollout." }.joined(separator: "\n")),
+            "url": .string("https://example.com/archives/C1/p1"),
+        ])))
+        let collapsedCard = MessageAlertCardRow(alert: alert, rowId: "r-wide", messageId: "m-wide", bodyExpanded: false)
+        let expandedCard = MessageAlertCardRow(alert: alert, rowId: "r-wide", messageId: "m-wide", bodyExpanded: true)
+        let collapsedRow = PromptRows.row(id: "r-wide", messageId: "m-wide", kind: .alert(collapsedCard), scope: "stress")
+        let expandedRow = PromptRows.row(id: "r-wide", messageId: "m-wide", kind: .alert(expandedCard), scope: "stress")
+
+        let collapsedLayout = MessageAlertCardLayout.make(collapsedCard, gap: 6, width: fit.width, category: .large)
+        let expandedLayout = MessageAlertCardLayout.make(expandedCard, gap: 6, width: fit.width, category: .large)
+
+        let cell = ChatPromptCell(style: .default, reuseIdentifier: ChatPromptCell.reuse)
+        cell.frame = CGRect(x: 0, y: 0, width: paneWidth, height: collapsedLayout.height)
+        cell.configure(collapsedRow, layout: collapsedLayout)
+        cell.setNeedsLayout()
+        cell.layoutIfNeeded()
+        #expect(cell.contentView.bounds.origin.x == -fit.margin)
+
+        // Clicking More reconfigures the already-shifted cell; the overlay must keep origin .zero.
+        cell.frame = CGRect(x: 0, y: 0, width: paneWidth, height: expandedLayout.height)
+        cell.configure(expandedRow, layout: expandedLayout)
+        let overlay = try #require(cell.alertViews.view)
+        #expect(overlay.frame.origin == .zero)
+        #expect(overlay.frame.size == cell.contentView.bounds.size)
+        overlay.cancelLoads()
+    }
+
     // MARK: - 8. Extreme Layout Geometry (Unicode/RTL/Long Words/AX) & ReDoS Performance
 
     @Test func extremeLayoutMatrixAndReDoSPerformanceStayWithinStrictBounds() throws {

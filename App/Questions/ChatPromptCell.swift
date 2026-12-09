@@ -68,6 +68,9 @@ final class ChatPromptCell: ChatBaseCell {
     static let reuse = "prompt"
     private let card = UIView()
     var askHostCard: UIView { card }
+    /// Row-coordinate frame for full-row overlay subviews (never `contentView.bounds`: `ChatBaseCell.applyContentShift()`
+    /// moves `contentView.bounds.origin.x` to `-margin` on wide panes, which would shift overlay subviews left on reconfigure).
+    var overlayFrame: CGRect { CGRect(origin: .zero, size: contentView.bounds.size) }
     private var textViews: [TextDrawView] = []
     private var symbols: [PromptSymbol] = []
     private var symbolViews: [UIImageView] = []
