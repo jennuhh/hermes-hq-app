@@ -92,8 +92,8 @@ public sealed partial class ChatPage : Page
             ComposerModel.BorderThickness = new Thickness(1.0);
             ComposerModel.CornerRadius = new CornerRadius(16);
             ComposerModel.Padding = new Thickness(12, 5, 12, 5);
-            ComposerModel.Shadow = new ThemeShadow();
-            ComposerModel.Translation = new System.Numerics.Vector3(0, 0, 10);
+            ComposerModel.Shadow = null;
+            ComposerModel.Translation = default;
             ComposerModel.Foreground = new SolidColorBrush(Features.Settings.ThemeService.ToColor(
                 dark ? Rgba.Hex(0xEAE2FF) : Rgba.Hex(0x3D2E60)));
             ComposerModel.Resources["ButtonBackgroundPointerOver"] = new SolidColorBrush(Features.Settings.ThemeService.ToColor(

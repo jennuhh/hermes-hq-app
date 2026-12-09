@@ -2,6 +2,7 @@ using Hermes.Core.Composer;
 using Hermes.Core.Net;
 using Hermes.Core.Settings;
 using HermesHQ.Features.Settings;
+using HermesHQ.Services;
 using HermesHQ.Shell;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -34,17 +35,21 @@ internal static class ModelsDialog
         var search = new TextBox { PlaceholderText = "Search Models", Text = query ?? "" };
         if (glass)
         {
-            dialog.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.Dialog, dark);
-            dialog.BorderBrush = LiquidGlass.PrismaticRimBrush(dark, accent: true);
-            dialog.BorderThickness = new Thickness(1.25);
-            dialog.CornerRadius = new CornerRadius(20);
-            dialog.Resources["ContentDialogTopOverlay"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            dialog.Resources["ContentDialogSeparatorBorderBrush"] = LiquidGlass.SoftDividerBrush(dark);
+            try
+            {
+                dialog.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.Dialog, dark);
+                dialog.BorderBrush = LiquidGlass.PrismaticRimBrush(dark, accent: true);
+                dialog.BorderThickness = new Thickness(1.25);
+                dialog.CornerRadius = new CornerRadius(20);
+                dialog.Resources["ContentDialogTopOverlay"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                dialog.Resources["ContentDialogSeparatorBorderBrush"] = LiquidGlass.SoftDividerBrush(dark);
 
-            search.CornerRadius = new CornerRadius(14);
-            search.Background = LiquidGlass.InnerGlassBrush(dark, accent: false);
-            search.BorderBrush = LiquidGlass.BubbleRimBrush(dark, mine: false);
-            search.BorderThickness = new Thickness(1);
+                search.CornerRadius = new CornerRadius(14);
+                search.Background = LiquidGlass.InnerGlassBrush(dark, accent: false);
+                search.BorderBrush = LiquidGlass.BubbleRimBrush(dark, mine: false);
+                search.BorderThickness = new Thickness(1);
+            }
+            catch (Exception ex) { AppLog.Error("models-dialog", ex); }
         }
         AutomationProperties.SetName(search, "Search Models");
         var list = new StackPanel();
@@ -218,11 +223,6 @@ internal static class ModelsDialog
                     ? LiquidGlass.BubbleRimBrush(dark, mine: false)
                     : Ui.Res<Brush>("CardStrokeColorDefaultBrush"),
             };
-            if (glass)
-            {
-                card.Shadow = new ThemeShadow();
-                card.Translation = new System.Numerics.Vector3(0, 0, 10);
-            }
             strip.Children.Add(card);
 
             // Thinking … High · Thinks hard, and the lit step bar under it (MacModelSettingsFoot relabel(),
@@ -387,13 +387,6 @@ internal static class ModelsDialog
             };
             if (glass)
             {
-                var presenterStyle = new Style(typeof(FlyoutPresenter));
-                presenterStyle.Setters.Add(new Setter(Control.BackgroundProperty, LiquidGlass.BackdropBrush(LiquidGlassKind.Dialog, dark)));
-                presenterStyle.Setters.Add(new Setter(Control.BorderBrushProperty, LiquidGlass.PrismaticRimBrush(dark, accent: true)));
-                presenterStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1.2)));
-                presenterStyle.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(16)));
-                flyout.FlyoutPresenterStyle = presenterStyle;
-
                 button.CornerRadius = new CornerRadius(12);
                 button.Background = LiquidGlass.InnerGlassBrush(dark, accent: true);
                 button.BorderBrush = LiquidGlass.BubbleRimBrush(dark, mine: true);
@@ -490,9 +483,16 @@ internal static class ModelsDialog
 
         search.TextChanged += (_, _) => Draw(redrawStrip: false);
         dialog.Opened += (_, _) => search.Focus(FocusState.Programmatic);
-        Load(false);
-        LoadApprovalsIfUnknown();
-        await Ui.Show(root, dialog);
+        try
+        {
+            Load(false);
+            LoadApprovalsIfUnknown();
+            await Ui.Show(root, dialog);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("models-dialog", ex);
+        }
     }
 
     /// The card's hairlines: across between its rows, upright between Fast and YOLO.

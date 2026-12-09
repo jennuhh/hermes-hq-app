@@ -7,7 +7,6 @@ using Microsoft.UI;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
@@ -265,8 +264,7 @@ public static class LiquidGlass
             try
             {
                 if (target.ActualWidth <= 0 || target.ActualHeight <= 0) return;
-                ElementCompositionPreview.GetElementVisual(target).CenterPoint =
-                    new Vector3((float)(target.ActualWidth * 0.5), (float)(target.ActualHeight * 0.5), 0f);
+                target.CenterPoint = new Vector3((float)(target.ActualWidth * 0.5), (float)(target.ActualHeight * 0.5), 0f);
             }
             catch { }
         }
@@ -277,7 +275,7 @@ public static class LiquidGlass
             {
                 try
                 {
-                    ElementCompositionPreview.GetElementVisual(target).Scale = Vector3.One;
+                    target.Scale = Vector3.One;
                 }
                 catch { }
                 return;
@@ -285,12 +283,12 @@ public static class LiquidGlass
             try
             {
                 SyncCenter();
-                var visual = ElementCompositionPreview.GetElementVisual(target);
-                var spring = visual.Compositor.CreateSpringVector3Animation();
+                var spring = CompositionTarget.GetCompositorForCurrentThread().CreateSpringVector3Animation();
+                spring.Target = "Scale";
                 spring.FinalValue = new Vector3(targetScale, targetScale, 1f);
                 spring.DampingRatio = 0.56f;
                 spring.Period = TimeSpan.FromMilliseconds(46);
-                visual.StartAnimation("Scale", spring);
+                target.StartAnimation(spring);
             }
             catch { }
         }
