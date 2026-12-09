@@ -308,7 +308,8 @@ def handle_client(conn: socket.socket, state: FixtureState):
             if rpc_method == "exec.approval.list" and getattr(state, "pending_approvals", None):
                 paged = {"approvals": state.pending_approvals}
             if state.log_path:
-                known = paged is not None or rpc_method in BUILT_IN
+                known = paged is not None or rpc_method in BUILT_IN or (
+                    rpc_method == "sessions.groups.list" and getattr(state, "organized", False))
                 with state.lock, open(state.log_path, "a") as log:
                     log.write(f"{'' if known else '? '}{rpc_method} {json.dumps(params, sort_keys=True)}\n")
             if paged is not None:
@@ -316,11 +317,17 @@ def handle_client(conn: socket.socket, state: FixtureState):
                     reply_err(*paged["__error__"])
                 else:
                     reply_ok(paged)
+            elif rpc_method == "sessions.groups.list" and getattr(state, "organized", False):
+                reply_ok({"groups": [{"name": "Work", "position": 0}, {"name": "Trips", "position": 1},
+                                     {"name": "Home", "position": 2}], "sectionOrder": []})
             elif rpc_method == "agents.list":
                 reply_ok({"defaultId": "otto", "mainKey": "main", "scope": "per-sender", "agents": state.agents})
             elif rpc_method == "sessions.list":
                 with state.lock:
                     rows = list(state.sessions.values())
+                # Archived chats come only when asked for (archived: true lists them alone), as on a gateway.
+                want_archived = params.get("archived") is True
+                rows = [r for r in rows if bool(r.get("archived")) == want_archived]
                 reply_ok({"sessions": rows})
             elif rpc_method == "sessions.patch":
                 key = params.get("key", "")
@@ -535,6 +542,43 @@ def add_side_chats(state: FixtureState):
         ]
 
 
+def add_organized_chats(state: FixtureState):
+    """[openclaw-chats] The owner's own order on the Chats list: pinned chats, chats in the gateway's groups (Work, Trips
+    and Home from --pages' sessions.groups.list; without --pages this adds that read too) and archived chats for the
+    Active | Archived switch. Invented rows only."""
+    now_ms = int(time.time() * 1000)
+    hour, day = 3_600_000, 86_400_000
+    rows = [
+        {"key": "agent:otto:hq-release", "label": "Add-on 0.9.90 release", "pinned": True, "category": "Work",
+         "lastMessagePreview": "Leak check: done, 2 images to look at.", "updatedAt": now_ms - 30 * 60_000},
+        {"key": "agent:wren:hq-leak-rules", "agentId": "wren", "label": "Leak check rules", "pinned": True,
+         "lastMessagePreview": "The leak check reads text only.", "updatedAt": now_ms - 2 * day},
+        {"key": "agent:otto:hq-cards-note", "label": "Cards note wording", "category": "Work",
+         "lastMessagePreview": "Shorter, and the example goes first.", "updatedAt": now_ms - 3 * day},
+        {"key": "agent:wren:hq-wide-table", "agentId": "wren", "label": "Wide table fix", "category": "Work",
+         "lastMessagePreview": "Columns wrap to fit now.", "updatedAt": now_ms - 9 * day},
+        {"key": "agent:otto:hq-garden", "label": "Garden plan", "category": "Home",
+         "lastMessagePreview": "Tomatoes go in after the last frost.", "updatedAt": now_ms - 5 * day},
+        {"key": "agent:otto:hq-old-privacy", "label": "Site privacy page", "archived": True,
+         "lastMessagePreview": "No leaks in the page copy.", "updatedAt": now_ms - 18 * day},
+        {"key": "agent:wren:hq-old-review", "agentId": "wren", "label": "Review the 0.9.80 diff", "archived": True,
+         "lastMessagePreview": "Approved with two small notes.", "updatedAt": now_ms - 25 * day},
+        {"key": "agent:otto:hq-old-trip", "label": "Weekend in Porto", "archived": True, "category": "Trips",
+         "lastMessagePreview": "Booked: two nights by the river.", "updatedAt": now_ms - 40 * day},
+    ]
+    with state.lock:
+        for row in rows:
+            row.setdefault("agentId", "otto")
+            row.setdefault("kind", "direct")
+            row.setdefault("messageCount", 4)
+            state.sessions[row["key"]] = row
+        # The trip chats from --side-chats go in Trips.
+        for key in ("agent:otto:hq-trip", "agent:otto:hq-trip-fork"):
+            if key in state.sessions:
+                state.sessions[key]["category"] = "Trips"
+        state.organized = True
+
+
 def add_chat_story(state: FixtureState, approval: bool = False):
     """[openclaw-chat] otto's Main chat as the chat mockups draw it: a turn with tool counts and a table, two messages
     that came in on Telegram, and two replies that each answer one of them (so "Replying to" shows). `approval` also
@@ -600,6 +644,8 @@ def main():
     parser.add_argument("--chat-story", action="store_true",
                         help="screenshots: otto's Main chat with tool counts, Telegram messages and replies to them")
     parser.add_argument("--approval", action="store_true", help="with --chat-story: a command waits for an OK")
+    parser.add_argument("--organized", action="store_true",
+                        help="screenshots: pinned chats, chats in the gateway's groups, and archived chats")
     parser.add_argument("--pages", action="store_true", help="answer the tool and settings pages' reads with invented data")
     parser.add_argument("--log", help="write one line per request to this file")
     args = parser.parse_args()
@@ -609,6 +655,8 @@ def main():
         add_side_chats(state)
     if args.chat_story:
         add_chat_story(state, approval=args.approval)
+    if args.organized:
+        add_organized_chats(state)
     state.log_path = args.log
     if args.pages:
         spec = importlib.util.spec_from_file_location("openclaw_pages_data", pathlib.Path(__file__).with_name("openclaw_pages_data.py"))

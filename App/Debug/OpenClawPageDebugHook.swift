@@ -7,7 +7,8 @@
 //                                   `worktrees`, `cloud-workers` (the Systems family opened on that page), `usage`
 //                                   (More › Usage), `jobs` (the first job's page; `jobs-list` the Jobs tab),
 //                                   `sessions` (Session Tools for the main chat), `session-groups` (the Session Groups
-//                                   sheet), `agent-files` (= `files`), `chats` (the Chats tab; `chats-end` its foot), `chat` / `chat:<bot>`
+//                                   sheet), `agent-files` (= `files`), `chats` (the Chats tab; `chats-end` its foot, `chats-mid` scrolled
+//                                   past the Main chats, `chats-archived` its Archived side), `chat` / `chat:<bot>`
 //                                   (a bot's Main chat; otto when none is named), `side:<session key>` (a side chat,
 //                                   e.g. `side:agent:otto:hq-trip`, once the Chats list has it)
 // - `-HQDebugOpenClawTab <title>`   …and pick the tab with that name on it ("Devices", "Run history"). Any `OCTabs`
@@ -82,15 +83,22 @@ enum OpenClawPageDebugHook {
             return
         }
         // The Chats tab, and a bot's Main chat (`chat`, or `chat:<bot>`) opened as a tapped alert opens it.
-        if route == "chats" || route == "chats-end" {
+        if route == "chats" || route == "chats-end" || route == "chats-mid" || route == "chats-archived" {
             root.select(.sessions)
-            guard route == "chats-end" else { return }
-            // The foot of the list (Messages, Groups, the folds), once its rows are in.
+            if route == "chats-archived" {
+                try? await Task.sleep(for: .seconds(2))
+                root.sessionsViewController.pickArchivedSide(true)
+                return
+            }
+            guard route != "chats" else { return }
+            // The foot of the list (Messages, Groups, the folds), or its middle (Pinned, Your groups), once its rows are in.
             try? await Task.sleep(for: .seconds(3))
             guard let list = root.sessionsViewController.collectionView else { return }
             list.layoutIfNeeded()
-            let bottom = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
-            list.setContentOffset(CGPoint(x: 0, y: max(-list.adjustedContentInset.top, bottom)), animated: false)
+            let top = -list.adjustedContentInset.top
+            let bottom = max(top, list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height)
+            let y = route == "chats-end" ? bottom : min(bottom, top + list.bounds.height * 0.42)
+            list.setContentOffset(CGPoint(x: 0, y: y), animated: false)
             return
         }
         if route == "chat" || route.hasPrefix("chat:") {
