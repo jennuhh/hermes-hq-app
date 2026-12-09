@@ -1006,6 +1006,15 @@ struct ProjectCardHeader: View {
     /// The header sits on its card: open, or closed with a dragged chat held over it.
     private var carded: Bool { open || dropTarget }
     private var boxSize: CGFloat { grokTwoLine ? ProjectCard.grokTileSize : ProjectCard.face }
+    /// [openclaw-look] One of the gateway's own groups in the OpenClaw Look on an iPhone: chats.html's `.fd`, a plain
+    /// tile of `--bg-hover` (7 pt corners, no ring) at the chat faces' size, standing where Pinned's faces do so its
+    /// name starts under theirs (review 2026-12-09: a ringed, wider tile put the names 14 pt right of the titles).
+    private var ocTile: Bool { summary.ownGroup && Theme.isDesktop && !DeviceWord.isMac && !grokRow && ProjectCard.fresh }
+    /// The fresh rows' face (`SessionRowView.freshBody`) and where it stands from the list's edge.
+    private var ocFace: CGFloat { HQFont.scaled(DesktopRows.roomy ? 24 : 20) }
+    private var ocFaceX: CGFloat { (ProjectCard.soft ? ProjectCard.gutter : dp(4)) + dp(14) }
+    /// The tile's column, so the name starts at the fresh rows' titles (`SessionRowView.freshTitleLead`).
+    private var ocColumn: CGFloat { max(ocFace, SessionRowView.freshTitleLead - ocFaceX - ProjectCard.columnGap) }
     /// An open card's folder stands a little lower than a row's face, clear of the card's rounded top.
     private var topPad: CGFloat {
         if showsNestedCard { return dp(10) }
@@ -1024,7 +1033,9 @@ struct ProjectCardHeader: View {
             folder
                 .animation(motion, value: carded)   // motion-ok: nil unless a fold's unfold runs (reload skips it under Reduce Motion)
                 .geometryGroup()   // [project-unfold] its move down is the list's: only what changes inside it animates
-                .frame(width: grokTwoLine ? boxSize : quiet ? Self.quietColumn : ProjectCard.column, alignment: .leading)
+                .frame(width: ocTile && !carded ? ocColumn : grokTwoLine ? boxSize : quiet ? Self.quietColumn : ProjectCard.column,
+                       alignment: .leading)
+                .padding(.leading, ocTile && !carded ? ocFaceX - ProjectCard.lead : 0)
             Group {
                 if grokTwoLine {
                     grokTwoLineBody
@@ -1318,7 +1329,9 @@ struct ProjectCardHeader: View {
                 Image(systemName: "chevron.down")
                     .font(Font.hq(.caption).weight(.semibold))
                     .foregroundStyle(Color.hqLabel3)
-                    .rotationEffect(.degrees(summary.collapsed ? -90 : 0))
+                    // [openclaw-chats] One of the gateway's own groups folds as the web's does (chats.png, both looks'
+                    // mockups): ⌄ while closed, ⌃ while open. A project's row keeps › closed, ⌄ open.
+                    .rotationEffect(.degrees(summary.ownGroup ? (summary.collapsed ? 0 : 180) : (summary.collapsed ? -90 : 0)))
             }
             Spacer(minLength: 4)
             trailing(time: showTime)
@@ -1327,7 +1340,15 @@ struct ProjectCardHeader: View {
 
     /// A folder (Home: a house) in a status-safe muted tinted tile (clean, with no overlaid cutout dots).
     @ViewBuilder private var folder: some View {
-        if grokRow && !ProjectCard.slim {
+        if ocTile {
+            Image(systemName: "folder")
+                .font(Font.hqSystem(size: ocFace * 0.58, weight: .regular))
+                .foregroundStyle(Color.hqLabel2)
+                .frame(width: ocFace, height: ocFace)
+                .background(RoundedRectangle(cornerRadius: dp(7), style: .continuous).fill(OCColor.hover))   // scale-ok: the mockup's .fd corner
+                .frame(height: boxSize)
+                .accessibilityHidden(true)
+        } else if grokRow && !ProjectCard.slim {
             ProjectFolderTile(
                 key: summary.key.isEmpty ? title : summary.key,
                 look: summary.look,

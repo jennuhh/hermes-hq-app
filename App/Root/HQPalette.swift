@@ -205,6 +205,12 @@ enum ListBarAppearance {
         let grouped = objc_getAssociatedObject(item, &groupedBarKey) != nil
         // [desktoplook] The look's frost, no hairline (App/Theme/ThemeChrome.swift). Over the page at rest it reads as
         // the page; rows scrolled under it blur.
+        // [openclaw-look] The Chats tab on an OpenClaw gateway in the look: the mockup's clear bar and large title.
+        if OCLookBar.tabActive(item) {
+            OCLookBar.applyTabBar(to: item)
+            dropLookTitle(item)
+            return
+        }
         if Theme.isDesktop {
             let rest = ThemeChrome.solidBar(solid: true), scrolled = ThemeChrome.solidBar(solid: true)   // pinned: see `pinTitle`
             #if !targetEnvironment(macCatalyst)
@@ -539,6 +545,10 @@ private final class EdgeHostScrollView: UIScrollView {
         #if targetEnvironment(macCatalyst)
         let hidden = scrolledUnder <= 0
         #else
+        if page == nil { page = sequence(first: self as UIResponder, next: \.next).first { $0 is UIViewController } as? UIViewController }
+        // [openclaw-look] The OpenClaw Chats tab in the look has no band at rest (chats.png): the look's band comes
+        // only once rows are under the bar and the pills, as the iOS look's edge does.
+        let restsBare = scrolledUnder <= 0 && (page.map { OCLookBar.tabActive($0.navigationItem) } ?? false)
         let desktop = Theme.isDesktop
         let hidden = scrolledUnder <= 0 || desktop   // [desktop-hard-edge] the look's band is `desktopBand`
         let bandFrame = CGRect(x: frame.minX, y: frame.minY, width: bounds.width, height: headerBottom)
@@ -552,7 +562,7 @@ private final class EdgeHostScrollView: UIScrollView {
         desktopLine.backgroundColor = ChatPalette.strokeSecondary
         // Keep the top bar's frosted chrome surface and bottom hairline visible at rest as well as while scrolling
         // so the top navigation bar mirrors the docked bottom bar instead of blending into the page.
-        let hideBand = !desktop
+        let hideBand = !desktop || restsBare
         if desktopBand.isHidden != hideBand {
             desktopBand.isHidden = hideBand
         }

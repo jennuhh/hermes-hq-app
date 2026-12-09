@@ -840,6 +840,23 @@ enum TabIcons {
         return image
     }
 
+    /// [openclaw-look] A tab's line glyph for the OpenClaw Look's capsule (chats.html `.tabs svg.i`: outline icons at
+    /// 23 pt): the outline of the system bar's filled symbol (Chats' two bubbles, More's ringed dots), or the app's own
+    /// bars' redrawn glyph (Jobs' calendar, its running ring, Bots, Kanban). Named for the tab motion as the others are.
+    static func lineSymbol(of image: UIImage?, pointSize: CGFloat) -> UIImage? {
+        if let image, image === jobs || spinner(of: image) != nil || glyph(of: image) != nil {
+            return redrawn(image, pointSize: pointSize)
+        }
+        if let name = symbolName(of: image) {
+            let plain = name.hasSuffix(".fill") ? String(name.dropLast(5)) : name
+            if let line = UIImage(systemName: plain) {
+                symbolNames.setObject(plain as NSString, forKey: line)
+                return line
+            }
+        }
+        return redrawn(image, pointSize: pointSize)
+    }
+
     /// Pages a tab can show (Settings › Tabs) whose symbol has no `.fill`: a solid relative, or for a glyph of lines
     /// only, its bold weight. At regular they carried a quarter to a third of the others' ink (measured after 496).
     private static let solid = ["point.3.connected.trianglepath.dotted": "point.3.filled.connected.trianglepath.dotted",

@@ -101,6 +101,9 @@ final class SessionsHeaderModel {
     /// [openclaw-chats] On an OpenClaw gateway the iPhone's switch is Active | Archived: its first side (`.bots`) is
     /// the active chats, its second (`.projects`) the archived ones alone (the Done chip's list).
     var archiveSwitch = false
+    /// [openclaw-look] The OpenClaw Look's iPhone rail (an OpenClaw gateway's switch, in the look): the switch, All Bots
+    /// and the status pills are chats.html's capsules (`.sw`, `.pill`, `.tp`), not the Desktop Look's boxes.
+    var ocPills: Bool { Theme.touch(); return Theme.isDesktop && archiveSwitch }
     /// The side of the switch that is shown.
     func switchShows(_ view: SessionPills) -> Bool {
         archiveSwitch ? (view == .projects) == (status == .done) : pills == view
@@ -537,7 +540,8 @@ struct SessionsHeaderView: View {
         let _ = BotFaces.shared.version
         let pickedBot = model.picked.flatMap { id in model.bots.first { $0.id == id } }
         let title = pickedBot?.name ?? "All Bots"
-        let height = SessionPill<EmptyView>.height
+        let oc = model.ocPills
+        let height = oc ? HQFont.scaled(34) : SessionPill<EmptyView>.height   // [openclaw-look] chats.html `.pill`: 34 pt
         let side = SessionPill<EmptyView>.faceSize
         let active = pickedBot != nil
         return HStack(spacing: dp(6)) {
@@ -547,20 +551,22 @@ struct SessionsHeaderView: View {
             }
             Text(title)
                 .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
-                .foregroundStyle(active ? Theme.pickedPillInk : Color.hqLabel)
+                .foregroundStyle(active && !oc ? Theme.pickedPillInk : Color.hqLabel)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             Image(systemName: "chevron.down")
                 .font(Font.hq(.caption2).weight(.semibold))
-                .foregroundStyle(active ? Theme.pickedPillInk.opacity(0.68) : Color.hqLabel2)
+                .foregroundStyle(active && !oc ? Theme.pickedPillInk.opacity(0.68) : Color.hqLabel2)
         }
-        .padding(.leading, pickedBot != nil ? (height - side) / 2 : dp(12))
+        .padding(.leading, pickedBot != nil ? (height - side) / 2 : dp(oc ? 13 : 12))
         .padding(.trailing, dp(10))
         .padding(.vertical, dp(4))
         .frame(minHeight: height)
         .background {
-            if Theme.isDesktop {
+            if oc {
+                OCPillCapsule(picked: active)
+            } else if Theme.isDesktop {
                 RoundedRectangle(cornerRadius: DesktopRows.radius, style: .continuous).fill(active ? Color.hqTint : Color.hqFill3)
             }
         }
@@ -626,25 +632,28 @@ struct SessionsHeaderView: View {
         case .done: "Done"
         }
         let picked = model.status == chip
-        let pillHeight = SessionPill<EmptyView>.height
+        let oc = model.ocPills
+        let pillHeight = oc ? HQFont.scaled(28) : SessionPill<EmptyView>.height   // [openclaw-look] chats.html `.tp`: 28 pt
         return Button {
             model.onPickStatus(picked ? nil : chip)
         } label: {
             HStack(spacing: words ? dp(6) : dp(4)) {
-                StatusChipMark(chip: chip, picked: picked)
+                StatusChipMark(chip: chip, picked: picked && !oc)   // [openclaw-look] on the wash, its own colour
                 Text(words ? "\(count) \(shortWord)" : "\(count)")
                     .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
                     .monospacedDigit()
-                    .foregroundStyle(picked ? Theme.pickedPillInk : Color.hqLabel)
+                    .foregroundStyle(picked && !oc ? Theme.pickedPillInk : Color.hqLabel)
                     .lineLimit(1)
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .fixedSize()
             }
-            .padding(.horizontal, words ? dp(12) : dp(10))
+            .padding(.horizontal, oc ? dp(11) : words ? dp(12) : dp(10))   // scale-ok: chats.html .tp padding
             .padding(.vertical, dp(4))
             .frame(minHeight: pillHeight)
             .background {
-                if Theme.isDesktop {
+                if oc {
+                    OCPillCapsule(picked: picked)
+                } else if Theme.isDesktop {
                     RoundedRectangle(cornerRadius: DesktopRows.radius, style: .continuous).fill(picked ? Color.hqTint : Color.hqFill3)
                 }
             }
@@ -1581,7 +1590,11 @@ struct SessionsPillsSwitch: View {
             let glass = !Theme.isDesktop && !flatPicks && !Theme.flatPills
             let dark = colorScheme == .dark
             let paper = Theme.paperPills
+            let quiet = quietPick
             let thumbFill: Color = {
+                // [openclaw-look] chats.png's Active | Archived: the side shown is a quiet raised grey (`--sw-on`), as
+                // the look's own segments (`OCColor.chosenSegment`), never the accent.
+                if quiet { return OCColor.hover }
                 if !Theme.isDesktop && (flatPicks || Theme.flatPills), paper == .soft {
                     return Color(uiColor: HQPalette.iconTile)
                 }
@@ -1593,7 +1606,8 @@ struct SessionsPillsSwitch: View {
                 }
                 return Color.hqTint
             }()
-            let side: CGFloat = Theme.isDesktop ? HQFont.scaled(24) : HQFont.scaled(30)
+            // [openclaw-look] chats.html `.sw`: 34 pt tall with 3 pt round the chosen side.
+            let side: CGFloat = quiet ? HQFont.scaled(28) : Theme.isDesktop ? HQFont.scaled(24) : HQFont.scaled(30)
             let half = side + dp(8)
             // Each side's touch reaches this far past the capsule (into the rail's margin, and the gap before the
             // next control), so it is 44 pt wide as every pill's is.
@@ -1611,9 +1625,11 @@ struct SessionsPillsSwitch: View {
                         }
                 }
             }
-            .padding(dp(2))
+            .padding(quiet ? dp(3) : dp(2))   // scale-ok: chats.html .sw padding
             .background {
-                if Theme.isDesktop {
+                if quiet {
+                    OCPillCapsule(picked: false)
+                } else if Theme.isDesktop {
                     RoundedRectangle(cornerRadius: DesktopRows.radius, style: .continuous).fill(Color.hqFill3)
                 }
             }
@@ -1645,6 +1661,10 @@ struct SessionsPillsSwitch: View {
         }
     }
 
+    /// [openclaw-look] The OpenClaw Look's Active | Archived (an OpenClaw gateway's switch, in the look): the side
+    /// shown in the theme's ink on a quiet grey, the other in the muted grey (chats.html `.sw`).
+    private var quietPick: Bool { model.ocPills }
+
     /// [chats-switch] A tester, 2026-11-20: the switch's left side is "Chats", told apart from the bots themselves (the
     /// Bots tab, a bot's own sessions), with the Sessions tab's chat bubbles for its glyph; it was "Bots" and the
     /// robot. The view's value is still `SessionPills.bots` and its button `sessions.pills.bots`; the rail of bot
@@ -1654,7 +1674,9 @@ struct SessionsPillsSwitch: View {
 
     /// [switch-thumb] The side shown: concentric with the track (the Desktop Look's box, else the glass capsule).
     @ViewBuilder private func thumbBackground(fill: Color) -> some View {
-        if Theme.isDesktop {
+        if quietPick {
+            Capsule().fill(fill)   // [openclaw-look] `.sw .on`: a capsule in the capsule
+        } else if Theme.isDesktop {
             RoundedRectangle(cornerRadius: max(2, DesktopRows.radius - 2), style: .continuous).fill(fill)
         } else {
             Capsule().fill(fill)
@@ -1667,16 +1689,16 @@ struct SessionsPillsSwitch: View {
             if phoneIcons {
                 Image(systemName: model.switchSymbol(view))
                     .font(Font.hq(Theme.isDesktop ? .caption : .footnote).weight(.semibold))
-                    .foregroundStyle(here ? Theme.pickedPillInk : Color.hqLabel2)
+                    .foregroundStyle(here ? (quietPick ? Color.hqLabel : Theme.pickedPillInk) : Color.hqLabel2)
             }
             Text(model.switchWord(view))
-                .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
-                .foregroundStyle(here ? Theme.pickedPillInk : Color.hqLabel)
+                .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(quietPick && here ? .semibold : .medium))
+                .foregroundStyle(here ? (quietPick ? Color.hqLabel : Theme.pickedPillInk) : (quietPick ? Color.hqLabel2 : Color.hqLabel))
                 .lineLimit(1)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .fixedSize()
         }
-        .padding(.horizontal, phoneIcons ? dp(10) : dp(12))
+        .padding(.horizontal, quietPick ? dp(13) : phoneIcons ? dp(10) : dp(12))   // scale-ok: chats.html .sw span padding
         .frame(minWidth: half, minHeight: side, maxHeight: side)
     }
 
@@ -1714,5 +1736,17 @@ private struct SwitchSideAccessibility: ViewModifier {
             .accessibilityAddTraits(here ? .isSelected : [])
             .accessibilityHint(here ? "Back to the top of " + word : "")
             .accessibilityIdentifier(identifier)
+    }
+}
+
+/// [openclaw-look] chats.html's iPhone `.sw`, `.pill` and `.tp`: a capsule of the page's faint white (`--glass`) in its
+/// 1 pt ring (`--glass-bd`); a picked pill in the accent's wash and ring (`.pill.on`), its words still the label's.
+private struct OCPillCapsule: View {
+    var picked: Bool
+
+    var body: some View {
+        Capsule()
+            .fill(picked ? Color.hqTint.opacity(HQAlpha.border) : OCColor.glass)
+            .overlay(Capsule().strokeBorder(picked ? Color.hqTint.opacity(HQAlpha.borderStrong) : OCColor.glassEdge, lineWidth: 1))
     }
 }

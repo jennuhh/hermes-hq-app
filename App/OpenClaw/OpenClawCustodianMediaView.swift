@@ -625,9 +625,11 @@ struct OpenClawCustodianView: View {
     /// bar. This is that extra room, so the box sits on the bar. Zero anywhere the room given is what the bar takes,
     /// and with the keyboard up.
     private var barOverlap: CGFloat {
-        guard OCLook.on, !DeviceWord.isMac, DesktopTabBar.wanted == .desktop else { return 0 }
-        let extra = bottomSafe - (DesktopTabBar.lastInset + DesktopTabBar.barHeight)
-        return extra > 0.5 && extra <= DesktopTabBar.barHeight + dp(16) ? extra : 0
+        // [openclaw-look] The look's bar on an iPhone is the floating capsule: the room the drawn bar keeps (`roomHeight`).
+        guard OCLook.on, !DeviceWord.isMac, let bar = DesktopTabBar.wanted, bar == .desktop || bar == .glass else { return 0 }
+        let room = MainTabController.current?.desktopTabBar.roomHeight ?? bar.height
+        let extra = bottomSafe - (DesktopTabBar.lastInset + room)
+        return extra > 0.5 && extra <= room + dp(16) ? extra : 0
     }
 }
 

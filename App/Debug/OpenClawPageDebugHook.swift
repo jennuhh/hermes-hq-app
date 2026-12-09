@@ -8,7 +8,9 @@
 //                                   (More › Usage), `jobs` (the first job's page; `jobs-list` the Jobs tab),
 //                                   `sessions` (Session Tools for the main chat), `session-groups` (the Session Groups
 //                                   sheet), `agent-files` (= `files`), `chats` (the Chats tab; `chats-end` its foot, `chats-mid` scrolled
-//                                   past the Main chats, `chats-archived` its Archived side), `chat` / `chat:<bot>`
+//                                   past the Main chats, `chats-archived` its Archived side, `chats-group` its first own
+//                                   group opened: the open state is kept, so a second run closes it), `more-root` (the
+//                                   More tab at its root), `chat` / `chat:<bot>`
 //                                   (a bot's Main chat; otto when none is named), `side:<session key>` (a side chat,
 //                                   e.g. `side:agent:otto:hq-trip`, once the Chats list has it)
 // - `-HQDebugOpenClawTab <title>`   …and pick the tab with that name on it ("Devices", "Run history"). Any `OCTabs`
@@ -81,6 +83,25 @@ enum OpenClawPageDebugHook {
                 if let jobs = (root.selectedViewController as? UINavigationController)?.viewControllers.first as? JobsViewController,
                    let job = jobs.store.jobs.first {
                     jobs.openDetail(job.key)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            return
+        }
+        // The More tab at its root (the tab bar over a tab's own page).
+        if route == "more-root" {
+            root.select(.more)
+            (root.selectedViewController as? UINavigationController)?.popToRootViewController(animated: false)
+            return
+        }
+        // The Chats tab with its first own group ("Your groups") opened, as a tap on its row opens it.
+        if route == "chats-group" {
+            root.select(.sessions)
+            for _ in 0..<40 {
+                let list = root.sessionsViewController
+                if let group = list.groups.first(where: { SessionListPipeline.isOpenClawGroup($0.id) }) {
+                    list.toggleGroup(group.id)
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(250))

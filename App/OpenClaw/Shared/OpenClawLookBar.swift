@@ -85,6 +85,38 @@ import UIKit
     /// Whether the round, page-coloured bar is drawn now: the OpenClaw Look, off the Mac.
     static var active: Bool { Theme.touch(); return Theme.isDesktop && !DeviceWord.isMac }
 
+    // MARK: The Chats tab's bar
+
+    private static let tabKey = malloc(1)!
+    /// The tag of the capsule this file put behind a tab's bar buttons.
+    private static let capsuleTag = 0x0C_CA_95
+
+    /// [openclaw-look] The Chats tab on an OpenClaw gateway (chats.png): in the look its bar is the mockup's, a large
+    /// "Chats" in the bar's ink on the page colour (no band), and Filter, Search and New Chat together in one capsule
+    /// of the round buttons' surface (`OCBarDisc`'s). Marked once by the page; the look off, or the Mac, draw it as before.
+    static func markTab(_ item: UINavigationItem) {
+        objc_setAssociatedObject(item, tabKey, true, .OBJC_ASSOCIATION_RETAIN)
+    }
+
+    static func isTab(_ item: UINavigationItem) -> Bool { objc_getAssociatedObject(item, tabKey) != nil }
+
+    /// The tab's mockup bar is drawn now.
+    static func tabActive(_ item: UINavigationItem) -> Bool { active && isTab(item) }
+
+    /// The tab's appearances in the look (`ListBarAppearance.apply`): clear, as the iOS look's tab bars over the soft
+    /// edge, with the large title and every glyph in the bar's ink.
+    static func applyTabBar(to item: UINavigationItem) {
+        let clear = UINavigationBarAppearance()
+        clear.configureWithTransparentBackground()
+        clear.shadowColor = .clear
+        clear.titleTextAttributes[.foregroundColor] = ink
+        clear.largeTitleTextAttributes[.foregroundColor] = ink
+        item.scrollEdgeAppearance = clear
+        item.standardAppearance = clear
+        item.compactAppearance = clear
+        item.compactScrollEdgeAppearance = clear
+    }
+
     // MARK: Appearances
 
     /// Every marked page in `bar`: its appearances for the look in use (set once a change of look, not each layout).
@@ -145,6 +177,7 @@ import UIKit
     }
 
     private static func place(in bar: UINavigationBar) {
+        placeCapsule(in: bar)
         let wanted = active && (bar.topItem.map(isRound) ?? false)
         var buttons: [UIView] = []
         func walk(_ view: UIView) {
@@ -165,6 +198,54 @@ import UIKit
                 disc?.removeFromSuperview()
             }
         }
+    }
+
+    /// The Chats tab's one capsule behind its trailing buttons (`markTab`), in the bar's own platter under them; gone
+    /// with the look, off the tab, or while the search field stands in the buttons' place.
+    private static func placeCapsule(in bar: UINavigationBar) {
+        var wrappers: [UIView] = []
+        var capsules: [UIView] = []
+        func walk(_ view: UIView) {
+            for sub in view.subviews {
+                if sub.tag == capsuleTag { capsules.append(sub); continue }
+                if NSStringFromClass(type(of: sub)).hasSuffix("ItemWrapperView") { wrappers.append(sub) } else { walk(sub) }
+            }
+        }
+        walk(bar)
+        // Trailing items only (a leading one, none today, keeps no capsule), each shown, every one in its own platter
+        // host (iOS 26): the capsule goes in their nearest shared holder, under all of them.
+        let mid = bar.bounds.midX
+        let trailing = wrappers.filter { $0.convert($0.bounds, to: bar).midX > mid && !$0.isHidden && $0.alpha > 0.01 && $0.window != nil }
+        guard let top = bar.topItem, tabActive(top), !trailing.isEmpty, let host = sharedHolder(of: trailing, in: bar) else {
+            capsules.forEach { $0.removeFromSuperview() }
+            return
+        }
+        let union = trailing.map { $0.convert($0.bounds, to: host) }.reduce(CGRect.null) { $0.union($1) }
+        let height = min(OCLookBar.itemBox, union.height)
+        let frame = CGRect(x: union.minX, y: union.midY - height / 2, width: union.width, height: height).integral
+        let capsule = capsules.first { $0.superview === host } as? OCBarDisc ?? {
+            let made = OCBarDisc(diameter: height)
+            made.tag = capsuleTag
+            host.addSubview(made)
+            return made
+        }()
+        capsules.filter { $0 !== capsule }.forEach { $0.removeFromSuperview() }
+        // Just under the lowest of the holder's children that carry a button, so nothing of the bar's covers it.
+        if let lowest = host.subviews.firstIndex(where: { child in child !== capsule && trailing.contains { $0.isDescendant(of: child) } }),
+           let at = host.subviews.firstIndex(of: capsule), at != lowest - 1 {
+            host.insertSubview(capsule, belowSubview: host.subviews[lowest])
+        }
+        capsule.fill(frame)
+    }
+
+    /// The nearest view holding every one of `views`, at most `bar`.
+    private static func sharedHolder(of views: [UIView], in bar: UIView) -> UIView? {
+        guard var holder = views.first?.superview else { return nil }
+        while !views.allSatisfy({ $0.isDescendant(of: holder) }) {
+            guard holder !== bar, let up = holder.superview else { return nil }
+            holder = up
+        }
+        return holder
     }
 
     private static func addDisc(to button: UIView) -> OCBarDisc {
@@ -199,6 +280,14 @@ final class OCBarDisc: UIView {
 
     private func tint() {
         layer.borderColor = HQPalette.label.withAlphaComponent(HQAlpha.border).resolvedColor(with: traitCollection).cgColor
+    }
+
+    /// [openclaw-look] Stretched to a capsule over `frame` (the Chats tab's three buttons).
+    func fill(_ frame: CGRect) {
+        if self.frame != frame {
+            self.frame = frame
+            layer.cornerRadius = frame.height / 2
+        }
     }
 
     /// Centred in the button, at most as big as it.

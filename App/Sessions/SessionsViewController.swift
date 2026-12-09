@@ -280,6 +280,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         title = services.account?.isOpenClaw == true ? "Chats" : "Sessions"
         // Inline: the large title sits on the bar row beside its buttons (owner: the separate title row put the list too low).
         navigationItem.largeTitleDisplayMode = .inline
+        // [openclaw-look] On an OpenClaw gateway the look draws this bar as chats.png's (`OCLookBar.markTab`).
+        if services.account?.isOpenClaw == true && !DeviceWord.isMac { OCLookBar.markTab(navigationItem) }   // never the Mac's bar
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }

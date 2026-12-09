@@ -75,6 +75,17 @@ import UIKit
     /// The chosen segment's pill on the look's segment track.
     static var chosenSegment: Color { Color.hqLabel.opacity(HQAlpha.border) }
     static var pressed: Color { themed(\.cellPressed) }
+    /// [openclaw-look] The mockups' `--glass` (#ffffff0d) and `--glass-bd` (#ffffff14): a capsule's fill and its 1 pt
+    /// ring on the page (chats.html `.sw`, `.pill`, `.tp`); black at the same weights on a light page.
+    static let glass = Color(uiColor: UIColor { @Sendable traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.05) : UIColor(white: 0, alpha: 0.04)   // scale-ok: the mockup's --glass
+    })
+    static let glassEdge = Color(uiColor: UIColor { @Sendable traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.08)   // scale-ok: the mockup's --glass-bd
+    })
+    /// [openclaw-look] The mockups' `--bg-hover` (#1f2330 on Claw dark): the raised surface a step further from the
+    /// page, cool as the theme's own surfaces (a chosen segment, a group's folder tile).
+    static var hover: Color { themed(\.elevated).mix(with: Color.hqLabel, by: 0.035) }
     /// The accent: the theme's (coral on Claw) in the look, iOS's tint with it off.
     static var accent: Color { Color.hqTint }
     static var accentText: Color { Color.hqTintText }
