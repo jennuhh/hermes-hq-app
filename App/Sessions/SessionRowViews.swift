@@ -161,6 +161,14 @@ struct SessionRowView: View {
         DeviceWord.isMac && !Density.compact ? HQFont.scaled(mac) : Density.ios(standard, compact)
     }
 
+    /// [openclaw-chats] Where a Recent row's title starts from the list's edge: `freshBody`'s lead, its 12 pt rail and
+    /// 2 pt after it, then the face and 10 pt (Bot Faces on). The job runs' line under the list lines its words up here.
+    static var freshTitleLead: CGFloat {
+        let face: CGFloat = Theme.isDesktop ? HQFont.scaled(DesktopRows.roomy ? 24 : 20) : Density.ios(26, 20)
+        let lead = ProjectCard.soft ? ProjectCard.gutter : dp(4)
+        return lead + dp(12) + dp(2) + (ProjectCard.facesOff ? 0 : face + dp(10))
+    }
+
     @ViewBuilder private var rowBody: some View {
         if let card { cardBody(card) } else if let fresh { freshBody(fresh) } else if compact && !large { compactBody } else { fullBody }
     }
@@ -343,6 +351,13 @@ struct SessionRowView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .padding(.bottom, dp(1))
+                } else if fresh == .recent, session.openClawZone == "messages", let origin, ChatSource.isMessaging(origin) {
+                    // [openclaw-from] A channel chat says where it lives, as the mockup's Messages rows do.
+                    Text("via \(ChatSource.label(origin))")
+                        .font(Font.hq(desk ? DesktopRows.previewStyle : SessionRowView.secondStyle))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(1)
+                        .padding(.bottom, dp(2))
                 } else if fresh == .recent, let fromLine = openClawFromText(resultOrPreview) {
                     fromLine
                         .font(Font.hq(desk ? DesktopRows.previewStyle : SessionRowView.secondStyle))
@@ -1229,7 +1244,9 @@ struct SessionDateHeaderView: View {
     private func quietRow(_ quiet: SessionQuietLine) -> some View {
         let side = ProjectCard.face
         let radius: CGFloat = desk ? dp(6) : dp(8)
-        return HStack(spacing: ProjectCard.columnGap) {
+        // [openclaw-chats] Its words start where the Recent rows' titles above it do (the tile keeps the face column).
+        let gap = ProjectCard.fresh ? max(dp(4), SessionRowView.freshTitleLead - Self.captionLead - ProjectCard.column) : ProjectCard.columnGap
+        return HStack(spacing: gap) {
             Image(systemName: quiet.symbol)
                 .font(Font.hqSystem(size: side * 0.5, weight: .medium))
                 .foregroundStyle(Color.hqLabel2)

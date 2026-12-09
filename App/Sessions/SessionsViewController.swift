@@ -662,7 +662,8 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             let branchLead = self.branchLead(for: session)   // [project-branch-rows]
             let isOpenClaw = self.services.account?.isOpenClaw == true
             let baseDetail = coding ? self.rowDetail.subtracting([.time, .tokens, .cost]) : self.rowDetail
-            let detail = session.isMainChat ? baseDetail.union([.preview]) : baseDetail
+            // [openclaw-from] OpenClaw's rows always carry their last message (the mockup), not the bot's faint name.
+            let detail = session.isMainChat || isOpenClaw ? baseDetail.union([.preview]) : baseDetail
             let muted = BotMuteCenter.shared.isMuted(session.profile)   // UX study #248
             let origin = session.origin          // where it came from: the platform's mark before the title
             let compact = self.compactKeys.contains(id)   // [sessions-layout] Pinned: one line

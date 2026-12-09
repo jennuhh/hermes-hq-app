@@ -2785,8 +2785,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let show = approvalCard.hasContent
         guard changed || show == approvalCard.isHidden else { return }
         let animate = view.window != nil && !HQMotion.reduced && UIView.areAnimationsEnabled
+        let wasShown = !approvalCollapsed.isActive
         if show && approvalCard.isHidden { approvalCard.alpha = 0; approvalCard.isHidden = false }
         approvalCollapsed.isActive = !show
+        if show != wasShown { applyState() }   // the header's "Waiting for your approval" goes while the card shows
         syncDockGaps()
         syncProgressHeld()
         let changes = {
@@ -3518,6 +3520,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         var statusText = session.statusText == HeaderLink.reconnecting && !reconnectShown ? nil : session.statusText   // [connect-fast]
         // [toolnow] At the Bottom: what the bot is doing shows once, under the typing dots, not in the pill as well.
         if ToolCallSettings.style == .bottom, (session as? LiveChatSession)?.statusIsWork() == true { statusText = nil }
+        // [openclaw-look] The docked approval card says it already: no "Waiting for your approval" over the top bubble.
+        if docksLiveApprovals, !approvalCard.isHidden, approvalCard.hasContent, statusText == NeedsInput.approval.statusText {
+            statusText = nil
+        }
         statusPill.set(statusText)
         placeholder.topClearance = statusText == nil ? 0 : ChatMetrics.introBelowStatus
         updateNoticeTop()
