@@ -111,6 +111,7 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (sheet: ModelSheetViewController, _) in
             sheet.view.layoutIfNeeded()
             sheet.sizeHeader()
+            if sheet.state == .loaded { sheet.tableView.reloadData() }
         }
         // The cached catalog paints at once (a second open shows rows instantly); a stale one is read again.
         if context.hasCatalog {
@@ -292,10 +293,11 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         super.viewDidLayoutSubviews()
         if tableView.tableHeaderView != nil, abs(tableView.bounds.width - headerWidth) > 0.5 { sizeHeader() }
         if tableView.tableFooterView != nil, abs(tableView.bounds.width - footerWidth) > 0.5 { sizeFooter() }
-        if abs(rowWidth - laidOutRowWidth) > 0.5 {
-            let first = laidOutRowWidth == 0
+        if rowWidth > 0, abs(rowWidth - laidOutRowWidth) > 0.5 {
+            let hadWidth = laidOutRowWidth > 0
             laidOutRowWidth = rowWidth
-            if !first, state == .loaded { tableView.reloadData() }   // a new width: which rows stack their fact may change
+            // Reload on width changes, and on the first real width if rows were already drawn while `rowWidth <= 0`.
+            if state == .loaded, hadWidth || !tableView.visibleCells.isEmpty { tableView.reloadData() }
         }
     }
 
@@ -759,11 +761,24 @@ final class ModelRowCell: UITableViewCell {
     /// What a row's fixed parts take of its width: the margins, the checkmark's column, the gaps and the star.
     static let rowChrome: CGFloat = MacIdiom.pt(108)
 
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        title.preferredMaxLayoutWidth = 0
+    }
+
+    /// Single-line width of `text` in `font`, independent of any prior multiline layout on a reused label.
+    private static func singleLineWidth(_ text: String, font: UIFont) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
+
     func configure(_ model: ModelChoice, subtitle provider: String?, fact found: (text: String, spoken: String)? = nil,
                    usageChip: UsageMultiplierChip? = nil, rowWidth: CGFloat = 0, selected: Bool, favorite: Bool, offline: Bool) {
-        title.font = selected ? HQFont.preferred(.headline) : HQFont.preferred(.body)
+        let titleFont = selected ? HQFont.preferred(.headline) : HQFont.preferred(.body)
+        let factFont = HQFont.preferred(.footnote)
+        title.font = titleFont
+        fact.font = factFont
+        title.preferredMaxLayoutWidth = 0
         title.text = model.name
-        fact.text = found?.text
         fact.textColor = {
             switch usageChip {
             case .free: return .systemGreen
@@ -778,10 +793,19 @@ final class ModelRowCell: UITableViewCell {
         }()
         // The fact stands beside the name only when both fit on one line; otherwise (a long name, the larger text
         // sizes) it joins the line under the name, so a name never wraps to make room for its price.
-        let beside = found != nil && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-            && (rowWidth <= 0 || title.intrinsicContentSize.width + fact.intrinsicContentSize.width + Self.rowChrome <= rowWidth)
+        // Measure single-line widths directly from the strings rather than `intrinsicContentSize`, which on a
+        // multiline label can reflect a reused cell's previous layout width.
+        let isAccessibility = UITraitCollection.current.preferredContentSizeCategory.isAccessibilityCategory
+            || traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        let beside: Bool
+        if let found, !isAccessibility {
+            beside = rowWidth <= 0
+                || Self.singleLineWidth(model.name, font: titleFont) + Self.singleLineWidth(found.text, font: factFont) + Self.rowChrome <= rowWidth
+        } else {
+            beside = false
+        }
         let text = beside ? provider : [provider, found?.text].compactMap { $0 }.joined(separator: " · ").nilIfEmpty
-        if !beside { fact.text = nil }
+        fact.text = beside ? found?.text : nil
         fact.isHidden = !beside
         title.textColor = offline ? ChatPalette.label2 : ChatPalette.label
         // The row draws its own card each time (tester 2026-10-26: some rows showed the page through them
