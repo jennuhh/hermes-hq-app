@@ -1208,7 +1208,9 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
             rightRule.backgroundColor = Self.ruleColor
             return
         }
-        rule.isHidden = !desktop
+        // [openclaw-look] The OpenClaw Look's chat has no line under its top (chat.html: the strip stands on the page
+        // colour, the rows fade out under it), so the Desktop Look's rule stays off there.
+        rule.isHidden = !desktop || screen?.ocLookChat == true
         rule.backgroundColor = Self.ruleColor
         phoneRule.backgroundColor = Self.ruleColor
     }

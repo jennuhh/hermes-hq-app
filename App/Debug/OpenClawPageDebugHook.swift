@@ -16,6 +16,9 @@
 //                                   reach tabs inside tabs ("Sources,Wiki")
 // - `-HQDebugOpenClawScroll <pt>`  …and scroll the page that far down once it has loaded (4 s), for the bar's
 //                                   scrolled look (its standard appearance, not the scroll-edge one at rest)
+// - `-HQDebugOpenClawSend <text>`  [openclaw-look] …and, in a chat route, send that text once it is open (a turn at
+//                                   work; the stand-in holds "APPROVE_ME" ones)
+// - `-HQDebugOpenClawStatus <text>` …and, in a chat route, put that text in the status capsule under the bar, 5 s in
 // - `-HQDebugOpenClawShot <path>`   [mac] …and write the window as a PNG to that path once the page has had
 //                                   `-HQDebugOpenClawShotDelay <s>` (default 6) to load (the Mac has no `simctl io`)
 
@@ -60,6 +63,8 @@ enum OpenClawPageDebugHook {
             try? await Task.sleep(for: .seconds(1))
             await open(route, root: root)
             scrollIfAsked(root)
+            sendIfAsked(root)
+            statusIfAsked(root)
             shootIfAsked(root)
         }
     }
@@ -174,6 +179,8 @@ enum OpenClawPageDebugHook {
             try? await Task.sleep(for: .seconds(4))
             guard let stack = root.selectedViewController as? UINavigationController,
                   let page = stack.topViewController else { return }
+            // A chat follows its newest row: its own debug scroll leaves that (toward older rows), as `-HQDebugScrollChat`.
+            if let chat = page as? ChatViewController { chat.debugScroll(by: CGFloat(distance)); return }
             var found: [UIScrollView] = []
             func walk(_ view: UIView) {
                 if let scroll = view as? UIScrollView, scroll.contentSize.height > scroll.bounds.height { found.append(scroll) }
@@ -184,6 +191,26 @@ enum OpenClawPageDebugHook {
             let top = -list.adjustedContentInset.top
             let bottom = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
             list.setContentOffset(CGPoint(x: 0, y: min(top + distance, max(top, bottom))), animated: true)
+        }
+    }
+
+    /// `-HQDebugOpenClawSend <text>`: the front chat sends that text (the composer's own submit), 3 s in.
+    private static func sendIfAsked(_ root: MainTabController) {
+        guard let text = defaults.string(forKey: "HQDebugOpenClawSend"), !text.isEmpty else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            guard let chat = (root.selectedViewController as? UINavigationController)?.topViewController as? ChatViewController else { return }
+            chat.composer.text = text
+            chat.composer.submit()
+        }
+    }
+
+    /// `-HQDebugOpenClawStatus <text>`: the front chat's status capsule shows that text (until the chat next sets its own).
+    private static func statusIfAsked(_ root: MainTabController) {
+        guard let text = defaults.string(forKey: "HQDebugOpenClawStatus"), !text.isEmpty else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(5))
+            ((root.selectedViewController as? UINavigationController)?.topViewController as? ChatViewController)?.debugStatus(text)
         }
     }
 

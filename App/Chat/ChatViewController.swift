@@ -286,10 +286,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// the bar. No hard band." In the OpenClaw Look the iPhone's chat top is the iOS look's soft edge (`edgeStandIn`
     /// kept, the system's edge off), not the Desktop Look's frosted band cut off on a hairline; its buttons stand on
     /// discs (`applyChatLook`). Every other chat in the Desktop Look keeps the hard band; the Mac is untouched.
-    private var ocLookChat: Bool { !DeviceWord.isMac && Theme.isDesktop && isOpenClawChat }
+    var ocLookChat: Bool { !DeviceWord.isMac && Theme.isDesktop && isOpenClawChat }
     /// [openclaw-look] How far under the bar's foot the OpenClaw chat's page-coloured top fades out: the soft fade the
-    /// Main chat mockup asks for in place of the Desktop Look's hard band.
-    static let ocTopEdgeTail: CGFloat = 24
+    /// Main chat mockup asks for in place of the Desktop Look's hard band: chat.html's iPhone transcript mask,
+    /// `.tr{-webkit-mask-image:linear-gradient(#0000 0,#000 46px)}`, a 46 pt run from clear to whole.
+    static let ocTopEdgeTail: CGFloat = 46
     /// How far past the bar's foot the fade runs out (the system's ran ~30 pt).
     static let topEdgeTail: CGFloat = MacIdiom.pt(10)
     /// The chat has finished its first appearance (the stand-in's hand-over to the system's edge is due from then on).
@@ -2963,8 +2964,12 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// its frosted bar): the hard edge, a frosted band cut off on a straight line, instead of the soft fade. The Native look
     /// keeps the soft fade ([chat-soft-edge]), except when a bot chat's extra-chats strip is active at the top — then
     /// the top banner becomes the same solid translucent sheet so the extra chats live cleanly inside it.
+    /// [openclaw-look] Never in the OpenClaw Look's chat, strip or not: its page-coloured top (`pageBarTail`) runs
+    /// whole down past the strip to the status row and fades out under it, so the chats strip stands on the page as
+    /// the bar does (the frosted `barSurface` band with its hairline was the band chat.html asks to lose).
     private var usesHardTopBanner: Bool {
-        (Theme.isDesktop && !ocLookChat) || (topAccessory as? SessionStripController)?.hasBanner == true
+        guard !ocLookChat else { return false }
+        return Theme.isDesktop || (topAccessory as? SessionStripController)?.hasBanner == true
     }
 
     private func updateMobileTopEdgeLook() {
@@ -6882,7 +6887,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     }
 
     /// [Mac AAA 2026-11-17] Tours: the status capsule's words through its own path (nil: gone).
-    func debugStatus(_ text: String?) { statusPill.set(text) }
+    func debugStatus(_ text: String?) { statusPill.set(text); updateTopEdgeReach() }
 
     /// [Mac AAA 2026-11-17] Tours: the Search Earlier pill in a state, as at the top of what is loaded.
     func debugEarlier(_ state: ChatEarlierPill.State) {
