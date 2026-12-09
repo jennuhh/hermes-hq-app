@@ -1321,7 +1321,7 @@ struct OpenClawGatewayControlView: View {
                                 Text(summary).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
                             }
                             // OpenClaw `update.report` uses `runId` as `attemptId` and only accepts the latest failed run (`update-Ds4NPApl.mjs:533`).
-                            if idx == 0 && run.status == "failed" {
+                            if idx == 0 && (run.status == "failed" || run.status == "error") {
                                 Button("Preview Failure Report…") {
                                     Task { await model.previewUpdateReport(attemptId: run.id) }
                                 }

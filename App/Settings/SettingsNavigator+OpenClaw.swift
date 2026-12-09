@@ -12,7 +12,7 @@ extension SettingsNavigator {
         case "openclaw:secrets", "openclaw:profile":
             return .accounts
         case "openclaw:skills", "openclaw:skill-workshop", "openclaw:plugins", "openclaw:mcp",
-             "openclaw:channels", "openclaw:dreaming", "openclaw:memory", "openclaw:workboard",
+             "openclaw:channels", "openclaw:dreaming", "openclaw:memory", "openclaw:memory-import", "openclaw:workboard",
              "openclaw:dashboards", "openclaw:activity", "openclaw:systems", "openclaw:portals", "openclaw:live",
              "openclaw:custodian", "openclaw:meetings", "openclaw:files":
             return .tools

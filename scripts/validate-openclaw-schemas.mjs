@@ -7,10 +7,11 @@
  * resolves every minified AJV validator cleanly without hardcoding chunk hashes.
  */
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-const DIST = process.env.OPENCLAW_DIST || "/Users/me/.bun/install/global/node_modules/openclaw/dist";
+const DIST = process.env.OPENCLAW_DIST || path.join(os.homedir(), ".bun/install/global/node_modules/openclaw/dist");
 
 if (!fs.existsSync(DIST)) {
   console.error(`OpenClaw dist not found at ${DIST}`);
