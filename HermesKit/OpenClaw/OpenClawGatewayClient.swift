@@ -24,6 +24,7 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
     private let closed = Locked(false)
     private let vault: AccountVault
     private let storedKey: String
+    private let storedAccessHeaders: [String: String]
 
     /// Mutable runtime translation state protected by a Mutex (active runs, seq counters, pending approvals,
     /// inline attachments staged by `image.attach_bytes`, default agent metadata).
@@ -96,6 +97,7 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
         )
         self.vault = vault
         self.storedKey = stored.key
+        self.storedAccessHeaders = stored.accessHeaders
 
         let creds = stored.openclaw ?? OpenClawCredentials(
             devicePrivateKey: OpenClawDeviceIdentity.generatePrivateKey(),
@@ -168,6 +170,8 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
     }
 
     // MARK: GatewayClient lifecycle & state
+
+    var openClawAccessHeaders: [String: String] { storedAccessHeaders }
 
     var state: ConnectionState { stateHub.value }
     var connectionState: ConnectionState { stateHub.value }
@@ -1395,7 +1399,7 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
             "plugins.", "plugin.", "mcp.", "memory.", "doctor.", "wiki.", "migrations.",
             "webSearch.", "approval.", "question.", "openclaw.", "diagnostics.", "system.",
             "worktrees.", "projects.", "environments.", "crabbox.", "backup.", "storage.",
-            "portal.", "board.", "workboard.", "canvas.", "transcripts.", "logbook.", "users.",
+            "portal.", "board.", "progressCard.", "workboard.", "canvas.", "transcripts.", "logbook.", "users.",
             "audit.", "artifacts.", "terminal.", "browser.", "desktop.", "wizard.",
             "commands.", "codex.", "taskSuggestions.", "themes.", "controlUi.",
             "claws.", "fs.", "a2a.", "geolocation.", "reef.", "policy.",

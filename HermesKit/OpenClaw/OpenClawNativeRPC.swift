@@ -170,6 +170,13 @@ nonisolated protocol OpenClawNativeRPC: GatewayClient {
 
     /// Snapshot of the bounded (<=100), redacted Debug ring buffer (excludes `terminal.data`).
     func openClawRecentEvents() -> [JSONValue]
+
+    /// Gateway edge/proxy HTTP access headers (e.g. Cloudflare Access / Tailscale / Nous) for authenticated web surfaces and downloads.
+    var openClawAccessHeaders: [String: String] { get }
+}
+
+nonisolated extension OpenClawNativeRPC {
+    var openClawAccessHeaders: [String: String] { [:] }
 }
 
 nonisolated extension GatewayClient {
@@ -189,5 +196,10 @@ nonisolated extension GatewayClient {
     /// Current OpenClaw handshake metadata when connected via `OpenClawNativeRPC`.
     var openClawHandshakeInfo: OpenClawHandshakeInfo? {
         (self as? any OpenClawNativeRPC)?.openClawHandshake
+    }
+
+    /// Configured HTTP access headers for gateway HTTP/WebView/download routes.
+    var openClawHTTPHeaders: [String: String] {
+        (self as? any OpenClawNativeRPC)?.openClawAccessHeaders ?? [:]
     }
 }
