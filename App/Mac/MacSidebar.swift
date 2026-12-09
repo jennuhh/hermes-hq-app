@@ -189,6 +189,9 @@ final class MacSidebar: UIView {
     /// line, an empty section's hint), the icon column's centre (faces, icons, New Bot's +) and the name column
     /// (`MacBotsRail.nameLeading`). At the trailing end, chevrons, counts and "Working…" end `edgeInset` in.
     static var contentLeading: CGFloat { iconLeading + iconColumn / 2 - MacBotsRail.rowFace / 2 }
+    /// Leading inset of project rows nested under Sessions: aligned with the parent icon's centre (one nested step
+    /// past `iconLeading`, rather than `MacBotsRail.nameLeading`) so folder and project names keep generous room.
+    static var projectRowIndent: CGFloat { (iconLeading + iconColumn / 2).rounded() }
     static let edgeInset: CGFloat = MacCanvas.selectionInset   // [breathing-room] as the leading side
     /// The nearest half point, the finest step UIKit lays out on here.
     static func half(_ value: CGFloat) -> CGFloat { (value * 2).rounded() / 2 }
@@ -3088,6 +3091,7 @@ private final class MacSidebarProjectRow: UIControl {
         super.init(frame: .zero)
         isAccessibilityElement = true
         accessibilityLabel = title
+        toolTip = title
         switch kind {
         case .allChats: accessibilityIdentifier = "mac-sidebar.sessions.allChats"
         case .project(let key): accessibilityIdentifier = "mac-sidebar.sessions.project.\(key)"
@@ -3121,7 +3125,7 @@ private final class MacSidebarProjectRow: UIControl {
         addSubview(titleLabel)
         addSubview(badgeLabel)
 
-        let indent = MacBotsRail.nameLeading
+        let indent = MacSidebar.projectRowIndent
         let iconSide = dp(15)
         NSLayoutConstraint.activate([
             glyphView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: indent),
@@ -3132,7 +3136,7 @@ private final class MacSidebarProjectRow: UIControl {
             emojiLabel.centerXAnchor.constraint(equalTo: glyphView.centerXAnchor),
             emojiLabel.centerYAnchor.constraint(equalTo: glyphView.centerYAnchor),
 
-            titleLabel.leadingAnchor.constraint(equalTo: glyphView.trailingAnchor, constant: dp(8)),
+            titleLabel.leadingAnchor.constraint(equalTo: glyphView.trailingAnchor, constant: dp(7)),
             titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: badgeLabel.leadingAnchor, constant: -dp(6)),
 
@@ -3158,6 +3162,7 @@ private final class MacSidebarProjectRow: UIControl {
         self.ready = ready
         if titleLabel.text != title { titleLabel.text = title }
         accessibilityLabel = title
+        toolTip = title
         recolor()
     }
 
