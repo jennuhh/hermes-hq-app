@@ -217,6 +217,14 @@ nonisolated enum ModelNames {
         .caseInsensitive
     )
     private static let headerTierWord = rx(#"^(?:pro|max|mini|nano|air|lite|plus|ultra|codex|\d+(?:\.\d+)?b)$"#, .caseInsensitive)
+    /// A bare release number after "GPT" ("6", "6.2"), and the words after it that say what a model does rather than
+    /// what it is called, so "GPT 4 Vision" keeps its family.
+    private static let headerVersionWord = rx(#"^\d+(?:\.\d+)?$"#)
+    private static let headerNameWord = rx(#"^[a-z]{3,}$"#, .caseInsensitive)
+    private static let headerRoleWord = rx(
+        #"^(?:vision|audio|realtime|search|transcribe|tts|image|omni|chat|api|deep|research|high|medium|low|oss)$"#,
+        .caseInsensitive
+    )
     private static let redundantVendorPairs: [(String, Set<String>)] = [
         ("meta", ["llama"]),
         ("nvidia", ["llama", "nemotron"]),
@@ -243,7 +251,7 @@ nonisolated enum ModelNames {
     /// Examples: "deepseek-v4.1-flash-0731-abliterated" → "DeepSeek V4.1",
     /// "Qwen/Qwen3-235B-A22B-Instruct-2507-FP8" → "Qwen3 235B",
     /// "nvidia/Llama-3.1-Nemotron-Ultra-253B-Instruct-Abliterated" → "Nemotron Ultra",
-    /// "gemini-2.5-pro" → "Gemini 2.5 Pro", "claude-opus-4-6[1m]" → "Opus 4.6".
+    /// "gemini-2.5-pro" → "Gemini 2.5 Pro", "claude-opus-4-6[1m]" → "Opus 4.6", "gpt-6.2-sol" → "Sol 6.2".
     static func headerBadgeName(_ model: String, provider: String = "") -> String {
         if let own = ProviderPrefs.active.modelName(provider: provider, model: model)
             ?? ProviderPrefs.active.modelName(anyProvider: model) {
@@ -268,6 +276,14 @@ nonisolated enum ModelNames {
             if redundantVendorPairs.contains(where: { $0.0 == first && $0.1.contains(where: { second.hasPrefix($0) }) }) {
                 words.removeFirst()
             }
+        }
+
+        // A GPT model with a name of its own leads with it, the way Claude's do: the provider logo beside the badge
+        // already says GPT, and the name is the part that tells one model from the next (a tester, 2026-12-09:
+        // "gpt-6.2-sol" read "GPT 6.2", "gpt-6-luna" read "GPT 6"). "GPT 6.2 Sol" → "Sol 6.2".
+        if words.count > 2, words[0].lowercased() == "gpt", Rx.matches(headerVersionWord, words[1]),
+           Rx.matches(headerNameWord, words[2]), !Rx.matches(headerTierWord, words[2]), !Rx.matches(headerRoleWord, words[2]) {
+            words = [words[2], words[1]] + words.dropFirst(3)
         }
 
         // Promote a well-known derivative brand embedded after its base model ("Llama 3.1 Nemotron Ultra 253B" → "Nemotron Ultra").
