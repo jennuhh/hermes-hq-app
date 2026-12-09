@@ -430,7 +430,13 @@ final class MediaPageController: UIViewController, UIScrollViewDelegate {
         guard let image = imageView.image, image.size.width > 0, image.size.height > 0, scroll.bounds.width > 0,
               scroll.bounds.height > 0 else { return }
         fitted = true
+        // Reset zoom bounds before returning to 1×: a cached thumbnail smaller than the viewport leaves
+        // `minimumZoomScale > 1`, which otherwise clamps `zoomScale = 1` and shrinks `imageView.bounds`
+        // when `frame` is set for the full-size image.
+        scroll.minimumZoomScale = 1
+        scroll.maximumZoomScale = 1
         scroll.zoomScale = 1
+        imageView.transform = .identity
         imageView.frame = CGRect(origin: .zero, size: image.size)
         scroll.contentSize = image.size
         let fit = min(scroll.bounds.width / image.size.width, scroll.bounds.height / image.size.height)
@@ -438,6 +444,7 @@ final class MediaPageController: UIViewController, UIScrollViewDelegate {
         scroll.maximumZoomScale = fit * 5
         scroll.zoomScale = fit
         center()
+        scroll.contentOffset = CGPoint(x: -scroll.contentInset.left, y: -scroll.contentInset.top)
     }
 
     private func center() {
