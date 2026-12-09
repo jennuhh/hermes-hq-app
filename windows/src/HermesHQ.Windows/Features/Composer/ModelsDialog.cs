@@ -1,5 +1,8 @@
 using Hermes.Core.Composer;
 using Hermes.Core.Net;
+using Hermes.Core.Settings;
+using HermesHQ.Features.Settings;
+using HermesHQ.Shell;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -25,8 +28,24 @@ internal static class ModelsDialog
     public static async Task ShowAsync(XamlRoot root, ChatComposer c, IModelSwitchUi ui, string? query)
     {
         var dispatcher = DispatcherQueue.GetForCurrentThread();
+        var glass = LiquidGlass.IsActive;
+        var dark = ThemeService.Dark;
         var dialog = new ContentDialog { Title = "Models", CloseButtonText = "Done", DefaultButton = ContentDialogButton.Close };
         var search = new TextBox { PlaceholderText = "Search Models", Text = query ?? "" };
+        if (glass)
+        {
+            dialog.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.Dialog, dark);
+            dialog.BorderBrush = LiquidGlass.PrismaticRimBrush(dark, accent: true);
+            dialog.BorderThickness = new Thickness(1.25);
+            dialog.CornerRadius = new CornerRadius(20);
+            dialog.Resources["ContentDialogTopOverlay"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            dialog.Resources["ContentDialogSeparatorBorderBrush"] = LiquidGlass.SoftDividerBrush(dark);
+
+            search.CornerRadius = new CornerRadius(14);
+            search.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.Chip, dark);
+            search.BorderBrush = LiquidGlass.BubbleRimBrush(dark, mine: false);
+            search.BorderThickness = new Thickness(1);
+        }
         AutomationProperties.SetName(search, "Search Models");
         var list = new StackPanel();
         var strip = new StackPanel { Spacing = 10, Margin = new Thickness(0, 8, 0, 0) };
@@ -159,6 +178,17 @@ internal static class ModelsDialog
             Grid.SetColumn(star, 3);
             grid.Children.Add(star);
             var button = Ui.Row(grid, (_, _) => Pick(m));
+            if (glass)
+            {
+                button.CornerRadius = new CornerRadius(12);
+                if (words.Current)
+                {
+                    button.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.ModelChip, dark);
+                    button.BorderBrush = LiquidGlass.BubbleRimBrush(dark, mine: true);
+                    button.BorderThickness = new Thickness(1);
+                }
+                LiquidGlass.AttachSpring(button, 1.012f, 0.985f);
+            }
             var a11yName = chip != null ? $"{words.AccessibleName}, {chip.Label}" : words.AccessibleName;
             AutomationProperties.SetName(button, a11yName);
             button.IsEnabled = !c.Offline;
@@ -178,9 +208,21 @@ internal static class ModelsDialog
             var rows = new StackPanel();
             var card = new Border
             {
-                Child = rows, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1),
-                Background = Ui.Res<Brush>("CardBackgroundFillColorDefaultBrush"), BorderBrush = Ui.Res<Brush>("CardStrokeColorDefaultBrush"),
+                Child = rows,
+                CornerRadius = new CornerRadius(glass ? 16 : 12),
+                BorderThickness = new Thickness(1),
+                Background = glass
+                    ? LiquidGlass.BackdropBrush(LiquidGlassKind.Chip, dark)
+                    : Ui.Res<Brush>("CardBackgroundFillColorDefaultBrush"),
+                BorderBrush = glass
+                    ? LiquidGlass.BubbleRimBrush(dark, mine: false)
+                    : Ui.Res<Brush>("CardStrokeColorDefaultBrush"),
             };
+            if (glass)
+            {
+                card.Shadow = new ThemeShadow();
+                card.Translation = new System.Numerics.Vector3(0, 0, 10);
+            }
             strip.Children.Add(card);
 
             // Thinking … High · Thinks hard, and the lit step bar under it (MacModelSettingsFoot relabel(),
@@ -239,7 +281,7 @@ internal static class ModelsDialog
                     _ = c.SetReasoningAsync(level, ui).ContinueWith(t => { _ = t.Exception; if (!closed) dispatcher.TryEnqueue(Redraw); });
                 };
                 rows.Children.Add(bar);
-                rows.Children.Add(Line(horizontal: true));
+                rows.Children.Add(Line(horizontal: true, glass, dark));
             }
 
             // Fast | YOLO.
@@ -254,7 +296,7 @@ internal static class ModelsDialog
                     if (on != input.FastOn) _ = c.SetFastAsync(on, ui).ContinueWith(t => { _ = t.Exception; if (!closed) dispatcher.TryEnqueue(Redraw); });
                 });
             halves.Children.Add(fast);
-            var upright = Line(horizontal: false);
+            var upright = Line(horizontal: false, glass, dark);
             Grid.SetColumn(upright, 1);
             halves.Children.Add(upright);
             var yolo = SwitchHalf("\uEA18", ModelSettingsFoot.YoloName, ModelSettingsFoot.YoloId, input.Yolo, warning: input.Yolo,
@@ -275,7 +317,7 @@ internal static class ModelsDialog
             Grid.SetColumn(yolo, 2);
             halves.Children.Add(yolo);
             rows.Children.Add(halves);
-            rows.Children.Add(Line(horizontal: true));
+            rows.Children.Add(Line(horizontal: true, glass, dark));
 
             // Approval Mode … all Ivy chats ……… [Smart ⌄]
             rows.Children.Add(ApprovalRow(input, enabled, stops));
@@ -343,6 +385,20 @@ internal static class ModelsDialog
                 Content = ModelSettingsFoot.ApprovalValue(mode), Flyout = flyout, IsEnabled = enabled.Approvals, VerticalAlignment = VerticalAlignment.Center,
                 TabIndex = 4, IsTabStop = stops.Contains(FootStop.Approvals),
             };
+            if (glass)
+            {
+                var presenterStyle = new Style(typeof(FlyoutPresenter));
+                presenterStyle.Setters.Add(new Setter(Control.BackgroundProperty, LiquidGlass.BackdropBrush(LiquidGlassKind.Dialog, dark)));
+                presenterStyle.Setters.Add(new Setter(Control.BorderBrushProperty, LiquidGlass.PrismaticRimBrush(dark, accent: true)));
+                presenterStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1.2)));
+                presenterStyle.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(16)));
+                flyout.FlyoutPresenterStyle = presenterStyle;
+
+                button.CornerRadius = new CornerRadius(12);
+                button.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.ModelChip, dark);
+                button.BorderBrush = LiquidGlass.BubbleRimBrush(dark, mine: true);
+                button.BorderThickness = new Thickness(1);
+            }
             AutomationProperties.SetAutomationId(button, ModelSettingsFoot.ApprovalsId);
             AutomationProperties.SetName(button, ModelSettingsFoot.ApprovalTitle);
             AutomationProperties.SetItemStatus(button, ModelSettingsFoot.ApprovalAccessibleValue(mode, bot));
@@ -440,9 +496,13 @@ internal static class ModelsDialog
     }
 
     /// The card's hairlines: across between its rows, upright between Fast and YOLO.
-    private static FrameworkElement Line(bool horizontal) => new Microsoft.UI.Xaml.Shapes.Rectangle
+    private static FrameworkElement Line(bool horizontal, bool glass = false, bool dark = false) => new Microsoft.UI.Xaml.Shapes.Rectangle
     {
-        Fill = Ui.Res<Brush>("DividerStrokeColorDefaultBrush"),
+        Fill = glass
+            ? (horizontal
+                ? LiquidGlass.SoftDividerBrush(dark)
+                : new SolidColorBrush(ThemeService.ToColor(dark ? Rgba.White.Alpha(0.14) : Rgba.Hex(0xCBBCE8, 0.36))))
+            : Ui.Res<Brush>("DividerStrokeColorDefaultBrush"),
         Height = horizontal ? 1 : double.NaN, Width = horizontal ? double.NaN : 1,
         Margin = horizontal ? new Thickness(14, 0, 0, 0) : new Thickness(0, 8, 0, 8),
     };

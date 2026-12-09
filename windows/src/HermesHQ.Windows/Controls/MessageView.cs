@@ -577,8 +577,8 @@ public sealed partial class MessageView : ContentControl
             box.Background = HermesHQ.Shell.LiquidGlass.BackdropBrush(
                 mine ? HermesHQ.Shell.LiquidGlassKind.UserBubble : HermesHQ.Shell.LiquidGlassKind.AssistantBubble,
                 dark);
-            box.BorderBrush = HermesHQ.Shell.LiquidGlass.PrismaticRimBrush(dark, accent: mine);
-            box.BorderThickness = new Thickness(1.35);
+            box.BorderBrush = HermesHQ.Shell.LiquidGlass.BubbleRimBrush(dark, mine);
+            box.BorderThickness = new Thickness(1.0);
             box.Padding = mine ? new Thickness(16, 10, 16, 10) : new Thickness(20, 14, 20, 14);
             box.CornerRadius = new CornerRadius(Math.Max(20, ChatBubbles.MessageCorner(state)));
             box.Shadow = new ThemeShadow();

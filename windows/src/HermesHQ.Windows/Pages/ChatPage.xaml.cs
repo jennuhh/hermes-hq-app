@@ -73,8 +73,9 @@ public sealed partial class ChatPage : Page
 
         if (glass)
         {
-            HeaderBar.BorderThickness = new Thickness(0);
-            HeaderBar.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.Header, dark);
+            HeaderBar.BorderThickness = new Thickness(0, 0, 0, 1);
+            HeaderBar.Background = LiquidGlass.SoftHeaderBrush(dark);
+            HeaderBar.BorderBrush = LiquidGlass.SoftDividerBrush(dark);
             TitleText.Foreground = new SolidColorBrush(Features.Settings.ThemeService.ToColor(
                 dark ? Rgba.Hex(0xF0E9FA) : Rgba.Hex(0x342A4A)));
 
@@ -87,12 +88,21 @@ public sealed partial class ChatPage : Page
             ComposerBox.Translation = new System.Numerics.Vector3(0, 0, 22);
             LiquidGlass.AttachCursorGlint(ComposerBox, ComposerRow, dark, new CornerRadius(20), enabled: true);
 
-            ComposerModel.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.Chip, dark);
-            ComposerModel.BorderBrush = LiquidGlass.PrismaticRimBrush(dark);
-            ComposerModel.BorderThickness = new Thickness(1);
-            ComposerModel.CornerRadius = new CornerRadius(14);
+            ComposerModel.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.ModelChip, dark);
+            ComposerModel.BorderBrush = LiquidGlass.PrismaticRimBrush(dark, accent: true);
+            ComposerModel.BorderThickness = new Thickness(1.2);
+            ComposerModel.CornerRadius = new CornerRadius(16);
+            ComposerModel.Padding = new Thickness(12, 5, 12, 5);
+            ComposerModel.Shadow = new ThemeShadow();
+            ComposerModel.Translation = new System.Numerics.Vector3(0, 0, 10);
             ComposerModel.Foreground = new SolidColorBrush(Features.Settings.ThemeService.ToColor(
-                dark ? Rgba.Hex(0xDFD5F8) : Rgba.Hex(0x4A3D6B)));
+                dark ? Rgba.Hex(0xEAE2FF) : Rgba.Hex(0x3D2E60)));
+            ComposerModel.Resources["ButtonBackgroundPointerOver"] = new SolidColorBrush(Features.Settings.ThemeService.ToColor(
+                dark ? Rgba.Hex(0x5B4792, 0.56) : Rgba.Hex(0xDECFFD, 0.52)));
+            ComposerModel.Resources["ButtonBackgroundPressed"] = new SolidColorBrush(Features.Settings.ThemeService.ToColor(
+                dark ? Rgba.Hex(0x4E3C80, 0.64) : Rgba.Hex(0xD3C0FA, 0.58)));
+            ComposerModel.Resources["ButtonBorderBrushPointerOver"] = LiquidGlass.PrismaticRimBrush(dark, accent: true);
+            ComposerModel.Resources["ButtonBorderBrushPressed"] = LiquidGlass.BubbleRimBrush(dark, mine: true);
             LiquidGlass.AttachSpring(ComposerModel, 1.035f, 0.95f);
 
             SendButton.Background = new SolidColorBrush(Features.Settings.ThemeService.ToColor(
@@ -107,6 +117,7 @@ public sealed partial class ChatPage : Page
         {
             HeaderBar.BorderThickness = new Thickness(0, 0, 0, 1);
             HeaderBar.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            HeaderBar.BorderBrush = ThemeBrushes.Get("CardStrokeColorDefaultBrush");
             TitleText.ClearValue(TextBlock.ForegroundProperty);
             LiquidGlass.AttachCursorGlint(ComposerBox, ComposerRow, dark, default, enabled: false);
 
@@ -122,8 +133,16 @@ public sealed partial class ChatPage : Page
 
             ComposerModel.Background = ThemeBrushes.Get("SubtleFillColorSecondaryBrush");
             ComposerModel.BorderThickness = new Thickness(0);
+            ComposerModel.CornerRadius = new CornerRadius(14);
+            ComposerModel.Padding = new Thickness(10, 4, 10, 4);
+            ComposerModel.Shadow = null;
+            ComposerModel.Translation = default;
             ComposerModel.ClearValue(Control.BorderBrushProperty);
             ComposerModel.ClearValue(Control.ForegroundProperty);
+            ComposerModel.Resources.Remove("ButtonBackgroundPointerOver");
+            ComposerModel.Resources.Remove("ButtonBackgroundPressed");
+            ComposerModel.Resources.Remove("ButtonBorderBrushPointerOver");
+            ComposerModel.Resources.Remove("ButtonBorderBrushPressed");
 
             SendButton.ClearValue(Control.BackgroundProperty);
             SendButton.ClearValue(Control.BorderBrushProperty);

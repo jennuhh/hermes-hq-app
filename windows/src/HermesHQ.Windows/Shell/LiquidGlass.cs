@@ -22,6 +22,8 @@ public enum LiquidGlassKind
     UserBubble,
     AssistantBubble,
     Chip,
+    ModelChip,
+    Dialog,
 }
 
 /// Native WinUI 3 Liquid Glass surface & interaction helpers: live GPU backdrop blur (`AcrylicBrush`),
@@ -84,7 +86,13 @@ public static class LiquidGlass
             (LiquidGlassKind.AssistantBubble, true) => (Color.FromArgb(255, 0x26, 0x1F, 0x3E), 0.40, 0.58, Color.FromArgb(255, 0x2A, 0x23, 0x42)),
 
             (LiquidGlassKind.Chip, false) => (Colors.White, 0.28, 0.62, Color.FromArgb(255, 0xF6, 0xF1, 0xFE)),
-            _ => (Color.FromArgb(255, 0x3F, 0x33, 0x66), 0.38, 0.56, Color.FromArgb(255, 0x3A, 0x30, 0x59)),
+            (LiquidGlassKind.Chip, true) => (Color.FromArgb(255, 0x3F, 0x33, 0x66), 0.38, 0.56, Color.FromArgb(255, 0x3A, 0x30, 0x59)),
+
+            (LiquidGlassKind.ModelChip, false) => (Color.FromArgb(255, 0xE6, 0xD9, 0xFC), 0.36, 0.62, Color.FromArgb(255, 0xEF, 0xE7, 0xFD)),
+            (LiquidGlassKind.ModelChip, true) => (Color.FromArgb(255, 0x4A, 0x39, 0x7A), 0.46, 0.56, Color.FromArgb(255, 0x3E, 0x30, 0x66)),
+
+            (LiquidGlassKind.Dialog, false) => (Color.FromArgb(255, 0xF8, 0xF4, 0xFE), 0.52, 0.78, Color.FromArgb(255, 0xF6, 0xF1, 0xFD)),
+            _ => (Color.FromArgb(255, 0x22, 0x1B, 0x38), 0.62, 0.72, Color.FromArgb(255, 0x20, 0x1A, 0x34)),
         };
 
         return new AcrylicBrush
@@ -121,6 +129,96 @@ public static class LiquidGlass
             rim.GradientStops.Add(new GradientStop { Offset = 1.00, Color = ThemeService.ToColor(Rgba.Hex(accent ? 0xA88BE6u : 0xBDA9E8u, accent ? 0.58 : 0.48)) });
         }
         return rim;
+    }
+
+    public static LinearGradientBrush BubbleRimBrush(bool dark, bool mine)
+    {
+        var rim = new LinearGradientBrush
+        {
+            StartPoint = new global::Windows.Foundation.Point(0.5, 0.0),
+            EndPoint = new global::Windows.Foundation.Point(0.5, 1.0),
+        };
+        if (dark)
+        {
+            if (mine)
+            {
+                rim.GradientStops.Add(new GradientStop { Offset = 0.00, Color = ThemeService.ToColor(Rgba.Hex(0xDECFFF, 0.30)) });
+                rim.GradientStops.Add(new GradientStop { Offset = 0.48, Color = ThemeService.ToColor(Rgba.Hex(0x9F84DE, 0.16)) });
+                rim.GradientStops.Add(new GradientStop { Offset = 1.00, Color = ThemeService.ToColor(Rgba.Hex(0x160F29, 0.36)) });
+            }
+            else
+            {
+                rim.GradientStops.Add(new GradientStop { Offset = 0.00, Color = ThemeService.ToColor(Rgba.White.Alpha(0.26)) });
+                rim.GradientStops.Add(new GradientStop { Offset = 0.48, Color = ThemeService.ToColor(Rgba.White.Alpha(0.10)) });
+                rim.GradientStops.Add(new GradientStop { Offset = 1.00, Color = ThemeService.ToColor(Rgba.Hex(0x140D26, 0.38)) });
+            }
+        }
+        else
+        {
+            if (mine)
+            {
+                rim.GradientStops.Add(new GradientStop { Offset = 0.00, Color = ThemeService.ToColor(Rgba.Hex(0xF6F0FF, 0.44)) });
+                rim.GradientStops.Add(new GradientStop { Offset = 0.48, Color = ThemeService.ToColor(Rgba.Hex(0xCBB7F5, 0.26)) });
+                rim.GradientStops.Add(new GradientStop { Offset = 1.00, Color = ThemeService.ToColor(Rgba.Hex(0x9E84D9, 0.34)) });
+            }
+            else
+            {
+                rim.GradientStops.Add(new GradientStop { Offset = 0.00, Color = ThemeService.ToColor(Rgba.White.Alpha(0.56)) });
+                rim.GradientStops.Add(new GradientStop { Offset = 0.48, Color = ThemeService.ToColor(Rgba.Hex(0xE8E0F7, 0.24)) });
+                rim.GradientStops.Add(new GradientStop { Offset = 1.00, Color = ThemeService.ToColor(Rgba.Hex(0xC2B2E6, 0.30)) });
+            }
+        }
+        return rim;
+    }
+
+    public static LinearGradientBrush SoftHeaderBrush(bool dark)
+    {
+        var mist = new LinearGradientBrush
+        {
+            StartPoint = new global::Windows.Foundation.Point(0.5, 0.0),
+            EndPoint = new global::Windows.Foundation.Point(0.5, 1.0),
+        };
+        if (dark)
+        {
+            mist.GradientStops.Add(new GradientStop { Offset = 0.00, Color = ThemeService.ToColor(Rgba.Hex(0x1D1730, 0.62)) });
+            mist.GradientStops.Add(new GradientStop { Offset = 0.55, Color = ThemeService.ToColor(Rgba.Hex(0x1B152C, 0.30)) });
+            mist.GradientStops.Add(new GradientStop { Offset = 0.88, Color = ThemeService.ToColor(Rgba.Hex(0x1A152B, 0.06)) });
+            mist.GradientStops.Add(new GradientStop { Offset = 1.00, Color = Colors.Transparent });
+        }
+        else
+        {
+            mist.GradientStops.Add(new GradientStop { Offset = 0.00, Color = ThemeService.ToColor(Rgba.Hex(0xFCF9FF, 0.56)) });
+            mist.GradientStops.Add(new GradientStop { Offset = 0.55, Color = ThemeService.ToColor(Rgba.Hex(0xFAF6FF, 0.28)) });
+            mist.GradientStops.Add(new GradientStop { Offset = 0.88, Color = ThemeService.ToColor(Rgba.Hex(0xFAF6FF, 0.06)) });
+            mist.GradientStops.Add(new GradientStop { Offset = 1.00, Color = Colors.Transparent });
+        }
+        return mist;
+    }
+
+    public static LinearGradientBrush SoftDividerBrush(bool dark)
+    {
+        var edge = new LinearGradientBrush
+        {
+            StartPoint = new global::Windows.Foundation.Point(0.0, 0.5),
+            EndPoint = new global::Windows.Foundation.Point(1.0, 0.5),
+        };
+        if (dark)
+        {
+            edge.GradientStops.Add(new GradientStop { Offset = 0.00, Color = Colors.Transparent });
+            edge.GradientStops.Add(new GradientStop { Offset = 0.15, Color = ThemeService.ToColor(Rgba.White.Alpha(0.14)) });
+            edge.GradientStops.Add(new GradientStop { Offset = 0.50, Color = ThemeService.ToColor(Rgba.Hex(0xB69CEB, 0.22)) });
+            edge.GradientStops.Add(new GradientStop { Offset = 0.85, Color = ThemeService.ToColor(Rgba.White.Alpha(0.14)) });
+            edge.GradientStops.Add(new GradientStop { Offset = 1.00, Color = Colors.Transparent });
+        }
+        else
+        {
+            edge.GradientStops.Add(new GradientStop { Offset = 0.00, Color = Colors.Transparent });
+            edge.GradientStops.Add(new GradientStop { Offset = 0.15, Color = ThemeService.ToColor(Rgba.Hex(0xFFFFFF, 0.36)) });
+            edge.GradientStops.Add(new GradientStop { Offset = 0.50, Color = ThemeService.ToColor(Rgba.Hex(0xCFC0EE, 0.34)) });
+            edge.GradientStops.Add(new GradientStop { Offset = 0.85, Color = ThemeService.ToColor(Rgba.Hex(0xFFFFFF, 0.36)) });
+            edge.GradientStops.Add(new GradientStop { Offset = 1.00, Color = Colors.Transparent });
+        }
+        return edge;
     }
 
     public static void AttachSpring(FrameworkElement target, float hoverScale = 1.024f, float pressScale = 0.965f)
