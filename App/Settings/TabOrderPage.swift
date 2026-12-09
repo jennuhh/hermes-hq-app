@@ -7,11 +7,13 @@
 import SwiftUI
 
 struct TabOrderPage: View {
-    /// [kanban-tab-one] The gateway whose Kanban Tab choice the page shows (nil: no picker).
+    /// [kanban-tab-one] The gateway whose tab layout and Kanban Tab choice the page shows (nil: global fallback, no picker).
     var account: GatewayAccount?
     /// [kanban-tab-one] Opened from a search for the picker: the list scrolls to it and marks it a moment.
     var revealKanban = false
-    @State private var shown = TabOrder.tabs
+    /// Follows gateway switches while Settings › Tabs stays open.
+    @State private var currentAccount: GatewayAccount?
+    @State private var shown: [TabChoice]
     #if targetEnvironment(macCatalyst)
     @State private var botsInSidebar = MacSidebar.botsInSidebar   // [bots-place]
     @State private var pinnedOnly = MacSidebar.pinnedOnly         // [pinned-only]
@@ -31,10 +33,12 @@ struct TabOrderPage: View {
     init(account: GatewayAccount? = nil, revealKanban: Bool = false) {
         self.account = account
         self.revealKanban = revealKanban
+        _currentAccount = State(initialValue: account)
+        _shown = State(initialValue: TabOrder.tabs(for: account?.id))
         _kanban = State(initialValue: Self.kanbanChoice(account))
     }
 
-    private var isOpenClaw: Bool { account?.isOpenClaw == true }
+    private var isOpenClaw: Bool { currentAccount?.isOpenClaw == true }
 
     var body: some View {
         let pages = Self.pageChoices()
@@ -86,6 +90,16 @@ struct TabOrderPage: View {
             }.hqMacSettingsRowInsets() }
             .settingsList()
             .environment(\.editMode, .constant(.active))
+            .onReceive(NotificationCenter.default.publisher(for: .hqGatewayDidSwitch)) { note in
+                let next = (note.object as? GatewayAccount) ?? MainTabController.current?.services.account
+                currentAccount = next
+                shown = TabOrder.tabs(for: next?.id)
+                kanban = Self.kanbanChoice(next)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: TabOrder.didChange)) { note in
+                if let accountId = note.object as? String, accountId != currentAccount?.id { return }
+                shown = TabOrder.tabs(for: currentAccount?.id)
+            }
             .task {
                 // [kanban-tab-one] A beat for the push to land before the list scrolls, then the mark for a moment.
                 guard revealKanban, kanban != nil else { return }
@@ -173,7 +187,7 @@ struct TabOrderPage: View {
             .accessibilityIdentifier("tab-order.plan-usage")
             .onReceive(NotificationCenter.default.publisher(for: SidebarUsageStore.shownChanged)) { _ in planUsage = SidebarUsageStore.shown }
 
-            if let account, let kanban {
+            if let account = currentAccount, let kanban {
                 let choice = Binding(get: { kanban }, set: { (value: KanbanTabOverride) in
                     Haptics.play(.selection)
                     KanbanTabOverride.set(value, for: account)
@@ -228,7 +242,7 @@ struct TabOrderPage: View {
     /// doesn't). Drawn as the Settings root drew it: the Menu over the row on the iPhone and iPad (#107).
     @ViewBuilder
     private var kanbanSection: some View {
-        if let account, let kanban {
+        if let account = currentAccount, let kanban {
             let choice = Binding(get: { kanban }, set: { (value: KanbanTabOverride) in
                 Haptics.play(.selection)
                 KanbanTabOverride.set(value, for: account)
@@ -352,8 +366,8 @@ struct TabOrderPage: View {
 
     private func save(_ next: [TabChoice]) {
         Haptics.play(.selection)
-        TabOrder.tabs = next
-        shown = TabOrder.tabs
+        TabOrder.setTabs(next, for: currentAccount?.id)
+        shown = TabOrder.tabs(for: currentAccount?.id)
     }
 
     private func row(_ tab: TabChoice, pages: [PageChoice], isOn: Bool, enabled: Bool) -> some View {

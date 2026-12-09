@@ -114,6 +114,8 @@ nonisolated enum TabChoice: Hashable, Sendable {
 
 nonisolated enum TabOrder {
     static let key = "hqn.tabOrder"
+    /// Per-gateway prefix (`hqn.tabOrder.<account.id>`): each gateway keeps its own bar / sidebar layout on this device.
+    static let accountPrefix = "hqn.tabOrder."
     static let didChange = Notification.Name("hqn.tabOrder.changed")
     /// The tabs before More. With More that is five, all the bar holds before iOS adds a More of its own.
     static let barLimit = 4
@@ -129,24 +131,69 @@ nonisolated enum TabOrder {
     }
     static let defaultTabs: [TabChoice] = HQTab.movable.map(TabChoice.main)
 
-    /// The tabs the bar shows, in its order (More not counted).
+    static func key(for accountId: String) -> String { accountPrefix + accountId }
+
+    /// The tabs the bar shows when no gateway is specified (the legacy global key).
     static var tabs: [TabChoice] {
-        get { tabs(in: .standard) }
-        set { if set(newValue, in: .standard) { NotificationCenter.default.post(name: didChange, object: nil) } }
+        get { tabs(for: nil, in: .standard) }
+        set { setTabs(newValue, for: nil) }
     }
 
     static func tabs(in defaults: UserDefaults) -> [TabChoice] {
-        guard let stored = defaults.array(forKey: key) else { return defaultTabs }
+        tabs(for: nil, in: defaults)
+    }
+
+    /// The tabs the bar shows for `accountId`, in its order (More not counted). Falls back to the legacy global key
+    /// (or `-hqn.tabOrder` launch argument) when this gateway has no layout of its own yet.
+    static func tabs(for accountId: String?, in defaults: UserDefaults = .standard) -> [TabChoice] {
+        let stored: [Any]?
+        if let accountId, !accountId.isEmpty, let accountStored = defaults.array(forKey: key(for: accountId)) {
+            stored = accountStored
+        } else {
+            stored = defaults.array(forKey: key)
+        }
+        guard let stored else { return defaultTabs }
         return normalized(stored.compactMap { $0 as? String }.compactMap(TabChoice.init(key:)))
+    }
+
+    /// Stores `tabs` for `accountId` in `.standard` and notifies observers when what the bar shows changed.
+    static func setTabs(_ tabs: [TabChoice], for accountId: String?) {
+        if set(tabs, for: accountId, in: .standard) {
+            NotificationCenter.default.post(name: didChange, object: accountId)
+        }
     }
 
     /// Stores `tabs` (the default is stored as nothing); answers whether what the bar shows changed.
     @discardableResult
     static func set(_ tabs: [TabChoice], in defaults: UserDefaults) -> Bool {
+        set(tabs, for: nil, in: defaults)
+    }
+
+    /// Stores `tabs` for `accountId` (as nothing when it matches `defaultTabs` and no legacy global key would shadow it);
+    /// answers whether what the bar shows for this gateway changed.
+    @discardableResult
+    static func set(_ tabs: [TabChoice], for accountId: String?, in defaults: UserDefaults = .standard) -> Bool {
         let next = normalized(tabs)
-        let before = self.tabs(in: defaults)
-        if next == defaultTabs { defaults.removeObject(forKey: key) } else { defaults.set(next.map(\.key), forKey: key) }
+        let before = self.tabs(for: accountId, in: defaults)
+        if let accountId, !accountId.isEmpty {
+            let accountKey = key(for: accountId)
+            if next == defaultTabs, defaults.object(forKey: key) == nil {
+                defaults.removeObject(forKey: accountKey)
+            } else {
+                defaults.set(next.map(\.key), forKey: accountKey)
+            }
+        } else {
+            if next == defaultTabs { defaults.removeObject(forKey: key) } else { defaults.set(next.map(\.key), forKey: key) }
+        }
         return next != before
+    }
+
+    /// Clears the legacy global tab order and every per-gateway tab order (for `-HQDebugResetTabs`).
+    static func resetAll(in defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key)
+        for existing in defaults.dictionaryRepresentation().keys where existing.hasPrefix(accountPrefix) {
+            defaults.removeObject(forKey: existing)
+        }
     }
 
     /// Each tab once, in the given order, at most `limit`; Bots leads when neither Bots nor Sessions is left (chats open

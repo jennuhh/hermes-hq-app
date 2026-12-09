@@ -428,7 +428,7 @@ final class PagesTabs {
         guard let jobsNav else { return [] }
         var out: [UIViewController] = [jobsNav]
         let kind: KanbanAvailability = availability == .on ? .on : .absent
-        if account?.isOpenClaw == true || !TabOrder.tabs.contains(.main(.workspace)) {
+        if account?.isOpenClaw == true || !TabOrder.tabs(for: account?.id).contains(.main(.workspace)) {
             // [customtabs] Hidden (or not supported on OpenClaw): drop tab 3.
             tab3Nav = nil
             tab3Kind = nil
@@ -489,7 +489,7 @@ final class PagesTabs {
     /// [customtabs] The More pages Settings › Tabs made tabs, in its order, while More has their row (a page this
     /// gateway lacks has none, and comes back as a tab when it does).
     private func pageTabs() -> [UIViewController] {
-        var chosen = TabOrder.tabs.compactMap { tab -> String? in
+        var chosen = TabOrder.tabs(for: account?.id).compactMap { tab -> String? in
             if case .page(let id) = tab, id != workspaceRowID { return id }
             return nil
         }
@@ -629,7 +629,7 @@ final class PagesTabs {
             }
         }
         var workspace: [MoreRow] = []
-        let shown = TabOrder.tabs
+        let shown = TabOrder.tabs(for: account?.id)
         // [customtabs] A hidden Jobs tab, and a hidden Kanban or Artifacts tab, are pages in More.
         if !shown.contains(.main(.jobs)), jobsStore != nil {
             workspace.append(MoreRow(id: "jobs", title: "Jobs", symbol: "calendar.badge.clock", image: nil,

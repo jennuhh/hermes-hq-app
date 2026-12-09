@@ -757,7 +757,7 @@ final class MacSidebar: UIView {
     /// `PagesTabs.isTool` the sidebar still drew it in Tools, now first under the heading, with Move to Places again.
     func isTool(_ controller: UIViewController) -> Bool {
         guard tabs?.pages?.isTool(controller) == true else { return false }
-        return TabChoice(tag: controller.tabBarItem.tag).map { !TabOrder.tabs.contains($0) } ?? true
+        return TabChoice(tag: controller.tabBarItem.tag).map { !TabOrder.tabs(for: tabs?.services.account?.id).contains($0) } ?? true
     }
 
     func rebuild() {
@@ -2542,7 +2542,7 @@ extension MacSidebar: UIContextMenuInteractionDelegate, UIDragInteractionDelegat
     /// built but never shown here and the Tools keep their own order, so neither counts (with Bots first in the list,
     /// its missing superview cancelled every drop).
     private var dropRows: [Row] {
-        let order = TabOrder.tabs
+        let order = TabOrder.tabs(for: tabs?.services.account?.id)
         return rows.filter { row in
             guard row.superview != nil, !row.isTool, let choice = row.controller.flatMap({ TabChoice(tag: $0.tabBarItem.tag) }) else { return false }
             return order.contains(choice)

@@ -31,9 +31,9 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     private var openClawSideChatModels: [String: OpenClawSideChatModel] = [:]
 
     override func setViewControllers(_ viewControllers: [UIViewController]?, animated: Bool) {
-        // [taborder] Every set goes in the owner's order (Settings › Tabs), whoever builds the list.
+        // [taborder] Every set goes in the owner's order for this gateway (Settings › Tabs), whoever builds the list.
         builtTabs = viewControllers ?? []
-        let shown = TabOrder.arranged(builtTabs, tabs: TabOrder.tabs) { $0.tabBarItem.tag }
+        let shown = TabOrder.arranged(builtTabs, tabs: TabOrder.tabs(for: services.account?.id)) { $0.tabBarItem.tag }
         lendHiddenLists(shown: shown)
         #if targetEnvironment(macCatalyst)
         // [mac-layout] The sidebar's Tools (More's working pages) aren't in Settings › Tabs: they follow the places,
@@ -75,13 +75,7 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         #if DEBUG
         // [customtabs] `-HQDebugResetTabs YES`: UI tests start from the default tabs (not the argument's own key, which
         // would hold the tabs for the whole run).
-        if UserDefaults.standard.bool(forKey: "HQDebugResetTabs") { UserDefaults.standard.removeObject(forKey: TabOrder.key) }
-        #endif
-        #if targetEnvironment(macCatalyst)
-        // [mac] Mac polish #6: Settings saved as a sidebar place (Add to Sidebar offered it) is dropped: on the Mac it is
-        // a window of its own. Before the tabs are made, so nothing listens for the change yet.
-        let settingsPlace = TabChoice.page(PagesTabs.settingsRowID)
-        if TabOrder.tabs.contains(settingsPlace) { TabOrder.tabs = TabOrder.tabs.filter { $0 != settingsPlace } }
+        if UserDefaults.standard.bool(forKey: "HQDebugResetTabs") { TabOrder.resetAll() }
         #endif
         installTabs(fresh: false)
         restoreLaunchChat()          // [restore] the last chat, over the list it was opened from
@@ -161,8 +155,15 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     /// search, collapsed sections and anything else held for the old account go with them) and the selected tab stays.
     func installTabs(fresh: Bool) {
         let selected = fresh ? selectedIndex : 0
-        #if targetEnvironment(macCatalyst)
         let selectedTag = fresh ? selectedViewController?.tabBarItem.tag : nil
+        #if targetEnvironment(macCatalyst)
+        // [mac] Mac polish #6: Settings saved as a sidebar place (Add to Sidebar offered it) is dropped for this gateway:
+        // on the Mac it is a window of its own.
+        let settingsPlace = TabChoice.page(PagesTabs.settingsRowID)
+        let currentOrder = TabOrder.tabs(for: services.account?.id)
+        if currentOrder.contains(settingsPlace) {
+            _ = TabOrder.set(currentOrder.filter { $0 != settingsPlace }, for: services.account?.id)
+        }
         #endif
         // A switch made from More › Settings › Gateway lands back on that page (MEM gateway-switcher: "a switch must land
         // on the page it was made from"); the Settings pages read the new gateway when they show.
@@ -222,12 +223,9 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         if fresh {
             pages?.skipRestore()
             pages?.adoptMoreStack(carried)
-            #if targetEnvironment(macCatalyst)
-            // [mac-sidebar] The place by what it is: the tab controller's five children are not the sidebar's order.
+            // Keep the tab by what it is (each gateway can have its own tab bar layout, and on the Mac the tab
+            // controller's five children are not the sidebar's order).
             if let tag = selectedTag, let place = placedTab(tagged: tag) { show(place) } else { selectedIndex = min(selected, (viewControllers?.count ?? 1) - 1) }
-            #else
-            selectedIndex = min(selected, (viewControllers?.count ?? 1) - 1)
-            #endif
             // Both lists listen from the start (as `viewDidLoad` does at launch).
             botsViewController.loadViewIfNeeded()
             sessionsViewController.loadViewIfNeeded()
@@ -406,7 +404,8 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
 
     /// Settings › Tabs changed: the stacks again, in the new order and with the page tabs now chosen, the tab on show
     /// kept (a tab hidden while on show leaves its place to More, where its page now is).
-    @objc private func tabOrderChanged() {
+    @objc private func tabOrderChanged(_ note: Notification) {
+        if let accountId = note.object as? String, accountId != services.account?.id { return }
         guard !builtTabs.isEmpty else { return }
         let shown = selectedViewController
         let before = placedTabs

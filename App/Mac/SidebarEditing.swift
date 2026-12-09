@@ -32,8 +32,14 @@ import UIKit
     /// cannot add to the sidebar" (as on 2026-11-09: "I don't see tasks or tiles as options to add"). The Tools are
     /// offered again, after the rest and marked `fromTools` (the menu lists them under "From Tools"). Bots stays out:
     /// Bots in Sidebar decides where it is.
+    private static var accountId: String? { MainTabController.current?.services.account?.id }
+    private static var currentTabs: [TabChoice] {
+        get { TabOrder.tabs(for: accountId) }
+        set { TabOrder.setTabs(newValue, for: accountId) }
+    }
+
     static func addable() -> [Place] {
-        let shown = TabOrder.tabs
+        let shown = currentTabs
         let isOpenClaw = MainTabController.current?.pages?.account?.isOpenClaw == true
         let mains = HQTab.movable.map(TabChoice.main).filter {
             !shown.contains($0) && !($0 == .main(.bots) && isTool($0)) && !(isOpenClaw && $0 == .main(.workspace))
@@ -69,7 +75,7 @@ import UIKit
 
     /// The place a More row opens, when it can be in the sidebar: a hidden Jobs or Kanban/Artifacts tab, or a page.
     static func choice(forMoreRow id: String) -> TabChoice? {
-        let shown = TabOrder.tabs
+        let shown = currentTabs
         if id == "jobs" { return shown.contains(.main(.jobs)) ? nil : .main(.jobs) }
         if let pages = MainTabController.current?.pages, id == pages.workspaceRowID, !shown.contains(.main(.workspace)) {
             return .main(.workspace)
@@ -79,16 +85,16 @@ import UIKit
     }
 
     static func add(_ choice: TabChoice) {
-        guard !TabOrder.tabs.contains(choice) else { return }
+        guard !currentTabs.contains(choice) else { return }
         AppLog.note("mac", "sidebar: added \(choice.key)")
-        TabOrder.tabs = TabOrder.tabs + [choice]
+        currentTabs = currentTabs + [choice]
     }
 
     static func remove(_ choice: TabChoice) {
-        let tabs = TabOrder.tabs
+        let tabs = currentTabs
         guard TabOrder.canHide(choice, from: tabs) else { return }
         AppLog.note("mac", "sidebar: removed \(choice.key)")
-        TabOrder.tabs = tabs.filter { $0 != choice }
+        currentTabs = tabs.filter { $0 != choice }
     }
 
     /// [sidebar-divider] A page added to the sidebar (More's, from Add to Sidebar or Settings › Tabs), not one of the
@@ -107,7 +113,7 @@ import UIKit
     /// under the places in an order of their own, outside `TabOrder.tabs`. With them counted, Move Down on the last
     /// place and a drop at the end did nothing, and Move Up on the first place swapped it with the unseen Bots.
     private static var shown: [TabChoice] {
-        let order = TabOrder.tabs
+        let order = currentTabs
         let placed = MainTabController.current?.placedTabs.compactMap { TabChoice(tag: $0.tabBarItem.tag) } ?? order
         return placed.filter { (!MacSidebar.botsInSidebar || $0 != .main(.bots)) && order.contains($0) }
     }
@@ -143,12 +149,12 @@ import UIKit
     }
 
     private static func place(_ choice: TabChoice, beside neighbour: TabChoice, after: Bool) {
-        var tabs = TabOrder.tabs
+        var tabs = currentTabs
         guard let from = tabs.firstIndex(of: choice) else { return }
         tabs.remove(at: from)
         guard let at = tabs.firstIndex(of: neighbour) else { return }
         tabs.insert(choice, at: after ? at + 1 : at)
-        TabOrder.tabs = tabs
+        currentTabs = tabs
     }
 
     // MARK: Menus
@@ -156,7 +162,7 @@ import UIKit
     /// A row's Control-click: Move Up, Move Down, Remove from Sidebar (not for the only list left: chats open there),
     /// then what the sidebar's own menu offers. More (`choice` nil) has only the latter.
     static func rowMenu(for choice: TabChoice?) -> UIMenu {
-        guard let choice, TabOrder.tabs.contains(choice) else { return spaceMenu() }
+        guard let choice, currentTabs.contains(choice) else { return spaceMenu() }
         let up = UIAction(title: "Move Up", image: UIImage(systemName: "arrow.up"),
                           attributes: canMove(choice, by: -1) ? [] : .disabled) { _ in move(choice, by: -1) }
         let down = UIAction(title: "Move Down", image: UIImage(systemName: "arrow.down"),
@@ -168,7 +174,7 @@ import UIKit
             ]))
         }
         groups.append(UIMenu(options: .displayInline, children: [up, down]))
-        if TabOrder.canHide(choice, from: TabOrder.tabs) {
+        if TabOrder.canHide(choice, from: currentTabs) {
             groups.append(UIMenu(options: .displayInline, children: [
                 UIAction(title: "Remove from Sidebar", image: UIImage(systemName: "minus.circle")) { _ in remove(choice) },
             ]))
@@ -192,7 +198,7 @@ import UIKit
         let settings = UIAction(title: "Sidebar Settings…", image: UIImage(systemName: "gearshape")) { _ in openSettings() }
         // [bots-place] The bots in the sidebar, or a Bots row whose list opens beside it (while Bots is a place).
         var view: [UIMenuElement] = []
-        if TabOrder.tabs.contains(.main(.bots)) {
+        if currentTabs.contains(.main(.bots)) {
             view.append(UIAction(title: "Bots in Sidebar", state: MacSidebar.botsInSidebar ? .on : .off) { _ in
                 MacSidebar.botsInSidebar.toggle()
             })
