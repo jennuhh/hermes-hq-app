@@ -206,7 +206,7 @@ final class ApprovalDockCard: UIView {
         icon.image = UIImage(systemName: a.expired ? "clock" : "checkmark.shield",
                              withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(15), weight: .medium))
         icon.tintColor = a.expired ? ChatPalette.label3 : ChatPalette.tint
-        titleLabel.font = HQFont.system(ofSize: HQFont.preferred(.subheadline).pointSize, weight: .semibold)
+        titleLabel.font = HQFont.face(ofSize: HQFont.preferred(.subheadline).pointSize, weight: .semibold)
         titleLabel.textColor = ChatPalette.label
         titleLabel.text = Self.title(a)
         countLabel.font = PromptFonts.tabular(.caption2, category)
