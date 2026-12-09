@@ -3136,7 +3136,7 @@ private final class MacSidebarProjectRow: UIControl {
             emojiLabel.centerXAnchor.constraint(equalTo: glyphView.centerXAnchor),
             emojiLabel.centerYAnchor.constraint(equalTo: glyphView.centerYAnchor),
 
-            titleLabel.leadingAnchor.constraint(equalTo: glyphView.trailingAnchor, constant: dp(7)),
+            titleLabel.leadingAnchor.constraint(equalTo: glyphView.trailingAnchor, constant: dp(6)),
             titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: badgeLabel.leadingAnchor, constant: -dp(6)),
 
