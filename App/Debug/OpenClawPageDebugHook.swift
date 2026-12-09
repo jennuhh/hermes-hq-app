@@ -1,0 +1,131 @@
+// DEBUG-only launch hook: one OpenClaw page on screen straight after launch, for pictures of every page in both looks
+// (scripts/openclaw-look-shots.sh). Compiled out of Release. It needs an OpenClaw account (the stand-in gateway,
+// scripts/fixtures/openclaw-gateway.py, signed in through SIMCTL_CHILD_HQN_SIGNIN_URL + …_OPENCLAW_TOKEN).
+//
+// - `-HQDebugOpenClawPage <route>`  the page, by its route id in App/Settings/SettingsNavigator+OpenClaw.swift
+//                                   (`openclaw:models`, or just `models`). Pages that have no route of their own:
+//                                   `worktrees`, `cloud-workers` (the Systems family opened on that page), `usage`
+//                                   (More › Usage), `jobs` (the first job's page; `jobs-list` the Jobs tab),
+//                                   `sessions` (Session Tools for the main chat), `session-groups` (the Session Groups
+//                                   sheet), `agent-files` (= `files`)
+// - `-HQDebugOpenClawTab <title>`   …and pick the tab with that name on it ("Devices", "Run history"). Any `OCTabs`
+//                                   bar that has a tab of that name takes it, once. Several names, split by commas,
+//                                   reach tabs inside tabs ("Sources,Wiki")
+// - `-HQDebugOpenClawShot <path>`   [mac] …and write the window as a PNG to that path once the page has had
+//                                   `-HQDebugOpenClawShotDelay <s>` (default 6) to load (the Mac has no `simctl io`)
+
+#if DEBUG
+import SwiftUI
+import UIKit
+
+@MainActor
+enum OpenClawPageDebugHook {
+    private static var defaults: UserDefaults { .standard }
+
+    static var route: String? {
+        guard let raw = defaults.string(forKey: "HQDebugOpenClawPage"), !raw.isEmpty else { return nil }
+        return raw.hasPrefix("openclaw:") ? String(raw.dropFirst("openclaw:".count)) : raw
+    }
+
+    // MARK: Tabs
+
+    private static var wantedTabs: [String] = (UserDefaults.standard.string(forKey: "HQDebugOpenClawTab") ?? "")
+        .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
+    private static var takenBars: Set<String> = []
+
+    /// The tab a bar should start on, when `-HQDebugOpenClawTab` names one of its tabs. Each bar is asked once.
+    static func wantedTab<Tab: Hashable>(among tabs: [Tab], bar identifier: String, title: (Tab) -> String) -> Tab? {
+        guard route != nil, !wantedTabs.isEmpty, !takenBars.contains(identifier) else { return nil }
+        guard let tab = tabs.first(where: { wantedTabs.contains(title($0).lowercased()) }) else { return nil }
+        takenBars.insert(identifier)
+        return tab
+    }
+
+    // MARK: Opening
+
+    static func applyAfterLaunch(_ root: MainTabController) {
+        guard let route else { return }
+        Task { @MainActor in
+            // Signed in to an OpenClaw gateway, its bots listed and the tabs on screen (an environment sign-in is late).
+            for _ in 0..<120 {
+                if let app = root.services as? AppModel, app.account?.isOpenClaw == true, app.gateway != nil,
+                   app.botsLoaded, !app.bots.isEmpty, root.view.window != nil { break }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            try? await Task.sleep(for: .seconds(1))
+            await open(route, root: root)
+            shootIfAsked(root)
+        }
+    }
+
+    private static func open(_ route: String, root: MainTabController) async {
+        guard let app = root.services as? AppModel, let client = app.gateway, let account = app.account, account.isOpenClaw else {
+            AppLog.note("debug", "openclaw page \(route): no OpenClaw account")
+            return
+        }
+        if route == "jobs" || route == "jobs-list" {
+            root.select(.jobs)
+            guard route == "jobs" else { return }
+            for _ in 0..<40 {
+                if let jobs = (root.selectedViewController as? UINavigationController)?.viewControllers.first as? JobsViewController,
+                   let job = jobs.store.jobs.first {
+                    jobs.openDetail(job.key)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            return
+        }
+        if route == "session-groups" {
+            let model = OpenClawGroupsManagerModel(client: client, onChanged: {})
+            let sheet = UIHostingController(rootView: HQScaledRoot(OpenClawGroupsManagerSheet(model: model)))
+            sheet.modalPresentationStyle = .formSheet
+            root.select(.sessions)
+            root.present(sheet, animated: false)
+            return
+        }
+        let page: UIViewController? = switch route {
+        case "worktrees": OpenClawSystemsWorktreesScreen.make(client: client, account: account, initialTab: .worktrees)
+        case "cloud-workers": OpenClawSystemsWorktreesScreen.make(client: client, account: account, initialTab: .workers)
+        case "usage": MarketplaceAnywhere.context(app).flatMap { MorePages.factories["usage"]?($0) }
+        case "sessions":
+            OpenClawSessionWorkspaceScreen.make(client: client, account: account, sessionKey: client.openClawDefaultSessionKey,
+                                                title: app.bots.first?.name ?? "Main")
+        case "agent-files": SettingsNavigator.openClawPage("openclaw:files", app: app)
+        default: SettingsNavigator.openClawPage("openclaw:" + route, app: app)
+        }
+        guard let page else {
+            AppLog.note("debug", "openclaw page \(route): no such page")
+            return
+        }
+        page.navigationItem.largeTitleDisplayMode = .never
+        // On More's stack, as a tap on the page's row puts it; with no More tab, on the stack in front.
+        root.select(.more)
+        if let stack = root.selectedViewController as? UINavigationController {
+            stack.popToRootViewController(animated: false)
+            stack.pushViewController(page, animated: false)
+        } else {
+            let stack = UINavigationController(rootViewController: page)
+            stack.modalPresentationStyle = .fullScreen
+            root.present(stack, animated: false)
+        }
+    }
+
+    /// [mac] `-HQDebugOpenClawShot <path>`: the window as a PNG, then the app quits (a picture run, one page a launch).
+    private static func shootIfAsked(_ root: MainTabController) {
+        guard let path = defaults.string(forKey: "HQDebugOpenClawShot"), !path.isEmpty else { return }
+        let wait = defaults.object(forKey: "HQDebugOpenClawShotDelay") != nil ? defaults.double(forKey: "HQDebugOpenClawShotDelay") : 6
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(wait))
+            guard let window = root.view.window else { return }
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let url = URL(fileURLWithPath: path)
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? image.pngData()?.write(to: url)
+            AppLog.note("debug", "openclaw page shot written")
+        }
+    }
+}
+#endif

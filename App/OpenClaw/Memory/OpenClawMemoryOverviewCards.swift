@@ -100,9 +100,10 @@ struct OpenClawMemoryOverviewCards: View {
         let hero = self.hero
         let fill: Color = hero.tone == .accent ? OCColor.accent : (hero.tone == .neutral ? Color.hqLabel3 : hero.tone.color)
         return HStack(alignment: .center, spacing: dp(14)) {
+            // White on the coloured disc in both looks (hqOnTint turned black on the coral in dark).
             Image(systemName: "book.closed")
                 .font(Font.hq(.title2))
-                .foregroundStyle(Color.hqOnTint)
+                .foregroundStyle(Color.white)
                 .frame(width: dp(56), height: dp(56))
                 .background(fill, in: Circle())
                 .accessibilityHidden(true)
@@ -126,6 +127,13 @@ struct OpenClawMemoryOverviewCards: View {
         .padding(.horizontal, dp(16))
         .padding(.vertical, dp(16))
         .frame(maxWidth: .infinity, alignment: .leading)
+        // In the look the hero carries a soft glow of its state's colour from the disc's side (the mockup's coral wash).
+        .background {
+            if OCLook.on, hero.tone != .neutral {
+                LinearGradient(colors: [fill.opacity(0.18), fill.opacity(0.04), fill.opacity(0)],
+                               startPoint: .leading, endPoint: .trailing)
+            }
+        }
         .ocCardBack()
         .accessibilityIdentifier("openclaw.memory.hero")
     }

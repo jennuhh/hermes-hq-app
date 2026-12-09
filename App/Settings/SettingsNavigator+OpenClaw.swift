@@ -21,13 +21,10 @@ extension SettingsNavigator {
         }
     }
 
-    static func openOpenClawRoot(_ id: String, router: SettingsRouter) -> Bool {
-        guard let app = router.services as? AppModel,
-              let client = app.gateway,
-              let account = app.account,
-              account.isOpenClaw else { return false }
-
-        let page: UIViewController? = switch id {
+    /// The page behind an `openclaw:` route id (nil for an unknown id, or when no OpenClaw gateway is signed in).
+    static func openClawPage(_ id: String, app: AppModel) -> UIViewController? {
+        guard let client = app.gateway, let account = app.account, account.isOpenClaw else { return nil }
+        return switch id {
         case "openclaw:models": OpenClawModelsScreen.make(client: client, account: account)
         case "openclaw:search": OpenClawWebSearchScreen.make(client: client, account: account)
         case "openclaw:config": OpenClawConfigScreen.make(client: client, account: account)
@@ -60,8 +57,10 @@ extension SettingsNavigator {
         case "openclaw:files": OpenClawAgentFilesScreen.make(client: client, account: account, bots: app.bots)
         default: nil
         }
+    }
 
-        guard let page else { return false }
+    static func openOpenClawRoot(_ id: String, router: SettingsRouter) -> Bool {
+        guard let app = router.services as? AppModel, let page = openClawPage(id, app: app) else { return false }
         page.navigationItem.largeTitleDisplayMode = .never
         router.push(page)
         return true

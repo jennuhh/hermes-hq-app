@@ -831,9 +831,10 @@ struct OpenClawPluginsView: View {
     private var wide: Bool { sizeClass == .regular }
 
     var body: some View {
-        OCPage("Plugins", subtitle: "Extend your Claw with tools") {
-            if DeviceWord.isMac { OCPluginsHeadActions(model: model) }
-        } content: {
+        OCPage {
+            OCHubHead(title: "Plugins", subtitle: "Extend your Claw with tools", learnMore: { model.openDocs() }) {
+                if DeviceWord.isMac { OCPluginsHeadActions(model: model) }
+            }
             OCSkillsHubTabs(current: .plugins) { model.openHub($0) }
             OCSearchField("Search plugins", text: $model.searchQuery)
                 .submitLabel(.search)
@@ -872,8 +873,6 @@ private struct OCPluginsHeadActions: View {
     var model: OpenClawPluginsModel
 
     var body: some View {
-        Button("Learn more") { model.openDocs() }
-            .ocButton(.ghost)
         if model.mayMutate {
             Button("Refresh Plugin Registry") { Task { await model.refreshAllPlugins() } }
                 .ocButton()
@@ -896,60 +895,20 @@ private struct OCPluginsFilterChips: View {
     var body: some View {
         OCChipFlow {
             ForEach(OpenClawPluginsModel.CatalogIntent.allCases) { intent in
-                OCPluginsFilterChip(title: intent.label, systemImage: intent.symbol,
-                                    isOn: model.selectedCategory == nil && model.selectedIntent == intent) {
+                OCHubFilterChip(title: intent.label, systemImage: intent.symbol,
+                                chosen: model.selectedCategory == nil && model.selectedIntent == intent) {
                     model.pick(intent: intent)
                 }
             }
             ForEach(model.categories) { category in
-                OCPluginsFilterChip(title: category.label, systemImage: OCPluginsSymbols.category(category.id),
-                                    isOn: model.selectedCategory == category.id) {
+                OCHubFilterChip(title: category.label, systemImage: OCPluginsSymbols.category(category.id),
+                                chosen: model.selectedCategory == category.id) {
                     model.pick(category: category.id)
                 }
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("openclaw.plugins.filters")
-    }
-}
-
-private struct OCPluginsFilterChip: View {
-    var title: String
-    var systemImage: String
-    var isOn: Bool
-    var action: () -> Void
-
-    var body: some View {
-        let look = OCLook.on
-        let shape = look ? AnyShape(RoundedRectangle(cornerRadius: OCLook.radius(.small), style: .continuous)) : AnyShape(Capsule())
-        Button {
-            Haptics.play(.selection)
-            action()
-        } label: {
-            HStack(spacing: dp(4)) {
-                Image(systemName: systemImage).accessibilityHidden(true)
-                Text(title).lineLimit(1)
-            }
-            .font(Font.hq(.caption).weight(isOn ? .semibold : .regular))
-            .foregroundStyle(ink(look))
-            .padding(.horizontal, dp(10))
-            .frame(minHeight: dp(DeviceWord.isMac ? 24 : 30))
-            .background(fill(look), in: shape)
-            .overlay { if look { shape.stroke(isOn ? OCColor.strongEdge : OCColor.edge, lineWidth: HQShape.hairline) } }
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
-
-    private func ink(_ look: Bool) -> Color {
-        if look { return isOn ? Color.hqLabel : Color.hqLabel2 }
-        return isOn ? Color.hqOnTint : Color.hqLabel
-    }
-
-    private func fill(_ look: Bool) -> Color {
-        if look { return isOn ? OCColor.inset : Color.clear }
-        return isOn ? OCColor.accent : OCColor.inset
     }
 }
 
@@ -971,6 +930,39 @@ enum OCPluginsSymbols {
         if s.contains("gateway") { return "server.rack" }
         if s.contains("security") { return "lock" }
         return "tag"
+    }
+
+    /// A plugin card's own picture, from the words in its id and name, then from its catalog categories; the
+    /// puzzle piece when nothing says more.
+    static func plugin(id: String, name: String, categories: [String] = []) -> String {
+        let s = "\(id) \(name)".lowercased()
+        let table: [(words: [String], symbol: String)] = [
+            (["calendar", "schedule", "cron"], "calendar"),
+            (["mail", "inbox", "imap", "smtp"], "envelope"),
+            (["telegram"], "paperplane"),
+            (["whatsapp", "signal", "imessage", "sms", "slack", "discord", "matrix", "chat", "messag"], "bubble.left.and.bubble.right"),
+            (["phone", "call", "voice", "speech", "tts", "talk"], "mic"),
+            (["board", "kanban", "task", "todo"], "checklist"),
+            (["github", "gitlab", "git", "code", "repo"], "chevron.left.forwardslash.chevron.right"),
+            (["browser", "web", "search", "fetch", "http"], "globe"),
+            (["memory", "notes", "wiki", "knowledge"], "book"),
+            (["file", "drive", "storage", "docs"], "folder"),
+            (["image", "photo", "camera", "video", "media"], "photo"),
+            (["map", "location", "weather"], "map"),
+            (["music", "audio", "podcast"], "music.note"),
+            (["home", "light", "device"], "house"),
+            (["database", "sql", "sheet", "table"], "tablecells"),
+            (["security", "auth", "vault", "secret"], "lock"),
+            (["model", "provider", "llm"], "brain"),
+            (["terminal", "shell", "exec", "runtime"], "terminal"),
+            (["gateway", "server", "proxy"], "server.rack"),
+        ]
+        if let hit = table.first(where: { row in row.words.contains(where: { s.contains($0) }) }) { return hit.symbol }
+        for slug in categories {
+            let symbol = category(slug)
+            if symbol != "tag" { return symbol }
+        }
+        return "puzzlepiece.extension"
     }
 }
 
@@ -1238,6 +1230,7 @@ enum OCPluginsState {
 /// The shell every plugin card shares: tile, name, a grey line, a control at the right, then what the card adds.
 private struct OCPluginsCardShell<Source: View, Trailing: View, Foot: View>: View {
     var name: String
+    var symbol = "puzzlepiece.extension"
     var open: () -> Void
     @ViewBuilder var source: Source
     @ViewBuilder var trailing: Trailing
@@ -1246,7 +1239,7 @@ private struct OCPluginsCardShell<Source: View, Trailing: View, Foot: View>: Vie
     var body: some View {
         VStack(alignment: .leading, spacing: dp(8)) {
             HStack(alignment: .center, spacing: dp(10)) {
-                OCPluginsTile()
+                OCPluginsTile(systemName: symbol)
                 VStack(alignment: .leading, spacing: dp(1)) {
                     Text(name)
                         .font(Font.hq(.subheadline).weight(.semibold))
@@ -1273,14 +1266,16 @@ private struct OCPluginsCardShell<Source: View, Trailing: View, Foot: View>: Vie
     }
 }
 
-/// An installed plugin: its switch and its menu on the card, its state under them.
+/// An installed plugin: its switch on the card, its state under it. The other actions (details, update, reload,
+/// uninstall) are on a long press or a right click, and on the page a tap opens.
 private struct OCPluginsInstalledCard: View {
     var model: OpenClawPluginsModel
     var plugin: OpenClawPluginsModel.PluginRow
 
     var body: some View {
         let state = OCPluginsState.line(plugin)
-        OCPluginsCardShell(name: plugin.name, open: { Task { await model.inspect(plugin) } }) {
+        OCPluginsCardShell(name: plugin.name, symbol: OCPluginsSymbols.plugin(id: plugin.id, name: plugin.name),
+                           open: { Task { await model.inspect(plugin) } }) {
             Text([plugin.version.map { "v\($0)" }, plugin.origin].compactMap { $0 }.joined(separator: " · "))
         } trailing: {
             Toggle("Enable \(plugin.name)", isOn: Binding(
@@ -1290,7 +1285,6 @@ private struct OCPluginsInstalledCard: View {
             .labelsHidden()
             .ocSwitch()
             .disabled(!model.canMutate)
-            menu
         } foot: {
             HStack(spacing: dp(6)) {
                 OCDot(state.tone)
@@ -1302,17 +1296,6 @@ private struct OCPluginsInstalledCard: View {
         }
         .contextMenu { actions }
         .accessibilityIdentifier("openclaw.plugins.installed.\(plugin.id)")
-    }
-
-    private var menu: some View {
-        Menu { actions } label: {
-            Image(systemName: "ellipsis")
-                .font(Font.hq(.subheadline))
-                .foregroundStyle(Color.hqLabel2)
-                .frame(width: dp(28), height: dp(28))
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel("More for \(plugin.name)")
     }
 
     @ViewBuilder private var actions: some View {
@@ -1348,7 +1331,9 @@ struct OCPluginsCatalogCard: View {
     }
 
     var body: some View {
-        OCPluginsCardShell(name: item.name, open: { Task { await model.open(item) } }) {
+        OCPluginsCardShell(name: item.name,
+                           symbol: OCPluginsSymbols.plugin(id: item.id, name: item.name, categories: item.categories),
+                           open: { Task { await model.open(item) } }) {
             Text(source)
         } trailing: {
             if item.installed {
@@ -1380,7 +1365,8 @@ private struct OCPluginsAvailableCard: View {
     var plugin: OpenClawPluginsModel.PluginRow
 
     var body: some View {
-        OCPluginsCardShell(name: plugin.name, open: { Task { await model.inspect(plugin) } }) {
+        OCPluginsCardShell(name: plugin.name, symbol: OCPluginsSymbols.plugin(id: plugin.id, name: plugin.name),
+                           open: { Task { await model.inspect(plugin) } }) {
             Text("\((plugin.origin ?? "bundled").capitalized) · \(Text("Curated").foregroundStyle(OCColor.accentText))")
         } trailing: {
             if model.mayMutate {

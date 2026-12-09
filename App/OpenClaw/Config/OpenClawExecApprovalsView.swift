@@ -111,7 +111,9 @@ final class OpenClawExecApprovalsModel {
     @ObservationIgnored let client: any GatewayClient
     @ObservationIgnored let account: GatewayAccount
 
-    var tab: Tab = .pending
+    var tab: Tab = .pending { didSet { tabPicked = true } }
+    /// The tab has been picked (by the person, or by the first load below), so a later load leaves it alone.
+    @ObservationIgnored private var tabPicked = false
     var loading = false
     var saving = false
     var errorMessage: String?
@@ -208,6 +210,11 @@ final class OpenClawExecApprovalsModel {
         defer { loading = false }
 
         await loadPending()
+        // The first load with nothing waiting opens on Approvals (standing grants and the history), not on an
+        // empty Pending tab. Once a tab has been picked it stays.
+        if !tabPicked {
+            if pendingItems.isEmpty { tab = .approvals } else { tabPicked = true }
+        }
         await loadNodesAndAgents()
         await loadPolicy()
         await loadGrants()
@@ -686,14 +693,24 @@ struct OpenClawExecApprovalsView: View {
 
     private var wide: Bool { sizeClass == .regular }
 
+    /// Pending | Security Policy | Approvals. In the look, underline tabs with the waiting count beside Pending. With
+    /// it off, iOS's segments: the kit draws loose capsules whenever a count is given, so Native folds the count into
+    /// the title ("Pending 2") and passes none.
+    private var tabs: some View {
+        let look = OCLook.on
+        let waiting = model.pendingItems.count
+        let count: ((OpenClawExecApprovalsModel.Tab) -> Int?)? = look ? { $0 == .pending && waiting > 0 ? waiting : nil } : nil
+        return OCTabs(OpenClawExecApprovalsModel.Tab.allCases, selection: $model.tab, identifier: "openclaw.approvals.tabs",
+                      count: count,
+                      title: { tab in !look && tab == .pending && waiting > 0 ? "\(tab.rawValue) \(waiting.formatted())" : tab.rawValue })
+    }
+
     var body: some View {
         OCPage {
             ApprovalsHead(wide: wide, loading: model.loading) { Task { await model.load() } }
             if let notice = model.noticeMessage { OCNotice(notice, tone: .ok) }
             if let err = model.errorMessage { OCNotice(err, tone: .bad) }
-            OCTabs(OpenClawExecApprovalsModel.Tab.allCases, selection: $model.tab, identifier: "openclaw.approvals.tabs",
-                   count: { $0 == .pending && !model.pendingItems.isEmpty ? model.pendingItems.count : nil },
-                   title: { $0.rawValue })
+            tabs
             switch model.tab {
             case .pending: ApprovalsPendingTab(model: model, wide: wide)
             case .policy: ApprovalsPolicyTab(model: model, wide: wide)

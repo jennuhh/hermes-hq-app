@@ -470,10 +470,21 @@ final class OpenClawDebugModel {
     private static func prettyJSON(_ value: JSONValue) -> String {
         guard let data = try? value.encoded(),
               let obj = try? JSONSerialization.jsonObject(with: data),
-              let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) else {
+              let pretty = try? JSONSerialization.data(
+                  withJSONObject: obj, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+              ) else {
             return "{}"
         }
+        // JSONSerialization writes `"key" : value`; the web page (and everyone) writes `"key": value`. Only the
+        // separator right after a line's key changes, never text inside a value.
         return String(decoding: pretty, as: UTF8.self)
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { line -> String in
+                let start = line.firstIndex(where: { $0 != " " }) ?? line.endIndex
+                guard start < line.endIndex, line[start] == "\"", let sep = line.range(of: "\" : ") else { return String(line) }
+                return String(line[..<sep.lowerBound]) + "\": " + String(line[sep.upperBound...])
+            }
+            .joined(separator: "\n")
     }
 
     private static func compactJSON(_ value: JSONValue?) -> String {
@@ -967,7 +978,7 @@ private struct OpenClawDebugJSONBlock: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var open = false
 
-    private static let cappedLines = 9
+    private static let cappedLines = 5
     /// Colouring stops here; Copy still takes the whole text.
     private static let drawnLines = 400
 
@@ -1011,15 +1022,22 @@ private struct OpenClawDebugJSONBlock: View {
                 code(lines.prefix(open ? Self.drawnLines : Self.cappedLines), limit: nil)
                     .ocCardBack(.control, fill: OCColor.inset)
                     .onTapGesture { open.toggle() }
-                Button(open ? "Show less" : "Show all \(lines.count) lines") { open.toggle() }
-                    .ocButton(.ghost)
+                // A small link under the box, lined up with its edge (a ghost button read as a section name).
+                Button { open.toggle() } label: {
+                    Text(open ? "Show less" : "Show all \(lines.count) lines")
+                        .font(Font.hq(.caption))
+                        .foregroundStyle(OCColor.accentText)
+                        .frame(minHeight: dp(DeviceWord.isMac ? 20 : 30), alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         }
     }
 
     private func code(_ lines: ArraySlice<Substring>, limit: Int?) -> some View {
         Text(Self.colored(lines))
-            .font(Font.hqSystem(.caption, design: .monospaced))
+            .font(Font.hqSystem(sizeClass == .regular ? .caption : .caption2, design: .monospaced))
             .lineLimit(limit)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1036,17 +1054,18 @@ private struct OpenClawDebugJSONBlock: View {
             first = false
             var value = line
             let start = line.firstIndex(where: { $0 != " " }) ?? line.endIndex
-            if start < line.endIndex, line[start] == "\"", let colon = line.range(of: "\" : ") {
+            if start < line.endIndex, line[start] == "\"", let colon = line.range(of: "\": ") {
                 out.append(piece(String(line[..<colon.lowerBound]) + "\"", Color.hqGreen))
-                out.append(piece(" : ", Color.hqLabel2))
+                out.append(piece(": ", Color.hqLabel2))
                 value = line[colon.upperBound...]
             }
             let token = value.trimmingCharacters(in: CharacterSet(charactersIn: " ,"))
             let ink: Color
+            // As the web page colours them: green keys, blue numbers, the accent on true/false/null.
             if token == "true" || token == "false" || token == "null" {
-                ink = Color.hqOrange
+                ink = OCColor.accentText
             } else if Double(token) != nil {
-                ink = Color.hqTintText
+                ink = Color(uiColor: SyntaxPalette.constant)
             } else {
                 ink = Color.hqLabel
             }
@@ -1490,6 +1509,7 @@ final class OpenClawLiveWorkspaceModel {
             for session in openTerminals {
                 if let row = terminals.first(where: { $0.id == session.sessionId }) { session.agentOwned = row.agentOwned }
             }
+            openFirstTerminalIfNone()
         }
         if let br = try? await client.openClawNativeRequest("browser.request", params: .object(["method": .string("GET"), "path": .string("/")]), timeout: .seconds(10)) {
             browserRunning = br["running"]?.bool ?? false
@@ -1558,6 +1578,20 @@ final class OpenClawLiveWorkspaceModel {
         )
         session.agentOwned = t.agentOwned
         show(session)
+    }
+
+    /// The page opens on a shell, as the web page does: the first time it finds sessions and none is open here, it
+    /// brings the first one nobody else holds to the front (yours before an agent's). A shell held elsewhere still
+    /// asks before it is taken over, so with only those the page keeps its empty state. Once only, so closing every
+    /// tab leaves the strip empty.
+    @ObservationIgnored private var openedFirstTerminal = false
+
+    private func openFirstTerminalIfNone() {
+        guard !openedFirstTerminal, currentTerminalId == nil, openTerminals.isEmpty else { return }
+        let free = terminals.filter { !$0.attached }
+        guard let first = free.first(where: { !$0.agentOwned }) ?? free.first else { return }
+        openedFirstTerminal = true
+        attachToTerminal(first)
     }
 
     // MARK: Open terminals (one model per tab)
@@ -1876,6 +1910,9 @@ private struct OpenClawLiveTerminalTab: View {
         VStack(spacing: 0) {
             strip
                 .padding(.horizontal, OCLook.gutter(wide))
+            // The strip ends in a hairline, as on the web page, so the chips sit on a line rather than float.
+            OCDivider()
+                .padding(.horizontal, OCLook.gutter(wide))
                 .padding(.bottom, dp(8))
             ZStack {
                 Color(TerminalViewController.background)
@@ -1893,13 +1930,13 @@ private struct OpenClawLiveTerminalTab: View {
     }
 
     private var strip: some View {
-        HStack(spacing: dp(6)) {
+        HStack(alignment: .center, spacing: dp(6)) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: dp(6)) {
+                HStack(alignment: .center, spacing: dp(6)) {
                     ForEach(model.terminalTabs) { tab in
                         OpenClawLiveTabChip(
                             title: tab.title,
-                            systemImage: "chevron.right",
+                            systemImage: "apple.terminal",
                             badge: tab.agentOwned ? "agent" : nil,
                             status: tab.status,
                             selected: tab.id == model.currentTerminalId,
@@ -1932,7 +1969,7 @@ private struct OpenClawLiveTerminalTab: View {
             Image(systemName: symbol)
                 .font(Font.hq(.footnote).weight(.semibold))
                 .foregroundStyle(Color.hqLabel2)
-                .frame(minWidth: dp(30), minHeight: dp(30))
+                .frame(minWidth: dp(DeviceWord.isMac ? 30 : 44), minHeight: dp(DeviceWord.isMac ? 30 : 44))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -2103,7 +2140,7 @@ private struct OpenClawLiveDesktopTab: View {
     // MARK: Phone
 
     @ViewBuilder private var phoneLayout: some View {
-        HQSegmentedPicker("Source", options: sourceOptions, selection: $model.desktopSourceKind)
+        OCSeg("Source", options: sourceOptions, selection: $model.desktopSourceKind, fills: true)
             .labelsHidden()
         OCRows {
             machineRow

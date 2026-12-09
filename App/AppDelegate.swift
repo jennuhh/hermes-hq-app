@@ -628,6 +628,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
         DebugHooks.applyAfterLaunch(root)
         ThemeDebugHooks.applyAfterLaunch(root)         // [desktoplook] -HQDebugOpenTheme
         DesktopLookTourHooks.applyAfterLaunch(root)    // [desktoplook2] -HQDebugTour (screenshot tour)
+        OpenClawPageDebugHook.applyAfterLaunch(root)   // [openclaw-look] -HQDebugOpenClawPage (one page, for pictures)
         #endif
         WhatsNewCoordinator.shared.appShown(on: root, returningUser: wasReturningUser, externalLaunch: externalLaunch)
     }

@@ -9,7 +9,6 @@ import UIKit
 struct OCCloudWorkersPage: View {
     @Bindable var model: OpenClawSystemsWorktreesModel
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.openURL) private var openURL
 
     private static let docs = URL(string: "https://docs.openclaw.ai/gateway/cloud-workers")
 
@@ -19,20 +18,22 @@ struct OCCloudWorkersPage: View {
 
     var body: some View {
         let wide = sizeClass == .regular
-        OCPage("Cloud workers", subtitle: "Run agent sessions on ephemeral cloud machines instead of this gateway.", actions: {
-            if let docs = Self.docs {
-                Button("Learn more") { openURL(docs) }.ocButton(.ghost)
-            }
-        }, content: {
+        OCPage {
+            OCSystemsPageLead(title: "Cloud workers",
+                              subtitle: "Run agent sessions on ephemeral cloud machines instead of this gateway.",
+                              learnMore: Self.docs, titled: !model.standalone)
             OCSystemsFamilyHeader(model: model)
-            OCSeg("View", options: views, selection: $model.workersView)
+            // The page's own three views: the full width, as the web's pill (OCSeg hugs its labels for a choice
+            // inside a card).
+            OCSeg("View", options: views, selection: $model.workersView, fills: true)
+                .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("openclaw.cloud-workers.view")
             switch model.workersView {
             case .profiles: OCCloudProfilesView(model: model, wide: wide)
             case .pool: OCCloudPoolView(model: model, wide: wide)
             case .snapshots: OCCloudSnapshotsView(model: model, wide: wide)
             }
-        })
+        }
         .refreshable { await model.loadAll() }
         .task(id: model.workersView) {
             // The ready pool refreshes every 10 seconds while its view is on screen.
@@ -75,15 +76,28 @@ private struct OCCloudRow<Chips: View, Buttons: View>: View {
         .ocSystemsRowRoom()
     }
 
+    private var name: some View {
+        Text(title)
+            .font(mono ? OCLook.mono : Font.hq(.subheadline).weight(.semibold))
+            .foregroundStyle(Color.hqLabel)
+            .lineLimit(1)
+            .truncationMode(.middle)
+    }
+
     private var words: some View {
         VStack(alignment: .leading, spacing: dp(4)) {
-            OCChipFlow {
-                Text(title)
-                    .font(mono ? OCLook.mono : Font.hq(.subheadline).weight(.semibold))
-                    .foregroundStyle(Color.hqLabel)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                chips
+            if wide {
+                OCChipFlow {
+                    name
+                    chips
+                }
+            } else {
+                // On a phone the chip sits at the right of the name, as on the web's narrow page.
+                HStack(spacing: dp(8)) {
+                    name
+                    Spacer(minLength: 0)
+                    chips
+                }
             }
             if let facts, !facts.isEmpty {
                 Text(facts)
@@ -170,6 +184,10 @@ private struct OCCloudProfilesView: View {
             parts.append("Desktop: \(config.desktop ? "on" : "off")")
         }
         if let ready = row.readyWorkers { parts.append("Ready workers: \(ready)") }
+        if row.config == nil {
+            // Why Edit and Delete are off: the profile is advertised but has no entry in the gateway's config.
+            parts.append("Not in this gateway's config, so it can be launched but not edited here")
+        }
         return parts.joined(separator: " · ")
     }
 
@@ -264,7 +282,6 @@ private struct OCCloudSectionHead<Action: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             action
         }
-        .padding(.horizontal, dp(OCLook.on ? 2 : 16))
     }
 }
 
@@ -304,7 +321,8 @@ private struct OCCloudPoolView: View {
                 }
             }
         }
-        OCSection("Running workers", count: workers.count) {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            OCSystemsSectionHead("Running workers", count: workers.count) { EmptyView() }
             OCRows {
                 if workers.isEmpty {
                     OCHint("No worker environments reported.").ocSystemsRowRoom()

@@ -11,7 +11,7 @@ import UIKit
 enum OpenClawAgentFilesScreen {
     static func make(client: any GatewayClient, account: GatewayAccount, bots: [Bot], initialAgentId: String? = nil) -> UIViewController {
         let model = OpenClawAgentFilesModel(client: client, account: account, bots: bots, initialAgentId: initialAgentId)
-        let title = initialAgentId != nil ? "Agent Files" : "Files"
+        let title = initialAgentId != nil ? "Agent Files" : "Agents"
         let page = MorePageController(title: title, identifier: "openclaw.files.page", OpenClawAgentFilesView(model: model))
         page.retained = [model]
         model.host = page
@@ -645,6 +645,42 @@ extension OpenClawAgentFilesModel {
         push(OpenClawMemoryWikiScreen.make(client: client, account: account, bots: bots, initialAgentId: selectedAgentId))
     }
 
+    /// A narrow pane keeps the page's round Refresh and "…" in the navigation bar (agent-files.html); a wide one draws
+    /// them in the page's head, so the bar stays empty there.
+    func showBarActions(_ show: Bool) {
+        guard let host else { return }
+        guard show else {
+            host.navigationItem.rightBarButtonItems = nil
+            return
+        }
+        let refresh = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"), primaryAction: UIAction { [weak self] _ in
+            Task {
+                await self?.load()
+                await self?.loadTabData()
+            }
+        })
+        refresh.accessibilityLabel = "Refresh"
+        refresh.accessibilityIdentifier = "openclaw.files.refresh"
+        // Built each time it opens, so Default greys out for the agent that already is the default.
+        let menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+            MainActor.assumeIsolated { done(self?.barMenuItems() ?? []) }
+        }])
+        let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: menu)
+        more.accessibilityLabel = "More"
+        more.accessibilityIdentifier = "openclaw.files.more"
+        host.navigationItem.rightBarButtonItems = [more, refresh]
+    }
+
+    private func barMenuItems() -> [UIMenuElement] {
+        let makeDefault = UIAction(title: "Default", image: UIImage(systemName: "star")) { [weak self] _ in self?.openConfig() }
+        if selectedAgent?.isDefault == true { makeDefault.attributes = .disabled }
+        return [
+            UIAction(title: "New agent", image: UIImage(systemName: "plus")) { [weak self] _ in self?.openNewAgent() },
+            UIAction(title: "Copy ID", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in self?.copyAgentId() },
+            makeDefault,
+        ]
+    }
+
     func copyAgentId() {
         UIPasteboard.general.string = selectedAgentId
         Haptics.play(.success)
@@ -715,7 +751,11 @@ struct OpenClawAgentFilesView: View {
             await model.loadTabData()
         }
         .task(id: model.tab) { await model.loadTabData() }
-        .onAppear { if model.identityName.isEmpty { model.resetIdentityDraft() } }
+        .onAppear {
+            if model.identityName.isEmpty { model.resetIdentityDraft() }
+            model.showBarActions(!wide)
+        }
+        .onChange(of: wide) { _, now in model.showBarActions(!now) }
         .onChange(of: model.agentChoices) { _, _ in
             if !model.identityDirty || model.identityName.isEmpty { model.resetIdentityDraft() }
         }
@@ -759,23 +799,8 @@ struct OpenClawAgentFilesView: View {
             } label: { Image(systemName: "arrow.clockwise") }
             .ocButton(iconOnly: true)
             .accessibilityLabel("Refresh")
-        } else {
-            Menu {
-                Button { model.openNewAgent() } label: { Label("New agent", systemImage: "plus") }
-                Button { model.copyAgentId() } label: { Label("Copy ID", systemImage: "doc.on.doc") }
-                Button { model.openConfig() } label: { Label("Default", systemImage: "star") }
-                    .disabled(model.selectedAgent?.isDefault == true)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(Font.hq(.subheadline).weight(.semibold))
-                    .foregroundStyle(Color.hqLabel)
-                    .frame(width: dp(36), height: dp(36))
-                    .ocCardBack(.control)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("More")
-            .accessibilityIdentifier("openclaw.files.more")
         }
+        // A narrow pane: Refresh and "…" sit in the navigation bar (`showBarActions`).
     }
 
     // MARK: Team
@@ -800,6 +825,15 @@ struct OpenClawAgentFilesView: View {
                         }
                     }
                     .padding(.vertical, dp(1))
+                    .padding(.trailing, dp(24))
+                }
+                // The row runs on past the edge: it fades there rather than cutting a name in half.
+                .mask {
+                    HStack(spacing: 0) {
+                        Rectangle()
+                        LinearGradient(colors: [Color.hqLabel, Color.hqLabel.opacity(0)], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: dp(24))
+                    }
                 }
                 .accessibilityIdentifier("openclaw.files.agents")
             }
@@ -821,16 +855,28 @@ struct OpenClawAgentFilesView: View {
                     .font(Font.hq(.footnote).weight(on ? .semibold : .regular))
                     .foregroundStyle(on ? OCColor.accentText : Color.hqLabel)
                     .lineLimit(1)
+                // The default agent (the phone's summary card has no room for the "default" chip).
+                if agent.isDefault {
+                    Image(systemName: "star.fill")
+                        .font(Font.hq(.caption2))
+                        .foregroundStyle(Color.hqLabel3)
+                        .accessibilityHidden(true)
+                }
             }
             .padding(.leading, dp(6))
             .padding(.trailing, dp(12))
             .frame(minHeight: dp(32))
-            .background(on ? OCColor.accent.opacity(0.12) : OCColor.card, in: Capsule())
-            .overlay(Capsule().strokeBorder(on ? OCColor.accent.opacity(0.56) : OCColor.edge, lineWidth: HQShape.hairline))
+            // The look: hairline capsules on the card colour. Native: filled capsules with no edge.
+            .background(on ? OCColor.accent.opacity(OCLook.on ? 0.12 : 0.16) : (OCLook.on ? OCColor.card : OCColor.inset), in: Capsule())
+            .overlay {
+                if OCLook.on {
+                    Capsule().strokeBorder(on ? OCColor.accent.opacity(0.56) : OCColor.edge, lineWidth: HQShape.hairline)
+                }
+            }
             .contentShape(Capsule())
         }
         .ocPress()
-        .accessibilityLabel(agent.label)
+        .accessibilityLabel(agent.isDefault ? "\(agent.label), default" : agent.label)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -938,7 +984,13 @@ struct OpenClawAgentFilesView: View {
     }
 
     private var coreFilesCompact: some View {
-        OCSection("Core files", hint: coreHint) {
+        OCSection {
+            // The name and its one line sit together above the card, as on the web page.
+            VStack(alignment: .leading, spacing: dp(2)) {
+                OCLabel("Core files")
+                OCHint(coreHint)
+            }
+            .padding(.horizontal, dp(OCLook.on ? 2 : 16))
             if coreEmpty {
                 coreState
             } else {
@@ -1153,28 +1205,8 @@ private struct OpenClawAgentTeamCard: View {
     var select: () -> Void
 
     var body: some View {
-        let bot = model.bot(for: agent.id)
-        VStack(alignment: .leading, spacing: dp(8)) {
-            HStack(spacing: dp(8)) {
-                OpenClawAgentFace(model: model, agent: agent, size: 28)
-                VStack(alignment: .leading, spacing: dp(1)) {
-                    Text(agent.label).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel).lineLimit(1)
-                    if let line = model.activityLine(for: agent.id) {
-                        Text(line).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if agent.isDefault { OCChip("default", tone: .accent) }
-            }
-            if let modelName = agent.model {
-                OCChip(modelName, mono: true)
-            }
-            if let preview = bot?.preview, !preview.isEmpty {
-                Text(preview).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(compact ? 2 : 1)
-            }
-            Button("Open chat") { model.openChat(agent.id) }
-                .ocButton(.primary, fullWidth: compact)
-                .accessibilityLabel("Open chat with \(agent.label)")
+        Group {
+            if compact { compactBody } else { fullBody }
         }
         .padding(dp(12))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1191,6 +1223,59 @@ private struct OpenClawAgentTeamCard: View {
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityAction(named: "Select") { if !compact { select() } }
+    }
+
+    /// The phone's summary under the agent pills (which already name the agent): the model and when it was last
+    /// active, its last line under them, and a small Open chat at the right (agent-files.html).
+    private var compactBody: some View {
+        let bot = model.bot(for: agent.id)
+        return HStack(alignment: .center, spacing: dp(10)) {
+            VStack(alignment: .leading, spacing: dp(6)) {
+                HStack(spacing: dp(8)) {
+                    if let modelName = agent.model {
+                        OCChip(modelName, mono: true)
+                    }
+                    if let line = model.activityLine(for: agent.id) {
+                        Text(line).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
+                            .layoutPriority(1)
+                    }
+                }
+                if let preview = bot?.preview, !preview.isEmpty {
+                    Text(preview).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Open chat") { model.openChat(agent.id) }
+                .ocButton(.primary)
+                .fixedSize()
+                .accessibilityLabel("Open chat with \(agent.label)")
+        }
+    }
+
+    private var fullBody: some View {
+        let bot = model.bot(for: agent.id)
+        return VStack(alignment: .leading, spacing: dp(8)) {
+            HStack(spacing: dp(8)) {
+                OpenClawAgentFace(model: model, agent: agent, size: 28)
+                VStack(alignment: .leading, spacing: dp(1)) {
+                    Text(agent.label).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel).lineLimit(1)
+                    if let line = model.activityLine(for: agent.id) {
+                        Text(line).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if agent.isDefault { OCChip("default", tone: .accent) }
+            }
+            if let modelName = agent.model {
+                OCChip(modelName, mono: true)
+            }
+            if let preview = bot?.preview, !preview.isEmpty {
+                Text(preview).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(1)
+            }
+            Button("Open chat") { model.openChat(agent.id) }
+                .ocButton(.primary)
+                .accessibilityLabel("Open chat with \(agent.label)")
+        }
     }
 }
 

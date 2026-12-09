@@ -133,7 +133,13 @@ final class OpenClawCustodianModel {
     var loading = false
     var errorMessage: String?
 
+    /// A session's name when the gateway gives one, and the day this device started it (the picker's words).
+    var sessionLabels: [String: String] = [:]
+    var sessionDates: [String: Double] = [:]
+
     private var defaultsKey: String { "openclaw.custodian.sessions.\(account.id)" }
+    private var labelsKey: String { "openclaw.custodian.sessionLabels.\(account.id)" }
+    private var datesKey: String { "openclaw.custodian.sessionDates.\(account.id)" }
 
     init(client: any GatewayClient, account: GatewayAccount) {
         self.client = client
@@ -149,6 +155,37 @@ final class OpenClawCustodianModel {
             self.sessionIds = Array(saved.prefix(8))
             self.sessionId = self.sessionIds[0]
         }
+        sessionLabels = (UserDefaults.standard.dictionary(forKey: labelsKey) as? [String: String]) ?? [:]
+        sessionDates = (UserDefaults.standard.dictionary(forKey: datesKey) as? [String: Double]) ?? [:]
+        if saved.isEmpty { noteSessionStarted(sessionId) }
+    }
+
+    /// Remembers when this device started a session, and forgets the sessions the picker no longer holds.
+    private func noteSessionStarted(_ id: String) {
+        sessionDates[id] = Date().timeIntervalSince1970
+        sessionDates = sessionDates.filter { sessionIds.contains($0.key) }
+        sessionLabels = sessionLabels.filter { sessionIds.contains($0.key) }
+        UserDefaults.standard.set(sessionDates, forKey: datesKey)
+        UserDefaults.standard.set(sessionLabels, forKey: labelsKey)
+    }
+
+    /// The picker's words for a session: the gateway's name and the day ("Setup · today"); with no name, the day and
+    /// time this device started it; for a session from before that was kept, its short id.
+    func sessionName(_ id: String) -> String {
+        let started = sessionDates[id].map { Date(timeIntervalSince1970: $0) }
+        let day = started.map { date -> String in
+            if Calendar.current.isDateInToday(date) { return "today" }
+            if Calendar.current.isDateInYesterday(date) { return "yesterday" }
+            return date.formatted(.dateTime.month(.abbreviated).day())
+        }
+        if let label = sessionLabels[id], !label.isEmpty {
+            return day.map { "\(label) · \($0)" } ?? label
+        }
+        if let started, let day {
+            return "\(day), \(started.formatted(date: .omitted, time: .shortened))"
+        }
+        let short = id.hasPrefix("hq-custodian-") ? String(id.dropFirst("hq-custodian-".count)) : id
+        return short.isEmpty ? id : short
     }
 
     var handshake: OpenClawHandshakeInfo? { client.openClawHandshakeInfo }
@@ -215,6 +252,7 @@ final class OpenClawCustodianModel {
         sessionIds = list
         sessionId = fresh
         UserDefaults.standard.set(list, forKey: defaultsKey)
+        noteSessionStarted(fresh)
         turns = []
         activeQuestion = nil
         activeStep = nil
@@ -424,6 +462,12 @@ final class OpenClawCustodianModel {
 
     private func applyChatResponse(_ res: JSONValue) {
         sensitiveInput = res["sensitive"]?.bool ?? false
+        if let label = RosterText.trimmed(res["sessionTitle"]) ?? RosterText.trimmed(res["sessionLabel"])
+            ?? RosterText.trimmed(res["session"]?["title"]) ?? RosterText.trimmed(res["session"]?["label"]),
+           sessionLabels[sessionId] != label {
+            sessionLabels[sessionId] = label
+            UserDefaults.standard.set(sessionLabels, forKey: labelsKey)
+        }
         if let reply = RosterText.trimmed(res["reply"]) {
             if turns.last?.role != "assistant" || turns.last?.text != reply {
                 turns.append(Turn(id: UUID().uuidString, role: "assistant", text: reply, at: Date()))
@@ -501,6 +545,8 @@ struct OpenClawCustodianView: View {
     @Bindable var model: OpenClawCustodianModel
     @Environment(\.horizontalSizeClass) var sizeClass
     @State var showChanges = false
+    /// The bottom safe area the conversation was given (the tab bar, the home bar, or the keyboard).
+    @State private var bottomSafe: CGFloat = 0
 
     private static let bottomID = "openclaw.custodian.bottom"
     private var wide: Bool { sizeClass == .regular }
@@ -562,21 +608,32 @@ struct OpenClawCustodianView: View {
                 Color.clear.frame(height: 1).id(Self.bottomID)
             }
             .refreshable { await model.refreshAll() }
-            .safeAreaInset(edge: .bottom, spacing: 0) { CustodianComposer(model: model, wide: wide) }
-            .onChange(of: model.turns.count) { _, _ in proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                CustodianComposer(model: model, wide: wide).padding(.bottom, -barOverlap)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomSafe = $0 }
+            // The first words of a visit open at the top, under the head: only a conversation that grows follows its end.
+            .onChange(of: model.turns.count) { old, _ in
+                if old > 0 { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+            }
             .onChange(of: model.sending) { _, _ in proxy.scrollTo(Self.bottomID, anchor: .bottom) }
         }
+    }
+
+    /// The look's docked tab bar asks its pages to clear it, and on a phone the page can be handed more bottom room
+    /// than the bar takes (the hidden system bar's as well), which left empty page between the message box and the
+    /// bar. This is that extra room, so the box sits on the bar. Zero anywhere the room given is what the bar takes,
+    /// and with the keyboard up.
+    private var barOverlap: CGFloat {
+        guard OCLook.on, !DeviceWord.isMac, DesktopTabBar.wanted == .desktop else { return 0 }
+        let extra = bottomSafe - (DesktopTabBar.lastInset + DesktopTabBar.barHeight)
+        return extra > 0.5 && extra <= DesktopTabBar.barHeight + dp(16) ? extra : 0
     }
 }
 
 private enum CustodianMetrics {
     /// The conversation's column in a wide pane, as on the web page.
     static let column: CGFloat = 760
-
-    static func sessionName(_ id: String) -> String {
-        let short = id.hasPrefix("hq-custodian-") ? String(id.dropFirst("hq-custodian-".count)) : id
-        return short.isEmpty ? id : short
-    }
 }
 
 /// OpenClaw's mascot: a round red face with two eyes, drawn from theme colours.
@@ -654,15 +711,15 @@ private struct CustodianHead: View {
                     Task { await model.switchSession(to: sid) }
                 } label: {
                     if sid == model.sessionId {
-                        Label(CustodianMetrics.sessionName(sid), systemImage: "checkmark")
+                        Label(model.sessionName(sid), systemImage: "checkmark")
                     } else {
-                        Text(CustodianMetrics.sessionName(sid))
+                        Text(model.sessionName(sid))
                     }
                 }
             }
         } label: {
             HStack(spacing: dp(6)) {
-                Text(fill ? "Session: \(CustodianMetrics.sessionName(model.sessionId))" : CustodianMetrics.sessionName(model.sessionId))
+                Text(fill ? "Session: \(model.sessionName(model.sessionId))" : model.sessionName(model.sessionId))
                     .lineLimit(1)
                 if fill { Spacer(minLength: 0) }
                 Image(systemName: "chevron.down")
@@ -674,7 +731,7 @@ private struct CustodianHead: View {
         }
         .disabled(model.sending)
         .accessibilityLabel("Session")
-        .accessibilityValue(CustodianMetrics.sessionName(model.sessionId))
+        .accessibilityValue(model.sessionName(model.sessionId))
         .accessibilityIdentifier("openclaw.custodian.session")
     }
 }
@@ -688,11 +745,17 @@ private struct CustodianTurns: View {
     var body: some View {
         let firstEarlier = model.turns.first(where: \.earlier)?.id
         if firstEarlier == nil {
-            Button("Earlier messages") { Task { await model.loadSavedHistory() } }
-                .ocButton(.ghost)
-                .disabled(model.loading || model.sending)
-                .frame(maxWidth: .infinity)
-                .accessibilityIdentifier("openclaw.custodian.earlier")
+            // Quiet, as the "Earlier" line it turns into once the saved messages are in.
+            Button {
+                Task { await model.loadSavedHistory() }
+            } label: {
+                CustodianEarlierLine(text: "Earlier messages")
+                    .frame(minHeight: dp(28))
+                    .contentShape(Rectangle())
+            }
+            .ocPress()
+            .disabled(model.loading || model.sending)
+            .accessibilityIdentifier("openclaw.custodian.earlier")
         }
         if model.turns.isEmpty {
             HStack(alignment: .top, spacing: dp(10)) {
@@ -711,10 +774,12 @@ private struct CustodianTurns: View {
 }
 
 private struct CustodianEarlierLine: View {
+    var text = "Earlier"
+
     var body: some View {
         HStack(spacing: dp(10)) {
             OCDivider()
-            OCLabel("Earlier")
+            OCLabel(text).fixedSize()
             OCDivider()
         }
     }
@@ -854,11 +919,29 @@ private struct CustodianQuestionCard: View {
                 VStack(spacing: dp(8)) { options }
             }
             HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
-                if question.allowFreeText { OCHint("Or type your own answer below.") }
+                if question.allowFreeText {
+                    // One line beside Skip: the hint takes the row's width first.
+                    Text("Or type your own answer below.")
+                        .font(Font.hq(.caption))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .layoutPriority(1)
+                }
                 Spacer(minLength: 0)
                 if !question.skipExits {
-                    Button("Skip for now") { Task { await model.skipQuestion() } }
-                        .ocButton(.ghost)
+                    Button {
+                        Task { await model.skipQuestion() }
+                    } label: {
+                        Text("Skip for now")
+                            .font(Font.hq(.footnote).weight(.semibold))
+                            .foregroundStyle(OCLook.on ? Color.hqLabel : OCColor.accentText)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .frame(minHeight: dp(36))
+                            .contentShape(Rectangle())
+                    }
+                    .ocPress()
                         .disabled(model.sending)
                         .accessibilityIdentifier("openclaw.custodian.question.skip")
                 }
@@ -906,7 +989,9 @@ private struct CustodianOptionTile: View {
         .padding(.horizontal, dp(12))
         .padding(.vertical, dp(10))
         .frame(maxWidth: .infinity, minHeight: dp(44), alignment: .leading)
-        .ocCardBack(.control, fill: OCColor.inset)
+        // The recommended choice: a faint wash of the accent under its accent edge.
+        .background { if recommended { OCColor.accent.opacity(0.08) } }
+        .ocCardBack(.control, fill: recommended && OCLook.on ? Color.clear : OCColor.inset)
         .overlay {
             if recommended {
                 RoundedRectangle(cornerRadius: OCLook.radius(.control), style: .continuous)
@@ -1116,6 +1201,8 @@ private struct CustodianComposer: View {
                     .foregroundStyle(canSend ? Color.hqOnTint : Color.hqLabel2)
                     .frame(width: dp(30), height: dp(30))
                     .background(canSend ? OCColor.accent : OCColor.inset, in: Circle())
+                    // With nothing to send the disc still shows on the field: a hairline ring in the look.
+                    .overlay { if !canSend && OCLook.on { Circle().strokeBorder(OCColor.strongEdge, lineWidth: HQShape.hairline) } }
             }
             .buttonStyle(.plain)
             .disabled(!canSend)
@@ -1244,8 +1331,10 @@ private struct CustodianChangeBlock: View {
 enum OpenClawMeetingsLogbookScreen {
     static func make(client: any GatewayClient, account: GatewayAccount) -> UIViewController {
         let model = OpenClawMeetingsLogbookModel(client: client, account: account)
-        let page = MorePageController(title: "Meetings & Logbook", identifier: "openclaw.meetings.page", OpenClawMeetingsLogbookView(model: model))
+        // The bar names the tab in view ("Meetings", "Logbook"): the long joint name pushed the title off centre.
+        let page = MorePageController(title: model.tab.rawValue, identifier: "openclaw.meetings.page", OpenClawMeetingsLogbookView(model: model))
         page.retained = [model]
+        model.onTabChange = { [weak page] tab in page?.title = tab.rawValue }
         page.keyRefresh = { [weak model] in Task { await model?.load() } }
         page.onAppear = { [weak model] in Task { await model?.load() } }
         // Meeting capture has no page of its own in HQ yet: it opens the OpenClaw Config page.
@@ -1322,7 +1411,11 @@ final class OpenClawMeetingsLogbookModel {
     /// Opens the page that holds meeting capture's settings (set by the screen, which owns the navigation).
     @ObservationIgnored var openMeetingCapture: (() -> Void)?
 
-    var tab: Tab = .meetings
+    var tab: Tab = .meetings {
+        didSet { if tab != oldValue { onTabChange?(tab) } }
+    }
+    /// The page's bar title follows the tab.
+    @ObservationIgnored var onTabChange: ((Tab) -> Void)?
 
     // Meetings (`transcripts.*`)
     var transcriptProviders: [ProviderStatus] = []
@@ -1854,7 +1947,7 @@ struct OpenClawMeetingsLogbookView: View {
 
     @ViewBuilder private var pageContent: some View {
         if !wide {
-            HQSegmentedPicker("View", options: tabOptions, selection: $model.tab)
+            OCSeg("View", options: tabOptions, selection: $model.tab, fills: true)
                 .labelsHidden()
             Text(subtitle)
                 .font(Font.hq(.footnote))
@@ -1982,12 +2075,23 @@ private struct MeetingsCaptureChips: View {
                                tone: .bad, dot: true)
                     }
                     ForEach(model.transcriptProviders) { provider in
-                        let available = provider.availability.lowercased() == "available"
-                        OCChip("\(provider.name) · \(provider.availability.capitalized)", tone: available ? .ok : .neutral, dot: true)
+                        OCChip("\(provider.name) · \(provider.availability.capitalized)",
+                               tone: MeetingsCaptureChips.tone(provider.availability), dot: true)
                     }
                 }
             }
             .accessibilityIdentifier("openclaw.meetings.capture-status")
+        }
+    }
+
+    /// A provider that is ready to capture reads green; one that is off or broken reads amber or red; anything else
+    /// (unknown) stays grey.
+    static func tone(_ availability: String) -> OCTone {
+        switch availability.lowercased().trimmingCharacters(in: .whitespaces) {
+        case "available", "enabled", "ready", "ok", "active", "configured", "connected", "running": .ok
+        case "error", "failed", "unavailable", "broken": .bad
+        case "disabled", "missing", "not_configured", "unconfigured", "needs_setup", "stopped": .warn
+        default: .neutral
         }
     }
 }

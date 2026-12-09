@@ -11,7 +11,9 @@ struct OCPortalsPage: View {
 
     var body: some View {
         let wide = sizeClass == .regular
-        OCPage("Portals", subtitle: "Live previews from agent-run applications.", maxWidth: wide ? .infinity : 980) {
+        OCPage(maxWidth: wide ? .infinity : 980) {
+            OCSystemsPageLead(title: "Portals", subtitle: "Live previews from agent-run applications.",
+                              titled: !model.standalone)
             OCSystemsFamilyHeader(model: model)
             if model.portalsUnsupported {
                 OCCard { OCEmpty("This gateway does not support portals.", systemImage: "globe") }
@@ -94,7 +96,7 @@ private struct OCPortalsList: View {
                 OCDot(.ok)
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text(portal.title).font(OCLook.rowTitle).foregroundStyle(Color.hqLabel).lineLimit(1)
-                    Text("Port \(portal.port)")
+                    Text(verbatim: "Port \(portal.port)")
                         .font(Font.hqSystem(.caption, design: .monospaced))
                         .foregroundStyle(Color.hqLabel2)
                         .lineLimit(1)
@@ -102,7 +104,14 @@ private struct OCPortalsList: View {
                 Spacer(minLength: 0)
             }
             .ocSystemsRowRoom()
-            .background(chosen ? OCColor.pressed : Color.clear)
+            .background {
+                // The chosen row: a rounded fill with a margin all round, inside the card.
+                if chosen {
+                    RoundedRectangle(cornerRadius: OCLook.radius(.control), style: .continuous)
+                        .fill(OCColor.pressed)
+                        .padding(dp(4))
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -132,8 +141,10 @@ private struct OCPortalPreview: View {
     var wide: Bool
     @Environment(\.openURL) private var openURL
 
+    /// Without write access the portal's address carries no token, so the preview could only fail: the lock state
+    /// takes its place and the web view is never mounted.
     private var state: OCPortalPreviewState {
-        if let raw = portal.authenticatedUrl, let url = URL(string: raw) { return .live(url) }
+        if portal.hasWriteAccess, let raw = portal.authenticatedUrl, let url = URL(string: raw) { return .live(url) }
         return .blocked
     }
 
@@ -143,22 +154,20 @@ private struct OCPortalPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: dp(12)) {
             if wide { head }
-            if !portal.hasWriteAccess, portal.authenticatedUrl != nil {
-                OCNotice("This portal requires an operator with write access.", tone: .warn)
-            }
             VStack(spacing: 0) {
                 bar
                 OCDivider()
                 surface
                     .frame(maxWidth: .infinity)
-                    .frame(height: dp(wide ? 620 : 460))
+                    .frame(height: dp(wide ? 620 : 420))
+                    .clipShape(Rectangle())
             }
             .ocCardBack()
         }
     }
 
     private var facts: String {
-        var parts = ["Port \(portal.port)"]
+        var parts = ["Port " + String(portal.port)]
         if let path = portal.path { parts.append("path \(path)") }
         if let description = portal.description { parts.append(description) }
         return parts.joined(separator: " · ")
@@ -200,7 +209,7 @@ private struct OCPortalPreview: View {
 
             HStack(spacing: dp(6)) {
                 Image(systemName: "lock").accessibilityHidden(true)
-                Text(portal.displayUrl.isEmpty ? "Port \(portal.port)" : portal.displayUrl)
+                Text(verbatim: portal.displayUrl.isEmpty ? "Port " + String(portal.port) : portal.displayUrl)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 0)
@@ -251,6 +260,7 @@ private struct OCPortalPreview: View {
         case .blocked:
             OCEmpty("Write access required", message: "This portal requires an operator with write access.",
                     systemImage: "lock")
+                .frame(maxHeight: .infinity)
         }
     }
 }

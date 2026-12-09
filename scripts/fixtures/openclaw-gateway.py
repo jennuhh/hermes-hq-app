@@ -15,16 +15,25 @@ Supports:
       chat.abort           -> aborts active run with state:"aborted"
       exec.approval.resolve-> resolves pending approval and emits exec.approval.resolved
       models.list, cron.list, skills.status, config.get
+  --pages                  -> also every read the OpenClaw tool and settings pages make (models.snapshot, plugins.list,
+                              workboard.cards.list …), answered from scripts/fixtures/openclaw_pages_data.py with
+                              invented data (otto, herald, ivy, wren, juno); writes answer {"ok": true} and change nothing
+  --log <file>             -> one line per request: the method, then its params (which reads a page makes; "?" marks
+                              a method the stand-in does not know)
 
 Usage:
   python3 scripts/fixtures/openclaw-gateway.py --port 9981 --token demo-token-123
 """
-import argparse, base64, hashlib, json, socket, struct, threading, time, uuid
+import argparse, base64, hashlib, importlib.util, json, pathlib, socket, struct, threading, time, uuid
 
 
 DEMO_TOKEN = "demo-token-123"
 DEMO_BOOTSTRAP_TOKEN = "demo-bootstrap-456"
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+
+BUILT_IN = {"agents.list", "sessions.list", "sessions.patch", "sessions.reset", "sessions.delete", "chat.history", "chat.send",
+            "chat.abort", "exec.approval.resolve", "models.list", "cron.list", "skills.status", "config.get"}
 
 
 class FixtureState:
@@ -109,6 +118,8 @@ class FixtureState:
             ],
         }
         self.aborted_runs: set[str] = set()
+        self.pages = None       # --pages: scripts/fixtures/openclaw_pages_data.py
+        self.log_path = None    # --log
         self.resolved_approvals: dict[str, str] = {}
 
 
@@ -280,10 +291,11 @@ def handle_client(conn: socket.socket, state: FixtureState):
                         "protocol": 4,
                         "server": {"version": "2026.10.2-fixture", "connId": f"conn-{uuid.uuid4().hex[:8]}"},
                         "features": {
-                            "methods": ["agents.list", "sessions.list", "chat.history", "chat.send", "chat.abort", "exec.approval.resolve"],
+                            "methods": ["agents.list", "sessions.list", "chat.history", "chat.send", "chat.abort", "exec.approval.resolve"]
+                                       + (state.pages.methods() if state.pages else []),
                             "events": ["chat", "agent", "exec.approval.requested", "exec.approval.resolved", "sessions.changed"],
                         },
-                        "auth": auth_reply,
+                        "auth": {**auth_reply, **({"role": "operator", "scopes": state.pages.SCOPES} if state.pages else {})},
                     }
                 )
                 continue
@@ -292,7 +304,17 @@ def handle_client(conn: socket.socket, state: FixtureState):
                 reply_err("UNAUTHORIZED", "must connect first", {"code": "AUTH_REQUIRED"})
                 break
 
-            if rpc_method == "agents.list":
+            paged = state.pages.answer(rpc_method, params) if state.pages else None
+            if state.log_path:
+                known = paged is not None or rpc_method in BUILT_IN
+                with state.lock, open(state.log_path, "a") as log:
+                    log.write(f"{'' if known else '? '}{rpc_method} {json.dumps(params, sort_keys=True)}\n")
+            if paged is not None:
+                if isinstance(paged, dict) and "__error__" in paged:
+                    reply_err(*paged["__error__"])
+                else:
+                    reply_ok(paged)
+            elif rpc_method == "agents.list":
                 reply_ok({"defaultId": "otto", "mainKey": "main", "scope": "per-sender", "agents": state.agents})
             elif rpc_method == "sessions.list":
                 with state.lock:
@@ -519,11 +541,19 @@ def main():
     parser.add_argument("--side-chats", action="store_true",
                         help="screenshots: Main chat with helpers at work, side chats that came from it, a fork, "
                              "chats with people on Telegram and WhatsApp, and a snooze that has ended")
+    parser.add_argument("--pages", action="store_true", help="answer the tool and settings pages' reads with invented data")
+    parser.add_argument("--log", help="write one line per request to this file")
     args = parser.parse_args()
 
     state = FixtureState(token=args.token, require_pairing=args.require_pairing)
     if args.side_chats:
         add_side_chats(state)
+    state.log_path = args.log
+    if args.pages:
+        spec = importlib.util.spec_from_file_location("openclaw_pages_data", pathlib.Path(__file__).with_name("openclaw_pages_data.py"))
+        state.pages = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(state.pages)
+        state.pages.install(state)
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("127.0.0.1", args.port))

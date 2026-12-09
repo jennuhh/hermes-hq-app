@@ -679,8 +679,8 @@ struct OpenClawDreamingView: View {
     @ViewBuilder private var pageContent: some View {
         if !wide {
             HStack(spacing: dp(8)) {
-                if model.agentChoices.count > 1 { agentMenu }
-                Spacer(minLength: 0)
+                // The picker fills the room beside the pill (the mockup's left half).
+                if model.agentChoices.count > 1 { agentMenu(fills: true) } else { Spacer(minLength: 0) }
                 dreamingPill
             }
         }
@@ -698,7 +698,7 @@ struct OpenClawDreamingView: View {
     // MARK: Head
 
     @ViewBuilder private var headControls: some View {
-        if model.agentChoices.count > 1 { agentMenu }
+        if model.agentChoices.count > 1 { agentMenu(fills: false) }
         dreamingPill
         refreshButton.ocButton(.secondary, iconOnly: true)
     }
@@ -714,7 +714,7 @@ struct OpenClawDreamingView: View {
         .accessibilityIdentifier("openclaw.dreaming.refresh")
     }
 
-    private var agentMenu: some View {
+    private func agentMenu(fills: Bool) -> some View {
         Menu {
             Picker("Agent", selection: $model.selectedAgentId) {
                 ForEach(model.agentChoices) { choice in
@@ -722,7 +722,7 @@ struct OpenClawDreamingView: View {
                 }
             }
         } label: {
-            OCMenuLabel(text: model.selectedAgentLabel, systemImage: "person.crop.circle")
+            DreamAgentPickerLabel(bot: model.selectedBot, name: model.selectedAgentLabel, fills: fills)
         }
         .accessibilityLabel("Agent")
         .accessibilityValue(model.selectedAgentLabel)
@@ -1220,6 +1220,14 @@ private struct DreamSceneView: View {
     var phases: [DreamScenePhase]
     var wide: Bool
     @State private var twinkle = false
+    @Environment(\.colorScheme) private var scheme
+
+    /// The scene's own colour for the thought, the z's and the sleeper's glow: the theme's accent in the look, iOS's
+    /// blue with it off (the Native sheet: "the bubble, the z's and the glow turn blue and indigo").
+    private var sceneInk: Color { OCLook.on ? OCColor.accentText : Color(uiColor: .systemBlue) }
+    private var sceneTint: Color { OCLook.on ? OCColor.accent : Color(uiColor: .systemBlue) }
+    /// The glow from the card's foot.
+    private var sceneGlow: Color { OCLook.on ? OCColor.accent : Color(uiColor: .systemIndigo) }
 
     private static let thoughts = ["connecting distant dots…", "sorting the day's notes…", "keeping what matters…"]
 
@@ -1241,11 +1249,11 @@ private struct DreamSceneView: View {
             if active {
                 Text(thought)
                     .font(Font.hq(.footnote).italic())
-                    .foregroundStyle(OCColor.accentText)
+                    .foregroundStyle(sceneInk)
                     .padding(.horizontal, dp(14))
                     .padding(.vertical, dp(8))
-                    .background(OCColor.accent.opacity(look ? 0.08 : 0.14), in: Capsule())
-                    .overlay { if look { Capsule().strokeBorder(OCColor.accent.opacity(0.32), lineWidth: HQShape.hairline) } }
+                    .background(sceneTint.opacity(look ? 0.08 : 0.14), in: Capsule())
+                    .overlay { if look { Capsule().strokeBorder(sceneTint.opacity(0.32), lineWidth: HQShape.hairline) } }
                     .accessibilityHidden(true)
             }
             sleeper
@@ -1276,34 +1284,41 @@ private struct DreamSceneView: View {
 
     private var stateWords: String { active ? "Dreaming active" : "Dreaming idle" }
 
+    /// The sleeper's colour: the bot's own face colour (a system agent takes the scene's).
+    private var sleeperFill: Color {
+        guard let bot else { return sceneTint }
+        let rgb = HeadTones.accent(Head.resolve(bot.head, profile: bot.id).color)
+        return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+    }
+
+    /// The closed eyes' colour: white on every face colour but paper, which is pale.
+    private var sleeperEyes: Color {
+        guard let bot, Head.resolve(bot.head, profile: bot.id).color == .paper else { return Color.white }
+        return Color(red: HeadTones.ink.red, green: HeadTones.ink.green, blue: HeadTones.ink.blue)
+    }
+
+    /// The bot asleep: a round face in its colour with two closed eyes (its everyday face is awake, so it is not drawn
+    /// here), centred, the z's rising at its right.
     private var sleeper: some View {
         let size = dp(78)
-        return Group {
-            if let bot {
-                BotAvatar(bot: bot, size: size, presence: false)
-            } else {
-                // A system agent has no face: its first letter with closed eyes under it.
-                Circle()
-                    .fill(OCColor.accent)
-                    .frame(width: size, height: size)
-                    .overlay {
-                        Text(String(agentLabel.prefix(1)).uppercased())
-                            .font(Font.hq(.title2).weight(.bold))
-                            .foregroundStyle(Color.hqOnTint)
-                    }
+        return Circle()
+            .fill(sleeperFill)
+            .frame(width: size, height: size)
+            .overlay {
+                DreamClosedEyes()
+                    .stroke(sleeperEyes, style: StrokeStyle(lineWidth: size * 0.045, lineCap: .round))
             }
-        }
-        .shadow(color: OCColor.accent.opacity(0.24), radius: dp(24))
-        .overlay(alignment: .topTrailing) {
-            if active {
-                Text("z  Z")
-                    .font(Font.hq(.subheadline).weight(.bold))
-                    .foregroundStyle(OCColor.accentText)
-                    .fixedSize()
-                    .offset(x: dp(30), y: -dp(12))
+            .shadow(color: sceneTint.opacity(0.24), radius: dp(24))
+            .overlay(alignment: .topTrailing) {
+                if active {
+                    Text("z  Z")
+                        .font(Font.hq(.subheadline).weight(.bold))
+                        .foregroundStyle(sceneInk)
+                        .fixedSize()
+                        .offset(x: dp(30), y: -dp(12))
+                }
             }
-        }
-        .accessibilityHidden(true)
+            .accessibilityHidden(true)
     }
 
     private var phasePills: some View {
@@ -1325,37 +1340,100 @@ private struct DreamSceneView: View {
         }
     }
 
-    /// The card's back: a glow from the foot, the stars and the moon.
+    /// The card's back: a glow from the foot, the stars and the moon. With the look off it is a sky card: a pale blue
+    /// wash that deepens to indigo at the foot.
     private var sky: some View {
-        ZStack {
+        let look = OCLook.on
+        let light = scheme == .light
+        let moon = Color(uiColor: .systemYellow)
+        return ZStack {
             OCColor.card
+            if !look {
+                LinearGradient(
+                    colors: [Color(uiColor: .systemBlue).opacity(light ? 0.04 : 0.02), sceneGlow.opacity(light ? 0.16 : 0.1)],
+                    startPoint: .top, endPoint: .bottom
+                )
+            }
             RadialGradient(
-                colors: [OCColor.accent.opacity(0.24), OCColor.accent.opacity(0)],
+                colors: [sceneGlow.opacity(0.24), sceneGlow.opacity(0)],
                 center: .bottom, startRadius: 0, endRadius: dp(wide ? 520 : 340)
             )
             GeometryReader { geo in
                 ForEach(Array(Self.stars.enumerated()), id: \.offset) { index, star in
+                    // Grey dots read as dirt on a light card: there the stars take the sky's own colour, fainter.
                     Circle()
-                        .fill(Color.hqLabel2)
+                        .fill(light ? sceneGlow : Color.hqLabel2)
                         .frame(width: dp(2), height: dp(2))
-                        .opacity(twinkle && index % 3 == 0 ? 0.2 : 0.7)
+                        .opacity((twinkle && index % 3 == 0 ? 0.2 : 0.7) * (light ? 0.6 : 1))
                         .position(x: star.x * geo.size.width, y: star.y * geo.size.height)
                 }
                 // A slow twinkle only; still under Reduce Motion.
                 .animation(HQMotion.reduced ? nil : .easeInOut(duration: HQMotion.move * 8).repeatForever(autoreverses: true), value: twinkle)
             }
+            // A pale yellow moon: the highlight (top left) is lighter than the rim, never darker.
             Circle()
-                .fill(RadialGradient(
-                    colors: [Color.hqOrange.opacity(0.56), Color.hqOrange],
-                    center: UnitPoint(x: 0.35, y: 0.35), startRadius: 0, endRadius: dp(28)
-                ))
+                .fill(moon)
+                .overlay {
+                    Circle().fill(RadialGradient(
+                        colors: [Color.white.opacity(0.68), Color.white.opacity(light ? 0 : 0.2)],
+                        center: UnitPoint(x: 0.35, y: 0.3), startRadius: 0, endRadius: dp(24)
+                    ))
+                }
                 .frame(width: dp(38), height: dp(38))
-                .shadow(color: Color.hqOrange.opacity(0.32), radius: dp(16))
+                .shadow(color: moon.opacity(0.32), radius: dp(16))
                 .padding(.top, dp(20))
                 .padding(.trailing, dp(28))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// Two closed eyes on the sleeper's round face: a small downward arc each, either side of the middle.
+private struct DreamClosedEyes: Shape {
+    nonisolated func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let half = rect.width * 0.085
+        let top = rect.minY + rect.height * 0.45
+        let dip = rect.height * 0.085
+        for centre in [rect.minX + rect.width * 0.36, rect.minX + rect.width * 0.64] {
+            path.move(to: CGPoint(x: centre - half, y: top))
+            path.addQuadCurve(to: CGPoint(x: centre + half, y: top), control: CGPoint(x: centre, y: top + dip * 2))
+        }
+        return path
+    }
+}
+
+/// The agent picker's label: the bot's round face (a system agent has none), its name as stored and a down chevron,
+/// in a field's box.
+private struct DreamAgentPickerLabel: View {
+    var bot: Bot?
+    var name: String
+    /// Takes all the room it is given (beside the pill on a phone) instead of hugging its words.
+    var fills: Bool
+
+    var body: some View {
+        HStack(spacing: dp(8)) {
+            if let bot {
+                HeadImage(raw: bot.head, profile: bot.id, size: dp(20))
+                    .clipShape(Circle())
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: "person.crop.circle").foregroundStyle(Color.hqLabel2).accessibilityHidden(true)
+            }
+            Text(name).lineLimit(1)
+            if fills { Spacer(minLength: 0) }
+            Image(systemName: "chevron.down")
+                .font(Font.hq(.caption2).weight(.semibold))
+                .foregroundStyle(Color.hqLabel2)
+                .accessibilityHidden(true)
+        }
+        .font(Font.hq(.subheadline))
+        .foregroundStyle(Color.hqLabel)
+        .padding(.horizontal, dp(12))
+        .frame(maxWidth: fills ? .infinity : nil, minHeight: dp(DeviceWord.isMac ? 28 : 34), alignment: .leading)
+        .ocFieldBack()
+        .contentShape(Rectangle())
     }
 }
 

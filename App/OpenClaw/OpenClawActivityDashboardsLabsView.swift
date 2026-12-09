@@ -98,6 +98,10 @@ final class OpenClawActivityModel {
         var recapState: String?
         var recapUpdatedAtMs: Double?
         var canEnsureRecap = false
+        /// The session's last words, shown when it has no recap yet (a gateway without recaps).
+        var preview: String?
+        /// Whether the gateway says the session made pictures (nil: it does not say).
+        var hasImages: Bool?
 
         var isRunning: Bool { hasActiveRun || status == "running" }
     }
@@ -274,6 +278,20 @@ final class OpenClawActivityModel {
     }
 
     /// The pulse's bucket edges: an hour each for the last day, a day each otherwise, the last one ending now.
+    /// Sessions last active in each bucket between `edges` (ms), counted on the phone.
+    static func localPulse(_ rows: [SessionFeedRow], edges: [Double]) -> [Int] {
+        guard edges.count >= 2 else { return [] }
+        var counts = Array(repeating: 0, count: edges.count - 1)
+        for row in rows where row.updatedAtMs >= edges[0] {
+            if let index = (0..<(edges.count - 1)).first(where: { row.updatedAtMs >= edges[$0] && row.updatedAtMs < edges[$0 + 1] }) {
+                counts[index] += 1
+            } else if row.updatedAtMs >= edges[edges.count - 1] {
+                counts[counts.count - 1] += 1
+            }
+        }
+        return counts
+    }
+
     private func pulseEdges(nowMs: Double) -> [Double] {
         let hourMs = 3_600_000.0
         if feedRange == .day {
@@ -344,7 +362,10 @@ final class OpenClawActivityModel {
                 pulseCounts = buckets.map { $0["count"]?.int ?? $0["sessions"]?.int ?? $0.int ?? 0 }
                 pulseBoundaries = boundaries
             } else {
-                pulseCounts = []
+                // A gateway that sends no pulse: the same buckets counted from the feed's own rows, so the card that
+                // heads the feed is always there (activity.html).
+                pulseCounts = Self.localPulse(rows, edges: boundaries)
+                pulseBoundaries = boundaries
             }
             let pulse = res["activityPulse"]
             pulseStats = PulseStats(sessions: pulse?["sessions"]?.int, started: pulse?["started"]?.int,
@@ -634,13 +655,17 @@ final class OpenClawActivityModel {
             summaryText: RosterText.trimmed(summary?["summary"]) ?? RosterText.trimmed(summary?["text"]),
             updatedAtMs: s["updatedAt"]?.double ?? s["lastActivityAt"]?.double ?? 0,
             branch: RosterText.trimmed(s["gitBranch"]) ?? RosterText.trimmed(s["branch"]),
-            channel: RosterText.trimmed(s["channel"]),
-            isAutomation: s["hasAutomation"]?.bool == true || s["createdVia"]?.string == "cron",
+            channel: RosterText.trimmed(s["channel"]) ?? RosterText.trimmed(s["lastChannel"])
+                ?? RosterText.trimmed(s["deliveryContext"]?["channel"]) ?? RosterText.trimmed(s["origin"]?["provider"]),
+            isAutomation: s["hasAutomation"]?.bool == true || s["createdVia"]?.string == "cron" || s["kind"]?.string == "cron"
+                || key.contains(":cron:"),
             hasActiveRun: s["hasActiveRun"]?.bool == true,
             runId: RosterText.trimmed(s["observerDigest"]?["runId"]),
             recapState: RosterText.trimmed(summary?["state"]),
             recapUpdatedAtMs: summary?["updatedAt"]?.double,
-            canEnsureRecap: summary?["canEnsure"]?.bool == true
+            canEnsureRecap: summary?["canEnsure"]?.bool == true,
+            preview: RosterText.trimmed(s["lastMessagePreview"]) ?? RosterText.trimmed(s["preview"]),
+            hasImages: s["hasImages"]?.bool ?? s["imageCount"]?.int.map { $0 > 0 } ?? s["artifactCounts"]?["images"]?.int.map { $0 > 0 }
         )
     }
 }
@@ -678,18 +703,27 @@ enum OpenClawActivityWords {
     }
 }
 
-/// A bot's or a person's face where only the name is known: the first letter on a soft round of the accent.
+/// A bot's or a person's face where only the name is known. A bot (`bot: true`) wears its own face, the head HQ draws
+/// for that profile (each bot its own colour, as in the sidebar); a person gets the first letter on a soft round.
 struct OpenClawInitialFace: View {
     var name: String
     var diameter: CGFloat = 28
+    var bot = false
 
     var body: some View {
-        Text(String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)).uppercased())
-            .font(Font.hq(.caption2).weight(.semibold))
-            .foregroundStyle(OCColor.accentText)
-            .frame(width: dp(diameter), height: dp(diameter))
-            .background(OCColor.accent.opacity(0.18), in: Circle())
-            .accessibilityHidden(true)
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if bot && !trimmed.isEmpty {
+            HeadImage(raw: nil, profile: trimmed, size: dp(diameter))
+                .clipShape(Circle())
+                .accessibilityHidden(true)
+        } else {
+            Text(String(trimmed.prefix(1)).uppercased())
+                .font(Font.hq(.caption2).weight(.semibold))
+                .foregroundStyle(OCColor.accentText)
+                .frame(width: dp(diameter), height: dp(diameter))
+                .background(OCColor.accent.opacity(0.18), in: Circle())
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -846,20 +880,34 @@ private struct OpenClawActivitySessionsTab: View {
         }
     }
 
-    private var peopleMenu: some View {
-        Menu {
-            Picker("People", selection: $model.feedPeopleFilter) {
-                Text("Everyone").tag("__all__")
-                Text("Involving me").tag("__me__")
-                ForEach(model.feedPeople, id: \.id) { person in
-                    Text(person.label).tag(person.id)
-                }
+    private var peoplePicker: some View {
+        Picker("People", selection: $model.feedPeopleFilter) {
+            Text("Everyone").tag("__all__")
+            Text("Involving me").tag("__me__")
+            ForEach(model.feedPeople, id: \.id) { person in
+                Text(person.label).tag(person.id)
             }
-        } label: {
-            OCMenuLabel(text: peopleTitle, systemImage: "person.2")
         }
-        .accessibilityLabel("Filter sessions by person")
-        .accessibilityValue(peopleTitle)
+    }
+
+    /// Who the feed is about: a named menu in a wide pane; on a phone the round people button (activity.html), filled
+    /// while it narrows the feed, so the range pills keep their room.
+    @ViewBuilder private var peopleMenu: some View {
+        if wide {
+            Menu { peoplePicker } label: { OCMenuLabel(text: peopleTitle, systemImage: "person.2") }
+                .accessibilityLabel("Filter sessions by person")
+                .accessibilityValue(peopleTitle)
+        } else {
+            Menu { peoplePicker } label: {
+                Image(systemName: model.feedPeopleFilter == "__all__" ? "person.2" : "person.2.fill")
+            }
+            .menuIndicator(.hidden)
+            .menuStyle(.button)
+            .ocButton(model.feedPeopleFilter == "__all__" ? OCButtonKind.secondary : OCButtonKind.outline, iconOnly: true)
+            .fixedSize()
+            .accessibilityLabel("Filter sessions by person")
+            .accessibilityValue(peopleTitle)
+        }
     }
 
     private func rangePills(long: Bool) -> some View {
@@ -1049,6 +1097,11 @@ private struct OpenClawActivitySessionCard: View {
         }
     }
 
+    /// "Older images" as a link only on a session the gateway says made pictures (a link on every card read as noise);
+    /// on the others it waits in the card's menu.
+    private var canLoadImages: Bool { model.canListImages && !model.feedImagesDone.contains(row.key) }
+    private var showsImagesLink: Bool { canLoadImages && (row.hasImages == true || model.feedImagesBusy.contains(row.key)) }
+
     private var canRetry: Bool {
         (row.recapState == "unavailable" || row.recapState == "stale") && row.canEnsureRecap && model.canRetryRecap
             && !model.recapBusy.contains(row.key)
@@ -1060,7 +1113,7 @@ private struct OpenClawActivitySessionCard: View {
                 model.openSession(row.key, agentId: row.agentId)
             } label: {
                 HStack(alignment: .top, spacing: dp(12)) {
-                    OpenClawInitialFace(name: row.agentId)
+                    OpenClawInitialFace(name: row.agentId, bot: true)
                     VStack(alignment: .leading, spacing: dp(6)) {
                         titleLine
                         metaLine
@@ -1079,6 +1132,15 @@ private struct OpenClawActivitySessionCard: View {
         .padding(.vertical, dp(14))
         .frame(maxWidth: .infinity, alignment: .leading)
         .ocCardBack()
+        .contextMenu {
+            Button { model.openSession(row.key, agentId: row.agentId) } label: { Label("Open Session", systemImage: "bubble.left") }
+            if canLoadImages && row.hasImages != false {
+                Button { Task { await model.loadOlderImages(row) } } label: { Label("Older Images", systemImage: "photo") }
+            }
+            if let runId = row.runId {
+                Button { model.openInspector(runId: runId) } label: { Label("Inspect Run", systemImage: "waveform.path.ecg") }
+            }
+        }
     }
 
     private var titleLine: some View {
@@ -1131,6 +1193,14 @@ private struct OpenClawActivitySessionCard: View {
                 .multilineTextAlignment(.leading)
                 .lineLimit(4)
         }
+        if !hasRecap, let preview = row.preview {
+            // No recap yet: the session's last words, so the card says what happened (activity.html).
+            Text(preview)
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel2)
+                .multilineTextAlignment(.leading)
+                .lineLimit(3)
+        }
     }
 
     @ViewBuilder private var pictures: some View {
@@ -1169,7 +1239,7 @@ private struct OpenClawActivitySessionCard: View {
                     Task { await model.retryRecap(row) }
                 }
             }
-            if model.canListImages && !model.feedImagesDone.contains(row.key) {
+            if showsImagesLink {
                 OpenClawActivityLink(title: model.feedImagesBusy.contains(row.key) ? "Loading images…" : "Older images") {
                     Task { await model.loadOlderImages(row) }
                 }
@@ -1293,7 +1363,7 @@ private struct OpenClawActivityLiveTab: View {
                             model.openSession(row.key, agentId: row.agentId)
                         } label: {
                             OCRow(row.title, subtitle: row.agentId, leading: {
-                                OpenClawInitialFace(name: row.agentId)
+                                OpenClawInitialFace(name: row.agentId, bot: true)
                             }, trailing: {
                                 OCChip("Running", tone: .ok, dot: true)
                             })
@@ -1619,7 +1689,7 @@ private struct OpenClawActivityTasksTab: View {
     private func card(_ suggestion: OpenClawActivityModel.TaskSuggestion) -> some View {
         OCCard(spacing: 12) {
             HStack(alignment: .top, spacing: dp(12)) {
-                OpenClawInitialFace(name: suggestion.agentId ?? suggestion.title)
+                OpenClawInitialFace(name: suggestion.agentId ?? suggestion.title, bot: suggestion.agentId != nil)
                 VStack(alignment: .leading, spacing: dp(4)) {
                     Text(suggestion.title)
                         .font(Font.hq(.subheadline).weight(.semibold))
@@ -1828,6 +1898,15 @@ enum OpenClawLabsScreen {
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.load() } }
         page.onAppear = { [weak model] in Task { await model?.load() } }
+        // iPhone and iPad: refresh sits in the bar, as on Debug; the Mac keeps it in the page's head.
+        if !DeviceWord.isMac {
+            let refresh = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"), primaryAction: UIAction { [weak model] _ in
+                Task { await model?.load() }
+            })
+            refresh.accessibilityLabel = "Refresh"
+            refresh.accessibilityIdentifier = "openclaw.labs.refresh"
+            page.navigationItem.rightBarButtonItems = [refresh]
+        }
         return page
     }
 }
@@ -1965,16 +2044,19 @@ struct OpenClawLabsView: View {
 
     var body: some View {
         let wide = sizeClass == .regular
-        OCPage("Labs", subtitle: Self.subtitle, actions: {
-            if wide {
-                Button { Task { await model.load() } } label: { Image(systemName: "arrow.clockwise") }
-                    .ocButton(.ghost, iconOnly: true)
-                    .disabled(model.loading)
-                    .accessibilityLabel("Refresh")
-            }
-        }) {
-            OpenClawLabsLink(title: "Learn more") {
-                model.openDocs("https://docs.openclaw.ai/concepts/experimental-features")
+        OCPage {
+            // The head's line ends in "Learn more", inline as on the web page (OpenClawGatewayHead).
+            OpenClawGatewayHead(
+                title: "Labs",
+                subtitle: Self.subtitle,
+                learnMore: URL(string: "https://docs.openclaw.ai/concepts/experimental-features")
+            ) {
+                if DeviceWord.isMac {
+                    Button { Task { await model.load() } } label: { Image(systemName: "arrow.clockwise") }
+                        .ocButton(.ghost, iconOnly: true)
+                        .disabled(model.loading)
+                        .accessibilityLabel("Refresh")
+                }
             }
             notices
             VStack(alignment: .leading, spacing: dp(4)) {
@@ -1992,6 +2074,11 @@ struct OpenClawLabsView: View {
             }
         }
         .refreshable { await model.load() }
+        // Inline links (Learn more, Documentation) open in the app's own browser sheet, as the buttons did.
+        .environment(\.openURL, OpenURLAction { url in
+            model.openDocs(url.absoluteString)
+            return .handled
+        })
         .onOpenClawEvents(client: model.client, matching: ["config.changed"]) { _ in
             await model.load()
         }
@@ -2050,29 +2137,19 @@ private enum OpenClawLabsWords {
     }
 }
 
-/// An underlined link in the accent (Learn more, Documentation).
-private struct OpenClawLabsLink: View {
-    var title: String
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(Font.hq(.footnote))
-                .underline()
-                .foregroundStyle(OCColor.accentText)
-                .frame(minHeight: dp(24))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(.isLink)
-    }
-}
-
 /// One switch: its name, what it does, the Documentation link, its default, and the switch at the right.
 private struct OpenClawLabsFeatureRow: View {
     var model: OpenClawLabsModel
     var feature: OpenClawLabsEngine.FeatureID
+
+    private var explanation: AttributedString {
+        var text = AttributedString(OpenClawLabsWords.explanation(feature) + " ")
+        var link = AttributedString("Documentation")
+        link.link = URL(string: feature.docsURL)
+        link.swiftUI.underlineStyle = .single
+        text.append(link)
+        return text
+    }
 
     var body: some View {
         let state = model.state(for: feature)
@@ -2082,15 +2159,15 @@ private struct OpenClawLabsFeatureRow: View {
                 Text(title)
                     .font(Font.hq(.subheadline).weight(.semibold))
                     .foregroundStyle(Color.hqLabel)
-                Text(OpenClawLabsWords.explanation(feature))
+                // "Documentation" runs on at the end of the explanation, as on the web page.
+                Text(explanation)
                     .font(Font.hq(.footnote))
                     .foregroundStyle(Color.hqLabel2)
+                    .tint(OCColor.accentText)
                     .fixedSize(horizontal: false, vertical: true)
-                OpenClawLabsLink(title: "Documentation") { model.openDocs(feature.docsURL) }
-                    .accessibilityLabel("Documentation for \(title)")
                 HStack(spacing: dp(4)) {
                     Text(OpenClawLabsWords.defaultLine(feature, on: state.defaultEnabled))
-                        .foregroundStyle(Color.hqLabel3)
+                        .foregroundStyle(Color.hqLabel2)
                     if state.overridden {
                         Text("· Overridden")
                             .foregroundStyle(OCColor.accentText)
@@ -2145,7 +2222,22 @@ private struct OpenClawLabsExecutorRow: View {
                 Text("QuickJS (isolated)").tag("quickjs")
             }
         } label: {
-            OCMenuLabel(text: pick)
+            if wide {
+                OCMenuLabel(text: pick)
+            } else {
+                // A phone: a full-width menu field with a down chevron.
+                HStack(spacing: dp(8)) {
+                    Text(pick).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down")
+                        .font(Font.hq(.caption).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel2)
+                        .accessibilityHidden(true)
+                }
+                .frame(maxWidth: .infinity)
+                .ocField()
+                .contentShape(Rectangle())
+            }
         }
         .disabled(!model.canEdit)
         .accessibilityLabel("Code Mode executor")

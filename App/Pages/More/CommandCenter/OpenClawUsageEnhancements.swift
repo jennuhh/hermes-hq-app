@@ -321,8 +321,68 @@ final class OpenClawUsageExtraModel {
     static let pinnedDefaultsKey = "openclaw.usage.pinned-sessions"
     static let viewedDefaultsKey = "openclaw.usage.viewed-sessions"
 
-    init(client: any GatewayClient) {
+    /// Pin (usage.html): the range, the switches and the filters are kept for this gateway and come back the next time
+    /// the page opens. `pinScope` names the gateway.
+    @ObservationIgnored let pinScope: String
+    private(set) var viewPinned = false
+    private var pinnedViewKey: String { "openclaw.usage.pinned-view.\(pinScope)" }
+
+    init(client: any GatewayClient, pinScope: String = "default") {
         self.client = client
+        self.pinScope = pinScope
+        restorePinnedView()
+    }
+
+    private func restorePinnedView() {
+        guard let saved = UserDefaults.standard.dictionary(forKey: pinnedViewKey) else { return }
+        viewPinned = true
+        // Custom dates are not kept (they would be stale the next day); a pinned custom range opens as 30 days.
+        if let range = saved["range"] as? String, ["today", "7d", "30d", "90d", "1y", "all"].contains(range) {
+            selectedRange = range
+            let days: Int? = switch range {
+            case "today": 0
+            case "7d": 6
+            case "30d": 29
+            case "90d": 89
+            case "1y": 364
+            default: nil
+            }
+            if let days { customStart = Calendar.current.date(byAdding: .day, value: -days, to: customEnd) ?? customEnd }
+        }
+        selectedAgent = saved["agent"] as? String ?? "all"
+        selectedCreator = saved["creator"] as? String ?? "all"
+        utc = saved["utc"] as? Bool ?? false
+        historical = saved["historical"] as? Bool ?? false
+        showsCost = saved["cost"] as? Bool ?? false
+        filterText = saved["text"] as? String ?? ""
+        filterChannel = saved["channel"] as? String
+        filterProvider = saved["provider"] as? String
+        filterModel = saved["model"] as? String
+        filterTool = saved["tool"] as? String
+    }
+
+    private func savePinnedView() {
+        var saved: [String: Any] = [
+            "range": selectedRange, "agent": selectedAgent, "creator": selectedCreator, "utc": utc,
+            "historical": historical, "cost": showsCost, "text": filterText,
+        ]
+        saved["channel"] = filterChannel
+        saved["provider"] = filterProvider
+        saved["model"] = filterModel
+        saved["tool"] = filterTool
+        UserDefaults.standard.set(saved, forKey: pinnedViewKey)
+    }
+
+    /// Pin keeps the view as it stands now; tapping it again forgets it.
+    func togglePinnedView() {
+        viewPinned.toggle()
+        if viewPinned { savePinnedView() } else { UserDefaults.standard.removeObject(forKey: pinnedViewKey) }
+        PagesHaptics.selection()
+    }
+
+    /// A pinned view follows the choices made after it was pinned.
+    func savePinnedViewIfPinned() {
+        if viewPinned { savePinnedView() }
     }
 
     isolated deinit {
@@ -349,6 +409,7 @@ final class OpenClawUsageExtraModel {
             customStart = Calendar.current.date(byAdding: .day, value: -days, to: customEnd) ?? customEnd
         }
         filterDay = nil
+        savePinnedViewIfPinned()
         reload()
     }
 
@@ -368,10 +429,10 @@ final class OpenClawUsageExtraModel {
         reload()
     }
 
-    func setUTC(_ on: Bool) { guard on != utc else { return }; utc = on; reload() }
-    func setHistorical(_ on: Bool) { guard on != historical else { return }; historical = on; reload() }
-    func setAgent(_ id: String) { guard id != selectedAgent else { return }; selectedAgent = id; reload() }
-    func setCreator(_ key: String) { guard key != selectedCreator else { return }; selectedCreator = key; reload() }
+    func setUTC(_ on: Bool) { guard on != utc else { return }; utc = on; savePinnedViewIfPinned(); reload() }
+    func setHistorical(_ on: Bool) { guard on != historical else { return }; historical = on; savePinnedViewIfPinned(); reload() }
+    func setAgent(_ id: String) { guard id != selectedAgent else { return }; selectedAgent = id; savePinnedViewIfPinned(); reload() }
+    func setCreator(_ key: String) { guard key != selectedCreator else { return }; selectedCreator = key; savePinnedViewIfPinned(); reload() }
 
     // MARK: Loading
 
@@ -788,53 +849,69 @@ final class OpenClawUsageExtraModel {
     }
 }
 
-// MARK: - Usage page (one bare row in the host list, drawn with the OpenClaw pages' kit)
+// MARK: - Usage page (the OpenClaw side's whole page, drawn with the OpenClaw pages' kit)
 
-struct OpenClawUsageExtraSections: View {
+/// The OpenClaw side of Usage (usage.html): the head, the Reporting range card, the filter line and chips, the Daily
+/// Token Usage card, then Started by, the overview tiles, the Top lists and Sessions. It is the page on an OpenClaw
+/// gateway, in place of the Hermes list (Period, three tiles, Daily tokens, By model).
+struct OpenClawUsagePage: View {
     @Bindable var model: OpenClawUsageExtraModel
+    /// A line over numbers the gateway's plain usage read could not replace (the host page's own note).
+    var staleNote: String?
+    var retry: () -> Void = {}
+    var refresh: () async -> Void
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var wide: Bool { sizeClass == .regular }
 
     var body: some View {
-        Section {
-            VStack(alignment: .leading, spacing: dp(16)) {
-                OCPageHead(title: "Usage", subtitle: "API usage and costs.") {
-                    if model.loading { ProgressView().controlSize(.small) }
-                    if wide {
-                        // The web's Refresh, as the one round button in a wide pane's head (usage.html).
-                        Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
-                            .ocButton(iconOnly: true)
-                            .disabled(model.loading)
-                            .accessibilityLabel("Refresh")
-                            .accessibilityIdentifier("openclaw.usage.refresh")
-                    }
-                }
-                OpenClawUsageRangeCard(model: model, wide: wide)
-                OpenClawUsageFilterBar(model: model)
-                if let note = model.cacheStatusNote {
-                    OCNotice(note, tone: .warn, systemImage: "info.circle")
-                }
-                if let err = model.errorMessage {
-                    OCNotice(err, tone: .bad)
-                }
-                OpenClawUsageDailyCard(model: model)
-                people
-                OpenClawUsageOverview(model: model, wide: wide)
-                OpenClawUsageTopCards(model: model)
-                OpenClawUsageActivityCard(model: model)
-                OpenClawUsageSessionsList(model: model)
+        OCPage("Usage", subtitle: "API usage and costs.") {
+            if model.loading { ProgressView().controlSize(.small) }
+            if wide {
+                // The web's Refresh, as the one round button in a wide pane's head (usage.html).
+                Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
+                    .ocButton(iconOnly: true)
+                    .disabled(model.loading)
+                    .accessibilityLabel("Refresh")
+                    .accessibilityIdentifier("openclaw.usage.refresh")
             }
-            .padding(.vertical, dp(6))
-            .tint(OCColor.accentText)
-            .sheet(item: $model.inspectingSession) { session in
-                OpenClawSessionUsageDrilldownSheet(client: model.client, session: session)
+        } content: {
+            if let staleNote {
+                OCNotice(staleNote, tone: .warn) {
+                    Button("Try again") { retry() }.ocButton(.ghost)
+                }
+                .accessibilityIdentifier("more-usage.refresh-failed")
             }
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            .hqDesktopBareRow()
+            OpenClawUsageColumn(model: model, wide: wide)
         }
+        .refreshable { await refresh() }
+        .sheet(item: $model.inspectingSession) { session in
+            OpenClawSessionUsageDrilldownSheet(client: model.client, session: session)
+        }
+        .accessibilityIdentifier("more-usage.list")
+    }
+}
+
+/// The page's pieces, top to bottom (usage.html, usage-2, usage-3).
+private struct OpenClawUsageColumn: View {
+    @Bindable var model: OpenClawUsageExtraModel
+    var wide: Bool
+
+    var body: some View {
+        OpenClawUsageRangeCard(model: model, wide: wide)
+        OpenClawUsageFilterBar(model: model)
+        if let note = model.cacheStatusNote {
+            OCNotice(note, tone: .warn, systemImage: "info.circle")
+        }
+        if let err = model.errorMessage {
+            OCNotice(err, tone: .bad)
+        }
+        OpenClawUsageDailyCard(model: model)
+        people
+        OpenClawUsageOverview(model: model, wide: wide)
+        OpenClawUsageTopCards(model: model)
+        OpenClawUsageActivityCard(model: model)
+        OpenClawUsageSessionsList(model: model)
     }
 
     /// Provider quotas and Started by: quotas first on a phone, side by side in a wide pane.
@@ -862,6 +939,9 @@ private struct OpenClawUsageRangeCard: View {
         [("Today", "today"), ("7d", "7d"), ("30d", "30d"), ("90d", "90d"), ("1y", "1y"), ("All", "all")]
     }
 
+    /// Pin is an everyday button; once pinned it shows the accent's outline.
+    private var pinKind: OCButtonKind { model.viewPinned ? .outline : .secondary }
+
     var body: some View {
         OCSection("Reporting range") {
             OCCard(spacing: 12) {
@@ -884,7 +964,8 @@ private struct OpenClawUsageRangeCard: View {
                               selection: Binding(get: { model.historical }, set: { model.setHistorical($0) }))
                             .accessibilityIdentifier("openclaw.usage.scope")
                     }
-                    OCSeg("Show", options: [(title: "Tokens", value: false), (title: "Cost", value: true)], selection: $model.showsCost)
+                    OCSeg("Show", options: [(title: "Tokens", value: false), (title: "Cost", value: true)],
+                          selection: Binding(get: { model.showsCost }, set: { model.showsCost = $0; model.savePinnedViewIfPinned() }))
                         .accessibilityIdentifier("openclaw.usage.value")
                 }
                 OCDivider()
@@ -898,6 +979,12 @@ private struct OpenClawUsageRangeCard: View {
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel2)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { model.togglePinnedView() } label: {
+                        Label(model.viewPinned ? "Pinned" : "Pin", systemImage: model.viewPinned ? "pin.fill" : "pin")
+                    }
+                    .ocButton(pinKind)
+                    .accessibilityHint("Keeps this range and these filters for the next time you open Usage.")
+                    .accessibilityIdentifier("openclaw.usage.pin")
                     exportMenu
                 }
             }
@@ -990,7 +1077,9 @@ private struct OpenClawUsageFilterBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: dp(8)) {
-            OCSearchField("Filter sessions (e.g. key:agent:main:cron* model:example-large has:errors minTokens:2000)", text: $model.filterText)
+            OCSearchField(DeviceWord.isMac
+                ? "Filter sessions (e.g. key:agent:main:cron* model:example-large has:errors minTokens:2000)"
+                : "Filter sessions (e.g. key:agent:main:cron*)", text: $model.filterText)
                 .accessibilityIdentifier("openclaw.usage.filter")
             OCChipFlow {
                 chip("Channel", model.channelChoices, $model.filterChannel)
@@ -1019,15 +1108,17 @@ private struct OpenClawUsageFilterBar: View {
         if !choices.isEmpty {
             Menu {
                 Picker(name, selection: selection) {
-                    Text("Any \(name.lowercased())").tag(String?.none)
+                    Text("All").tag(String?.none)
                     ForEach(choices, id: \.self) { choice in
                         Text(choice).tag(String?.some(choice))
                     }
                 }
             } label: {
-                OCMenuLabel(text: selection.wrappedValue ?? name)
+                // The chip names its kind and its pick ("Channel All"), as the web's chips do.
+                OCMenuLabel(text: "\(name): \(selection.wrappedValue ?? "All")")
             }
             .accessibilityLabel(name)
+            .accessibilityValue(selection.wrappedValue ?? "All")
         }
     }
 }
@@ -1043,7 +1134,7 @@ private enum OpenClawUsageTokenType: String, CaseIterable, Identifiable {
 
     var color: Color {
         switch self {
-        case .output: Color.hqTint
+        case .output: OCColor.accent
         case .input: Color.hqGreen
         case .cacheWrite: Color.hqOrange
         case .cacheRead: Color.hqLabel3
@@ -1066,17 +1157,35 @@ private struct OpenClawUsageDailyCard: View {
 
     private var byType: Bool { model.chartByType && !model.showsCost }
 
+    /// "Nov 9 – Dec 8, 2026": the days the bars cover.
+    private var span: String? {
+        guard let first = model.daily.first?.day, let last = model.daily.last?.day else { return nil }
+        if Calendar.current.isDate(first, inSameDayAs: last) { return first.formatted(.dateTime.month(.abbreviated).day().year()) }
+        return "\(first.formatted(.dateTime.month(.abbreviated).day())) – \(last.formatted(.dateTime.month(.abbreviated).day().year()))"
+    }
+
     var body: some View {
-        OCSection(model.showsCost ? "Daily Cost" : "Daily Token Usage") {
-            if !model.showsCost {
-                OCSeg("Bars", options: [(title: "Total", value: false), (title: "By Type", value: true)], selection: $model.chartByType)
+        // The card names itself inside (usage.html): the title and its days at the left, Total | By type at the right.
+        OCCard(spacing: 12) {
+            HStack(alignment: .top, spacing: dp(10)) {
+                VStack(alignment: .leading, spacing: dp(2)) {
+                    Text(model.showsCost ? "Daily cost" : "Daily token usage")
+                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel)
+                        .accessibilityAddTraits(.isHeader)
+                    if let span { Text(span).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2) }
+                }
+                Spacer(minLength: 0)
+                if !model.showsCost {
+                    OCSeg("Bars", options: [(title: "Total", value: false), (title: "By type", value: true)], selection: $model.chartByType)
+                        .accessibilityIdentifier("openclaw.usage.bars")
+                }
             }
-        } content: {
-            OCCard(spacing: 12) {
-                if model.daily.isEmpty {
-                    OCEmpty(model.loading ? "Loading usage…" : "No usage for these dates and filters.", systemImage: "chart.bar")
-                } else {
-                    chart
+            if model.daily.isEmpty {
+                OCEmpty(model.loading ? "Loading usage…" : "No usage for these dates and filters.", systemImage: "chart.bar")
+            } else {
+                chart
+                if !model.showsCost {
                     OCDivider()
                     typeStrip
                 }
@@ -1084,24 +1193,49 @@ private struct OpenClawUsageDailyCard: View {
         }
     }
 
+    /// One thin capsule a day, stacked by token type; quiet days stay empty. The square-root scale keeps a small day
+    /// visible beside a large one (usage.html).
     private var chart: some View {
         Chart {
             ForEach(model.daily) { day in
+                let dim = model.filterDay == nil || model.filterDay == day.date ? 1.0 : 0.35
                 if byType {
                     ForEach(OpenClawUsageTokenType.allCases) { type in
-                        BarMark(x: .value("Day", day.day, unit: .day), y: .value("Tokens", type.value(day)))
+                        BarMark(x: .value("Day", day.day, unit: .day), y: .value("Tokens", Double(type.value(day))), width: .ratio(0.62))
                             .foregroundStyle(type.color)
-                            .opacity(model.filterDay == nil || model.filterDay == day.date ? 1 : 0.35)
+                            .opacity(dim)
                     }
                 } else {
                     BarMark(x: .value("Day", day.day, unit: .day),
-                            y: .value(model.showsCost ? "Cost" : "Tokens", model.showsCost ? day.cost : Double(day.totalTokens)))
-                        .foregroundStyle(Color.hqTint)
-                        .opacity(model.filterDay == nil || model.filterDay == day.date ? 1 : 0.35)
+                            y: .value(model.showsCost ? "Cost" : "Tokens", model.showsCost ? day.cost : Double(day.totalTokens)),
+                            width: .ratio(0.62))
+                        .foregroundStyle(OCColor.accent)
+                        .clipShape(Capsule())
+                        .opacity(dim)
                 }
             }
         }
         .chartLegend(.hidden)
+        .chartYScale(type: .squareRoot)
+        .chartYAxis {
+            AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                AxisGridLine().foregroundStyle(OCColor.divider)
+                AxisValueLabel {
+                    if let amount = value.as(Double.self) {
+                        Text(model.showsCost ? UsageFormat.cost(amount) : UsageFormat.compact(Int(amount)))
+                    }
+                }
+                .font(Font.hq(.caption2))
+                .foregroundStyle(Color.hqLabel2)
+            }
+        }
+        .chartXAxis {
+            AxisMarks(values: .automatic(desiredCount: 3)) { _ in
+                AxisValueLabel(format: .dateTime.month(.abbreviated).day())
+                    .font(Font.hq(.caption2))
+                    .foregroundStyle(Color.hqLabel2)
+            }
+        }
         .chartXSelection(value: $picked)
         .frame(height: dp(180))
         .onChange(of: picked) { _, date in

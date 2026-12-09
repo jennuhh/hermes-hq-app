@@ -15,7 +15,7 @@ import UIKit
 enum OpenClawVoiceSettingsScreen {
     static func make(client: any GatewayClient, account: GatewayAccount) -> UIViewController {
         let model = OpenClawVoiceModel(client: client, account: account)
-        let page = MorePageController(title: "Voice & Speech", identifier: "openclaw.voice.page", OpenClawVoiceSettingsView(model: model))
+        let page = MorePageController(title: "Voice", identifier: "openclaw.voice.page", OpenClawVoiceSettingsView(model: model))
         page.retained = [model]
         model.host = page
         page.keyRefresh = { [weak model] in Task { await model?.load() } }
@@ -651,13 +651,19 @@ struct OpenClawVoiceSettingsView: View {
     private static let realtimeNote = "Continuous speech conversations with your agent. The pickers below write talk.realtime settings; the full form further down covers everything else."
 
     var body: some View {
-        OCPage("Talk", subtitle: "Configure realtime voice providers, models, and speaker voices.") {
-            if DeviceWord.isMac {
-                Button { Task { await model.load() } } label: { Image(systemName: "arrow.clockwise") }
-                    .ocButton(.secondary, iconOnly: true)
-                    .accessibilityLabel("Refresh")
+        OCPage {
+            OpenClawLinkedPageHead(
+                title: "Talk",
+                subtitle: "Configure realtime voice providers, models, and speaker voices.",
+                link: URL(string: "https://docs.openclaw.ai/nodes/talk"),
+                identifier: "openclaw.voice.learnmore"
+            ) {
+                if DeviceWord.isMac {
+                    Button { Task { await model.load() } } label: { Image(systemName: "arrow.clockwise") }
+                        .ocButton(.secondary, iconOnly: true)
+                        .accessibilityLabel("Refresh")
+                }
             }
-        } content: {
             strips
             triggerSection
             realtimeSection
@@ -714,6 +720,12 @@ struct OpenClawVoiceSettingsView: View {
         }
     }
 
+    /// The box hugs its lines: room for three, growing a line at a time to about eight, then it scrolls.
+    private var triggerBoxHeight: CGFloat {
+        let lines = model.wakeTriggersText.split(separator: "\n", omittingEmptySubsequences: false).count
+        return dp(min(160, max(64, CGFloat(lines) * 18 + 22)))
+    }
+
     private var triggerBox: some View {
         TextEditor(text: $model.wakeTriggersText)
             .font(OCLook.mono)
@@ -723,7 +735,7 @@ struct OpenClawVoiceSettingsView: View {
             .textInputAutocapitalization(.never)
             .padding(.horizontal, dp(8))
             .padding(.vertical, dp(4))
-            .frame(height: dp(96))
+            .frame(height: triggerBoxHeight)
             .ocFieldBack()
             .disabled(!model.canWriteVoice)
             .accessibilityLabel("Trigger words")
@@ -1353,6 +1365,9 @@ private struct VoiceChoice: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
+            // Both looks: OCSeg keeps every label whole (with the look off it spreads to the row's width when its
+            // labels need more than equal segments; inside this ViewThatFits UIKit's whole-label segments showed only
+            // the chosen one).
             OCSeg(label, options: options, selection: $selection)
             VoiceMenu(label: label, options: options, selection: $selection)
         }

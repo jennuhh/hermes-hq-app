@@ -560,9 +560,11 @@ struct OpenClawMCPView: View {
     private var wide: Bool { sizeClass == .regular }
 
     var body: some View {
-        OCPage("MCP", subtitle: "Connect and manage MCP servers that provide tools to OpenClaw.") {
-            if DeviceWord.isMac { headActions }
-        } content: {
+        OCPage {
+            OCHubHead(title: "MCP", subtitle: "Connect and manage MCP servers that provide tools to OpenClaw.",
+                      learnMore: { model.openDocs() }) {
+                if DeviceWord.isMac { headActions }
+            }
             if let notice = model.noticeMessage { OCNotice(notice, tone: .ok) }
             if let error = model.errorMessage, !model.showingEditor { OCNotice(error, tone: .bad) }
             OCMCPCounts(model: model, wide: wide)
@@ -603,8 +605,6 @@ struct OpenClawMCPView: View {
     }
 
     @ViewBuilder private var headActions: some View {
-        Button("Learn more") { model.openDocs() }
-            .ocButton(.ghost)
         Button { Task { await model.load() } } label: { Image(systemName: "arrow.clockwise") }
             .ocButton(.secondary, iconOnly: true)
             .disabled(model.loading)
@@ -783,7 +783,8 @@ private struct OCMCPServerFacts: View {
                 .font(Font.hq(.subheadline).weight(.semibold))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(1)
-            Text(server.transport == "stdio" && !server.argsLine.isEmpty ? "\(server.displayTarget) …" : server.displayTarget)
+            // A stdio server shows its whole command, arguments and all; a long one loses its middle.
+            Text(server.transport == "stdio" && !server.argsLine.isEmpty ? "\(server.displayTarget) \(server.argsLine)" : server.displayTarget)
                 .font(Font.hqSystem(.caption, design: .monospaced))
                 .foregroundStyle(Color.hqLabel2)
                 .lineLimit(1)
@@ -871,12 +872,13 @@ private struct OCMCPServerStack: View {
             }
             if model.isAdmin {
                 HStack(spacing: dp(8)) {
+                    // The words stay in the label colour in both looks, so only the bin reads as a warm, risky button.
                     if server.isOperatorOAuth {
-                        Button("Sign in") { model.openOAuthSignIn(server) }
+                        Button { model.openOAuthSignIn(server) } label: { Text("Sign in").foregroundStyle(Color.hqLabel) }
                             .ocButton(.secondary, fullWidth: true)
                             .disabled(model.busy)
                     }
-                    Button("Edit") { model.beginEdit(server) }
+                    Button { model.beginEdit(server) } label: { Text("Edit").foregroundStyle(Color.hqLabel) }
                         .ocButton(.secondary, fullWidth: true)
                         .disabled(model.busy)
                         .accessibilityLabel("Edit \(server.id)")

@@ -1022,9 +1022,17 @@ final class OpenClawWorkboardModel {
         case "running": "Running"
         case "review": "Review"
         case "blocked": "Blocked"
+        case "in_progress", "in-progress": "In progress"
         case "done", "completed": "Done"
-        default: status.replacingOccurrences(of: "_", with: " ").capitalized
+        default: sentenceCase(status.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " "))
         }
+    }
+
+    /// "in review" as "In review": section names are sentence case in both looks (the look's small caps uppercase it).
+    static func sentenceCase(_ words: String) -> String {
+        let lower = words.lowercased()
+        guard let first = lower.first else { return lower }
+        return first.uppercased() + lower.dropFirst()
     }
 }
 
@@ -1272,7 +1280,8 @@ struct OpenClawWorkboardView: View {
                 Text(model.filterCount > 0 ? "Filters · \(model.filterCount)" : "Filters").lineLimit(1)
             }
             .font(Font.hq(.footnote).weight(.medium))
-            .foregroundStyle(model.filterCount > 0 ? OCColor.accentText : Color.hqLabel2)
+            // The accent with the look off (iOS's tint on a control); grey in the look until a filter is on.
+            .foregroundStyle(model.filterCount > 0 || !OCLook.on ? OCColor.accentText : Color.hqLabel2)
             .frame(minHeight: dp(32))
             .contentShape(Rectangle())
         }

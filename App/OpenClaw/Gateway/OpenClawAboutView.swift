@@ -26,6 +26,16 @@ enum OpenClawAboutScreen {
             }
         }
         page.onAppear = { [weak model] in Task { await model?.load() } }
+        // iPhone and iPad: Copy diagnostics sits in the bar (refresh is pull to refresh and ⌘R); the page's head
+        // keeps no button. The Mac keeps the round refresh button in the head.
+        if !DeviceWord.isMac {
+            let copy = UIBarButtonItem(image: UIImage(systemName: "doc.on.doc"), primaryAction: UIAction { [weak model] _ in
+                model?.copyDiagnosticsSummary()
+            })
+            copy.accessibilityLabel = "Copy diagnostics summary"
+            copy.accessibilityIdentifier = "openclaw.about.copy-diagnostics.bar"
+            page.navigationItem.rightBarButtonItems = [copy]
+        }
         return page
     }
 }
@@ -114,8 +124,10 @@ struct OpenClawAboutView: View {
                 subtitle: tab == .about ? nil : "Manage the connected Gateway's release channel and update policy.",
                 learnMore: nil
             ) {
-                OpenClawGatewayRefreshButton(busy: tab == .updates && control.loading) {
-                    Task { await reload() }
+                if DeviceWord.isMac {
+                    OpenClawGatewayRefreshButton(busy: tab == .updates && control.loading) {
+                        Task { await reload() }
+                    }
                 }
             }
             OCTabs(Tab.allCases, selection: $tab, identifier: "openclaw.about.tabs") { $0.rawValue }
@@ -165,7 +177,7 @@ struct OpenClawAboutView: View {
     private var hero: some View {
         VStack(spacing: dp(10)) {
             OpenClawAboutMark()
-                .frame(width: dp(72), height: dp(72))
+                .frame(width: dp(DeviceWord.isMac ? 64 : 56), height: dp(DeviceWord.isMac ? 64 : 56))
             Text("OpenClaw")
                 .font(Font.hq(.title2).weight(.bold))
                 .foregroundStyle(Color.hqLabel)
@@ -176,7 +188,7 @@ struct OpenClawAboutView: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if let version = model.handshake?.serverVersion.nilIfEmpty {
-                OCChip("v\(version)", mono: true)
+                OpenClawAboutVersionPill(text: "v\(version)")
             }
             OpenClawAboutCentredFlow(spacing: dp(8)) {
                 ForEach(Self.links, id: \.url) { link in
@@ -184,7 +196,7 @@ struct OpenClawAboutView: View {
                         Link(destination: url) {
                             Label(link.title, systemImage: link.icon)
                         }
-                        .ocButton()
+                        .buttonStyle(OpenClawAboutLinkStyle())
                     }
                 }
             }
@@ -263,41 +275,95 @@ struct OpenClawAboutView: View {
     }
 }
 
-/// A small drawn mark for the head of About (the app carries no OpenClaw artwork): a round body, two raised claws
-/// and two eyes, in the look's accent.
+/// A small drawn mark for the head of About (the app carries no OpenClaw artwork): OpenClaw's mascot as the web page
+/// draws it, a round body with a small claw at each side, two short antennae and two eyes, in the look's accent.
 private struct OpenClawAboutMark: View {
     var body: some View {
         GeometryReader { proxy in
             let side = min(proxy.size.width, proxy.size.height)
+            let ink = OCColor.accent
             ZStack {
-                // Claws
-                Circle()
-                    .trim(from: 0.12, to: 0.88)
-                    .stroke(OCColor.accent, style: StrokeStyle(lineWidth: side * 0.09, lineCap: .round))
-                    .frame(width: side * 0.26, height: side * 0.26)
-                    .rotationEffect(.degrees(-125))
-                    .offset(x: -side * 0.33, y: -side * 0.28)
-                Circle()
-                    .trim(from: 0.12, to: 0.88)
-                    .stroke(OCColor.accent, style: StrokeStyle(lineWidth: side * 0.09, lineCap: .round))
-                    .frame(width: side * 0.26, height: side * 0.26)
-                    .rotationEffect(.degrees(-55))
-                    .offset(x: side * 0.33, y: -side * 0.28)
-                // Body
-                RoundedRectangle(cornerRadius: side * 0.24, style: .continuous)
-                    .fill(OCColor.accent)
-                    .frame(width: side * 0.62, height: side * 0.52)
-                    .offset(y: side * 0.12)
-                // Eyes
-                HStack(spacing: side * 0.14) {
-                    Circle().fill(OCColor.page).frame(width: side * 0.11, height: side * 0.11)
-                    Circle().fill(OCColor.page).frame(width: side * 0.11, height: side * 0.11)
+                // Antennae: two short strokes leaning out from the top of the body.
+                Path { path in
+                    path.move(to: CGPoint(x: side * 0.42, y: side * 0.22))
+                    path.addLine(to: CGPoint(x: side * 0.36, y: side * 0.08))
+                    path.move(to: CGPoint(x: side * 0.58, y: side * 0.22))
+                    path.addLine(to: CGPoint(x: side * 0.64, y: side * 0.08))
                 }
-                .offset(y: side * 0.06)
+                .stroke(ink, style: StrokeStyle(lineWidth: side * 0.05, lineCap: .round))
+                // Claws at mid-height, half tucked behind the body.
+                Circle().fill(ink).frame(width: side * 0.2, height: side * 0.2).position(x: side * 0.12, y: side * 0.56)
+                Circle().fill(ink).frame(width: side * 0.2, height: side * 0.2).position(x: side * 0.88, y: side * 0.56)
+                // Body
+                Circle().fill(ink).frame(width: side * 0.7, height: side * 0.7).position(x: side * 0.5, y: side * 0.56)
+                // Eyes in the upper half: the page's colour with a small glint.
+                ForEach([0.4, 0.6], id: \.self) { x in
+                    Circle().fill(OCColor.page).frame(width: side * 0.13, height: side * 0.13)
+                        .overlay(alignment: .topTrailing) {
+                            Circle().fill(Color.hqLabel).frame(width: side * 0.045, height: side * 0.045)
+                                .offset(x: -side * 0.015, y: side * 0.015)
+                        }
+                        .position(x: side * x, y: side * 0.46)
+                }
             }
+            .frame(width: side, height: side)
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// The small version capsule under the tagline.
+private struct OpenClawAboutVersionPill: View {
+    var text: String
+
+    var body: some View {
+        let look = OCLook.on
+        Text(text)
+            .font(Font.hqSystem(.caption2, design: .monospaced))
+            .foregroundStyle(Color.hqLabel2)
+            .lineLimit(1)
+            .padding(.horizontal, dp(8))
+            .padding(.vertical, dp(2))
+            .background(look ? Color.clear : OCColor.inset, in: Capsule())
+            .overlay { if look { Capsule().strokeBorder(OCColor.strongEdge, lineWidth: HQShape.hairline) } }
+            .textSelection(.enabled)
+    }
+}
+
+/// The official links: small capsules in both looks (the page's everyday buttons are taller boxes in the look).
+private struct OpenClawAboutLinkStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        OpenClawAboutLinkBody(pressed: configuration.isPressed) { configuration.label }
+    }
+}
+
+private struct OpenClawAboutLinkBody<Label: View>: View {
+    var pressed: Bool
+    @ViewBuilder var label: Label
+
+    var body: some View {
+        let look = OCLook.on
+        label
+            .labelStyle(OpenClawAboutLinkLabel())
+            .font(Font.hq(.caption).weight(.semibold))
+            .foregroundStyle(look ? Color.hqLabel : OCColor.accentText)
+            .lineLimit(1)
+            .padding(.horizontal, dp(12))
+            .frame(minHeight: dp(DeviceWord.isMac ? 26 : 32))
+            .background(look ? Color.clear : OCColor.inset, in: Capsule())
+            .overlay { if look { Capsule().strokeBorder(OCColor.strongEdge, lineWidth: HQShape.hairline) } }
+            .contentShape(Capsule())
+            .opacity(pressed ? 0.56 : 1)
+    }
+}
+
+private struct OpenClawAboutLinkLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: dp(6)) {
+            configuration.icon.accessibilityHidden(true)
+            configuration.title
+        }
     }
 }
 

@@ -390,6 +390,9 @@ struct OpenClawLiveTabChip: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: OCLook.radius(.small), style: .continuous)
+        // A phone gets 44 pt to tap (the chip and its ✕); the chip's box stays 36 pt tall inside that.
+        let hit = dp(DeviceWord.isMac ? 30 : 44)
+        let inset = DeviceWord.isMac ? CGFloat(0) : dp(4)
         HStack(spacing: dp(8)) {
             Button(action: onSelect) {
                 HStack(spacing: dp(6)) {
@@ -411,7 +414,7 @@ struct OpenClawLiveTabChip: View {
                             .lineLimit(1)
                     }
                 }
-                .frame(minHeight: dp(30))
+                .frame(minHeight: hit)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -421,7 +424,7 @@ struct OpenClawLiveTabChip: View {
                     Image(systemName: "xmark")
                         .font(Font.hq(.caption2).weight(.semibold))
                         .foregroundStyle(Color.hqLabel2)
-                        .frame(minWidth: dp(20), minHeight: dp(30))
+                        .frame(minWidth: dp(DeviceWord.isMac ? 20 : 32), minHeight: hit)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -429,8 +432,13 @@ struct OpenClawLiveTabChip: View {
             }
         }
         .padding(.horizontal, dp(10))
-        .background(selected ? OCColor.inset : Color.clear, in: shape)
-        .overlay { if selected && OCLook.on { shape.strokeBorder(OCColor.strongEdge, lineWidth: HQShape.hairline) } }
+        .background { shape.fill(selected ? OCColor.inset : Color.clear).padding(.vertical, inset) }
+        .overlay {
+            if selected && OCLook.on {
+                shape.strokeBorder(OCColor.strongEdge, lineWidth: HQShape.hairline).padding(.vertical, inset)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 }
 

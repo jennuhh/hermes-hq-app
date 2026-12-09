@@ -106,6 +106,38 @@ struct WorkboardBadge: View {
     }
 }
 
+/// A card's tag: a small filled pill (11 pt words), quieter than a state chip so the card's title leads.
+struct WorkboardTag: View {
+    var text: String
+
+    var body: some View {
+        Text(text)
+            .font(Font.hq(.caption2))
+            .foregroundStyle(Color.hqLabel2)
+            .lineLimit(1)
+            .padding(.horizontal, dp(6))
+            .padding(.vertical, dp(2))
+            .background(OCColor.inset, in: Capsule())
+    }
+}
+
+/// A card's priority as a word, no pill: small caps in the look ("HIGH" in amber), sentence case with it off.
+struct WorkboardPriority: View {
+    var priority: String
+    var urgent: Bool
+
+    var body: some View {
+        let look = OCLook.on
+        let word = OpenClawWorkboardModel.sentenceCase(priority)
+        Text(look ? word.uppercased() : word)
+            .font(Font.hq(.caption2).weight(urgent ? .semibold : .regular))
+            .tracking(look ? 0.8 : 0)
+            .foregroundStyle(urgent ? Color.hqOrange : Color.hqLabel2)
+            .lineLimit(1)
+            .accessibilityLabel("\(word) priority")
+    }
+}
+
 /// The agent picker ("All agents"): in the tab row in a wide pane, the first row of Filters on a phone.
 struct WorkboardAgentMenu: View {
     @Bindable var model: OpenClawWorkboardModel
@@ -155,7 +187,7 @@ struct WorkboardColumn<Content: View>: View {
                     Button(action: onAdd) {
                         Image(systemName: "plus")
                             .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqLabel2)
+                            .foregroundStyle(OCLook.on ? Color.hqLabel2 : OCColor.accentText)
                             .frame(minWidth: dp(24), minHeight: dp(24))
                             .contentShape(Rectangle())
                     }
@@ -248,7 +280,7 @@ struct WorkboardGroupHead: View {
                 Button(action: onAdd) {
                     Image(systemName: "plus")
                         .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqLabel2)
+                        .foregroundStyle(OCLook.on ? Color.hqLabel2 : OCColor.accentText)
                         .frame(minWidth: dp(32), minHeight: dp(24))
                         .contentShape(Rectangle())
                 }
@@ -501,10 +533,10 @@ struct WorkboardCardView: View {
 
     @ViewBuilder private var tags: some View {
         ForEach(card.labels, id: \.self) { label in
-            OCChip(label)
+            WorkboardTag(text: label)
         }
         if card.priority != "normal" && !card.priority.isEmpty {
-            OCChip(card.priority.capitalized, tone: isUrgent ? .warn : .neutral)
+            WorkboardPriority(priority: card.priority, urgent: isUrgent)
         }
     }
 

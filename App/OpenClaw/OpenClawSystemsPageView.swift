@@ -296,8 +296,9 @@ private struct OCSystemsVital: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             if let note {
+                // The code face for figures in the look; the system font for counts with it off.
                 Text(note)
-                    .font(Font.hqSystem(.caption2, design: .monospaced))
+                    .font(look ? Font.hqSystem(.caption2, design: .monospaced) : Font.hq(.caption2))
                     .foregroundStyle(Color.hqLabel2)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -343,9 +344,10 @@ private struct OCSystemsBackups: View {
     var wide: Bool
 
     var body: some View {
-        OCSection("Backups") {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            OCSystemsHeading("Backups")
             if model.backups.isEmpty {
-                OCHint("No backup targets configured.").padding(.horizontal, dp(2))
+                OCHint("No backup targets configured.")
             } else if wide {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: dp(24), alignment: .top), GridItem(.flexible(), alignment: .top)],
                           alignment: .leading, spacing: dp(12)) {
@@ -412,10 +414,10 @@ private struct OCSystemsBackups: View {
         var parts = [kind(backup.kind)]
         if let namespace = backup.namespace { parts.append(namespace) }
         let lastOk = backup.latestOkAtMs ?? (backup.status == "ok" ? backup.createdAtMs : nil)
-        if let when = OCSystemsText.ago(lastOk.map { Double($0) }) {
-            parts.append("Last success: \(when)")
-        } else if let when = OCSystemsText.ago(backup.createdAtMs.map { Double($0) }) {
-            parts.append("Latest: \(when)")
+        if let when = OCSystemsText.shortAgo(lastOk.map { Double($0) }) {
+            parts.append("Last success \(when)")
+        } else if let when = OCSystemsText.shortAgo(backup.createdAtMs.map { Double($0) }) {
+            parts.append("Latest \(when)")
         }
         if let stored = backup.storedBytes { parts.append(OCSystemsText.bytes(Double(stored))) }
         return parts.joined(separator: " · ")
@@ -426,7 +428,7 @@ private struct OCSystemsBackups: View {
         guard let schedule = model.backupSchedules.first(where: { $0.target == backup.target && $0.namespace == backup.namespace })
             ?? model.backupSchedules.first(where: { $0.target == backup.target }) else { return nil }
         guard schedule.enabled else { return "Schedule: \(schedule.mode) · paused" }
-        if let next = OCSystemsText.ago(schedule.nextRunAtMs.map { Double($0) }) {
+        if let next = OCSystemsText.shortAgo(schedule.nextRunAtMs.map { Double($0) }) {
             return "Schedule: \(schedule.mode) · next run \(next)"
         }
         return "Schedule: \(schedule.mode)"
@@ -437,16 +439,22 @@ private struct OCSystemsStorage: View {
     @Bindable var model: OpenClawSystemsWorktreesModel
 
     var body: some View {
-        if !model.storageLocations.isEmpty {
-            OCSection("Storage locations") {
-                OCRows {
-                    ForEach(model.storageLocations) { location in
-                        OCRow(location.name, subtitle: facts(location), trailing: {
-                            Button("Check") { Task { await model.probeStorageLocation(location.name) } }
-                                .ocButton(.secondary)   // system-ink-ok: a button kind from the look kit, not an ink
-                                .disabled(model.busy)
-                                .accessibilityLabel("Check \(location.name)")
-                        })
+        // Shown whenever the gateway can list storage, so an empty list says so instead of leaving a hole.
+        if !model.storageLocations.isEmpty || model.supports("storage.locations.list") {
+            VStack(alignment: .leading, spacing: dp(8)) {
+                OCSystemsHeading("Storage locations")
+                if model.storageLocations.isEmpty {
+                    OCHint("No storage locations configured.")
+                } else {
+                    OCRows {
+                        ForEach(model.storageLocations) { location in
+                            OCRow(location.name, subtitle: facts(location), trailing: {
+                                Button("Check") { Task { await model.probeStorageLocation(location.name) } }
+                                    .ocButton()
+                                    .disabled(model.busy)
+                                    .accessibilityLabel("Check \(location.name)")
+                            })
+                        }
                     }
                 }
             }
@@ -459,6 +467,21 @@ private struct OCSystemsStorage: View {
         if let target = location.displayTarget { parts.append(target) }
         if let result = model.probeResults[location.name] { parts.append(result) }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// A section's name on this page, as the web draws it: a bold sentence-case line at the page's edge, in both looks
+/// (the lines and cards under it start at the same edge).
+private struct OCSystemsHeading: View {
+    var text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(Font.hq(.subheadline).weight(.semibold))
+            .foregroundStyle(Color.hqLabel)
+            .padding(.top, dp(4))
+            .accessibilityAddTraits(.isHeader)
     }
 }
 

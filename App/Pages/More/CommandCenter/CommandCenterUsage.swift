@@ -21,7 +21,7 @@ enum UsagePage {
     static func make(context: MorePages.Context) -> UIViewController {
         let model = UsagePageModel(
             api: CommandCenterAPI(client: context.client),
-            openClawExtra: context.account.isOpenClaw ? OpenClawUsageExtraModel(client: context.client) : nil
+            openClawExtra: context.account.isOpenClaw ? OpenClawUsageExtraModel(client: context.client, pinScope: context.account.id) : nil
         )
         let page = MorePageController(title: CommandCenterNames.usage, identifier: "more-usage.page", UsagePageView(model: model))
         page.retained = [model]
@@ -119,6 +119,14 @@ struct UsagePageView: View {
                 MoreErrorState(title: "Couldn’t Load \(CommandCenterNames.usage)", reason: reason) { model.retry() }
             // [macpass r4 tools] Also with nothing used yet: picking a period with no usage swapped the whole page for the
             // phone's list (a centred "Period" menu row), so the range switch moved and changed kind under the pointer.
+            // [openclaw-look] An OpenClaw gateway's page is the web's Usage, laid out once for both looks (usage.html):
+            // the Reporting range card first, then the Daily Token Usage card. It takes the place of the Hermes list
+            // (Period, three tiles, Daily tokens, By model) and of the Mac dashboard, whose numbers it holds too.
+            case .ready where model.openClawExtra != nil:
+                if let extra = model.openClawExtra {
+                    OpenClawUsagePage(model: extra, staleNote: model.refreshFailed ? model.refreshFailedText : nil,
+                                      retry: { model.retry() }, refresh: { await model.read() })
+                }
             case .ready where DeviceWord.isMac && width >= UsageDashboard.wideAt && model.usage != nil:
                 if let usage = model.usage { UsageDashboard(model: model, usage: usage) }
             case .ready:
@@ -131,7 +139,7 @@ struct UsagePageView: View {
                     .accessibilityIdentifier("more-usage.list")
             }
         }
-        .background(Color.hqGroupedPage)
+        .background(model.isOpenClaw ? OCColor.page : Color.hqGroupedPage)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 }
@@ -215,9 +223,6 @@ struct UsageSections: View {
                     } }
                 }
             }
-        }
-        if let extra = model.openClawExtra {
-            OpenClawUsageExtraSections(model: extra)
         }
     }
 

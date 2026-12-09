@@ -466,9 +466,31 @@ struct OpenClawSecretsView: View {
             .accessibilityIdentifier("openclaw.secrets.filter")
     }
 
+    /// "Secrets" with how many in a small filled badge (the kit's label draws its count as plain grey words).
+    private var countLabel: some View {
+        let count = model.filteredEntries.count
+        return HStack(alignment: .center, spacing: dp(6)) {
+            OCLabel("Secrets")
+            Text(count.formatted())
+                .font(Font.hq(.caption2).weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(Color.hqLabel2)
+                .padding(.horizontal, dp(6))
+                .padding(.vertical, dp(1))
+                .background(OCColor.inset, in: Capsule())
+                .overlay {
+                    if OCLook.on { Capsule().strokeBorder(OCColor.edge, lineWidth: HQShape.hairline) }
+                }
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityLabel("Secrets, \(count)")
+    }
+
     private var countRow: some View {
         HStack(alignment: .center, spacing: dp(8)) {
-            OCLabel("Secrets", count: model.filteredEntries.count)
+            countLabel
             Spacer(minLength: 0)
             if wide { filterField.frame(width: dp(280)) }
             Button("Bulk Add") {
@@ -552,12 +574,39 @@ struct OpenClawSecretsView: View {
             if wide {
                 OCMenuLabel(text: name, systemImage: OpenClawSecretsModel.accessSymbol(entry.kind))
             } else {
-                OCChip(name, tone: entry.kind == "env" ? .warn : .neutral, systemImage: OpenClawSecretsModel.accessSymbol(entry.kind))
+                accessChip(entry, name: name)
             }
         }
         .disabled(model.busy)
         .accessibilityLabel("Access for \(entry.name)")
         .accessibilityValue(name)
+    }
+
+    /// The phone row's access pill, with the mark that says it opens a menu: a down chevron in the look, iOS's
+    /// up-down one with it off. Drawn as the kit's chip is, which has no place for a trailing mark.
+    private func accessChip(_ entry: Entry, name: String) -> some View {
+        let look = OCLook.on
+        let warn = entry.kind == "env"
+        let ink = warn ? OCTone.warn.color : Color.hqLabel
+        return HStack(spacing: dp(6)) {
+            Image(systemName: OpenClawSecretsModel.accessSymbol(entry.kind)).accessibilityHidden(true)
+            Text(name).lineLimit(1)
+            Image(systemName: look ? "chevron.down" : "chevron.up.chevron.down")
+                .font(Font.hq(.caption2).weight(.semibold))
+                .foregroundStyle(warn ? ink.opacity(0.68) : Color.hqLabel3)
+                .accessibilityHidden(true)
+        }
+        .font(Font.hq(.caption))
+        .foregroundStyle(ink)
+        .padding(.horizontal, dp(10))
+        .padding(.vertical, dp(4))
+        .background(warn ? OCTone.warn.color.opacity(look ? 0.08 : 0.14) : (look ? Color.clear : OCColor.inset), in: Capsule())
+        .overlay {
+            if look {
+                Capsule().strokeBorder(warn ? OCTone.warn.color.opacity(0.32) : OCColor.strongEdge, lineWidth: HQShape.hairline)
+            }
+        }
+        .contentShape(Capsule())
     }
 
     @ViewBuilder private func rowActions(_ entry: Entry) -> some View {
@@ -588,7 +637,7 @@ struct OpenClawSecretsView: View {
     }
 
     private func compactRow(_ entry: Entry) -> some View {
-        VStack(alignment: .leading, spacing: dp(6)) {
+        VStack(alignment: .leading, spacing: dp(4)) {
             HStack(alignment: .center, spacing: dp(8)) {
                 Text(entry.name)
                     .font(OCLook.mono.weight(.semibold))
@@ -599,26 +648,41 @@ struct OpenClawSecretsView: View {
                 actionsMenu(entry)
             }
             HStack(alignment: .center, spacing: dp(8)) {
+                // The access pill is never cut ("Agent-readable environment" whole); the value gives way.
                 accessMenu(entry)
+                    .fixedSize()
+                    .layoutPriority(1)
                 Text(Self.valueText(entry))
                     .font(OCLook.mono)
                     .foregroundStyle(Color.hqLabel2)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Text([ "Hosts: \(Self.hostsText(entry))", Self.updatedText(entry) ].filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(Font.hq(.caption))
-                .foregroundStyle(Color.hqLabel2)
-                .fixedSize(horizontal: false, vertical: true)
+            compactFoot(entry)
         }
         .padding(.horizontal, dp(16))
-        .padding(.vertical, dp(12))
+        .padding(.vertical, dp(10))
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture { model.openEdit(entry) }
         .contextMenu { rowActions(entry) }
         .accessibilityAction(named: "Edit") { model.openEdit(entry) }
         .accessibilityIdentifier("openclaw.secrets.row.\(entry.name)")
+    }
+
+    /// "Hosts: api.example.com · 2 hr. ago by otto": the hosts in the code face in the look, as OpenClaw writes them.
+    private func compactFoot(_ entry: Entry) -> some View {
+        let hasHosts = entry.kind == "secret" && !entry.allowedHosts.isEmpty
+        let updated = Self.updatedText(entry)
+        var hosts = AttributedString(Self.hostsText(entry))
+        if hasHosts && OCLook.on { hosts.font = Font.hqSystem(.caption, design: .monospaced) }
+        var line = AttributedString("Hosts: ") + hosts
+        if !updated.isEmpty { line += AttributedString(" · \(updated)") }
+        return Text(line)
+            .font(Font.hq(.caption))
+            .foregroundStyle(Color.hqLabel2)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var wideTable: some View {

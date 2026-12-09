@@ -530,7 +530,9 @@ struct OpenClawQuestionsView: View {
             Spacer(minLength: 0)
             QuestionsLiveChip()
         }
-        .padding(.horizontal, dp(OCLook.on ? 2 : 16))
+        // Flush with the cards and the page title in both looks (as the Secrets count row is): the Live chip ends
+        // at the cards' right edge.
+        .padding(.horizontal, dp(OCLook.on ? 2 : 0))
         ForEach(model.records) { record in
             if let open = model.selected, open.id == record.id {
                 OpenClawQuestionCard(model: model, record: open, wide: false)
@@ -547,7 +549,7 @@ struct OpenClawQuestionsView: View {
         HStack(alignment: .top, spacing: dp(24)) {
             VStack(alignment: .leading, spacing: dp(10)) {
                 OCLabel("Pending", count: model.records.count)
-                    .padding(.horizontal, dp(OCLook.on ? 2 : 16))
+                    .padding(.horizontal, dp(OCLook.on ? 2 : 0))
                 ForEach(model.records) { record in
                     QuestionFoldedCard(model: model, record: record, chosen: model.selected?.id == record.id, wide: true)
                 }
@@ -652,6 +654,17 @@ private extension OpenClawQuestionItem {
     var stepName: String { header.isEmpty ? question : header }
 }
 
+private extension OpenClawQuestionRecord {
+    /// The session's short name for a "who asked" line: the key without its "agent:<id>:" lead
+    /// ("agent:otto:main" reads "main"). A key in another shape is shown whole.
+    var sessionName: String? {
+        guard let key = sessionKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else { return nil }
+        let parts = key.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == "agent", !parts[1].isEmpty, !parts[2].isEmpty else { return key }
+        return String(parts[2])
+    }
+}
+
 // MARK: - Folded card
 
 /// A waiting request, folded: who asked, what, how long is left. A tap opens it in place.
@@ -663,7 +676,7 @@ private struct QuestionFoldedCard: View {
     var wide: Bool
 
     private var who: String {
-        let parts = [record.agentId, record.sessionKey].compactMap { $0 }.filter { !$0.isEmpty }
+        let parts = [record.agentId, record.sessionName].compactMap { $0 }.filter { !$0.isEmpty }
         return parts.isEmpty ? "Agent" : parts.joined(separator: " · ")
     }
 
@@ -844,7 +857,13 @@ struct OpenClawQuestionCard: View {
         .padding(.vertical, dp(wide ? 18 : 14))
         .frame(maxWidth: .infinity, alignment: .leading)
         .ocCardBack()
-        .overlay { shape.strokeBorder(OCColor.accent.opacity(0.4), lineWidth: HQShape.hairline).allowsHitTesting(false) }
+        .overlay {
+            // The accent edge marks the open card in the look only. A Native card is filled with no edge; its coral
+            // "Waiting for your answer" line marks it.
+            if OCLook.on {
+                shape.strokeBorder(OCColor.accent.opacity(0.4), lineWidth: HQShape.hairline).allowsHitTesting(false)
+            }
+        }
         .disabled(model.busy)
         .onChange(of: question.id) { _, _ in reveal = false }
         .accessibilityElement(children: .contain)
@@ -894,7 +913,7 @@ struct OpenClawQuestionCard: View {
     private var requester: some View {
         HStack(alignment: .center, spacing: dp(8)) {
             QuestionAgentFace(name: record.agentId)
-            OCHint("Requested by \(record.agentId ?? "Unknown") · \(record.sessionKey ?? "Unknown")")
+            OCHint("Requested by \(record.agentId ?? "Unknown") · \(record.sessionName ?? "Unknown")")
                 .frame(maxWidth: .infinity, alignment: .leading)
             QuestionTimeChip(expiresAtMs: record.expiresAtMs)
         }

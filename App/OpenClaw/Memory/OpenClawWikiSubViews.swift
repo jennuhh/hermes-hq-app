@@ -129,8 +129,9 @@ struct OCMemorySection<Trailing: View, Content: View>: View {
                 }
                 if let help { OCHint(help) }
             }
-            // The same inset the kit's OCSection gives its name in each look.
-            .padding(.horizontal, dp(OCLook.on ? 2 : 16))
+            // The name lines up with the page title and the cards' edge in both looks (the Native sheets: "Dreaming status"
+            // sits on the card's edge; a 16 pt Native inset left the left edges ragged under the title).
+            .padding(.horizontal, dp(OCLook.on ? 2 : 0))
             content
         }
     }

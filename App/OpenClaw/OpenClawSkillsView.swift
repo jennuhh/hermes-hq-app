@@ -13,7 +13,7 @@ import UIKit
 enum OpenClawSkillsScreen {
     static func make(client: any GatewayClient, account: GatewayAccount, agentId: String? = nil) -> UIViewController {
         let model = OpenClawSkillsModel(client: client, account: account, agentId: agentId)
-        let page = MorePageController(title: "Skills & Tools", identifier: "openclaw.skills.page", OpenClawSkillsView(model: model))
+        let page = MorePageController(title: "Skills", identifier: "openclaw.skills.page", OpenClawSkillsView(model: model))
         page.retained = [model]
         model.openHub = { [weak page, weak model] tab in
             guard let model else { return }
@@ -334,7 +334,10 @@ final class OpenClawSkillsModel {
             let stale = counts["stale"]?.int ?? 0
             let archived = counts["archived"]?.int ?? 0
             let overlaps = cur["overlaps"]?.array?.count ?? 0
-            curatorCountsSummary = "Curator: \(active) active · \(stale) stale · \(archived) archived" + (overlaps > 0 ? " · \(overlaps) overlap(s)" : "")
+            // Nothing to say when every figure is zero.
+            curatorCountsSummary = active + stale + archived + overlaps == 0 ? nil
+                : "Curator: \(active) active · \(stale) stale · \(archived) archived"
+                    + (overlaps > 0 ? " · \(overlaps) \(overlaps == 1 ? "overlap" : "overlaps")" : "")
         }
 
         await loadLibrary()
@@ -1024,28 +1027,109 @@ struct OCSkillsEditor: View {
     }
 }
 
-private struct OCSkillsFilterChip: View {
+/// The head of a hub page (Plugins, Skills, Skill workshop, MCP): the title, then the grey line with "Learn more"
+/// set into it as a link in the accent, and the page's buttons at the right. The same in both looks and at every
+/// width. (The look kit's `OCPageHead` has no link of its own yet; this one keeps its sizes.)
+struct OCHubHead<Actions: View>: View {
     var title: String
-    var count: Int
+    var subtitle: String
+    var learnMore: () -> Void
+    @ViewBuilder var actions: Actions
+
+    private var line: AttributedString {
+        var words = AttributedString(subtitle + " ")
+        var link = AttributedString("Learn more")
+        // The address is never opened: the tap runs `learnMore`.
+        link.link = URL(string: "https://example.com/learn-more")
+        link.swiftUI.foregroundColor = OCColor.accentText
+        words.append(link)
+        return words
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: dp(12)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
+                Text(title)
+                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                    .accessibilityAddTraits(.isHeader)
+                Text(line)
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+                    .tint(OCColor.accentText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .environment(\.openURL, OpenURLAction { _ in
+                        learnMore()
+                        return .handled
+                    })
+                    .accessibilityAction(named: "Learn more", learnMore)
+                    .accessibilityIdentifier("openclaw.hub.learn-more")
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: dp(8)) { actions }
+        }
+    }
+}
+
+extension OCHubHead where Actions == EmptyView {
+    init(title: String, subtitle: String, learnMore: @escaping () -> Void) {
+        self.init(title: title, subtitle: subtitle, learnMore: learnMore, actions: { EmptyView() })
+    }
+}
+
+/// A filter chip of the hub pages (Skills: All, Ready…; Plugins: All, Featured…): one chosen style per look, so the
+/// chip row reads the same from one hub tab to the next. Chosen: a lighter box with the accent's edge in the look,
+/// a soft accent capsule with it off. Not chosen: an outline in the look, a grey capsule with it off.
+struct OCHubFilterChip: View {
+    var title: String
+    var systemImage: String?
+    var count: Int?
     var chosen: Bool
     var action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: dp(6)) {
-                Text(title)
-                Text(count.formatted()).monospacedDigit().foregroundStyle(chosen ? Color.hqLabel2 : Color.hqLabel3)
+        let look = OCLook.on
+        let shape = look ? AnyShape(RoundedRectangle(cornerRadius: OCLook.radius(.small), style: .continuous)) : AnyShape(Capsule())
+        Button {
+            Haptics.play(.selection)
+            action()
+        } label: {
+            HStack(spacing: dp(4)) {
+                if let systemImage { Image(systemName: systemImage).accessibilityHidden(true) }
+                Text(title).lineLimit(1)
+                if let count {
+                    Text(count.formatted()).monospacedDigit().foregroundStyle(countInk(look))
+                }
             }
             .font(Font.hq(.caption).weight(chosen ? .semibold : .regular))
-            .foregroundStyle(chosen ? Color.hqLabel : Color.hqLabel2)
+            .foregroundStyle(ink(look))
             .padding(.horizontal, dp(10))
             .frame(minHeight: dp(DeviceWord.isMac ? 24 : 30))
-            .ocCardBack(.small, fill: chosen ? OCColor.inset : OCColor.card)
+            .background(fill(look), in: shape)
+            .overlay { if look { shape.stroke(chosen ? OCColor.accent : OCColor.edge, lineWidth: HQShape.hairline) } }
+            // The chip keeps its drawn height; a finger gets the full 44 points.
+            .frame(minHeight: DeviceWord.isMac ? nil : dp(44))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(title), \(count)")
+        .accessibilityLabel(count.map { "\(title), \($0)" } ?? title)
         .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+
+    private func ink(_ look: Bool) -> Color {
+        if look { return chosen ? Color.hqLabel : Color.hqLabel2 }
+        return chosen ? OCColor.accentText : Color.hqLabel
+    }
+
+    private func countInk(_ look: Bool) -> Color {
+        let quieter = HQAlpha.secondary
+        if chosen { return look ? Color.hqLabel2 : OCColor.accentText.opacity(quieter) }
+        return look ? Color.hqLabel3 : Color.hqLabel2
+    }
+
+    private func fill(_ look: Bool) -> Color {
+        if look { return chosen ? OCColor.inset : Color.clear }
+        return chosen ? OCColor.accent.opacity(0.18) : OCColor.inset
     }
 }
 
@@ -1060,9 +1144,11 @@ struct OpenClawSkillsView: View {
     private var canUpdateAll: Bool { model.isAdmin && hasClawHubSkills }
 
     var body: some View {
-        OCPage("Skills", subtitle: "Manage your agent skills") {
-            headActions
-        } content: {
+        OCPage {
+            OCHubHead(title: "Skills", subtitle: "Manage your agent skills",
+                      learnMore: { model.openExternalURL(OCSkillsHub.skillsDocs) }) {
+                if wide { wideHeadActions }
+            }
             OCSkillsHubTabs(current: .skills) { model.openHub?($0) }
             controls
             OCSkillsNotices(model: model)
@@ -1112,12 +1198,6 @@ struct OpenClawSkillsView: View {
         }
     }
 
-    @ViewBuilder private var headActions: some View {
-        Button("Learn more") { model.openExternalURL(OCSkillsHub.skillsDocs) }
-            .ocButton(.ghost)
-        if wide { wideHeadActions }
-    }
-
     @ViewBuilder private var wideHeadActions: some View {
         if model.availableAgentIds.count > 1 {
             Menu { agentPicker } label: {
@@ -1163,8 +1243,18 @@ struct OpenClawSkillsView: View {
 
     // MARK: Section pills, search, filter chips
 
+    private var sectionOptions: [(title: String, value: OpenClawSkillsModel.Tab)] {
+        OpenClawSkillsModel.Tab.allCases.map { (title: $0.rawValue, value: $0) }
+    }
+
     private var sectionPills: some View {
-        OCSeg("Section", options: OpenClawSkillsModel.Tab.allCases.map { (title: $0.rawValue, value: $0) }, selection: $model.tab)
+        OCSeg("Section", options: sectionOptions, selection: $model.tab)
+    }
+
+    /// With the look off on a phone the section control spans the column, as the hub's control above it does.
+    private var sectionPillsFull: some View {
+        HQSegmentedPicker("Section", options: sectionOptions, selection: $model.tab, wholeLabels: true)
+            .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder private var searchRow: some View {
@@ -1185,8 +1275,7 @@ struct OpenClawSkillsView: View {
     private var filterChips: some View {
         HStack(spacing: dp(6)) {
             ForEach(OpenClawSkillsModel.InstalledFilter.allCases) { filter in
-                OCSkillsFilterChip(title: filter.rawValue, count: model.count(filter), chosen: model.installedFilter == filter) {
-                    Haptics.play(.selection)
+                OCHubFilterChip(title: filter.rawValue, count: model.count(filter), chosen: model.installedFilter == filter) {
                     model.installedFilter = filter
                 }
             }
@@ -1218,7 +1307,7 @@ struct OpenClawSkillsView: View {
         } else {
             // Larger text sizes: the pills scroll rather than run off the phone's edge.
             ViewThatFits(in: .horizontal) {
-                sectionPills
+                if OCLook.on { sectionPills } else { sectionPillsFull }
                 ScrollView(.horizontal, showsIndicators: false) { sectionPills.padding(.horizontal, dp(1)) }
             }
             searchRow
@@ -1247,7 +1336,6 @@ private struct OCSkillsInstalledSection: View {
     var body: some View {
         let shown = model.filteredSkills
         VStack(alignment: .leading, spacing: dp(12)) {
-            if let curator = model.curatorCountsSummary { OCHint(curator) }
             if model.loading && model.skills.isEmpty {
                 OCSkillsLoading(text: "Loading skills…")
             } else if shown.isEmpty {
@@ -1259,6 +1347,8 @@ private struct OCSkillsInstalledSection: View {
                     }
                 }
             }
+            // The Curator's figures sit under the cards, out of the way of the list.
+            if let curator = model.curatorCountsSummary { OCHint(curator).padding(.horizontal, dp(OCLook.on ? 2 : 16)) }
         }
     }
 }

@@ -16,7 +16,7 @@ import UIKit
 enum OpenClawProfileActivityScreen {
     static func make(client: any GatewayClient, account: GatewayAccount, bots: [Bot]) -> UIViewController {
         let model = OpenClawProfileActivityModel(client: client, account: account, bots: bots)
-        let page = MorePageController(title: "Profile & Artifacts", identifier: "openclaw.profile.page", OpenClawProfileActivityView(model: model))
+        let page = MorePageController(title: "Profile", identifier: "openclaw.profile.page", OpenClawProfileActivityView(model: model))
         page.retained = [model]
         model.host = page
         if !DeviceWord.isMac {
@@ -906,13 +906,19 @@ struct OpenClawProfileActivityView: View {
     private var wide: Bool { sizeClass == .regular }
 
     var body: some View {
-        OCPage("Profile", subtitle: "Your display name, avatar, and identity on this gateway.") {
-            if DeviceWord.isMac {
-                Button { Task { await model.load() } } label: { Image(systemName: "arrow.clockwise") }
-                    .ocButton(.secondary, iconOnly: true)
-                    .accessibilityLabel("Refresh")
+        OCPage {
+            OpenClawLinkedPageHead(
+                title: "Profile",
+                subtitle: "Your display name, avatar, and identity on this gateway.",
+                link: URL(string: "https://docs.openclaw.ai/web/control-ui"),
+                identifier: "openclaw.profile.learnmore"
+            ) {
+                if DeviceWord.isMac {
+                    Button { Task { await model.load() } } label: { Image(systemName: "arrow.clockwise") }
+                        .ocButton(.secondary, iconOnly: true)
+                        .accessibilityLabel("Refresh")
+                }
             }
-        } content: {
             strips
             heroCard
             accessSection
@@ -965,16 +971,35 @@ struct OpenClawProfileActivityView: View {
     private var heroCard: some View {
         OCCard(spacing: 8) {
             VStack(spacing: dp(8)) {
-                ProfileAvatar(image: model.avatarImage, name: shownName, side: 72, ring: true)
+                ProfileAvatar(image: model.avatarImage, name: shownName, side: 64, ring: true)
                 Text(shownName)
                     .font(Font.hq(.title3).weight(.semibold))
                     .foregroundStyle(Color.hqLabel)
                     .multilineTextAlignment(.center)
-                OCChip(model.effectiveRole.isEmpty ? "OpenClaw" : model.effectiveRole, tone: .accent)
+                roleBadge
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, dp(6))
             .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// The role under the name: a small-caps accent badge in the look, the kit's soft chip with it off.
+    @ViewBuilder private var roleBadge: some View {
+        let role = model.effectiveRole.isEmpty ? "OpenClaw" : model.effectiveRole
+        if OCLook.on {
+            Text(role.uppercased())
+                .font(Font.hq(.caption2).weight(.semibold))
+                .tracking(0.9)
+                .lineLimit(1)
+                .foregroundStyle(OCColor.accentText)
+                .padding(.horizontal, dp(8))
+                .padding(.vertical, dp(4))
+                .background(OCColor.accentText.opacity(0.08), in: Capsule())
+                .overlay { Capsule().strokeBorder(OCColor.accentText.opacity(0.32), lineWidth: HQShape.hairline) }
+                .accessibilityLabel(role)
+        } else {
+            OCChip(role, tone: .accent)
         }
     }
 

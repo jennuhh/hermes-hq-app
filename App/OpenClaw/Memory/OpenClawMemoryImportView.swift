@@ -656,13 +656,19 @@ struct OpenClawMemoryImportView: View {
                         }
                     }
                 } label: {
+                    // The web's field: the grey label, the bot's round face, its name as stored and a down chevron.
                     HStack(spacing: dp(8)) {
                         Text("Destination agent").foregroundStyle(Color.hqLabel2)
+                        if let bot = model.bots.first(where: { $0.id == model.selectedAgentId }) {
+                            HeadImage(raw: bot.head, profile: bot.id, size: dp(20))
+                                .clipShape(Circle())
+                                .accessibilityHidden(true)
+                        }
                         Text(agentLabel).lineLimit(1)
                         Spacer(minLength: 0)
-                        Image(systemName: "chevron.up.chevron.down")
+                        Image(systemName: "chevron.down")
                             .font(Font.hq(.caption2).weight(.semibold))
-                            .foregroundStyle(Color.hqLabel3)
+                            .foregroundStyle(Color.hqLabel2)
                             .accessibilityHidden(true)
                     }
                     .ocField()
@@ -763,12 +769,14 @@ struct OpenClawMemoryImportView: View {
         }
     }
 
-    private var backfillButtons: some View {
-        HStack(spacing: dp(8)) {
+    /// Preview, Apply and Rollback. `tight` closes them up and drops Preview's eye so the three fit beside "Backfill" on
+    /// a phone (the mockup keeps them on the row, at its right) before the row gives up and stacks them under it.
+    private func backfillButtons(tight: Bool = false) -> some View {
+        HStack(spacing: dp(tight ? 6 : 8)) {
             Button {
                 Task { await model.previewBackfill() }
             } label: {
-                Label("Preview", systemImage: "eye")
+                if tight { Text("Preview") } else { Label("Preview", systemImage: "eye") }
             }
             .ocButton()
             Button(model.busy && model.backfillProgress != nil ? "Applying…" : "Apply") {
@@ -779,6 +787,13 @@ struct OpenClawMemoryImportView: View {
                 model.confirmingRollback = true
             }
             .ocButton(.danger)
+            // The web's Rollback is red-tinted, not a bare outline: the look's danger button gets the tint behind it.
+            .background {
+                if OCLook.on {
+                    RoundedRectangle(cornerRadius: OCLook.radius(.control), style: .continuous)
+                        .fill(Color.hqRed.opacity(0.12))
+                }
+            }
         }
         .disabled(model.busy)
     }
@@ -788,11 +803,16 @@ struct OpenClawMemoryImportView: View {
             HStack(spacing: dp(12)) {
                 rowTitles("Backfill", nil)
                 Spacer(minLength: 0)
-                backfillButtons
+                backfillButtons()
+            }
+            HStack(spacing: dp(8)) {
+                rowTitles("Backfill", nil)
+                Spacer(minLength: 0)
+                backfillButtons(tight: true)
             }
             VStack(alignment: .leading, spacing: dp(10)) {
                 rowTitles("Backfill", nil)
-                backfillButtons
+                backfillButtons()
             }
         }
         .ocMemoryRowRoom()

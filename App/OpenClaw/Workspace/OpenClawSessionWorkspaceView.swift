@@ -13,7 +13,8 @@ enum OpenClawSessionWorkspaceScreen {
     static func make(client: any GatewayClient, account: GatewayAccount, sessionKey: String, title: String) -> UIViewController {
         let model = OpenClawSessionWorkspaceModel(client: client, account: account, sessionKey: sessionKey, sessionTitle: title)
         let page = MorePageController(
-            title: title.isEmpty ? "Session Tools" : title,
+            // The bar names the page (sessions-2); the session's own title heads the page under it.
+            title: "Session Tools",
             identifier: "openclaw.session-tools.page",
             OpenClawSessionWorkspaceView(model: model)
         )
@@ -119,6 +120,8 @@ final class OpenClawSessionWorkspaceModel {
     var prBodyDraft = ""
     var prUrl: String?
     var prPublisherSummary: String?
+    /// The repository the pull request goes to, when the gateway names it.
+    var prRepository: String?
     var pendingGitHubConfirmation: GitHubConfirmation?
 
     // Session Files
@@ -233,6 +236,7 @@ final class OpenClawSessionWorkspaceModel {
             parts.append("Shared: \(label)")
         }
         prPublisherSummary = parts.isEmpty ? nil : parts.joined(separator: " · ")
+        prRepository = RosterText.trimmed(res["repository"]?["fullName"] ?? res["repository"] ?? res["repo"]?["fullName"] ?? res["repo"])
     }
 
     func publishPR() async {
@@ -603,11 +607,12 @@ struct OpenClawSessionWorkspaceView: View {
 
     private var sessionHead: some View {
         HStack(alignment: .center, spacing: dp(10)) {
-            Image(systemName: "bubble.left")
+            // The kind tile (a chat), in the chat kind's colour as the Sessions list draws it, not the accent.
+            Image(systemName: "bubble.left.fill")
                 .font(Font.hq(.subheadline))
-                .foregroundStyle(OCColor.accentText)
+                .foregroundStyle(Color.hqGreen)
                 .frame(width: dp(32), height: dp(32))
-                .ocCardBack(.small, fill: OCColor.inset)
+                .ocCardBack(.small, fill: Color.hqGreen.opacity(0.12))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: dp(2)) {
                 Text(model.companion.sessionTitle)
@@ -617,11 +622,14 @@ struct OpenClawSessionWorkspaceView: View {
                     .accessibilityAddTraits(.isHeader)
                 HStack(spacing: dp(6)) {
                     if let agentName {
+                        HeadImage(raw: nil, profile: agentName, size: dp(16))
+                            .clipShape(Circle())
+                            .accessibilityHidden(true)
                         Text(agentName).font(Font.hq(.footnote))
                         if !model.branchName.isEmpty { Text("·").font(Font.hq(.footnote)) }
                     }
                     if !model.branchName.isEmpty {
-                        Text(model.branchName).font(OCLook.mono).lineLimit(1).truncationMode(.middle)
+                        Text(model.branchName).font(OCLook.mono).lineLimit(1).truncationMode(.tail)
                     }
                 }
                 .foregroundStyle(Color.hqLabel2)
@@ -650,6 +658,8 @@ struct OpenClawSessionWorkspaceView: View {
 /// A patch in the code face, its added lines green and its removed lines red.
 private struct OpenClawSessionPatchCard: View {
     var patch: String?
+    /// The most lines shown (the phone's card under Changes; the sheet shows them all).
+    var maxLines: Int?
 
     private var tinted: AttributedString {
         var out = AttributedString()
@@ -676,6 +686,7 @@ private struct OpenClawSessionPatchCard: View {
         if let patch, !patch.isEmpty {
             Text(tinted)
                 .font(Font.hqSystem(.caption, design: .monospaced))
+                .lineLimit(maxLines)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, dp(12))
@@ -723,49 +734,62 @@ private struct OpenClawSessionDiffTab: View {
             }
         } else {
             OCSection("Changes", count: model.diffFiles.count) { fileList }
+            // The patch of the first (or picked) file under the list, as sessions-2 shows it; a tap on a file still
+            // opens its whole patch in a sheet.
+            if let file = shownFile {
+                OCSection("Session diff · \((file.path as NSString).lastPathComponent)") {
+                    OpenClawSessionPatchCard(patch: file.patch, maxLines: 24)
+                }
+            }
         }
         pullRequest
     }
 
+    /// The scope, as a named section like the ones under it (one leading edge for every heading): the choice fills the
+    /// card's width, the branch and the counts under it.
     private var scopeBar: some View {
-        VStack(alignment: .leading, spacing: dp(8)) {
-            HStack(spacing: dp(10)) {
-                OCLabel("Scope")
-                OCSeg("Scope", options: scopes, selection: $model.diffScope)
-                    .accessibilityIdentifier("openclaw.session-tools.scope")
-                if model.diffScope == "commit", !model.diffCommits.isEmpty {
-                    Menu {
-                        Picker("Commit", selection: $model.selectedCommitSha) {
-                            ForEach(model.diffCommits) { c in
-                                Text("\(c.shortSha) \(c.subject)").tag(c.sha)
-                            }
-                        }
-                    } label: {
-                        OCMenuLabel(text: commitLabel)
-                    }
-                    .accessibilityLabel("Commit")
-                }
-                Spacer(minLength: 0)
-            }
-            if branchLine != nil || model.diffUnavailableReason == nil {
-                HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
-                    if let branchLine {
-                        Text(branchLine).foregroundStyle(Color.hqLabel2).lineLimit(1).truncationMode(.middle)
-                    }
-                    if model.diffUnavailableReason == nil {
-                        if branchLine != nil { Text("·").foregroundStyle(Color.hqLabel2) }
-                        Text("+\(model.totalAdditions)").foregroundStyle(Color.hqGreen)
-                        Text("/").foregroundStyle(Color.hqLabel2)
-                        Text("-\(model.totalDeletions)").foregroundStyle(Color.hqRed)
-                        if model.diffTruncated { Text("(truncated)").foregroundStyle(Color.hqOrange) }
-                    }
-                }
-                .font(OCLook.mono)
-                .accessibilityElement(children: .combine)
-            }
+        OCSection("Scope") {
+            OCCard(spacing: 10) { scopeCard }
         }
         .onChange(of: model.diffScope) { _, _ in Task { await model.loadDiff() } }
         .onChange(of: model.selectedCommitSha) { _, _ in Task { await model.loadDiff() } }
+    }
+
+    @ViewBuilder private var scopeCard: some View {
+        OCSeg("Scope", options: scopes, selection: $model.diffScope, fills: true)
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("openclaw.session-tools.scope")
+        if model.diffScope == "commit", !model.diffCommits.isEmpty {
+            Menu {
+                Picker("Commit", selection: $model.selectedCommitSha) {
+                    ForEach(model.diffCommits) { c in
+                        Text("\(c.shortSha) \(c.subject)").tag(c.sha)
+                    }
+                }
+            } label: {
+                OCMenuLabel(text: commitLabel)
+            }
+            .accessibilityLabel("Commit")
+        }
+        // The branch on its own line (it wraps, never cut mid-word), the counts after it.
+        if let branchLine {
+            Text(branchLine)
+                .font(OCLook.mono)
+                .foregroundStyle(Color.hqLabel2)
+                .lineLimit(2)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if model.diffUnavailableReason == nil {
+            HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+                Text("+\(model.totalAdditions)").foregroundStyle(Color.hqGreen)
+                Text("/").foregroundStyle(Color.hqLabel2)
+                Text("-\(model.totalDeletions)").foregroundStyle(Color.hqRed)
+                if model.diffTruncated { Text("(truncated)").foregroundStyle(Color.hqOrange) }
+            }
+            .font(OCLook.mono)
+            .accessibilityElement(children: .combine)
+        }
     }
 
     private var commitLabel: String {
@@ -811,22 +835,36 @@ private struct OpenClawSessionDiffTab: View {
     private var pullRequest: some View {
         OCSection("GitHub pull request") {
             OCCard(spacing: 12) {
+                if let repo = model.prRepository {
+                    OCFieldGroup("Repository") {
+                        Text(repo).lineLimit(1).truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .ocField(mono: true)
+                    }
+                }
                 if !model.branchName.isEmpty || model.prPublisherSummary != nil {
-                    let facts = AnyLayout(wide ? AnyLayout(HStackLayout(alignment: .top, spacing: dp(12))) : AnyLayout(VStackLayout(alignment: .leading, spacing: dp(12))))
-                    facts {
+                    // Branch and Publisher side by side on every width (sessions-2); each wraps to two lines rather
+                    // than cutting its value.
+                    HStack(alignment: .top, spacing: dp(10)) {
                         if !model.branchName.isEmpty {
                             OCFieldGroup("Branch") {
-                                Text(model.branchName).lineLimit(1).truncationMode(.middle)
+                                Text(model.branchName).lineLimit(2).truncationMode(.tail)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.vertical, dp(6))
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .ocField(mono: true)
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         if let pub = model.prPublisherSummary {
                             OCFieldGroup("Publisher") {
-                                Text(pub).lineLimit(1)
+                                Text(pub).lineLimit(2).truncationMode(.tail)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.vertical, dp(6))
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .ocField()
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                 }
@@ -853,7 +891,9 @@ private struct OpenClawSessionDiffTab: View {
                     } label: {
                         Label(model.busy ? "Publishing…" : "Publish GitHub Pull Request", systemImage: "arrow.triangle.pull")
                     }
-                    .ocButton(.primary, fullWidth: !wide)
+                    .ocButton(.primary)
+                    .fixedSize()
+                    .frame(maxWidth: wide ? nil : .infinity, alignment: .trailing)
                     .disabled(model.busy)
                     .accessibilityIdentifier("openclaw.session-tools.publish")
                 }

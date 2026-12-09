@@ -1159,7 +1159,9 @@ struct OpenClawMemoryWikiView: View {
     /// The chosen bot's face for the iPhone bar's picker (a system agent without a bot shows the person mark).
     @ViewBuilder private var agentFace: some View {
         if let bot = model.bots.first(where: { $0.id == model.selectedAgentId }) {
-            BotAvatar(bot: bot, size: dp(28), presence: false)
+            // A round face filling the bar's disc (the square face read as a stamp inside a circle).
+            HeadImage(raw: bot.head, profile: bot.id, size: dp(28))
+                .clipShape(Circle())
         } else {
             Image(systemName: "person.crop.circle")
         }

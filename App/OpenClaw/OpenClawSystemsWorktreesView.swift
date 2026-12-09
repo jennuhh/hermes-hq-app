@@ -22,6 +22,14 @@ enum OpenClawSystemsWorktreesScreen {
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.loadAll() } }
         page.onAppear = { [weak model] in Task { await model?.loadAll() } }
+        if !DeviceWord.isMac {
+            // The round refresh button in the bar, on every page of the family (the Mac refreshes with ⌘R and the pull).
+            let refresh = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"), primaryAction: UIAction { [weak model] _ in
+                Task { await model?.loadAll() }
+            })
+            refresh.accessibilityLabel = "Refresh"
+            page.navigationItem.rightBarButtonItem = refresh
+        }
         return page
     }
 }
@@ -248,6 +256,8 @@ final class OpenClawSystemsWorktreesModel {
         var source: String
         var repoRoot: String?
         var observed: Bool
+        /// The repository's remote, when the gateway reports one (drawn as "git · example.com/owner/repo").
+        var remote: String? = nil
     }
 
     struct RemoteRepoItem: Identifiable, Hashable {
@@ -1159,8 +1169,9 @@ final class OpenClawSystemsWorktreesModel {
                     id: id,
                     displayName: p["displayName"]?.string ?? id,
                     source: p["source"]?.string ?? "workspace",
-                    repoRoot: RosterText.trimmed(p["repoRoot"]),
-                    observed: false
+                    repoRoot: RosterText.trimmed(p["repoRoot"]) ?? RosterText.trimmed(p["root"]) ?? RosterText.trimmed(p["path"]),
+                    observed: false,
+                    remote: RosterText.trimmed(p["remote"]) ?? RosterText.trimmed(p["gitUrl"])
                 )
             }
             observedProjects = (pr["observedProjects"]?.array ?? []).compactMap { p in
@@ -1436,6 +1447,72 @@ struct OCSystemsFamilyHeader: View {
     }
 }
 
+/// The head of a page in the family, as the web draws it: the title only in a wide pane (a phone has it in the bar),
+/// then the one grey sentence with "Learn more" in the accent at its end, never a separate button.
+struct OCSystemsPageLead: View {
+    var title: String
+    var subtitle: String
+    var learnMore: URL?
+    /// The title on a phone too: the page was opened under Systems' tabs, so the bar says "Systems".
+    var titled = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private var sentence: AttributedString {
+        var text = AttributedString(subtitle)
+        if let learnMore {
+            var link = AttributedString("Learn more")
+            link.link = learnMore
+            link.foregroundColor = OCColor.accentText
+            text += AttributedString(" ") + link
+        }
+        return text
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(4)) {
+            if sizeClass == .regular || titled {
+                Text(title)
+                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2).weight(.bold))
+                    .foregroundStyle(Color.hqLabel)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            Text(sentence)
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel2)
+                .tint(OCColor.accentText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A section's head on these pages: the name (small caps in the look, sentence case off), an optional grey line, and a
+/// trailing button flush with the card's right edge. The name starts at the page's edge, as the cards do.
+struct OCSystemsSectionHead<Trailing: View>: View {
+    var title: String
+    var count: Int?
+    var hint: String?
+    @ViewBuilder var trailing: Trailing
+
+    init(_ title: String, count: Int? = nil, hint: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.count = count
+        self.hint = hint
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: dp(8)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
+                OCLabel(title, count: count)
+                if let hint { OCHint(hint) }
+            }
+            Spacer(minLength: 0)
+            trailing
+        }
+    }
+}
+
 /// The red note inside a sheet (the page's own note is hidden behind it).
 struct OCSystemsSheetError: View {
     var message: String?
@@ -1457,6 +1534,14 @@ extension View {
     static func ago(_ ms: Double?) -> String? {
         guard let ms, ms > 0 else { return nil }
         return Date(timeIntervalSince1970: ms / 1000).formatted(.relative(presentation: .named))
+    }
+
+    /// The web's short age: "2h ago", "in 6h", "just now", from epoch milliseconds.
+    static func shortAgo(_ ms: Double?) -> String? {
+        guard let ms, ms > 0 else { return nil }
+        let delta = Date().timeIntervalSince1970 * 1000 - ms
+        guard abs(delta) >= 60_000, let span = span(abs(delta)) else { return "just now" }
+        return delta >= 0 ? "\(span) ago" : "in \(span)"
     }
 
     static func ago(_ date: Date?) -> String? {

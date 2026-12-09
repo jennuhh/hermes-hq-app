@@ -116,33 +116,402 @@ private struct OpenClawJobFacts: View {
     }
 }
 
-/// The job page's OpenClaw part. The job page is a list, so this is one bare list row holding the kit's cards.
-struct OpenClawJobDetailSections: View {
+/// The job page on an OpenClaw gateway (jobs-2): the name with its state chip and one summary line, the warnings, then
+/// Settings | Run history. Settings holds General, Schedule and Delivery as the web names them, the OpenClaw execution
+/// facts and HQ's scratchpad and scheduler rows; Run history holds the runs with a search and two filters. On a phone
+/// Run now is the bar's play button and the rest sit in the bar's "…" menu (JobDetailViewController); on the Mac the
+/// buttons stand in the head. Editing still happens in HQ's job editor.
+struct OpenClawJobPage: View {
+    @Bindable var model: JobDetailModel
+    let job: CronJob
+    var titleUnderBar: (Bool) -> Void
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var tab: Tab = .settings
+    @State private var search = ""
+    @State private var statusFilter = "all"
+    @State private var deliveryFilter = "all"
+    @State private var newestFirst = true
+
+    enum Tab: Hashable { case settings, runs }
+
+    private var wide: Bool { sizeClass == .regular }
+    private var store: JobsStore { model.store }
+
+    var body: some View {
+        OCPage {
+            head
+            warnings
+            if model.isOpenClawReadOnly {
+                OCNotice("Browsing only. Automation changes require operator.admin access.", tone: .warn, systemImage: "lock.shield")
+                    .accessibilityIdentifier("job.openclaw.read-only")
+            }
+            OCTabs([Tab.settings, Tab.runs], selection: $tab, identifier: "job.openclaw.tabs") { $0 == .settings ? "Settings" : "Run history" }
+            switch tab {
+            case .settings: settings
+            case .runs: runHistory
+            }
+        }
+        .refreshable {
+            _ = await store.reload(job)
+            await model.loadRuns()
+        }
+        .onChange(of: job.lastRunAt) { model.lastRunChanged() }
+    }
+
+    // MARK: Head
+
+    private var stateChip: (text: String, tone: OCTone) {
+        if store.showsRunning(job) || JobWords.isRunning(job) { return ("Running", .accent) }
+        if JobActions.isPaused(job) { return ("Paused", .neutral) }
+        switch JobWords.jobState(job) {
+        case "completed": return ("Completed", .neutral)
+        case "disabled": return ("Disabled", .warn)
+        default: return ("Active", .ok)
+        }
+    }
+
+    private var agentName: String {
+        let name = (job.profileName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? job.owner : name
+    }
+
+    private var head: some View {
+        let chip = stateChip
+        return VStack(alignment: .leading, spacing: dp(6)) {
+            HStack(alignment: .center, spacing: dp(10)) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
+                    Text(store.title(job))
+                        .font(Font.hq(DeviceWord.isMac ? .title3 : .title2).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("job.title")
+                        .onScrollVisibilityChange(threshold: 0.2) { visible in titleUnderBar(!visible) }
+                    OCChip(chip.text, tone: chip.tone, dot: true)
+                        .fixedSize()
+                        .accessibilityIdentifier("job.status")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if DeviceWord.isMac { macButtons }
+            }
+            TimelineView(.everyMinute) { context in
+                HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+                    HeadImage(raw: nil, profile: job.owner, size: dp(16))
+                        .clipShape(Circle())
+                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - dp(2) }
+                        .accessibilityHidden(true)
+                    Text(summary(now: context.date))
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if JobWords.jobIsScriptOnly(job) { OCChip("Script", mono: true) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// "otto · Every Friday at 4:00 PM · Next run in 9h · Last run 14h ago" (the web's summary line).
+    private func summary(now: Date) -> String {
+        var parts = [agentName]
+        if let words = job.ocDescription?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty { parts.append(words) }
+        parts.append(JobWords.scheduleWords(job, now: now))
+        let state = JobWords.jobState(job)
+        if JobActions.isPaused(job) {
+            parts.append("Paused")
+        } else if state != "completed", state != "disabled", let next = job.nextRunAt, !next.isEmpty,
+                  JobWords.nextRunOverdue(job, now: now) == nil {
+            parts.append("Next run \(JobWords.relativeDateTime(next, now: now))")
+        }
+        if let last = job.lastRunAt, !last.isEmpty { parts.append("Last run \(JobWords.relativeDateTime(last, now: now))") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// The Mac's actions beside the name (jobs-2): Run now, Edit, Clone, Pause, and the "…" menu.
+    private var macButtons: some View {
+        let busy = store.isBusy(job)
+        let runOut = store.showsRunning(job)
+        let paused = JobActions.isPaused(job)
+        return HStack(spacing: dp(8)) {
+            Button { model.run() } label: {
+                Label { Text("Run now") } icon: {
+                    if runOut || JobWords.isRunning(job) { ProgressView().controlSize(.mini) } else { Image(systemName: "play") }
+                }
+            }
+            .ocButton()
+            .disabled(busy || runOut || JobWords.runIsOut(job))
+            .accessibilityIdentifier("job.run")
+            Button { model.edit() } label: { Label("Edit", systemImage: "pencil") }
+                .ocButton()
+                .disabled(store.readOnlyGateway)
+                .accessibilityIdentifier("job.edit")
+            if !model.isOpenClawReadOnly {
+                Button { Task { await model.cloneOpenClawJob() } } label: { Label("Clone", systemImage: "doc.on.doc") }
+                    .ocButton()
+                    .accessibilityIdentifier("job.openclaw.clone")
+            }
+            Button { model.togglePause() } label: {
+                Label(paused ? "Resume" : "Pause", systemImage: paused ? "play.circle" : "pause")
+            }
+            .ocButton()
+            .disabled(busy)
+            .accessibilityIdentifier("job.pause")
+            Menu {
+                Button { model.openOpenClawScratchpad() } label: { Label("Job Scratchpad…", systemImage: "note.text") }
+                Button { model.openOpenClawAllRuns() } label: { Label("Scheduler Status & All Runs…", systemImage: "clock.arrow.circlepath") }
+                Divider()
+                Button(role: .destructive) { model.delete() } label: { Label("Delete Job", systemImage: "trash") }
+            } label: { Image(systemName: "ellipsis") }
+                .menuIndicator(.hidden)
+                .menuStyle(.button)
+                .ocButton(iconOnly: true)
+                .fixedSize()
+                .accessibilityLabel("More")
+                .accessibilityIdentifier("job.more")
+        }
+        .fixedSize()
+    }
+
+    // MARK: Warnings (above the tabs)
+
+    @ViewBuilder private var warnings: some View {
+        if let error = job.lastError, !error.isEmpty {
+            VStack(alignment: .leading, spacing: dp(8)) {
+                OCNotice("Last run failed: \(JobWords.lastErrorSummary(error))", tone: .bad) {
+                    Button(model.errorOpen ? "Hide" : "Details") {
+                        Haptics.play(.selection)
+                        HQMotion.withAnimation(.snappy) { model.errorOpen.toggle() }
+                    }
+                    .ocButton(.ghost)
+                    .accessibilityIdentifier("job.error")
+                }
+                if model.errorOpen { OCCode(error) }
+                HStack(spacing: dp(8)) {
+                    Button("Edit Job") { model.edit() }
+                        .ocButton()
+                        .accessibilityIdentifier("job.error.edit")
+                    Button("Run Again") { model.run() }
+                        .ocButton(.danger)
+                        .accessibilityIdentifier("job.error.run")
+                }
+                .disabled(store.isBusy(job))
+            }
+        }
+        TimelineView(.everyMinute) { context in
+            if !JobActions.isPaused(job), JobWords.nextRunOverdue(job, now: context.date) != nil {
+                OCNotice("Overdue since \(JobWords.relativeDateTime(job.nextRunAt, now: context.date)).", tone: .warn)
+            }
+        }
+        if let reason = job.ocAutoDisabledReason, !reason.isEmpty {
+            OCNotice("Auto-disabled: \(reason)", tone: .warn)
+        }
+    }
+
+    // MARK: Settings tab
+
+    @ViewBuilder private var settings: some View {
+        if wide {
+            HStack(alignment: .top, spacing: dp(20)) {
+                VStack(alignment: .leading, spacing: dp(16)) { settingsCards }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: dp(16)) {
+                    OpenClawJobExecution(model: model, job: job)
+                    deleteButton
+                }
+                .frame(width: dp(320))
+            }
+        } else {
+            settingsCards
+            OpenClawJobExecution(model: model, job: job)
+            deleteButton
+        }
+    }
+
+    @ViewBuilder private var settingsCards: some View {
+        OCSection("General") {
+            OCRows {
+                OCRow("Name", value: store.title(job))
+                OCRow("Agent", trailing: {
+                    HStack(spacing: dp(6)) {
+                        HeadImage(raw: nil, profile: job.owner, size: dp(18)).clipShape(Circle()).accessibilityHidden(true)
+                        Text(agentName).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+                    }
+                })
+                if let jobModel = job.model, !jobModel.isEmpty {
+                    OCRow("Model", value: ModelNames.displayModelName(jobModel, provider: job.provider ?? ""))
+                }
+                prompt
+            }
+        }
+        OCSection("Schedule") {
+            OCRows {
+                OCRow("Repeat", value: repeatWord)
+                OCRow("Expression", subtitle: JobWords.scheduleWords(job), value: JobWords.scheduleExpr(job), monoValue: true)
+                if let target = job.ocSessionTarget, !target.isEmpty {
+                    OCRow("Runs in", subtitle: "Main posts into the agent’s timeline. Isolated runs a dedicated agent turn.",
+                          value: target.lowercased() == "main" ? "Main session" : "Isolated session")
+                }
+            }
+        }
+        OCSection("Delivery") {
+            OCRows {
+                if let mode = job.ocDeliveryMode, !mode.isEmpty { OCRow("Mode", value: deliveryModeWord(mode)) }
+                OCRow("Channel", value: JobWords.humanDeliver(job.deliver ?? "", origin: job.origin, labels: JobDelivery.labels,
+                                                             names: JobWords.knownChatNames(store.jobs)))
+                    .accessibilityIdentifier("job.delivers")
+                if let bestEffort = job.ocDeliveryBestEffort {
+                    OCRow("Best effort delivery", subtitle: "Do not fail the task if delivery itself fails.", value: bestEffort ? "On" : "Off")
+                }
+            }
+        }
+    }
+
+    /// The prompt (or script) in the code face, in an inset box under its name (jobs-2): six lines, then Show all.
+    @ViewBuilder private var prompt: some View {
+        let text = JobWords.jobDescription(job)
+        if !text.isEmpty {
+            let scriptOnly = JobWords.jobIsScriptOnly(job) && (job.prompt ?? "").isEmpty
+            let long = text.count > 360 || text.split(separator: "\n", omittingEmptySubsequences: false).count > 6
+            VStack(alignment: .leading, spacing: dp(8)) {
+                Text(scriptOnly ? "Script" : "Prompt").font(OCLook.rowTitle).foregroundStyle(Color.hqLabel)
+                OCCode(text, lineLimit: model.promptOpen ? nil : 6)
+                    .accessibilityIdentifier("job.prompt")
+                if long && !model.promptOpen {
+                    Button("Show All") { Haptics.play(.selection); HQMotion.withAnimation(.snappy) { model.promptOpen = true } }
+                        .ocButton(.ghost)
+                }
+            }
+            .padding(.horizontal, dp(16))
+            .padding(.vertical, dp(12))
+        }
+    }
+
+    private var repeatWord: String {
+        switch (job.ocScheduleKind ?? "").lowercased() {
+        case "every", "interval": "Interval"
+        case "at", "once": "Once"
+        case "cron": "Cron"
+        default: (job.ocScheduleKind ?? "").isEmpty ? "Cron" : (job.ocScheduleKind ?? "").capitalized
+        }
+    }
+
+    private func deliveryModeWord(_ mode: String) -> String {
+        switch mode.lowercased() {
+        case "announce": "Announce summary"
+        case "none": "None"
+        case "webhook": "Webhook"
+        default: mode.capitalized
+        }
+    }
+
+    private var deleteButton: some View {
+        Button(role: .destructive) { model.delete() } label: {
+            Label("Delete Job", systemImage: "trash")
+        }
+        .ocButton(.danger, fullWidth: true)
+        .disabled(model.isOpenClawReadOnly)
+        .accessibilityIdentifier("job.delete")
+    }
+
+    // MARK: Run history tab
+
+    private static let statuses: [(title: String, value: String)] = [
+        ("All statuses", "all"), ("OK", "ok"), ("Error", "error"), ("Skipped", "skipped"),
+    ]
+
+    private var shownRuns: [CronRun] {
+        let words = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var rows = model.runs.filter { run in
+            let status = (run.ocStatus ?? "").lowercased()
+            let tone = OpenClawRunWords.tone(status)
+            if statusFilter == "ok", tone != .ok { return false }
+            if statusFilter == "error", tone != .bad { return false }
+            if statusFilter == "skipped", tone != .warn { return false }
+            let delivered = (run.ocDeliveryStatus ?? "").lowercased() == "delivered"
+            if deliveryFilter == "delivered", !delivered { return false }
+            if deliveryFilter == "not", delivered { return false }
+            guard !words.isEmpty else { return true }
+            return (run.preview ?? "").lowercased().contains(words) || status.contains(words)
+                || JobWords.cronRunLabel(run).title.lowercased().contains(words)
+        }
+        if !newestFirst { rows.reverse() }
+        return rows
+    }
+
+    @ViewBuilder private var runHistory: some View {
+        OCFieldGroup("Search runs", hint: JobWords.lastRunNote(job)) {
+            OCSearchField("Summary, error, or task", text: $search)
+                .accessibilityIdentifier("job.openclaw.runs.search")
+            OCChipFlow {
+                Menu {
+                    Picker("Status", selection: $statusFilter) {
+                        ForEach(Self.statuses, id: \.value) { Text($0.title).tag($0.value) }
+                    }
+                } label: {
+                    OCMenuLabel(text: Self.statuses.first { $0.value == statusFilter }?.title ?? "All statuses")
+                }
+                Menu {
+                    Picker("Delivery", selection: $deliveryFilter) {
+                        Text("All delivery").tag("all")
+                        Text("Delivered").tag("delivered")
+                        Text("Not delivered").tag("not")
+                    }
+                } label: {
+                    OCMenuLabel(text: deliveryFilter == "all" ? "All delivery" : (deliveryFilter == "delivered" ? "Delivered" : "Not delivered"))
+                }
+                Button { newestFirst.toggle() } label: {
+                    OCMenuLabel(text: newestFirst ? "Newest first" : "Oldest first", systemImage: "arrow.up.arrow.down")
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Changes the order")
+            }
+        }
+        let rows = shownRuns
+        if !model.runsLoaded {
+            OCCard {
+                HStack(spacing: dp(10)) {
+                    ProgressView()
+                    Text("Loading runs…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+                }
+            }
+        } else if model.runs.isEmpty {
+            OCCard {
+                OCEmpty(model.runsFailed ? "Couldn’t load the run history."
+                        : JobWords.lastRunNote(job) == nil ? "No saved runs yet" : "No output saved from its runs",
+                        systemImage: "clock")
+            }
+        } else if rows.isEmpty {
+            OCCard { OCEmpty("No runs match these filters.", systemImage: "line.3.horizontal.decrease.circle") }
+        } else {
+            OCRows {
+                ForEach(rows) { run in
+                    Button { model.open(run) } label: { OpenClawCronRunRow(jobName: nil, run: run) }
+                        .ocPress()
+                        .accessibilityIdentifier("job.run-row.\(run.id)")
+                }
+            }
+        }
+    }
+}
+
+/// The OpenClaw execution facts and HQ's rows for the job's scratchpad, the scheduler and Clone (jobs-2: the right
+/// column on the Mac, under Delivery on a phone).
+struct OpenClawJobExecution: View {
     let model: JobDetailModel
     let job: CronJob
     @State private var cloning = false
     @State private var schedulerSummary: String?
 
     var body: some View {
-        Section {
-            VStack(alignment: .leading, spacing: dp(12)) {
-                if model.isOpenClawReadOnly {
-                    OCNotice("Browsing only. Automation changes require operator.admin access.", tone: .warn, systemImage: "lock.shield")
-                        .accessibilityIdentifier("job.openclaw.read-only")
-                }
+        VStack(alignment: .leading, spacing: dp(16)) {
+            if !facts.isEmpty {
                 OCSection("OpenClaw execution") {
-                    if !facts.isEmpty {
-                        OCCard { OpenClawJobFacts(facts: facts) }
-                    }
-                    actionRows
+                    OCCard { OpenClawJobFacts(facts: facts) }
                 }
             }
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            .hqDesktopBareRow()
-            .task(id: job.id) { schedulerSummary = await model.openClawSchedulerSummary() }
+            actionRows
         }
+        .task(id: job.id) { schedulerSummary = await model.openClawSchedulerSummary() }
     }
 
     private var facts: [OpenClawJobFacts.Fact] {
@@ -796,7 +1165,8 @@ struct OpenClawCronAllRunsSheet: View {
 
 /// One run: its status chip, the job and when, how long it took; what it said; model, tokens and delivery.
 private struct OpenClawCronRunRow: View {
-    var jobName: String
+    /// The job's name (All Runs); nil on the job's own page, where the run's date is the row's name.
+    var jobName: String?
     var run: CronRun
 
     var body: some View {
@@ -807,7 +1177,7 @@ private struct OpenClawCronRunRow: View {
                 if let status = run.ocStatus, !status.isEmpty {
                     OCChip(OpenClawRunWords.chip(status), tone: OpenClawRunWords.tone(status))
                 }
-                Text(jobName)
+                Text(jobName ?? label.title)
                     .font(OCLook.rowTitle.weight(.medium))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
@@ -816,7 +1186,12 @@ private struct OpenClawCronRunRow: View {
                     Text(OpenClawRunWords.duration(dur)).font(OCLook.mono).foregroundStyle(Color.hqLabel2)
                 }
             }
-            Text(label.title).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+            if jobName != nil {
+                Text(label.title).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+            } else if run.preview?.isEmpty != false, !label.detail.isEmpty {
+                Text(label.detail).font(Font.hq(.footnote))
+                    .foregroundStyle(label.detail.hasPrefix("Failed") ? Color.hqRed : Color.hqLabel2)
+            }
             if let preview = run.preview, !preview.isEmpty {
                 Text(preview)
                     .font(Font.hq(.footnote))

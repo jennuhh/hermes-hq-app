@@ -143,6 +143,7 @@ final class JobDetailViewController: UIHostingController<HQScaledRoot<JobDetailV
     private var changeAgain = false
     private var readingRuns = false
     private var watchingList = false
+    private var watchingRun = false
 
     init(jobKey: String, store: JobsStore, actions: JobActions, services: PagesServices,
          makeChat: @escaping (any ChatSessionModel) -> UIViewController) {
@@ -157,7 +158,81 @@ final class JobDetailViewController: UIHostingController<HQScaledRoot<JobDetailV
         })
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.title = ""
-        navigationItem.rightBarButtonItem = editItem
+        // [openclaw-look] jobs-2: on an OpenClaw gateway a phone's bar holds Run now (the round play button) and a "…"
+        // menu with Edit, Clone, Pause, the scratchpad, the scheduler and Delete; the Mac's buttons stand in the head.
+        if model.isOpenClaw {
+            navigationItem.rightBarButtonItems = DeviceWord.isMac ? [] : [moreItem, runItem]
+        } else {
+            navigationItem.rightBarButtonItem = editItem
+        }
+    }
+
+    private lazy var runItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(image: UIImage(systemName: "play.fill"), primaryAction: UIAction { [weak self] _ in self?.model.run() })
+        item.accessibilityLabel = "Run now"
+        item.accessibilityIdentifier = "job.run"
+        return item
+    }()
+
+    private lazy var moreItem: UIBarButtonItem = {
+        let menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+            done(self?.moreActions() ?? [])
+        }])
+        let item = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: menu)
+        item.accessibilityLabel = "More"
+        item.accessibilityIdentifier = "job.more"
+        return item
+    }()
+
+    /// The "…" menu's actions, built when it opens so Pause or Resume and the enabled states are current.
+    private func moreActions() -> [UIMenuElement] {
+        guard let job = model.job else { return [] }
+        let store = model.store
+        let busy = store.isBusy(job)
+        let paused = JobActions.isPaused(job)
+        let edit = UIAction(title: "Edit", image: UIImage(systemName: "pencil")) { [weak self] _ in self?.model.edit() }
+        if store.readOnlyGateway { edit.attributes = .disabled }
+        var main: [UIMenuElement] = [edit]
+        if !model.isOpenClawReadOnly {
+            main.append(UIAction(title: "Clone Job", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+                guard let model = self?.model else { return }
+                Task { await model.cloneOpenClawJob() }
+            })
+        }
+        let pause = UIAction(title: paused ? "Resume" : "Pause", image: UIImage(systemName: paused ? "play.circle" : "pause")) { [weak self] _ in
+            self?.model.togglePause()
+        }
+        if busy { pause.attributes = .disabled }
+        main.append(pause)
+        let sheets: [UIMenuElement] = [
+            UIAction(title: "Job Scratchpad…", image: UIImage(systemName: "note.text")) { [weak self] _ in self?.model.openOpenClawScratchpad() },
+            UIAction(title: "Scheduler Status & All Runs…", image: UIImage(systemName: "clock.arrow.circlepath")) { [weak self] _ in
+                self?.model.openOpenClawAllRuns()
+            },
+        ]
+        let delete = UIAction(title: "Delete Job", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+            self?.model.delete()
+        }
+        return [UIMenu(options: .displayInline, children: main), UIMenu(options: .displayInline, children: sheets),
+                UIMenu(options: .displayInline, children: [delete])]
+    }
+
+    /// The bar's Run now follows the job: off while a run is out or the job is busy (as the tiles were).
+    private func observeRunState() {
+        watchingRun = true
+        withObservationTracking {
+            if let job = model.job {
+                runItem.isEnabled = !(model.store.isBusy(job) || model.store.showsRunning(job) || JobWords.runIsOut(job))
+            } else {
+                runItem.isEnabled = false
+            }
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                guard self.observing else { self.watchingRun = false; return }
+                self.observeRunState()
+            }
+        }
     }
 
     @MainActor required dynamic init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -172,6 +247,7 @@ final class JobDetailViewController: UIHostingController<HQScaledRoot<JobDetailV
         super.viewWillAppear(animated)
         if !observing { observing = true; model.store.noteAppear() }
         editItem.isEnabled = !model.store.readOnlyGateway
+        if model.isOpenClaw && !DeviceWord.isMac && !watchingRun { observeRunState() }
         startRefreshing()
         watchChanges()
     }
@@ -315,7 +391,12 @@ struct JobDetailView: View {
     var body: some View {
         Group {
             if let job = model.job {
-                content(job)
+                // [openclaw-look] An OpenClaw gateway's job is the web's job page (jobs-2), drawn once for both looks.
+                if model.isOpenClaw {
+                    OpenClawJobPage(model: model, job: job, titleUnderBar: titleUnderBar)
+                } else {
+                    content(job)
+                }
             } else {
                 HQEmptyStateView(symbol: "trash", title: "Job Removed", text: "This job is no longer on your gateway.", placement: .page)
             }
@@ -397,10 +478,6 @@ struct JobDetailView: View {
             }
 
             promptSection(job)
-
-            if model.isOpenClaw {
-                OpenClawJobDetailSections(model: model, job: job)
-            }
 
             runHistory(job)
 

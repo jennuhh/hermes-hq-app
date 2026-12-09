@@ -276,6 +276,22 @@ struct OpenClawDeviceTokenAction: Identifiable {
 
 // MARK: - Row pieces
 
+/// A platform word as Apple and the web page write it ("macos 27.0" -> "macOS 27.0", "ipados" -> "iPadOS").
+enum OpenClawPlatformName {
+    private static let names: [String: String] = [
+        "macos": "macOS", "ios": "iOS", "ipados": "iPadOS", "watchos": "watchOS",
+        "visionos": "visionOS", "tvos": "tvOS", "linux": "Linux", "windows": "Windows", "win32": "Windows",
+        "android": "Android",
+    ]
+
+    static func pretty(_ raw: String?) -> String? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespaces), !raw.isEmpty else { return nil }
+        var words = raw.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+        if let name = names[words[0].lowercased()] { words[0] = name }
+        return words.joined(separator: " ")
+    }
+}
+
 /// The square at the start of a row with the machine's glyph.
 private struct OpenClawDeviceTile: View {
     var systemName: String
@@ -324,7 +340,7 @@ private struct OpenClawPendingDeviceRow: View {
 
     private var meta: String {
         var parts: [String] = []
-        if let platform = request.platform, !platform.isEmpty { parts.append(platform) }
+        if let platform = OpenClawPlatformName.pretty(request.platform) { parts.append(platform) }
         if let ip = request.remoteIp, !ip.isEmpty { parts.append(ip) }
         parts.append(request.isRepair ? "\(note) · repair" : note)
         if let at = request.requestedAtMs { parts.append("requested \(OpenClawGatewayText.ago(ms: at))") }
@@ -353,7 +369,10 @@ private struct OpenClawPendingDeviceRow: View {
         }
         .padding(.horizontal, dp(16))
         .padding(.vertical, dp(12))
-        .background(Color.hqOrange.opacity(0.06))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // One flat band per request, edge to edge; the card's clip is the only rounding (a ShapeStyle background
+        // took the container's rounded shape and read as a card inside the card).
+        .background { Rectangle().fill(Color.hqOrange.opacity(OCLook.on ? 0.06 : 0.10)) }
     }
 
     private var buttons: some View {
@@ -379,7 +398,7 @@ private struct OpenClawGatewayDeviceRow: View {
 
     private var facts: String {
         var parts: [String] = []
-        if let platform = presence.platform ?? model.gatewayHost?.osLabel { parts.append(platform) }
+        if let platform = OpenClawPlatformName.pretty(presence.platform ?? model.gatewayHost?.osLabel) { parts.append(platform) }
         if let machine = presence.modelIdentifier { parts.append(machine) }
         if let version = presence.version { parts.append(version) }
         if let uptime = model.gatewayHost?.uptimeMs { parts.append("up \(OpenClawGatewayText.span(seconds: uptime / 1000))") }
@@ -390,9 +409,14 @@ private struct OpenClawGatewayDeviceRow: View {
         HStack(alignment: .top, spacing: dp(12)) {
             OpenClawDeviceTile(systemName: "server.rack")
             VStack(alignment: .leading, spacing: dp(4)) {
-                OCChipFlow {
-                    Text(name).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
-                    OCChip("gateway", tone: .accent, dot: true)
+                // The actions sit on the name's line only, so the facts line and the bars take the row's full width.
+                HStack(alignment: .top, spacing: dp(8)) {
+                    OCChipFlow {
+                        Text(name).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                        OCChip("gateway", tone: .accent, dot: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    actions
                 }
                 if !facts.isEmpty {
                     Text(facts).font(OCLook.rowNote).foregroundStyle(Color.hqLabel2)
@@ -405,27 +429,31 @@ private struct OpenClawGatewayDeviceRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if wide {
-                Button {
-                    model.openDesktop(nodeId: nil)
-                } label: {
-                    Label("Desktop", systemImage: "display")
-                }
-                .ocButton()
-            }
-            Menu {
-                Button {
-                    model.openDesktop(nodeId: nil)
-                } label: {
-                    Label("Open desktop", systemImage: "display")
-                }
-            } label: {
-                OpenClawDeviceMenuMark()
-            }
-            .accessibilityLabel("Actions for \(name)")
         }
         .padding(.horizontal, dp(16))
         .padding(.vertical, dp(12))
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if wide {
+            Button {
+                model.openDesktop(nodeId: nil)
+            } label: {
+                Label("Desktop", systemImage: "display")
+            }
+            .ocButton()
+        }
+        Menu {
+            Button {
+                model.openDesktop(nodeId: nil)
+            } label: {
+                Label("Open desktop", systemImage: "display")
+            }
+        } label: {
+            OpenClawDeviceMenuMark()
+        }
+        .accessibilityLabel("Actions for \(name)")
     }
 }
 
@@ -446,7 +474,7 @@ private struct OpenClawDeviceRow: View {
 
     private var facts: String {
         var parts: [String] = []
-        if let platform = entry.platform, !platform.isEmpty { parts.append(platform) }
+        if let platform = OpenClawPlatformName.pretty(entry.platform) { parts.append(platform) }
         if let machine = entry.modelIdentifier { parts.append(machine) }
         if let version = entry.version { parts.append(version) }
         if entry.connected, let idle = entry.lastInputSeconds {
@@ -465,7 +493,19 @@ private struct OpenClawDeviceRow: View {
         HStack(alignment: .top, spacing: dp(12)) {
             OpenClawDeviceTile(systemName: OpenClawDeviceTile.symbol(platform: entry.platform, family: entry.deviceFamily, model: entry.modelIdentifier))
             VStack(alignment: .leading, spacing: dp(4)) {
-                heading
+                // The actions sit on the name's line only, so the facts, bars and chips take the row's full width.
+                HStack(alignment: .top, spacing: dp(8)) {
+                    heading.frame(maxWidth: .infinity, alignment: .leading)
+                    if wide, hasDesktop {
+                        Button {
+                            model.openDesktop(nodeId: entry.id)
+                        } label: {
+                            Label("Desktop", systemImage: "display")
+                        }
+                        .ocButton()
+                    }
+                    menu
+                }
                 if !facts.isEmpty {
                     Text(facts).font(OCLook.rowNote).foregroundStyle(Color.hqLabel2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -483,15 +523,6 @@ private struct OpenClawDeviceRow: View {
                 if detailsOpen { details }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if wide, hasDesktop {
-                Button {
-                    model.openDesktop(nodeId: entry.id)
-                } label: {
-                    Label("Desktop", systemImage: "display")
-                }
-                .ocButton()
-            }
-            menu
         }
         .padding(.horizontal, dp(16))
         .padding(.vertical, dp(12))

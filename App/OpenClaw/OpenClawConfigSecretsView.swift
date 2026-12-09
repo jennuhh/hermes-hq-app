@@ -132,8 +132,11 @@ final class OpenClawConfigModel {
         for sec in filtered {
             buckets[sec.groupTitle, default: []].append(sec)
         }
+        // All eight groups always show, an empty one with "0" (this page is the one place to edit every section).
+        // A search keeps only the groups that hold a match.
         return OpenClawConfigWebLayout.allGroups.compactMap { group in
-            guard let items = buckets[group.title], !items.isEmpty else { return nil }
+            let items = buckets[group.title] ?? []
+            if items.isEmpty && !q.isEmpty { return nil }
             return SectionGroup(
                 id: group.id,
                 title: group.title,
@@ -720,6 +723,12 @@ struct OpenClawConfigView: View {
 
     private func groupCard(_ group: OpenClawConfigModel.SectionGroup) -> some View {
         OCFold(group.title, systemImage: group.symbol, summary: group.items.count.formatted(), isOpen: isOpen(group.id)) {
+            if group.items.isEmpty {
+                OCRow("No sections on this gateway", titleTone: .neutral, leading: {
+                    Color.clear.frame(width: dp(24), height: dp(1))
+                })
+                .accessibilityIdentifier("openclaw.config.group.\(group.id).empty")
+            }
             ForEach(Array(group.items.enumerated()), id: \.element.id) { index, sec in
                 if index > 0 { OCDivider().padding(.leading, dp(16)) }
                 sectionRow(sec)

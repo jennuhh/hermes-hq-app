@@ -94,10 +94,19 @@ final class OpenClawDashboardsModel {
 
     /// What a gallery card draws above its name: read once per task from its board.
     struct GalleryPreview: Hashable {
+        struct Stat: Hashable {
+            var label: String
+            var value: String
+        }
+
         var title: String
         var text: String
         var widgetCount: Int
         var tabCount: Int
+        /// The first tab's first two figures ("Days planned 6 / 9"), as the web's preview shows them.
+        var stats: [Stat] = []
+        /// The first tab's first chart, as bars (when it has no figures).
+        var bars: [Double] = []
     }
 
     var previews: [String: GalleryPreview] = [:]
@@ -242,11 +251,26 @@ final class OpenClawDashboardsModel {
             .filter { firstTab == nil || RosterText.trimmed($0["tabId"]) == nil || RosterText.trimmed($0["tabId"]) == firstTab }
             .sorted { ($0["position"]?.int ?? 0) < ($1["position"]?.int ?? 0) }
         let lead = onFirst.first ?? rawWidgets.first
+        // The first tab's blocks, in order: the preview takes its words, figures and first chart from them.
+        let blocks = onFirst.flatMap { $0["props"]?["blocks"]?.array ?? [] }
+        let firstText = blocks.first { $0["type"]?.string == "text" }.flatMap { RosterText.trimmed($0["text"]) }
+        let stats: [GalleryPreview.Stat] = blocks.compactMap { block in
+            guard let type = block["type"]?.string, ["stat", "metric", "kpi", "number"].contains(type),
+                  let label = RosterText.trimmed(block["label"]) ?? RosterText.trimmed(block["title"]) else { return nil }
+            let value = RosterText.trimmed(block["value"]) ?? block["value"]?.double.map { $0.formatted() }
+            return value.map { GalleryPreview.Stat(label: label, value: $0) }
+        }
+        let declared = (lead?["declaredSummary"]?.array ?? []).compactMap(\.string).joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let chart = blocks.first { $0["type"]?.string == "chart" }
+        let bars = (chart?["points"]?.array ?? []).compactMap { $0["value"]?.double }.prefix(12)
         previews[key] = GalleryPreview(
-            title: lead.flatMap { RosterText.trimmed($0["title"]) ?? RosterText.trimmed($0["name"]) } ?? "",
-            text: (lead?["declaredSummary"]?.array ?? []).compactMap(\.string).joined(separator: " "),
+            title: RosterText.trimmed(snap["title"]) ?? lead.flatMap { RosterText.trimmed($0["title"]) ?? RosterText.trimmed($0["name"]) } ?? "",
+            text: RosterText.trimmed(snap["description"]) ?? (declared.isEmpty ? nil : declared) ?? firstText ?? "",
             widgetCount: rawWidgets.count,
-            tabCount: rawTabs.count
+            tabCount: rawTabs.count,
+            stats: Array(stats.prefix(2)),
+            bars: Array(bars)
         )
     }
 
@@ -684,7 +708,7 @@ struct OpenClawDashboardsView: View {
                 .font(Font.hq(.subheadline).weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(Color.hqLabel)
-            OCLabel("Dashboards")
+            OCLabel(model.sessions.count == 1 ? "dashboard" : "dashboards")
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(model.sessions.count) dashboards")
@@ -702,7 +726,7 @@ struct OpenClawDashboardsView: View {
                     }
                 }
             } label: {
-                OCMenuLabel(text: authorTitle)
+                OpenClawFillMenuLabel(text: authorTitle)
             }
             .accessibilityLabel("Author")
             .accessibilityValue(authorTitle)
@@ -718,7 +742,7 @@ struct OpenClawDashboardsView: View {
                     }
                 }
             } label: {
-                OCMenuLabel(text: model.sortMode.rawValue)
+                OpenClawFillMenuLabel(text: model.sortMode.rawValue)
             }
             .accessibilityLabel("Sort")
             .accessibilityValue(model.sortMode.rawValue)
@@ -730,12 +754,12 @@ struct OpenClawDashboardsView: View {
             HStack(alignment: .bottom, spacing: dp(12)) {
                 OCSearchField("Search dashboards…", text: $model.gallerySearch)
                     .frame(maxWidth: .infinity)
-                authorMenu
-                sortMenu
+                authorMenu.frame(width: dp(180))
+                sortMenu.frame(width: dp(180))
             }
         } else {
             OCSearchField("Search dashboards…", text: $model.gallerySearch)
-            HStack(alignment: .bottom, spacing: dp(12)) {
+            HStack(alignment: .bottom, spacing: dp(10)) {
                 authorMenu.frame(maxWidth: .infinity, alignment: .leading)
                 sortMenu.frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -812,13 +836,18 @@ private struct OpenClawDashboardGalleryCard: View {
     var preview: OpenClawDashboardsModel.GalleryPreview?
 
     var body: some View {
+        let look = OCLook.on
+        let inner = RoundedRectangle(cornerRadius: OCLook.radius(.control), style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
+            // The preview is a small card of its own inside the card (dashboards.html): it hugs what it shows, up to
+            // 150 pt, so no empty band sits under the figures.
             previewArea
                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                .frame(height: dp(150), alignment: .top)
-                .background(OCColor.inset)
-                .clipped()
-            OCDivider()
+                .frame(minHeight: dp(96), maxHeight: dp(150), alignment: .top)
+                .background(OCColor.inset, in: inner)
+                .overlay { if look { inner.strokeBorder(OCColor.edge, lineWidth: HQShape.hairline) } }
+                .clipShape(inner)
+                .padding([.horizontal, .top], dp(8))
             VStack(alignment: .leading, spacing: dp(6)) {
                 HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                     Text(session.title)
@@ -842,8 +871,10 @@ private struct OpenClawDashboardGalleryCard: View {
                 }
             }
             .padding(.horizontal, dp(14))
-            .padding(.vertical, dp(12))
-            OCDivider()
+            .padding(.top, dp(12))
+            .padding(.bottom, look ? dp(12) : dp(4))
+            // A hairline over the footer in the look; Native cards use room alone.
+            if look { OCDivider() }
             HStack(spacing: dp(8)) {
                 Text(session.updatedAtMs > 0 ? "Updated \(OpenClawActivityWords.ago(session.updatedAtMs))" : "Not updated yet")
                     .font(Font.hq(.caption))
@@ -855,7 +886,8 @@ private struct OpenClawDashboardGalleryCard: View {
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, dp(14))
-            .padding(.vertical, dp(8))
+            .padding(.top, dp(8))
+            .padding(.bottom, dp(look ? 8 : 12))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .ocCardBack()
@@ -874,16 +906,26 @@ private struct OpenClawDashboardGalleryCard: View {
                         .font(Font.hq(.caption))
                         .foregroundStyle(Color.hqLabel2)
                         .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                HStack(spacing: dp(8)) {
-                    OCStat("Widgets", value: preview.widgetCount.formatted())
-                    OCStat("Tabs", value: max(1, preview.tabCount).formatted())
+                if !preview.stats.isEmpty {
+                    HStack(spacing: dp(8)) {
+                        ForEach(preview.stats, id: \.self) { stat in figure(stat.label, stat.value) }
+                    }
+                } else if preview.bars.count >= 2 {
+                    bars(preview.bars)
+                } else {
+                    // A board with no figures or chart on its first tab: what it holds.
+                    HStack(spacing: dp(8)) {
+                        figure("Widgets", preview.widgetCount.formatted())
+                        figure("Tabs", max(1, preview.tabCount).formatted())
+                    }
                 }
             }
             .padding(dp(12))
         } else {
             VStack {
-                Spacer(minLength: 0)
+                Spacer(minLength: dp(32))
                 Image(systemName: "square.grid.2x2")
                     .font(Font.hq(.title2))
                     .foregroundStyle(Color.hqLabel3)
@@ -892,6 +934,66 @@ private struct OpenClawDashboardGalleryCard: View {
             }
             .frame(maxWidth: .infinity)
         }
+    }
+}
+
+extension OpenClawDashboardGalleryCard {
+    /// A figure in the preview: a small grey name over the number (sentence case in both looks, as the web's preview).
+    fileprivate func figure(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: dp(2)) {
+            Text(label)
+                .font(Font.hq(.caption2))
+                .foregroundStyle(Color.hqLabel2)
+                .lineLimit(1)
+            Text(value)
+                .font(Font.hq(.subheadline).weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(Color.hqLabel)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .padding(.horizontal, dp(10))
+        .padding(.vertical, dp(8))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .ocCardBack(.small, fill: OCColor.card)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The first chart as plain bars in the accent.
+    fileprivate func bars(_ values: [Double]) -> some View {
+        let peak = max(values.max() ?? 1, 0.0001)
+        return HStack(alignment: .bottom, spacing: dp(4)) {
+            ForEach(Array(values.enumerated()), id: \.offset) { _, value in
+                RoundedRectangle(cornerRadius: dp(2), style: .continuous)
+                    .fill(OCColor.accent.opacity(0.8))
+                    .frame(height: max(dp(4), CGFloat(value / peak) * dp(44)))
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .frame(height: dp(44), alignment: .bottom)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A menu's label that fills its column (Author and Sort stand as two equal halves under the search field).
+private struct OpenClawFillMenuLabel: View {
+    var text: String
+
+    var body: some View {
+        HStack(spacing: dp(6)) {
+            Text(text).lineLimit(1)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(Font.hq(.caption2).weight(.semibold))
+                .foregroundStyle(Color.hqLabel3)
+                .accessibilityHidden(true)
+        }
+        .font(Font.hq(.subheadline))
+        .foregroundStyle(Color.hqLabel)
+        .padding(.horizontal, dp(12))
+        .frame(maxWidth: .infinity, minHeight: dp(DeviceWord.isMac ? 28 : 34))
+        .ocFieldBack()
+        .contentShape(Rectangle())
     }
 }
 

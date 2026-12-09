@@ -807,6 +807,66 @@ private struct OpenClawProviderTile: View {
     }
 }
 
+/// A page's head whose grey line ends in a "Learn more" link, as the mockups run it: the title, the line with the
+/// link inside the sentence, actions at the right. The kit's head takes plain words only, so the Models, Voice and
+/// Profile pages draw theirs with this (same measures as `OCPageHead`).
+struct OpenClawLinkedPageHead<Actions: View>: View {
+    var title: String
+    var subtitle: String
+    var link: URL?
+    var identifier: String
+    @ViewBuilder var actions: Actions
+
+    private var line: AttributedString {
+        var line = AttributedString(subtitle)
+        guard let link else { return line }
+        var more = AttributedString("Learn more")
+        more.link = link
+        line.append(AttributedString(" "))
+        line.append(more)
+        return line
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: dp(12)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
+                Text(title)
+                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                    .accessibilityAddTraits(.isHeader)
+                Text(line)
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+                    .tint(OCColor.accentText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(identifier)
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: dp(8)) { actions }
+        }
+    }
+}
+
+/// A pull-down's label as a field across the whole row (a phone's stacked setting): the pick at the left, the mark at
+/// the right edge.
+private struct OpenClawWideMenuLabel: View {
+    var text: String
+
+    var body: some View {
+        HStack(spacing: dp(8)) {
+            Text(text).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+            Image(systemName: OCLook.on ? "chevron.down" : "chevron.up.chevron.down")
+                .font(Font.hq(.caption2).weight(.semibold))
+                .foregroundStyle(Color.hqLabel3)
+                .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .ocField()
+        .contentShape(Rectangle())
+    }
+}
+
 /// A red line inside a card or a sheet (a failed save or test).
 private struct OpenClawInlineError: View {
     var text: String
@@ -866,19 +926,24 @@ struct OpenClawModelsView: View {
     private var wide: Bool { sizeClass == .regular }
 
     var body: some View {
-        OCPage("Models", subtitle: "Global model defaults and provider access for your agents.", actions: {
-            if wide {
-                Button {
-                    Task { await model.load(refresh: true) }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
+        OCPage {
+            OpenClawLinkedPageHead(
+                title: "Models",
+                subtitle: "Global model defaults and provider access for your agents.",
+                link: URL(string: "https://docs.openclaw.ai/concepts/model-providers"),
+                identifier: "openclaw.models.learnmore"
+            ) {
+                if wide {
+                    Button {
+                        Task { await model.load(refresh: true) }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .ocButton(iconOnly: true)
+                    .disabled(model.loading)
+                    .accessibilityLabel("Refresh")
                 }
-                .ocButton(iconOnly: true)
-                .disabled(model.loading)
-                .accessibilityLabel("Refresh")
             }
-        }, content: {
-            learnMore
             strip
             if let probe = model.setupProbe {
                 setupCard
@@ -886,23 +951,12 @@ struct OpenClawModelsView: View {
             }
             OpenClawModelsDefaultsCard(model: model, wide: wide)
             OpenClawModelsAccess(model: model, wide: wide)
-        })
+        }
         .refreshable { await model.load(refresh: true) }
         .onOpenClawEvents(client: model.client, matching: ["models.snapshot", "config.changed"]) { _ in
             await model.load(refresh: false)
         }
         .modifier(OpenClawModelsSheets(model: model))
-    }
-
-    private var learnMore: some View {
-        Button("Learn more") {
-            if let url = URL(string: "https://docs.openclaw.ai/concepts/model-providers") { openURL(url) }
-        }
-        .buttonStyle(.plain)
-        .font(Font.hq(.footnote))
-        .foregroundStyle(OCColor.accentText)
-        .padding(.top, -dp(8))
-        .accessibilityIdentifier("openclaw.models.learnmore")
     }
 
     /// Saved, or what went wrong: one thin strip under the subtitle.
@@ -1015,6 +1069,15 @@ private struct OpenClawModelsDefaultsCard: View {
 
     private var groups: [OpenClawModelsModel.CatalogGroup] { OpenClawModelsModel.groups(model.catalogModels) }
 
+    /// The provider's first letter in a square before a picked model's name ("provider/model"), where OpenClaw's
+    /// page shows the provider's logo. Nothing for a pick with no provider (Auto, Disabled, a bare id).
+    private func providerGlyph(_ ref: String?) -> String? {
+        guard let ref, let slash = ref.firstIndex(of: "/") else { return nil }
+        let name = model.displayName(forProvider: String(ref[..<slash]))
+        guard let letter = name.lowercased().unicodeScalars.first, ("a"..."z").contains(letter) else { return nil }
+        return "\(letter).square.fill"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: dp(8)) {
             OpenClawModelsSectionHead(
@@ -1061,7 +1124,8 @@ private struct OpenClawModelsDefaultsCard: View {
                     model.showingCustomModel = true
                 }
             } label: {
-                OCMenuLabel(text: model.defaultPrimaryModel.isEmpty ? "Select a model" : model.modelName(model.defaultPrimaryModel))
+                OCMenuLabel(text: model.defaultPrimaryModel.isEmpty ? "Select a model" : model.modelName(model.defaultPrimaryModel),
+                            systemImage: providerGlyph(model.defaultPrimaryModel))
             }
             .accessibilityIdentifier("openclaw.models.defaults.model")
         }
@@ -1093,7 +1157,7 @@ private struct OpenClawModelsDefaultsCard: View {
                     Task { await model.setUtilityModel(ref) }
                 }
             } label: {
-                OCMenuLabel(text: utilityLabel)
+                OCMenuLabel(text: utilityLabel, systemImage: providerGlyph(model.defaultUtilityModel ?? model.automaticUtilityModel))
             }
             .disabled(model.catalogModels.isEmpty)
             .accessibilityIdentifier("openclaw.models.defaults.utility")
@@ -1114,7 +1178,8 @@ private struct OpenClawModelsDefaultsCard: View {
                     Task { await model.setDecisionModel(ref) }
                 }
             } label: {
-                OCMenuLabel(text: model.defaultDecisionModel.isEmpty ? "Disabled" : model.modelName(model.defaultDecisionModel))
+                OCMenuLabel(text: model.defaultDecisionModel.isEmpty ? "Disabled" : model.modelName(model.defaultDecisionModel),
+                            systemImage: providerGlyph(model.defaultDecisionModel))
             }
             .accessibilityIdentifier("openclaw.models.defaults.decision")
         }
@@ -1170,7 +1235,13 @@ private struct OpenClawModelsDefaultsCard: View {
                 OCSeg("Thinking", options: thinkingOptions, selection: thinking)
             } else {
                 HStack(spacing: dp(10)) {
-                    HQSegmentedPicker("Thinking", options: Self.thinkingShort, selection: thinking)
+                    // With the look off, every level whole ("Medium" was cut on a phone): the segments take the
+                    // width their own words need when equal ones are too narrow.
+                    if OCLook.on {
+                        OCSeg("Thinking", options: Self.thinkingShort, selection: thinking, fills: true)
+                    } else {
+                        HQSegmentedPicker("Thinking", options: Self.thinkingShort, selection: thinking, keepsLabelsWhole: true)
+                    }
                     Menu {
                         ForEach(thinkingMore, id: \.value) { option in
                             OpenClawMenuChoice(title: option.title, chosen: option.value == model.defaultThinking) {
@@ -1207,6 +1278,8 @@ private struct OpenClawModelsDefaultsCard: View {
         ) {
             if wide {
                 OCSeg("Fast Mode", options: fastOptions, selection: fast)
+            } else if OCLook.on {
+                OCSeg("Fast Mode", options: fastOptions, selection: fast, fills: true)
             } else {
                 HQSegmentedPicker("Fast Mode", options: fastOptions, selection: fast)
             }
@@ -2592,7 +2665,7 @@ private struct OpenClawSearchSettingsCard: View {
                             }
                         }
                     } label: {
-                        OCMenuLabel(text: model.activeProviderLabel)
+                        if wide { OCMenuLabel(text: model.activeProviderLabel) } else { OpenClawWideMenuLabel(text: model.activeProviderLabel) }
                     }
                     .accessibilityIdentifier("openclaw.websearch.provider")
                 }
@@ -2620,8 +2693,8 @@ private struct OpenClawSearchRouteCard: View {
         switch kind {
         case "native": "Native search"
         case "external": "Check in chat"
-        case "managed": "Provider search"
-        case "disabled": "Off"
+        case "managed", "provider": "Provider search"
+        case "disabled", "off": "Off"
         case "unavailable": "Unavailable"
         default: kind.isEmpty ? "Unknown" : kind.capitalized
         }
@@ -2630,8 +2703,21 @@ private struct OpenClawSearchRouteCard: View {
     static func routeTone(_ kind: String) -> OCTone {
         switch kind {
         case "unavailable": .warn
-        case "disabled", "external", "": .neutral
+        case "disabled", "off", "external", "": .neutral
         default: .ok
+        }
+    }
+
+    /// The grey line under the route: the gateway's reason, or a plain sentence for the kind when it sent none.
+    private var routeNote: String? {
+        if let reason = model.routeReason, !reason.isEmpty { return reason }
+        switch model.routeKind {
+        case "native": return "The model searches the web itself."
+        case "managed", "provider": return "The gateway runs the search with the chosen provider."
+        case "external": return "This model's search can only be checked in a chat."
+        case "disabled", "off": return "Web search is off for this agent and model."
+        case "unavailable": return "No search provider is ready for this agent and model."
+        default: return nil
         }
     }
 
@@ -2664,13 +2750,13 @@ private struct OpenClawSearchRouteCard: View {
                             }
                         }
                     } label: {
-                        OCMenuLabel(text: modelLabel)
+                        if wide { OCMenuLabel(text: modelLabel) } else { OpenClawWideMenuLabel(text: modelLabel) }
                     }
                     .accessibilityIdentifier("openclaw.websearch.model")
                 }
                 OpenClawSettingRow(
                     title: model.routeLabel.isEmpty ? "Search route" : model.routeLabel,
-                    subtitle: model.routeReason,
+                    subtitle: routeNote,
                     stacked: !wide
                 ) {
                     OCChip(Self.routeWords(model.routeKind), tone: Self.routeTone(model.routeKind), dot: true)

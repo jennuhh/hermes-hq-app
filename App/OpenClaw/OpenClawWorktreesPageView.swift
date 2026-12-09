@@ -8,17 +8,21 @@ import UIKit
 struct OCWorktreesPage: View {
     @Bindable var model: OpenClawSystemsWorktreesModel
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.openURL) private var openURL
 
     private static let docs = URL(string: "https://docs.openclaw.ai/concepts/managed-worktrees")
 
     var body: some View {
         let wide = sizeClass == .regular
-        OCPage("Worktrees", subtitle: "Isolated agent task checkouts and recovery snapshots.", actions: {
-            if let docs = Self.docs {
-                Button("Learn more") { openURL(docs) }.ocButton(.ghost)
+        OCPage {
+            OCSystemsPageLead(title: "Worktrees", subtitle: "Isolated agent task checkouts and recovery snapshots.",
+                              learnMore: Self.docs, titled: !model.standalone)
+            if model.standalone {
+                // The web's two tabs: Sessions is HQ's own Sessions list. Under Systems' own tabs they would make two
+                // strips, so they show only on the page of its own.
+                OCTabs(OCWorktreesTab.allCases, selection: Binding<OCWorktreesTab>(get: { .worktrees }, set: { tab in
+                    if tab == .sessions { openSessions() }
+                }), identifier: "openclaw.worktrees.tabs") { $0.rawValue }
             }
-        }, content: {
             OCSystemsFamilyHeader(model: model)
             if !model.isAdmin {
                 OCNotice("Browsing only. Worktree changes require operator.admin access.", tone: .accent)
@@ -29,29 +33,29 @@ struct OCWorktreesPage: View {
             managedHead(wide)
             OCWorktreesCard(model: model, wide: wide)
             OCWorktreesProjects(model: model, wide: wide)
-        })
+        }
         .refreshable { await model.loadAll() }
         .sheet(isPresented: $model.showingAddProject) { OCWorktreesAddProjectSheet(model: model) }
         .modifier(OCWorktreesDialogs(model: model))
     }
 
-    /// "Managed Worktrees", its sentence, and the two buttons: beside the name in a wide pane, under it at full
+    private func openSessions() {
+        guard let root = MainTabController.current else { return }
+        root.select(.sessions)
+        root.sessionsViewController.navigationController?.popToRootViewController(animated: false)
+    }
+
+    /// "Managed worktrees", its sentence, and the two buttons: beside the name in a wide pane, under it at full
     /// width on a phone.
     @ViewBuilder
     private func managedHead(_ wide: Bool) -> some View {
-        let words = VStack(alignment: .leading, spacing: dp(4)) {
-            OCLabel("Managed Worktrees")
-            OCHint("Isolated repository checkouts owned by OpenClaw.")
-        }
         if wide {
-            HStack(alignment: .center, spacing: dp(8)) {
-                words
-                Spacer(minLength: 0)
-                buttons(fullWidth: false)
+            OCSystemsSectionHead("Managed worktrees", hint: "Isolated repository checkouts owned by OpenClaw.") {
+                HStack(spacing: dp(8)) { buttons(fullWidth: false) }
             }
         } else {
             VStack(alignment: .leading, spacing: dp(10)) {
-                words
+                OCSystemsSectionHead("Managed worktrees", hint: "Isolated repository checkouts owned by OpenClaw.") { EmptyView() }
                 HStack(spacing: dp(8)) { buttons(fullWidth: true) }
             }
         }
@@ -68,6 +72,12 @@ struct OCWorktreesPage: View {
             .disabled(!model.isAdmin || model.busy)
             .accessibilityIdentifier("openclaw.worktrees.cleanup.run")
     }
+}
+
+/// The web page's two tabs.
+private enum OCWorktreesTab: String, CaseIterable, Hashable {
+    case sessions = "Sessions"
+    case worktrees = "Worktrees"
 }
 
 // MARK: - The card of worktrees
@@ -196,13 +206,14 @@ private struct OCWorktreeRow: View {
                     action
                 }
             } else {
-                VStack(alignment: .leading, spacing: dp(6)) {
+                // Two lines, as on the web: the name with its chip, then the facts with Delete or Restore beside them.
+                VStack(alignment: .leading, spacing: dp(4)) {
                     HStack(spacing: dp(8)) {
                         name
                         Spacer(minLength: 0)
                         chip
                     }
-                    HStack(alignment: .bottom, spacing: dp(10)) {
+                    HStack(alignment: .center, spacing: dp(10)) {
                         facts.frame(maxWidth: .infinity, alignment: .leading)
                         action
                     }
@@ -306,51 +317,90 @@ private struct OCWorktreesProjects: View {
     var wide: Bool
 
     var body: some View {
-        OCSection("Projects", count: model.projects.count,
-                  hint: wide ? "Repositories worktrees are cut from. Observed checkouts can be registered." : nil,
-                  trailing: {
-                      Button("Add project") { model.showingAddProject = true }
-                          .ocButton(.secondary)   // system-ink-ok: a button kind from the look kit, not an ink
-                          .accessibilityIdentifier("openclaw.worktrees.addProject")
-                  }, content: {
-                      OCRows {
-                          if model.projects.isEmpty {
-                              OCHint("No registered repositories.").ocSystemsRowRoom()
-                          }
-                          ForEach(model.projects) { project in
-                              OCRow(project.displayName, subtitle: facts(project), trailing: {
-                                  if model.isAdmin {
-                                      Button("Remove") { model.confirmRemoveProject = project }
-                                          .ocButton(.danger)
-                                          .disabled(model.busy)
-                                          .accessibilityLabel("Remove \(project.displayName)")
-                                  }
-                              })
-                              .contextMenu {
-                                  if model.isAdmin {
-                                      Button("Remove", systemImage: "trash", role: .destructive) { model.confirmRemoveProject = project }
-                                  }
-                              }
-                          }
-                          if model.isAdmin {
-                              ForEach(model.observedProjects) { observed in
-                                  OCRow(observed.displayName, subtitle: "Observed: \(observed.repoRoot ?? "")", trailing: {
-                                      Button("Register") {
-                                          Task { await model.registerLocalProject(path: observed.repoRoot, name: observed.displayName) }
-                                      }
-                                      .ocButton(.secondary)   // system-ink-ok: a button kind from the look kit, not an ink
-                                      .disabled(model.busy)
-                                      .accessibilityLabel("Register \(observed.displayName)")
-                                  })
-                              }
-                          }
-                      }
-                  })
+        VStack(alignment: .leading, spacing: dp(8)) {
+            OCSystemsSectionHead("Projects", count: model.projects.count,
+                                 hint: wide ? "Repositories worktrees are cut from. Observed checkouts can be registered." : nil) {
+                Button("Add project") { model.showingAddProject = true }
+                    .ocButton()
+                    .accessibilityIdentifier("openclaw.worktrees.addProject")
+            }
+            OCRows {
+                if model.projects.isEmpty {
+                    OCHint("No registered repositories.").ocSystemsRowRoom()
+                }
+                ForEach(model.projects) { project in
+                    row(project.displayName, subtitle: facts(project)) {
+                        if model.isAdmin {
+                            Button("Remove") { model.confirmRemoveProject = project }
+                                .ocButton(.danger)
+                                .disabled(model.busy)
+                                .accessibilityLabel("Remove \(project.displayName)")
+                        }
+                    }
+                    .contextMenu {
+                        if model.isAdmin {
+                            Button("Remove", systemImage: "trash", role: .destructive) { model.confirmRemoveProject = project }
+                        }
+                    }
+                }
+                if model.isAdmin {
+                    ForEach(model.observedProjects) { observed in
+                        row(observed.displayName, subtitle: "Observed: \(observed.repoRoot ?? "")") {
+                            Button("Register") {
+                                Task { await model.registerLocalProject(path: observed.repoRoot, name: observed.displayName) }
+                            }
+                            .ocButton()
+                            .disabled(model.busy)
+                            .accessibilityLabel("Register \(observed.displayName)")
+                        }
+                    }
+                }
+            }
+        }
     }
 
+    /// A project: its name in bold (as a worktree's), "kind · where" under it, the button at the right.
+    private func row<Trailing: View>(_ title: String, subtitle: String,
+                                     @ViewBuilder trailing: () -> Trailing) -> some View {
+        HStack(alignment: .center, spacing: dp(10)) {
+            VStack(alignment: .leading, spacing: dp(2)) {
+                Text(title)
+                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            trailing()
+        }
+        .ocSystemsRowRoom()
+        .contentShape(Rectangle())
+    }
+
+    /// "workspace · /Users/me/Projects/site", "git · github.com/example/reports": the kind, then the remote or the
+    /// folder.
     private func facts(_ project: OpenClawSystemsWorktreesModel.ProjectItem) -> String {
-        guard let root = project.repoRoot else { return project.source }
-        return "\(project.source) · \(root)"
+        let kind = project.remote != nil && project.source == "registered" ? "git" : project.source
+        if let remote = project.remote { return "\(kind) · \(OCWorktreesProjects.shortRemote(remote))" }
+        guard let root = project.repoRoot else { return kind }
+        return "\(kind) · \(root)"
+    }
+
+    /// "git@example.com:example/site.git" or "https://example.com/example/site.git" as "example.com/example/site".
+    static func shortRemote(_ remote: String) -> String {
+        var text = remote
+        for prefix in ["https://", "http://", "ssh://", "git@"] where text.hasPrefix(prefix) {
+            text.removeFirst(prefix.count)
+        }
+        if text.hasSuffix(".git") { text.removeLast(4) }
+        if let colon = text.firstIndex(of: ":"), !text[..<colon].contains("/") {
+            text.replaceSubrange(colon...colon, with: "/")
+        }
+        return text
     }
 }
 

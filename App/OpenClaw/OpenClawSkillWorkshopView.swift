@@ -705,10 +705,12 @@ struct OpenClawSkillWorkshopView: View {
     private var wide: Bool { sizeClass == .regular }
 
     var body: some View {
-        OCPage("Skill workshop",
-               subtitle: "The skills your agent uses now, suggestions waiting for review, and past decisions.") {
-            headActions
-        } content: {
+        OCPage {
+            OCHubHead(title: "Skill workshop",
+                      subtitle: "The skills your agent uses now, suggestions waiting for review, and past decisions.",
+                      learnMore: { OpenClawAuthBrowserHolder.open(OCSkillsHub.workshopDocs) }) {
+                if wide { wideHeadActions }
+            }
             OCSkillsHubTabs(current: .workshop) { model.openHub?($0) }
             tabRow
             if model.cronDisabledWarning {
@@ -756,12 +758,6 @@ struct OpenClawSkillWorkshopView: View {
         }
     }
 
-    @ViewBuilder private var headActions: some View {
-        Button("Learn more") { OpenClawAuthBrowserHolder.open(OCSkillsHub.workshopDocs) }
-            .ocButton(.ghost)
-        if wide { wideHeadActions }
-    }
-
     @ViewBuilder private var wideHeadActions: some View {
         if !model.bots.isEmpty {
             Menu { workspacePicker } label: {
@@ -796,11 +792,35 @@ struct OpenClawSkillWorkshopView: View {
 
     // MARK: Tabs, Self-learning, Learn
 
-    private var innerTabs: some View {
-        OCTabs(OpenClawSkillWorkshopModel.Tab.allCases, selection: $model.selectedTab,
-               identifier: "openclaw.skill-workshop.tabs",
-               count: { tab in tab == .installed ? model.installedSkills.count : model.pendingCount }) { $0.rawValue }
-            .fixedSize(horizontal: true, vertical: false)
+    private func tabCount(_ tab: OpenClawSkillWorkshopModel.Tab) -> Int {
+        tab == .installed ? model.installedSkills.count : model.pendingCount
+    }
+
+    /// The look's underline tabs; with the look off, iOS's one segmented control with the count in each title
+    /// ("Skills 5"), so it matches the hub's control above it and leaves room for the switch beside it.
+    @ViewBuilder private var innerTabs: some View {
+        if OCLook.on {
+            OCTabs(OpenClawSkillWorkshopModel.Tab.allCases, selection: $model.selectedTab,
+                   identifier: "openclaw.skill-workshop.tabs",
+                   count: { tabCount($0) }) { $0.rawValue }
+                .fixedSize(horizontal: true, vertical: false)
+        } else {
+            let tabs = OpenClawSkillWorkshopModel.Tab.allCases
+            let segments = OCSeg("Workshop section",
+                                 options: tabs.map { (title: "\($0.rawValue) \(tabCount($0).formatted())", value: $0) },
+                                 selection: $model.selectedTab)
+                .accessibilityIdentifier("openclaw.skill-workshop.tabs")
+            #if DEBUG
+            segments.task {
+                // `-HQDebugOpenClawTab <title>` picks a tab here too, as it does on `OCTabs`.
+                if let tab = OpenClawPageDebugHook.wantedTab(among: tabs, bar: "openclaw.skill-workshop.tabs", title: { $0.rawValue }) {
+                    model.selectedTab = tab
+                }
+            }
+            #else
+            segments
+            #endif
+        }
     }
 
     private var selfLearning: some View {

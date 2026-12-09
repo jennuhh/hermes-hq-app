@@ -748,7 +748,8 @@ struct OpenClawChannelStateWord: View {
     }
 }
 
-/// A service's square tile: two letters on one of the theme's colours (no brand logos are bundled).
+/// A service's square tile: two letters on the service's own colour (no brand logos are bundled). The colours are
+/// iOS's own, not the theme's: a tile names a service, and the theme's accent or red on it read as an error.
 struct OpenClawChannelTile: View {
     var id: String
     var label: String
@@ -756,27 +757,69 @@ struct OpenClawChannelTile: View {
     var plus = false
     var size: CGFloat = 36
 
+    /// The services the app knows: their two letters and colour.
+    private static let known: [String: (code: String, color: UIColor)] = [
+        "telegram": ("TG", .systemBlue),
+        "whatsapp": ("WH", .systemGreen),
+        "slack": ("SL", .systemPurple),
+        "discord": ("DI", .systemIndigo),
+        "googlechat": ("GO", .systemTeal),
+        "signal": ("SI", .systemBlue),
+        "imessage": ("IM", .systemGreen),
+        "nostr": ("NO", .systemPurple),
+    ]
+
+    /// Any other service: one of four calm colours, by its id.
+    private static let others: [UIColor] = [.systemBlue, .systemTeal, .systemIndigo, .systemGray]
+
+    private var service: (code: String, color: UIColor)? {
+        Self.known[id.lowercased().filter { $0.isLetter || $0.isNumber }]
+    }
+
     private var code: String {
         if plus { return "+" }
+        if let service { return service.code }
         let letters = label.filter(\.isLetter)
         let source = letters.isEmpty ? id : letters
         return String(source.prefix(2)).uppercased()
     }
 
     private var fill: Color {
-        if plus { return OCColor.inset }
-        let palette: [Color] = [Color.hqTint, Color.hqGreen, Color.hqOrange, Color.hqLabel2]
+        if plus { return Color.hqFill3 }
+        if let service { return Color(uiColor: service.color) }
         let sum = id.unicodeScalars.reduce(0) { ($0 + Int($1.value)) % 1_000 }
-        return palette[sum % palette.count]
+        return Color(uiColor: Self.others[sum % Self.others.count])
     }
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: OCLook.radius(.small), style: .continuous)
         Text(code)
-            .font(Font.hqSystem(.caption2, design: .monospaced, weight: .bold))
-            .foregroundStyle(plus ? Color.hqLabel2 : Color.hqOnTint)
+            .font(plus ? Font.hq(.body).weight(.medium) : Font.hqSystem(.caption2, design: .monospaced, weight: .bold))
+            .foregroundStyle(plus ? Color.hqLabel2 : Color.white)
             .frame(width: dp(size), height: dp(size))
-            .background(fill, in: RoundedRectangle(cornerRadius: OCLook.radius(.small), style: .continuous))
+            .background(fill, in: shape)
+            // The plus tile stands off the card: a hairline round its quiet fill.
+            .overlay { if plus { shape.strokeBorder(OCColor.strongEdge, lineWidth: HQShape.hairline) } }
             .accessibilityHidden(true)
+    }
+}
+
+/// A section head's small round icon button (Probe, Refresh): about 30 pt to look at, 44 pt to tap.
+private struct OpenClawChannelsRoundIconStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let side = dp(DeviceWord.isMac ? 26 : 30)
+        let reach = dp(DeviceWord.isMac ? 28 : 44)
+        configuration.label
+            .font(Font.hq(.footnote).weight(.semibold))
+            .foregroundStyle(OCLook.on ? Color.hqLabel : OCColor.accentText)
+            .frame(width: side, height: side)
+            .background(OCColor.inset, in: Circle())
+            .overlay { if OCLook.on { Circle().strokeBorder(OCColor.strongEdge, lineWidth: HQShape.hairline) } }
+            .frame(width: reach, height: reach)
+            .contentShape(Rectangle())
+            .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
     }
 }
 
@@ -801,9 +844,10 @@ struct OpenClawChannelsSectionHead<Trailing: View>: View {
                 if let subtitle { OCHint(subtitle) }
             }
             Spacer(minLength: 0)
-            trailing
+            // The control's tap room reaches past the head's own height without spreading the sections apart.
+            trailing.padding(.vertical, -dp(DeviceWord.isMac ? 1 : 7)).padding(.trailing, -dp(DeviceWord.isMac ? 1 : 7))
         }
-        .padding(.horizontal, dp(OCLook.on ? 2 : 16))
+        .padding(.horizontal, dp(OCLook.on ? 2 : 0))
     }
 }
 
@@ -822,6 +866,8 @@ private struct OpenClawChannelRowWords: View {
     var plus = false
     /// A few grey words beside the name ("· 2 accounts" in a wide pane).
     var titleNote: String?
+    /// The row's state on the name's own line, so a long line under it (a channel's trouble) has the row's whole width.
+    var state: (word: String, tone: OCTone)?
 
     var body: some View {
         HStack(alignment: .center, spacing: dp(12)) {
@@ -836,6 +882,10 @@ private struct OpenClawChannelRowWords: View {
                             .font(OCLook.rowNote)
                             .foregroundStyle(Color.hqLabel2)
                             .lineLimit(1)
+                    }
+                    if let state {
+                        Spacer(minLength: dp(6))
+                        OpenClawChannelStateWord(word: state.word, tone: state.tone)
                     }
                 }
                 if let note, !note.isEmpty {
@@ -1067,7 +1117,7 @@ struct OpenClawChannelsView: View {
                 Image(systemName: "arrow.clockwise")
             }
         }
-        .ocButton(iconOnly: true)
+        .buttonStyle(OpenClawChannelsRoundIconStyle())
         .disabled(model.loading)
         .accessibilityLabel("Probe channels")
         .accessibilityIdentifier("openclaw.channels.probe")
@@ -1150,13 +1200,17 @@ struct OpenClawChannelsView: View {
     private func connectedRow(_ ch: OpenClawChannelsModel.ChannelRow) -> some View {
         let note = connectedNote(ch)
         let state = model.state(of: ch)
+        // On a phone a channel's trouble is a sentence: the state moves up beside the name and the sentence runs the
+        // row's width under both (it wrapped in a narrow column beside "Needs attention").
+        let stateAbove = !wide && note.tone != .neutral
         return Button {
             model.selectedChannelId = ch.id
         } label: {
             HStack(spacing: dp(10)) {
                 OpenClawChannelRowWords(id: ch.id, title: ch.label, note: note.text, noteTone: note.tone,
-                                        titleNote: wide ? accountCount(ch) : nil)
-                OpenClawChannelStateWord(word: state.word, tone: state.tone)
+                                        titleNote: wide ? accountCount(ch) : nil,
+                                        state: stateAbove ? (word: state.word, tone: state.tone) : nil)
+                if !stateAbove { OpenClawChannelStateWord(word: state.word, tone: state.tone) }
                 OpenClawChannelChevron()
             }
             .openClawChannelRowRoom()
@@ -1266,7 +1320,7 @@ struct OpenClawChannelsView: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
-                    .ocButton(iconOnly: true)
+                    .buttonStyle(OpenClawChannelsRoundIconStyle())
                     .accessibilityLabel("Refresh DM access requests")
                 }
             }

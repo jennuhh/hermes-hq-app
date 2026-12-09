@@ -67,9 +67,13 @@ import UIKit
     static var inset: Color { OCLook.on ? themed(\.elevated) : themed(\.fill3) }
     /// A field or search box on the page.
     static var field: Color { OCLook.on ? themed(\.editor) : themed(\.fill3) }
-    static var edge: Color { Color.hqStroke }
-    static var strongEdge: Color { themed(\.strokePrimary) }
-    static var divider: Color { themed(\.separator) }
+    /// Hairlines. In the look they are the theme's ink faded, never the accent: the look's stroke tokens mix the
+    /// accent in (the desktop's own mix), which drew every card coral-edged on Claw; OpenClaw's own borders are grey.
+    static var edge: Color { OCLook.on ? Color.hqLabel.opacity(HQAlpha.border) : Color.hqStroke }
+    static var strongEdge: Color { OCLook.on ? Color.hqLabel.opacity(HQAlpha.pressed) : themed(\.strokePrimary) }
+    static var divider: Color { OCLook.on ? Color.hqLabel.opacity(0.10) : themed(\.separator) }
+    /// The chosen segment's pill on the look's segment track.
+    static var chosenSegment: Color { Color.hqLabel.opacity(HQAlpha.border) }
     static var pressed: Color { themed(\.cellPressed) }
     /// The accent: the theme's (coral on Claw) in the look, iOS's tint with it off.
     static var accent: Color { Color.hqTint }
@@ -188,10 +192,19 @@ struct OCLabel: View {
                 .tracking(look ? 0.9 : 0)
                 .foregroundStyle(Color.hqLabel2)
             if let count {
-                Text(count.formatted())
-                    .font(Font.hq(look ? .caption2 : .footnote))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.hqLabel3)
+                if look {
+                    Text(count.formatted())
+                        .font(Font.hqSystem(.caption2, design: .monospaced))
+                        .foregroundStyle(Color.hqLabel2)
+                        .padding(.horizontal, dp(6))
+                        .padding(.vertical, dp(1))
+                        .overlay { Capsule().strokeBorder(OCColor.edge, lineWidth: HQShape.hairline) }
+                } else {
+                    Text(count.formatted())
+                        .font(Font.hq(.footnote))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.hqLabel3)
+                }
             }
         }
         .accessibilityElement(children: .combine)
@@ -303,10 +316,13 @@ struct OCSection<Trailing: View, Content: View>: View {
                     Spacer(minLength: 0)
                     trailing
                 }
-                .padding(.horizontal, dp(OCLook.on ? 2 : 16))
+                // Native: the name sits over the card's text (iOS's inset header); a control at its end keeps to the
+                // card's right edge.
+                .padding(.leading, dp(OCLook.on ? 2 : 16))
+                .padding(.trailing, dp(2))
             }
             content
-            if let hint { OCHint(hint).padding(.horizontal, dp(OCLook.on ? 2 : 16)) }
+            if let hint { OCHint(hint).padding(.leading, dp(OCLook.on ? 2 : 16)).padding(.trailing, dp(2)) }
         }
     }
 }
@@ -328,6 +344,8 @@ struct OCRow<Leading: View, Trailing: View>: View {
     var monoValue = false
     var chevron = false
     var titleTone: OCTone?
+    /// A group's head (`OCFold`) is semibold; rows are regular.
+    var titleWeight: Font.Weight = .regular
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
 
@@ -348,7 +366,7 @@ struct OCRow<Leading: View, Trailing: View>: View {
             leading
             VStack(alignment: .leading, spacing: dp(2)) {
                 Text(title)
-                    .font(OCLook.rowTitle)
+                    .font(OCLook.rowTitle.weight(titleWeight))
                     .foregroundStyle(titleTone?.color ?? Color.hqLabel)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
@@ -479,13 +497,26 @@ struct OCTabs<Tab: Hashable>: View {
     }
 
     var body: some View {
+        #if DEBUG
+        bar.task {
+            // `-HQDebugOpenClawTab <title>`: pictures of a page on one of its tabs (App/Debug/OpenClawPageDebugHook.swift).
+            if let tab = OpenClawPageDebugHook.wantedTab(among: tabs, bar: identifier, title: title) { selection = tab }
+        }
+        #else
+        bar
+        #endif
+    }
+
+    @ViewBuilder private var bar: some View {
         let look = OCLook.on
-        if !look && tabs.count <= 4 && count == nil {
-            HQSegmentedTabs(tabs: tabs, title: title, selection: $selection, identifier: identifier)
+        if !look && tabs.count <= 4 {
+            // A count rides in the segment's title ("Pending 3"): iOS's segments, never loose capsules, for a few tabs.
+            HQSegmentedTabs(tabs: tabs, title: { tab in count?(tab).map { "\(title(tab)) \($0.formatted())" } ?? title(tab) },
+                            selection: $selection, identifier: identifier)
         } else {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: dp(look ? 18 : 8)) {
+                    HStack(spacing: dp(look ? (tight ? 14 : 18) : 6)) {
                         ForEach(tabs, id: \.self) { tab in
                             Button {
                                 guard selection != tab else { return }
@@ -499,6 +530,7 @@ struct OCTabs<Tab: Hashable>: View {
                     }
                     .padding(.horizontal, dp(1))
                 }
+                .onAppear { proxy.scrollTo(selection, anchor: .center) }
                 .onChange(of: selection) { _, tab in
                     if HQMotion.reduced { proxy.scrollTo(tab, anchor: .center) }
                     else { withAnimation(.easeOut(duration: HQMotion.fade)) { proxy.scrollTo(tab, anchor: .center) } }
@@ -512,6 +544,9 @@ struct OCTabs<Tab: Hashable>: View {
         }
     }
 
+    /// Many tabs on a phone: a step smaller, closer together, so more of them show before the strip scrolls.
+    private var tight: Bool { !DeviceWord.isMac && tabs.count > 4 }
+
     @ViewBuilder private func label(_ tab: Tab, look: Bool) -> some View {
         let chosen = selection == tab
         let words = HStack(spacing: dp(6)) {
@@ -522,7 +557,7 @@ struct OCTabs<Tab: Hashable>: View {
         }
         if look {
             words
-                .font(Font.hq(.subheadline).weight(chosen ? .semibold : .regular))
+                .font(Font.hq(tight ? .footnote : .subheadline).weight(chosen ? .semibold : .regular))
                 .foregroundStyle(chosen ? Color.hqLabel : Color.hqLabel2)
                 .padding(.top, dp(8))
                 .padding(.bottom, dp(10))
@@ -532,32 +567,93 @@ struct OCTabs<Tab: Hashable>: View {
                 .contentShape(Rectangle())
         } else {
             words
-                .font(Font.hq(.subheadline).weight(chosen ? .semibold : .regular))
+                .font(Font.hq(tight ? .footnote : .subheadline).weight(chosen ? .semibold : .regular))
                 .foregroundStyle(chosen ? Color.hqOnTint : Color.hqLabel)
-                .padding(.horizontal, dp(14))
+                .padding(.horizontal, dp(tight ? 12 : 14))
                 .frame(minHeight: dp(DeviceWord.isMac ? 26 : 32))
                 .background(chosen ? OCColor.accent : OCColor.inset, in: Capsule())
                 .contentShape(Capsule())
+                .padding(.vertical, DeviceWord.isMac ? 0 : dp(6))   // drawn 32 pt, touched over 44 pt
+                .contentShape(Rectangle())
         }
     }
 }
 
 /// A short choice inside a card or a head (Form | Raw, Columns | List): the app's one segmented control, which
 /// already draws for the look in use.
+/// In the look: OpenClaw's segmented control, a soft rounded track with the chosen option on a raised grey pill and
+/// no lines between options. With it off: the app's one segmented control (iOS's segments).
 struct OCSeg<Value: Hashable>: View {
     var label: String
     var options: [(title: String, value: Value)]
     @Binding var selection: Value
+    /// Across the column (a page's own switch between views) instead of as wide as its labels.
+    var fills: Bool
 
-    init(_ label: String, options: [(title: String, value: Value)], selection: Binding<Value>) {
+    init(_ label: String, options: [(title: String, value: Value)], selection: Binding<Value>, fills: Bool = false) {
         self.label = label
         self.options = options
         _selection = selection
+        self.fills = fills
     }
 
     var body: some View {
-        HQSegmentedPicker(label, options: options, selection: $selection, wholeLabels: true)
-            .fixedSize()
+        if OCLook.on {
+            track.fixedSize(horizontal: !fills, vertical: true)
+        } else if fills {
+            HQSegmentedPicker(label, options: options, selection: $selection)
+        } else {
+            // As wide as its labels while that fits; else the column's width (iOS's equal segments of the widest
+            // label ran past the screen and widened the whole page: Approvals' All | Exec | Plugin | System agent).
+            ViewThatFits(in: .horizontal) {
+                HQSegmentedPicker(label, options: options, selection: $selection, wholeLabels: true)
+                    .fixedSize()
+                HQSegmentedPicker(label, options: options, selection: $selection, keepsLabelsWhole: true)
+            }
+        }
+    }
+
+    private var track: some View {
+        let outer = OCLook.radius(.control)
+        let inner = max(outer - dp(4), dp(4))
+        return HStack(spacing: dp(2)) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                let chosen = selection == option.value
+                Button {
+                    guard selection != option.value else { return }
+                    Haptics.play(.selection)
+                    if HQMotion.reduced { selection = option.value }
+                    else { withAnimation(.easeOut(duration: HQMotion.quick)) { selection = option.value } }
+                } label: {
+                    Text(option.title)
+                        .font(Font.hq(.footnote).weight(chosen ? .semibold : .regular))
+                        .foregroundStyle(chosen ? Color.hqLabel : Color.hqLabel2)
+                        .lineLimit(1)
+                        // Never cut ("Me…" for Medium): a spread track gives each label its own width first.
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, dp(fills ? 6 : 12))
+                        .frame(maxWidth: fills ? .infinity : nil, minHeight: dp(DeviceWord.isMac ? 24 : 28))
+                        .background {
+                            if chosen {
+                                RoundedRectangle(cornerRadius: inner, style: .continuous).fill(OCColor.chosenSegment)
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: inner, style: .continuous)
+                                            .strokeBorder(OCColor.edge, lineWidth: HQShape.hairline)
+                                    }
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(chosen ? [.isSelected] : [])
+            }
+        }
+        .padding(dp(4))
+        .background(OCColor.inset, in: RoundedRectangle(cornerRadius: outer, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: outer, style: .continuous).strokeBorder(OCColor.edge, lineWidth: HQShape.hairline) }
+        .ocTapRoom(drawn: dp(DeviceWord.isMac ? 32 : 36))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
     }
 }
 
@@ -744,16 +840,19 @@ private struct OCButtonBody<Label: View>: View {
         let look = OCLook.on
         let height = dp(DeviceWord.isMac ? 28 : (look ? 36 : 34))
         let shape = look ? AnyShape(RoundedRectangle(cornerRadius: OCLook.radius(.control), style: .continuous)) : AnyShape(Capsule())
+        // A switched-off main action is a grey box with grey words: the accent faded to 40 % read as a smudge.
+        let greyed = !enabled && kind == .primary
         label
             .font(Font.hq(.subheadline).weight(.semibold))
             .lineLimit(1)
-            .foregroundStyle(ink(look))
+            .foregroundStyle(greyed ? Color.hqLabel3 : ink(look))
             .padding(.horizontal, iconOnly ? 0 : dp(13))
             .frame(minWidth: iconOnly ? height : nil, maxWidth: fullWidth ? .infinity : nil, minHeight: height)
-            .background(fill(look), in: shape)
+            .background(greyed ? OCColor.inset : fill(look), in: shape)
             .overlay { if let edge = edge(look) { shape.stroke(edge, lineWidth: HQShape.hairline) } }
             .contentShape(shape)
-            .opacity(enabled ? (pressed ? 0.6 : 1) : 0.4)
+            .opacity(enabled ? (pressed ? 0.6 : 1) : (greyed ? 1 : 0.4))
+            .ocTapRoom(drawn: height)
     }
 
     private func ink(_ look: Bool) -> Color {
@@ -791,6 +890,17 @@ extension View {
     /// A page's button, drawn for the look in use.
     func ocButton(_ kind: OCButtonKind = .secondary, iconOnly: Bool = false, fullWidth: Bool = false) -> some View {
         buttonStyle(OCButtonStyle(kind: kind, iconOnly: iconOnly, fullWidth: fullWidth))
+    }
+
+    /// A control drawn shorter than 44 pt on the iPhone is touched over 44 pt: room above and below it that takes
+    /// touches but no room in the layout (as the desktop strip's segments, UX #160).
+    @ViewBuilder func ocTapRoom(drawn: CGFloat) -> some View {
+        let extra = DeviceWord.isMac ? 0 : max(0, (dp(44) - drawn) / 2)
+        if extra > 0 {
+            self.padding(.vertical, extra).contentShape(Rectangle()).padding(.vertical, -extra)
+        } else {
+            self
+        }
     }
 }
 
@@ -884,7 +994,8 @@ struct OCMenuLabel: View {
         let words = HStack(spacing: dp(6)) {
             if let systemImage { Image(systemName: systemImage).accessibilityHidden(true) }
             Text(text).lineLimit(1)
-            Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption2).weight(.semibold)).foregroundStyle(Color.hqLabel3)
+            Image(systemName: OCLook.on ? "chevron.down" : "chevron.up.chevron.down")
+                .font(Font.hq(.caption2).weight(.semibold)).foregroundStyle(Color.hqLabel3)
                 .accessibilityHidden(true)
         }
         .font(Font.hq(.subheadline))
@@ -893,6 +1004,7 @@ struct OCMenuLabel: View {
             words.contentShape(Rectangle())
         } else {
             words.padding(.horizontal, dp(12)).frame(minHeight: dp(DeviceWord.isMac ? 28 : 34)).ocFieldBack()
+                .ocTapRoom(drawn: dp(DeviceWord.isMac ? 28 : 34))
         }
     }
 }
@@ -1033,25 +1145,31 @@ struct OCFold<Content: View>: View {
             Button {
                 if HQMotion.reduced { isOpen.toggle() } else { withAnimation(.easeOut(duration: HQMotion.fade)) { isOpen.toggle() } }
             } label: {
-                OCRow(title, subtitle: subtitle, value: summary) {
-                    if let systemImage { OCRowIcon(systemName: systemImage, tone: OCLook.on ? .neutral : .accent) }
-                } trailing: {
-                    Image(systemName: "chevron.right")
-                        .font(Font.hq(.footnote).weight(.semibold))
-                        .foregroundStyle(Color.hqLabel3)
-                        .rotationEffect(.degrees(isOpen ? 90 : 0))
-                        .accessibilityHidden(true)
-                }
+                head
             }
             .ocPress()
             .accessibilityValue(isOpen ? "Open" : "Closed")
             if isOpen {
-                Rectangle().fill(OCColor.divider).frame(height: HQShape.hairline)
+                OCDivider().padding(.leading, dp(16))
                 content
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .ocCardBack()
+    }
+
+    private var head: some View {
+        var row = OCRow(title, subtitle: subtitle, value: summary) {
+            if let systemImage { OCRowIcon(systemName: systemImage, tone: .accent) }
+        } trailing: {
+            Image(systemName: "chevron.right")
+                .font(Font.hq(.footnote).weight(.semibold))
+                .foregroundStyle(Color.hqLabel3)
+                .rotationEffect(.degrees(isOpen ? 90 : 0))
+                .accessibilityHidden(true)
+        }
+        row.titleWeight = .semibold
+        return row
     }
 }
 
