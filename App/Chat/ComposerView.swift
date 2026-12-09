@@ -108,7 +108,13 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
                 shieldButton.setSymbol(shield.waiting ? shield.symbol + ".fill" : shield.symbol, tint: tint)
                 shieldButton.accessibilityValue = shield.words
                 #if targetEnvironment(macCatalyst)
-                shieldButton.toolTip = "Approvals · \(shield.words)"
+                // The glass button is a UIVisualEffectView, which has no `toolTip`; one interaction carries the words.
+                let tip = "Approvals · \(shield.words)"
+                if let held = shieldButton.interactions.compactMap({ $0 as? UIToolTipInteraction }).first {
+                    held.defaultToolTip = tip
+                } else {
+                    shieldButton.addInteraction(UIToolTipInteraction(defaultToolTip: tip))
+                }
                 #endif
             }
             setNeedsLayout()

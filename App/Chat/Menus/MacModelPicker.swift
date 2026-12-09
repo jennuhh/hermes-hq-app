@@ -545,7 +545,7 @@ final class MacThinkingSteps: UIControl {
             approvalButton.toolTip = "When this gateway asks before a command runs"
             execError.text = exec.error
             execError.isHidden = exec.error == nil
-            execError.toolTip = exec.error
+            // A UILabel has no `toolTip`; its words are already shown in full under the row.
             setNeedsLayout()
             return
         }
