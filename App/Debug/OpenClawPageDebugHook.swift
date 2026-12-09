@@ -7,7 +7,8 @@
 //                                   `worktrees`, `cloud-workers` (the Systems family opened on that page), `usage`
 //                                   (More › Usage), `jobs` (the first job's page; `jobs-list` the Jobs tab),
 //                                   `sessions` (Session Tools for the main chat), `session-groups` (the Session Groups
-//                                   sheet), `agent-files` (= `files`)
+//                                   sheet), `agent-files` (= `files`), `chats` (the Chats tab; `chats-end` its foot), `chat` / `chat:<bot>`
+//                                   (a bot's Main chat; otto when none is named)
 // - `-HQDebugOpenClawTab <title>`   …and pick the tab with that name on it ("Devices", "Run history"). Any `OCTabs`
 //                                   bar that has a tab of that name takes it, once. Several names, split by commas,
 //                                   reach tabs inside tabs ("Sources,Wiki")
@@ -74,6 +75,30 @@ enum OpenClawPageDebugHook {
                 }
                 try? await Task.sleep(for: .milliseconds(250))
             }
+            return
+        }
+        // The Chats tab, and a bot's Main chat (`chat`, or `chat:<bot>`) opened as a tapped alert opens it.
+        if route == "chats" || route == "chats-end" {
+            root.select(.sessions)
+            guard route == "chats-end" else { return }
+            // The foot of the list (Messages, Groups, the folds), once its rows are in.
+            try? await Task.sleep(for: .seconds(3))
+            guard let list = root.sessionsViewController.collectionView else { return }
+            list.layoutIfNeeded()
+            let bottom = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
+            list.setContentOffset(CGPoint(x: 0, y: max(-list.adjustedContentInset.top, bottom)), animated: false)
+            return
+        }
+        if route == "chat" || route.hasPrefix("chat:") {
+            let bot = route.hasPrefix("chat:") ? String(route.dropFirst("chat:".count)) : "otto"
+            root.select(.sessions)
+            guard let found = app.bots.first(where: { $0.id == bot }) ?? app.bots.first,
+                  let navigation = root.sessionsViewController.navigationController else { return }
+            navigation.popToRootViewController(animated: false)
+            let screen = app.makeChatScreen(app.chat(for: found))
+            screen.hidesBottomBarWhenPushed = true
+            screen.navigationItem.largeTitleDisplayMode = .never
+            ChatViewController.push(screen, on: navigation) {}
             return
         }
         if route == "session-groups" {

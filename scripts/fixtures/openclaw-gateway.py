@@ -305,6 +305,8 @@ def handle_client(conn: socket.socket, state: FixtureState):
                 break
 
             paged = state.pages.answer(rpc_method, params) if state.pages else None
+            if rpc_method == "exec.approval.list" and getattr(state, "pending_approvals", None):
+                paged = {"approvals": state.pending_approvals}
             if state.log_path:
                 known = paged is not None or rpc_method in BUILT_IN
                 with state.lock, open(state.log_path, "a") as log:
@@ -533,6 +535,60 @@ def add_side_chats(state: FixtureState):
         ]
 
 
+def add_chat_story(state: FixtureState, approval: bool = False):
+    """[openclaw-chat] otto's Main chat as the chat mockups draw it: a turn with tool counts and a table, two messages
+    that came in on Telegram, and two replies that each answer one of them (so "Replying to" shows). `approval` also
+    leaves a command waiting for an OK. Invented words only."""
+    now_ms = int(time.time() * 1000)
+    t = now_ms - 600_000
+
+    def tool(i, name, args):
+        return {"type": "toolCall", "id": f"story-{i}", "name": name, "arguments": args}
+
+    def result(i, name, text, at):
+        return {"role": "toolResult", "toolCallId": f"story-{i}", "toolName": name, "content": text, "timestamp": at}
+
+    tg = {"provenance": {"sourceChannel": "telegram"}, "senderLabel": "Owner"}
+    history = [
+        {"role": "user", "content": "Run the leak checks on the add-on before the release.", "timestamp": t},
+        {"role": "assistant", "content": [
+            tool(1, "exec", {"command": "python3 scripts/leak-check.py"}),
+            tool(2, "exec", {"command": "python3 scripts/lint-check.py"}),
+            tool(3, "exec", {"command": "git status --short"}),
+            tool(4, "read", {"path": "docs/release-checklist.md"}),
+        ], "timestamp": t + 20_000},
+        result(1, "exec", "clean", t + 21_000), result(2, "exec", "ok", t + 22_000),
+        result(3, "exec", "", t + 23_000), result(4, "read", "# Release checklist", t + 24_000),
+        {"role": "assistant", "content": "The text checks are **clean**. Two new images need a look before I publish.\n\n"
+         "| Check | Result | Time |\n|---|---|---|\n| Names and handles | Clean | 11 s |\n| Images | 2 to look at | 22 s |",
+         "timestamp": t + 42_000},
+        {"role": "user", "id": "story-u1", "content": "Is the add-on release ready to publish?", "timestamp": t + 120_000, **tg},
+        {"role": "user", "id": "story-u2", "content": "Also, when does the Mac download build start?", "timestamp": t + 130_000, **tg},
+        {"role": "assistant", "content": [
+            tool(5, "read", {"path": "docs/release-checklist.md"}),
+            tool(6, "read", {"path": "build/status.json"}),
+        ], "timestamp": t + 140_000},
+        result(5, "read", "# Release checklist", t + 141_000), result(6, "read", "{}", t + 142_000),
+        {"role": "assistant", "content": "[[reply_to: story-u1]] Almost. Three of five steps are done. The "
+         "[release checklist](https://example.com/release-checklist) has the rest.", "timestamp": t + 148_000},
+        {"role": "assistant", "content": "[[reply_to: story-u2]] It starts once the images are approved.",
+         "timestamp": t + 150_000},
+    ]
+    with state.lock:
+        state.history["agent:otto:main"] = history
+        main = state.sessions.get("agent:otto:main")
+        if main:
+            main["lastMessagePreview"] = "It starts once the images are approved."
+            main["messageCount"] = len(history)
+        if approval:
+            state.pending_approvals = [{
+                "id": "story-approval", "sessionKey": "agent:otto:main",
+                "request": {"command": "npm run build:mac -- --sign", "cwd": "/Users/me/addon",
+                            "description": "Build and sign the Mac download", "sessionKey": "agent:otto:main"},
+                "createdAtMs": now_ms - 20_000, "expiresAtMs": now_ms + 30 * 60_000,
+            }]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=9981)
@@ -541,6 +597,9 @@ def main():
     parser.add_argument("--side-chats", action="store_true",
                         help="screenshots: Main chat with helpers at work, side chats that came from it, a fork, "
                              "chats with people on Telegram and WhatsApp, and a snooze that has ended")
+    parser.add_argument("--chat-story", action="store_true",
+                        help="screenshots: otto's Main chat with tool counts, Telegram messages and replies to them")
+    parser.add_argument("--approval", action="store_true", help="with --chat-story: a command waits for an OK")
     parser.add_argument("--pages", action="store_true", help="answer the tool and settings pages' reads with invented data")
     parser.add_argument("--log", help="write one line per request to this file")
     args = parser.parse_args()
@@ -548,6 +607,8 @@ def main():
     state = FixtureState(token=args.token, require_pairing=args.require_pairing)
     if args.side_chats:
         add_side_chats(state)
+    if args.chat_story:
+        add_chat_story(state, approval=args.approval)
     state.log_path = args.log
     if args.pages:
         spec = importlib.util.spec_from_file_location("openclaw_pages_data", pathlib.Path(__file__).with_name("openclaw_pages_data.py"))

@@ -1850,7 +1850,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     private func applyBackTitle() {
-        let title = otherAppsOnTop ? (Theme.isDesktop ? nil : "Sessions") : backCount
+        let title = otherAppsOnTop ? (Theme.isDesktop ? nil : rootTitle) : backCount
         if navigationItem.backButtonTitle != title { navigationItem.backButtonTitle = title }
         if let page = otherAppsPage, page.navigationItem.backButtonTitle != backCount { page.navigationItem.backButtonTitle = backCount }
         DesktopBack.backTitleChanged()                    // the fitted Back of the page on top shows the new count
@@ -3431,11 +3431,14 @@ extension SessionsViewController {
         if headerChanged { view.setNeedsLayout() }
     }
 
+    /// The page's own title off a project page: "Chats" on an OpenClaw gateway (its tab's name), "Sessions" on Hermes.
+    private var rootTitle: String { services.account?.isOpenClaw == true ? "Chats" : "Sessions" }
+
     /// Option 3B iPhone pushed `< Projects` back bar button & Option 1A Mac project title bar.
     private func syncProjectPageNavigationChrome() {
         let onPage = isProjectPage
         if DeviceWord.isMac {
-            let desiredTitle = onPage ? "" : "Sessions"
+            let desiredTitle = onPage ? "" : rootTitle
             if navigationItem.title != desiredTitle { navigationItem.title = desiredTitle }
             if onPage {
                 if navigationItem.leftBarButtonItem?.accessibilityIdentifier != "sessions.projectPage.back" {
@@ -3477,7 +3480,7 @@ extension SessionsViewController {
                 navigationItem.leftBarButtonItem = item
             }
         } else {
-            if navigationItem.title != "Sessions" { navigationItem.title = "Sessions" }
+            if navigationItem.title != rootTitle { navigationItem.title = rootTitle }
             if navigationItem.leftBarButtonItem?.accessibilityIdentifier == "sessions.projectPage.back" {
                 navigationItem.leftBarButtonItem = nil
             }

@@ -944,7 +944,10 @@ nonisolated enum TextLayout {
         let pad: CGFloat = c.mine ? dp(6) : 0
         let glyph: CGFloat = c.what == .replyingTo ? ceil(font.pointSize) : 0
         let lead = glyph > 0 ? glyph + dp(5) : 0
-        let available = max(0, min(width - 2 * side, c.mine ? .greatestFiniteMagnitude : ChatMetrics.replyMaxWidth) - 2 * pad - lead)
+        // A reply's line keeps its pill's outset (`ChatLineCell`, 8 pt) inside the side inset: a long excerpt's pill
+        // stood past every bubble's edge.
+        let outset: CGFloat = c.mine ? 0 : dp(8)
+        let available = max(0, min(width - 2 * side, c.mine ? .greatestFiniteMagnitude : ChatMetrics.replyMaxWidth) - 2 * pad - lead - outset)
         let tk = TextKitLayout(text, width: available)
         let rowH = tk.size.height + dp(8)
         let y = gap + dp(4)

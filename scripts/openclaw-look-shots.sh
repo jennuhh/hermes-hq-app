@@ -21,6 +21,8 @@
 #   HQ_OC_URL, HQ_OC_TOKEN   another OpenClaw gateway instead of the stand-in. Its pictures hold whatever that
 #                   gateway holds: keep them out of the repo.
 #   HQ_OC_EXTRA     more launch arguments for every launch
+#   HQ_OC_FIXTURE_ARGS  more arguments for the stand-in (e.g. "--chat-story --approval" for the chat pictures; pages
+#                   "chat" and "chats" open otto's Main chat and the Chats tab)
 #   HQ_OC_LOG       keep the stand-in's request log in this file: a "# page--variant" line, then each read that page
 #                   made ("? " in front of one the stand-in has no answer for)
 set -e
@@ -43,7 +45,7 @@ LOG=""; GATEWAY=""
 if [[ -z $HQ_OC_URL ]]; then
   PORT=${HQ_OC_PORT:-9983}
   LOG=${HQ_OC_LOG:-$(mktemp -t openclaw-look-shots)}; : > "$LOG"
-  python3 scripts/fixtures/openclaw-gateway.py --port $PORT --pages --side-chats --log "$LOG" >/dev/null 2>&1 &
+  python3 scripts/fixtures/openclaw-gateway.py --port $PORT --pages --side-chats ${=HQ_OC_FIXTURE_ARGS} --log "$LOG" >/dev/null 2>&1 &
   GATEWAY=$!
   trap 'kill $GATEWAY 2>/dev/null; [[ -n $HQ_OC_LOG ]] || rm -f "$LOG"' EXIT
   HQ_OC_URL=http://127.0.0.1:$PORT; HQ_OC_TOKEN=demo-token-123

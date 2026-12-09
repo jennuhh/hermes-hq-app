@@ -1429,6 +1429,10 @@ nonisolated enum ChatRowBuilder {
                 let counted = input.openClaw
                     ? UpdateGroups.stepCounts(helpers.isEmpty ? steps : steps.filter { $0.name != "delegate_task" }) : ""
                 if !counted.isEmpty { title += " · " + counted } else if own > 1 { title += " · \(own) steps" }
+            } else if input.openClaw, case let counted = UpdateGroups.stepCounts(
+                helpers.isEmpty ? steps : steps.filter { $0.name != "delegate_task" }), !counted.isEmpty {
+                // [openclaw-chat] A turn read back from history has no time: the line still names what its steps were.
+                title = "Worked · " + counted
             } else {
                 title = ChatRunSummary.summarize(steps, live: false)
                 // The summary can be cut short on its one line; the count sits apart, where it never is.

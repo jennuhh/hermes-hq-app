@@ -1112,7 +1112,11 @@ nonisolated private struct Folder {
                 if let ai = activeAssistantIndex, result.indices.contains(ai), result[ai].role == .assistant {
                     let currentHasTool = parts.contains(where: \.isTool)
                     let activeHasTool = result[ai].parts.contains(where: \.isTool)
-                    if currentHasTool || activeHasTool {
+                    // [openclaw-chat] A reply that answers another message than the one before it is its own message,
+                    // so each gets its "Replying to" (two Telegram questions, one reply each).
+                    let rowReply = Hydration.replyRef(row)
+                    let answersAnother = rowReply != nil && result[ai].replyTo != nil && rowReply != result[ai].replyTo
+                    if (currentHasTool || activeHasTool) && !answersAnother {
                         result[ai].parts += parts
                         let rowReactions = MessageReactions.fromRow(row)
                         result[ai].reactions = MessageReactions.merge(result[ai].reactions, rowReactions)

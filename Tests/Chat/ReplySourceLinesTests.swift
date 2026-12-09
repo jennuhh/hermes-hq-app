@@ -273,12 +273,12 @@ struct ReplySourceLinesTests {
         #expect(!UpdateGroups.isStepCounts("Worked for 42s"))
     }
 
-    private func worked(openClaw: Bool, _ steps: [ToolCall]) -> String? {
+    private func worked(openClaw: Bool, _ steps: [ToolCall], seconds: Double? = 42) -> String? {
         let reply = ChatMessage(id: "a", role: .assistant, parts: steps.map { ChatPart.tool($0) } + [.text("Done.")],
                                 timestamp: t0 + 60, rowId: 2)
         var made = input([you("u", "go", 0), reply])
         made.activity.style = .line
-        made.turnSeconds = ["a": 42]
+        if let seconds { made.turnSeconds = ["a": seconds] }
         made.openClaw = openClaw
         for row in ChatRowBuilder.build(made) {
             if case .toolRun(let t) = row.kind, let line = t.line { return line.title }
@@ -293,5 +293,29 @@ struct ReplySourceLinesTests {
         // A Hermes gateway's line is the one it had.
         #expect(worked(openClaw: false, steps) == "Worked for 42s · 4 steps")
         #expect(worked(openClaw: false, [call("1", "read")]) == "Worked for 42s")
+        // A turn read back from history has no time: the counts still show on an OpenClaw gateway.
+        let untimed = [call("1", "read", seconds: nil), call("2", "read", seconds: nil)]
+        #expect(worked(openClaw: true, untimed, seconds: nil) == "Worked · 2 reads")
+        #expect(worked(openClaw: false, untimed, seconds: nil) != "Worked · 2 reads")
+    }
+
+    @Test func twoRepliesToTwoMessagesStayTwoMessages() {
+        let payload: JSONValue = [
+            "messages": [
+                ["role": "user", "content": "First?", "id": "m1", "timestamp": 1_774_000_001_000],
+                ["role": "user", "content": "Second?", "id": "m2", "timestamp": 1_774_000_002_000],
+                ["role": "assistant", "content": [["type": "toolCall", "id": "c1", "name": "read", "arguments": ["path": "a.md"]]],
+                 "timestamp": 1_774_000_003_000],
+                ["role": "toolResult", "toolCallId": "c1", "toolName": "read", "content": "a", "timestamp": 1_774_000_003_500],
+                ["role": "assistant", "content": "[[reply_to: m1]] One.", "timestamp": 1_774_000_004_000],
+                ["role": "assistant", "content": "[[reply_to: m2]] Two.", "timestamp": 1_774_000_005_000],
+            ],
+        ]
+        let page = OpenClawTranslation.historyPage(sessionKey: "agent:otto:main", profile: "otto", payload: payload,
+                                                   requestedLimit: 50, requestedOffset: 0)
+        let messages = Hydration.fold(page["messages"]?.array ?? [], pageSeq: 1).messages
+        let replies = messages.filter { $0.role == .assistant }
+        #expect(replies.map(\.replyTo) == [.id("m1"), .id("m2")])
+        #expect(replies.last?.plainText == "Two.")
     }
 }
