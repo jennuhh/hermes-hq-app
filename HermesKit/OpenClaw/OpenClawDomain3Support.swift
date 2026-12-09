@@ -913,6 +913,8 @@ nonisolated enum OpenClawLabsEngine {
 
     /// Builds a merge patch for `tools.codeMode.executor` while PRESERVING any existing `tools.codeMode`
     /// shorthand (`true`, `"auto"`, `false`) or explicit `enabled` field instead of clobbering `enabled: true`!
+    /// When `tools.codeMode` is unset (`nil`), explicitly writes `enabled: "auto"` so switching to QuickJS
+    /// does not create an object `{ executor: "quickjs" }` without `enabled` (which OpenClaw reads as OFF!).
     static func codeModeExecutorPatch(config: JSONValue, executor: String) -> JSONValue {
         let cm = valueAtPath(config, ["tools", "codeMode"])
         let execVal: JSONValue = (executor == "node") ? .null : .string(executor)
@@ -920,10 +922,12 @@ nonisolated enum OpenClawLabsEngine {
         if let cm {
             if let b = cm.bool {
                 obj["enabled"] = .bool(b)
-            } else if let s = cm.string {
+            } else if let s = cm.string, s == "auto" {
                 obj["enabled"] = .string(s)
             }
             // If `cm` is already an object, omit `enabled` so JSON Merge Patch preserves existing `enabled` untouched!
+        } else {
+            obj["enabled"] = .string("auto")
         }
         return .object(["tools": .object(["codeMode": .object(obj)])])
     }
@@ -1073,13 +1077,21 @@ nonisolated enum OpenClawProfileSupport {
     static let personalFileMaxLength = 4000
     static let avatarMaxBase64Chars = 700_000
 
+    struct PendingGitHubDeviceFlow: Equatable, Sendable {
+        var requestId: String
+        var userCode: String
+        var verificationUri: String
+        var pollAfterMs: Int
+    }
+
     struct PersonalGitHubState: Equatable, Sendable {
-        var connected: Bool
+        var state: String // "connected" | "disconnected" | "unavailable"
+        var connected: Bool { state == "connected" }
         var login: String?
         var profileUrl: String?
-        var credentialState: String
         var refreshState: String
-        var oauthScopes: [String]
+        var accessExpiresAtMs: Double?
+        var pending: PendingGitHubDeviceFlow?
     }
 
     struct SystemGitHubState: Equatable, Sendable {
@@ -1092,19 +1104,31 @@ nonisolated enum OpenClawProfileSupport {
         var authorEmail: String?
     }
 
-    /// Parses `users.github.status` strictly separating personal GitHub from the gateway's system credential.
-    /// NEVER falls back to `system.account.login` for the user's personal identity!
+    /// Parses `users.github.status` strictly matching `PersonalGitHubStatusSchema` (`users-COu0fYQz.mjs:469`):
+    /// `{ state: "connected"|"disconnected"|"unavailable", generation, account, accessExpiresAtMs, refreshState, pending }`.
+    /// NEVER falls back to `system.account.login` AND never uses `users.self.githubIdentity` to decide `connected`!
     static func parseGitHubStatus(_ res: JSONValue, selfProfile: JSONValue?) -> (personal: PersonalGitHubState, system: SystemGitHubState?) {
         let p = res["personal"]
+        let state = RosterText.trimmed(p?["state"]) ?? "unavailable"
         let personalLogin = RosterText.trimmed(p?["account"]?["login"])
-            ?? RosterText.trimmed(selfProfile?["githubIdentity"]?["login"])
+        var pendingFlow: PendingGitHubDeviceFlow?
+        if let pend = p?["pending"], pend.object != nil,
+           let reqId = RosterText.trimmed(pend["requestId"]),
+           let code = RosterText.trimmed(pend["userCode"]) {
+            pendingFlow = PendingGitHubDeviceFlow(
+                requestId: reqId,
+                userCode: code,
+                verificationUri: RosterText.trimmed(pend["verificationUri"]) ?? "https://github.com/login/device",
+                pollAfterMs: pend["pollAfterMs"]?.int ?? 5000
+            )
+        }
         let personal = PersonalGitHubState(
-            connected: (p?["connected"]?.bool == true) || (personalLogin != nil),
+            state: state,
             login: personalLogin,
             profileUrl: RosterText.trimmed(selfProfile?["githubIdentity"]?["profileUrl"]),
-            credentialState: p?["credentialState"]?.string ?? (personalLogin != nil ? "available" : "unavailable"),
             refreshState: p?["refreshState"]?.string ?? "not_applicable",
-            oauthScopes: (p?["oauthScopes"]?.array ?? []).compactMap(\.string)
+            accessExpiresAtMs: p?["accessExpiresAtMs"]?.double,
+            pending: pendingFlow
         )
 
         var systemState: SystemGitHubState?

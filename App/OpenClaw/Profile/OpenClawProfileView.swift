@@ -87,7 +87,7 @@ final class OpenClawProfileActivityModel {
 
     // Personal GitHub (`users.github.*` — NEVER falls back to `system`!)
     var personalGitHub = OpenClawProfileSupport.PersonalGitHubState(
-        connected: false, login: nil, profileUrl: nil, credentialState: "unavailable", refreshState: "not_applicable", oauthScopes: []
+        state: "unavailable", login: nil, profileUrl: nil, refreshState: "not_applicable", accessExpiresAtMs: nil, pending: nil
     )
     // System / Agent GitHub (`tools.github.*` — admin-gated)
     var systemGitHub: OpenClawProfileSupport.SystemGitHubState?
@@ -193,14 +193,25 @@ final class OpenClawProfileActivityModel {
             let parsed = OpenClawProfileSupport.parseGitHubStatus(gh, selfProfile: selfProfileJSON)
             personalGitHub = parsed.personal
             systemGitHub = parsed.system
-        } else if let login = RosterText.trimmed(selfProfileJSON?["githubIdentity"]?["login"]) {
+            if activeDeviceFlow == nil, let pend = parsed.personal.pending {
+                let resumed = DeviceAuthFlow(
+                    scope: "personal",
+                    requestId: pend.requestId,
+                    userCode: pend.userCode,
+                    verificationUri: pend.verificationUri,
+                    pollAfterMs: pend.pollAfterMs
+                )
+                activeDeviceFlow = resumed
+                beginDevicePolling(resumed)
+            }
+        } else {
             personalGitHub = OpenClawProfileSupport.PersonalGitHubState(
-                connected: true,
-                login: login,
+                state: "unavailable",
+                login: nil,
                 profileUrl: RosterText.trimmed(selfProfileJSON?["githubIdentity"]?["profileUrl"]),
-                credentialState: "available",
                 refreshState: "not_applicable",
-                oauthScopes: []
+                accessExpiresAtMs: nil,
+                pending: nil
             )
         }
 
@@ -617,7 +628,11 @@ final class OpenClawProfileActivityModel {
                 if OpenClawDashboardsSupport.sameOrigin(resolved, account.baseURL) {
                     for (k, v) in client.openClawHTTPHeaders { req.setValue(v, forHTTPHeaderField: k) }
                 }
-                let (data, _) = try await URLSession.shared.data(for: req)
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    errorMessage = "Artifact download failed (HTTP \(http.statusCode))."
+                    return
+                }
                 if (art.mimeType ?? "").hasPrefix("image/") || art.type == "image",
                    let img = UIImage(data: data) {
                     previewArtifactImage = img
@@ -930,18 +945,27 @@ struct OpenClawProfileActivityView: View {
     @ViewBuilder
     private var personalGitHubSection: some View {
         Section {
-            if let login = model.personalGitHub.login, !login.isEmpty {
-                LabeledContent("Personal Account", value: "@\(login)")
-                LabeledContent("Credential", value: "\(model.personalGitHub.credentialState) · \(model.personalGitHub.refreshState)")
-                if !model.personalGitHub.oauthScopes.isEmpty {
-                    LabeledContent("Scopes", value: model.personalGitHub.oauthScopes.joined(separator: ", "))
+            if model.personalGitHub.connected {
+                if let login = model.personalGitHub.login, !login.isEmpty {
+                    LabeledContent("Personal Account", value: "@\(login)")
+                } else {
+                    LabeledContent("Personal Account", value: "Connected")
+                }
+                LabeledContent("Refresh State", value: model.personalGitHub.refreshState)
+                if let url = model.personalGitHub.profileUrl {
+                    Button("View GitHub Profile") { model.openExternalURL(url) }
+                        .font(Font.hq(.caption))
                 }
                 Button("Disconnect Personal GitHub", role: .destructive) {
                     confirmDisconnectGH = true
                 }
                 .disabled(model.busy)
+            } else if model.personalGitHub.state == "unavailable" {
+                Text("Personal GitHub connections are unavailable on this gateway.")
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
             } else {
-                Text("No personal GitHub account linked to your user profile.")
+                Text("No personal GitHub account connected.")
                     .font(Font.hq(.footnote))
                     .foregroundStyle(Color.hqLabel2)
                 Button("Connect Personal GitHub (Device Code)") {

@@ -186,6 +186,11 @@ struct OpenClawWave5Tests {
         let hostOff = OpenClawLabsEngine.togglePatch(config: hostOnCfg, feature: .hostDesktop, targetEnabled: false)
         #expect(hostOff["desktop"]?["host"]?["enabled"]?.bool == false)
 
+        // When `tools.codeMode` is unset, switching to quickjs MUST write `enabled: "auto"` so Code Mode stays enabled!
+        let unsetExecPatch = OpenClawLabsEngine.codeModeExecutorPatch(config: .object([:]), executor: "quickjs")
+        #expect(unsetExecPatch["tools"]?["codeMode"]?["enabled"]?.string == "auto")
+        #expect(unsetExecPatch["tools"]?["codeMode"]?["executor"]?.string == "quickjs")
+
         // `codeModeExecutorPatch` preserves `enabled: true` shorthand instead of clobbering to `"auto"`!
         let boolTrueCfg: JSONValue = .object(["tools": .object(["codeMode": .bool(true)])])
         let execPatch = OpenClawLabsEngine.codeModeExecutorPatch(config: boolTrueCfg, executor: "quickjs")
@@ -223,15 +228,22 @@ struct OpenClawWave5Tests {
         #expect(OpenClawLogbookSupport.classifyEmptyState(statusError: nil, captureEnabled: false, nodeId: nil, nodeName: nil, cardsCount: 0) == .noCaptureNode)
     }
 
-    @Test("Profile strictly separates personal GitHub from gateway system credential and never leaks system login as personal")
+    @Test("Profile strictly separates personal GitHub from gateway system credential and bases connected strictly on state")
     func profileGitHubSeparation() {
         let res: JSONValue = .object([
-            "personal": .object(["connected": .bool(false), "account": .null, "credentialState": .string("unavailable")]),
+            "personal": .object(["state": .string("disconnected"), "account": .null, "refreshState": .string("not_applicable"), "pending": .null]),
             "system": .object(["source": .string("system-detected"), "credentialKind": .string("native"), "credentialState": .string("available"), "account": .object(["login": .string("bot-system-acct")])]),
         ])
-        let parsed = OpenClawProfileSupport.parseGitHubStatus(res, selfProfile: .object(["id": .string("u-1")]))
+        // Even if `users.self.githubIdentity` still holds an old public login, `state == "disconnected"` MUST read as disconnected!
+        let selfProfile: JSONValue = .object([
+            "id": .string("u-1"),
+            "githubIdentity": .object(["login": .string("stale-public"), "profileUrl": .string("https://github.com/stale-public")]),
+        ])
+        let parsed = OpenClawProfileSupport.parseGitHubStatus(res, selfProfile: selfProfile)
+        #expect(parsed.personal.state == "disconnected")
         #expect(parsed.personal.connected == false)
         #expect(parsed.personal.login == nil)
+        #expect(parsed.personal.profileUrl == "https://github.com/stale-public")
         #expect(parsed.system?.login == "bot-system-acct")
     }
 

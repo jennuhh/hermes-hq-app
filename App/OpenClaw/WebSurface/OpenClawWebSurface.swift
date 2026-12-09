@@ -191,13 +191,16 @@ struct OpenClawWidgetSurfaceView: View {
         }
 
         // Check if remote separate-port sandbox is configured & unreachable (informational note while native host renders safely).
+        // SECURITY: Never send gateway `accessHeaders` to a different host!
         if let probeURL = OpenClawDashboardsSupport.resolveSandboxProbeURL(
             sandboxUrl: descriptor.sandboxUrl,
             sandboxOrigin: descriptor.sandboxOrigin,
             sandboxPort: descriptor.sandboxPort,
             gatewayBaseURL: account.baseURL
         ), !OpenClawDashboardsSupport.sameOrigin(probeURL, account.baseURL) {
-            let reachable = await OpenClawWebSurfacePolicy.probeReachable(probeURL, headers: client.openClawHTTPHeaders)
+            let sameHost = (probeURL.host ?? "").lowercased() == (account.baseURL.host ?? "").lowercased()
+            let probeHeaders = sameHost ? client.openClawHTTPHeaders : [:]
+            let reachable = await OpenClawWebSurfacePolicy.probeReachable(probeURL, headers: probeHeaders)
             if !reachable {
                 sandboxUnreachableNote = "Remote sandbox port is unreachable on this network; rendering via isolated native host."
             }
@@ -438,7 +441,7 @@ private final class OpenClawWidgetCoordinator: NSObject, WKURLSchemeHandler, WKN
         </style>
         </head>
         <body>
-        <iframe id="oc-frame" sandbox="allow-scripts allow-same-origin allow-forms" src="/widget.html"></iframe>
+        <iframe id="oc-frame" sandbox="allow-scripts allow-forms" src="/widget.html"></iframe>
         <script>
         (function() {
           const init = \(initJSON);
@@ -532,12 +535,17 @@ private final class OpenClawWidgetCoordinator: NSObject, WKURLSchemeHandler, WKN
     // MARK: Native Bridge Handler (`board.data.read`, `board.action`, `board.event`, `board.prompt.authorize`, `host.open`)
 
     func handleSizeOrNote(message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame else { return }
         if let dict = message.body as? [String: Any], let h = dict["height"] as? Double, h.isFinite, h > 40 {
             onHeightChanged(CGFloat(h))
         }
     }
 
     func handleBridgeRequest(message: WKScriptMessage, replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame else {
+            replyHandler(["ok": false, "error": "Unauthorized widget bridge frame"], nil)
+            return
+        }
         guard let body = message.body as? [String: Any],
               let method = body["method"] as? String else {
             replyHandler(["ok": false, "error": "Invalid widget bridge request"], nil)

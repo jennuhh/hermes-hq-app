@@ -358,7 +358,11 @@ final class OpenClawActivityModel {
                 if OpenClawDashboardsSupport.sameOrigin(resolved, account.baseURL) {
                     for (k, v) in client.openClawHTTPHeaders { req.setValue(v, forHTTPHeaderField: k) }
                 }
-                let (data, _) = try await URLSession.shared.data(for: req)
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    errorMessage = "Artifact download failed (HTTP \(http.statusCode))."
+                    return
+                }
                 if (art.mimeType ?? "").hasPrefix("image/") || art.type == "image",
                    let img = UIImage(data: data) {
                     artifactPreviewImage = img
