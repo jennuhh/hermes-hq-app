@@ -1224,8 +1224,10 @@ private struct DreamSceneView: View {
     private static let thoughts = ["connecting distant dots…", "sorting the day's notes…", "keeping what matters…"]
 
     /// Twenty fixed stars, as parts of the card's width and height.
-    private static let stars: [CGPoint] = (0..<20).map { index in
-        CGPoint(x: CGFloat((index * 37 + 37) % 100) / 100, y: CGFloat((index * 82 + 53) % 72 + 6) / 100)
+    private static let stars: [CGPoint] = (0..<20).map { (index: Int) -> CGPoint in
+        let across: Int = (index * 37 + 37) % 100
+        let down: Int = (index * 82 + 53) % 72 + 6
+        return CGPoint(x: CGFloat(across) / 100, y: CGFloat(down) / 100)
     }
 
     private var thought: String {

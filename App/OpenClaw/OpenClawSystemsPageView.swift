@@ -318,7 +318,7 @@ private struct OCSystemsVital: View {
     }
 }
 
-private struct OCSystemsSparkline: Shape {
+private nonisolated struct OCSystemsSparkline: Shape {
     var values: [Double]
 
     func path(in rect: CGRect) -> Path {

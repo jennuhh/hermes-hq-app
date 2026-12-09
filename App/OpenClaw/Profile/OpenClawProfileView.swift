@@ -1002,7 +1002,7 @@ struct OpenClawProfileActivityView: View {
         OCSection("Your access") {
             OCRows {
                 OCRow(accessSentence, subtitle: accessNote)
-                ProfileRow(title: "Missing something you need?",
+                OCProfilePageRow(title: "Missing something you need?",
                            subtitle: "Ask your server administrator to review your access. Reconnect after they make changes.",
                            stacked: !wide) {
                     Button(model.reconnecting ? "Connecting…" : "Reconnect") { Task { await model.reconnect() } }
@@ -1049,7 +1049,7 @@ struct OpenClawProfileActivityView: View {
     }
 
     private var avatarRow: some View {
-        ProfileRow(title: "Avatar", subtitle: "PNG, JPEG, or WebP. Images are resized to 256 × 256 or smaller.", stacked: !wide) {
+        OCProfilePageRow(title: "Avatar", subtitle: "PNG, JPEG, or WebP. Images are resized to 256 × 256 or smaller.", stacked: !wide) {
             HStack(spacing: dp(10)) {
                 ProfileAvatar(image: model.avatarImage, name: shownName, side: 32, ring: false)
                 Button("Choose image") { model.chooseAvatar() }
@@ -1061,7 +1061,7 @@ struct OpenClawProfileActivityView: View {
 
     private var displayNameRow: some View {
         let emails = model.emails.isEmpty ? "" : "\nEmails: \(model.emails.joined(separator: ", "))"
-        return ProfileRow(title: "Display name", subtitle: "Shown to other people using this gateway.\(emails)", stacked: !wide) {
+        return OCProfilePageRow(title: "Display name", subtitle: "Shown to other people using this gateway.\(emails)", stacked: !wide) {
             HStack(spacing: dp(8)) {
                 TextField("Display name", text: $model.displayName)
                     .ocField()
@@ -1144,7 +1144,7 @@ struct OpenClawProfileActivityView: View {
     }
 
     private var credentialRow: some View {
-        ProfileRow(title: "Use an existing gateway credential",
+        OCProfilePageRow(title: "Use an existing gateway credential",
                    subtitle: "Admin only: choose an existing Gateway credential for this person's new chats. This does not sign in or change the stored credential.",
                    stacked: !wide) {
             HStack(spacing: dp(8)) {
@@ -1209,7 +1209,7 @@ struct OpenClawProfileActivityView: View {
         let unavailable = !state.connected && state.state == "unavailable"
         let note = "Your account for explicitly selected Publish PR actions."
             + (unavailable ? "\nPersonal GitHub connections are unavailable on this gateway." : "")
-        return ProfileRow(title: "My GitHub", subtitle: note, stacked: !wide) {
+        return OCProfilePageRow(title: "My GitHub", subtitle: note, stacked: !wide) {
             HStack(spacing: dp(10)) {
                 if model.verifyingGitHub {
                     ProfileStatus(text: "Checking connection…", tone: .neutral)
@@ -1234,7 +1234,7 @@ struct OpenClawProfileActivityView: View {
     private var systemGitHubRow: some View {
         let system = model.systemGitHub
         let word = system?.login.map { "Connected · @\($0)" } ?? (system == nil ? "Unavailable" : "Not configured")
-        return ProfileRow(title: "System GitHub",
+        return OCProfilePageRow(title: "System GitHub",
                           subtitle: "Default account for agent commands, authenticated dashboards, and publishing.",
                           stacked: !wide) {
             HStack(spacing: dp(10)) {
@@ -1249,7 +1249,7 @@ struct OpenClawProfileActivityView: View {
     }
 
     private var agentGitHubRow: some View {
-        ProfileRow(title: "GitHub for \(model.selectedAgentId)",
+        OCProfilePageRow(title: "GitHub for \(model.selectedAgentId)",
                    subtitle: "Used for this agent's commands and authenticated dashboard data. Verified confirms the account; repository access is checked when data is requested.",
                    stacked: !wide) {
             HStack(spacing: dp(10)) {
@@ -1987,7 +1987,7 @@ private struct ProfileFoldHead: View {
 }
 
 /// A setting: its name and help line, the control at the right, or under them when `stacked` (a phone).
-private struct ProfileRow<Control: View>: View {
+private struct OCProfilePageRow<Control: View>: View {
     var title: String
     var subtitle: String?
     var stacked: Bool
