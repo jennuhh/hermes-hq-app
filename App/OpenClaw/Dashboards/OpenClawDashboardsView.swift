@@ -842,7 +842,7 @@ struct OpenClawDashboardsView: View {
             }
 
             if !widget.declaredSummary.isEmpty || !widget.declaredTools.isEmpty || !widget.declaredNetOrigins.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     if !widget.declaredSummary.isEmpty {
                         Text(widget.declaredSummary.joined(separator: " • "))
                             .font(Font.hqSystem(.caption))

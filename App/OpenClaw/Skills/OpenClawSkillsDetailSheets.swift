@@ -19,11 +19,8 @@ struct OpenClawSkillDetailSheet: View {
             List {
                 if skill.hasSkillCard {
                     Section {
-                        Picker("View", selection: $detailTab) {
-                            Text("Overview").tag(0)
-                            Text("Skill Card").tag(1)
-                        }
-                        .pickerStyle(.segmented)
+                        HQSegmentedPicker("View", options: [("Overview", 0), ("Skill Card", 1)], selection: $detailTab)
+                            .labelsHidden()
                     }
                 }
 

@@ -628,7 +628,7 @@ struct OpenClawCustodianView: View {
                 if !model.changes.isEmpty {
                     Section {
                         ForEach(model.changes) { c in
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 HStack {
                                     Text(c.summary).font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel)
                                     Spacer()

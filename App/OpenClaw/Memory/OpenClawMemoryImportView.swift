@@ -792,7 +792,7 @@ struct OpenClawMemoryImportView: View {
                                             .font(Font.hq(.caption2).weight(.semibold))
                                             .foregroundStyle(item.status == "planned" ? Color.hqGreen : (item.status == "conflict" ? Color.hqOrange : Color.hqLabel3))
                                     }
-                                    .padding(.leading, 22)
+                                    .padding(.leading, 24)
                                 }
                                 .buttonStyle(.plain)
                                 .disabled(!canPick || model.busy)

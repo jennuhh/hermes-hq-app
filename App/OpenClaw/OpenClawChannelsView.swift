@@ -831,7 +831,7 @@ struct OpenClawChannelsView: View {
                             model.selectedChannelId = ch.id
                         } label: {
                             HStack(spacing: 10) {
-                                VStack(alignment: .leading, spacing: 3) {
+                                VStack(alignment: .leading, spacing: 4) {
                                     HStack(spacing: 6) {
                                         Text(ch.label)
                                             .font(Font.hq(.body).weight(.medium))
@@ -857,10 +857,10 @@ struct OpenClawChannelsView: View {
                                 Spacer()
                                 statusBadge(ch: ch)
                                 Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
+                                    .font(Font.hq(.caption).weight(.semibold))
                                     .foregroundStyle(Color.hqLabel3)
                             }
-                            .padding(.vertical, 3)
+                            .padding(.vertical, 4)
                         }
                     }
                 }

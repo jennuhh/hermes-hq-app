@@ -858,7 +858,7 @@ struct OpenClawProfileActivityView: View {
                             .clipShape(Circle())
                     } else {
                         Image(systemName: "person.crop.circle.fill")
-                            .font(.system(size: 36))
+                            .font(Font.hq(.largeTitle))
                             .foregroundStyle(Color.hqTint)
                     }
                     VStack(alignment: .leading, spacing: 2) {

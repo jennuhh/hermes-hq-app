@@ -684,7 +684,7 @@ struct OpenClawExecApprovalsView: View {
                                 .font(Font.hq(.caption2).weight(.semibold))
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
-                                .background(Color.hqOrange.opacity(0.16))
+                                .background(Color.hqOrange.opacity(0.18))
                                 .foregroundStyle(Color.hqOrange)
                                 .clipShape(Capsule())
                             if let agent = item.agentId {
@@ -891,7 +891,7 @@ struct OpenClawExecApprovalsView: View {
                     let expired = g.isExpired(nowMs: nowMs)
                     let active = g.isActive(nowMs: nowMs)
                     HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: 4) {
                             Text(g.command)
                                 .font(Font.hqSystem(.footnote, design: .monospaced))
                                 .foregroundStyle(Color.hqLabel)
@@ -957,7 +957,7 @@ struct OpenClawExecApprovalsView: View {
                     .foregroundStyle(Color.hqLabel2)
             } else {
                 ForEach(model.history) { item in
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text(item.commandOrTitle)
                                 .font(Font.hqSystem(.footnote, design: .monospaced).weight(.medium))

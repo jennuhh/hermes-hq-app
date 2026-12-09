@@ -928,12 +928,8 @@ struct OpenClawSkillsView: View {
     private var installedSection: some View {
         Section {
             TextField("Filter installed skills…", text: $model.installedSearch)
-            Picker("Filter", selection: $model.installedFilter) {
-                ForEach(OpenClawSkillsModel.InstalledFilter.allCases) { f in
-                    Text(f.rawValue).tag(f)
-                }
-            }
-            .pickerStyle(.segmented)
+            HQSegmentedPicker("Filter", options: OpenClawSkillsModel.InstalledFilter.allCases.map { ($0.rawValue, $0) }, selection: $model.installedFilter)
+                .labelsHidden()
 
             if let cur = model.curatorCountsSummary {
                 Text(cur).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
@@ -1108,12 +1104,12 @@ struct OpenClawSkillsView: View {
     @ViewBuilder
     private var librarySection: some View {
         Section {
-            Picker("Scope", selection: $model.libraryScope) {
-                Text("All").tag("all")
-                Text("Mine").tag("mine")
-                Text("Team").tag("team")
-            }
-            .pickerStyle(.segmented)
+            HQSegmentedPicker("Scope", options: [
+                ("All", "all"),
+                ("Mine", "mine"),
+                ("Team", "team"),
+            ], selection: $model.libraryScope)
+            .labelsHidden()
             .onChange(of: model.libraryScope) { _, _ in Task { await model.loadLibrary() } }
 
             if !model.effectiveSessionChoices.isEmpty {
@@ -1147,7 +1143,7 @@ struct OpenClawSkillsView: View {
                     .foregroundStyle(Color.hqLabel2)
             } else {
                 ForEach(model.libraryEntries) { entry in
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Button {
                                 Task { await model.openLibraryEntry(entry) }

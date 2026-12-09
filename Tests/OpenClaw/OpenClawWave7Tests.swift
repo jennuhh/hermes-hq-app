@@ -34,18 +34,30 @@ struct OpenClawWave7Tests {
         )
         #expect(label == "Studio Mac")
 
+        // `joinUrl: true` is ONLY sent for `.node` (runtime rejects it on `.limited`/`.voiceNode` and coerces omitted profile to node-only!).
         let limited = OpenClawDevicesUpdatesSupport.buildSetupCodeParams(profile: .limited, includeQr: true, preferRemoteUrl: false, joinUrl: true)
         #expect(limited["bootstrapProfile"]?.string == "limited")
-        #expect(limited["joinUrl"]?.bool == true)
+        #expect(limited["joinUrl"] == nil)
 
-        let admin = OpenClawDevicesUpdatesSupport.buildSetupCodeParams(profile: .fullAdmin)
+        let admin = OpenClawDevicesUpdatesSupport.buildSetupCodeParams(profile: .fullAdmin, includeQr: true, preferRemoteUrl: false, joinUrl: true)
         #expect(admin["bootstrapProfile"] == nil)
+        #expect(admin["joinUrl"] == nil)
+
+        let node = OpenClawDevicesUpdatesSupport.buildSetupCodeParams(profile: .node, includeQr: true, preferRemoteUrl: false, joinUrl: true)
+        #expect(node["bootstrapProfile"]?.string == "node")
+        #expect(node["joinUrl"]?.bool == true)
 
         let comp = OpenClawDevicesUpdatesSupport.parseSetupStatus(.object([
-            "completion": .object(["deviceId": .string("d2"), "displayName": .string("Otto iPad")]),
+            "completion": .object(["deviceId": .string("d2"), "deviceName": .string("Otto iPad")]),
         ]))
         #expect(comp.completed == true)
         #expect(comp.displayName == "Otto iPad")
+
+        let unc = OpenClawDevicesUpdatesSupport.parseSetupStatus(.object([
+            "deliveryUncertain": .object(["deviceId": .string("d3")]),
+        ]))
+        #expect(unc.deliveryUncertain == true)
+        #expect(unc.deviceId == "d3")
 
         // update.run & update.hold MUST NOT report success when ok == false
         let failedRun = OpenClawDevicesUpdatesSupport.evaluateUpdateRunResult(.object([
@@ -153,19 +165,31 @@ struct OpenClawWave7Tests {
         #expect(portals[0].authenticatedUrl?.contains("openclaw_portal=topsecret99") == true)
     }
 
-    @Test("Terminal seq tracker counts UTF-16 code units, deduplicates replay, trims overlap, and detects dropIfSlow gaps")
+    @Test("Terminal seq tracker uses cumulative UTF-16 END offsets, deduplicates replay, trims overlap, and detects dropIfSlow gaps")
     func terminalUtf16SeqTracker() {
         var tracker = OpenClawTerminalSeqTracker(attachSeq: 10)
-        // Duplicate chunk already in replay buffer (end == 10 <= 10)
-        #expect(tracker.receive(data: "abc", seq: 7) == .duplicate)
-        // Partial overlap with UTF-16 emoji (😀 is 2 UTF-16 code units!)
-        #expect(tracker.receive(data: "ab😀", seq: 8) == .emit("😀"))
+        // Duplicate chunk whose cumulative end offset is already <= 10
+        #expect(tracker.receive(data: "abc", seq: 10) == .duplicate)
+        // Partial overlap: "ab😀" has 4 UTF-16 code units (2 ASCII + 2 for 😀); end=12 => start=8 < 10 => emit "😀"
+        #expect(tracker.receive(data: "ab😀", seq: 12) == .emit("😀"))
         #expect(tracker.expectedSeq == 12)
-        // Exact continuation
-        #expect(tracker.receive(data: "ok", seq: 12) == .emit("ok"))
+        // Exact continuation: "ok" (len=2) with end=14 => start=12 == expected
+        #expect(tracker.receive(data: "ok", seq: 14) == .emit("ok"))
         #expect(tracker.expectedSeq == 14)
-        // Forward gap (`dropIfSlow: true` dropped bytes 14..<20) -> MUST re-attach!
-        #expect(tracker.receive(data: "later", seq: 20) == .needsReattach)
+        // Forward gap: "later" (len=5) with end=25 => start=20 > 14 (`dropIfSlow: true` dropped 6 UTF-16 units) -> MUST re-attach!
+        #expect(tracker.receive(data: "later", seq: 25) == .needsReattach)
+    }
+
+    @Test("Safety redactor strips portal and screencast query tokens from Debug RPC payloads")
+    func debugRedactionStripsPortalTokens() {
+        let redacted = OpenClawSafetyPolicy.redact(.object([
+            "url": .string("https://gw.example.com/portal/p1?openclaw_portal=liveSecret99&tab=1"),
+            "wsPath": .string("/browser/screencast?token=oneTimeTok42"),
+            "tokenQuery": .string("openclaw_portal=liveSecret99"),
+        ]))
+        #expect(redacted["tokenQuery"]?.string == "[REDACTED]")
+        #expect(redacted["url"]?.string?.contains("liveSecret99") == false)
+        #expect(redacted["wsPath"]?.string?.contains("oneTimeTok42") == false)
     }
 
     @Test("Screencast decoder parses [uint32be len][JSON][JPEG] and Desktop sends closed-object credentials without kind")

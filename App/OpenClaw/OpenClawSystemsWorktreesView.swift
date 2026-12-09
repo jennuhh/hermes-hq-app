@@ -763,7 +763,7 @@ struct OpenClawSystemsWorktreesView: View {
                         )
                     } else {
                         VStack(spacing: 12) {
-                            Image(systemName: "lock.shield").font(.largeTitle).foregroundStyle(Color.hqOrange)
+                            Image(systemName: "lock.shield").font(Font.hq(.largeTitle)).foregroundStyle(Color.hqOrange)
                             Text("Write access (operator.write) is required to view authenticated portal previews.")
                                 .font(Font.hq(.subheadline))
                                 .foregroundStyle(Color.hqLabel2)
@@ -865,12 +865,15 @@ struct OpenClawSystemsWorktreesView: View {
         .sheet(isPresented: $model.showingAddProject) {
             NavigationStack {
                 Form {
-                    Picker("Source", selection: $model.addProjectMode) {
-                        Text("Git URL").tag(0)
-                        if model.isAdmin { Text("Local Path").tag(1) }
-                        Text("GitHub Search").tag(2)
-                    }
-                    .pickerStyle(.segmented)
+                    HQSegmentedPicker("Source", options: model.isAdmin ? [
+                        ("Git URL", 0),
+                        ("Local Path", 1),
+                        ("GitHub Search", 2),
+                    ] : [
+                        ("Git URL", 0),
+                        ("GitHub Search", 2),
+                    ], selection: $model.addProjectMode)
+                    .labelsHidden()
 
                     if model.addProjectMode == 0 {
                         Section("Clone Git URL") {
@@ -1374,7 +1377,7 @@ struct OpenClawSystemsWorktreesView: View {
                             }
                         }
                     }
-                    .padding(.vertical, 3)
+                    .padding(.vertical, 4)
                 }
             }
         } header: { HQSectionLabel { Text("Active Portals (\(model.portals.count))") } }

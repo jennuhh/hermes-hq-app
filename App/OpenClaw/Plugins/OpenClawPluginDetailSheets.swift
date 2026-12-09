@@ -22,11 +22,8 @@ struct OpenClawPluginInspectionSheet: View {
         NavigationStack {
             List {
                 Section {
-                    Picker("Section", selection: $sheetTab) {
-                        Text("Overview").tag(0)
-                        Text("Configuration").tag(1)
-                    }
-                    .pickerStyle(.segmented)
+                    HQSegmentedPicker("Section", options: [("Overview", 0), ("Configuration", 1)], selection: $sheetTab)
+                        .labelsHidden()
                 }
 
                 if sheetTab == 0 {

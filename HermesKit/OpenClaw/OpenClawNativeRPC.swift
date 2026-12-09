@@ -55,6 +55,7 @@ nonisolated enum OpenClawSafetyPolicy {
         "privatekey",
         "setupcode",
         "viewticket",
+        "tokenquery",
     ]
 
     /// Returns true when a JSON key name represents a credential/secret/token field (while leaving LLM token-count
@@ -88,9 +89,32 @@ nonisolated enum OpenClawSafetyPolicy {
             return .object(out)
         case .array(let arr):
             return .array(arr.map(redact))
+        case .string(let text):
+            return .string(redactSensitiveQueryTokens(in: text))
         default:
             return value
         }
+    }
+
+    /// Strips sensitive query tokens (`openclaw_portal`, `token`, `bt`, `ticket`) from URL/path strings
+    /// so raw RPC output (e.g. `portal.list`, `browser.request POST /screencast`) never leaks live bearer tokens.
+    private static func redactSensitiveQueryTokens(in raw: String) -> String {
+        guard raw.contains("?"),
+              (raw.contains("openclaw_portal=") || raw.contains("token=") || raw.contains("bt=") || raw.contains("ticket=")),
+              var comps = URLComponents(string: raw),
+              let items = comps.queryItems else {
+            return raw
+        }
+        let sensitiveQueryNames: Set<String> = ["openclaw_portal", "token", "access_token", "bt", "ticket"]
+        var changed = false
+        comps.queryItems = items.map { item in
+            if sensitiveQueryNames.contains(item.name.lowercased()) {
+                changed = true
+                return URLQueryItem(name: item.name, value: "REDACTED")
+            }
+            return item
+        }
+        return changed ? (comps.string ?? raw) : raw
     }
 }
 

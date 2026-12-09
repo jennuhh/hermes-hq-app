@@ -373,7 +373,7 @@ struct OpenClawUsageExtraSections: View {
                             Text(err).font(Font.hq(.caption)).foregroundStyle(Color.hqOrange)
                         }
                         ForEach(prov.windows) { w in
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 HStack {
                                     Text(w.label).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
                                     Spacer()
@@ -559,7 +559,7 @@ private struct OpenClawSessionUsageDrilldownSheet: View {
                             .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                     } else {
                         ForEach(logs) { log in
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 HStack {
                                     Text(log.role.capitalized).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqTint)
                                     Spacer()

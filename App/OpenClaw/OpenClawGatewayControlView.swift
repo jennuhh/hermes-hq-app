@@ -85,7 +85,6 @@ final class OpenClawGatewayControlModel {
         var status: String
         var mode: String?
         var startedAtMs: Int?
-        var attemptId: String?
         var summary: String?
     }
 
@@ -636,7 +635,6 @@ final class OpenClawGatewayControlModel {
                     status: r["status"]?.string ?? r["phase"]?.string ?? "unknown",
                     mode: RosterText.trimmed(r["mode"]),
                     startedAtMs: r["startedAtMs"]?.int ?? r["createdAtMs"]?.int,
-                    attemptId: RosterText.trimmed(r["attemptId"]),
                     summary: RosterText.trimmed(r["reason"]) ?? RosterText.trimmed(r["error"])
                 )
             }
@@ -742,8 +740,10 @@ final class OpenClawGatewayControlModel {
         busy = true; errorMessage = nil; defer { busy = false }
         do {
             let res = try await client.openClawNativeRequest("update.report", params: params, timeout: .seconds(25))
-            if let url = RosterText.trimmed(res["url"]) {
-                noticeMessage = "Submitted failure report: \(url)"
+            if let url = RosterText.trimmed(res["url"]) ?? RosterText.trimmed(res["fallbackUrl"]) {
+                let status = RosterText.trimmed(res["status"])
+                let prefix = status == "fallback" ? "Open manual failure report link:" : "Failure report link:"
+                noticeMessage = "\(prefix) \(url)"
             } else {
                 noticeMessage = RosterText.trimmed(res["message"]) ?? "Update failure report processed."
             }
@@ -886,7 +886,7 @@ struct OpenClawGatewayControlView: View {
         .sheet(item: $model.renamingDevice) { device in
             NavigationStack {
                 Form {
-                    TextField("Device Name", text: $model.renameDraft).font(Font.hq(.body))
+                    TextField("Device Name (max 64 chars)", text: $model.renameDraft).font(Font.hq(.body))
                 }
                 .hqGroupedPage()
                 .navigationTitle("Rename Device")
@@ -895,11 +895,11 @@ struct OpenClawGatewayControlView: View {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.renamingDevice = nil } }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Save") {
-                            let name = model.renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let name = String(model.renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
                             guard !name.isEmpty else { return }
                             Task { await model.renameDevice(device, to: name) }
                         }
-                        .disabled(model.renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy)
+                        .disabled(model.renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).count > 64 || model.busy)
                     }
                 }
             }
@@ -986,7 +986,7 @@ struct OpenClawGatewayControlView: View {
                 HStack(alignment: .bottom, spacing: 2) {
                     ForEach(Array(model.latencySamplesMs.enumerated()), id: \.offset) { _, sample in
                         let h = max(3, CGFloat(sample / maxMs) * 28)
-                        RoundedRectangle(cornerRadius: 1.5)
+                        RoundedRectangle(cornerRadius: 2)
                             .fill(sample > 500 ? Color.hqOrange : Color.hqTint)
                             .frame(maxWidth: .infinity, minHeight: h, maxHeight: h)
                     }
@@ -1062,7 +1062,7 @@ struct OpenClawGatewayControlView: View {
                             }
                         }
                     }
-                    .padding(.vertical, 3)
+                    .padding(.vertical, 4)
                 }
             } header: {
                 HQSectionLabel { Text("Provider Usage Windows") }
@@ -1150,7 +1150,7 @@ struct OpenClawGatewayControlView: View {
                                     .foregroundStyle(d.connected ? Color.hqGreen : Color.hqLabel2)
                             }
                             Spacer()
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Color.hqLabel3)
+                            Image(systemName: "chevron.right").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel3)
                         }
                     }
                 }
@@ -1199,7 +1199,7 @@ struct OpenClawGatewayControlView: View {
                             Text(n.connected ? "Online" : "Offline")
                                 .font(Font.hq(.caption).weight(.medium))
                                 .foregroundStyle(n.connected ? Color.hqGreen : Color.hqLabel3)
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Color.hqLabel3)
+                            Image(systemName: "chevron.right").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel3)
                         }
                     }
                 }
@@ -1308,7 +1308,7 @@ struct OpenClawGatewayControlView: View {
 
             if !model.updateRuns.isEmpty {
                 Section {
-                    ForEach(model.updateRuns) { run in
+                    ForEach(Array(model.updateRuns.enumerated()), id: \.element.id) { idx, run in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
                                 Text(run.id).font(Font.hqSystem(.caption, design: .monospaced)).foregroundStyle(Color.hqLabel)
@@ -1320,9 +1320,10 @@ struct OpenClawGatewayControlView: View {
                             if let summary = run.summary {
                                 Text(summary).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
                             }
-                            if let aid = run.attemptId, run.status == "error" || run.status == "failed" {
+                            // OpenClaw `update.report` uses `runId` as `attemptId` and only accepts the latest failed run (`update-Ds4NPApl.mjs:533`).
+                            if idx == 0 && run.status == "failed" {
                                 Button("Preview Failure Report…") {
-                                    Task { await model.previewUpdateReport(attemptId: aid) }
+                                    Task { await model.previewUpdateReport(attemptId: run.id) }
                                 }
                                 .font(Font.hq(.caption))
                                 .disabled(model.busy)
@@ -1356,7 +1357,7 @@ struct OpenClawGatewayControlView: View {
                         .font(Font.hq(.caption2).weight(.semibold))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background(on ? logLevelColor(level).opacity(0.2) : Color.hqFill3, in: Capsule())
+                        .background(on ? logLevelColor(level).opacity(0.18) : Color.hqFill3, in: Capsule())
                         .foregroundStyle(on ? logLevelColor(level) : Color.hqLabel3)
                     }
                 }

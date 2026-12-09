@@ -323,7 +323,7 @@ struct OpenClawSecretsView: View {
                             Button {
                                 model.openEdit(entry)
                             } label: {
-                                VStack(alignment: .leading, spacing: 3) {
+                                VStack(alignment: .leading, spacing: 4) {
                                     HStack(spacing: 6) {
                                         Text(entry.name)
                                             .font(Font.hqSystem(.footnote, design: .monospaced).weight(.semibold))
@@ -332,7 +332,7 @@ struct OpenClawSecretsView: View {
                                             .font(Font.hq(.caption2).weight(.semibold))
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 1)
-                                            .background((entry.kind == "secret" ? Color.hqOrange : Color.hqTint).opacity(0.16))
+                                            .background((entry.kind == "secret" ? Color.hqOrange : Color.hqTint).opacity(0.18))
                                             .foregroundStyle(entry.kind == "secret" ? Color.hqOrange : Color.hqTint)
                                             .clipShape(Capsule())
                                     }

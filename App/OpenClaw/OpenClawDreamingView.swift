@@ -1005,7 +1005,7 @@ struct OpenClawDreamingView: View {
                     .font(Font.hq(.caption2).weight(.semibold))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Color.hqTint.opacity(0.14))
+                    .background(Color.hqTint.opacity(0.12))
                     .foregroundStyle(Color.hqTint)
                     .clipShape(Capsule())
                 let loc: String = {

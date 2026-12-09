@@ -186,7 +186,10 @@ nonisolated enum OpenClawDevicesUpdatesSupport {
         var message: String
     }
 
-    /// Builds `device.pair.setupCode` params. Omits `bootstrapProfile` only when `.fullAdmin` is explicitly chosen.
+    /// Builds `device.pair.setupCode` params.
+    /// - Omits `bootstrapProfile` only when `.fullAdmin` is explicitly chosen.
+    /// - Sends `joinUrl: true` ONLY when `profile == .node` (runtime rejects `joinUrl: true` with non-node profiles
+    ///   and silently coerces omitted profile + `joinUrl: true` to node-only access!).
     static func buildSetupCodeParams(
         profile: SetupProfile,
         includeQr: Bool = true,
@@ -197,7 +200,9 @@ nonisolated enum OpenClawDevicesUpdatesSupport {
             "includeQr": .bool(includeQr),
             "preferRemoteUrl": .bool(preferRemoteUrl),
         ]
-        if joinUrl { p["joinUrl"] = .bool(true) }
+        if joinUrl && profile == .node {
+            p["joinUrl"] = .bool(true)
+        }
         if profile != .fullAdmin {
             p["bootstrapProfile"] = .string(profile.rawValue)
         }
@@ -211,11 +216,16 @@ nonisolated enum OpenClawDevicesUpdatesSupport {
                 completed: true,
                 deliveryUncertain: false,
                 deviceId: RosterText.trimmed(comp["deviceId"]),
-                displayName: RosterText.trimmed(comp["displayName"])
+                displayName: RosterText.trimmed(comp["deviceName"]) ?? RosterText.trimmed(comp["displayName"])
             )
         }
-        if payload["deliveryUncertain"]?.object != nil {
-            return SetupStatusState(completed: false, deliveryUncertain: true, deviceId: nil, displayName: nil)
+        if let unc = payload["deliveryUncertain"]?.object {
+            return SetupStatusState(
+                completed: false,
+                deliveryUncertain: true,
+                deviceId: RosterText.trimmed(unc["deviceId"]),
+                displayName: RosterText.trimmed(unc["deviceName"]) ?? RosterText.trimmed(unc["displayName"])
+            )
         }
         return SetupStatusState(completed: false, deliveryUncertain: false, deviceId: nil, displayName: nil)
     }
@@ -539,8 +549,10 @@ nonisolated struct OpenClawTerminalSeqTracker: Sendable {
         self.expectedSeq = attachSeq
     }
 
-    /// Processes an incoming `terminal.data` chunk using JS UTF-16 code-unit offsets (`data.utf16.count`).
-    /// Because `terminal.data` is sent with `dropIfSlow: true`, any forward gap triggers `.needsReattach`!
+    /// Processes an incoming `terminal.data` chunk using JS UTF-16 cumulative END offsets (`src-l2dWvEsN.mjs:1000`).
+    /// On OpenClaw 2026.10.2, `seq` is the cumulative UTF-16 code-unit offset AFTER appending `data` (`start = seq - len`),
+    /// and `attach.seq` is the buffer's end offset. Because `terminal.data` uses `dropIfSlow: true`, any forward gap
+    /// (`start > expected`) triggers `.needsReattach`!
     mutating func receive(data: String, seq: Int?) -> Action {
         let len = data.utf16.count
         guard let seq else {
@@ -548,31 +560,31 @@ nonisolated struct OpenClawTerminalSeqTracker: Sendable {
             return data.isEmpty ? .duplicate : .emit(data)
         }
         guard let expected = expectedSeq else {
-            expectedSeq = seq + len
+            expectedSeq = seq
             return data.isEmpty ? .duplicate : .emit(data)
         }
-        let end = seq + len
-        if end <= expected {
+        if seq <= expected {
             return .duplicate
         }
-        if seq > expected {
+        let start = seq - len
+        if start > expected {
             // Dropped chunk (`dropIfSlow: true`): caller must re-attach to recover exact PTY state.
             return .needsReattach
         }
-        if seq < expected {
-            // Partial overlap with replay buffer: slice from UTF-16 offset `(expected - seq)`.
-            let skip = expected - seq
+        if start < expected {
+            // Partial overlap with replay buffer: slice from UTF-16 offset `(expected - start)`.
+            let skip = expected - start
             let utf16 = data.utf16
             if let cutIdx = utf16.index(utf16.startIndex, offsetBy: skip, limitedBy: utf16.endIndex) {
                 let tail = String(data[cutIdx...])
-                expectedSeq = end
+                expectedSeq = seq
                 return tail.isEmpty ? .duplicate : .emit(tail)
             }
-            expectedSeq = end
+            expectedSeq = seq
             return .duplicate
         }
-        // Exact continuation (`seq == expected`).
-        expectedSeq = end
+        // Exact continuation (`start == expected`).
+        expectedSeq = seq
         return data.isEmpty ? .duplicate : .emit(data)
     }
 }

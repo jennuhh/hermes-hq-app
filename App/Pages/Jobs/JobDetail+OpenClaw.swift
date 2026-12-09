@@ -549,13 +549,13 @@ struct OpenClawCronAllRunsSheet: View {
                 } header: { HQSectionLabel { Text("Cron Scheduler Status") } }
 
                 Section {
-                    Picker("Status", selection: $model.statusFilter) {
-                        Text("All").tag("all")
-                        Text("OK").tag("ok")
-                        Text("Error").tag("error")
-                        Text("Skipped").tag("skipped")
-                    }
-                    .pickerStyle(.segmented)
+                    HQSegmentedPicker("Status", options: [
+                        ("All", "all"),
+                        ("OK", "ok"),
+                        ("Error", "error"),
+                        ("Skipped", "skipped"),
+                    ], selection: $model.statusFilter)
+                    .labelsHidden()
                     .onChange(of: model.statusFilter) { _, _ in Task { await model.load() } }
                 }
 
@@ -578,7 +578,7 @@ struct OpenClawCronAllRunsSheet: View {
                                     run: item.run
                                 )
                             } label: {
-                                VStack(alignment: .leading, spacing: 3) {
+                                VStack(alignment: .leading, spacing: 4) {
                                     HStack {
                                         Text(item.jobName).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
                                         Spacer()

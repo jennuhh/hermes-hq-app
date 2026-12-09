@@ -235,7 +235,7 @@ struct OpenClawDeviceDetailSheet: View {
                                     }
                                 }
                             }
-                            .padding(.vertical, 3)
+                            .padding(.vertical, 4)
                         }
                     }
                 } header: {

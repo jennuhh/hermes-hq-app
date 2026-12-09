@@ -737,7 +737,7 @@ private struct OpenClawProposalInspectorSheet: View {
                 if !detail.evalOutcomes.isEmpty {
                     Section("Evaluation Outcomes (\(detail.evalOutcomes.count))") {
                         ForEach(detail.evalOutcomes) { o in
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 HStack {
                                     Text("\(o.pluginId) · \(o.evaluatorId)").font(Font.hq(.caption).weight(.semibold))
                                     Spacer()

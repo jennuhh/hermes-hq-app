@@ -337,11 +337,23 @@ final class OpenClawBrowserControllerModel: BrowserStageHost {
     }
 
     private static func resolveWebSocketURL(base: URL, pathOrURL: String) -> URL? {
-        guard let resolved = URL(string: pathOrURL, relativeTo: base)?.absoluteURL,
-              var comps = URLComponents(url: resolved, resolvingAgainstBaseURL: true) else { return nil }
-        if comps.scheme?.lowercased() == "https" { comps.scheme = "wss" }
-        else if comps.scheme?.lowercased() == "http" { comps.scheme = "ws" }
-        return comps.url
+        if pathOrURL.hasPrefix("ws://") || pathOrURL.hasPrefix("wss://") || pathOrURL.hasPrefix("http://") || pathOrURL.hasPrefix("https://") {
+            guard var comps = URLComponents(string: pathOrURL) else { return nil }
+            if comps.scheme?.lowercased() == "https" { comps.scheme = "wss" }
+            else if comps.scheme?.lowercased() == "http" { comps.scheme = "ws" }
+            return comps.url
+        }
+        // Preserve any base path prefix on the gateway URL (e.g. `https://host/gw` + `/browser/screencast?token=...`).
+        guard var baseComps = URLComponents(url: base, resolvingAgainstBaseURL: true),
+              let relComps = URLComponents(string: pathOrURL) else { return nil }
+        if baseComps.scheme?.lowercased() == "https" { baseComps.scheme = "wss" }
+        else if baseComps.scheme?.lowercased() == "http" { baseComps.scheme = "ws" }
+        let prefix = baseComps.path.hasSuffix("/") ? String(baseComps.path.dropLast()) : baseComps.path
+        let suffix = relComps.path.hasPrefix("/") ? relComps.path : "/\(relComps.path)"
+        baseComps.path = prefix + suffix
+        baseComps.percentEncodedQuery = relComps.percentEncodedQuery
+        baseComps.fragment = nil
+        return baseComps.url
     }
 
     // MARK: BrowserStageHost (Translates touches/scrolls on HQ's `BrowserStageView` into `browser.request POST /act`)
@@ -447,15 +459,15 @@ struct OpenClawInteractiveBrowserSheet: View {
                                     Button {
                                         Task { await model.closeTab(t) }
                                     } label: {
-                                        Image(systemName: "xmark").font(.caption2)
+                                        Image(systemName: "xmark").font(Font.hq(.caption2))
                                     }
                                 }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
-                                .background(active ? Color.hqTint.opacity(0.2) : Color.hqFill3, in: Capsule())
+                                .background(active ? Color.hqTint.opacity(0.18) : Color.hqFill3, in: Capsule())
                             }
                             Button { Task { await model.openNewTab() } } label: {
-                                Image(systemName: "plus").font(.caption)
+                                Image(systemName: "plus").font(Font.hq(.caption))
                             }
                             .buttonStyle(.bordered)
                         }

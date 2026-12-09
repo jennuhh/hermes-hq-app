@@ -497,7 +497,7 @@ struct OpenClawActivityView: View {
                 let peak = max(1, model.pulseCounts.max() ?? 1)
                 HStack(alignment: .bottom, spacing: 4) {
                     ForEach(Array(model.pulseCounts.enumerated()), id: \.offset) { _, count in
-                        RoundedRectangle(cornerRadius: 3)
+                        RoundedRectangle(cornerRadius: 4)
                             .fill(count > 0 ? Color.hqTint : Color.hqFill3)
                             .frame(height: max(4, CGFloat(count) / CGFloat(peak) * 34))
                     }
@@ -592,13 +592,13 @@ struct OpenClawActivityView: View {
                         .font(Font.hq(.caption))
                 }
             }
-            Picker("Status", selection: $model.liveStatusFilter) {
-                Text("All").tag("all")
-                Text("Running").tag("running")
-                Text("Done").tag("done")
-                Text("Error").tag("error")
-            }
-            .pickerStyle(.segmented)
+            HQSegmentedPicker("Status", options: [
+                ("All", "all"),
+                ("Running", "running"),
+                ("Done", "done"),
+                ("Error", "error"),
+            ], selection: $model.liveStatusFilter)
+            .labelsHidden()
 
             if model.filteredLiveEvents.isEmpty {
                 Text("Listening for live agent and tool activity events…")
@@ -728,16 +728,16 @@ struct OpenClawActivityView: View {
                             Text(s.cwd).font(Font.hqSystem(.caption2, design: .monospaced)).foregroundStyle(Color.hqLabel3)
                         }
                         if model.isAdmin {
-                            Picker("Mode", selection: Binding(
+                            HQSegmentedPicker("Mode", options: [
+                                ("Worktree", "worktree"),
+                                ("Local", "local"),
+                                ("Cloud", "cloud"),
+                                ("Session", "session"),
+                            ], selection: Binding(
                                 get: { model.acceptModeByTask[s.id] ?? "worktree" },
                                 set: { model.acceptModeByTask[s.id] = $0 }
-                            )) {
-                                Text("Worktree").tag("worktree")
-                                Text("Local").tag("local")
-                                Text("Cloud").tag("cloud")
-                                Text("Session").tag("session")
-                            }
-                            .pickerStyle(.segmented)
+                            ))
+                            .labelsHidden()
                         }
                         HStack(spacing: 12) {
                             if model.isAdmin {

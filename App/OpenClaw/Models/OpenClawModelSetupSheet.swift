@@ -219,7 +219,7 @@ struct OpenClawGuidedSetupSheet: View {
                     Section {
                         ForEach(setup.candidates) { c in
                             HStack(alignment: .top) {
-                                VStack(alignment: .leading, spacing: 3) {
+                                VStack(alignment: .leading, spacing: 4) {
                                     HStack(spacing: 6) {
                                         Text(c.label).font(Font.hq(.body).weight(.medium))
                                         if c.recommended {
@@ -227,7 +227,7 @@ struct OpenClawGuidedSetupSheet: View {
                                                 .font(Font.hq(.caption2).weight(.semibold))
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 1)
-                                                .background(Color.hqGreen.opacity(0.16))
+                                                .background(Color.hqGreen.opacity(0.18))
                                                 .foregroundStyle(Color.hqGreen)
                                                 .clipShape(Capsule())
                                         }

@@ -115,7 +115,8 @@ final class OpenClawTerminalSessionModel {
             let bytes = Array(text.utf8)
             terminalView?.feed(byteArray: bytes[...])
         case .needsReattach:
-            // `terminal.data` uses `dropIfSlow: true`; recover seamlessly by re-attaching!
+            // `terminal.data` uses `dropIfSlow: true`; recover seamlessly with single-flight re-attach!
+            guard !attaching else { return }
             statusBanner = "Resyncing terminal output…"
             Task { await attachAndReplay() }
         }
@@ -129,7 +130,7 @@ final class OpenClawTerminalSessionModel {
         } else {
             exited = true
             let code = payload["exitCode"]?.int
-            let sig = RosterText.trimmed(payload["signal"])
+            let sig = payload["signal"]?.int.map(String.init) ?? RosterText.trimmed(payload["signal"])
             let err = RosterText.trimmed(payload["error"])
             if let err {
                 statusBanner = "Terminal ended: \(err)"

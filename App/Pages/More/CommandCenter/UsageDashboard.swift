@@ -122,7 +122,7 @@ struct UsageDashboard: View {
 
     private var chartCard: some View {
         let secondaryTitle = model.isOpenClaw ? "Daily Messages" : "Daily Sessions"
-        let secondaryLabel = model.isOpenClaw ? "Messages" : "Sessions"
+        let secondMetricTitle = model.isOpenClaw ? "Messages" : "Sessions"
         return MacDashCard(title: metric == .tokens ? "Daily Tokens" : secondaryTitle) {
             Group {
                 if let day = hovered {
@@ -137,7 +137,7 @@ struct UsageDashboard: View {
                 }
             }
             .font(Font.hq(.footnote))
-            HQSegmentedPicker("Show", options: [(title: "Tokens", value: Metric.tokens), (title: secondaryLabel, value: Metric.sessions)], selection: $metric)
+            HQSegmentedPicker("Show", options: [(title: "Tokens", value: Metric.tokens), (title: secondMetricTitle, value: Metric.sessions)], selection: $metric)
                 .labelsHidden()
             .frame(width: dp(220))
             .accessibilityIdentifier("more-usage.metric")

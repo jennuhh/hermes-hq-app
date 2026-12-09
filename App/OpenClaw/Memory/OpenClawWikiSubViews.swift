@@ -231,7 +231,7 @@ struct OpenClawWikiTabSections: View {
                 }
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 4)
     }
 
     // MARK: Import Insights (`wiki.importInsights`)
@@ -324,7 +324,7 @@ struct OpenClawWikiTabSections: View {
                                 }
                             }
                         }
-                        .padding(.vertical, 3)
+                        .padding(.vertical, 4)
                     }
                 }
             } header: {
@@ -523,7 +523,7 @@ struct OpenClawWikiPageSheet: View {
                 if let doc = model.activeWikiPage {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 Text(doc.path)
                                     .font(Font.hqSystem(.caption, design: .monospaced))
                                     .foregroundStyle(Color.hqLabel2)
@@ -606,7 +606,7 @@ struct OpenClawMemoryFilePreviewSheet: View {
                         }
                         .padding(.vertical, 1)
                         .padding(.horizontal, 4)
-                        .background(highlighted ? Color.hqTint.opacity(0.16) : Color.clear)
+                        .background(highlighted ? Color.hqTint.opacity(0.18) : Color.clear)
                         .clipShape(RoundedRectangle(cornerRadius: 4))
                     }
                     if preview.truncated {
