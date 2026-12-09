@@ -19,7 +19,7 @@ if (!fs.existsSync(DIST)) {
 
 const files = fs.readdirSync(DIST).filter((f) => f.endsWith(".mjs"));
 const candidateFiles = files.filter((f) =>
-  /^(src-|sessions-|session-placement-validators-|approval-result-validators-)/.test(f)
+  /^(src-|sessions-|session-placement-validators-|approval-result-validators-|skill-library-)/.test(f)
 );
 
 const validators = new Map();
@@ -228,6 +228,69 @@ const cases = goldenPath
       { validator: "validateUsersListChannelIdentitiesParams", expectValid: true, params: { profileId: "u-1" } },
       { validator: "validateUsersLinkChannelIdentityParams", expectValid: true, params: { profileId: "u-1", identity: { channelId: "telegram", accountId: "default", senderId: "12345" } } },
       { validator: "validateUsersUnlinkChannelIdentityParams", expectValid: true, params: { profileId: "u-1", identity: { channelId: "telegram", accountId: "default", senderId: "12345" } } },
+
+      // Wave 6 (Domain 4): Skills, Library, Tools, Workshop, Plugins, MCP, Channels, WhatsApp QR
+      { validator: "validateSkillsStatusParams", expectValid: true, params: { agentId: "otto" } },
+      { validator: "validateSkillsSearchParams", expectValid: true, params: { query: "deploy", limit: 25 } },
+      { validator: "validateSkillsDetailParams", expectValid: true, params: { slug: "@otto/deploy" } },
+      { validator: "validateSkillsInstallParams", expectValid: true, params: { source: "clawhub", slug: "@otto/deploy", timeoutMs: 90000 } },
+      { validator: "validateSkillsUpdateParams", expectValid: true, params: { skillKey: "deploy", enabled: true } },
+      { validator: "validateSkillsUpdateParams", expectValid: true, params: { skillKey: "deploy", apiKey: "" } },
+      { validator: "validateSkillsUpdateParams", expectValid: false, params: { skillKey: "deploy", agentId: "otto", enabled: true } },
+      { validator: "validateSkillsUpdateParams", expectValid: true, params: { source: "clawhub", all: true, agentId: "otto" } },
+      { validator: "validateSkillsUpdateParams", expectValid: true, params: { source: "clawhub", slug: "deploy", agentId: "otto" } },
+      { validator: "validateSkillsSecurityVerdictsParams", expectValid: true, params: { agentId: "otto" } },
+      { validator: "validateSkillsSkillCardParams", expectValid: true, params: { skillKey: "deploy", agentId: "otto" } },
+      { validator: "validateSkillsCuratorStatusParams", expectValid: true, params: {} },
+      { validator: "validateSkillsCuratorStatusParams", expectValid: false, params: { agentId: "otto" } },
+      { validator: "validateSkillsLibraryListParams", expectValid: true, params: { scope: "all" } },
+      { validator: "validateSkillsLibraryReadParams", expectValid: true, params: { skillId: "11111111-1111-4111-8111-111111111111" } },
+      { validator: "validateSkillsLibrarySaveParams", expectValid: true, params: { expectedRevision: null, slug: "code-review", content: "# Review" } },
+      { validator: "validateSkillsLibraryMutateParams", expectValid: true, params: { skillId: "11111111-1111-4111-8111-111111111111", expectedRevision: "b".repeat(64), action: "enable" } },
+      { validator: "validateToolsCatalogParams", expectValid: true, params: { agentId: "otto", includePlugins: true } },
+      { validator: "validateToolsEffectiveParams", expectValid: true, params: { sessionKey: "agent:otto:main", agentId: "otto" } },
+      { validator: "validateSkillsProposalsListParams", expectValid: true, params: { agentId: "otto" } },
+      { validator: "validateSkillsProposalsListParams", expectValid: false, params: { agentId: "otto", includeResolved: true } },
+      { validator: "validateSkillsProposalInspectParams", expectValid: true, params: { proposalId: "prop-1", agentId: "otto" } },
+      { validator: "validateSkillsProposalEventsListParams", expectValid: true, params: { proposalId: "prop-1", agentId: "otto", limit: 30 } },
+      { validator: "validateSkillsWorkshopReadParams", expectValid: true, params: { name: "triage", agentId: "otto" } },
+      { validator: "validateSkillsWorkshopReadParams", expectValid: false, params: { skillName: "triage", agentId: "otto" } },
+      { validator: "validateSkillsProposalCreateParams", expectValid: true, params: { agentId: "otto", name: "triage", description: "Bug triage helper", content: "# Triage" } },
+      { validator: "validateSkillsProposalCreateParams", expectValid: false, params: { skillName: "triage", reason: "old", content: "# Triage" } },
+      { validator: "validateSkillsProposalUpdateParams", expectValid: true, params: { agentId: "otto", skillName: "triage", content: "# Triage v2" } },
+      { validator: "validateSkillsProposalReviseParams", expectValid: true, params: { proposalId: "prop-1", expectedRevisionHash: "a".repeat(64), content: "# Revised" } },
+      { validator: "validateSkillsProposalRequestRevisionParams", expectValid: true, params: { proposalId: "prop-1", expectedRevisionHash: "a".repeat(64), instructions: "Make shorter", sessionKey: "agent:otto:main", idempotencyKey: "k-rev-1" } },
+      { validator: "validateSkillsProposalRequestRevisionParams", expectValid: false, params: { proposalId: "prop-1", expectedRevisionHash: "a".repeat(64), instructions: "Make shorter" } },
+      { validator: "validateSkillsProposalDecisionParams", expectValid: true, params: { proposalId: "prop-1", expectedRevisionHash: "a".repeat(64) } },
+      { validator: "validateSkillsProposalActionParams", expectValid: true, params: { proposalId: "prop-1", expectedRevisionHash: "a".repeat(64), reason: "Check later" } },
+      { validator: "validateSkillsProposalEvaluateParams", expectValid: true, params: { proposalId: "prop-1", expectedRevisionHash: "a".repeat(64) } },
+      { validator: "validatePluginsListParams", expectValid: true, params: {} },
+      { validator: "validatePluginsCatalogBrowseParams", expectValid: true, params: { pageSize: 40, category: "productivity" } },
+      { validator: "validatePluginsCatalogBrowseParams", expectValid: false, params: { limit: 25, category: "productivity" } },
+      { validator: "validatePluginsCatalogCategoriesParams", expectValid: true, params: {} },
+      { validator: "validatePluginsCatalogGetParams", expectValid: true, params: { id: "workboard" } },
+      { validator: "validatePluginsInspectParams", expectValid: true, params: { pluginId: "workboard" } },
+      { validator: "validatePluginsInstallParams", expectValid: true, params: { source: "clawhub", packageName: "@openclaw/workboard", enable: true, mode: "install" } },
+      { validator: "validatePluginsInstallParams", expectValid: true, params: { source: "official", pluginId: "workboard", enable: true, mode: "install" } },
+      { validator: "validatePluginsInstallParams", expectValid: true, params: { source: "clawhub", packageName: "@openclaw/workboard", enable: true, mode: "update", acknowledgeInstallPolicyWarning: true, acknowledgeCapabilities: { reviewToken: "tok-1" } } },
+      { validator: "validatePluginsUninstallParams", expectValid: true, params: { pluginId: "workboard", keepFiles: false } },
+      { validator: "validatePluginsReloadParams", expectValid: true, params: { plugins: [{ pluginId: "workboard" }] } },
+      { validator: "validatePluginsReloadParams", expectValid: false, params: { pluginId: "workboard" } },
+      { validator: "validatePluginsRefreshParams", expectValid: true, params: {} },
+      { validator: "validatePluginsCredentialsInspectParams", expectValid: true, params: { pluginId: "workboard", path: ["plugins", "entries", "workboard", "config", "apiKey"], baseHash: "hash-1", reveal: false } },
+      { validator: "validatePluginsCredentialsInspectParams", expectValid: false, params: { pluginId: "workboard" } },
+      { validator: "validatePluginsSkillsReadParams", expectValid: true, params: { source: "installed", pluginId: "workboard", skillName: "triage" } },
+      { validator: "validatePluginsUiDescriptorsParams", expectValid: true, params: {} },
+      { validator: "validateChannelsStatusParams", expectValid: true, params: { probe: false } },
+      { validator: "validateChannelsStatusParams", expectValid: true, params: { probe: true, timeoutMs: 30000, channel: "whatsapp" } },
+      { validator: "validateChannelsStartParams", expectValid: true, params: { channel: "whatsapp", accountId: "default" } },
+      { validator: "validateChannelsStopParams", expectValid: true, params: { channel: "whatsapp", accountId: "default" } },
+      { validator: "validateChannelsLogoutParams", expectValid: true, params: { channel: "whatsapp", accountId: "default" } },
+      { validator: "validateChannelsPairingListParams", expectValid: true, params: {} },
+      { validator: "validateChannelsPairingApproveParams", expectValid: true, params: { channel: "telegram", accountId: "default", requestId: "req-1", notify: true, bootstrapCommandOwner: true } },
+      { validator: "validateChannelsPairingDismissParams", expectValid: true, params: { channel: "telegram", accountId: "default", requestId: "req-1" } },
+      { validator: "validateWebLoginStartParams", expectValid: true, params: { channel: "whatsapp", force: false, accountId: "default" } },
+      { validator: "validateWebLoginWaitParams", expectValid: true, params: { channel: "whatsapp", sessionKey: "sess-1", accountId: "default", currentQrDataUrl: "data:image/png;base64,AAAA", timeoutMs: 120000 } },
     ];
 
 let checked = 0;

@@ -99,6 +99,7 @@ nonisolated enum OpenClawFrame {
         "exec-approvals",
         "tool-events",
         "usage-refreshing",
+        "skill-curator-live-inventory",
     ]
 
     static func encodeRequest(id: String, method: String, params: JSONValue = .object([:])) throws -> String {

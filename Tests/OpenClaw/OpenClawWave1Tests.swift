@@ -70,7 +70,7 @@ struct OpenClawWave1Tests {
     @Test("Scopes remain unchanged and protocol caps track shipped waves")
     func scopesAndCapsUnchangedInWave1() {
         #expect(OpenClawFrame.defaultScopes == ["operator.read", "operator.write", "operator.approvals", "operator.admin"])
-        #expect(OpenClawFrame.defaultCaps == ["agent-kind", "approvals", "exec-approvals", "tool-events", "usage-refreshing"])
+        #expect(OpenClawFrame.defaultCaps == ["agent-kind", "approvals", "exec-approvals", "tool-events", "usage-refreshing", "skill-curator-live-inventory"])
     }
 
     // MARK: - A6: Secret redaction, event namespacing, terminal.data isolation

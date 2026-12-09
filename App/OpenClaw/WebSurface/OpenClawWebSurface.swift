@@ -27,6 +27,9 @@ nonisolated enum OpenClawWebSurfacePolicy {
             let filtered = items.filter { !redactedQueryParams.contains($0.name.lowercased()) }
             comps.queryItems = filtered.isEmpty ? nil : filtered
         }
+        if comps.path.lowercased().contains("mcp-app") {
+            comps.fragment = nil
+        }
         return comps.url ?? url
     }
 
@@ -872,6 +875,102 @@ private struct OpenClawAuthURLWKRepresentable: UIViewRepresentable {
             if (error as NSError).code != NSURLErrorCancelled {
                 onError(error.localizedDescription)
             }
+        }
+
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                     for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            if let target = navigationAction.request.url,
+               OpenClawDashboardsSupport.isAllowedExternalWidgetLink(target.absoluteString) {
+                UIApplication.shared.open(OpenClawWebSurfacePolicy.sanitizedDisplayURL(target))
+            }
+            return nil
+        }
+    }
+}
+
+// MARK: - Isolated Inline HTML Surface (MCP App fallback when standaloneUrl is unavailable)
+
+struct OpenClawIsolatedHTMLSurface: View {
+    let title: String
+    let html: String
+
+    var body: some View {
+        OpenClawIsolatedHTMLWKRepresentable(html: html)
+            .ignoresSafeArea(edges: .bottom)
+    }
+}
+
+private struct OpenClawIsolatedHTMLWKRepresentable: UIViewRepresentable {
+    let html: String
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = context.coordinator
+        web.uiDelegate = context.coordinator
+        context.coordinator.load(html, in: web)
+        return web
+    }
+
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        context.coordinator.load(html, in: webView)
+    }
+
+    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        webView.stopLoading()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        private var lastHTMLHash: Int?
+
+        func load(_ html: String, in web: WKWebView) {
+            let hash = html.hashValue
+            guard hash != lastHTMLHash else { return }
+            lastHTMLHash = hash
+            let escaped = html
+                .replacingOccurrences(of: "&", with: "&amp;")
+                .replacingOccurrences(of: "\"", with: "&quot;")
+                .replacingOccurrences(of: "<", with: "&lt;")
+                .replacingOccurrences(of: ">", with: "&gt;")
+            let shell = """
+            <!doctype html>
+            <html>
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+              <style>
+                html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; }
+                iframe { border: 0; width: 100%; height: 100%; display: block; }
+              </style>
+            </head>
+            <body>
+              <iframe sandbox="allow-scripts allow-forms" srcdoc="\(escaped)"></iframe>
+            </body>
+            </html>
+            """
+            web.loadHTMLString(shell, baseURL: nil)
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+            guard let url = navigationAction.request.url else {
+                decisionHandler(.allow)
+                return
+            }
+            let scheme = (url.scheme ?? "").lowercased()
+            if scheme == "about" || scheme == "data" {
+                decisionHandler(.allow)
+                return
+            }
+            if navigationAction.navigationType == .linkActivated,
+               OpenClawDashboardsSupport.isAllowedExternalWidgetLink(url.absoluteString) {
+                UIApplication.shared.open(OpenClawWebSurfacePolicy.sanitizedDisplayURL(url))
+            }
+            decisionHandler(.cancel)
         }
 
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,

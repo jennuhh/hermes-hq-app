@@ -173,10 +173,14 @@ nonisolated protocol OpenClawNativeRPC: GatewayClient {
 
     /// Gateway edge/proxy HTTP access headers (e.g. Cloudflare Access / Tailscale / Nous) for authenticated web surfaces and downloads.
     var openClawAccessHeaders: [String: String] { get }
+
+    /// Canonical default session key (`agent:<defaultAgentId>:<mainKey>`) discovered from `agents.list`.
+    var openClawDefaultSessionKey: String { get }
 }
 
 nonisolated extension OpenClawNativeRPC {
     var openClawAccessHeaders: [String: String] { [:] }
+    var openClawDefaultSessionKey: String { "agent:main:main" }
 }
 
 nonisolated extension GatewayClient {
@@ -201,5 +205,10 @@ nonisolated extension GatewayClient {
     /// Configured HTTP access headers for gateway HTTP/WebView/download routes.
     var openClawHTTPHeaders: [String: String] {
         (self as? any OpenClawNativeRPC)?.openClawAccessHeaders ?? [:]
+    }
+
+    /// Canonical default session key (`agent:<defaultAgentId>:<mainKey>`), avoiding hardcoded `"agent:main:main"`.
+    var openClawDefaultSessionKey: String {
+        (self as? any OpenClawNativeRPC)?.openClawDefaultSessionKey ?? "agent:main:main"
     }
 }

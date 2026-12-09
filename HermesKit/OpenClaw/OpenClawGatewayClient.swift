@@ -173,6 +173,10 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
 
     var openClawAccessHeaders: [String: String] { storedAccessHeaders }
 
+    var openClawDefaultSessionKey: String {
+        bridge.withLock { "agent:\($0.defaultAgentId):\($0.mainKey)" }
+    }
+
     var state: ConnectionState { stateHub.value }
     var connectionState: ConnectionState { stateHub.value }
     var isShutDown: Bool { closed.value }
@@ -1525,6 +1529,8 @@ nonisolated final class OpenClawGatewayClient: OpenClawNativeRPC, ServerRequestA
         "plugins.changed",
         "plugins.install.progress",
         "plugins.controlUi.changed",
+        "mcp.app.hostContextChanged",
+        "mcp.app.resourceUpdated",
         "plugin.workboard.changed",
         "board.changed",
         "board.command",
