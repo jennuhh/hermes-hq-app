@@ -1,7 +1,9 @@
 // OpenClaw-native Skills & Tools hub: Installed skills (`skills.status`, `skills.update`, `skills.install`,
 // `skills.securityVerdicts`, `skills.skillCard`, read-only `skills.curator.status`), ClawHub discovery
 // (`skills.search`, `skills.detail`, `skills.install {source:"clawhub"}`), Skill Library (`skills.library.*`),
-// embedded Workshop proposals, and Tools catalog (`tools.catalog`, `tools.effective`).
+// and Tools catalog (`tools.catalog`, `tools.effective`).
+// [openclaw-look] The page is laid out once from the look kit (OpenClawLookKit.swift): head, the hub tabs
+// (Plugins · Skills · Skill workshop), the section pills, then cards. The Workshop section left for the hub tab.
 
 import Observation
 import SwiftUI
@@ -13,6 +15,11 @@ enum OpenClawSkillsScreen {
         let model = OpenClawSkillsModel(client: client, account: account, agentId: agentId)
         let page = MorePageController(title: "Skills & Tools", identifier: "openclaw.skills.page", OpenClawSkillsView(model: model))
         page.retained = [model]
+        model.openHub = { [weak page, weak model] tab in
+            guard let model else { return }
+            OCSkillsHub.open(tab, from: page, client: model.client, account: model.account,
+                             agentId: model.selectedAgentId.isEmpty ? nil : model.selectedAgentId)
+        }
         page.keyRefresh = { [weak model] in Task { await model?.loadAll() } }
         page.onAppear = { [weak model] in Task { await model?.loadAll() } }
         return page
@@ -25,7 +32,6 @@ final class OpenClawSkillsModel {
         case installed = "Installed"
         case discover = "ClawHub"
         case library = "Library"
-        case workshop = "Workshop"
         case tools = "Tools"
         var id: String { rawValue }
     }
@@ -164,6 +170,8 @@ final class OpenClawSkillsModel {
     @ObservationIgnored let client: any GatewayClient
     @ObservationIgnored let account: GatewayAccount
     @ObservationIgnored let authBrowser = OpenClawAuthBrowser()
+    /// A tap on another hub tab (Plugins, Skill workshop): the page's host swaps this page for that one.
+    @ObservationIgnored var openHub: ((OCSkillsHubTab) -> Void)?
 
     var selectedAgentId: String
     var availableAgentIds: [String] = []
@@ -241,6 +249,37 @@ final class OpenClawSkillsModel {
             }
             return true
         }
+        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// How many installed skills a filter chip stands for.
+    func count(_ filter: InstalledFilter) -> Int {
+        switch filter {
+        case .all: skills.count
+        case .ready: skills.count(where: { $0.enabled && $0.eligible })
+        case .needsSetup: skills.count(where: { $0.enabled && !$0.eligible })
+        case .disabled: skills.count(where: { !$0.enabled })
+        }
+    }
+
+    private var searchNeedle: String { installedSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+
+    /// The library entries the page's search field leaves.
+    var visibleLibraryEntries: [LibraryRow] {
+        let q = searchNeedle
+        guard !q.isEmpty else { return libraryEntries }
+        return libraryEntries.filter { "\($0.slug) \($0.description) \($0.ownerLabel)".lowercased().contains(q) }
+    }
+
+    /// The tool groups the page's search field leaves (a group stays while one of its tools matches).
+    var visibleToolGroups: [ToolGroup] {
+        let q = searchNeedle
+        guard !q.isEmpty else { return toolGroups }
+        return toolGroups.compactMap { group in
+            var kept = group
+            kept.tools = group.tools.filter { "\($0.label) \($0.id) \($0.description) \($0.tags.joined(separator: " "))".lowercased().contains(q) }
+            return kept.tools.isEmpty ? nil : kept
+        }
     }
 
     func openExternalURL(_ raw: String) {
@@ -299,7 +338,6 @@ final class OpenClawSkillsModel {
         }
 
         await loadLibrary()
-        await loadProposals()
         await loadTools()
     }
 
@@ -834,61 +872,218 @@ final class OpenClawSkillsModel {
     }
 }
 
-struct OpenClawSkillsView: View {
-    @Bindable var model: OpenClawSkillsModel
+
+// MARK: - Hub tabs (Plugins · Skills · Skill workshop)
+
+/// The three pages the web groups under one hub. A tap swaps the page shown for that tab's page.
+enum OCSkillsHubTab: String, CaseIterable, Hashable {
+    case plugins = "Plugins"
+    case skills = "Skills"
+    case workshop = "Skill workshop"
+}
+
+@MainActor
+enum OCSkillsHub {
+    static let skillsDocs = "https://docs.openclaw.ai/tools/skills"
+    static let workshopDocs = "https://docs.openclaw.ai/tools/skill-workshop"
+
+    /// Puts the tab's page where `page` is in its navigation stack (so Back still leaves the hub in one step).
+    static func open(_ tab: OCSkillsHubTab, from page: UIViewController?, client: any GatewayClient, account: GatewayAccount,
+                     agentId: String? = nil) {
+        guard let page, let nav = page.navigationController else { return }
+        let next: UIViewController = switch tab {
+        case .plugins: OpenClawPluginsScreen.make(client: client, account: account)
+        case .skills: OpenClawSkillsScreen.make(client: client, account: account, agentId: agentId)
+        case .workshop: OpenClawSkillWorkshopScreen.make(client: client, account: account, bots: M2Wiring.model?.bots ?? [])
+        }
+        next.navigationItem.largeTitleDisplayMode = .never
+        var stack = nav.viewControllers
+        if let index = stack.firstIndex(where: { $0 === page }) {
+            stack.removeSubrange(index...)
+            stack.append(next)
+            nav.setViewControllers(stack, animated: false)
+        } else {
+            nav.pushViewController(next, animated: true)
+        }
+    }
+}
+
+struct OCSkillsHubTabs: View {
+    var current: OCSkillsHubTab
+    var open: (OCSkillsHubTab) -> Void
 
     var body: some View {
-        List {
-            Section {
-                HQSegmentedPicker("Section", options: OpenClawSkillsModel.Tab.allCases.map { ($0.rawValue, $0) }, selection: $model.tab)
-                    .labelsHidden()
-                    .onChange(of: model.tab) { _, newValue in
-                        if newValue == .discover && model.hubResults.isEmpty {
-                            Task { await model.searchHub() }
-                        }
-                    }
+        OCTabs(OCSkillsHubTab.allCases,
+               selection: Binding(get: { current }, set: { tab in if tab != current { open(tab) } }),
+               identifier: "openclaw.hub.tabs") { $0.rawValue }
+    }
+}
 
-                if model.availableAgentIds.count > 1 {
-                    Picker("Agent", selection: $model.selectedAgentId) {
-                        Text("Default Agent").tag("")
-                        ForEach(model.availableAgentIds, id: \.self) { id in
-                            Text(id).tag(id)
-                        }
-                    }
-                    .onChange(of: model.selectedAgentId) { _, _ in
-                        Task { await model.loadAll() }
-                    }
-                }
-            }
+// MARK: - Small pieces the Skills pages share
 
-            if let notice = model.noticeMessage {
-                Section {
-                    Label(notice, systemImage: "checkmark.circle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqGreen)
-                }
-            }
-            if let err = model.errorMessage {
-                Section {
-                    Label(err, systemImage: "exclamationmark.triangle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqRed)
-                }
-            }
+/// The square icon tile of a skill card.
+struct OCSkillsTile: View {
+    var emoji: String?
+    var systemName = "doc.text"
+    var side: CGFloat = 36
 
-            switch model.tab {
-            case .installed: installedSection
-            case .discover: discoverSection
-            case .library: librarySection
-            case .workshop: workshopSection
-            case .tools: toolsSection
+    var body: some View {
+        ZStack {
+            if let emoji, !emoji.isEmpty {
+                Text(emoji).font(Font.hq(side > 40 ? .title3 : .body))
+            } else {
+                Image(systemName: systemName)
+                    .font(Font.hq(side > 40 ? .body : .subheadline))
+                    .foregroundStyle(Color.hqLabel)
             }
         }
-        .listStyle(.insetGrouped)
-        .hqGroupedPage()
+        .frame(width: dp(side), height: dp(side))
+        .ocCardBack(.small, fill: OCColor.inset)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A small mark in a card's corner (DENIED, HIGH, opt).
+struct OCSkillsMark: View {
+    var text: String
+    var tone: OCTone = .neutral
+
+    var body: some View {
+        Text(text)
+            .font(Font.hqSystem(.caption2, design: .monospaced))
+            .foregroundStyle(tone == .neutral ? Color.hqLabel2 : tone.color)
+            .padding(.horizontal, dp(6))
+            .padding(.vertical, dp(1))
+            .background(tone == .neutral ? OCColor.inset : tone.color.opacity(0.12),
+                        in: RoundedRectangle(cornerRadius: dp(4), style: .continuous))
+    }
+}
+
+/// A line that is waiting on the gateway.
+struct OCSkillsLoading: View {
+    var text: String
+
+    var body: some View {
+        HStack(spacing: dp(10)) {
+            ProgressView()
+            Text(text).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, dp(24))
+    }
+}
+
+/// An amber or red line inside a card of rows.
+struct OCSkillsWarnLine: View {
+    var text: String
+    var systemImage = "exclamationmark.triangle"
+    var tone: OCTone = .warn
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+            Image(systemName: systemImage).accessibilityHidden(true)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(Font.hq(.footnote))
+        .foregroundStyle(tone.color)
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(10))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The page's saved and error lines (also at the top of its sheets, where the page behind is hidden).
+struct OCSkillsNotices: View {
+    var model: OpenClawSkillsModel
+
+    var body: some View {
+        if let notice = model.noticeMessage { OCNotice(notice, tone: .ok) }
+        if let error = model.errorMessage { OCNotice(error, tone: .bad) }
+    }
+}
+
+/// A text editor in a field's box, in the code face.
+struct OCSkillsEditor: View {
+    @Binding var text: String
+    var minHeight: CGFloat = 180
+    var label: String
+
+    var body: some View {
+        TextEditor(text: $text)
+            .font(OCLook.mono)
+            .foregroundStyle(Color.hqLabel)
+            .scrollContentBackground(.hidden)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .padding(.horizontal, dp(8))
+            .padding(.vertical, dp(4))
+            .frame(minHeight: dp(minHeight))
+            .ocFieldBack()
+            .accessibilityLabel(label)
+    }
+}
+
+private struct OCSkillsFilterChip: View {
+    var title: String
+    var count: Int
+    var chosen: Bool
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: dp(6)) {
+                Text(title)
+                Text(count.formatted()).monospacedDigit().foregroundStyle(chosen ? Color.hqLabel2 : Color.hqLabel3)
+            }
+            .font(Font.hq(.caption).weight(chosen ? .semibold : .regular))
+            .foregroundStyle(chosen ? Color.hqLabel : Color.hqLabel2)
+            .padding(.horizontal, dp(10))
+            .frame(minHeight: dp(DeviceWord.isMac ? 24 : 30))
+            .ocCardBack(.small, fill: chosen ? OCColor.inset : OCColor.card)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title), \(count)")
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+// MARK: - Page
+
+struct OpenClawSkillsView: View {
+    @Bindable var model: OpenClawSkillsModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private var wide: Bool { sizeClass == .regular }
+    private var hasClawHubSkills: Bool { model.skills.contains(where: { $0.clawhubSlug != nil }) }
+    private var canUpdateAll: Bool { model.isAdmin && hasClawHubSkills }
+
+    var body: some View {
+        OCPage("Skills", subtitle: "Manage your agent skills") {
+            headActions
+        } content: {
+            OCSkillsHubTabs(current: .skills) { model.openHub?($0) }
+            controls
+            OCSkillsNotices(model: model)
+            sectionBody
+        }
         .refreshable { await model.loadAll() }
         .onOpenClawEvents(client: model.client, matching: ["skills.changed"]) { _ in
             await model.loadAll()
+        }
+        .onChange(of: model.tab) { _, newValue in
+            if newValue == .discover && model.hubResults.isEmpty {
+                Task { await model.searchHub() }
+            }
+        }
+        .onChange(of: model.selectedAgentId) { _, _ in
+            Task { await model.loadAll() }
+        }
+        .toolbar {
+            if !wide, model.availableAgentIds.count > 1 || canUpdateAll || model.canWrite {
+                ToolbarItem(placement: .primaryAction) { moreMenu }
+            }
         }
         .sheet(item: $model.detailSkill) { skill in
             OpenClawSkillDetailSheet(model: model, skill: skill)
@@ -896,406 +1091,696 @@ struct OpenClawSkillsView: View {
         .sheet(item: $model.detailClawHub) { hub in
             OpenClawClawHubDetailSheet(model: model, detail: hub)
         }
-        .sheet(item: $model.editingLibraryDetail) { detail in
+        .sheet(item: wide ? .constant(nil) : $model.editingLibraryDetail) { detail in
             OpenClawLibraryEditorSheet(model: model, detail: detail)
         }
         .sheet(isPresented: $model.showCreateLibrarySheet) {
-            NavigationStack {
-                Form {
-                    Section("New Library Skill") {
-                        TextField("Slug (e.g. code-review)", text: $model.newLibrarySlug)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                        TextEditor(text: $model.newLibraryContent)
-                            .font(Font.hqSystem(.footnote, design: .monospaced))
-                            .frame(minHeight: 200)
-                    }
-                }
-                .hqGroupedPage()
-                .navigationTitle("New Library Skill")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.showCreateLibrarySheet = false } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Save") { Task { await model.createLibrarySkill() } }
-                            .disabled(model.busyKey != nil || !OpenClawSkillsSupport.isValidLibrarySlug(model.newLibrarySlug.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()))
-                    }
-                }
+            OCSkillsNewLibrarySheet(model: model)
+        }
+    }
+
+    // MARK: Head
+
+    private var agentTitle: String { model.selectedAgentId.isEmpty ? "Default" : model.selectedAgentId }
+
+    @ViewBuilder private var agentPicker: some View {
+        Picker("Agent", selection: $model.selectedAgentId) {
+            Text("Default agent").tag("")
+            ForEach(model.availableAgentIds, id: \.self) { id in
+                Text(id).tag(id)
             }
         }
     }
 
-    @ViewBuilder
-    private var installedSection: some View {
-        Section {
-            TextField("Filter installed skills…", text: $model.installedSearch)
-            HQSegmentedPicker("Filter", options: OpenClawSkillsModel.InstalledFilter.allCases.map { ($0.rawValue, $0) }, selection: $model.installedFilter)
-                .labelsHidden()
+    @ViewBuilder private var headActions: some View {
+        Button("Learn more") { model.openExternalURL(OCSkillsHub.skillsDocs) }
+            .ocButton(.ghost)
+        if wide { wideHeadActions }
+    }
 
-            if let cur = model.curatorCountsSummary {
-                Text(cur).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+    @ViewBuilder private var wideHeadActions: some View {
+        if model.availableAgentIds.count > 1 {
+            Menu { agentPicker } label: {
+                OCMenuLabel(text: "Agent: \(agentTitle)", systemImage: "person.crop.square")
             }
+            .accessibilityIdentifier("openclaw.skills.agent")
+        }
+        if model.tab == .library {
+            if model.canWrite {
+                Button { model.showCreateLibrarySheet = true } label: { Label("New Library Skill", systemImage: "plus") }
+                    .ocButton(.primary)
+                    .disabled(model.busyKey != nil)
+            }
+        } else if model.tab == .installed, canUpdateAll {
+            Button { Task { await model.updateClawHubSkills(all: true) } } label: {
+                Label(model.busyKey == "__update_all__" ? "Updating ClawHub Skills…" : "Update All ClawHub Skills",
+                      systemImage: "arrow.triangle.2.circlepath")
+            }
+            .ocButton()
+            .disabled(model.busyKey != nil)
+        }
+    }
 
-            if model.isAdmin && model.skills.contains(where: { $0.clawhubSlug != nil }) {
-                Button(model.busyKey == "__update_all__" ? "Updating ClawHub Skills…" : "Update All ClawHub Skills") {
-                    Task { await model.updateClawHubSkills(all: true) }
+    private var moreMenu: some View {
+        Menu {
+            if model.availableAgentIds.count > 1 { agentPicker }
+            if canUpdateAll {
+                Button { Task { await model.updateClawHubSkills(all: true) } } label: {
+                    Label("Update All ClawHub Skills", systemImage: "arrow.triangle.2.circlepath")
                 }
-                .font(Font.hq(.footnote))
                 .disabled(model.busyKey != nil)
             }
-        }
-
-        Section {
-            if model.loading && model.skills.isEmpty {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("Loading OpenClaw skills…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                }
-            } else if model.filteredSkills.isEmpty {
-                Text("No skills match this filter.")
-                    .font(Font.hq(.subheadline))
-                    .foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.filteredSkills) { skill in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .top, spacing: 8) {
-                            Button {
-                                model.openSkillDetail(skill)
-                            } label: {
-                                HStack(alignment: .top, spacing: 8) {
-                                    if let emoji = skill.emoji, !emoji.isEmpty {
-                                        Text(emoji).font(Font.hq(.title3))
-                                    }
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(skill.name).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                        if !skill.description.isEmpty {
-                                            Text(skill.description).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(2)
-                                        }
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            Spacer()
-                            Toggle("", isOn: Binding(
-                                get: { skill.enabled },
-                                set: { newValue in Task { await model.toggle(skill, enabled: newValue) } }
-                            ))
-                            .labelsHidden()
-                            .disabled(model.busyKey != nil || !model.isAdmin)
-                        }
-
-                        if let missing = skill.missing.summary {
-                            Text("Missing \(missing)").font(Font.hq(.caption)).foregroundStyle(Color.hqOrange)
-                        }
-
-                        HStack(spacing: 10) {
-                            Text(skill.eligible ? "Ready" : "Needs Setup")
-                                .font(Font.hq(.caption).weight(.medium))
-                                .foregroundStyle(skill.eligible ? Color.hqGreen : Color.hqOrange)
-                            Text(skill.source).font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel3)
-                            if let chSlug = skill.clawhubSlug, let verdict = model.securityVerdictsBySlug[chSlug] {
-                                Text("Audit: \(verdict.decision)")
-                                    .font(Font.hq(.caption2).weight(.semibold))
-                                    .foregroundStyle(verdict.securityPassed == false ? Color.hqRed : Color.hqGreen)
-                            }
-                            Spacer()
-                            Button("Details") { model.openSkillDetail(skill) }
-                                .font(Font.hq(.caption))
-                        }
-
-                        if model.isAdmin, !skill.matchingInstallOptions.isEmpty {
-                            HStack(spacing: 8) {
-                                ForEach(skill.matchingInstallOptions) { opt in
-                                    Button(opt.label) { Task { await model.runLocalInstall(skill: skill, option: opt) } }
-                                        .font(Font.hq(.caption))
-                                        .buttonStyle(.bordered)
-                                        .disabled(model.busyKey != nil)
-                                }
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
+            if model.canWrite {
+                Button { model.showCreateLibrarySheet = true } label: { Label("New Library Skill", systemImage: "plus") }
+                    .disabled(model.busyKey != nil)
             }
-        } header: {
-            HQSectionLabel { Text("Installed Skills (\(model.filteredSkills.count))") }
+        } label: {
+            Image(systemName: "ellipsis")
         }
+        .accessibilityLabel("More")
+        .accessibilityIdentifier("openclaw.skills.more")
     }
 
-    @ViewBuilder
-    private var discoverSection: some View {
-        Section {
-            HStack {
-                TextField("Search ClawHub skills…", text: $model.searchQuery)
-                    .font(Font.hq(.body))
+    // MARK: Section pills, search, filter chips
+
+    private var sectionPills: some View {
+        OCSeg("Section", options: OpenClawSkillsModel.Tab.allCases.map { (title: $0.rawValue, value: $0) }, selection: $model.tab)
+    }
+
+    @ViewBuilder private var searchRow: some View {
+        if model.tab == .discover {
+            HStack(spacing: dp(8)) {
+                OCSearchField("Search ClawHub skills…", text: $model.searchQuery)
                     .submitLabel(.search)
                     .onSubmit { Task { await model.searchHub() } }
                 Button("Search") { Task { await model.searchHub() } }
-                    .font(Font.hq(.subheadline))
+                    .ocButton()
                     .disabled(model.searchingHub)
             }
-        }
-
-        Section {
-            if model.searchingHub {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("Searching ClawHub…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                }
-            } else if model.hubResults.isEmpty {
-                Text("Search ClawHub to discover and install skills onto your OpenClaw gateway.")
-                    .font(Font.hq(.subheadline))
-                    .foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.hubResults) { item in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Button {
-                                if item.canFetchDetail {
-                                    Task { await model.inspectClawHubItem(item) }
-                                }
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.displayName).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                    let meta = [item.ownerHandle.map { "@\($0)" }, item.version.map { "v\($0)" }, item.installRef].compactMap { $0 }.joined(separator: " · ")
-                                    Text(meta).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            Spacer()
-                            if model.isAdmin {
-                                Button(model.busyKey == item.installRef ? "Installing…" : "Install") {
-                                    Task { await model.installFromClawHub(item) }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(model.busyKey != nil)
-                            }
-                        }
-                        if item.trustState == "not-scanned-by-clawhub" {
-                            Label("Not scanned by ClawHub — review carefully before installing.", systemImage: "exclamationmark.shield")
-                                .font(Font.hq(.caption2))
-                                .foregroundStyle(Color.hqOrange)
-                        }
-                        if !item.summary.isEmpty {
-                            Text(item.summary).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
-                        }
-                        HStack(spacing: 12) {
-                            if item.canFetchDetail {
-                                Button("Inspect") { Task { await model.inspectClawHubItem(item) } }
-                                    .font(Font.hq(.caption))
-                                    .disabled(model.busyKey != nil)
-                            }
-                            if model.canWrite {
-                                Button("Import to Library") {
-                                    Task { await model.importClawHubToLibrary(installRef: item.installRef, slug: item.slug, version: item.version) }
-                                }
-                                .font(Font.hq(.caption))
-                                .disabled(model.busyKey != nil)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-        } header: {
-            HQSectionLabel { Text("ClawHub Registry") }
+        } else {
+            OCSearchField("Search skills", text: $model.installedSearch)
         }
     }
 
-    @ViewBuilder
-    private var librarySection: some View {
-        Section {
-            HQSegmentedPicker("Scope", options: [
-                ("All", "all"),
-                ("Mine", "mine"),
-                ("Team", "team"),
-            ], selection: $model.libraryScope)
-            .labelsHidden()
-            .onChange(of: model.libraryScope) { _, _ in Task { await model.loadLibrary() } }
+    private var filterChips: some View {
+        HStack(spacing: dp(6)) {
+            ForEach(OpenClawSkillsModel.InstalledFilter.allCases) { filter in
+                OCSkillsFilterChip(title: filter.rawValue, count: model.count(filter), chosen: model.installedFilter == filter) {
+                    Haptics.play(.selection)
+                    model.installedFilter = filter
+                }
+            }
+        }
+    }
 
-            if !model.effectiveSessionChoices.isEmpty {
-                Picker("Pin for Session", selection: $model.librarySessionKey) {
-                    Text("None").tag("")
-                    ForEach(model.effectiveSessionChoices, id: \.key) { s in
-                        Text(s.label).tag(s.key)
+    @ViewBuilder private var sectionSummary: some View {
+        switch model.tab {
+        case .installed:
+            filterChips
+        case .discover:
+            EmptyView()
+        case .library:
+            OCHint("\(model.libraryEntries.count) in the Skill Library")
+        case .tools:
+            let tools = model.toolGroups.reduce(0) { $0 + $1.tools.count }
+            OCHint("\(tools) tools in \(model.toolGroups.count) groups")
+        }
+    }
+
+    @ViewBuilder private var controls: some View {
+        if wide {
+            searchRow
+            HStack(spacing: dp(12)) {
+                sectionPills
+                Spacer(minLength: 0)
+                sectionSummary
+            }
+        } else {
+            // Larger text sizes: the pills scroll rather than run off the phone's edge.
+            ViewThatFits(in: .horizontal) {
+                sectionPills
+                ScrollView(.horizontal, showsIndicators: false) { sectionPills.padding(.horizontal, dp(1)) }
+            }
+            searchRow
+            if model.tab == .installed {
+                ScrollView(.horizontal, showsIndicators: false) { filterChips.padding(.horizontal, dp(1)) }
+            }
+        }
+    }
+
+    @ViewBuilder private var sectionBody: some View {
+        switch model.tab {
+        case .installed: OCSkillsInstalledSection(model: model, wide: wide)
+        case .discover: OCSkillsHubSection(model: model)
+        case .library: OCSkillsLibrarySection(model: model, wide: wide)
+        case .tools: OCSkillsToolsSection(model: model, wide: wide)
+        }
+    }
+}
+
+// MARK: - Installed
+
+private struct OCSkillsInstalledSection: View {
+    var model: OpenClawSkillsModel
+    var wide: Bool
+
+    var body: some View {
+        let shown = model.filteredSkills
+        VStack(alignment: .leading, spacing: dp(12)) {
+            if let curator = model.curatorCountsSummary { OCHint(curator) }
+            if model.loading && model.skills.isEmpty {
+                OCSkillsLoading(text: "Loading skills…")
+            } else if shown.isEmpty {
+                OCEmpty("No skills match this filter.", message: "Clear the search or choose another filter.")
+            } else {
+                OCGrid(minimum: 220) {
+                    ForEach(shown) { skill in
+                        OCSkillsInstalledCard(model: model, skill: skill, wide: wide)
                     }
                 }
-                .onChange(of: model.librarySessionKey) { _, _ in Task { await model.loadLibrary() } }
             }
+        }
+    }
+}
 
-            if let note = model.libraryDefaultNotice {
-                Text(note).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+extension OpenClawSkillsModel.SkillItem {
+    /// On and ready: the green dot.
+    var isReady: Bool { enabled && eligible }
+
+    /// Why the dot is grey, in two words.
+    var missingWord: String? {
+        if !missing.bins.isEmpty || !missing.anyBins.isEmpty { return "Missing bin" }
+        if !missing.env.isEmpty { return "Missing key" }
+        if !missing.config.isEmpty { return "Missing config" }
+        if !missing.os.isEmpty { return "Other system" }
+        if blockedByAllowlist || blockedByAgentFilter { return "Blocked" }
+        return nil
+    }
+
+    var stateWord: String { !enabled ? "Disabled" : (eligible ? "Ready" : "Needs setup") }
+}
+
+private struct OCSkillsInstalledCard: View {
+    var model: OpenClawSkillsModel
+    var skill: OpenClawSkillsModel.SkillItem
+    var wide: Bool
+
+    var body: some View {
+        Button { model.openSkillDetail(skill) } label: {
+            VStack(alignment: .leading, spacing: dp(10)) {
+                HStack(alignment: .center, spacing: dp(10)) {
+                    OCSkillsTile(emoji: skill.emoji)
+                    VStack(alignment: .leading, spacing: dp(1)) {
+                        Text(skill.name)
+                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .foregroundStyle(Color.hqLabel)
+                            .lineLimit(1)
+                        Text(skill.source)
+                            .font(Font.hq(.caption))
+                            .foregroundStyle(Color.hqLabel2)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    OCDot(skill.isReady ? .ok : .neutral)
+                }
+                if !skill.description.isEmpty {
+                    Text(skill.description)
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(2, reservesSpace: wide)
+                        .multilineTextAlignment(.leading)
+                }
+                if !skill.isReady { foot }
             }
+            .padding(dp(14))
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .ocCardBack()
+            .contentShape(Rectangle())
+        }
+        .ocPress()
+        .contextMenu { menu }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(skill.name), \(skill.stateWord)")
+        .accessibilityHint(skill.description)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("openclaw.skills.card.\(skill.skillKey)")
+    }
 
-            if model.canWrite {
-                Button {
-                    model.showCreateLibrarySheet = true
-                } label: {
-                    Label("New Library Skill", systemImage: "plus.circle")
+    private var foot: some View {
+        HStack(spacing: dp(8)) {
+            if !skill.enabled {
+                OCChip("Disabled")
+            } else {
+                OCChip("Needs setup", tone: .warn)
+                if let word = skill.missingWord {
+                    Text(word).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var menu: some View {
+        if model.isAdmin {
+            Button {
+                Task { await model.toggle(skill, enabled: !skill.enabled) }
+            } label: {
+                Label(skill.enabled ? "Disable" : "Enable", systemImage: skill.enabled ? "pause.circle" : "play.circle")
+            }
+            .disabled(model.busyKey != nil)
+            ForEach(skill.matchingInstallOptions) { option in
+                Button { Task { await model.runLocalInstall(skill: skill, option: option) } } label: {
+                    Label(option.label, systemImage: "arrow.down.circle")
                 }
                 .disabled(model.busyKey != nil)
             }
         }
+        Button { model.openSkillDetail(skill) } label: { Label("Details", systemImage: "info.circle") }
+    }
+}
 
-        Section {
-            if model.libraryEntries.isEmpty {
-                Text("No personal or team skills saved in the Skill Library yet.")
-                    .font(Font.hq(.subheadline))
-                    .foregroundStyle(Color.hqLabel2)
+// MARK: - ClawHub
+
+private struct OCSkillsHubSection: View {
+    var model: OpenClawSkillsModel
+
+    var body: some View {
+        OCSection("ClawHub Registry") {
+            if model.searchingHub {
+                OCSkillsLoading(text: "Searching ClawHub…")
+            } else if model.hubResults.isEmpty {
+                OCEmpty("Nothing to show yet", message: "Search ClawHub to discover and install skills onto your OpenClaw gateway.",
+                        systemImage: "magnifyingglass")
             } else {
-                ForEach(model.libraryEntries) { entry in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Button {
-                                Task { await model.openLibraryEntry(entry) }
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(entry.slug).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                    let sub = [entry.shared ? "Team" : "Personal", entry.ownerLabel.isEmpty ? nil : entry.ownerLabel, entry.enabled ? nil : "Disabled"].compactMap { $0 }.joined(separator: " · ")
-                                    Text(sub).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            Spacer()
-                            if !model.librarySessionKey.isEmpty, model.canWrite {
-                                let pinned = model.pinnedLibraryIds.contains(entry.id)
-                                Button(pinned ? "Pinned" : "Pin") {
-                                    Task { await model.toggleSessionPin(row: entry) }
-                                }
-                                .font(Font.hq(.caption))
-                                .buttonStyle(.bordered)
-                                .disabled(model.busyKey != nil)
-                            }
-                            Button("Edit") { Task { await model.openLibraryEntry(entry) } }
-                                .font(Font.hq(.caption))
-                                .disabled(model.busyKey != nil)
-                        }
-                        if !entry.description.isEmpty {
-                            Text(entry.description).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
-                        }
+                OCGrid(minimum: 260) {
+                    ForEach(model.hubResults) { item in
+                        OCSkillsHubCard(model: model, item: item)
                     }
-                    .padding(.vertical, 2)
                 }
             }
-        } header: {
-            HQSectionLabel { Text("Skill Library (\(model.libraryEntries.count))") }
         }
     }
+}
 
-    @ViewBuilder
-    private var workshopSection: some View {
-        Section {
-            if model.proposals.isEmpty {
-                Text("No skill workshop proposals pending.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.proposals) { prop in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(prop.title).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                            Spacer()
-                            Text(prop.status.capitalized)
-                                .font(Font.hq(.caption).weight(.medium))
-                                .foregroundStyle(prop.status == "applied" ? Color.hqGreen : Color.hqOrange)
-                        }
-                        Text("\(prop.skillName) · \(prop.kind) · scan: \(prop.scanState)")
-                            .font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                        if let deg = prop.degradedState {
-                            Text("Degraded: \(deg)").font(Font.hq(.caption2)).foregroundStyle(Color.hqRed)
-                        }
-                        let canMutate = model.isAdmin && prop.status == "pending" && prop.degradedState == nil && (prop.revisionHash?.isEmpty == false)
-                        if canMutate {
-                            HStack(spacing: 12) {
-                                Button("Evaluate") { Task { await model.proposalAction(prop, method: "skills.proposals.evaluate", label: "Evaluated") } }
-                                    .font(Font.hq(.caption)).disabled(model.busyKey != nil)
-                                Button("Apply") { Task { await model.proposalAction(prop, method: "skills.proposals.apply", label: "Applied") } }
-                                    .font(Font.hq(.caption)).disabled(model.busyKey != nil)
-                                Button("Reject", role: .destructive) { Task { await model.proposalAction(prop, method: "skills.proposals.reject", label: "Rejected") } }
-                                    .font(Font.hq(.caption)).disabled(model.busyKey != nil)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-        } header: {
-            HQSectionLabel { Text("Skill Workshop Proposals (\(model.proposals.count))") }
-        }
+private struct OCSkillsHubCard: View {
+    var model: OpenClawSkillsModel
+    var item: OpenClawSkillsSupport.HubItem
+
+    private var source: String {
+        [item.ownerHandle.map { "@\($0)" }, item.version.map { "v\($0)" }, item.installRef].compactMap { $0 }.joined(separator: " · ")
     }
 
-    @ViewBuilder
-    private var toolsSection: some View {
-        Section {
-            if !model.toolProfiles.isEmpty {
-                LabeledContent("Profiles", value: model.toolProfiles.joined(separator: ", "))
-                    .font(Font.hq(.caption))
-            }
-            if !model.effectiveSessionChoices.isEmpty {
-                Picker("Effective Session", selection: $model.selectedEffectiveSessionKey) {
-                    Text("All Catalog Tools").tag("")
-                    ForEach(model.effectiveSessionChoices, id: \.key) { s in
-                        Text(s.label).tag(s.key)
+    private func inspect() {
+        guard item.canFetchDetail, model.busyKey == nil else { return }
+        Task { await model.inspectClawHubItem(item) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(10)) {
+            HStack(alignment: .center, spacing: dp(10)) {
+                OCSkillsTile(systemName: "shippingbox")
+                VStack(alignment: .leading, spacing: dp(1)) {
+                    Text(item.displayName)
+                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel)
+                        .lineLimit(1)
+                    Text(source)
+                        .font(Font.hq(.caption))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if model.isAdmin {
+                    Button(model.busyKey == item.installRef ? "Installing…" : "Install") {
+                        Task { await model.installFromClawHub(item) }
                     }
-                }
-                .onChange(of: model.selectedEffectiveSessionKey) { _, _ in
-                    Task { await model.loadTools() }
+                    .ocButton(.outline)
+                    .disabled(model.busyKey != nil)
                 }
             }
-            ForEach(model.effectiveToolNotices, id: \.self) { note in
-                Text(note).font(Font.hq(.caption)).foregroundStyle(Color.hqOrange)
+            if !item.summary.isEmpty {
+                Text(item.summary)
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+            }
+            if item.trustState == "not-scanned-by-clawhub" {
+                HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+                    Image(systemName: "exclamationmark.shield").accessibilityHidden(true)
+                    Text("Not scanned by ClawHub — review carefully before installing.")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(Font.hq(.caption))
+                .foregroundStyle(Color.hqOrange)
             }
         }
+        .padding(dp(14))
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .ocCardBack()
+        .contentShape(Rectangle())
+        .onTapGesture { inspect() }
+        .contextMenu { menu }
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: "Details") { inspect() }
+        .accessibilityIdentifier("openclaw.skills.hub.\(item.installRef)")
+    }
 
-        if model.toolGroups.isEmpty {
-            Section {
-                Text("No tool catalog reported by this OpenClaw gateway.")
-                    .font(Font.hq(.subheadline))
-                    .foregroundStyle(Color.hqLabel2)
+    @ViewBuilder private var menu: some View {
+        if item.canFetchDetail {
+            Button { inspect() } label: { Label("Details", systemImage: "info.circle") }
+                .disabled(model.busyKey != nil)
+        }
+        if model.isAdmin {
+            Button { Task { await model.installFromClawHub(item) } } label: { Label("Install", systemImage: "arrow.down.circle") }
+                .disabled(model.busyKey != nil)
+        }
+        if model.canWrite {
+            Button {
+                Task { await model.importClawHubToLibrary(installRef: item.installRef, slug: item.slug, version: item.version) }
+            } label: { Label("Import to Library", systemImage: "books.vertical") }
+            .disabled(model.busyKey != nil)
+        }
+    }
+}
+
+// MARK: - Library
+
+private struct OCSkillsLibrarySection: View {
+    @Bindable var model: OpenClawSkillsModel
+    var wide: Bool
+
+    var body: some View {
+        if wide {
+            HStack(alignment: .top, spacing: dp(16)) {
+                listColumn.frame(width: dp(300))
+                editorColumn
             }
         } else {
-            ForEach(model.toolGroups) { group in
-                Section {
-                    ForEach(group.tools) { tool in
-                        DisclosureGroup {
-                            VStack(alignment: .leading, spacing: 6) {
-                                if let full = tool.fullDescription, full != tool.description {
-                                    Text(full).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                                }
-                                if !tool.tags.isEmpty {
-                                    Text("Tags: \(tool.tags.joined(separator: ", "))")
-                                        .font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel3)
-                                }
-                                ForEach(tool.parameters) { p in
-                                    Text("• \(p.name)\(p.required ? "*" : "")\(p.type.map { " (\($0))" } ?? "")\(p.description.map { ": \($0)" } ?? "")")
-                                        .font(Font.hqSystem(.caption2, design: .monospaced))
-                                        .foregroundStyle(Color.hqLabel2)
-                                }
-                            }
-                            .padding(.vertical, 4)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text(tool.label).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                    if tool.deniedBySession {
-                                        Text("DENIED").font(Font.hq(.caption2).weight(.bold)).foregroundStyle(Color.hqRed)
-                                    }
-                                    if let risk = tool.risk {
-                                        Text(risk.uppercased())
-                                            .font(Font.hq(.caption2).weight(.semibold))
-                                            .foregroundStyle(risk == "high" ? Color.hqRed : (risk == "medium" ? Color.hqOrange : Color.hqLabel3))
-                                    }
-                                    if tool.optional {
-                                        Text("opt").font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel3)
-                                    }
-                                }
-                                if !tool.description.isEmpty {
-                                    Text(tool.description).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(2)
-                                }
+            listColumn
+        }
+    }
+
+    private var sessionTitle: String {
+        model.effectiveSessionChoices.first(where: { $0.key == model.librarySessionKey })?.label ?? "None"
+    }
+
+    private var listColumn: some View {
+        VStack(alignment: .leading, spacing: dp(10)) {
+            OCSeg("Scope", options: [(title: "All", value: "all"), (title: "Mine", value: "mine"), (title: "Team", value: "team")],
+                  selection: $model.libraryScope)
+                .onChange(of: model.libraryScope) { _, _ in Task { await model.loadLibrary() } }
+            if !model.effectiveSessionChoices.isEmpty {
+                Menu {
+                    Picker("Pin for session", selection: $model.librarySessionKey) {
+                        Text("None").tag("")
+                        ForEach(model.effectiveSessionChoices, id: \.key) { session in
+                            Text(session.label).tag(session.key)
+                        }
+                    }
+                } label: {
+                    OCMenuLabel(text: "Pin for session: \(sessionTitle)")
+                }
+                .onChange(of: model.librarySessionKey) { _, _ in Task { await model.loadLibrary() } }
+                .accessibilityIdentifier("openclaw.skills.library.session")
+            }
+            if let note = model.libraryDefaultNotice { OCHint(note) }
+            if !wide, model.canWrite {
+                Button { model.showCreateLibrarySheet = true } label: { Label("New Library Skill", systemImage: "plus") }
+                    .ocButton(.secondary, fullWidth: true)
+                    .disabled(model.busyKey != nil)
+            }
+            let shown = model.visibleLibraryEntries
+            if model.libraryEntries.isEmpty {
+                OCEmpty("Nothing in the library", message: "No personal or team skills saved in the Skill Library yet.",
+                        systemImage: "books.vertical")
+            } else if shown.isEmpty {
+                OCEmpty("Nothing matches that search", message: "Clear the search or try another word.")
+            } else {
+                ForEach(shown) { entry in
+                    OCSkillsLibraryCard(model: model, entry: entry, chosen: wide && model.editingLibraryDetail?.skillId == entry.id)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var editorColumn: some View {
+        if let detail = model.editingLibraryDetail {
+            OpenClawLibraryEditorContent(model: model, detail: detail, inSheet: false)
+                .id("\(detail.skillId)@\(detail.revision)")
+                .padding(dp(16))
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .ocCardBack()
+        } else {
+            OCEmpty("Pick a skill", message: "Choose a library skill to read or edit it.", systemImage: "book")
+                .ocCardBack()
+        }
+    }
+}
+
+private struct OCSkillsLibraryCard: View {
+    var model: OpenClawSkillsModel
+    var entry: OpenClawSkillsModel.LibraryRow
+    var chosen: Bool
+
+    private var source: String {
+        [entry.shared ? "Team" : "Personal",
+         entry.ownerLabel.isEmpty ? nil : entry.ownerLabel,
+         entry.revision.isEmpty ? nil : "rev \(entry.revision.prefix(8))",
+         entry.enabled ? nil : "Disabled"].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func open() {
+        guard model.busyKey == nil else { return }
+        Task { await model.openLibraryEntry(entry) }
+    }
+
+    var body: some View {
+        let pinned = model.pinnedLibraryIds.contains(entry.id)
+        let canPin = !model.librarySessionKey.isEmpty && model.canWrite
+        VStack(alignment: .leading, spacing: dp(8)) {
+            HStack(alignment: .center, spacing: dp(10)) {
+                OCSkillsTile(systemName: "book", side: 30)
+                VStack(alignment: .leading, spacing: dp(1)) {
+                    Text(entry.slug)
+                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel)
+                        .lineLimit(1)
+                    Text(source).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if canPin {
+                    Button(pinned ? "Pinned" : "Pin") { Task { await model.toggleSessionPin(row: entry) } }
+                        .ocButton(pinned ? OCButtonKind.outline : OCButtonKind.secondary, iconOnly: false)
+                        .disabled(model.busyKey != nil)
+                }
+                Button(entry.canEdit ? "Edit" : "Open") { open() }
+                    .ocButton(.ghost)
+                    .disabled(model.busyKey != nil)
+            }
+            if !entry.description.isEmpty {
+                Text(entry.description)
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+        }
+        .padding(dp(12))
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .ocCardBack()
+        .overlay {
+            if chosen {
+                RoundedRectangle(cornerRadius: OCLook.radius(.card), style: .continuous)
+                    .strokeBorder(OCColor.accent, lineWidth: dp(1))
+                    .allowsHitTesting(false)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { open() }
+        .contextMenu {
+            Button { open() } label: { Label(entry.canEdit ? "Edit" : "Open", systemImage: "square.and.pencil") }
+            if canPin {
+                Button { Task { await model.toggleSessionPin(row: entry) } } label: {
+                    Label(pinned ? "Unpin from session" : "Pin for session", systemImage: pinned ? "pin.slash" : "pin")
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("openclaw.skills.library.\(entry.slug)")
+    }
+}
+
+/// New Library Skill: a slug and the first SKILL.md.
+private struct OCSkillsNewLibrarySheet: View {
+    @Bindable var model: OpenClawSkillsModel
+
+    private var slugValid: Bool {
+        OpenClawSkillsSupport.isValidLibrarySlug(model.newLibrarySlug.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
+    var body: some View {
+        NavigationStack {
+            OCPage {
+                OCSkillsNotices(model: model)
+                OCSection("New library skill") {
+                    OCCard {
+                        OCFieldGroup("Slug", hint: "Small letters, numbers and dashes, for example code-review.") {
+                            TextField("code-review", text: $model.newLibrarySlug)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                                .ocField(mono: true)
+                        }
+                    }
+                }
+                OCSection("SKILL.md content") {
+                    OCSkillsEditor(text: $model.newLibraryContent, minHeight: 220, label: "SKILL.md content")
+                }
+            }
+            .navigationTitle("New Library Skill")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.showCreateLibrarySheet = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { Task { await model.createLibrarySkill() } }
+                        .disabled(model.busyKey != nil || !slugValid)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Tools
+
+private struct OCSkillsToolsSection: View {
+    @Bindable var model: OpenClawSkillsModel
+    var wide: Bool
+    @State private var open: Set<String> = []
+
+    private var sessionTitle: String {
+        model.effectiveSessionChoices.first(where: { $0.key == model.selectedEffectiveSessionKey })?.label ?? "All catalog tools"
+    }
+
+    var body: some View {
+        let groups = model.visibleToolGroups
+        VStack(alignment: .leading, spacing: dp(14)) {
+            top
+            if model.toolGroups.isEmpty {
+                OCEmpty("No tools", message: "No tool catalog reported by this OpenClaw gateway.", systemImage: "wrench.and.screwdriver")
+            } else if groups.isEmpty {
+                OCEmpty("Nothing matches that search", message: "Clear the search or try another word.")
+            } else {
+                ForEach(groups) { group in
+                    OCSection(group.label, count: group.tools.count) {
+                        OCGrid(minimum: 240) {
+                            ForEach(group.tools) { tool in
+                                let key = "\(group.id)/\(tool.id)"
+                                OCSkillsToolCard(tool: tool, isOpen: open.contains(key)) { toggle(key) }
                             }
                         }
                     }
-                } header: {
-                    HQSectionLabel { Text("\(group.label) (\(group.tools.count))") }
                 }
             }
+        }
+    }
+
+    private func toggle(_ key: String) {
+        var next = open
+        if next.contains(key) { next.remove(key) } else { next.insert(key) }
+        if HQMotion.reduced { open = next } else { withAnimation(.easeOut(duration: HQMotion.fade)) { open = next } }
+    }
+
+    @ViewBuilder private var top: some View {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            if !model.effectiveSessionChoices.isEmpty {
+                Menu {
+                    Picker("Effective session", selection: $model.selectedEffectiveSessionKey) {
+                        Text("All catalog tools").tag("")
+                        ForEach(model.effectiveSessionChoices, id: \.key) { session in
+                            Text(session.label).tag(session.key)
+                        }
+                    }
+                } label: {
+                    OCMenuLabel(text: "Effective session: \(sessionTitle)")
+                }
+                .onChange(of: model.selectedEffectiveSessionKey) { _, _ in Task { await model.loadTools() } }
+                .accessibilityIdentifier("openclaw.skills.tools.session")
+            }
+            if !model.toolProfiles.isEmpty {
+                OCHint("Profiles: \(model.toolProfiles.joined(separator: ", "))")
+            }
+            ForEach(model.effectiveToolNotices, id: \.self) { note in
+                OCNotice(note, tone: .warn)
+            }
+        }
+    }
+}
+
+private struct OCSkillsToolCard: View {
+    var tool: OpenClawSkillsModel.ToolItem
+    var isOpen: Bool
+    var toggle: () -> Void
+
+    private var riskTone: OCTone {
+        switch tool.risk?.lowercased() {
+        case "high": .bad
+        case "medium": .warn
+        default: .neutral
+        }
+    }
+
+    private var footLine: String {
+        var parts = ["\(tool.parameters.count) \(tool.parameters.count == 1 ? "param" : "params")"]
+        if !tool.tags.isEmpty { parts.append("Tags: \(tool.tags.joined(separator: ", "))") }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        Button(action: toggle) {
+            VStack(alignment: .leading, spacing: dp(6)) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+                    Text(tool.label)
+                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if tool.deniedBySession { OCSkillsMark(text: "DENIED", tone: .bad) }
+                    if let risk = tool.risk { OCSkillsMark(text: risk.uppercased(), tone: riskTone) }
+                    if tool.optional { OCSkillsMark(text: "opt") }
+                }
+                if !tool.description.isEmpty {
+                    Text(tool.description)
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(isOpen ? nil : 2)
+                        .multilineTextAlignment(.leading)
+                }
+                Text(footLine).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel3).lineLimit(isOpen ? nil : 1)
+                if isOpen { more }
+            }
+            .padding(dp(12))
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .ocCardBack(.control)
+            .contentShape(Rectangle())
+        }
+        .ocPress()
+        .accessibilityValue(isOpen ? "Open" : "Closed")
+        .accessibilityIdentifier("openclaw.skills.tool.\(tool.id)")
+    }
+
+    @ViewBuilder private var more: some View {
+        if let full = tool.fullDescription, full != tool.description {
+            Text(full)
+                .font(Font.hq(.caption))
+                .foregroundStyle(Color.hqLabel2)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        ForEach(tool.parameters) { param in
+            Text("• \(param.name)\(param.required ? "*" : "")\(param.type.map { " (\($0))" } ?? "")\(param.description.map { ": \($0)" } ?? "")")
+                .font(Font.hqSystem(.caption2, design: .monospaced))
+                .foregroundStyle(Color.hqLabel2)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

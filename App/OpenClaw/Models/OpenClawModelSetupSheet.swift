@@ -170,6 +170,210 @@ final class OpenClawGuidedSetupModel {
     }
 }
 
+/// A section's name with its grey line under it and a control at the right (the Models and Web Search pages put
+/// the line above the card, as OpenClaw's own pages do).
+struct OpenClawModelsSectionHead<Trailing: View>: View {
+    var title: String
+    var count: Int?
+    var hint: String?
+    @ViewBuilder var trailing: Trailing
+
+    init(_ title: String, count: Int? = nil, hint: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.count = count
+        self.hint = hint
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: dp(10)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
+                OCLabel(title, count: count)
+                if let hint { OCHint(hint) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            trailing
+        }
+        .padding(.horizontal, dp(OCLook.on ? 2 : 16))
+        .padding(.top, dp(4))
+    }
+}
+
+extension OpenClawModelsSectionHead where Trailing == EmptyView {
+    init(_ title: String, count: Int? = nil, hint: String? = nil) {
+        self.init(title, count: count, hint: hint, trailing: { EmptyView() })
+    }
+}
+
+/// One line of the guided setup: a name (and a small mark beside it), an id in the code face, a grey line, and the
+/// way forward at the right.
+private struct OpenClawSetupRow<Trailing: View>: View {
+    var title: String
+    var mark: String?
+    var code: String?
+    var detail: String?
+    var detailTone: OCTone = .neutral
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(alignment: .center, spacing: dp(12)) {
+            VStack(alignment: .leading, spacing: dp(2)) {
+                HStack(spacing: dp(8)) {
+                    Text(title).font(OCLook.rowTitle).foregroundStyle(Color.hqLabel)
+                    if let mark { OCChip(mark, tone: .accent) }
+                }
+                if let code, !code.isEmpty {
+                    Text(code).font(OCLook.mono).foregroundStyle(Color.hqLabel2).textSelection(.enabled)
+                }
+                if let detail, !detail.isEmpty {
+                    Text(detail).font(OCLook.rowNote)
+                        .foregroundStyle(detailTone == .neutral ? Color.hqLabel2 : detailTone.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            trailing
+        }
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(10))
+        .frame(maxWidth: .infinity, minHeight: dp(DeviceWord.isMac ? 36 : 44), alignment: .leading)
+    }
+}
+
+/// What the gateway found, as cards: the active model and setup state, the models ready to use, the sign-ins and
+/// runtimes that would add one, and the ones it cannot use. The sheet shows it, and so does the Models page while no
+/// model works yet. `launch` gets the wizard a row starts.
+struct OpenClawGuidedSetupContent: View {
+    @Bindable var setup: OpenClawGuidedSetupModel
+    var launch: (OpenClawWizardModel) -> Void
+    @State private var showsUnavailable = false
+
+    var body: some View {
+        OpenClawModelsSectionHead("On this gateway",
+                                  hint: "What HQ found on this gateway. Activate a ready model, or sign in to finish one.") {
+            Button {
+                Task { await setup.detect() }
+            } label: {
+                Label(setup.loading ? "Detecting…" : "Detect again", systemImage: "arrow.clockwise")
+            }
+            .ocButton()
+            .disabled(setup.loading || setup.busy)
+            .accessibilityIdentifier("openclaw.models.setup.detect")
+        }
+        if let notice = setup.noticeMessage { OCNotice(notice, tone: .ok) }
+        if let err = setup.errorMessage { OCNotice(err, tone: .bad) }
+        route
+        if setup.loading && setup.candidates.isEmpty {
+            OCCard {
+                HStack(spacing: dp(10)) {
+                    ProgressView()
+                    Text("Detecting local and cloud providers…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+                }
+            }
+        }
+        if !setup.candidates.isEmpty { ready }
+        if !setup.authOptions.isEmpty { signIns }
+        if !setup.prepareOptions.isEmpty { prepares }
+        if !setup.unavailableCandidates.isEmpty { unavailable }
+        HStack {
+            Spacer(minLength: 0)
+            Button("Run full CLI onboarding wizard…") {
+                launch(OpenClawWizardModel(client: setup.client, flow: "setup", title: "OpenClaw Onboarding"))
+            }
+            .ocButton(.ghost)
+            .accessibilityIdentifier("openclaw.models.setup.onboarding")
+        }
+    }
+
+    private var route: some View {
+        OCRows {
+            OCRow("Active model", value: setup.configuredModel ?? "None configured", monoValue: setup.configuredModel != nil)
+            OCRow("Setup status", trailing: {
+                OCChip(setup.setupComplete ? "Complete" : "Needs setup", tone: setup.setupComplete ? .ok : .warn, dot: true)
+            })
+            Button {
+                Task { await setup.verify() }
+            } label: {
+                OCRow(setup.busy ? "Verifying…" : "Verify active inference route", subtitle: setup.verifySummary, leading: {
+                    OCRowIcon(systemName: "checkmark.seal")
+                })
+            }
+            .ocPress()
+            .disabled(setup.busy || setup.loading)
+            .accessibilityIdentifier("openclaw.models.setup.verify")
+        }
+    }
+
+    private var ready: some View {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            OpenClawModelsSectionHead("Ready candidates", count: setup.candidates.count)
+            OCRows {
+                ForEach(setup.candidates) { c in
+                    OpenClawSetupRow(title: c.label, mark: c.recommended ? "Recommended" : nil,
+                                     code: c.modelRef == c.label ? nil : c.modelRef, detail: c.detail) {
+                        Button("Activate") { launch(setup.makeActivateWizard(for: c)) }
+                            .ocButton(c.recommended ? OCButtonKind.primary : OCButtonKind.secondary, iconOnly: false)
+                            .accessibilityLabel("Activate \(c.label)")
+                    }
+                }
+            }
+        }
+    }
+
+    private var signIns: some View {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            OpenClawModelsSectionHead("Sign in / connect provider")
+            OCRows {
+                ForEach(setup.authOptions) { opt in
+                    OpenClawSetupRow(title: opt.label, detail: opt.hint) {
+                        Button("Sign In…") {
+                            launch(setup.makeAuthWizard(method: "openclaw.setup.auth.start", authChoice: opt.id,
+                                                        title: opt.label, modelTarget: opt.modelTarget))
+                        }
+                        .ocButton()
+                        .accessibilityLabel("Sign in to \(opt.label)")
+                    }
+                }
+            }
+        }
+    }
+
+    private var prepares: some View {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            OpenClawModelsSectionHead("Prepare runtime / CLI")
+            OCRows {
+                ForEach(setup.prepareOptions) { opt in
+                    OpenClawSetupRow(title: opt.label, detail: opt.hint) {
+                        Button("Prepare…") {
+                            launch(setup.makeAuthWizard(method: "openclaw.setup.prepare.start", authChoice: opt.id,
+                                                        title: "Prepare \(opt.label)", modelTarget: opt.modelTarget))
+                        }
+                        .ocButton()
+                        .accessibilityLabel("Prepare \(opt.label)")
+                    }
+                }
+            }
+        }
+    }
+
+    private var unavailable: some View {
+        OCFold("Unavailable candidates", summary: setup.unavailableCandidates.count.formatted(), isOpen: $showsUnavailable) {
+            ForEach(Array(setup.unavailableCandidates.enumerated()), id: \.element.id) { index, u in
+                if index > 0 { OCDivider().padding(.leading, dp(16)) }
+                OpenClawSetupRow(title: u.label, code: nil, detail: u.reason.isEmpty ? u.detail : u.reason, detailTone: .warn) {
+                    if let authId = u.authOptionId {
+                        Button("Sign In…") {
+                            launch(setup.makeAuthWizard(method: "openclaw.setup.auth.start", authChoice: authId, title: u.label))
+                        }
+                        .ocButton()
+                        .accessibilityLabel("Sign in to \(u.label)")
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct OpenClawGuidedSetupSheet: View {
     @Bindable var setup: OpenClawGuidedSetupModel
     let onLaunchWizard: (OpenClawWizardModel) -> Void
@@ -177,167 +381,14 @@ struct OpenClawGuidedSetupSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                if let notice = setup.noticeMessage {
-                    Section {
-                        Label(notice, systemImage: "checkmark.circle.fill")
-                            .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqGreen)
-                    }
-                }
-                if let err = setup.errorMessage {
-                    Section {
-                        Label(err, systemImage: "exclamationmark.triangle.fill")
-                            .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqRed)
-                    }
-                }
-
-                Section {
-                    LabeledContent("Active Model", value: setup.configuredModel ?? "None configured")
-                    LabeledContent("Setup Status", value: setup.setupComplete ? "Complete" : "Needs Setup")
-                    Button {
-                        Task { await setup.verify() }
-                    } label: {
-                        Label(setup.busy ? "Verifying…" : "Verify Active Inference Route", systemImage: "checkmark.seal")
-                    }
-                    .disabled(setup.busy || setup.loading)
-                } header: {
-                    HQSectionLabel { Text("Inference Route") }
-                }
-
-                if setup.loading && setup.candidates.isEmpty {
-                    Section {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("Detecting local & cloud providers…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                        }
-                    }
-                }
-
-                if !setup.candidates.isEmpty {
-                    Section {
-                        ForEach(setup.candidates) { c in
-                            HStack(alignment: .top) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 6) {
-                                        Text(c.label).font(Font.hq(.body).weight(.medium))
-                                        if c.recommended {
-                                            Text("Recommended")
-                                                .font(Font.hq(.caption2).weight(.semibold))
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 1)
-                                                .background(Color.hqGreen.opacity(0.18))
-                                                .foregroundStyle(Color.hqGreen)
-                                                .clipShape(Capsule())
-                                        }
-                                    }
-                                    Text(c.modelRef).font(Font.hqSystem(.caption2, design: .monospaced)).foregroundStyle(Color.hqLabel2)
-                                    if !c.detail.isEmpty {
-                                        Text(c.detail).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                                    }
-                                }
-                                Spacer()
-                                Button("Activate") {
-                                    let wm = setup.makeActivateWizard(for: c)
-                                    dismiss()
-                                    onLaunchWizard(wm)
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .font(Font.hq(.caption))
-                            }
-                            .padding(.vertical, 2)
-                        }
-                    } header: {
-                        HQSectionLabel { Text("Ready Candidates (\(setup.candidates.count))") }
-                    }
-                }
-
-                if !setup.authOptions.isEmpty {
-                    Section {
-                        ForEach(setup.authOptions) { opt in
-                            Button {
-                                let wm = setup.makeAuthWizard(
-                                    method: "openclaw.setup.auth.start",
-                                    authChoice: opt.id,
-                                    title: opt.label,
-                                    modelTarget: opt.modelTarget
-                                )
-                                dismiss()
-                                onLaunchWizard(wm)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(opt.label).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
-                                    if let hint = opt.hint, !hint.isEmpty {
-                                        Text(hint).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                                    }
-                                }
-                            }
-                        }
-                    } header: {
-                        HQSectionLabel { Text("Sign In / Connect Provider") }
-                    }
-                }
-
-                if !setup.prepareOptions.isEmpty {
-                    Section {
-                        ForEach(setup.prepareOptions) { opt in
-                            Button {
-                                let wm = setup.makeAuthWizard(
-                                    method: "openclaw.setup.prepare.start",
-                                    authChoice: opt.id,
-                                    title: "Prepare \(opt.label)",
-                                    modelTarget: opt.modelTarget
-                                )
-                                dismiss()
-                                onLaunchWizard(wm)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(opt.label).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
-                                    if let hint = opt.hint, !hint.isEmpty {
-                                        Text(hint).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                                    }
-                                }
-                            }
-                        }
-                    } header: {
-                        HQSectionLabel { Text("Prepare Runtime / CLI") }
-                    }
-                }
-
-                if !setup.unavailableCandidates.isEmpty {
-                    Section {
-                        ForEach(setup.unavailableCandidates) { u in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(u.label).font(Font.hq(.subheadline).weight(.medium))
-                                Text(u.reason).font(Font.hq(.caption)).foregroundStyle(Color.hqOrange)
-                                if let authId = u.authOptionId {
-                                    Button("Sign In…") {
-                                        let wm = setup.makeAuthWizard(method: "openclaw.setup.auth.start", authChoice: authId, title: u.label)
-                                        dismiss()
-                                        onLaunchWizard(wm)
-                                    }
-                                    .font(Font.hq(.caption).weight(.semibold))
-                                }
-                            }
-                            .padding(.vertical, 2)
-                        }
-                    } header: {
-                        HQSectionLabel { Text("Unavailable Candidates") }
-                    }
-                }
-
-                Section {
-                    Button("Run Full CLI Onboarding Wizard…") {
-                        let wm = OpenClawWizardModel(client: setup.client, flow: "setup", title: "OpenClaw Onboarding")
-                        dismiss()
-                        onLaunchWizard(wm)
-                    }
+            OCPage {
+                OpenClawGuidedSetupContent(setup: setup) { wizard in
+                    dismiss()
+                    onLaunchWizard(wizard)
                 }
             }
-            .listStyle(.insetGrouped)
-            .hqGroupedPage()
-            .navigationTitle("Guided Model Setup")
+            .refreshable { await setup.detect() }
+            .navigationTitle("Guided model setup")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }

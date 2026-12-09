@@ -68,75 +68,123 @@ extension JobDetailModel {
         _ = try? await client.openClawNativeRequest("cron.add", params: params, timeout: .seconds(20))
         await store.refresh()
     }
+
+    /// One line for the "Scheduler Status & All Runs…" row: on or off, how many jobs, when it next wakes.
+    func openClawSchedulerSummary() async -> String? {
+        guard let client = services?.gateway,
+              let st = try? await client.openClawNativeRequest("cron.status", params: .object([:]), timeout: .seconds(12)) else { return nil }
+        var parts: [String] = []
+        if let enabled = st["enabled"]?.bool { parts.append(enabled ? "Enabled" : "Disabled") }
+        if let jobs = st["jobs"]?.int { parts.append(jobs == 1 ? "1 job" : "\(jobs) jobs") }
+        if let next = OpenClawTranslation.unixSeconds(st["nextWakeAtMs"]).map({ Date(timeIntervalSince1970: $0) }), next > Date() {
+            parts.append("next wake \(UsageDates.until(next, now: Date()))")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
 }
 
 // MARK: - OpenClaw Job Detail Sections
 
+/// Name and value lines in a card (the facts of a job, a run, the scheduler).
+private struct OpenClawJobFacts: View {
+    struct Fact: Identifiable {
+        var id: String { name }
+        var name: String
+        var value: String
+        var tone: OCTone = .neutral
+    }
+
+    var facts: [Fact]
+
+    var body: some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: dp(16), verticalSpacing: dp(8)) {
+            ForEach(facts) { fact in
+                GridRow {
+                    Text(fact.name)
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
+                        .gridColumnAlignment(.leading)
+                    Text(fact.value)
+                        .font(OCLook.mono)
+                        .foregroundStyle(fact.tone == .neutral ? Color.hqLabel : fact.tone.color)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+}
+
+/// The job page's OpenClaw part. The job page is a list, so this is one bare list row holding the kit's cards.
 struct OpenClawJobDetailSections: View {
     let model: JobDetailModel
     let job: CronJob
     @State private var cloning = false
+    @State private var schedulerSummary: String?
 
     var body: some View {
-        if model.isOpenClawReadOnly {
-            Section {
-                Label("Read-only operator token — `operator.admin` is required to create, edit, pause, run, or delete OpenClaw jobs.", systemImage: "lock.shield")
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(Color.hqOrange)
-            }
-        }
-
         Section {
-            if let target = job.ocSessionTarget {
-                LabeledContent("Session Target", value: target)
+            VStack(alignment: .leading, spacing: dp(12)) {
+                if model.isOpenClawReadOnly {
+                    OCNotice("Browsing only. Automation changes require operator.admin access.", tone: .warn, systemImage: "lock.shield")
+                        .accessibilityIdentifier("job.openclaw.read-only")
+                }
+                OCSection("OpenClaw execution") {
+                    if !facts.isEmpty {
+                        OCCard { OpenClawJobFacts(facts: facts) }
+                    }
+                    actionRows
+                }
             }
-            if let kind = job.ocPayloadKind {
-                LabeledContent("Payload Kind", value: kind)
-            }
-            if let wake = job.ocWakeMode {
-                LabeledContent("Wake Mode", value: wake)
-            }
-            if let tz = job.ocScheduleTz {
-                LabeledContent("Timezone", value: tz)
-            }
-            if let thinking = job.ocThinking {
-                LabeledContent("Thinking", value: thinking)
-            }
-            if let timeout = job.ocTimeoutSeconds {
-                LabeledContent("Timeout", value: "\(timeout)s")
-            }
-            if let to = job.ocDeliveryTo, !to.isEmpty {
-                LabeledContent("Delivery Target", value: to)
-            }
-            if let thread = job.ocDeliveryThreadId, !thread.isEmpty {
-                LabeledContent("Thread ID", value: thread)
-            }
-            if job.ocDeleteAfterRun == true {
-                LabeledContent("One-Shot", value: "Deletes after run")
-            }
-            if let errs = job.ocConsecutiveErrors, errs > 0 {
-                LabeledContent("Consecutive Errors", value: "\(errs)")
-                    .foregroundStyle(Color.hqRed)
-            }
-            if let reason = job.ocAutoDisabledReason, !reason.isEmpty {
-                LabeledContent("Auto-Disabled", value: reason)
-                    .foregroundStyle(Color.hqOrange)
-            }
-            if let rev = job.ocConfigRevision, !rev.isEmpty {
-                LabeledContent("Config Revision", value: rev)
-            }
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .hqDesktopBareRow()
+            .task(id: job.id) { schedulerSummary = await model.openClawSchedulerSummary() }
+        }
+    }
 
+    private var facts: [OpenClawJobFacts.Fact] {
+        var rows: [OpenClawJobFacts.Fact] = []
+        if let target = job.ocSessionTarget { rows.append(.init(name: "Session Target", value: target)) }
+        if let kind = job.ocPayloadKind { rows.append(.init(name: "Payload Kind", value: kind)) }
+        if let wake = job.ocWakeMode { rows.append(.init(name: "Wake Mode", value: wake)) }
+        if let tz = job.ocScheduleTz { rows.append(.init(name: "Timezone", value: tz)) }
+        if let thinking = job.ocThinking { rows.append(.init(name: "Thinking", value: thinking)) }
+        if let timeout = job.ocTimeoutSeconds { rows.append(.init(name: "Timeout", value: "\(timeout)s")) }
+        if let to = job.ocDeliveryTo, !to.isEmpty { rows.append(.init(name: "Delivery Target", value: to)) }
+        if let thread = job.ocDeliveryThreadId, !thread.isEmpty { rows.append(.init(name: "Thread ID", value: thread)) }
+        if job.ocDeleteAfterRun == true { rows.append(.init(name: "One-Shot", value: "Deletes after run")) }
+        if let errs = job.ocConsecutiveErrors, errs > 0 {
+            rows.append(.init(name: "Consecutive Errors", value: "\(errs)", tone: .bad))
+        }
+        if let reason = job.ocAutoDisabledReason, !reason.isEmpty {
+            rows.append(.init(name: "Auto-Disabled", value: reason, tone: .warn))
+        }
+        if let rev = job.ocConfigRevision, !rev.isEmpty { rows.append(.init(name: "Config Revision", value: rev)) }
+        return rows
+    }
+
+    private var actionRows: some View {
+        OCRows {
             Button {
                 model.openOpenClawScratchpad()
             } label: {
-                Label("Job Scratchpad…", systemImage: "note.text")
+                OCRow("Job Scratchpad…", subtitle: "Shared notes kept across runs of this job.", chevron: true,
+                      leading: { OCRowIcon(systemName: "note.text") })
             }
+            .ocPress()
+            .accessibilityIdentifier("job.openclaw.scratchpad")
 
             Button {
                 model.openOpenClawAllRuns()
             } label: {
-                Label("Scheduler Status & All Runs…", systemImage: "clock.arrow.circlepath")
+                OCRow("Scheduler Status & All Runs…", subtitle: schedulerSummary, chevron: true,
+                      leading: { OCRowIcon(systemName: "clock.arrow.circlepath") })
             }
+            .ocPress()
+            .accessibilityIdentifier("job.openclaw.all-runs")
 
             if !model.isOpenClawReadOnly {
                 Button {
@@ -146,13 +194,51 @@ struct OpenClawJobDetailSections: View {
                         cloning = false
                     }
                 } label: {
-                    Label(cloning ? "Cloning…" : "Clone Job", systemImage: "doc.on.doc")
+                    OCRow(cloning ? "Cloning…" : "Clone Job", leading: { OCRowIcon(systemName: "doc.on.doc") })
                 }
+                .ocPress()
                 .disabled(cloning)
+                .accessibilityIdentifier("job.openclaw.clone")
             }
-        } header: {
-            HQSectionLabel { Text("OpenClaw Execution") }
         }
+    }
+}
+
+/// How a run ended, as the chip the run rows and the transcript show.
+private enum OpenClawRunWords {
+    static func tone(_ status: String?) -> OCTone {
+        switch (status ?? "").lowercased() {
+        case "ok", "success", "succeeded", "completed", "done": .ok
+        case "error", "failed", "failure", "timeout": .bad
+        case "skipped": .warn
+        default: .neutral
+        }
+    }
+
+    static func chip(_ status: String) -> String {
+        switch status.lowercased() {
+        case "ok": "OK"
+        default: status.capitalized
+        }
+    }
+
+    static func duration(_ ms: Int) -> String {
+        ms >= 1000 ? String(format: "%.1fs", Double(ms) / 1000.0) : "\(ms)ms"
+    }
+
+    static func delivery(_ status: String?) -> String? {
+        guard let status, !status.isEmpty else { return nil }
+        switch status.lowercased() {
+        case "delivered": return "Delivered"
+        case "not-delivered", "not_delivered", "failed": return "Not delivered"
+        case "not-requested", "not_requested": return "Not requested"
+        default: return status.capitalized
+        }
+    }
+
+    static func tokens(_ run: CronRun) -> String? {
+        guard let total = run.ocTotalTokens else { return nil }
+        return total == 0 ? "no tokens" : "\(UsageFormat.compact(total)) tokens"
     }
 }
 
@@ -250,87 +336,44 @@ struct OpenClawCronRunTranscriptSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    if let status = model.run.ocStatus, !status.isEmpty {
-                        LabeledContent("Status", value: status.capitalized)
+            OCPage {
+                if !summaryFacts.isEmpty || model.run.ocStatus?.isEmpty == false {
+                    OCSection("Run summary") {
+                        OCCard(spacing: 12) {
+                            if let status = model.run.ocStatus, !status.isEmpty {
+                                HStack(spacing: dp(8)) {
+                                    Text("Status").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                                    OCChip(OpenClawRunWords.chip(status), tone: OpenClawRunWords.tone(status))
+                                }
+                                .accessibilityElement(children: .combine)
+                            }
+                            if !summaryFacts.isEmpty { OpenClawJobFacts(facts: summaryFacts) }
+                        }
                     }
-                    if let dur = model.run.ocDurationMs {
-                        LabeledContent("Duration", value: dur >= 1000 ? String(format: "%.1fs", Double(dur) / 1000.0) : "\(dur)ms")
-                    }
-                    if let modelName = model.run.ocModel, !modelName.isEmpty {
-                        LabeledContent("Model", value: modelName)
-                    }
-                    if let delStatus = model.run.ocDeliveryStatus, !delStatus.isEmpty {
-                        LabeledContent("Delivery", value: delStatus)
-                    }
-                    if let tot = model.run.ocTotalTokens {
-                        let extra = [
-                            model.run.ocCacheReadTokens.map { "cache read \(UsageFormat.compact($0))" },
-                            model.run.ocCacheWriteTokens.map { "cache write \(UsageFormat.compact($0))" },
-                        ].compactMap { $0 }.joined(separator: ", ")
-                        LabeledContent("Tokens", value: extra.isEmpty ? UsageFormat.compact(tot) : "\(UsageFormat.compact(tot)) (\(extra))")
-                    }
-                } header: {
-                    HQSectionLabel { Text("Run Summary") }
                 }
 
                 if let err = model.errorMessage {
-                    Section {
-                        Label(err, systemImage: "exclamationmark.triangle.fill")
-                            .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqRed)
-                    }
+                    OCNotice(err, tone: .bad)
                 }
 
                 if !model.activities.isEmpty {
-                    Section {
-                        ForEach(Array(model.activities.enumerated()), id: \.offset) { _, line in
-                            Text(line)
-                                .font(Font.hq(.caption))
-                                .foregroundStyle(Color.hqLabel2)
+                    OCSection("Activity") {
+                        OCCard(spacing: 6) {
+                            ForEach(Array(model.activities.enumerated()), id: \.offset) { _, line in
+                                Text(line)
+                                    .font(Font.hq(.caption))
+                                    .foregroundStyle(Color.hqLabel2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
-                    } header: {
-                        HQSectionLabel { Text("Activity") }
                     }
                 }
 
-                Section {
-                    if model.loading && model.messages.isEmpty {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("Loading run transcript…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                        }
-                    } else if model.messages.isEmpty {
-                        Text(model.run.preview ?? "No transcript messages saved for this run.")
-                            .font(Font.hq(.subheadline))
-                            .foregroundStyle(Color.hqLabel2)
-                    } else {
-                        ForEach(model.messages) { msg in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(msg.role.capitalized)
-                                    .font(Font.hq(.caption).weight(.semibold))
-                                    .foregroundStyle(msg.role == "user" ? Color.hqTint : Color.hqLabel2)
-                                Text(msg.text)
-                                    .font(Font.hq(.subheadline))
-                                    .foregroundStyle(Color.hqLabel)
-                                    .textSelection(.enabled)
-                            }
-                            .padding(.vertical, 2)
-                        }
-                        if let cursor = model.nextCursor {
-                            Button(model.loadingMore ? "Loading…" : "Load More Messages") {
-                                Task { await model.load(cursor: cursor) }
-                            }
-                            .disabled(model.loadingMore)
-                        }
-                    }
-                } header: {
-                    HQSectionLabel { Text("Transcript") }
+                OCSection("Transcript") {
+                    transcript
                 }
             }
-            .listStyle(.insetGrouped)
-            .hqGroupedPage()
+            .refreshable { await model.load() }
             .navigationTitle(model.jobTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -339,6 +382,65 @@ struct OpenClawCronRunTranscriptSheet: View {
                 }
             }
             .task { await model.load() }
+        }
+    }
+
+    private var summaryFacts: [OpenClawJobFacts.Fact] {
+        var rows: [OpenClawJobFacts.Fact] = []
+        if let dur = model.run.ocDurationMs { rows.append(.init(name: "Duration", value: OpenClawRunWords.duration(dur))) }
+        if let modelName = model.run.ocModel, !modelName.isEmpty { rows.append(.init(name: "Model", value: modelName)) }
+        if let delivery = model.run.ocDeliveryStatus, !delivery.isEmpty { rows.append(.init(name: "Delivery", value: delivery)) }
+        if let tot = model.run.ocTotalTokens {
+            let extra = [
+                model.run.ocCacheReadTokens.map { "cache read \(UsageFormat.compact($0))" },
+                model.run.ocCacheWriteTokens.map { "cache write \(UsageFormat.compact($0))" },
+            ].compactMap { $0 }.joined(separator: ", ")
+            rows.append(.init(name: "Tokens", value: extra.isEmpty ? UsageFormat.compact(tot) : "\(UsageFormat.compact(tot)) (\(extra))"))
+        }
+        return rows
+    }
+
+    @ViewBuilder private var transcript: some View {
+        if model.loading && model.messages.isEmpty {
+            OCCard {
+                HStack(spacing: dp(10)) {
+                    ProgressView()
+                    Text("Loading run transcript…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+                }
+            }
+        } else if model.messages.isEmpty {
+            OCCard {
+                Text(model.run.preview ?? "No transcript messages saved for this run.")
+                    .font(Font.hq(.subheadline))
+                    .foregroundStyle(Color.hqLabel2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            OCRows {
+                ForEach(model.messages) { msg in
+                    VStack(alignment: .leading, spacing: dp(4)) {
+                        Text(msg.role.capitalized)
+                            .font(Font.hq(.caption).weight(.semibold))
+                            .foregroundStyle(msg.role == "user" ? OCColor.accentText : Color.hqLabel2)
+                        Text(msg.text)
+                            .font(Font.hq(.subheadline))
+                            .foregroundStyle(Color.hqLabel)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, dp(16))
+                    .padding(.vertical, dp(10))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            if let cursor = model.nextCursor {
+                Button(model.loadingMore ? "Loading…" : "Load More Messages") {
+                    Task { await model.load(cursor: cursor) }
+                }
+                .ocButton()
+                .disabled(model.loadingMore)
+                .frame(maxWidth: .infinity)
+            }
         }
     }
 }
@@ -431,38 +533,45 @@ struct OpenClawCronScratchpadSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            OCPage {
                 if let err = model.errorMessage {
-                    Section { Label(err, systemImage: "exclamationmark.triangle.fill").font(Font.hq(.footnote)).foregroundStyle(Color.hqRed) }
+                    OCNotice(err, tone: .bad)
                 }
                 if let notice = model.noticeMessage {
-                    Section { Label(notice, systemImage: "checkmark.circle.fill").font(Font.hq(.footnote)).foregroundStyle(Color.hqGreen) }
+                    OCNotice(notice, tone: .ok)
                 }
-                Section {
+                OCSection("Persistent scratchpad", hint: hint) {
                     if model.loading {
-                        ProgressView()
+                        OCCard {
+                            HStack(spacing: dp(10)) {
+                                ProgressView()
+                                Text("Loading scratchpad…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+                            }
+                        }
                     } else {
                         TextEditor(text: $model.content)
                             .font(Font.hqSystem(.footnote, design: .monospaced))
-                            .frame(minHeight: 220)
+                            .foregroundStyle(Color.hqLabel)
+                            .scrollContentBackground(.hidden)
+                            .padding(dp(8))
+                            .frame(minHeight: dp(240))
+                            .ocCardBack()
+                            .accessibilityLabel("Scratchpad")
+                            .accessibilityIdentifier("job.openclaw.scratchpad.text")
                     }
-                } header: {
-                    HQSectionLabel { Text("Persistent Scratchpad") }
-                } footer: {
-                    HQSectionFooter { Text("Shared notes persisted across runs of this cron job (requires `operator.admin`).") }
                 }
-                Section {
-                    Button(model.saving ? "Saving…" : "Save Scratchpad") {
-                        Task { await model.save(clear: false) }
-                    }
-                    .disabled(model.saving || model.loading)
+                HStack(spacing: dp(8)) {
                     Button("Clear Scratchpad", role: .destructive) {
                         Task { await model.save(clear: true) }
                     }
-                    .disabled(model.saving || model.loading)
+                    .ocButton(.danger, fullWidth: true)
+                    Button(model.saving ? "Saving…" : "Save Scratchpad") {
+                        Task { await model.save(clear: false) }
+                    }
+                    .ocButton(.primary, fullWidth: true)
                 }
+                .disabled(model.saving || model.loading)
             }
-            .hqGroupedPage()
             .navigationTitle("\(model.jobTitle) Scratchpad")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -472,6 +581,14 @@ struct OpenClawCronScratchpadSheet: View {
             }
             .task { await model.load() }
         }
+    }
+
+    private var hint: String {
+        var text = "Shared notes kept across runs of this job. Saving needs operator.admin access."
+        if let max = model.maxBytes {
+            text += " Up to \(ByteCountFormatter.string(fromByteCount: Int64(max), countStyle: .file))."
+        }
+        return text
     }
 }
 
@@ -532,75 +649,29 @@ struct OpenClawCronAllRunsSheet: View {
     @Bindable var model: OpenClawCronAllRunsModel
     @Environment(\.dismiss) private var dismiss
     @State private var inspecting: OpenClawCronRunTranscriptModel?
+    @State private var search = ""
+    @State private var deliveryFilter = "all"
+    @State private var newestFirst = true
+
+    private typealias Item = (jobId: String, jobName: String, run: CronRun)
+
+    private static let statuses: [(title: String, value: String)] = [
+        ("All statuses", "all"), ("OK", "ok"), ("Error", "error"), ("Skipped", "skipped"),
+    ]
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    if let enabled = model.schedulerEnabled {
-                        LabeledContent("Scheduler", value: enabled ? "Enabled" : "Disabled")
-                    }
-                    if let total = model.totalJobs {
-                        LabeledContent("Configured Jobs", value: "\(total)")
-                    }
-                    if let next = model.nextWakeDate {
-                        LabeledContent("Next Wake", value: next.formatted(date: .abbreviated, time: .shortened))
-                    }
-                } header: { HQSectionLabel { Text("Cron Scheduler Status") } }
-
-                Section {
-                    HQSegmentedPicker("Status", options: [
-                        ("All", "all"),
-                        ("OK", "ok"),
-                        ("Error", "error"),
-                        ("Skipped", "skipped"),
-                    ], selection: $model.statusFilter)
-                    .labelsHidden()
-                    .onChange(of: model.statusFilter) { _, _ in Task { await model.load() } }
-                }
-
+            OCPage {
+                schedulerSection
+                filterSection
                 if let err = model.errorMessage {
-                    Section { Label(err, systemImage: "exclamationmark.triangle.fill").font(Font.hq(.footnote)).foregroundStyle(Color.hqRed) }
+                    OCNotice(err, tone: .bad)
                 }
-
-                Section {
-                    if model.loading && model.runs.isEmpty {
-                        ProgressView()
-                    } else if model.runs.isEmpty {
-                        Text("No cron runs matched this filter.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                    } else {
-                        ForEach(model.runs, id: \.run.id) { item in
-                            Button {
-                                inspecting = OpenClawCronRunTranscriptModel(
-                                    client: model.client,
-                                    jobId: item.jobId,
-                                    jobTitle: item.jobName,
-                                    run: item.run
-                                )
-                            } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack {
-                                        Text(item.jobName).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                        Spacer()
-                                        if let st = item.run.ocStatus {
-                                            Text(st.capitalized)
-                                                .font(Font.hq(.caption).weight(.semibold))
-                                                .foregroundStyle(st == "error" ? Color.hqRed : (st == "skipped" ? Color.hqOrange : Color.hqGreen))
-                                        }
-                                    }
-                                    if let preview = item.run.preview, !preview.isEmpty {
-                                        Text(preview).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(2)
-                                    }
-                                }
-                                .padding(.vertical, 2)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                } header: { HQSectionLabel { Text("Recent Runs Across All Jobs") } }
+                OCSection("Run history", count: model.runs.isEmpty ? nil : shown.count) {
+                    runsCard
+                }
             }
-            .listStyle(.insetGrouped)
-            .hqGroupedPage()
+            .refreshable { await model.load() }
             .navigationTitle("Cron Runs & Status")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -618,8 +689,155 @@ struct OpenClawCronAllRunsSheet: View {
         }
     }
 
+    @ViewBuilder private var schedulerSection: some View {
+        if model.schedulerEnabled != nil || model.totalJobs != nil || model.nextWakeDate != nil {
+            OCSection("Scheduler") {
+                OCGrid(minimum: 130) {
+                    if let enabled = model.schedulerEnabled {
+                        OCStat("Scheduler", value: enabled ? "Enabled" : "Disabled", tone: enabled ? .ok : .warn)
+                    }
+                    if let total = model.totalJobs {
+                        OCStat("Automations", value: "\(total)")
+                    }
+                    if let next = model.nextWakeDate {
+                        OCStat("Next wake", value: next > Date() ? UsageDates.until(next, now: Date()) : "Now",
+                               note: next.formatted(date: .abbreviated, time: .shortened))
+                    }
+                }
+            }
+        }
+    }
+
+    private var filterSection: some View {
+        OCFieldGroup("Search runs") {
+            OCSearchField("Summary, error, or task", text: $search)
+                .accessibilityIdentifier("job.openclaw.runs.search")
+            OCChipFlow {
+                Menu {
+                    Picker("Status", selection: $model.statusFilter) {
+                        ForEach(Self.statuses, id: \.value) { Text($0.title).tag($0.value) }
+                    }
+                } label: {
+                    OCMenuLabel(text: Self.statuses.first { $0.value == model.statusFilter }?.title ?? "All statuses")
+                }
+                .accessibilityIdentifier("job.openclaw.runs.status")
+                Menu {
+                    Picker("Delivery", selection: $deliveryFilter) {
+                        Text("All delivery").tag("all")
+                        Text("Delivered").tag("delivered")
+                        Text("Not delivered").tag("not")
+                    }
+                } label: {
+                    OCMenuLabel(text: deliveryFilter == "all" ? "All delivery" : (deliveryFilter == "delivered" ? "Delivered" : "Not delivered"))
+                }
+                Button {
+                    newestFirst.toggle()
+                } label: {
+                    OCMenuLabel(text: newestFirst ? "Newest first" : "Oldest first", systemImage: "arrow.up.arrow.down")
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Changes the order")
+            }
+        }
+        .onChange(of: model.statusFilter) { _, _ in Task { await model.load() } }
+    }
+
+    private var shown: [Item] {
+        let words = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var rows = model.runs.filter { item in
+            let delivered = (item.run.ocDeliveryStatus ?? "").lowercased() == "delivered"
+            if deliveryFilter == "delivered", !delivered { return false }
+            if deliveryFilter == "not", delivered { return false }
+            guard !words.isEmpty else { return true }
+            return item.jobName.lowercased().contains(words)
+                || (item.run.preview ?? "").lowercased().contains(words)
+                || (item.run.ocStatus ?? "").lowercased().contains(words)
+        }
+        if !newestFirst { rows.reverse() }
+        return rows
+    }
+
+    @ViewBuilder private var runsCard: some View {
+        let rows = shown
+        if model.loading && model.runs.isEmpty {
+            OCCard {
+                HStack(spacing: dp(10)) {
+                    ProgressView()
+                    Text("Loading runs…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+                }
+            }
+        } else if rows.isEmpty {
+            OCCard { OCEmpty("No cron runs matched this filter.") }
+        } else {
+            OCRows {
+                ForEach(rows, id: \.run.id) { item in
+                    Button {
+                        inspecting = OpenClawCronRunTranscriptModel(
+                            client: model.client,
+                            jobId: item.jobId,
+                            jobTitle: item.jobName,
+                            run: item.run
+                        )
+                    } label: {
+                        OpenClawCronRunRow(jobName: item.jobName, run: item.run)
+                    }
+                    .ocPress()
+                    .accessibilityIdentifier("job.openclaw.run-row.\(item.run.id)")
+                }
+            }
+        }
+    }
+
     private struct SheetBox: Identifiable {
         let id: String
         let model: OpenClawCronRunTranscriptModel
+    }
+}
+
+/// One run: its status chip, the job and when, how long it took; what it said; model, tokens and delivery.
+private struct OpenClawCronRunRow: View {
+    var jobName: String
+    var run: CronRun
+
+    var body: some View {
+        let label = JobWords.cronRunLabel(run)
+        let facts = [run.ocModel, OpenClawRunWords.tokens(run)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        VStack(alignment: .leading, spacing: dp(6)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                if let status = run.ocStatus, !status.isEmpty {
+                    OCChip(OpenClawRunWords.chip(status), tone: OpenClawRunWords.tone(status))
+                }
+                Text(jobName)
+                    .font(OCLook.rowTitle.weight(.medium))
+                    .foregroundStyle(Color.hqLabel)
+                    .lineLimit(1)
+                Spacer(minLength: dp(4))
+                if let dur = run.ocDurationMs {
+                    Text(OpenClawRunWords.duration(dur)).font(OCLook.mono).foregroundStyle(Color.hqLabel2)
+                }
+            }
+            Text(label.title).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+            if let preview = run.preview, !preview.isEmpty {
+                Text(preview)
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            if !facts.isEmpty || run.ocDeliveryStatus?.isEmpty == false {
+                HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                    Text(facts).font(Font.hqSystem(.caption2, design: .monospaced)).foregroundStyle(Color.hqLabel2).lineLimit(1)
+                    Spacer(minLength: dp(4))
+                    if let delivery = OpenClawRunWords.delivery(run.ocDeliveryStatus) {
+                        Text(delivery).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(10))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }

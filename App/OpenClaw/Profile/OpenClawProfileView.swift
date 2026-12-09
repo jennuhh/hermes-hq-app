@@ -3,9 +3,12 @@
 // Preference (`users.prefs.*`), Model Accounts (`users.listModelAccounts`), Scoped Artifacts (`artifacts.*`),
 // and Admin Users & Channel Identities (`users.list`, `users.setRole`, `users.linkEmail`, `users.merge`,
 // `users.*ChannelIdentity`).
+//
+// [openclaw-look] The page follows the web Profile page: the avatar card, Your access, Identity, Connected accounts,
+// GitHub connections, Personal instructions and the Usage statistics link, then HQ's own Session artifacts and the
+// row that opens the admin sheet for users.
 
 import Observation
-import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -15,6 +18,15 @@ enum OpenClawProfileActivityScreen {
         let model = OpenClawProfileActivityModel(client: client, account: account, bots: bots)
         let page = MorePageController(title: "Profile & Artifacts", identifier: "openclaw.profile.page", OpenClawProfileActivityView(model: model))
         page.retained = [model]
+        model.host = page
+        if !DeviceWord.isMac {
+            // The round refresh button: in the bar on a phone or an iPad, in the page's head on the Mac.
+            let refresh = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"), primaryAction: UIAction { [weak model] _ in
+                Task { await model?.load() }
+            })
+            refresh.accessibilityLabel = "Refresh"
+            page.navigationItem.rightBarButtonItem = refresh
+        }
         page.keyRefresh = { [weak model] in Task { await model?.load() } }
         page.onAppear = { [weak model] in Task { await model?.load() } }
         return page
@@ -61,6 +73,9 @@ final class OpenClawProfileActivityModel {
     @ObservationIgnored let account: GatewayAccount
     @ObservationIgnored private let authBrowser = OpenClawAuthBrowser()
     @ObservationIgnored private var pollTask: Task<Void, Never>?
+    /// The page's controller: the photo picker goes up from it, pushed pages go on its stack.
+    @ObservationIgnored weak var host: UIViewController?
+    @ObservationIgnored private var selfProfileJSON: JSONValue?
 
     let agentIds: [String]
     var selectedAgentId: String
@@ -71,6 +86,11 @@ final class OpenClawProfileActivityModel {
     var emails: [String] = []
     var effectiveRole = ""
     var hasAvatar = false
+    /// The name the gateway holds: Save is live only once the field differs from it.
+    var savedDisplayName = ""
+    /// The GitHub login the sign-in gave this person (`users.self` `githubIdentity`), nil when there is none.
+    var signInGitHubLogin: String?
+    var reconnecting = false
     var avatarImage: UIImage?
     var profileUnavailableReason: String?
 
@@ -84,6 +104,8 @@ final class OpenClawProfileActivityModel {
     var personalFileText = ""
     var personalFileHash: String?
     var personalFileConflict = false
+    /// The text the gateway holds: "Unsaved changes" shows while the box differs from it.
+    var personalFileSavedText = ""
 
     // Personal GitHub (`users.github.*` — NEVER falls back to `system`!)
     var personalGitHub = OpenClawProfileSupport.PersonalGitHubState(
@@ -97,9 +119,15 @@ final class OpenClawProfileActivityModel {
     var toolsGitHubAuthorName = ""
     var toolsGitHubAuthorEmail = ""
     var activeDeviceFlow: DeviceAuthFlow?
+    /// What `tools.github.status` says for the selected agent ("@login · source · state").
+    var agentGitHubLabel: String?
+    var verifyingGitHub = false
+    var showSystemGitHubSheet = false
 
     // Model Accounts (`users.listModelAccounts`)
     var modelAccounts: [ModelAccountRow] = []
+    /// An existing gateway credential's id, typed by an admin (`users.linkAuthProfile`).
+    var linkDraft = ""
 
     // Scoped Artifacts (`artifacts.list` + `artifacts.download` — REQUIRES sessionKey or runId!)
     var sessionChoices: [(key: String, label: String, agentId: String)] = []
@@ -140,6 +168,47 @@ final class OpenClawProfileActivityModel {
         return h.hasScope("operator.write", method: "users.setDisplayName")
     }
 
+    var personalFileDirty: Bool { personalFileAvailable && personalFileText != personalFileSavedText }
+
+    /// The file is not there yet: saving makes it.
+    var personalFileMissing: Bool { personalFileAvailable && personalFileHash == nil && personalFileSavedText.isEmpty }
+
+    var displayNameEdited: Bool {
+        displayName.trimmingCharacters(in: .whitespacesAndNewlines) != savedDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: Ways out of the page
+
+    /// Asks the connection to dial again (a role change shows after a new handshake), then reads the page again.
+    func reconnect() async {
+        guard !reconnecting else { return }
+        reconnecting = true
+        defer { reconnecting = false }
+        client.reconnectNow()
+        try? await Task.sleep(for: .milliseconds(900))
+        await load()
+    }
+
+    /// Usage statistics: the Usage tool.
+    func openUsage() {
+        guard let root = MainTabController.current else { return }
+        QuickActionsRouter.openPage("usage", root: root)
+    }
+
+    /// Add account: the Model Providers page, where sign-in to a provider lives.
+    func openModels() {
+        host?.navigationController?.pushViewController(OpenClawModelsScreen.make(client: client, account: account), animated: true)
+    }
+
+    /// Choose image: the photo picker, then Move and Scale; the framed picture is sent as the avatar.
+    func chooseAvatar() {
+        guard let host, canWrite, !profileId.isEmpty else { return }
+        BotPhotoPicker.pickAndFrame(from: host, source: .library) { [weak self] photo in
+            guard let self, let photo, let data = photo.image.pngData() else { return }
+            Task { await self.uploadAvatar(imageData: data) }
+        }
+    }
+
     func openExternalURL(_ raw: String) {
         guard let url = URL(string: raw),
               let scheme = url.scheme?.lowercased(),
@@ -154,13 +223,16 @@ final class OpenClawProfileActivityModel {
         profileUnavailableReason = nil
 
         // 1. Self profile (`users.self`)
-        var selfProfileJSON: JSONValue?
         do {
             let me = try await client.openClawNativeRequest("users.self", params: .object([:]), timeout: .seconds(15))
             let p = me["profile"] ?? me
             selfProfileJSON = p
             profileId = p["id"]?.string ?? ""
-            displayName = p["displayName"]?.string ?? ""
+            // A name being typed stays; the field takes the gateway's only while it holds no unsaved edit.
+            let name = p["displayName"]?.string ?? ""
+            if !displayNameEdited || displayName.isEmpty { displayName = name }
+            savedDisplayName = name
+            signInGitHubLogin = RosterText.trimmed(p["githubIdentity"]?["login"])
             emails = (p["emails"]?.array ?? []).compactMap(\.string)
             effectiveRole = RosterText.trimmed(p["effectiveRole"]) ?? RosterText.trimmed(p["role"]) ?? ""
             hasAvatar = p["hasAvatar"]?.bool ?? false
@@ -186,9 +258,21 @@ final class OpenClawProfileActivityModel {
         }
 
         // 3. Personal Instructions (`users.personalFile.get` — gracefully handles single-user FORBIDDEN!)
-        await loadPersonalFile()
+        // Unsaved instructions stay in the box (Reload reads the file again).
+        if !personalFileDirty { await loadPersonalFile() }
 
         // 4. Personal & System GitHub (`users.github.status` — strict separation!)
+        await loadGitHubStatus()
+        await loadAgentGitHubStatus()
+
+        // 5. Model Accounts (`users.listModelAccounts`)
+        await loadModelAccounts()
+
+        // 6. Sessions for Scoped Artifacts picker
+        await loadSessionChoices()
+    }
+
+    func loadGitHubStatus() async {
         if let gh = try? await client.openClawNativeRequest("users.github.status", params: .object([:]), timeout: .seconds(15)) {
             let parsed = OpenClawProfileSupport.parseGitHubStatus(gh, selfProfile: selfProfileJSON)
             personalGitHub = parsed.personal
@@ -214,8 +298,36 @@ final class OpenClawProfileActivityModel {
                 pending: nil
             )
         }
+    }
 
-        // 5. Model Accounts (`users.listModelAccounts`)
+    /// The selected agent's GitHub account, for the "GitHub for …" row (admins).
+    func loadAgentGitHubStatus() async {
+        guard isAdmin else { return }
+        if let res = try? await client.openClawNativeRequest("tools.github.status", params: .object([
+            "agentId": .string(selectedAgentId),
+            "selectedScope": .string("agent"),
+        ]), timeout: .seconds(12)) {
+            let eff = res["effective"]
+            let source = eff?["source"]?.string ?? ""
+            if let login = RosterText.trimmed(eff?["account"]?["login"]) {
+                agentGitHubLabel = ["@\(login)", source].filter { !$0.isEmpty }.joined(separator: " · ")
+            } else {
+                agentGitHubLabel = nil
+            }
+        }
+    }
+
+    /// Verify: the three GitHub reads again.
+    func verifyGitHub() async {
+        guard !verifyingGitHub else { return }
+        verifyingGitHub = true
+        defer { verifyingGitHub = false }
+        await loadGitHubStatus()
+        await loadToolsGitHubStatus()
+        await loadAgentGitHubStatus()
+    }
+
+    func loadModelAccounts() async {
         if let ma = try? await client.openClawNativeRequest("users.listModelAccounts", params: .object([:]), timeout: .seconds(12)) {
             modelAccounts = (ma["accounts"]?.array ?? []).compactMap { a in
                 guard let id = RosterText.trimmed(a["authProfileId"]) else { return nil }
@@ -228,8 +340,9 @@ final class OpenClawProfileActivityModel {
                 )
             }
         }
+    }
 
-        // 6. Sessions for Scoped Artifacts picker
+    func loadSessionChoices() async {
         if let sl = try? await client.openClawNativeRequest("sessions.list", params: .object([
             "rowMode": .string("compact"),
             "limit": .number(40),
@@ -264,6 +377,8 @@ final class OpenClawProfileActivityModel {
                 "profileId": .string(profileId),
                 "displayName": trimmed.isEmpty ? .null : .string(trimmed),
             ]), timeout: .seconds(15))
+            savedDisplayName = trimmed
+            displayName = trimmed
             noticeMessage = "Saved display name."
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
@@ -337,6 +452,7 @@ final class OpenClawProfileActivityModel {
             personalFileAvailable = true
             personalFileUnavailableNote = nil
             personalFileText = pf["content"]?.string ?? ""
+            personalFileSavedText = personalFileText
             personalFileHash = RosterText.trimmed(pf["hash"])
         } catch {
             if OpenClawErrors.isMissingScope(error) {
@@ -374,6 +490,7 @@ final class OpenClawProfileActivityModel {
                 "expectedHash": expected.map(JSONValue.string) ?? .null,
             ]), timeout: .seconds(15))
             personalFileHash = RosterText.trimmed(res["hash"])
+            personalFileSavedText = personalFileText
             noticeMessage = "Saved personal instructions for \(selectedAgentId)."
         } catch {
             if OpenClawProfileSupport.isPersonalFileConflict(error) {
@@ -572,6 +689,26 @@ final class OpenClawProfileActivityModel {
         }
     }
 
+    /// Admin only: an existing gateway credential becomes this person's pick for new chats.
+    func linkAuthProfile() async {
+        let id = linkDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isAdmin, !id.isEmpty, !profileId.isEmpty else { return }
+        busy = true
+        errorMessage = nil
+        defer { busy = false }
+        do {
+            _ = try await client.openClawNativeRequest("users.linkAuthProfile", params: .object([
+                "profileId": .string(profileId),
+                "authProfileId": .string(id),
+            ]), timeout: .seconds(15))
+            linkDraft = ""
+            noticeMessage = "Default updated for new chats. Existing chats are unchanged."
+            await load()
+        } catch {
+            errorMessage = OpenClawErrors.message(for: error)
+        }
+    }
+
     // MARK: Scoped Artifacts
 
     func loadArtifacts() async {
@@ -760,353 +897,773 @@ final class OpenClawProfileActivityModel {
 
 struct OpenClawProfileActivityView: View {
     @Bindable var model: OpenClawProfileActivityModel
-    @State private var selectedPhoto: PhotosPickerItem?
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var confirmDisconnectGH = false
+    @State private var accessDetailsOpen = false
+    @State private var githubUsesOpen = false
+    @State private var confirmReload = false
+
+    private var wide: Bool { sizeClass == .regular }
 
     var body: some View {
-        List {
-            if let notice = model.noticeMessage {
-                Section {
-                    Label(notice, systemImage: "checkmark.circle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqGreen)
-                }
+        OCPage("Profile", subtitle: "Your display name, avatar, and identity on this gateway.") {
+            if DeviceWord.isMac {
+                Button { Task { await model.load() } } label: { Image(systemName: "arrow.clockwise") }
+                    .ocButton(.secondary, iconOnly: true)
+                    .accessibilityLabel("Refresh")
             }
-            if let err = model.errorMessage {
-                Section {
-                    Label(err, systemImage: "exclamationmark.triangle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqRed)
-                }
-            }
-
+        } content: {
+            strips
+            heroCard
+            accessSection
             identitySection
-            personalInstructionsSection
-            personalGitHubSection
-            if model.isAdmin {
-                systemGitHubSection
-            }
-            if !model.modelAccounts.isEmpty {
-                modelAccountsSection
-            }
+            accountsSection
+            gitHubSection
+            instructionsSection
+            usageCard
             artifactsSection
-            if model.isAdmin {
-                Section {
-                    Button {
-                        model.showAdminUsersSheet = true
-                        Task { await model.loadAdminUsers() }
-                    } label: {
-                        Label("Manage Users & Channel Identities", systemImage: "person.2.badge.gearshape")
-                    }
-                } header: { HQSectionLabel { Text("Gateway Administration") } }
-            }
+            if model.isAdmin { adminSection }
         }
-        .listStyle(.insetGrouped)
-        .hqGroupedPage()
         .refreshable { await model.load() }
         .onDisappear { model.cancelDeviceFlow() }
         .onOpenClawEvents(client: model.client, matching: ["users.prefs.changed"]) { _ in
             await model.load()
         }
-        .onChange(of: selectedPhoto) { _, item in
-            guard let item else { return }
-            Task {
-                if let data = try? await item.loadTransferable(type: Data.self) {
-                    await model.uploadAvatar(imageData: data)
-                }
-            }
-        }
         .confirmationDialog("Disconnect Personal GitHub?", isPresented: $confirmDisconnectGH, titleVisibility: .visible) {
             Button("Disconnect", role: .destructive) { Task { await model.disconnectPersonalGitHub() } }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Discard your unsaved instructions and load the saved file?", isPresented: $confirmReload,
+                            titleVisibility: .visible) {
+            Button("Reload", role: .destructive) { Task { await model.loadPersonalFile() } }
             Button("Cancel", role: .cancel) {}
         }
         .sheet(isPresented: $model.showAdminUsersSheet) {
             OpenClawAdminUsersSheet(model: model)
         }
+        .sheet(isPresented: $model.showSystemGitHubSheet) {
+            ProfileSystemGitHubSheet(model: model)
+        }
         .sheet(isPresented: $model.showArtifactPreview) {
-            NavigationStack {
-                Group {
-                    if let img = model.previewArtifactImage {
-                        ScrollView([.horizontal, .vertical]) {
-                            Image(uiImage: img).resizable().scaledToFit().padding(16)
-                        }
-                    }
+            ProfileArtifactPreview(model: model)
+        }
+    }
+
+    @ViewBuilder private var strips: some View {
+        if let notice = model.noticeMessage { OCNotice(notice, tone: .ok) }
+        if let err = model.errorMessage { OCNotice(err, tone: .bad) }
+    }
+
+    private var shownName: String {
+        let name = model.savedDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty { return name }
+        return model.profileId.isEmpty ? "You" : model.profileId
+    }
+
+    // MARK: Avatar card
+
+    private var heroCard: some View {
+        OCCard(spacing: 8) {
+            VStack(spacing: dp(8)) {
+                ProfileAvatar(image: model.avatarImage, name: shownName, side: 72, ring: true)
+                Text(shownName)
+                    .font(Font.hq(.title3).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                    .multilineTextAlignment(.center)
+                OCChip(model.effectiveRole.isEmpty ? "OpenClaw" : model.effectiveRole, tone: .accent)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, dp(6))
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    // MARK: Your access
+
+    private var accessSentence: String {
+        guard let handshake = model.handshake, handshake.isPopulated, !handshake.grantedScopes.isEmpty else {
+            return "Your permissions could not be confirmed."
+        }
+        let scopes = handshake.grantedScopes
+        if scopes.contains("operator.admin") { return "You have permission to manage this server." }
+        if scopes.contains("operator.write") { return "You have permission to send messages and make changes." }
+        if scopes.contains("operator.read") { return "You have permission to view server information." }
+        if scopes.contains("operator.sessions.write") { return "You have permission to work in your own sessions." }
+        if scopes.contains("operator.sessions.read") { return "You have permission to view your own sessions." }
+        return "This connection has a limited set of permissions."
+    }
+
+    private var accessNote: String {
+        let limits = "Sessions, browsers, and tools may have additional restrictions."
+        return model.effectiveRole.isEmpty ? limits : "\(limits) Role: \(model.effectiveRole)"
+    }
+
+    private var accessSection: some View {
+        OCSection("Your access") {
+            OCRows {
+                OCRow(accessSentence, subtitle: accessNote)
+                ProfileRow(title: "Missing something you need?",
+                           subtitle: "Ask your server administrator to review your access. Reconnect after they make changes.",
+                           stacked: !wide) {
+                    Button(model.reconnecting ? "Connecting…" : "Reconnect") { Task { await model.reconnect() } }
+                        .ocButton()
+                        .disabled(model.reconnecting)
                 }
-                .background(Color.hqGroupedPage)
-                .navigationTitle(model.previewArtifactTitle)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { model.showArtifactPreview = false }
-                    }
+                ProfileFoldHead(title: "Technical details", isOpen: $accessDetailsOpen)
+                if accessDetailsOpen { accessDetails }
+            }
+        }
+    }
+
+    private var accessDetails: some View {
+        let scopes = (model.handshake?.grantedScopes ?? []).sorted()
+        return VStack(alignment: .leading, spacing: dp(8)) {
+            OCHint("These permissions were granted when you connected. A role can limit them, but does not grant extra permissions.")
+            OCLabel("Granted scopes", count: scopes.count)
+            if scopes.isEmpty {
+                OCHint("This connection has no permissions.")
+            } else {
+                OCChipFlow {
+                    ForEach(scopes, id: \.self) { scope in OCChip(scope, mono: true) }
+                }
+            }
+        }
+        .profileRowRoom()
+    }
+
+    // MARK: Identity
+
+    private var identitySection: some View {
+        OCSection("Identity", hint: "Your profile on this gateway.") {
+            OCRows {
+                if let unavailable = model.profileUnavailableReason {
+                    ProfileCardLine(text: unavailable, tone: .neutral)
+                } else {
+                    avatarRow
+                    displayNameRow
+                    gitHubIdentityRow
+                    coAuthorRow
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private var identitySection: some View {
-        Section {
-            if let unavail = model.profileUnavailableReason {
-                Text(unavail).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
-            } else {
-                HStack(spacing: 12) {
-                    if let img = model.avatarImage {
-                        Image(uiImage: img)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 44, height: 44)
-                            .clipShape(Circle())
-                    } else {
-                        Image(systemName: "person.crop.circle.fill")
-                            .font(Font.hq(.largeTitle))
-                            .foregroundStyle(Color.hqTint)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(model.displayName.isEmpty ? model.profileId : model.displayName)
-                            .font(Font.hq(.body).weight(.semibold))
-                        if !model.effectiveRole.isEmpty {
-                            Text("Role: \(model.effectiveRole)").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                        }
-                    }
-                    Spacer()
-                    if model.canWrite && !model.profileId.isEmpty {
-                        PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                            Text("Avatar").font(Font.hq(.caption))
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                }
-
-                TextField("Display Name", text: $model.displayName).font(Font.hq(.body))
-                Button(model.busy ? "Saving…" : "Save Display Name") {
-                    Task { await model.saveDisplayName() }
-                }
-                .disabled(model.busy || !model.canWrite || model.profileId.isEmpty)
-
-                if !model.emails.isEmpty {
-                    LabeledContent("Emails", value: model.emails.joined(separator: ", "))
-                }
-                if model.prefsSupported {
-                    Toggle("Git Co-Author Credit", isOn: Binding(
-                        get: { model.gitCoAuthorEnabled },
-                        set: { next in Task { await model.setGitCoAuthor(next) } }
-                    ))
-                    .disabled(!model.canWrite)
-                }
-                if let scopes = model.handshake?.grantedScopes, !scopes.isEmpty {
-                    LabeledContent("Granted Scopes", value: scopes.sorted().joined(separator: ", "))
-                        .font(Font.hq(.caption))
-                }
+    private var avatarRow: some View {
+        ProfileRow(title: "Avatar", subtitle: "PNG, JPEG, or WebP. Images are resized to 256 × 256 or smaller.", stacked: !wide) {
+            HStack(spacing: dp(10)) {
+                ProfileAvatar(image: model.avatarImage, name: shownName, side: 32, ring: false)
+                Button("Choose image") { model.chooseAvatar() }
+                    .ocButton()
+                    .disabled(model.busy || !model.canWrite || model.profileId.isEmpty)
             }
-        } header: { HQSectionLabel { Text("Your OpenClaw Profile") } }
+        }
     }
 
-    @ViewBuilder
-    private var personalInstructionsSection: some View {
-        Section {
-            if !model.personalFileAvailable {
-                Text(model.personalFileUnavailableNote ?? "Personal instructions are unavailable on this gateway.")
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(Color.hqLabel2)
-            } else {
-                if model.agentIds.count > 1 {
-                    Picker("Agent", selection: $model.selectedAgentId) {
-                        ForEach(model.agentIds, id: \.self) { id in Text(id).tag(id) }
-                    }
-                    .onChange(of: model.selectedAgentId) { _, _ in
-                        Task { await model.loadPersonalFile() }
-                    }
-                }
-                if model.personalFileConflict {
-                    HStack(spacing: 12) {
-                        Button("Reload Latest") { Task { await model.loadPersonalFile() } }
-                            .buttonStyle(.bordered)
-                        Button("Overwrite", role: .destructive) { Task { await model.savePersonalFile(forceOverwrite: true) } }
-                            .buttonStyle(.borderedProminent)
-                    }
-                }
-                TextEditor(text: $model.personalFileText)
-                    .font(Font.hq(.footnote))
-                    .frame(minHeight: 130)
-                HStack {
-                    Text("\(model.personalFileText.count) / \(OpenClawProfileSupport.personalFileMaxLength)")
-                        .font(Font.hq(.caption2))
-                        .foregroundStyle(model.personalFileText.count > OpenClawProfileSupport.personalFileMaxLength ? Color.hqRed : Color.hqLabel3)
-                    Spacer()
-                    Button(model.busy ? "Saving…" : "Save Instructions") {
-                        Task { await model.savePersonalFile() }
-                    }
-                    .disabled(model.busy || model.personalFileText.count > OpenClawProfileSupport.personalFileMaxLength)
-                }
+    private var displayNameRow: some View {
+        let emails = model.emails.isEmpty ? "" : "\nEmails: \(model.emails.joined(separator: ", "))"
+        return ProfileRow(title: "Display name", subtitle: "Shown to other people using this gateway.\(emails)", stacked: !wide) {
+            HStack(spacing: dp(8)) {
+                TextField("Display name", text: $model.displayName)
+                    .ocField()
+                    .frame(minWidth: wide ? dp(240) : nil, maxWidth: wide ? dp(240) : .infinity)
+                    .onSubmit { if model.displayNameEdited { Task { await model.saveDisplayName() } } }
+                    .accessibilityLabel("Display name")
+                Button(model.busy && model.displayNameEdited ? "Saving…" : "Save") { Task { await model.saveDisplayName() } }
+                    .ocButton()
+                    .disabled(model.busy || !model.displayNameEdited || model.profileId.isEmpty)
             }
-        } header: { HQSectionLabel { Text("Personal Instructions") } }
+            .disabled(!model.canWrite)
+        }
     }
 
-    @ViewBuilder
-    private var personalGitHubSection: some View {
-        Section {
-            if model.personalGitHub.connected {
-                if let login = model.personalGitHub.login, !login.isEmpty {
-                    LabeledContent("Personal Account", value: "@\(login)")
+    private var gitHubIdentityRow: some View {
+        OCRow("GitHub account",
+              subtitle: "GitHub-backed sign-in through Cloudflare Access or Tailscale Serve provides this identity.",
+              trailing: {
+                  ProfileStatus(text: model.signInGitHubLogin.map { "@\($0)" } ?? "Unavailable",
+                                tone: model.signInGitHubLogin == nil ? .neutral : .ok)
+              })
+    }
+
+    private var coAuthorRow: some View {
+        OCToggleRow("Git co-author credit",
+                    subtitle: model.prefsSupported ? nil : "Requires GitHub-backed sign-in through Cloudflare Access or Tailscale Serve.",
+                    isOn: Binding(get: { model.prefsSupported && model.gitCoAuthorEnabled },
+                                  set: { next in Task { await model.setGitCoAuthor(next) } }))
+            .disabled(!model.canWrite || !model.prefsSupported)
+    }
+
+    // MARK: Connected accounts
+
+    private static let accountsNote = "Choose the account new chats prefer. Existing chats keep their account choice. Gateway fallback rules still apply; this preference is not a billing guarantee."
+
+    private var addAccountButton: some View {
+        Button("Add account") { model.openModels() }
+            .ocButton(.primary)
+    }
+
+    private var accountsSection: some View {
+        OCSection("Connected accounts", hint: Self.accountsNote) {
+            if wide { addAccountButton }
+        } content: {
+            if !wide { addAccountButton }
+            OCRows {
+                OCRow("Gateway", value: model.account.baseURL.absoluteString, monoValue: true)
+                OCRow("Person", value: model.profileId.isEmpty ? "Not identified" : "Current person")
+                OCRow("Scope",
+                      subtitle: "Sign-in saves an account for this person on this Gateway. System and agent credentials are unchanged.",
+                      value: "Personal")
+                ForEach(model.modelAccounts) { account in accountRow(account) }
+                if !model.modelAccounts.contains(where: \.selected) {
+                    ProfileCardLine(text: "No personal default selected. New chats use the gateway's default account.", tone: .neutral)
+                }
+                if model.isAdmin { credentialRow }
+            }
+        }
+    }
+
+    private func accountRow(_ account: OpenClawProfileActivityModel.ModelAccountRow) -> some View {
+        let facts = "\(account.provider) · \(account.authType)" + (account.selected && !wide ? " · preferred" : "")
+        return OCRow(account.label, subtitle: facts) {
+            ProfileBadge(text: ProfileAvatar.initials(account.label))
+        } trailing: {
+            HStack(spacing: dp(10)) {
+                if account.selected && wide { ProfileStatus(text: "Preferred for new chats", tone: .ok) }
+                if account.selected {
+                    Button("Auto") { Task { await model.unlinkModelAccount(provider: account.provider) } }
+                        .ocButton()
+                        .accessibilityLabel("Use the gateway's default for \(account.provider)")
                 } else {
-                    LabeledContent("Personal Account", value: "Connected")
+                    Button("Use") { Task { await model.selectModelAccount(account) } }
+                        .ocButton()
+                        .accessibilityLabel("Use \(account.label) for new chats")
                 }
-                LabeledContent("Refresh State", value: model.personalGitHub.refreshState)
-                if let url = model.personalGitHub.profileUrl {
-                    Button("View GitHub Profile") { model.openExternalURL(url) }
-                        .font(Font.hq(.caption))
-                }
-                Button("Disconnect Personal GitHub", role: .destructive) {
-                    confirmDisconnectGH = true
-                }
-                .disabled(model.busy)
-            } else if model.personalGitHub.state == "unavailable" {
-                Text("Personal GitHub connections are unavailable on this gateway.")
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(Color.hqLabel2)
-            } else {
-                Text("No personal GitHub account connected.")
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(Color.hqLabel2)
-                Button("Connect Personal GitHub (Device Code)") {
-                    Task { await model.startPersonalGitHubAuth() }
-                }
-                .disabled(model.busy)
             }
-
-            if let flow = model.activeDeviceFlow, flow.scope == "personal" {
-                deviceFlowCard(flow)
-            }
-        } header: { HQSectionLabel { Text("Your Personal GitHub") } }
+            .disabled(model.busy)
+        }
     }
 
-    @ViewBuilder
-    private var systemGitHubSection: some View {
-        Section {
-            if let sys = model.systemGitHub {
-                LabeledContent("System Account", value: sys.login.map { "@\($0)" } ?? "Not configured")
-                LabeledContent("Source", value: "\(sys.source) (\(sys.credentialKind))")
-                LabeledContent("State", value: "\(sys.credentialState) · \(sys.refreshState)")
+    private var credentialRow: some View {
+        ProfileRow(title: "Use an existing gateway credential",
+                   subtitle: "Admin only: choose an existing Gateway credential for this person's new chats. This does not sign in or change the stored credential.",
+                   stacked: !wide) {
+            HStack(spacing: dp(8)) {
+                TextField("Credential id", text: $model.linkDraft)
+                    .ocField(mono: true)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .frame(minWidth: wide ? dp(160) : nil, maxWidth: wide ? dp(160) : .infinity)
+                    .accessibilityLabel("Gateway credential id")
+                Button("Use for new chats") { Task { await model.linkAuthProfile() } }
+                    .ocButton()
+                    .disabled(model.busy || model.profileId.isEmpty
+                        || model.linkDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            Picker("Configure Scope", selection: $model.toolsGitHubScope) {
-                Text("System Default").tag("system")
-                Text("Agent (\(model.selectedAgentId))").tag("agent")
+        }
+    }
+
+    // MARK: GitHub connections
+
+    private static let gitHubNote = "Check the accounts used for agent commands, dashboard data, and publishing. These connections are separate from your GitHub sign-in and co-author credit."
+    private static let gitHubUses = "My GitHub is used only when you explicitly select it for Gateway-brokered Publish PR on an idle, reconciled local workspace. Publication still needs write access to the session. Agent git/gh, model actions, previews, and workers keep the shared account. Connecting My GitHub changes no defaults."
+
+    private var gitHubButtons: some View {
+        HStack(spacing: dp(8)) {
+            if model.isAdmin {
+                Button("Manage connections") { openSystemGitHub(scope: model.toolsGitHubScope) }
+                    .ocButton()
+            }
+            Button(model.verifyingGitHub ? "Verifying…" : "Verify") { Task { await model.verifyGitHub() } }
+                .ocButton()
+                .disabled(model.verifyingGitHub)
+        }
+    }
+
+    private func openSystemGitHub(scope: String) {
+        model.toolsGitHubScope = scope
+        model.showSystemGitHubSheet = true
+        Task { await model.loadToolsGitHubStatus() }
+    }
+
+    private var gitHubSection: some View {
+        OCSection("GitHub connections", hint: Self.gitHubNote) {
+            if wide { gitHubButtons }
+        } content: {
+            if !wide { gitHubButtons }
+            OCRows {
+                myGitHubRow
+                if model.systemGitHub != nil || model.isAdmin { systemGitHubRow }
+                if model.isAdmin { agentGitHubRow }
+                ProfileFoldHead(title: "Where these accounts are used", isOpen: $githubUsesOpen)
+                if githubUsesOpen { gitHubDetails }
+            }
+            // A system or agent sign-in started from the sheet stays in sight (and can be cancelled) once it closes.
+            if let flow = model.activeDeviceFlow, flow.scope == "personal" || !model.showSystemGitHubSheet {
+                ProfileDeviceCodeCard(model: model, flow: flow)
+            }
+        }
+    }
+
+    private var myGitHubRow: some View {
+        let state = model.personalGitHub
+        let unavailable = !state.connected && state.state == "unavailable"
+        let note = "Your account for explicitly selected Publish PR actions."
+            + (unavailable ? "\nPersonal GitHub connections are unavailable on this gateway." : "")
+        return ProfileRow(title: "My GitHub", subtitle: note, stacked: !wide) {
+            HStack(spacing: dp(10)) {
+                if model.verifyingGitHub {
+                    ProfileStatus(text: "Checking connection…", tone: .neutral)
+                } else if state.connected {
+                    ProfileStatus(text: state.login.map { "Connected · @\($0)" } ?? "Connected", tone: .ok)
+                } else {
+                    ProfileStatus(text: unavailable ? "Unavailable" : "Not connected", tone: .neutral)
+                }
+                if state.connected {
+                    Button("Disconnect") { confirmDisconnectGH = true }
+                        .ocButton(.danger)
+                        .disabled(model.busy)
+                } else if !unavailable {
+                    Button("Connect") { Task { await model.startPersonalGitHubAuth() } }
+                        .ocButton()
+                        .disabled(model.busy || model.activeDeviceFlow != nil)
+                }
+            }
+        }
+    }
+
+    private var systemGitHubRow: some View {
+        let system = model.systemGitHub
+        let word = system?.login.map { "Connected · @\($0)" } ?? (system == nil ? "Unavailable" : "Not configured")
+        return ProfileRow(title: "System GitHub",
+                          subtitle: "Default account for agent commands, authenticated dashboards, and publishing.",
+                          stacked: !wide) {
+            HStack(spacing: dp(10)) {
+                ProfileStatus(text: model.verifyingGitHub ? "Checking connection…" : word,
+                              tone: system?.login != nil && !model.verifyingGitHub ? .ok : .neutral)
+                if model.isAdmin {
+                    Button("Change System GitHub") { openSystemGitHub(scope: "system") }
+                        .ocButton()
+                }
+            }
+        }
+    }
+
+    private var agentGitHubRow: some View {
+        ProfileRow(title: "GitHub for \(model.selectedAgentId)",
+                   subtitle: "Used for this agent's commands and authenticated dashboard data. Verified confirms the account; repository access is checked when data is requested.",
+                   stacked: !wide) {
+            HStack(spacing: dp(10)) {
+                ProfileStatus(text: model.verifyingGitHub ? "Checking connection…" : (model.agentGitHubLabel ?? "Inherits system"),
+                              tone: model.agentGitHubLabel != nil && !model.verifyingGitHub ? .ok : .neutral)
+                Button("View agent account") { openSystemGitHub(scope: "agent") }
+                    .ocButton()
+            }
+        }
+    }
+
+    @ViewBuilder private var gitHubDetails: some View {
+        OCHint(Self.gitHubUses).profileRowRoom()
+        if model.personalGitHub.connected {
+            OCRow("My GitHub refresh state", value: model.personalGitHub.refreshState)
+            if let url = model.personalGitHub.profileUrl {
+                Button { model.openExternalURL(url) } label: { OCRow("View GitHub profile", chevron: true) }
+                    .ocPress()
+            }
+        }
+        if let system = model.systemGitHub {
+            OCRow("System source", value: "\(system.source) (\(system.credentialKind))")
+            OCRow("System state", value: "\(system.credentialState) · \(system.refreshState)")
+        }
+    }
+
+    // MARK: Personal instructions
+
+    private var agentMenu: some View {
+        Menu {
+            Picker("Agent", selection: $model.selectedAgentId) {
+                ForEach(model.agentIds, id: \.self) { id in Text(id).tag(id) }
+            }
+        } label: {
+            OCMenuLabel(text: "Agent: \(model.selectedAgentId)")
+        }
+        .accessibilityLabel("Agent")
+        .onChange(of: model.selectedAgentId) { _, _ in
+            Task {
+                await model.loadPersonalFile()
+                await model.loadAgentGitHubStatus()
+            }
+        }
+    }
+
+    private var showsAgentMenu: Bool { model.personalFileAvailable && model.agentIds.count > 1 }
+
+    private var instructionsSection: some View {
+        OCSection("Personal instructions",
+                  hint: wide ? "Preferences, context and working style your agents read (USER.md)."
+                      : "Preferences, context and working style your agents read.") {
+            if wide && showsAgentMenu { agentMenu }
+        } content: {
+            if !wide && showsAgentMenu { agentMenu }
+            OCCard {
+                if model.personalFileAvailable {
+                    instructionsEditor
+                } else {
+                    OCHint(model.personalFileUnavailableNote ?? "Personal instructions are unavailable on this gateway.")
+                }
+            }
+        }
+    }
+
+    private var instructionsTooLong: Bool { model.personalFileText.count > OpenClawProfileSupport.personalFileMaxLength }
+
+    private var instructionsCounter: String {
+        let most = OpenClawProfileSupport.personalFileMaxLength.formatted()
+        return "\(model.personalFileText.count.formatted()) / \(most) characters. Keep it brief: preferences, context, and working style."
+    }
+
+    @ViewBuilder private var instructionsEditor: some View {
+        if model.personalFileConflict {
+            HStack(spacing: dp(8)) {
+                Button("Reload Latest") { Task { await model.loadPersonalFile() } }
+                    .ocButton()
+                Button("Overwrite") { Task { await model.savePersonalFile(forceOverwrite: true) } }
+                    .ocButton(.danger)
+            }
+            .disabled(model.busy)
+        }
+        TextEditor(text: $model.personalFileText)
+            .font(Font.hq(.footnote))
+            .foregroundStyle(Color.hqLabel)
+            .scrollContentBackground(.hidden)
+            .padding(.horizontal, dp(8))
+            .padding(.vertical, dp(4))
+            .frame(height: dp(130))
+            .ocFieldBack()
+            .accessibilityLabel("Personal instructions")
+            .accessibilityIdentifier("openclaw.profile.instructions")
+        if wide {
+            HStack(alignment: .center, spacing: dp(10)) {
+                instructionsNotes.frame(maxWidth: .infinity, alignment: .leading)
+                instructionsActions
+            }
+        } else {
+            instructionsNotes
+            HStack(spacing: dp(10)) {
+                Spacer(minLength: 0)
+                instructionsActions
+            }
+        }
+    }
+
+    private var instructionsNotes: some View {
+        VStack(alignment: .leading, spacing: dp(4)) {
+            OCHint(instructionsCounter)
+            if instructionsTooLong {
+                ProfileRedLine(text: "Shorten your instructions to \(OpenClawProfileSupport.personalFileMaxLength.formatted()) characters before saving.")
+            } else if model.personalFileMissing {
+                OCHint("Your personal file will be created when you save.")
+            }
+        }
+    }
+
+    private var instructionsActions: some View {
+        HStack(spacing: dp(8)) {
+            if model.personalFileDirty { ProfileStatus(text: "Unsaved changes", tone: .warn) }
+            Button("Reload") {
+                if model.personalFileDirty { confirmReload = true } else { Task { await model.loadPersonalFile() } }
+            }
+            .ocButton()
+            .disabled(model.busy)
+            Button(model.busy && model.personalFileDirty ? "Saving…" : "Save") { Task { await model.savePersonalFile() } }
+                .ocButton(.primary)
+                .disabled(model.busy || instructionsTooLong || !(model.personalFileDirty || model.personalFileMissing))
+        }
+    }
+
+    // MARK: Usage statistics
+
+    private var usageCard: some View {
+        OCRows {
+            Button { model.openUsage() } label: {
+                OCRow("Usage statistics", subtitle: "View activity, costs, and usage trends.", chevron: true)
+            }
+            .ocPress()
+        }
+    }
+
+    // MARK: Session artifacts
+
+    private var sessionLabel: String {
+        guard let pick = model.sessionChoices.first(where: { $0.key == model.selectedArtifactSessionKey }) else { return "Select a session…" }
+        return "\(pick.label) (\(pick.agentId))"
+    }
+
+    private var sessionMenu: some View {
+        Menu {
+            Picker("Session", selection: $model.selectedArtifactSessionKey) {
+                Text("Select a session…").tag("")
+                ForEach(model.sessionChoices, id: \.key) { item in
+                    Text("\(item.label) (\(item.agentId))").tag(item.key)
+                }
+            }
+        } label: {
+            OCMenuLabel(text: sessionLabel)
+        }
+        .accessibilityLabel("Session")
+        .onChange(of: model.selectedArtifactSessionKey) { _, _ in
+            Task { await model.loadArtifacts() }
+        }
+    }
+
+    private var artifactsSection: some View {
+        OCSection("Session artifacts", count: model.artifacts.count) {
+            OCRows {
+                if !model.sessionChoices.isEmpty {
+                    OCRow("Session", trailing: { sessionMenu.frame(maxWidth: dp(wide ? 320 : 210), alignment: .trailing) })
+                }
+                OCRow("Run ID", trailing: {
+                    TextField("Optional", text: $model.artifactRunId)
+                        .ocField(mono: true)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .frame(width: dp(wide ? 200 : 150))
+                        .onSubmit { Task { await model.loadArtifacts() } }
+                        .accessibilityLabel("Run ID")
+                })
+                if model.selectedArtifactSessionKey.isEmpty && model.artifactRunId.isEmpty {
+                    ProfileCardLine(text: "Select a session or enter a Run ID to view artifacts.", tone: .neutral)
+                } else if model.artifacts.isEmpty {
+                    ProfileCardLine(text: "No generated artifacts recorded for this session.", tone: .neutral)
+                } else {
+                    ForEach(model.artifacts) { artifact in artifactRow(artifact) }
+                }
+            }
+        }
+    }
+
+    private func artifactFacts(_ artifact: OpenClawProfileActivityModel.ArtifactRow) -> String {
+        var facts = [artifact.mimeType ?? artifact.type]
+        if let bytes = artifact.sizeBytes, bytes > 0 {
+            facts.append(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
+        }
+        return facts.joined(separator: " · ")
+    }
+
+    /// One file: the row opens it (a picture in the preview sheet, anything else in the share sheet), as Download does.
+    private func artifactRow(_ artifact: OpenClawProfileActivityModel.ArtifactRow) -> some View {
+        Button { Task { await model.downloadArtifact(artifact) } } label: {
+            OCRow(artifact.title, subtitle: artifactFacts(artifact), trailing: {
+                Label("Download", systemImage: "arrow.down.to.line")
+                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .foregroundStyle(OCColor.accentText)
+                    .labelStyle(.titleAndIcon)
+            })
+        }
+        .ocPress()
+        .disabled(model.busy)
+        .accessibilityLabel("Download \(artifact.title)")
+    }
+
+    // MARK: Gateway administration
+
+    private var adminSection: some View {
+        OCSection("Gateway administration") {
+            OCRows {
+                Button {
+                    model.showAdminUsersSheet = true
+                    Task { await model.loadAdminUsers() }
+                } label: {
+                    OCRow("Manage users & channel identities", subtitle: "Roles, linked emails, merges and chat identities.", chevron: true)
+                }
+                .ocPress()
+            }
+        }
+    }
+}
+
+// MARK: - Sheets
+
+/// A downloaded picture, whole.
+private struct ProfileArtifactPreview: View {
+    @Bindable var model: OpenClawProfileActivityModel
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let img = model.previewArtifactImage {
+                    ScrollView([.horizontal, .vertical]) {
+                        Image(uiImage: img).resizable().scaledToFit().padding(dp(16))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(OCColor.page)
+            .navigationTitle(model.previewArtifactTitle)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { model.showArtifactPreview = false }
+                }
+            }
+        }
+    }
+}
+
+/// Change System GitHub: the admin's choices for the gateway's own account, or for the selected agent's.
+private struct ProfileSystemGitHubSheet: View {
+    @Bindable var model: OpenClawProfileActivityModel
+    @Environment(\.dismiss) private var dismiss
+
+    private var scopeOptions: [(title: String, value: String)] {
+        [(title: "System default", value: "system"), (title: "Agent (\(model.selectedAgentId))", value: "agent")]
+    }
+
+    var body: some View {
+        NavigationStack {
+            OCPage {
+                if let err = model.errorMessage { OCNotice(err, tone: .bad) }
+                if let notice = model.noticeMessage { OCNotice(notice, tone: .ok) }
+                accountSection
+                signInSection
+                secretSection
+            }
+            .navigationTitle(model.toolsGitHubScope == "agent" ? "GitHub for \(model.selectedAgentId)" : "System GitHub")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
             }
             .onChange(of: model.toolsGitHubScope) { _, _ in
                 Task { await model.loadToolsGitHubStatus() }
             }
-            if let eff = model.toolsGitHubEffectiveLabel {
-                LabeledContent("Effective (\(model.toolsGitHubScope))", value: eff)
-            }
-            Button("Authorize via GitHub Device Code") {
-                Task { await model.startToolsGitHubAuth() }
-            }
-            .disabled(model.busy)
-            if let flow = model.activeDeviceFlow, flow.scope != "personal" {
-                deviceFlowCard(flow)
-            }
-            TextField("Managed PAT Secret Name", text: $model.toolsGitHubPATSecret)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-            HStack(spacing: 12) {
-                Button("Use Managed Secret") { Task { await model.configureToolsGitHub(mode: "managed") } }
-                    .disabled(model.busy || model.toolsGitHubPATSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Spacer()
-                Button("Inherit Default") { Task { await model.configureToolsGitHub(mode: "inherit") } }
-                    .disabled(model.busy)
-            }
-            .font(Font.hq(.caption))
-        } header: { HQSectionLabel { Text("Gateway & Agent GitHub (Admin)") } }
+        }
+        .presentationSizing(.form)
     }
 
-    private func deviceFlowCard(_ flow: OpenClawProfileActivityModel.DeviceAuthFlow) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Enter code on GitHub:").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-            HStack {
-                Text(flow.userCode).font(Font.hqSystem(.title3, design: .monospaced).weight(.bold))
-                Spacer()
-                Button("Copy") { UIPasteboard.general.string = flow.userCode }.buttonStyle(.bordered)
-                Button("Open GitHub") { model.openExternalURL(flow.verificationUri) }.buttonStyle(.borderedProminent)
-            }
-            HStack {
-                ProgressView().scaleEffect(0.8)
-                Text("Waiting for GitHub authorization…").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                Spacer()
-                Button("Cancel", role: .destructive) { model.cancelDeviceFlow() }.font(Font.hq(.caption))
+    private var scopePicker: some View {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            Text("Configure for").font(OCLook.rowTitle).foregroundStyle(Color.hqLabel)
+            ViewThatFits(in: .horizontal) {
+                OCSeg("Configure for", options: scopeOptions, selection: $model.toolsGitHubScope)
+                Menu {
+                    Picker("Configure for", selection: $model.toolsGitHubScope) {
+                        ForEach(scopeOptions, id: \.value) { option in Text(option.title).tag(option.value) }
+                    }
+                } label: {
+                    OCMenuLabel(text: scopeOptions.first { $0.value == model.toolsGitHubScope }?.title ?? model.toolsGitHubScope)
+                }
             }
         }
-        .padding(.vertical, 4)
+        .profileRowRoom()
     }
 
-    @ViewBuilder
-    private var modelAccountsSection: some View {
-        Section {
-            ForEach(model.modelAccounts) { acct in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(acct.label).font(Font.hq(.body).weight(acct.selected ? .semibold : .regular))
-                        Text("\(acct.provider) · \(acct.authType)").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                    }
-                    Spacer()
-                    if acct.selected {
-                        Button("Auto") { Task { await model.unlinkModelAccount(provider: acct.provider) } }
-                            .font(Font.hq(.caption)).buttonStyle(.bordered)
-                    } else {
-                        Button("Use") { Task { await model.selectModelAccount(acct) } }
-                            .font(Font.hq(.caption)).buttonStyle(.borderedProminent)
-                    }
+    private var accountSection: some View {
+        OCSection("Account") {
+            OCRows {
+                scopePicker
+                if let system = model.systemGitHub {
+                    OCRow("System account", value: system.login.map { "@\($0)" } ?? "Not configured")
+                    OCRow("Source", value: "\(system.source) (\(system.credentialKind))")
+                    OCRow("State", value: "\(system.credentialState) · \(system.refreshState)")
+                }
+                if let effective = model.toolsGitHubEffectiveLabel {
+                    OCRow("Effective (\(model.toolsGitHubScope))", value: effective)
                 }
             }
-        } header: { HQSectionLabel { Text("Model Accounts") } }
+        }
     }
 
-    @ViewBuilder
-    private var artifactsSection: some View {
-        Section {
-            if !model.sessionChoices.isEmpty {
-                Picker("Session", selection: $model.selectedArtifactSessionKey) {
-                    Text("Select a session…").tag("")
-                    ForEach(model.sessionChoices, id: \.key) { item in
-                        Text("\(item.label) (\(item.agentId))").tag(item.key)
-                    }
-                }
-                .onChange(of: model.selectedArtifactSessionKey) { _, _ in
-                    Task { await model.loadArtifacts() }
-                }
+    private var signInSection: some View {
+        OCSection("Sign in") {
+            OCRows {
+                OCRow("Authorize via GitHub device code", subtitle: "GitHub shows a page where you enter a short code.", trailing: {
+                    Button("Authorize") { Task { await model.startToolsGitHubAuth() } }
+                        .ocButton(.primary)
+                        .disabled(model.busy)
+                })
             }
-            TextField("Run ID (optional)", text: $model.artifactRunId)
-                .font(Font.hqSystem(.footnote, design: .monospaced))
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .onSubmit { Task { await model.loadArtifacts() } }
+            if let flow = model.activeDeviceFlow, flow.scope != "personal" {
+                ProfileDeviceCodeCard(model: model, flow: flow)
+            }
+        }
+    }
 
-            if model.selectedArtifactSessionKey.isEmpty && model.artifactRunId.isEmpty {
-                Text("Select a session or enter a Run ID to view artifacts.")
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(Color.hqLabel2)
-            } else if model.artifacts.isEmpty {
-                Text("No generated artifacts recorded for this session.")
-                    .font(Font.hq(.subheadline))
-                    .foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.artifacts) { art in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(art.title).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
-                            Text(art.mimeType ?? art.type).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                        }
-                        Spacer()
-                        Button("Download") { Task { await model.downloadArtifact(art) } }
-                            .font(Font.hq(.caption))
-                            .buttonStyle(.bordered)
-                            .disabled(model.busy)
-                    }
+    private var patSecretEmpty: Bool { model.toolsGitHubPATSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    private var secretSection: some View {
+        OCSection("Managed secret") {
+            OCCard {
+                OCFieldGroup("Managed PAT secret name") {
+                    TextField("Secret name", text: $model.toolsGitHubPATSecret)
+                        .ocField(mono: true)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .accessibilityLabel("Managed PAT secret name")
+                }
+                HStack(spacing: dp(8)) {
+                    Button("Use Managed Secret") { Task { await model.configureToolsGitHub(mode: "managed") } }
+                        .ocButton()
+                        .disabled(model.busy || patSecretEmpty)
+                    Spacer(minLength: 0)
+                    Button("Inherit Default") { Task { await model.configureToolsGitHub(mode: "inherit") } }
+                        .ocButton(.ghost)
+                        .disabled(model.busy)
                 }
             }
-        } header: { HQSectionLabel { Text("Session Artifacts (\(model.artifacts.count))") } }
+        }
     }
 }
 
+/// The GitHub code step: the code, Copy, Open GitHub, and Cancel while HQ waits.
+private struct ProfileDeviceCodeCard: View {
+    @Bindable var model: OpenClawProfileActivityModel
+    var flow: OpenClawProfileActivityModel.DeviceAuthFlow
+
+    var body: some View {
+        OCSection("GitHub sign-in in progress") {
+            OCCard {
+                OCHint("Enter code on GitHub:")
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: dp(10)) {
+                        code
+                        Spacer(minLength: 0)
+                        buttons
+                    }
+                    VStack(alignment: .leading, spacing: dp(8)) {
+                        code
+                        buttons
+                    }
+                }
+                HStack(spacing: dp(8)) {
+                    ProgressView().controlSize(.small)
+                    OCHint("Waiting for GitHub authorization…")
+                    Spacer(minLength: 0)
+                    Button("Cancel") { model.cancelDeviceFlow() }
+                        .ocButton(.danger)
+                }
+            }
+        }
+    }
+
+    private var code: some View {
+        Text(flow.userCode)
+            .font(Font.hqSystem(.title3, design: .monospaced).weight(.bold))
+            .foregroundStyle(Color.hqLabel)
+            .textSelection(.enabled)
+            .accessibilityLabel("Code \(flow.userCode)")
+    }
+
+    private var buttons: some View {
+        HStack(spacing: dp(8)) {
+            Button("Copy") { UIPasteboard.general.string = flow.userCode }
+                .ocButton()
+            Button("Open GitHub") { model.openExternalURL(flow.verificationUri) }
+                .ocButton(.primary)
+        }
+    }
+}
+
+/// Users & Identities: every user, the picked one's role, emails and merge, and its chat identities (admins).
 private struct OpenClawAdminUsersSheet: View {
     @Bindable var model: OpenClawProfileActivityModel
     @Environment(\.dismiss) private var dismiss
@@ -1121,118 +1678,344 @@ private struct OpenClawAdminUsersSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section("Users (\(model.adminUsers.count))") {
-                    if model.adminUsers.isEmpty {
-                        Text("No user profiles returned.").foregroundStyle(Color.hqLabel2)
-                    } else {
-                        ForEach(model.adminUsers) { u in
-                            Button {
-                                model.selectedAdminUser = u
-                                roleDraft = u.role
-                                mergeTargetId = ""
-                                Task { await model.loadChannelIdentities(for: u.id) }
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(u.displayName).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                        Text("\(u.id) · \(u.role)").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                                    }
-                                    Spacer()
-                                    if model.selectedAdminUser?.id == u.id {
-                                        Image(systemName: "checkmark").foregroundStyle(Color.hqTint)
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-
+            OCPage {
+                if let err = model.errorMessage { OCNotice(err, tone: .bad) }
+                usersSection
                 if let selected = model.selectedAdminUser {
-                    Section("Selected User: \(selected.displayName)") {
-                        HStack {
-                            TextField("Configured role (gateway.roles.definitions)", text: $roleDraft)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                            Button("Set") {
-                                let r = roleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                                Task { await model.setUserRole(selected.id, role: r.isEmpty ? nil : r) }
-                            }
-                            .disabled(roleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            Button("Clear") {
-                                roleDraft = ""
-                                Task { await model.setUserRole(selected.id, role: nil) }
-                            }
-                            .font(Font.hq(.caption))
-                        }
-                        HStack {
-                            TextField("Link email…", text: $emailDraft)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                            Button("Link") {
-                                let e = emailDraft
-                                emailDraft = ""
-                                Task { await model.linkUserEmail(targetProfileId: selected.id, email: e) }
-                            }
-                            .disabled(emailDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-                        let mergeTargets = model.adminUsers.filter { $0.id != selected.id }
-                        if !mergeTargets.isEmpty {
-                            Picker("Merge Into User", selection: $mergeTargetId) {
-                                Text("Select target…").tag("")
-                                ForEach(mergeTargets) { other in
-                                    Text("\(other.displayName) (\(other.id))").tag(other.id)
-                                }
-                            }
-                            Button("Merge Profile Into Target", role: .destructive) {
-                                confirmMerge = true
-                            }
-                            .disabled(mergeTargetId.isEmpty)
-                            .confirmationDialog("Merge \"\(selected.displayName)\"?", isPresented: $confirmMerge, titleVisibility: .visible) {
-                                Button("Merge & Disconnect", role: .destructive) {
-                                    let target = mergeTargetId
-                                    mergeTargetId = ""
-                                    Task { await model.mergeUsers(sourceProfileId: selected.id, targetProfileId: target) }
-                                }
-                                Button("Cancel", role: .cancel) {}
-                            }
-                        }
-                    }
-
-                    Section("Channel Identities (\(model.adminChannelLinks.count))") {
-                        ForEach(model.adminChannelLinks) { link in
-                            HStack {
-                                Text("\(link.channelId) / \(link.accountId) / \(link.senderId)")
-                                    .font(Font.hqSystem(.caption, design: .monospaced))
-                                Spacer()
-                                Button(role: .destructive) {
-                                    Task { await model.unlinkChannelIdentity(profileId: selected.id, row: link) }
-                                } label: {
-                                    Image(systemName: "trash").foregroundStyle(Color.hqRed)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        TextField("Channel ID (e.g. telegram)", text: $channelIdDraft).autocorrectionDisabled().textInputAutocapitalization(.never)
-                        TextField("Account ID", text: $accountIdDraft).autocorrectionDisabled().textInputAutocapitalization(.never)
-                        TextField("Sender ID", text: $senderIdDraft).autocorrectionDisabled().textInputAutocapitalization(.never)
-                        Button("Link Channel Identity") {
-                            let c = channelIdDraft; let a = accountIdDraft; let s = senderIdDraft
-                            channelIdDraft = ""; senderIdDraft = ""
-                            Task { await model.linkChannelIdentity(profileId: selected.id, channelId: c, accountId: a, senderId: s) }
-                        }
-                        .disabled(channelIdDraft.isEmpty || accountIdDraft.isEmpty || senderIdDraft.isEmpty)
-                    }
+                    selectedSection(selected)
+                    identitiesSection(selected)
                 }
             }
-            .hqGroupedPage()
             .navigationTitle("Users & Identities")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
         }
+        .presentationSizing(.form)
+    }
+
+    private var usersSection: some View {
+        OCSection("Users", count: model.adminUsers.count) {
+            if model.adminUsers.isEmpty {
+                OCCard { OCEmpty("No user profiles returned.") }
+            } else {
+                OCRows {
+                    ForEach(model.adminUsers) { user in userRow(user) }
+                }
+            }
+        }
+    }
+
+    private func userRow(_ user: OpenClawProfileActivityModel.UserSummaryRow) -> some View {
+        let picked = model.selectedAdminUser?.id == user.id
+        return Button {
+            model.selectedAdminUser = user
+            roleDraft = user.role
+            mergeTargetId = ""
+            Task { await model.loadChannelIdentities(for: user.id) }
+        } label: {
+            OCRow(user.displayName, subtitle: "\(user.id) · \(user.role)") {
+                ProfileAvatar(image: nil, name: user.displayName, side: 30, ring: false)
+            } trailing: {
+                if picked {
+                    Image(systemName: "checkmark")
+                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .foregroundStyle(OCColor.accentText)
+                        .accessibilityHidden(true)
+                }
+            }
+            .background(picked ? OCColor.accent.opacity(0.12) : Color.clear)
+        }
+        .ocPress()
+        .accessibilityAddTraits(picked ? .isSelected : [])
+    }
+
+    private func mergeLabel(_ targets: [OpenClawProfileActivityModel.UserSummaryRow]) -> String {
+        guard let target = targets.first(where: { $0.id == mergeTargetId }) else { return "Merge into: Select target…" }
+        return "Merge into: \(target.displayName)"
+    }
+
+    private func selectedSection(_ selected: OpenClawProfileActivityModel.UserSummaryRow) -> some View {
+        let mergeTargets = model.adminUsers.filter { $0.id != selected.id }
+        return OCSection("Selected user: \(selected.displayName)") {
+            OCRows {
+                roleRow(selected)
+                emailRow(selected)
+                if !mergeTargets.isEmpty { mergeRow(mergeTargets) }
+            }
+        }
+        .confirmationDialog("Merge \"\(selected.displayName)\"?", isPresented: $confirmMerge, titleVisibility: .visible) {
+            Button("Merge & Disconnect", role: .destructive) {
+                let target = mergeTargetId
+                mergeTargetId = ""
+                Task { await model.mergeUsers(sourceProfileId: selected.id, targetProfileId: target) }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func roleRow(_ selected: OpenClawProfileActivityModel.UserSummaryRow) -> some View {
+        let typed = roleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return HStack(spacing: dp(8)) {
+            TextField("Configured role", text: $roleDraft)
+                .ocField()
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .accessibilityLabel("Role")
+            Button("Set") { Task { await model.setUserRole(selected.id, role: typed.isEmpty ? nil : typed) } }
+                .ocButton()
+                .disabled(typed.isEmpty)
+            Button("Clear") {
+                roleDraft = ""
+                Task { await model.setUserRole(selected.id, role: nil) }
+            }
+            .ocButton(.ghost)
+        }
+        .profileRowRoom()
+    }
+
+    private func emailRow(_ selected: OpenClawProfileActivityModel.UserSummaryRow) -> some View {
+        HStack(spacing: dp(8)) {
+            TextField("Link email…", text: $emailDraft)
+                .ocField()
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .keyboardType(.emailAddress)
+                .accessibilityLabel("Email to link")
+            Button("Link") {
+                let email = emailDraft
+                emailDraft = ""
+                Task { await model.linkUserEmail(targetProfileId: selected.id, email: email) }
+            }
+            .ocButton()
+            .disabled(emailDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .profileRowRoom()
+    }
+
+    private func mergeRow(_ targets: [OpenClawProfileActivityModel.UserSummaryRow]) -> some View {
+        HStack(spacing: dp(8)) {
+            Menu {
+                Picker("Merge into user", selection: $mergeTargetId) {
+                    Text("Select target…").tag("")
+                    ForEach(targets) { other in
+                        Text("\(other.displayName) (\(other.id))").tag(other.id)
+                    }
+                }
+            } label: {
+                OCMenuLabel(text: mergeLabel(targets))
+            }
+            .accessibilityLabel("Merge into user")
+            Spacer(minLength: 0)
+            Button("Merge") { confirmMerge = true }
+                .ocButton(.danger)
+                .disabled(mergeTargetId.isEmpty)
+        }
+        .profileRowRoom()
+    }
+
+    private func identitiesSection(_ selected: OpenClawProfileActivityModel.UserSummaryRow) -> some View {
+        OCSection("Channel identities", count: model.adminChannelLinks.count) {
+            OCRows {
+                ForEach(model.adminChannelLinks) { link in
+                    HStack(spacing: dp(8)) {
+                        Text("\(link.channelId) / \(link.accountId) / \(link.senderId)")
+                            .font(OCLook.mono)
+                            .foregroundStyle(Color.hqLabel)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button {
+                            Task { await model.unlinkChannelIdentity(profileId: selected.id, row: link) }
+                        } label: {
+                            Image(systemName: "trash").foregroundStyle(Color.hqRed)
+                        }
+                        .ocButton(.ghost, iconOnly: true)
+                        .accessibilityLabel("Remove \(link.channelId) identity")
+                    }
+                    .profileRowRoom()
+                    .contextMenu {
+                        Button("Remove", systemImage: "trash", role: .destructive) {
+                            Task { await model.unlinkChannelIdentity(profileId: selected.id, row: link) }
+                        }
+                    }
+                }
+                HStack(spacing: dp(6)) {
+                    identityField("Channel", text: $channelIdDraft)
+                    identityField("Account", text: $accountIdDraft)
+                    identityField("Sender", text: $senderIdDraft)
+                    Button("Link") {
+                        let channel = channelIdDraft
+                        let account = accountIdDraft
+                        let sender = senderIdDraft
+                        channelIdDraft = ""
+                        senderIdDraft = ""
+                        Task { await model.linkChannelIdentity(profileId: selected.id, channelId: channel, accountId: account, senderId: sender) }
+                    }
+                    .ocButton()
+                    .disabled(channelIdDraft.isEmpty || accountIdDraft.isEmpty || senderIdDraft.isEmpty)
+                }
+                .profileRowRoom()
+            }
+        }
+    }
+
+    private func identityField(_ prompt: String, text: Binding<String>) -> some View {
+        TextField(prompt, text: text)
+            .ocField(mono: true)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .accessibilityLabel(prompt)
+    }
+}
+
+// MARK: - Pieces of this page
+
+/// A round picture, or the name's first letter on the accent when there is none.
+private struct ProfileAvatar: View {
+    var image: UIImage?
+    var name: String
+    var side: CGFloat
+    var ring: Bool
+
+    static func initials(_ name: String) -> String {
+        let words = name.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).prefix(2)
+        let letters = words.compactMap { $0.first.map(String.init) }.joined().uppercased()
+        return letters.isEmpty ? "?" : letters
+    }
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Text(String(Self.initials(name).prefix(1)))
+                    .font(Font.hq(side > 48 ? .title2 : .footnote).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(OCColor.accent.opacity(0.12))
+            }
+        }
+        .frame(width: dp(side), height: dp(side))
+        .clipShape(Circle())
+        .overlay { if ring { Circle().strokeBorder(OCColor.accent, lineWidth: dp(2)) } }
+        .accessibilityHidden(true)
+    }
+}
+
+/// An account's two letters in a small square.
+private struct ProfileBadge: View {
+    var text: String
+
+    var body: some View {
+        Text(text)
+            .font(Font.hqSystem(.caption2, design: .monospaced).weight(.semibold))
+            .foregroundStyle(Color.hqLabel2)
+            .frame(width: dp(30), height: dp(30))
+            .ocCardBack(.small, fill: OCColor.inset)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A state beside a row: a dot and a few grey words.
+private struct ProfileStatus: View {
+    var text: String
+    var tone: OCTone
+
+    var body: some View {
+        HStack(spacing: dp(6)) {
+            OCDot(tone)
+            Text(text).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A grey note or a red error as a card's row.
+private struct ProfileCardLine: View {
+    var text: String
+    var tone: OCTone
+
+    var body: some View {
+        Text(text)
+            .font(Font.hq(.footnote))
+            .foregroundStyle(tone.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .profileRowRoom()
+    }
+}
+
+private struct ProfileRedLine: View {
+    var text: String
+
+    var body: some View {
+        Text(text)
+            .font(Font.hq(.caption))
+            .foregroundStyle(Color.hqRed)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A row that opens the rows under it, inside a card.
+private struct ProfileFoldHead: View {
+    var title: String
+    @Binding var isOpen: Bool
+
+    var body: some View {
+        Button {
+            if HQMotion.reduced { isOpen.toggle() } else { withAnimation(.easeOut(duration: HQMotion.fade)) { isOpen.toggle() } }
+        } label: {
+            HStack(spacing: dp(8)) {
+                Image(systemName: "chevron.right")
+                    .font(Font.hq(.caption).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel3)
+                    .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    .accessibilityHidden(true)
+                Text(title).font(OCLook.rowTitle).foregroundStyle(Color.hqLabel)
+                Spacer(minLength: 0)
+            }
+            .profileRowRoom()
+            .contentShape(Rectangle())
+        }
+        .ocPress()
+        .accessibilityValue(isOpen ? "Open" : "Closed")
+    }
+}
+
+/// A setting: its name and help line, the control at the right, or under them when `stacked` (a phone).
+private struct ProfileRow<Control: View>: View {
+    var title: String
+    var subtitle: String?
+    var stacked: Bool
+    @ViewBuilder var control: Control
+
+    var body: some View {
+        if stacked {
+            VStack(alignment: .leading, spacing: dp(8)) {
+                VStack(alignment: .leading, spacing: dp(2)) {
+                    Text(title).font(OCLook.rowTitle).foregroundStyle(Color.hqLabel)
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle).font(OCLook.rowNote).foregroundStyle(Color.hqLabel2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                control
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .profileRowRoom()
+        } else {
+            OCRow(title, subtitle: subtitle, trailing: { control })
+        }
+    }
+}
+
+private extension View {
+    /// A card row's room, for a row that is not an `OCRow`.
+    func profileRowRoom() -> some View {
+        padding(.horizontal, dp(16)).padding(.vertical, dp(10))
     }
 }

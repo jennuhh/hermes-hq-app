@@ -16,8 +16,9 @@ enum OpenClawSystemsWorktreesScreen {
         initialTab: OpenClawSystemsWorktreesModel.Tab = .systems
     ) -> UIViewController {
         let model = OpenClawSystemsWorktreesModel(client: client, account: account, initialTab: initialTab)
-        let title = initialTab == .portals ? "Portals" : "Systems & Worktrees"
-        let page = MorePageController(title: title, identifier: initialTab == .portals ? "openclaw.portals.page" : "openclaw.systems.page", OpenClawSystemsWorktreesView(model: model))
+        // Each page has its own name. Opened as Systems it still carries the family's tabs, so Cloud workers and
+        // Worktrees stay reachable until they have rows of their own in More and Tools.
+        let page = MorePageController(title: initialTab.title, identifier: initialTab.pageIdentifier, OpenClawSystemsWorktreesView(model: model))
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.loadAll() } }
         page.onAppear = { [weak model] in Task { await model?.loadAll() } }
@@ -33,6 +34,158 @@ final class OpenClawSystemsWorktreesModel {
         case worktrees = "Worktrees"
         case portals = "Portals"
         var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .systems: "Systems"
+            case .workers: "Cloud workers"
+            case .worktrees: "Worktrees"
+            case .portals: "Portals"
+            }
+        }
+
+        var pageIdentifier: String {
+            switch self {
+            case .systems: "openclaw.systems.page"
+            case .workers: "openclaw.cloud-workers.page"
+            case .worktrees: "openclaw.worktrees.page"
+            case .portals: "openclaw.portals.page"
+            }
+        }
+    }
+
+    /// The Cloud workers page's three views.
+    enum WorkersView: String, CaseIterable, Identifiable {
+        case profiles, pool, snapshots
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .profiles: "Profiles"
+            case .pool: "Pool"
+            case .snapshots: "Snapshots"
+            }
+        }
+    }
+
+    /// What a machine last reported about itself (`system.info` for the gateway host, `hostStats` for a node).
+    struct MachineStats: Hashable {
+        var load1: Double?
+        var loads: [Double] = []
+        var cores: Int?
+        var memUsed: Double?
+        var memTotal: Double?
+        var diskAvailable: Double?
+        var diskTotal: Double?
+        var updatedAtMs: Double?
+    }
+
+    struct StatSample: Hashable {
+        var at: Double
+        var load: Double?
+        var memUsed: Double?
+        var diskAvailable: Double?
+    }
+
+    struct Machine: Identifiable, Hashable {
+        enum Kind: Hashable { case host, worker, node }
+        var id: String
+        var name: String
+        var kind: Kind
+        var status: String
+        var online: Bool
+        var platform: String
+        var identifier: String
+        var capabilities: [String]
+        var attachedCount: Int
+        var stats: MachineStats?
+
+        var kindWord: String {
+            switch kind {
+            case .host: "Gateway host"
+            case .worker: "Worker"
+            case .node: "Paired node"
+            }
+        }
+
+        var hasDesktop: Bool { capabilities.contains { $0.lowercased().contains("desktop") } }
+    }
+
+    /// One cloud worker profile as the gateway's config holds it (`cloudWorkers.profiles.<id>`).
+    struct ConfigProfile: Identifiable, Hashable {
+        var id: String
+        var providerId: String
+        var install: String
+        var backend: String
+        var target: String
+        var machineClass: String
+        var ttl: String
+        var idleTimeout: String
+        var setup: String
+        /// auto | on | off
+        var warmImage: String
+        var readyWorkers: String
+        var suspendAfter: String
+        var desktop: Bool
+    }
+
+    /// A profile as the Profiles view lists it: from the config, from what the gateway advertises, or both.
+    struct ProfileRow: Identifiable, Hashable {
+        var id: String
+        var advertised: Bool
+        var readyWorkers: Int?
+        var config: ConfigProfile?
+    }
+
+    struct ProfileDraft: Identifiable, Hashable {
+        let id = UUID()
+        /// The profile being edited; nil for a new one.
+        var originalId: String?
+        var profileId = ""
+        var backend = ""
+        var target = ""
+        var machineClass = ""
+        var ttl = "8h"
+        var idleTimeout = "45m"
+        var setup = ""
+        var warmImage = "auto"
+        var readyWorkers = ""
+        var suspendAfter = ""
+        var desktop = false
+    }
+
+    struct RepoDefault: Identifiable, Hashable {
+        var id: String { repository }
+        var repository: String
+        var profileId: String
+    }
+
+    struct RepoDraft: Identifiable, Hashable {
+        let id = UUID()
+        var original: RepoDefault?
+        var repository = ""
+        var profileId = ""
+    }
+
+    struct RetentionPolicy: Hashable {
+        var refreshAfter = "24h"
+        var retainUnused = "14d"
+        var keepPrevious = false
+    }
+
+    /// A prepared worker waiting in the ready pool.
+    struct PoolWorker: Identifiable, Hashable {
+        var id: String
+        var project: String
+        var profileId: String
+        /// reserve | build
+        var purpose: String
+        /// ready | preparing | releasing | attention
+        var state: String
+        var label: String
+        var ageMs: Double?
+        var expiresAtMs: Double?
+        var expired: Bool
+        var error: String?
     }
 
     struct DiskRow: Identifiable, Hashable {
@@ -48,6 +201,7 @@ final class OpenClawSystemsWorktreesModel {
         var platform: String
         var connected: Bool
         var statsText: String?
+        var stats: MachineStats?
     }
 
     struct EnvItem: Identifiable, Hashable {
@@ -57,6 +211,7 @@ final class OpenClawSystemsWorktreesModel {
         var status: String
         var platform: String?
         var attachedCount: Int
+        var capabilities: [String] = []
     }
 
     struct WorkerProfileRow: Identifiable, Hashable {
@@ -73,6 +228,18 @@ final class OpenClawSystemsWorktreesModel {
         var pinned: Bool
         var held: Bool
         var allocationCount: Int
+        var profileId = ""
+        var projectLabel: String?
+        var isProject = false
+        var createdAtMs: Double?
+        var lastDemandAtMs: Double?
+        var baseCommit: String?
+        var runtimeDigest: String?
+        var capturePhase: String?
+        var retiring = false
+        var previousCheckpointId: String?
+        var previousCreatedAtMs: Double?
+        var previousPinned = false
     }
 
     struct ProjectItem: Identifiable, Hashable {
@@ -100,6 +267,8 @@ final class OpenClawSystemsWorktreesModel {
     @ObservationIgnored let account: GatewayAccount
 
     var tab: Tab
+    /// Opened as its own page (Portals today): no family tabs at the top.
+    @ObservationIgnored let standalone: Bool
     var handshake: OpenClawHandshakeInfo?
     var loading = false
     var busy = false
@@ -124,21 +293,50 @@ final class OpenClawSystemsWorktreesModel {
     var backupSchedules: [OpenClawSystemsSupport.BackupSchedule] = []
     var storageLocations: [OpenClawSystemsSupport.StorageLocation] = []
     var probeResults: [String: String] = [:]
+    var hostStats: MachineStats?
+    var hostSampledAt: Date?
+    var desktopSetupState: String?
+    var selectedMachineId = "gateway"
+    var showStats = true
+    var showingMachineDetails = false
+    var machineQuery = ""
+    var statHistory: [String: [StatSample]] = [:]
 
     // Cloud Workers & Crabbox
     var environments: [EnvItem] = []
     var workerProfiles: [WorkerProfileRow] = []
-    var preparedPoolSummary: String?
+    var workersView: WorkersView = .profiles
+    var poolKnown = false
+    var poolMaxTotal: Int?
+    var poolReservedCount = 0
+    var poolWorkers: [PoolWorker] = []
+    var configLoaded = false
+    var configProfiles: [ConfigProfile] = []
+    var repoDefaults: [RepoDefault] = []
+    var poolLimitDraft = ""
+    var retention = RetentionPolicy()
+    var retentionDraft = RetentionPolicy()
+    var showingRetention = false
+    var profileEditor: ProfileDraft?
+    var repoEditor: RepoDraft?
+    var confirmDeleteProfile: ProfileRow?
+    var confirmDeleteRepo: RepoDefault?
     var crabboxImages: [CrabboxImageRow] = []
     var crabboxLegacyLeases: [String] = []
     var confirmDestroyWorker: EnvItem?
     var confirmDeleteImage: CrabboxImageRow?
+    /// Roll back asks first, as on the web page.
+    var confirmRollbackImage: CrabboxImageRow?
     var showingPrepareSheet = false
     var prepareProfileId = ""
     var prepareProjectPath = ""
 
     // Worktrees & Projects
     var worktrees: [OpenClawSystemsSupport.WorktreeRecord] = []
+    /// `lastActiveAt` per worktree id (the list is drawn newest first, as on the web page).
+    var worktreeLastActive: [String: Double] = [:]
+    /// What the last clean-up did: a result, not an error.
+    var gcSummary: String?
     var projects: [ProjectItem] = []
     var observedProjects: [ProjectItem] = []
     var confirmRemoveWorktree: OpenClawSystemsSupport.WorktreeRecord?
@@ -161,7 +359,9 @@ final class OpenClawSystemsWorktreesModel {
 
     // Portals
     var portals: [OpenClawSystemsSupport.PortalRecord] = []
-    var previewingPortal: OpenClawSystemsSupport.PortalRecord?
+    var selectedPortalId: String?
+    var portalReloadNonce = 0
+    var portalsUnsupported = false
     var showingOpenPortal = false
     var portalPortDraft = "3000"
     var portalTitleDraft = ""
@@ -172,6 +372,7 @@ final class OpenClawSystemsWorktreesModel {
         self.client = client
         self.account = account
         self.tab = initialTab
+        self.standalone = initialTab != .systems
     }
 
     var isAdmin: Bool { handshake?.hasScope("operator.admin") ?? false }
@@ -206,7 +407,9 @@ final class OpenClawSystemsWorktreesModel {
             nodeVersion = info["nodeVersion"]?.string ?? ""
             cpuCount = info["cpuCount"]?.int ?? 0
             lanAddress = RosterText.trimmed(info["lanAddress"])
-            if let load = info["loadAvg"]?.array?.compactMap(\.double), !load.isEmpty {
+            hostStats = Self.parseStats(info)
+            hostSampledAt = Date()
+            if let load = (info["loadAvg"]?.array ?? info["loadAverage"]?.array)?.compactMap(\.double), !load.isEmpty {
                 loadAvgText = load.prefix(3).map { String(format: "%.2f", $0) }.joined(separator: " / ")
             }
             if let up = info["uptimeMs"]?.double, up > 0 {
@@ -221,10 +424,15 @@ final class OpenClawSystemsWorktreesModel {
                 memUsedText = "\(fmt.string(fromByteCount: Int64(used))) / \(fmt.string(fromByteCount: Int64(total)))"
             }
             disks = (info["disks"]?.array ?? []).compactMap { d in
-                guard let mount = RosterText.trimmed(d["mount"]) else { return nil }
-                let pct = d["usedPercent"]?.double ?? 0
-                let free = d["freeBytes"]?.double.map { fmt.string(fromByteCount: Int64($0)) } ?? "?"
-                let tot = d["totalBytes"]?.double.map { fmt.string(fromByteCount: Int64($0)) } ?? "?"
+                guard let mount = RosterText.trimmed(d["mount"]) ?? RosterText.trimmed(d["path"]) else { return nil }
+                let freeBytes = d["freeBytes"]?.double ?? d["availableBytes"]?.double
+                let totalBytes = d["totalBytes"]?.double
+                var pct = d["usedPercent"]?.double ?? 0
+                if d["usedPercent"] == nil, let freeBytes, let totalBytes, totalBytes > 0 {
+                    pct = max(0, min(100, (totalBytes - freeBytes) / totalBytes * 100))
+                }
+                let free = freeBytes.map { fmt.string(fromByteCount: Int64($0)) } ?? "?"
+                let tot = totalBytes.map { fmt.string(fromByteCount: Int64($0)) } ?? "?"
                 return DiskRow(mount: mount, usedPercent: pct, summary: "\(free) free of \(tot)")
             }
         } catch let err where !OpenClawErrors.isUnknownMethod(err) {
@@ -248,7 +456,8 @@ final class OpenClawSystemsWorktreesModel {
                     name: RosterText.trimmed(n["displayName"]) ?? id,
                     platform: n["platform"]?.string ?? "node",
                     connected: n["connected"]?.bool ?? false,
-                    statsText: stats
+                    statsText: stats,
+                    stats: Self.parseStats(n["hostStats"])
                 )
             }
         }
@@ -275,6 +484,107 @@ final class OpenClawSystemsWorktreesModel {
                     encrypted: l["encrypted"]?.bool ?? false
                 )
             }
+        }
+        recordStatSamples()
+    }
+
+    // MARK: Machines
+
+    static func parseStats(_ value: JSONValue?) -> MachineStats? {
+        guard let value, value.object != nil else { return nil }
+        let loads = (value["loadAverage"]?.array ?? value["loadAvg"]?.array ?? []).compactMap(\.double)
+        let total = value["memoryTotalBytes"]?.double ?? value["memTotal"]?.double
+        let free = value["memoryFreeBytes"]?.double ?? value["memFree"]?.double
+        var available = value["diskAvailableBytes"]?.double
+        var diskTotal = value["diskTotalBytes"]?.double
+        if available == nil, let first = value["disks"]?.array?.first {
+            available = first["availableBytes"]?.double ?? first["freeBytes"]?.double
+            diskTotal = first["totalBytes"]?.double
+        }
+        var used: Double?
+        if let total, let free, total > 0 { used = max(0, total - free) }
+        let stats = MachineStats(
+            load1: loads.first,
+            loads: Array(loads.prefix(3)),
+            cores: value["cpuCount"]?.int,
+            memUsed: used,
+            memTotal: total,
+            diskAvailable: available,
+            diskTotal: diskTotal,
+            updatedAtMs: value["updatedAtMs"]?.double
+        )
+        if stats.load1 == nil, stats.memTotal == nil, stats.diskAvailable == nil { return nil }
+        return stats
+    }
+
+    static func statusWord(_ status: String) -> (word: String, online: Bool) {
+        switch status.lowercased() {
+        case "available", "running", "ready", "online", "idle": ("Online", true)
+        case "starting": ("Starting", true)
+        case "stopping": ("Stopping", false)
+        case "error": ("Error", false)
+        default: ("Offline", false)
+        }
+    }
+
+    /// The gateway host first, then workers, then paired nodes (the machine picker's order).
+    var machines: [Machine] {
+        let host = environments.first { $0.type == "local" }
+        var out: [Machine] = [Machine(
+            id: "gateway",
+            name: machineName.isEmpty ? "Gateway host" : machineName,
+            kind: .host,
+            status: "Online",
+            online: true,
+            platform: arch.isEmpty ? osLabel : "\(osLabel) (\(arch))",
+            identifier: host?.id ?? "gateway",
+            capabilities: host?.capabilities ?? [],
+            attachedCount: 0,
+            stats: hostStats
+        )]
+        for env in environments where env.type == "worker" {
+            let state = Self.statusWord(env.status)
+            out.append(Machine(
+                id: env.id, name: env.label, kind: .worker, status: state.word, online: state.online,
+                platform: env.platform ?? "", identifier: env.id, capabilities: env.capabilities,
+                attachedCount: env.attachedCount, stats: nil
+            ))
+        }
+        for node in companionNodes {
+            let env = environments.first { $0.id == "node:\(node.id)" }
+            out.append(Machine(
+                id: "node:\(node.id)", name: node.name, kind: .node,
+                status: node.connected ? "Online" : "Offline", online: node.connected,
+                platform: node.platform, identifier: node.id, capabilities: env?.capabilities ?? [],
+                attachedCount: env?.attachedCount ?? 0, stats: node.stats
+            ))
+        }
+        return out
+    }
+
+    var selectedMachine: Machine {
+        let all = machines
+        return all.first { $0.id == selectedMachineId } ?? all[0]
+    }
+
+    /// When a machine's figures were taken.
+    func sampledAt(_ machine: Machine) -> Date? {
+        if machine.kind == .host { return hostSampledAt }
+        return machine.stats?.updatedAtMs.map { Date(timeIntervalSince1970: $0 / 1000) }
+    }
+
+    private func recordStatSamples() {
+        let now = Date().timeIntervalSince1970 * 1000
+        let all = machines
+        let known = Set(all.map(\.id))
+        statHistory = statHistory.filter { known.contains($0.key) }
+        for machine in all {
+            guard let stats = machine.stats else { continue }
+            let at = machine.kind == .host ? now : (stats.updatedAtMs ?? now)
+            var samples = statHistory[machine.id] ?? []
+            if let last = samples.last, at <= last.at { continue }
+            samples.append(StatSample(at: at, load: stats.load1, memUsed: stats.memUsed, diskAvailable: stats.diskAvailable))
+            statHistory[machine.id] = Array(samples.suffix(120))
         }
     }
 
@@ -316,6 +626,13 @@ final class OpenClawSystemsWorktreesModel {
     // MARK: Workers & Crabbox
 
     func loadWorkersAndCrabbox() async {
+        await loadEnvironments()
+        await loadCrabboxImages()
+        await loadCloudConfig()
+    }
+
+    /// `environments.list` alone: what the Pool view asks for again every 10 seconds.
+    func loadEnvironments() async {
         do {
             let env = try await client.openClawNativeRequest("environments.list", params: .object([
                 "includeDesktopSetup": .bool(true),
@@ -327,6 +644,7 @@ final class OpenClawSystemsWorktreesModel {
                 if type == "local", let ds = e["desktopSetup"]?.object {
                     desktopSetupAvailable = ds["supported"]?.bool ?? true
                     desktopSetupEnabled = ds["enabled"]?.bool ?? false
+                    desktopSetupState = RosterText.trimmed(ds["state"])
                 }
                 let fallbackLabel = RosterText.trimmed(e["displayName"]) ?? RosterText.trimmed(e["label"]) ?? id
                 return EnvItem(
@@ -335,7 +653,8 @@ final class OpenClawSystemsWorktreesModel {
                     type: type,
                     status: e["status"]?.string ?? "unknown",
                     platform: RosterText.trimmed(e["platform"]),
-                    attachedCount: e["worker"]?["attachedSessionIds"]?.array?.count ?? 0
+                    attachedCount: e["worker"]?["attachedSessionIds"]?.array?.count ?? 0,
+                    capabilities: (e["capabilities"]?.array ?? []).compactMap(\.string)
                 )
             }
             workerProfiles = (env["profiles"]?.array ?? []).compactMap { p in
@@ -346,17 +665,74 @@ final class OpenClawSystemsWorktreesModel {
                     readyWorkers: p["readyWorkers"]?.int ?? 0
                 )
             }
-            if let pool = env["preparedPool"]?.object {
-                let ready = pool["ready"]?.int ?? pool["readyCount"]?.int ?? 0
-                let preparing = pool["preparing"]?.int ?? pool["preparingCount"]?.int ?? 0
-                preparedPoolSummary = "\(ready) ready · \(preparing) preparing"
-            } else {
-                preparedPoolSummary = nil
-            }
+            applyPreparedPool(env)
         } catch let err where !OpenClawErrors.isUnknownMethod(err) {
             if tab == .workers { errorMessage = OpenClawErrors.message(for: err) }
         } catch {}
+    }
 
+    /// The ready pool, read the way the web page reads it: prepared workers nobody has taken yet.
+    private func applyPreparedPool(_ env: JSONValue) {
+        guard let pool = env["preparedPool"], pool.object != nil else {
+            poolKnown = false
+            poolMaxTotal = nil
+            poolReservedCount = 0
+            poolWorkers = []
+            return
+        }
+        poolKnown = true
+        poolMaxTotal = pool["maxTotal"]?.int
+        let reserved = Set((pool["reservedEnvironmentIds"]?.array ?? []).compactMap(\.string))
+        poolReservedCount = reserved.count
+        let now = Date().timeIntervalSince1970 * 1000
+        poolWorkers = (env["environments"]?.array ?? []).compactMap { e in
+            guard let id = e["id"]?.string, let worker = e["worker"], worker.object != nil,
+                  let details = e["preparation"]?["details"], details.object != nil else { return nil }
+            let workerState = worker["state"]?.string ?? ""
+            guard workerState != "destroyed" else { return nil }
+            let attached = worker["attachedSessionIds"]?.array?.count ?? 0
+            let unconsumed = details["consumedAtMs"]?.double == nil
+            guard reserved.contains(id) || (unconsumed && attached == 0) else { return nil }
+            let status = e["status"]?.string ?? ""
+            let expires = details["expiresAtMs"]?.double
+            let expired = expires.map { $0 <= now } ?? false
+            let state: String
+            if status == "error" {
+                state = "attention"
+            } else if worker["destroyRequestedAtMs"]?.double != nil || status == "stopping" {
+                state = "releasing"
+            } else if expired || status == "unavailable" {
+                state = "attention"
+            } else if workerState == "ready" {
+                state = "ready"
+            } else if status == "starting" {
+                state = "preparing"
+            } else {
+                state = "attention"
+            }
+            let label: String
+            switch state {
+            case "releasing": label = "Releasing"
+            case "ready": label = "Ready"
+            case "preparing": label = "Preparing"
+            default: label = expired ? "Expired" : "Needs attention"
+            }
+            return PoolWorker(
+                id: id,
+                project: RosterText.trimmed(details["project"]?["label"]) ?? "Unknown project",
+                profileId: RosterText.trimmed(worker["profileId"]) ?? "",
+                purpose: e["preparation"]?["purpose"]?.string ?? "",
+                state: state,
+                label: label,
+                ageMs: worker["ageMs"]?.double,
+                expiresAtMs: expires,
+                expired: expired,
+                error: RosterText.trimmed(worker["error"])
+            )
+        }
+    }
+
+    func loadCrabboxImages() async {
         if isAdmin && supports("crabbox.images.list") {
             do {
                 let cb = try await client.openClawNativeRequest("crabbox.images.list", params: .object([:]), timeout: .seconds(15))
@@ -371,7 +747,19 @@ final class OpenClawSystemsWorktreesModel {
                         state: img["state"]?.string ?? "ready",
                         pinned: img["pinned"]?.bool ?? false,
                         held: img["held"]?.bool ?? false,
-                        allocationCount: img["allocationCount"]?.int ?? 0
+                        allocationCount: img["allocationCount"]?.int ?? 0,
+                        profileId: RosterText.trimmed(img["profileId"]) ?? "",
+                        projectLabel: RosterText.trimmed(img["projectLabel"]),
+                        isProject: RosterText.trimmed(img["projectKey"]) != nil,
+                        createdAtMs: img["createdAtMs"]?.double,
+                        lastDemandAtMs: img["lastDemandAtMs"]?.double,
+                        baseCommit: RosterText.trimmed(img["baseCommit"]),
+                        runtimeDigest: RosterText.trimmed(img["runtimeIdentity"]?["nodeBootstrapSha256"]).map { String($0.prefix(12)) },
+                        capturePhase: RosterText.trimmed(img["capture"]?["phase"]),
+                        retiring: cpId.isEmpty ? false : RosterText.trimmed(img["retirement"]?["checkpointId"]) == cpId,
+                        previousCheckpointId: RosterText.trimmed(img["previous"]?["checkpointId"]),
+                        previousCreatedAtMs: img["previous"]?["createdAtMs"]?.double,
+                        previousPinned: img["previous"]?["pinned"]?.bool ?? false
                     )
                 }
                 crabboxLegacyLeases = (cb["legacyLeases"]?.array ?? []).compactMap { RosterText.trimmed($0["selector"]) }
@@ -444,16 +832,18 @@ final class OpenClawSystemsWorktreesModel {
         } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
+    /// Restores the image's previous checkpoint as the current one (the checkpoint the web page sends).
     func rollbackCrabboxImage(_ img: CrabboxImageRow) async {
-        guard isAdmin, !img.checkpointId.isEmpty else { return }
+        confirmRollbackImage = nil
+        guard isAdmin, let previous = img.previousCheckpointId, !previous.isEmpty else { return }
         busy = true; errorMessage = nil; noticeMessage = nil; defer { busy = false }
         do {
             _ = try await client.openClawNativeRequest(
                 "crabbox.images.rollback",
-                params: OpenClawSystemsSupport.buildCrabboxCheckpointParams(checkpointId: img.checkpointId),
+                params: OpenClawSystemsSupport.buildCrabboxCheckpointParams(checkpointId: previous),
                 timeout: .seconds(30)
             )
-            noticeMessage = "Rolled back warm image \(img.checkpointId.prefix(12))."
+            noticeMessage = "Rolled back to snapshot \(previous.prefix(12))."
             await loadWorkersAndCrabbox()
         } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
@@ -487,12 +877,276 @@ final class OpenClawSystemsWorktreesModel {
         } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
 
+    // MARK: Cloud worker settings (the gateway's config: `cloudWorkers.*`, as the web page writes them)
+
+    /// Profiles, repository defaults and the pool limit can be changed: an administrator with the config loaded.
+    var canManageCloud: Bool { isAdmin && configLoaded }
+
+    /// Config profiles first (by id), then profiles the gateway advertises that the config does not hold.
+    var profileRows: [ProfileRow] {
+        var rows = configProfiles.map { profile in
+            let live = workerProfiles.first { $0.id == profile.id }
+            return ProfileRow(id: profile.id, advertised: live != nil, readyWorkers: live?.readyWorkers, config: profile)
+        }
+        for live in workerProfiles where !rows.contains(where: { $0.id == live.id }) {
+            rows.append(ProfileRow(id: live.id, advertised: true, readyWorkers: live.readyWorkers, config: nil))
+        }
+        return rows
+    }
+
+    func loadCloudConfig() async {
+        guard isAdmin else { return }
+        guard let snap = try? await OpenClawConfigPatcher.fetch(client: client, timeout: .seconds(12)) else { return }
+        let config = snap.effectiveConfig
+        let cloud = config["cloudWorkers"]
+        configProfiles = (cloud?["profiles"]?.object ?? [:]).compactMap { id, value -> ConfigProfile? in
+            guard value.object != nil else { return nil }
+            let settings = value["settings"]
+            func text(_ key: String) -> String { RosterText.trimmed(settings?[key]) ?? "" }
+            let warm: String = switch settings?["warmImage"]?.bool {
+            case .some(true): "on"
+            case .some(false): "off"
+            case .none: "auto"
+            }
+            return ConfigProfile(
+                id: id,
+                providerId: RosterText.trimmed(value["provider"]) ?? "",
+                install: value["install"]?.string == "npm" ? "npm" : "bundle",
+                backend: text("provider"),
+                target: text("target"),
+                machineClass: text("class"),
+                ttl: text("ttl"),
+                idleTimeout: text("idleTimeout"),
+                setup: text("setup"),
+                warmImage: warm,
+                readyWorkers: value["readyWorkers"]?.int.map(String.init) ?? "",
+                suspendAfter: RosterText.trimmed(value["suspendAfter"]) ?? "",
+                desktop: settings?["desktop"]?.bool == true
+            )
+        }
+        .sorted { $0.id < $1.id }
+        repoDefaults = (cloud?["projectProfiles"]?.object ?? [:]).compactMap { repository, value in
+            value.string.map { RepoDefault(repository: repository, profileId: $0) }
+        }
+        .sorted { $0.repository < $1.repository }
+        poolLimitDraft = cloud?["preparedPool"]?["maxTotal"]?.int.map(String.init) ?? ""
+        let warm = config["plugins"]?["entries"]?["crabbox"]?["config"]?["warmImages"]
+        retention = RetentionPolicy(
+            refreshAfter: warm?["refreshAfter"]?.string ?? "24h",
+            retainUnused: warm?["retainUnused"]?.string ?? "14d",
+            keepPrevious: warm?["keepPrevious"]?.int == 1
+        )
+        configLoaded = true
+    }
+
+    /// One merge patch to the gateway's config, on a fresh hash (the call `enableHostDesktop` makes).
+    private func patchCloudConfig(_ patch: JSONValue, note: String, success: String) async -> Bool {
+        guard isAdmin else {
+            errorMessage = "Administrator access is required to manage cloud worker profiles."
+            return false
+        }
+        busy = true; errorMessage = nil; noticeMessage = nil; defer { busy = false }
+        do {
+            let snap = try await OpenClawConfigPatcher.fetch(client: client, timeout: .seconds(12))
+            _ = try await OpenClawConfigPatcher.patch(client: client, patchObject: patch, note: note, baseHash: snap.hash)
+            noticeMessage = success
+            await loadCloudConfig()
+            await loadEnvironments()
+            return true
+        } catch {
+            errorMessage = OpenClawErrors.message(for: error)
+            return false
+        }
+    }
+
+    func savePoolLimit() async {
+        let text = poolLimitDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.isEmpty, Int(text) == nil || !text.allSatisfy(\.isNumber) {
+            errorMessage = "Enter a whole number for the prepared pool, or leave it empty for the default."
+            return
+        }
+        let value: JSONValue = Int(text).map { .number(Double($0)) } ?? .null
+        _ = await patchCloudConfig(
+            .object(["cloudWorkers": .object(["preparedPool": .object(["maxTotal": value])])]),
+            note: "cloud workers: update repository defaults or prepared pool",
+            success: "Saved the prepared pool."
+        )
+    }
+
+    func draft(for profile: ConfigProfile) -> ProfileDraft {
+        ProfileDraft(
+            originalId: profile.id, profileId: profile.id, backend: profile.backend, target: profile.target,
+            machineClass: profile.machineClass, ttl: profile.ttl.isEmpty ? "8h" : profile.ttl,
+            idleTimeout: profile.idleTimeout.isEmpty ? "45m" : profile.idleTimeout, setup: profile.setup,
+            warmImage: profile.warmImage, readyWorkers: profile.readyWorkers, suspendAfter: profile.suspendAfter,
+            desktop: profile.desktop
+        )
+    }
+
+    /// What is wrong with a profile draft, in plain words; nil when it can be saved.
+    func problem(in draft: ProfileDraft) -> String? {
+        let id = draft.profileId
+        let idOK = id.range(of: "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", options: .regularExpression) != nil
+        if !idOK { return "The profile ID needs letters, numbers, dashes or underscores, and must start with a letter or number." }
+        if draft.originalId == nil, configProfiles.contains(where: { $0.id == id }) { return "A profile with this ID already exists." }
+        if let original = draft.originalId, !configProfiles.contains(where: { $0.id == original }) { return "This profile is no longer in the config." }
+        if draft.backend.trimmingCharacters(in: .whitespaces).isEmpty { return "Enter the Crabbox backend." }
+        if draft.target.count > 64 { return "The operating system is too long." }
+        if draft.warmImage == "on", !draft.target.isEmpty, draft.target != "linux" { return "Warm images need the linux operating system." }
+        let machineClass = draft.machineClass.trimmingCharacters(in: .whitespaces)
+        if machineClass.isEmpty || machineClass.count > 128 { return "Enter the machine class." }
+        let duration = "^\\+?((\\d+(\\.\\d*)?|\\.\\d+)(ns|us|ms|s|m|h))+$"
+        for (name, value) in [("Max lifetime", draft.ttl), ("Idle stop", draft.idleTimeout)] {
+            let text = value.trimmingCharacters(in: .whitespaces)
+            let valid = text.range(of: duration, options: .regularExpression) != nil && text.contains(where: { $0.isNumber && $0 != "0" })
+            if !valid { return "\(name) needs a duration such as 8h or 45m." }
+        }
+        let ready = draft.readyWorkers.trimmingCharacters(in: .whitespaces)
+        if !ready.isEmpty, Int(ready) == nil || !ready.allSatisfy(\.isNumber) { return "Ready workers needs a whole number." }
+        let suspend = draft.suspendAfter.trimmingCharacters(in: .whitespaces)
+        if !suspend.isEmpty, suspend.range(of: "^\\d+(\\.\\d+)?(ms|s|m|h|d)$", options: .regularExpression) == nil {
+            return "Suspend after needs a duration such as 30m."
+        }
+        return nil
+    }
+
+    /// Adds or changes a profile. Keys this sheet does not show (setup environment, binary) are left as they are.
+    func saveProfile(_ draft: ProfileDraft) async -> Bool {
+        if let problem = self.problem(in: draft) {
+            errorMessage = problem
+            return false
+        }
+        let id = draft.originalId ?? draft.profileId
+        let existing = configProfiles.first { $0.id == id }
+        func optional(_ text: String) -> JSONValue {
+            let cut = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return cut.isEmpty ? .null : .string(cut)
+        }
+        let settings: [String: JSONValue] = [
+            "provider": .string(draft.backend.trimmingCharacters(in: .whitespaces)),
+            "target": optional(draft.target),
+            "class": .string(draft.machineClass.trimmingCharacters(in: .whitespaces)),
+            "ttl": .string(draft.ttl.trimmingCharacters(in: .whitespaces)),
+            "idleTimeout": .string(draft.idleTimeout.trimmingCharacters(in: .whitespaces)),
+            "setup": optional(draft.setup),
+            "warmImage": draft.warmImage == "auto" ? .null : .bool(draft.warmImage == "on"),
+            "desktop": draft.desktop ? .bool(true) : .null,
+        ]
+        let ready = draft.readyWorkers.trimmingCharacters(in: .whitespaces)
+        let provider = existing.map { $0.providerId.isEmpty ? "crabbox" : $0.providerId } ?? "crabbox"
+        let profile: [String: JSONValue] = [
+            "provider": .string(provider),
+            "install": .string(existing?.install == "npm" ? "npm" : "bundle"),
+            "readyWorkers": Int(ready).map { .number(Double($0)) } ?? .null,
+            "suspendAfter": optional(draft.suspendAfter),
+            "settings": .object(settings),
+        ]
+        let saved = await patchCloudConfig(
+            .object(["cloudWorkers": .object(["profiles": .object([id: .object(profile)])])]),
+            note: "cloud workers: update profile",
+            success: draft.originalId == nil ? "Added profile \(id)." : "Saved profile \(id)."
+        )
+        if saved { profileEditor = nil }
+        return saved
+    }
+
+    /// Removes a profile, and the repository defaults that point at it (as the web page does).
+    func deleteProfile(_ row: ProfileRow) async {
+        confirmDeleteProfile = nil
+        guard configProfiles.contains(where: { $0.id == row.id }) else {
+            errorMessage = "This profile is no longer in the config."
+            return
+        }
+        var cloud: [String: JSONValue] = ["profiles": .object([row.id: .null])]
+        let orphans = repoDefaults.filter { $0.profileId == row.id }
+        if !orphans.isEmpty {
+            cloud["projectProfiles"] = .object(Dictionary(uniqueKeysWithValues: orphans.map { ($0.repository, JSONValue.null) }))
+        }
+        _ = await patchCloudConfig(.object(["cloudWorkers": .object(cloud)]), note: "cloud workers: delete profile", success: "Deleted profile \(row.id).")
+    }
+
+    /// `host/owner/repo`, lower case: how the config names a repository.
+    static func repositoryIdentity(_ raw: String) -> String? {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if text.hasPrefix("git@") {
+            text = String(text.dropFirst(4)).replacingOccurrences(of: ":", with: "/")
+        } else if let scheme = text.range(of: "://") {
+            text = String(text[scheme.upperBound...])
+            if let at = text.firstIndex(of: "@"), let slash = text.firstIndex(of: "/"), at < slash {
+                text = String(text[text.index(after: at)...])
+            }
+        }
+        if text.hasSuffix(".git") { text = String(text.dropLast(4)) }
+        let parts = text.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        guard parts.count >= 3, let host = parts.first, host.contains(".") || host == "localhost" else { return nil }
+        if parts.contains(where: { $0 == "." || $0 == ".." || $0.contains("\\") || $0.contains(" ") }) { return nil }
+        return parts.joined(separator: "/").lowercased()
+    }
+
+    func saveRepository(_ draft: RepoDraft) async -> Bool {
+        guard let repository = Self.repositoryIdentity(draft.repository) else {
+            errorMessage = "Enter a repository such as github.com/example/storefront."
+            return false
+        }
+        guard configProfiles.contains(where: { $0.id == draft.profileId }) else {
+            errorMessage = "Choose a profile for this repository."
+            return false
+        }
+        if repository != draft.original?.repository, repoDefaults.contains(where: { $0.repository == repository }) {
+            errorMessage = "This repository already has a default profile."
+            return false
+        }
+        var entries: [String: JSONValue] = [repository: .string(draft.profileId)]
+        if let old = draft.original?.repository, old != repository { entries[old] = .null }
+        let saved = await patchCloudConfig(
+            .object(["cloudWorkers": .object(["projectProfiles": .object(entries)])]),
+            note: "cloud workers: update repository defaults or prepared pool",
+            success: "Saved the default profile for \(repository)."
+        )
+        if saved { repoEditor = nil }
+        return saved
+    }
+
+    func deleteRepository(_ repo: RepoDefault) async {
+        confirmDeleteRepo = nil
+        let saved = await patchCloudConfig(
+            .object(["cloudWorkers": .object(["projectProfiles": .object([repo.repository: .null])])]),
+            note: "cloud workers: update repository defaults or prepared pool",
+            success: "Removed the default profile for \(repo.repository)."
+        )
+        if saved { repoEditor = nil }
+    }
+
+    func saveRetention() async {
+        let draft = retentionDraft
+        let fields = [draft.refreshAfter, draft.retainUnused].map { $0.trimmingCharacters(in: .whitespaces) }
+        guard fields.allSatisfy({ !$0.isEmpty }) else {
+            errorMessage = "Enter both durations, such as 24h and 14d."
+            return
+        }
+        let warm: [String: JSONValue] = [
+            "refreshAfter": .string(fields[0]),
+            "retainUnused": .string(fields[1]),
+            "keepPrevious": .number(draft.keepPrevious ? 1 : 0),
+        ]
+        let patch: JSONValue = .object(["plugins": .object(["entries": .object(["crabbox": .object(["config": .object(["warmImages": .object(warm)])])])])])
+        if await patchCloudConfig(patch, note: "cloud workers: update snapshot retention policy", success: "Saved the retention policy.") {
+            showingRetention = false
+        }
+    }
+
     // MARK: Worktrees & Projects
 
     func loadWorktreesAndProjects() async {
         do {
             let wt = try await client.openClawNativeRequest("worktrees.list", params: .object([:]), timeout: .seconds(15))
             worktrees = OpenClawSystemsSupport.parseWorktrees(wt)
+            var active: [String: Double] = [:]
+            for record in wt["worktrees"]?.array ?? [] {
+                if let id = RosterText.trimmed(record["id"]), let at = record["lastActiveAt"]?.double { active[id] = at }
+            }
+            worktreeLastActive = active
         } catch let err where !OpenClawErrors.isUnknownMethod(err) {
             if tab == .worktrees { errorMessage = OpenClawErrors.message(for: err) }
         } catch {}
@@ -531,16 +1185,33 @@ final class OpenClawSystemsWorktreesModel {
         let root = wtRepoRoot.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !root.isEmpty else { return }
         if let res = try? await client.openClawNativeRequest("worktrees.branches", params: .object(["repoRoot": .string(root)]), timeout: .seconds(15)) {
+            // The base branch may stay empty ("Remote default"); the branches only feed the suggestions.
             wtBranches = (res["branches"]?.array ?? []).compactMap { RosterText.trimmed($0["name"]) }
-            if wtBaseRefDraft.isEmpty, let def = RosterText.trimmed(res["defaultBranch"]) ?? wtBranches.first {
-                wtBaseRefDraft = def
-            }
+        } else {
+            wtBranches = []
         }
+    }
+
+    /// Active and restorable worktrees in one list, newest activity first.
+    var sortedWorktrees: [OpenClawSystemsSupport.WorktreeRecord] {
+        worktrees.sorted { (worktreeLastActive[$0.id] ?? 0) > (worktreeLastActive[$1.id] ?? 0) }
+    }
+
+    /// Opens or closes the New worktree rows at the top of the card.
+    func toggleCreateWorktree() {
+        guard isAdmin else { return }
+        showingCreateWorktree.toggle()
+        if showingCreateWorktree { Task { await loadBranchesForWorktreeRepo() } }
+    }
+
+    func openSession(_ key: String) {
+        guard !key.isEmpty else { return }
+        NotificationHub.shared.openChat?(key, nil)
     }
 
     func createWorktree() async {
         let root = wtRepoRoot.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !root.isEmpty else { return }
+        guard isAdmin, !root.isEmpty else { return }
         busy = true; errorMessage = nil; noticeMessage = nil; defer { busy = false }
         var params: [String: JSONValue] = ["repoRoot": .string(root)]
         let name = wtNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -551,7 +1222,7 @@ final class OpenClawSystemsWorktreesModel {
             _ = try await client.openClawNativeRequest("worktrees.create", params: .object(params), timeout: .seconds(30))
             showingCreateWorktree = false
             wtNameDraft = ""
-            noticeMessage = "Created git worktree."
+            noticeMessage = "Created worktree."
             await loadWorktreesAndProjects()
         } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
@@ -590,16 +1261,13 @@ final class OpenClawSystemsWorktreesModel {
 
     func gcWorktrees() async {
         guard isAdmin else { return }
-        busy = true; errorMessage = nil; noticeMessage = nil; defer { busy = false }
+        busy = true; errorMessage = nil; noticeMessage = nil; gcSummary = nil; defer { busy = false }
         do {
             let res = try await client.openClawNativeRequest("worktrees.gc", params: .object([:]), timeout: .seconds(30))
             let gc = OpenClawSystemsSupport.parseWorktreesGcResult(res)
-            let summary = "GC finished: \(gc.removedCount) removed, \(gc.orphansDeleted) orphans deleted, \(gc.snapshotsPruned) snapshots pruned, \(gc.protectedCount) protected."
-            if !gc.issues.isEmpty {
-                errorMessage = "\(summary) Issues: \(gc.issues.prefix(2).joined(separator: "; "))"
-            } else {
-                noticeMessage = summary
-            }
+            let summary = "Clean up finished: \(gc.removedCount) removed, \(gc.orphansDeleted) orphans deleted, \(gc.snapshotsPruned) snapshots pruned, \(gc.protectedCount) protected."
+            // A result, not an error: it shows as a plain note above the card.
+            gcSummary = gc.issues.isEmpty ? summary : "\(summary) Issues: \(gc.issues.prefix(2).joined(separator: "; "))"
             await loadWorktreesAndProjects()
         } catch { errorMessage = OpenClawErrors.message(for: error) }
     }
@@ -677,9 +1345,18 @@ final class OpenClawSystemsWorktreesModel {
         do {
             let pt = try await client.openClawNativeRequest("portal.list", params: .object([:]), timeout: .seconds(15))
             portals = OpenClawSystemsSupport.parsePortals(pt)
+            portalsUnsupported = false
+            // Keep the selection while its portal lives; otherwise show the first one.
+            if !portals.contains(where: { $0.id == selectedPortalId }) { selectedPortalId = portals.first?.id }
         } catch let err where !OpenClawErrors.isUnknownMethod(err) {
             if tab == .portals { errorMessage = OpenClawErrors.message(for: err) }
-        } catch {}
+        } catch {
+            portalsUnsupported = true
+        }
+    }
+
+    var selectedPortal: OpenClawSystemsSupport.PortalRecord? {
+        portals.first { $0.id == selectedPortalId } ?? portals.first
     }
 
     func openNewPortal() async {
@@ -713,673 +1390,97 @@ final class OpenClawSystemsWorktreesModel {
     }
 }
 
+
+// MARK: - The family's root
+
+/// One of four pages (Systems, Cloud workers, Worktrees, Portals), each laid out once from the look kit.
 struct OpenClawSystemsWorktreesView: View {
     @Bindable var model: OpenClawSystemsWorktreesModel
 
     var body: some View {
-        List {
-            Section {
-                HQSegmentedPicker("View", options: OpenClawSystemsWorktreesModel.Tab.allCases.map { ($0.rawValue, $0) }, selection: $model.tab)
-                    .labelsHidden()
-            }
-
-            if let notice = model.noticeMessage {
-                Section {
-                    Label(notice, systemImage: "checkmark.circle.fill").font(Font.hq(.footnote)).foregroundStyle(Color.hqGreen)
-                }
-            }
-            if let err = model.errorMessage {
-                Section {
-                    Label(err, systemImage: "exclamationmark.triangle.fill").font(Font.hq(.footnote)).foregroundStyle(Color.hqRed)
-                }
-            }
-
-            switch model.tab {
-            case .systems: systemsTab
-            case .workers: workersTab
-            case .worktrees: worktreesTab
-            case .portals: portalsTab
-            }
-        }
-        .listStyle(.insetGrouped)
-        .hqGroupedPage()
-        .refreshable { await model.loadAll() }
-        .onOpenClawEvents(client: model.client, matching: ["portal.changed", "node.hostStats", "node.presence"]) { ev in
-            if ev.name == "portal.changed" {
-                await model.loadPortals()
-            } else {
-                await model.loadSystemsAndBackups()
-            }
-        }
-        .sheet(item: $model.previewingPortal) { portal in
-            NavigationStack {
-                Group {
-                    if let raw = portal.authenticatedUrl, let url = URL(string: raw) {
-                        OpenClawAuthenticatedWebSurface(
-                            title: portal.title,
-                            url: url,
-                            headers: model.client.openClawHTTPHeaders,
-                            allowExternalOpen: false
-                        )
-                    } else {
-                        VStack(spacing: 12) {
-                            Image(systemName: "lock.shield").font(Font.hq(.largeTitle)).foregroundStyle(Color.hqOrange)
-                            Text("Write access (operator.write) is required to view authenticated portal previews.")
-                                .font(Font.hq(.subheadline))
-                                .foregroundStyle(Color.hqLabel2)
-                                .multilineTextAlignment(.center)
-                        }
-                        .padding(24)
-                    }
-                }
-                .navigationTitle(portal.title)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { model.previewingPortal = nil } }
-                }
-            }
-        }
-        .sheet(isPresented: $model.showingOpenPortal) {
-            NavigationStack {
-                Form {
-                    Section("Open Local Port Preview") {
-                        TextField("Port (e.g. 3000)", text: $model.portalPortDraft).keyboardType(.numberPad)
-                        TextField("Title (optional)", text: $model.portalTitleDraft)
-                        TextField("Path (starts with /)", text: $model.portalPathDraft)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                    }
-                }
-                .hqGroupedPage()
-                .navigationTitle("Open Portal")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.showingOpenPortal = false } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Open") { Task { await model.openNewPortal() } }.disabled(model.busy)
-                    }
-                }
-            }
-        }
-        .sheet(isPresented: $model.showingPrepareSheet) {
-            NavigationStack {
-                Form {
-                    Section("Prepare Warm Snapshot") {
-                        Picker("Profile", selection: $model.prepareProfileId) {
-                            ForEach(model.workerProfiles) { p in Text(p.label).tag(p.id) }
-                        }
-                        TextField("Project Path (e.g. /Users/me/app)", text: $model.prepareProjectPath)
-                            .font(Font.hqSystem(.body, design: .monospaced))
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                    }
-                }
-                .hqGroupedPage()
-                .navigationTitle("Prepare Snapshot")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.showingPrepareSheet = false } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Prepare") { Task { await model.prepareWorkerSnapshot() } }
-                            .disabled(model.prepareProfileId.isEmpty || model.prepareProjectPath.isEmpty || model.busy)
-                    }
-                }
-            }
-        }
-        .sheet(isPresented: $model.showingCreateWorktree) {
-            NavigationStack {
-                Form {
-                    Section("Repository & Branch") {
-                        TextField("Repository Root", text: $model.wtRepoRoot)
-                            .font(Font.hqSystem(.caption, design: .monospaced))
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                        Button("Load Branches") { Task { await model.loadBranchesForWorktreeRepo() } }
-                        if !model.wtBranches.isEmpty {
-                            Picker("Base Branch", selection: $model.wtBaseRefDraft) {
-                                ForEach(model.wtBranches, id: \.self) { b in Text(b).tag(b) }
-                            }
-                        } else {
-                            TextField("Base ref (optional, e.g. main)", text: $model.wtBaseRefDraft)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                        }
-                        TextField("Worktree name (optional)", text: $model.wtNameDraft)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                    }
-                }
-                .hqGroupedPage()
-                .navigationTitle("New Worktree")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.showingCreateWorktree = false } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Create") { Task { await model.createWorktree() } }
-                            .disabled(model.wtRepoRoot.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy)
-                    }
-                }
-                .task { await model.loadBranchesForWorktreeRepo() }
-            }
-        }
-        .sheet(isPresented: $model.showingAddProject) {
-            NavigationStack {
-                Form {
-                    HQSegmentedPicker("Source", options: model.isAdmin ? [
-                        ("Git URL", 0),
-                        ("Local Path", 1),
-                        ("GitHub Search", 2),
-                    ] : [
-                        ("Git URL", 0),
-                        ("GitHub Search", 2),
-                    ], selection: $model.addProjectMode)
-                    .labelsHidden()
-
-                    if model.addProjectMode == 0 {
-                        Section("Clone Git URL") {
-                            TextField("https://github.com/org/repo.git", text: $model.gitUrlDraft)
-                                .font(Font.hqSystem(.body, design: .monospaced))
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                            TextField("Display name (optional)", text: $model.projectNameDraft)
-                        }
-                    } else if model.addProjectMode == 1 {
-                        Section("Register Existing Local Repo") {
-                            TextField("/Users/me/Projects/repo", text: $model.localPathDraft)
-                                .font(Font.hqSystem(.body, design: .monospaced))
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                            TextField("Display name (optional)", text: $model.projectNameDraft)
-                        }
-                    } else {
-                        Section("Search Remote Repositories") {
-                            HStack {
-                                TextField("Query (e.g. hermes)", text: $model.remoteSearchQuery)
-                                    .autocorrectionDisabled()
-                                    .textInputAutocapitalization(.never)
-                                Button("Search") { Task { await model.searchRemoteProjects() } }
-                                    .disabled(model.busy)
-                            }
-                            ForEach(model.remoteSearchResults) { repo in
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(repo.name).font(Font.hq(.subheadline).weight(.medium))
-                                        if let desc = repo.description {
-                                            Text(desc).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(2)
-                                        }
-                                    }
-                                    Spacer()
-                                    Button("Add") { Task { await model.addProjectByGitUrl(repo.gitUrl, name: repo.name) } }
-                                        .buttonStyle(.borderedProminent).font(Font.hq(.caption))
-                                }
-                            }
-                        }
-                    }
-                }
-                .hqGroupedPage()
-                .navigationTitle("Add Project")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.showingAddProject = false } }
-                    if model.addProjectMode != 2 {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button(model.addProjectMode == 0 ? "Add" : "Register") {
-                                if model.addProjectMode == 0 {
-                                    Task { await model.addProjectByGitUrl() }
-                                } else {
-                                    Task { await model.registerLocalProject() }
-                                }
-                            }
-                            .disabled(model.busy)
-                        }
-                    }
-                }
-            }
-        }
-        .confirmationDialog(
-            "Destroy cloud worker \"\(model.confirmDestroyWorker?.label ?? "")\"?",
-            isPresented: Binding(get: { model.confirmDestroyWorker != nil }, set: { if !$0 { model.confirmDestroyWorker = nil } }),
-            titleVisibility: .visible
-        ) {
-            if let env = model.confirmDestroyWorker {
-                Button("Destroy Worker", role: .destructive) { Task { await model.destroyWorker(env) } }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
-        .confirmationDialog(
-            "Delete Crabbox warm image?",
-            isPresented: Binding(get: { model.confirmDeleteImage != nil }, set: { if !$0 { model.confirmDeleteImage = nil } }),
-            titleVisibility: .visible
-        ) {
-            if let img = model.confirmDeleteImage {
-                Button("Delete Image", role: .destructive) { Task { await model.deleteCrabboxImage(img) } }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
-        .confirmationDialog(
-            "Remove worktree \"\(model.confirmRemoveWorktree?.name ?? "")\"?",
-            isPresented: Binding(get: { model.confirmRemoveWorktree != nil }, set: { if !$0 { model.confirmRemoveWorktree = nil } }),
-            titleVisibility: .visible
-        ) {
-            if let wt = model.confirmRemoveWorktree {
-                Button("Remove Worktree", role: .destructive) { Task { await model.removeWorktree(wt, force: false) } }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
-        .alert(
-            "Snapshot Failed — Uncommitted Changes Will Be Lost",
-            isPresented: Binding(get: { model.forceRemovePrompt != nil }, set: { if !$0 { model.forceRemovePrompt = nil } })
-        ) {
-            if let prompt = model.forceRemovePrompt {
-                Button("Force Remove (Discard Changes)", role: .destructive) {
-                    Task { await model.removeWorktree(prompt.worktree, force: true) }
-                }
-            }
-            Button("Keep Worktree", role: .cancel) {}
-        } message: {
-            Text("Removing \"\(model.forceRemovePrompt?.worktree.name ?? "")\" stopped because snapshot backup failed: \(model.forceRemovePrompt?.snapshotError ?? "unknown error"). Force-removing permanently discards uncommitted changes.")
-        }
-        .confirmationDialog(
-            "Remove project \"\(model.confirmRemoveProject?.displayName ?? "")\"?",
-            isPresented: Binding(get: { model.confirmRemoveProject != nil }, set: { if !$0 { model.confirmRemoveProject = nil } }),
-            titleVisibility: .visible
-        ) {
-            if let p = model.confirmRemoveProject {
-                Button("Remove from Registry Only", role: .destructive) {
-                    model.deleteProjectCheckout = false
-                    Task { await model.removeProject(p) }
-                }
-                Button("Remove & Delete Local Checkout", role: .destructive) {
-                    model.deleteProjectCheckout = true
-                    Task { await model.removeProject(p) }
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
-        .confirmationDialog(
-            "Close portal \"\(model.confirmClosePortal?.title ?? "")\"?",
-            isPresented: Binding(get: { model.confirmClosePortal != nil }, set: { if !$0 { model.confirmClosePortal = nil } }),
-            titleVisibility: .visible
-        ) {
-            if let p = model.confirmClosePortal {
-                Button("Close Portal", role: .destructive) { Task { await model.closePortal(p) } }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
-    }
-
-    // MARK: Systems Tab
-
-    @ViewBuilder
-    private var systemsTab: some View {
-        Section {
-            if !model.machineName.isEmpty { LabeledContent("Host", value: model.machineName) }
-            if !model.osLabel.isEmpty { LabeledContent("OS", value: model.arch.isEmpty ? model.osLabel : "\(model.osLabel) (\(model.arch))") }
-            if model.cpuCount > 0 { LabeledContent("CPUs", value: "\(model.cpuCount)") }
-            if !model.loadAvgText.isEmpty { LabeledContent("Load Avg (1/5/15m)", value: model.loadAvgText) }
-            if !model.memUsedText.isEmpty { LabeledContent("Memory", value: model.memUsedText) }
-            if !model.uptimeText.isEmpty { LabeledContent("Uptime", value: model.uptimeText) }
-            if let lan = model.lanAddress { LabeledContent("LAN Address", value: lan) }
-            if !model.nodeVersion.isEmpty { LabeledContent("Runtime", value: model.nodeVersion) }
-            if model.desktopSetupAvailable {
-                LabeledContent("Host Desktop", value: model.desktopSetupEnabled ? "Enabled" : "Disabled")
-                if !model.desktopSetupEnabled && model.isAdmin {
-                    Button("Enable Host Desktop") { Task { await model.enableHostDesktop() } }.disabled(model.busy)
-                }
-            }
-        } header: { HQSectionLabel { Text("Gateway Host") } }
-
-        if !model.disks.isEmpty {
-            Section {
-                ForEach(model.disks) { d in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(d.mount).font(Font.hqSystem(.footnote, design: .monospaced))
-                            Spacer()
-                            Text(String(format: "%.0f%% used", d.usedPercent)).font(Font.hq(.caption)).foregroundStyle(d.usedPercent > 90 ? Color.hqRed : Color.hqLabel2)
-                        }
-                        ProgressView(value: min(100, max(0, d.usedPercent)), total: 100)
-                            .tint(d.usedPercent > 90 ? Color.hqRed : Color.hqTint)
-                        Text(d.summary).font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel3)
-                    }
-                }
-            } header: { HQSectionLabel { Text("Disks") } }
-        }
-
-        if !model.companionNodes.isEmpty {
-            Section {
-                ForEach(model.companionNodes) { n in
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text(n.name).font(Font.hq(.body).weight(.medium))
-                            Spacer()
-                            Text(n.connected ? "Online" : "Offline")
-                                .font(Font.hq(.caption))
-                                .foregroundStyle(n.connected ? Color.hqGreen : Color.hqLabel3)
-                        }
-                        Text(n.statsText ?? n.platform).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                    }
-                }
-            } header: { HQSectionLabel { Text("Companion Nodes") } }
-        }
-
-        Section {
-            if model.backups.isEmpty {
-                Text("No backup targets configured.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.backups) { bk in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(bk.target).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                            Spacer()
-                            if bk.pushFailed {
-                                Text("Push Failed").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqOrange)
-                            } else {
-                                Text(bk.status.capitalized)
-                                    .font(Font.hq(.caption).weight(.semibold))
-                                    .foregroundStyle(bk.status == "ok" ? Color.hqGreen : Color.hqRed)
-                            }
-                        }
-                        Text("\(bk.kind)\(bk.namespace.map { " · \($0)" } ?? "")")
-                            .font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                        if let ms = bk.createdAtMs {
-                            let d = Date(timeIntervalSince1970: Double(ms) / 1000.0)
-                            let sizeNote = bk.storedBytes.map { " · \(ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file))" } ?? ""
-                            Text("Latest: \(d.formatted(.relative(presentation: .named)))\(sizeNote)")
-                                .font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel3)
-                        }
-                        if let err = bk.error {
-                            Text(err).font(Font.hq(.caption)).foregroundStyle(Color.hqRed)
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-            }
-        } header: { HQSectionLabel { Text("Backups") } }
-
-        if !model.backupSchedules.isEmpty {
-            Section {
-                ForEach(model.backupSchedules) { s in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(s.target) (\(s.mode))").font(Font.hq(.subheadline))
-                            if let next = s.nextRunAtMs {
-                                let d = Date(timeIntervalSince1970: Double(next) / 1000.0)
-                                Text("Next run \(d.formatted(.relative(presentation: .named)))").font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel3)
-                            }
-                        }
-                        Spacer()
-                        Text(s.enabled ? "Enabled" : "Paused")
-                            .font(Font.hq(.caption))
-                            .foregroundStyle(s.enabled ? Color.hqGreen : Color.hqLabel3)
-                    }
-                }
-            } header: { HQSectionLabel { Text("Backup Schedules") } }
-        }
-
-        if !model.storageLocations.isEmpty {
-            Section {
-                ForEach(model.storageLocations) { loc in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(loc.name).font(Font.hq(.body).weight(.medium))
-                                Text("\(loc.provider)\(loc.encrypted ? " · encrypted" : "")\(loc.displayTarget.map { " · \($0)" } ?? "")")
-                                    .font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                            }
-                            Spacer()
-                            Button("Probe") { Task { await model.probeStorageLocation(loc.name) } }
-                                .buttonStyle(.bordered).font(Font.hq(.caption)).disabled(model.busy)
-                        }
-                        if let res = model.probeResults[loc.name] {
-                            Text(res).font(Font.hqSystem(.caption2, design: .monospaced)).foregroundStyle(Color.hqTint)
-                        }
-                    }
-                }
-            } header: { HQSectionLabel { Text("Storage Locations") } }
-        }
-    }
-
-    // MARK: Workers & Crabbox Tab
-
-    @ViewBuilder
-    private var workersTab: some View {
-        if let pool = model.preparedPoolSummary {
-            Section { LabeledContent("Prepared Pool", value: pool) }
-        }
-
-        if !model.workerProfiles.isEmpty {
-            Section {
-                ForEach(model.workerProfiles) { prof in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(prof.label).font(Font.hq(.body).weight(.medium))
-                            Text("\(prof.id) · \(prof.readyWorkers) ready").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                        }
-                        Spacer()
-                        if model.isAdmin {
-                            Button("Launch") { Task { await model.createWorker(profileId: prof.id) } }
-                                .buttonStyle(.bordered).font(Font.hq(.caption)).disabled(model.busy)
-                        }
-                    }
-                }
-                if model.isAdmin {
-                    Button("Prepare Warm Snapshot…") {
-                        if model.prepareProfileId.isEmpty { model.prepareProfileId = model.workerProfiles.first?.id ?? "" }
-                        model.showingPrepareSheet = true
-                    }
-                }
-            } header: { HQSectionLabel { Text("Worker Profiles") } }
-        }
-
-        Section {
-            if model.environments.isEmpty {
-                Text("No worker environments reported.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.environments) { env in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(env.label).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                            Text("\(env.type) · \(env.status) · \(env.attachedCount) session(s)")
-                                .font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                        }
-                        Spacer()
-                        // Strictly gate Destroy on `type == "worker"` AND `isAdmin` (NEVER on `node` or `local`!).
-                        if model.isAdmin && OpenClawSystemsSupport.canDestroyEnvironment(type: env.type) {
-                            Button("Destroy", role: .destructive) { model.confirmDestroyWorker = env }
-                                .font(Font.hq(.caption)).disabled(model.busy)
-                        }
-                    }
-                }
-            }
-        } header: { HQSectionLabel { Text("Environments (\(model.environments.count))") } }
-
-        if model.isAdmin && model.supports("crabbox.images.list") {
-            Section {
-                if model.crabboxImages.isEmpty {
-                    Text("No warm Crabbox images cached.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+        page
+            .onOpenClawEvents(client: model.client, matching: ["portal.changed", "node.hostStats", "node.presence"]) { ev in
+                if ev.name == "portal.changed" {
+                    await model.loadPortals()
                 } else {
-                    ForEach(model.crabboxImages) { img in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(img.selector).font(Font.hq(.subheadline).weight(.semibold))
-                                Spacer()
-                                Text(img.pinned ? "Pinned" : (img.held ? "Held" : img.state))
-                                    .font(Font.hq(.caption))
-                                    .foregroundStyle(img.pinned ? Color.hqTint : Color.hqLabel2)
-                            }
-                            Text("\(img.checkpointId.prefix(16)) · \(img.allocationCount) allocation(s)")
-                                .font(Font.hqSystem(.caption2, design: .monospaced)).foregroundStyle(Color.hqLabel3)
-                            if !img.checkpointId.isEmpty {
-                                HStack(spacing: 8) {
-                                    Button(img.pinned ? "Unpin" : "Pin") { Task { await model.pinCrabboxImage(img, pinned: !img.pinned) } }
-                                        .buttonStyle(.bordered).font(Font.hq(.caption)).disabled(model.busy)
-                                    Button("Rollback") { Task { await model.rollbackCrabboxImage(img) } }
-                                        .buttonStyle(.bordered).font(Font.hq(.caption)).disabled(model.busy)
-                                    Button("Delete", role: .destructive) { model.confirmDeleteImage = img }
-                                        .buttonStyle(.bordered).font(Font.hq(.caption)).disabled(model.busy)
-                                }
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
+                    await model.loadSystemsAndBackups()
                 }
-                ForEach(model.crabboxLegacyLeases, id: \.self) { sel in
-                    HStack {
-                        Text("Stuck capture: \(sel)").font(Font.hq(.caption)).foregroundStyle(Color.hqOrange)
-                        Spacer()
-                        Button("Recover") { Task { await model.recoverCrabboxCapture(selector: sel) } }
-                            .buttonStyle(.bordered).font(Font.hq(.caption)).disabled(model.busy)
-                    }
-                }
-            } header: { HQSectionLabel { Text("Crabbox Warm Images") } }
-        }
+            }
     }
 
-    // MARK: Worktrees & Projects Tab
-
-    @ViewBuilder
-    private var worktreesTab: some View {
-        Section {
-            if model.activeWorktrees.isEmpty {
-                Text("No active git worktrees.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.activeWorktrees) { wt in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(wt.name).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                            Text("\(wt.branch)\(wt.baseRef.map { " ← \($0)" } ?? "") · \(wt.ownerKind)")
-                                .font(Font.hqSystem(.caption, design: .monospaced)).foregroundStyle(Color.hqLabel2)
-                            if let prot = wt.gcProtection {
-                                Text("GC protection: \(prot)").font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel3)
-                            }
-                        }
-                        Spacer()
-                        if model.isAdmin {
-                            Button("Remove", role: .destructive) { model.confirmRemoveWorktree = wt }
-                                .font(Font.hq(.caption)).disabled(model.busy)
-                        }
-                    }
-                }
-            }
-            if model.canWrite {
-                Button("New Git Worktree…") { model.showingCreateWorktree = true }
-            }
-            if model.isAdmin {
-                Button("Run Worktree Garbage Collection") { Task { await model.gcWorktrees() } }.disabled(model.busy)
-            }
-        } header: { HQSectionLabel { Text("Active Worktrees (\(model.activeWorktrees.count))") } }
-
-        if !model.removedWorktrees.isEmpty {
-            Section {
-                ForEach(model.removedWorktrees) { wt in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(wt.name).font(Font.hq(.body)).foregroundStyle(Color.hqLabel2)
-                            Text("Removed · \(wt.branch)").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel3)
-                        }
-                        Spacer()
-                        if model.isAdmin {
-                            Button("Restore") { Task { await model.restoreWorktree(wt) } }
-                                .buttonStyle(.bordered).font(Font.hq(.caption)).disabled(model.busy)
-                        }
-                    }
-                }
-            } header: { HQSectionLabel { Text("Removed & Restorable (\(model.removedWorktrees.count))") } }
+    @ViewBuilder private var page: some View {
+        switch model.tab {
+        case .systems: OCSystemsPage(model: model)
+        case .workers: OCCloudWorkersPage(model: model)
+        case .worktrees: OCWorktreesPage(model: model)
+        case .portals: OCPortalsPage(model: model)
         }
+    }
+}
 
-        Section {
-            if model.projects.isEmpty {
-                Text("No registered repositories.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.projects) { p in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(p.displayName).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
-                            Text(p.repoRoot ?? p.source).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
-                        }
-                        Spacer()
-                        if model.isAdmin {
-                            Button("Remove", role: .destructive) { model.confirmRemoveProject = p }
-                                .font(Font.hq(.caption)).disabled(model.busy)
-                        }
-                    }
-                }
-            }
-            if !model.observedProjects.isEmpty && model.isAdmin {
-                ForEach(model.observedProjects) { obs in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(obs.displayName).font(Font.hq(.subheadline))
-                            Text("Observed: \(obs.repoRoot ?? "")").font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel3).lineLimit(1)
-                        }
-                        Spacer()
-                        Button("Register") { Task { await model.registerLocalProject(path: obs.repoRoot, name: obs.displayName) } }
-                            .buttonStyle(.bordered).font(Font.hq(.caption)).disabled(model.busy)
-                    }
-                }
-            }
-            Button("Add or Register Project…") { model.showingAddProject = true }
-        } header: { HQSectionLabel { Text("Projects (\(model.projects.count))") } }
+/// The top of every page in the family: the tabs (only when the page was opened as Systems, which is still the one
+/// way in to Cloud workers and Worktrees), then the green and red notes.
+struct OCSystemsFamilyHeader: View {
+    @Bindable var model: OpenClawSystemsWorktreesModel
+
+    var body: some View {
+        if !model.standalone {
+            OCTabs(OpenClawSystemsWorktreesModel.Tab.allCases, selection: $model.tab, identifier: "openclaw.systems.tabs") { $0.title }
+        }
+        if let notice = model.noticeMessage {
+            OCNotice(notice, tone: .ok).accessibilityIdentifier("openclaw.systems.notice")
+        }
+        if let error = model.errorMessage {
+            OCNotice(error, tone: .bad).accessibilityIdentifier("openclaw.systems.error")
+        }
+    }
+}
+
+/// The red note inside a sheet (the page's own note is hidden behind it).
+struct OCSystemsSheetError: View {
+    var message: String?
+
+    var body: some View {
+        if let message { OCNotice(message, tone: .bad) }
+    }
+}
+
+extension View {
+    /// The room a hand-laid row takes inside `OCRows` (an `OCRow` brings its own).
+    func ocSystemsRowRoom() -> some View {
+        padding(.horizontal, dp(16)).padding(.vertical, dp(12)).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+@MainActor enum OCSystemsText {
+    /// "5 minutes ago", from epoch milliseconds.
+    static func ago(_ ms: Double?) -> String? {
+        guard let ms, ms > 0 else { return nil }
+        return Date(timeIntervalSince1970: ms / 1000).formatted(.relative(presentation: .named))
     }
 
-    // MARK: Portals Tab
+    static func ago(_ date: Date?) -> String? {
+        date.map { $0.formatted(.relative(presentation: .named)) }
+    }
 
-    @ViewBuilder
-    private var portalsTab: some View {
-        Section {
-            if model.canWrite {
-                Button {
-                    model.showingOpenPortal = true
-                } label: {
-                    Label("Open New Port Portal…", systemImage: "plus.circle")
-                        .font(Font.hq(.body))
-                        .foregroundStyle(Color.hqTint)
-                }
-            } else {
-                Text("Viewing authenticated portals and opening ports requires operator.write scope.")
-                    .font(Font.hq(.caption))
-                    .foregroundStyle(Color.hqLabel2)
-            }
-        }
+    static func bytes(_ value: Double?, style: ByteCountFormatter.CountStyle = .file) -> String {
+        guard let value else { return "?" }
+        return ByteCountFormatter.string(fromByteCount: Int64(value), countStyle: style)
+    }
 
-        Section {
-            if model.portals.isEmpty {
-                Text("No live agent web app portals running right now.")
-                    .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.portals) { portal in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(portal.title).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                // Display ONLY the stripped safe URL (NEVER expose `openclaw_portal` token in labels or copyable links!).
-                                Text(portal.displayUrl.isEmpty ? "Port \(portal.port)" : portal.displayUrl)
-                                    .font(Font.hqSystem(.caption, design: .monospaced))
-                                    .foregroundStyle(Color.hqLabel2)
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                            Text(":\(portal.port)").font(Font.hqSystem(.caption, design: .monospaced)).foregroundStyle(Color.hqLabel3)
-                        }
-                        if !portal.hasWriteAccess {
-                            Text("Read-only token: operator.write required for authenticated preview.")
-                                .font(Font.hq(.caption2)).foregroundStyle(Color.hqOrange)
-                        }
-                        HStack(spacing: 10) {
-                            if portal.authenticatedUrl != nil {
-                                Button("Preview") { model.previewingPortal = portal }
-                                    .buttonStyle(.borderedProminent).font(Font.hq(.caption))
-                            }
-                            if model.canWrite {
-                                Button("Close", role: .destructive) { model.confirmClosePortal = portal }
-                                    .buttonStyle(.bordered).font(Font.hq(.caption)).disabled(model.busy)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-        } header: { HQSectionLabel { Text("Active Portals (\(model.portals.count))") } }
+    /// "12m", "3h", "2d" from a span in milliseconds.
+    static func span(_ ms: Double?) -> String? {
+        guard let ms, ms >= 0 else { return nil }
+        let minutes = Int(ms / 60_000)
+        if minutes < 60 { return "\(max(minutes, 0))m" }
+        if minutes < 60 * 48 { return "\(minutes / 60)h" }
+        return "\(minutes / (60 * 24))d"
+    }
+
+    /// A home folder drawn as `~`.
+    static func shortPath(_ path: String) -> String {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard parts.count >= 2, parts[0] == "Users" || parts[0] == "home" else { return path }
+        return "~/" + parts.dropFirst(2).joined(separator: "/")
     }
 }

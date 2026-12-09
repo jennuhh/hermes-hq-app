@@ -1,8 +1,9 @@
-// Supporting sheets for OpenClaw Gateway Control:
-// 1. Pair Another Device QR Setup sheet (access-level bootstrapProfile picker, joinUrl, live countdown, setupStatus poll)
-// 2. Device Tokens & Details sheet (per-role Rotate with self-rotation A4 safety, Revoke, Rename)
-// 3. Node Detail sheet (`node.describe`, `node.rename`, hostStats, caps & commands)
-// 4. Update Run Detail & Failure Report 2-step preview/submit sheet (`update.runs.get`, `update.report`)
+// Supporting sheets for OpenClaw Gateway Control, drawn with the look kit (OpenClawLookKit.swift):
+// 1. Pair a device (setup type as four cards, Prefer remote URL, the QR + masked code + countdown in one card, the copy
+//    buttons, the main button pinned at the bottom; `device.pair.setupStatus` poll)
+// 2. Device details: one sheet for a device and its matching node (Device info, Tokens with per-role Rotate and
+//    Revoke and the self-rotation safety, Capabilities, Commands, `node.describe`, Edit alias, Remove…)
+// 3. Update Failure Report 2-step preview/submit sheet (`update.report`), unchanged
 
 import SwiftUI
 import UIKit
@@ -12,123 +13,34 @@ struct OpenClawSetupCodeSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var now = Date()
+    @State private var copied: String?
+
+    private typealias Profile = OpenClawDevicesUpdatesSupport.SetupProfile
+
+    private var remaining: Int? {
+        model.setupExpiresAtMs.map { max(0, Int((Double($0) / 1000.0) - now.timeIntervalSince1970)) }
+    }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    Picker("Access Level", selection: $model.setupProfile) {
-                        ForEach(OpenClawDevicesUpdatesSupport.SetupProfile.allCases) { p in
-                            Text(p.label).tag(p)
-                        }
-                    }
-                    if let warning = model.setupProfile.warning {
-                        Text(warning)
-                            .font(Font.hq(.caption))
-                            .foregroundStyle(model.setupProfile == .fullAdmin ? Color.hqOrange : Color.hqLabel2)
-                    }
-                    Toggle("Prefer Remote URL", isOn: $model.setupPreferRemoteUrl)
-                    Button(model.busy ? "Generating…" : (model.generatedSetupCode == nil ? "Generate Setup Code" : "Regenerate Setup Code")) {
-                        Task { await model.generateSetupCode() }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(model.busy || !model.isAdmin)
-                } header: {
-                    HQSectionLabel { Text("Bootstrap Access Profile") }
+            OCPage(maxWidth: 620) {
+                OCHint("Create a secure setup for a mobile app or node host.")
+                setupType
+                OCRows {
+                    OCToggleRow("Prefer remote URL", isOn: $model.setupPreferRemoteUrl)
                 }
-
-                if let status = model.setupStatus {
-                    if status.completed {
-                        Section {
-                            Label(
-                                "Paired \(status.displayName ?? status.deviceId ?? "new device")!",
-                                systemImage: "checkmark.circle.fill"
-                            )
-                            .font(Font.hq(.subheadline).weight(.semibold))
-                            .foregroundStyle(Color.hqGreen)
-                        }
-                    } else if status.deliveryUncertain {
-                        Section {
-                            Label(
-                                "Setup handoff status is uncertain; check Paired Devices to confirm whether the device joined.",
-                                systemImage: "exclamationmark.triangle.fill"
-                            )
-                            .font(Font.hq(.caption))
-                            .foregroundStyle(Color.hqOrange)
-                        }
-                    }
-                }
-
-                if model.setupAccessDowngraded {
-                    Section {
-                        Label("Gateway downgraded requested access profile based on server policy.", systemImage: "info.circle")
-                            .font(Font.hq(.caption))
-                            .foregroundStyle(Color.hqOrange)
-                    }
-                }
-
+                statusNotices
                 if model.generatedQRImage != nil || model.generatedSetupCode != nil {
-                    Section {
-                        if let img = model.generatedQRImage {
-                            HStack {
-                                Spacer()
-                                Image(uiImage: img)
-                                    .interpolation(.none)
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(width: 220, height: 220)
-                                    .padding(12)
-                                    .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
-                                Spacer()
-                            }
-                        }
-                        if let exp = model.setupExpiresAtMs {
-                            let rem = max(0, Int((Double(exp) / 1000.0) - now.timeIntervalSince1970))
-                            LabeledContent("Expires In", value: rem > 0 ? "\(rem / 60)m \(rem % 60)s" : "Expired")
-                        }
-                        if let code = model.generatedSetupCode {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Setup Code (masked for shoulder-surfing safety)")
-                                    .font(Font.hq(.caption))
-                                    .foregroundStyle(Color.hqLabel2)
-                                Text(String(code.prefix(12)) + "••••••••" + String(code.suffix(6)))
-                                    .font(Font.hqSystem(.caption, design: .monospaced))
-                                    .foregroundStyle(Color.hqLabel)
-                                HStack(spacing: 10) {
-                                    Button("Copy Setup Code") {
-                                        UIPasteboard.general.string = code
-                                        model.noticeMessage = "Copied setup code."
-                                    }
-                                    .buttonStyle(.borderedProminent)
-                                    .font(Font.hq(.caption))
-
-                                    if let join = model.generatedJoinUrl, !join.isEmpty {
-                                        Button("Copy Join URL") {
-                                            UIPasteboard.general.string = join
-                                            model.noticeMessage = "Copied join URL."
-                                        }
-                                        .buttonStyle(.bordered)
-                                        .font(Font.hq(.caption))
-                                    }
-                                }
-                            }
-                            if model.setupProfile == .node || model.setupProfile == .voiceNode {
-                                let pairArg = model.generatedJoinUrl ?? code
-                                Button("Copy Node CLI Command") {
-                                    UIPasteboard.general.string = "openclaw node run --pair \"\(pairArg)\""
-                                    model.noticeMessage = "Copied node pairing command."
-                                }
-                                .font(Font.hq(.caption))
-                            }
-                        }
-                    } header: {
-                        HQSectionLabel { Text("Pair Device") }
-                    }
+                    codeCard
                 }
+                if model.setupAccessDowngraded {
+                    OCNotice("The Gateway lowered the requested access to match its policy.", tone: .warn, systemImage: "shield")
+                }
+                if let copied { OCNotice(copied, tone: .ok) }
+                copyButtons
             }
-            .listStyle(.insetGrouped)
-            .hqGroupedPage()
-            .navigationTitle("Pair Another Device")
+            .safeAreaInset(edge: .bottom, spacing: 0) { mainButton }
+            .navigationTitle("Pair a device")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -150,263 +62,465 @@ struct OpenClawSetupCodeSheet: View {
             }
         }
     }
+
+    // MARK: Setup type
+
+    private var setupType: some View {
+        OCSection("Setup type") {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: dp(8), alignment: .top), GridItem(.flexible(), alignment: .top)], spacing: dp(8)) {
+                ForEach(Profile.allCases) { profile in
+                    typeCard(profile)
+                }
+            }
+        }
+    }
+
+    private func typeTitle(_ profile: Profile) -> String {
+        switch profile {
+        case .fullAdmin: "Full access (recommended)"
+        case .limited: "Limited access"
+        case .node: "Node host"
+        case .voiceNode: "Voice node"
+        }
+    }
+
+    private func typeHint(_ profile: Profile) -> String {
+        switch profile {
+        case .fullAdmin: "Device capabilities plus complete Gateway controls, including settings and upgrades."
+        case .limited: "Device capabilities, chat, and approvals without administrative controls."
+        case .node: "Connect a computer as a command and capability host."
+        case .voiceNode: "Pair a voice-only companion."
+        }
+    }
+
+    private func typeCard(_ profile: Profile) -> some View {
+        let chosen = model.setupProfile == profile
+        let shape = RoundedRectangle(cornerRadius: OCLook.radius(.control), style: .continuous)
+        return Button {
+            guard model.setupProfile != profile else { return }
+            Haptics.play(.selection)
+            model.setupProfile = profile
+        } label: {
+            VStack(alignment: .leading, spacing: dp(4)) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+                    Text(typeTitle(profile))
+                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel)
+                        .multilineTextAlignment(.leading)
+                    if profile == .voiceNode { OCChip("HQ", mono: true) }
+                }
+                Text(typeHint(profile))
+                    .font(Font.hq(.caption))
+                    .foregroundStyle(Color.hqLabel2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(dp(12))
+            .frame(maxWidth: .infinity, minHeight: dp(96), alignment: .topLeading)
+            .ocCardBack(.control, fill: chosen ? OCColor.accent.opacity(0.12) : nil)
+            .overlay { if chosen { shape.strokeBorder(OCColor.accent, lineWidth: dp(1.5)) } }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityIdentifier("openclaw.pair.type.\(profile.rawValue)")
+    }
+
+    // MARK: Notices
+
+    @ViewBuilder
+    private var statusNotices: some View {
+        if let status = model.setupStatus {
+            if status.completed {
+                OCNotice("Paired \(status.displayName ?? status.deviceId ?? "new device").", tone: .ok)
+            } else if status.deliveryUncertain {
+                OCNotice("Setup handoff status is uncertain; check Paired devices to confirm whether the device joined.", tone: .warn)
+            }
+        }
+        if model.generatedSetupCode != nil, remaining == 0 {
+            OCNotice("This setup link has expired. Create a new one.", tone: .warn)
+        }
+    }
+
+    // MARK: QR, code and countdown in one card
+
+    private var codeCard: some View {
+        OCCard {
+            HStack(alignment: .top, spacing: dp(14)) {
+                if let image = model.generatedQRImage {
+                    Image(uiImage: image)
+                        .interpolation(.none)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: dp(112), height: dp(112))
+                        .padding(dp(8))
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: OCLook.radius(.control), style: .continuous))
+                        .accessibilityLabel("OpenClaw mobile pairing QR code")
+                }
+                VStack(alignment: .leading, spacing: dp(6)) {
+                    OCLabel("Setup code")
+                    if let code = model.generatedSetupCode {
+                        Text(String(code.prefix(12)) + "••••••••" + String(code.suffix(6)))
+                            .font(OCLook.mono)
+                            .foregroundStyle(Color.hqLabel)
+                            .fixedSize(horizontal: false, vertical: true)
+                        OCHint("Masked so nobody can read it over your shoulder.")
+                    } else {
+                        OCHint("QR only. Scan it with the app.")
+                    }
+                    if let remaining {
+                        Label(
+                            remaining > 0 ? "Expires in \(remaining / 60):\(String(format: "%02d", remaining % 60))" : "Expired",
+                            systemImage: "clock"
+                        )
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(remaining > 0 ? Color.hqOrange : Color.hqRed)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    // MARK: Copy buttons
+
+    @ViewBuilder
+    private var copyButtons: some View {
+        if let code = model.generatedSetupCode {
+            HStack(spacing: dp(8)) {
+                Button {
+                    UIPasteboard.general.string = code
+                    model.noticeMessage = "Copied setup code."
+                    copied = "Copied setup code."
+                } label: {
+                    Label("Copy setup code", systemImage: "doc.on.doc")
+                }
+                .ocButton(fullWidth: true)
+
+                if let join = model.generatedJoinUrl, !join.isEmpty {
+                    Button {
+                        UIPasteboard.general.string = join
+                        model.noticeMessage = "Copied join URL."
+                        copied = "Copied join URL."
+                    } label: {
+                        Label("Copy join URL", systemImage: "link")
+                    }
+                    .ocButton(fullWidth: true)
+                }
+            }
+            if model.setupProfile == .node || model.setupProfile == .voiceNode {
+                let pairArg = model.generatedJoinUrl ?? code
+                Button {
+                    UIPasteboard.general.string = "openclaw node run --pair \"\(pairArg)\""
+                    model.noticeMessage = "Copied node pairing command."
+                    copied = "Copied node pairing command."
+                } label: {
+                    Label("Copy node CLI command", systemImage: "terminal")
+                }
+                .ocButton(fullWidth: true)
+            }
+        }
+    }
+
+    // MARK: The main button, pinned at the bottom
+
+    private var mainButton: some View {
+        Button(model.busy ? "Creating a secure setup code…" : (model.generatedSetupCode == nil ? "Create setup code" : "New code")) {
+            copied = nil
+            Task { await model.generateSetupCode() }
+        }
+        .ocButton(.primary, fullWidth: true)
+        .disabled(model.busy || !model.isAdmin)
+        .accessibilityIdentifier("openclaw.pair.create")
+        .frame(maxWidth: 620)
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(10))
+        .frame(maxWidth: .infinity)
+        .background(OCColor.page)
+    }
 }
 
-struct OpenClawDeviceDetailSheet: View {
+/// One machine in full: its pairing record and its node together (either may be missing).
+struct OpenClawDeviceDetailsSheet: View {
     @Bindable var model: OpenClawGatewayControlModel
-    let device: OpenClawGatewayControlModel.PairedDevice
+    let entry: OpenClawGatewayControlModel.DeviceEntry
     @Environment(\.dismiss) private var dismiss
 
     @State private var confirmRotateRole: String?
     @State private var confirmRevokeRole: String?
     @State private var confirmRemove = false
+    @State private var describedJSON: String?
+    @State private var width: CGFloat = 0
+    @State private var aliasOpen = false
+    @State private var aliasDraft = ""
+
+    /// The row as the list has it now (a rotate or a rename reloads the list under the sheet).
+    private var live: OpenClawGatewayControlModel.DeviceEntry { model.entry(id: entry.id) ?? entry }
+    private var device: OpenClawGatewayControlModel.PairedDevice? { live.device }
+    private var node: OpenClawGatewayControlModel.NodeRow? { live.node }
+    private var twoColumns: Bool { width > 700 }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    LabeledContent("Label", value: device.label)
-                    if device.isSelf {
-                        Label("This Device (current HQ session)", systemImage: "iphone.radiowaves.left.and.right")
-                            .font(Font.hq(.caption).weight(.semibold))
-                            .foregroundStyle(Color.hqTint)
+            OCPage(maxWidth: 1100) {
+                OpenClawGatewayBanners(notice: nil, error: model.errorMessage)
+                summary
+                if twoColumns {
+                    HStack(alignment: .top, spacing: dp(20)) {
+                        VStack(alignment: .leading, spacing: dp(16)) { infoSection; tokensSection; removeButton }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                        VStack(alignment: .leading, spacing: dp(16)) { capabilitiesSection; commandsSection; describeSection }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
                     }
-                    LabeledContent("Device ID") {
-                        Text(device.id)
-                            .font(Font.hqSystem(.caption2, design: .monospaced))
-                            .foregroundStyle(Color.hqLabel2)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    if let platform = device.platform { LabeledContent("Platform", value: platform) }
-                    if let ip = device.remoteIp { LabeledContent("Remote IP", value: ip) }
-                    LabeledContent("Status", value: device.connected ? "Connected" : "Offline")
-                    if model.canPair {
-                        Button("Rename Device…") {
-                            dismiss()
-                            model.renameDraft = device.label
-                            model.renamingDevice = device
-                        }
-                    }
-                } header: {
-                    HQSectionLabel { Text("Device Info") }
-                }
-
-                Section {
-                    if device.tokens.isEmpty {
-                        Text("No device tokens reported.")
-                            .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqLabel2)
-                    } else {
-                        ForEach(device.tokens) { tok in
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text(tok.role)
-                                        .font(Font.hq(.subheadline).weight(.semibold))
-                                        .foregroundStyle(Color.hqLabel)
-                                    Spacer()
-                                    Text(tok.isRevoked ? "Revoked" : "Active")
-                                        .font(Font.hq(.caption))
-                                        .foregroundStyle(tok.isRevoked ? Color.hqRed : Color.hqGreen)
-                                }
-                                if !tok.scopes.isEmpty {
-                                    Text("Scopes: \(tok.scopes.joined(separator: ", "))")
-                                        .font(Font.hqSystem(.caption2, design: .monospaced))
-                                        .foregroundStyle(Color.hqLabel2)
-                                }
-                                if model.canPair && !tok.isRevoked {
-                                    HStack(spacing: 10) {
-                                        Button("Rotate Token") { confirmRotateRole = tok.role }
-                                            .buttonStyle(.bordered)
-                                            .font(Font.hq(.caption))
-                                            .disabled(model.busy)
-
-                                        if !(device.isSelf && tok.role == "operator") {
-                                            Button("Revoke", role: .destructive) { confirmRevokeRole = tok.role }
-                                                .buttonStyle(.bordered)
-                                                .font(Font.hq(.caption))
-                                                .disabled(model.busy)
-                                        }
-                                    }
-                                    if device.isSelf && tok.role == "operator" {
-                                        Text("Rotating your own operator token automatically updates Keychain and reconnects. Revoking your own active operator token is disabled here to prevent lockout.")
-                                            .font(Font.hq(.caption2))
-                                            .foregroundStyle(Color.hqLabel3)
-                                    }
-                                }
-                            }
-                            .padding(.vertical, 4)
-                        }
-                    }
-                } header: {
-                    HQSectionLabel { Text("Device Tokens (\(device.tokens.count))") }
-                }
-
-                if model.canPair && !device.isSelf {
-                    Section {
-                        Button("Remove Paired Device", role: .destructive) {
-                            confirmRemove = true
-                        }
-                        .disabled(model.busy)
-                    }
+                } else {
+                    infoSection
+                    tokensSection
+                    capabilitiesSection
+                    commandsSection
+                    describeSection
+                    removeButton
                 }
             }
-            .listStyle(.insetGrouped)
-            .hqGroupedPage()
-            .navigationTitle(device.label)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .navigationTitle(live.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if model.canPair {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Edit alias") { editAlias() }
+                            .accessibilityIdentifier("openclaw.devices.details.alias")
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+            .task {
+                if node != nil { describedJSON = await model.describeNode(entry.id) }
+            }
+            // Edit alias opens over this sheet (closing this one first and presenting from the page drops the second
+            // sheet on iOS while the first is still going away).
+            .sheet(isPresented: $aliasOpen) {
+                OpenClawAliasSheet(name: live.name, draft: $aliasDraft, busy: model.busy, error: model.errorMessage) {
+                    aliasOpen = false
+                } onSave: { name in
+                    Task { await saveAlias(name) }
+                }
+            }
             .confirmationDialog(
-                "Rotate \(confirmRotateRole ?? "operator") token for \(device.label)?",
+                "Rotate \(confirmRotateRole ?? "operator") token for \(live.name)?",
                 isPresented: Binding(get: { confirmRotateRole != nil }, set: { if !$0 { confirmRotateRole = nil } }),
                 titleVisibility: .visible
             ) {
-                if let role = confirmRotateRole {
-                    Button("Rotate Token", role: .destructive) {
+                if let role = confirmRotateRole, let device {
+                    Button("Rotate", role: .destructive) {
                         confirmRotateRole = nil
                         Task { await model.rotateDeviceToken(device, role: role) }
                     }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                if device.isSelf && confirmRotateRole == "operator" {
+                if live.isSelf && confirmRotateRole == "operator" {
                     Text("The gateway will briefly disconnect this session and reconnect with the newly saved token.")
                 } else {
                     Text("The previous token for this role will be invalidated immediately.")
                 }
             }
             .confirmationDialog(
-                "Revoke \(confirmRevokeRole ?? "") token for \(device.label)?",
+                "Revoke the \(confirmRevokeRole ?? "") token?",
                 isPresented: Binding(get: { confirmRevokeRole != nil }, set: { if !$0 { confirmRevokeRole = nil } }),
                 titleVisibility: .visible
             ) {
-                if let role = confirmRevokeRole {
-                    Button("Revoke Token", role: .destructive) {
+                if let role = confirmRevokeRole, let device {
+                    Button("Revoke", role: .destructive) {
                         confirmRevokeRole = nil
                         Task { await model.revokeDeviceToken(device, role: role) }
                     }
                 }
                 Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This token stops working immediately and cannot be restored.")
             }
-            .confirmationDialog(
-                "Remove paired device \(device.label)?",
-                isPresented: $confirmRemove,
-                titleVisibility: .visible
-            ) {
-                Button("Remove Device", role: .destructive) {
+            .confirmationDialog("Remove \(live.name)?", isPresented: $confirmRemove, titleVisibility: .visible) {
+                Button("Remove", role: .destructive) {
+                    let target = live
                     Task {
-                        await model.removeDevice(device)
+                        await model.removeEntry(target)
                         dismiss()
                     }
                 }
                 Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This device must pair again before it can reconnect.")
             }
         }
     }
-}
 
-struct OpenClawNodeDetailSheet: View {
-    @Bindable var model: OpenClawGatewayControlModel
-    let node: OpenClawGatewayControlModel.NodeRow
-    @Environment(\.dismiss) private var dismiss
+    private func editAlias() {
+        aliasDraft = live.device?.label ?? live.node?.name ?? live.name
+        model.errorMessage = nil
+        aliasOpen = true
+    }
 
-    @State private var describedJSON: String?
-    @State private var renameDraft = ""
-    @State private var confirmRemove = false
+    /// The same calls the page's alias sheet makes (`device.pair.rename`, or `node.rename` for a node alone); the
+    /// alias sheet closes once the gateway took the new name.
+    private func saveAlias(_ name: String) async {
+        let target = live
+        if let device = target.device {
+            await model.renameDevice(device, to: name)
+        } else if let node = target.node {
+            await model.renameNode(node, to: name)
+        } else {
+            return
+        }
+        if model.errorMessage == nil { aliasOpen = false }
+    }
 
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    LabeledContent("Name", value: node.name)
-                    LabeledContent("Node ID", value: node.id)
-                    LabeledContent("Platform", value: node.platform)
-                    if let v = node.version { LabeledContent("Version", value: v) }
-                    LabeledContent("Status", value: node.connected ? "Connected" : "Offline")
-                    if let stats = node.hostStatsSummary {
-                        LabeledContent("Host Stats", value: stats)
-                    }
-                    if let slots = node.workerSlotsSummary {
-                        LabeledContent("Worker Slots", value: slots)
-                    }
-                } header: {
-                    HQSectionLabel { Text("Node Info") }
+    // MARK: Head line
+
+    private var summary: some View {
+        OCChipFlow {
+            if live.connected {
+                OCChip("connected", tone: .ok, dot: true)
+            } else {
+                OCChip("offline", dot: true)
+            }
+            if live.isSelf { OCChip("This device", systemImage: "iphone.radiowaves.left.and.right") }
+            let facts = ([live.platform, live.modelIdentifier].compactMap { $0 } + live.roles).joined(separator: " · ")
+            if !facts.isEmpty {
+                Text(facts).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+            }
+        }
+    }
+
+    // MARK: Device info
+
+    private var infoSection: some View {
+        OCSection("Device info") {
+            OCRows {
+                OCRow("Device ID", value: live.id, monoValue: true)
+                if let platform = [live.platform, live.version].compactMap({ $0 }).joined(separator: " · ").nilIfEmpty {
+                    OCRow("Platform", value: platform, monoValue: true)
                 }
-
-                if model.canPair {
-                    Section {
-                        TextField("Display Name", text: $renameDraft)
-                        Button("Save Node Name") {
-                            let next = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !next.isEmpty else { return }
-                            Task { await model.renameNode(node, to: next) }
-                        }
-                        .disabled(renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy)
-                    } header: {
-                        HQSectionLabel { Text("Rename Node") }
-                    }
+                if let ip = live.remoteIp {
+                    OCRow("Remote IP", value: ip, monoValue: true)
                 }
-
-                if !node.caps.isEmpty {
-                    Section {
-                        Text(node.caps.joined(separator: ", "))
-                            .font(Font.hqSystem(.caption, design: .monospaced))
-                            .foregroundStyle(Color.hqLabel2)
-                    } header: {
-                        HQSectionLabel { Text("Capabilities (\(node.caps.count))") }
-                    }
+                if !live.roles.isEmpty {
+                    OCRow("Approved access", value: live.roles.joined(separator: ", "))
                 }
-
-                if !node.commands.isEmpty {
-                    Section {
-                        Text(node.commands.joined(separator: ", "))
-                            .font(Font.hqSystem(.caption, design: .monospaced))
-                            .foregroundStyle(Color.hqLabel2)
-                    } header: {
-                        HQSectionLabel { Text("Commands (\(node.commands.count))") }
-                    }
+                OCRow("Status", value: live.connected ? "Connected" : "Offline")
+                if let stats = node?.hostStatsSummary {
+                    OCRow("Host stats", value: stats)
                 }
-
-                if let desc = describedJSON {
-                    Section {
-                        Text(desc)
-                            .font(Font.hqSystem(.caption2, design: .monospaced))
-                            .foregroundStyle(Color.hqLabel2)
-                            .textSelection(.enabled)
-                    } header: {
-                        HQSectionLabel { Text("node.describe") }
-                    }
+                if let slots = node?.workerSlotsSummary {
+                    OCRow("Worker slots", value: slots)
                 }
+            }
+        }
+    }
 
-                if model.canPair {
-                    Section {
-                        Button("Remove Node", role: .destructive) { confirmRemove = true }
-                            .disabled(model.busy)
+    // MARK: Tokens
+
+    @ViewBuilder
+    private var tokensSection: some View {
+        if let device {
+            OCSection("Tokens", count: device.tokens.count) {
+                if device.tokens.isEmpty {
+                    OCCard { OCHint("No device tokens reported.") }
+                } else {
+                    ForEach(device.tokens) { token in
+                        tokenCard(token, device: device)
                     }
                 }
             }
-            .listStyle(.insetGrouped)
-            .hqGroupedPage()
-            .navigationTitle(node.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+        }
+    }
+
+    private func tokenAge(_ token: OpenClawDevicesUpdatesSupport.DeviceTokenRow) -> String? {
+        guard let since = token.rotatedAtMs ?? token.createdAtMs, since > 0 else { return nil }
+        let seconds = Int(Date().timeIntervalSince1970 - Double(since) / 1000)
+        return "age \(OpenClawGatewayText.shortSpan(seconds: seconds))"
+    }
+
+    private func tokenCard(_ token: OpenClawDevicesUpdatesSupport.DeviceTokenRow,
+                           device: OpenClawGatewayControlModel.PairedDevice) -> some View {
+        let ownOperator = device.isSelf && token.role == "operator"
+        return OCCard(spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                Text(token.role)
+                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                OCChip(token.isRevoked ? "revoked" : "active", tone: token.isRevoked ? .neutral : .ok)
+                if let age = tokenAge(token) {
+                    Text(age).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+                }
+                Spacer(minLength: 0)
             }
-            .task {
-                renameDraft = node.name
-                describedJSON = await model.describeNode(node.id)
+            if !token.scopes.isEmpty {
+                Text(token.scopes.joined(separator: ", "))
+                    .font(Font.hqSystem(.caption, design: .monospaced))
+                    .foregroundStyle(Color.hqLabel2)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .confirmationDialog("Remove node \(node.name)?", isPresented: $confirmRemove, titleVisibility: .visible) {
-                Button("Remove Node", role: .destructive) {
-                    Task {
-                        await model.removeNode(node)
-                        dismiss()
+            if model.canPair && !token.isRevoked {
+                HStack(spacing: dp(8)) {
+                    Button("Rotate") { confirmRotateRole = token.role }
+                        .ocButton()
+                        .accessibilityLabel("Rotate \(token.role) token")
+                    if !ownOperator {
+                        Button("Revoke") { confirmRevokeRole = token.role }
+                            .ocButton(.danger)
+                            .accessibilityLabel("Revoke \(token.role) token")
                     }
                 }
-                Button("Cancel", role: .cancel) {}
+                .disabled(model.busy)
+                if ownOperator {
+                    OCHint("Rotating your own operator token automatically updates Keychain and reconnects. Revoking your own active operator token is disabled here to prevent lockout.")
+                }
             }
+        }
+    }
+
+    // MARK: Capabilities, commands, node.describe
+
+    @ViewBuilder
+    private var capabilitiesSection: some View {
+        if let caps = node?.caps, !caps.isEmpty {
+            OCSection("Capabilities", count: caps.count) {
+                OCCard { OpenClawCapabilityChips(caps: caps, showsUnknown: true) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var commandsSection: some View {
+        if let commands = node?.commands, !commands.isEmpty {
+            OCSection("Commands", count: commands.count) {
+                OCCode(commands.joined(separator: ", "))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var describeSection: some View {
+        if let describedJSON {
+            OCSection("node.describe") {
+                OCCode(describedJSON)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var removeButton: some View {
+        if model.canPair && !live.isSelf {
+            Button {
+                confirmRemove = true
+            } label: {
+                Label("Remove…", systemImage: "trash")
+            }
+            .ocButton(.danger)
+            .disabled(model.busy)
+            .accessibilityIdentifier("openclaw.devices.details.remove")
         }
     }
 }

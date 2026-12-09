@@ -504,94 +504,87 @@ final class OpenClawSessionWorkspaceModel {
 
 struct OpenClawSessionWorkspaceView: View {
     @Bindable var model: OpenClawSessionWorkspaceModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private var wide: Bool { sizeClass == .regular }
+
+    /// A phone opens a patch in a sheet; a wide pane shows it beside the file list.
+    private var diffSheet: Binding<OpenClawSessionWorkspaceModel.DiffFile?> {
+        Binding(get: { wide ? nil : model.selectedDiff }, set: { if $0 == nil { model.selectedDiff = nil } })
+    }
+
+    /// A phone opens a file in a sheet; a wide pane shows it beside the file list.
+    private var fileSheet: Binding<OpenClawSessionWorkspaceModel.OpenFileEditor?> {
+        Binding(get: { wide ? nil : model.openFile }, set: { if $0 == nil { model.openFile = nil } })
+    }
 
     var body: some View {
-        List {
-            Section {
-                HQSegmentedPicker("View", options: OpenClawSessionWorkspaceModel.Tab.allCases.map { ($0.rawValue, $0) }, selection: $model.tab)
-                    .labelsHidden()
-            }
+        OCPage {
+            sessionHead
+            OCTabs(OpenClawSessionWorkspaceModel.Tab.allCases, selection: $model.tab, identifier: "openclaw.session-tools.tabs") { $0.rawValue }
             if let notice = model.noticeMessage {
-                Section { Label(notice, systemImage: "checkmark.circle.fill").font(Font.hq(.footnote)).foregroundStyle(Color.hqGreen) }
+                OCNotice(notice, tone: .ok)
             }
             if let err = model.errorMessage {
-                Section { Label(err, systemImage: "exclamationmark.triangle.fill").font(Font.hq(.footnote)).foregroundStyle(Color.hqRed) }
+                OCNotice(err, tone: .bad)
             }
-
             switch model.tab {
             case .diff:
-                diffAndPRSections
+                OpenClawSessionDiffTab(model: model, wide: wide)
             case .files:
-                filesSections
+                OpenClawSessionFilesTab(model: model, wide: wide)
             case .companion:
-                companionSections
+                OpenClawSessionCompanionTab(model: model)
             case .branches:
-                branchesSections
+                OpenClawSessionBranchesTab(model: model)
             case .storage:
-                storageSections
+                OpenClawSessionStorageTab(model: model)
             }
         }
-        .listStyle(.insetGrouped)
-        .hqGroupedPage()
         .refreshable { await model.loadAll() }
-        .sheet(item: $model.selectedDiff) { file in
+        .sheet(item: diffSheet) { file in
             NavigationStack {
-                ScrollView {
-                    Text(file.patch ?? "No patch preview available.")
-                        .font(Font.hqSystem(.caption2, design: .monospaced))
-                        .foregroundStyle(Color.hqLabel)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                        .textSelection(.enabled)
+                OCPage {
+                    OpenClawSessionPatchCard(patch: file.patch)
                 }
-                .background(Color.hqGroupedPage)
                 .navigationTitle(file.path)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.selectedDiff = nil } } }
             }
         }
-        .sheet(item: $model.openFile) { editor in
+        .sheet(item: fileSheet) { editor in
             NavigationStack {
-                Group {
-                    if editor.binary {
-                        HQEmptyStateView(symbol: "doc.fill", title: "Binary File", text: "Binary files cannot be edited inline.", placement: .inline)
-                    } else {
-                        TextEditor(text: Binding(
-                            get: { model.openFile?.content ?? "" },
-                            set: { model.openFile?.content = $0 }
-                        ))
-                        .font(Font.hqSystem(.footnote, design: .monospaced))
-                        .padding(8)
-                    }
-                }
-                .navigationTitle((editor.path as NSString).lastPathComponent)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Close") { model.openFile = nil } }
-                    if !editor.binary {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button(model.busy ? "Saving…" : "Save") { Task { await model.saveOpenFile() } }
-                                .disabled(model.busy)
+                OpenClawSessionFileEditorBody(model: model, binary: editor.binary)
+                    .padding(dp(12))
+                    .background(OCColor.page.ignoresSafeArea())
+                    .navigationTitle((editor.path as NSString).lastPathComponent)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Close") { model.openFile = nil } }
+                        if !editor.binary {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button(model.busy ? "Saving…" : "Save") { Task { await model.saveOpenFile() } }
+                                    .disabled(model.busy)
+                            }
                         }
                     }
-                }
             }
         }
         .sheet(item: $model.pendingGitHubConfirmation) { conf in
             NavigationStack {
-                Form {
-                    Section {
-                        LabeledContent("Repository", value: conf.repository)
-                        LabeledContent("Branch", value: "\(conf.branch) → \(conf.baseBranch)")
-                    } header: { HQSectionLabel { Text("Confirm GitHub Push / PR") } }
-                    Section {
-                        Button(model.busy ? "Confirming…" : "Confirm & Publish") {
-                            Task { await model.confirmGitHubPublish(conf) }
+                OCPage {
+                    OCSection("Confirm GitHub push / PR", hint: "Nothing is pushed until you confirm.") {
+                        OCRows {
+                            OCRow("Repository", value: conf.repository, monoValue: true)
+                            OCRow("Branch", value: "\(conf.branch) → \(conf.baseBranch)", monoValue: true)
                         }
-                        .disabled(model.busy)
                     }
+                    Button(model.busy ? "Confirming…" : "Confirm & Publish") {
+                        Task { await model.confirmGitHubPublish(conf) }
+                    }
+                    .ocButton(.primary, fullWidth: true)
+                    .disabled(model.busy)
                 }
-                .hqGroupedPage()
                 .navigationTitle("Confirm Pull Request")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -601,240 +594,646 @@ struct OpenClawSessionWorkspaceView: View {
         }
     }
 
-    @ViewBuilder private var diffAndPRSections: some View {
-        Section {
-            Picker("Scope", selection: $model.diffScope) {
-                Text("Uncommitted").tag("uncommitted")
-                Text("All Branch").tag("all")
-                if !model.diffCommits.isEmpty { Text("Commit").tag("commit") }
-            }
-            .onChange(of: model.diffScope) { _, _ in Task { await model.loadDiff() } }
-
-            if model.diffScope == "commit", !model.diffCommits.isEmpty {
-                Picker("Commit", selection: $model.selectedCommitSha) {
-                    ForEach(model.diffCommits) { c in
-                        Text("\(c.shortSha) \(c.subject)").tag(c.sha)
-                    }
-                }
-                .onChange(of: model.selectedCommitSha) { _, _ in Task { await model.loadDiff() } }
-            }
-
-            if !model.branchName.isEmpty {
-                let extra = model.baseRef.isEmpty ? "" : " (base \(model.baseRef)\(model.aheadCount > 0 ? ", +\(model.aheadCount)" : ""))"
-                LabeledContent("Branch", value: model.branchName + extra)
-            }
-            if model.diffUnavailableReason != nil {
-                Text(model.diffUnavailableCopy).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-            } else {
-                LabeledContent("Changes", value: "+\(model.totalAdditions) / -\(model.totalDeletions)\(model.diffTruncated ? " (truncated)" : "")")
-                if model.diffFiles.isEmpty {
-                    Text(model.diffUnavailableCopy).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                } else {
-                    ForEach(model.diffFiles) { file in
-                        Button { model.selectedDiff = file } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(file.path).font(Font.hqSystem(.footnote, design: .monospaced)).foregroundStyle(Color.hqLabel)
-                                    Text(file.status).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                                }
-                                Spacer()
-                                Text("+\(file.additions) -\(file.deletions)").font(Font.hq(.caption)).foregroundStyle(Color.hqTint)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        } header: { HQSectionLabel { Text("Session Diff") } }
-
-        Section {
-            if let pub = model.prPublisherSummary {
-                LabeledContent("Publisher", value: pub)
-            }
-            TextField("PR title (optional)", text: $model.prTitleDraft).font(Font.hq(.body))
-            TextField("PR description (optional)", text: $model.prBodyDraft, axis: .vertical).lineLimit(2...4).font(Font.hq(.footnote))
-            Button(model.busy ? "Publishing…" : "Publish GitHub Pull Request") {
-                Task { await model.publishPR() }
-            }
-            .disabled(model.busy)
-            if let pr = model.prUrl, let url = URL(string: pr) {
-                Link("Open Pull Request", destination: url).font(Font.hq(.footnote))
-            }
-        } header: { HQSectionLabel { Text("GitHub Pull Request") } }
+    /// The agent a session key names ("agent:<id>:…"), when it names one.
+    private var agentName: String? {
+        let parts = model.sessionKey.split(separator: ":")
+        guard parts.count >= 2, parts[0] == "agent" else { return nil }
+        return String(parts[1])
     }
 
-    @ViewBuilder private var filesSections: some View {
-        Section {
-            HStack {
-                TextField("Filter files…", text: $model.fileSearch)
-                    .font(Font.hq(.body))
-                    .onSubmit { Task { await model.loadFiles() } }
-                Button("Search") { Task { await model.loadFiles() } }
-                    .font(Font.hq(.footnote))
-            }
-            Button {
-                Task { await model.revealWorkspaceOnHost() }
-            } label: {
-                Label("Reveal Workspace on Host", systemImage: "folder")
-            }
-            .disabled(model.busy)
-        } header: { HQSectionLabel { Text("Session Workspace") } }
-
-        Section {
-            if model.sessionFiles.isEmpty {
-                Text("No workspace files listed for this session.")
-                    .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.sessionFiles) { f in
-                    Button {
-                        Task { await model.openSessionFile(f) }
-                    } label: {
-                        HStack {
-                            Image(systemName: f.isDirectory ? "folder.fill" : "doc.text")
-                                .foregroundStyle(f.touched ? Color.hqTint : Color.hqLabel2)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(f.path).font(Font.hqSystem(.footnote, design: .monospaced)).foregroundStyle(Color.hqLabel)
-                                if f.touched { Text("Touched in session").font(Font.hq(.caption2)).foregroundStyle(Color.hqTint) }
-                            }
-                            Spacer()
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        } header: { HQSectionLabel { Text("Files (\(model.sessionFiles.count))") } }
-    }
-
-    @ViewBuilder private var companionSections: some View {
-        Section {
-            if model.companion.turns.isEmpty {
-                Text("Ask the Session Companion sidecar questions about this conversation without adding turns to the main chat.")
-                    .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.companion.turns) { turn in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(turn.question).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqTint)
-                        if turn.isPending {
-                            ProgressView().controlSize(.small)
-                        } else if let ans = turn.answer {
-                            Text(ans)
-                                .font(Font.hq(.footnote))
-                                .foregroundStyle(turn.isError ? Color.hqRed : Color.hqLabel)
-                                .textSelection(.enabled)
-                            if turn.isError {
-                                Button("Retry") { Task { await model.companion.retry(turnId: turn.id) } }
-                                    .font(Font.hq(.caption))
-                            }
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-            }
-            HStack {
-                TextField("Ask companion (max 400 chars)…", text: Bindable(model.companion).draft).font(Font.hq(.body))
-                Button("Ask") { Task { await model.companion.ask() } }
-                    .disabled(!model.companion.canSendDraft)
-            }
-            if model.companion.trimmedDraftUTF16Count > 280 {
-                Text("\(model.companion.trimmedDraftUTF16Count)/\(OpenClawSideChatModel.maxQuestionUTF16)")
-                    .font(Font.hq(.caption2).monospacedDigit())
-                    .foregroundStyle(model.companion.isDraftOverLimit ? Color.hqRed : Color.hqLabel2)
-            }
-            if !model.companion.turns.isEmpty {
-                Button("Reset Companion", role: .destructive) { Task { await model.companion.clear() } }
-                    .font(Font.hq(.footnote))
-            }
-        } header: { HQSectionLabel { Text("Session Companion") } }
-    }
-
-    @ViewBuilder private var branchesSections: some View {
-        if let restored = model.restoredEditorText, !restored.isEmpty {
-            Section {
-                Text(restored)
-                    .font(Font.hq(.footnote))
+    private var sessionHead: some View {
+        HStack(alignment: .center, spacing: dp(10)) {
+            Image(systemName: "bubble.left")
+                .font(Font.hq(.subheadline))
+                .foregroundStyle(OCColor.accentText)
+                .frame(width: dp(32), height: dp(32))
+                .ocCardBack(.small, fill: OCColor.inset)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: dp(2)) {
+                Text(model.companion.sessionTitle)
+                    .font(Font.hq(.headline))
                     .foregroundStyle(Color.hqLabel)
+                    .lineLimit(2)
+                    .accessibilityAddTraits(.isHeader)
+                HStack(spacing: dp(6)) {
+                    if let agentName {
+                        Text(agentName).font(Font.hq(.footnote))
+                        if !model.branchName.isEmpty { Text("·").font(Font.hq(.footnote)) }
+                    }
+                    if !model.branchName.isEmpty {
+                        Text(model.branchName).font(OCLook.mono).lineLimit(1).truncationMode(.middle)
+                    }
+                }
+                .foregroundStyle(Color.hqLabel2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if wide {
+                if model.tab == .files {
+                    Button {
+                        Task { await model.revealWorkspaceOnHost() }
+                    } label: { Label("Reveal Workspace on Host", systemImage: "desktopcomputer") }
+                    .ocButton()
+                    .disabled(model.busy)
+                }
+                Button {
+                    Task { await model.loadAll() }
+                } label: { Image(systemName: "arrow.clockwise") }
+                .ocButton(iconOnly: true)
+                .accessibilityLabel("Refresh")
+            }
+        }
+    }
+}
+
+// MARK: - Diff & PR
+
+/// A patch in the code face, its added lines green and its removed lines red.
+private struct OpenClawSessionPatchCard: View {
+    var patch: String?
+
+    private var tinted: AttributedString {
+        var out = AttributedString()
+        let lines = (patch ?? "").components(separatedBy: "\n")
+        for (index, line) in lines.enumerated() {
+            var piece = AttributedString(index == lines.count - 1 ? line : line + "\n")
+            if line.hasPrefix("@@") || line.hasPrefix("diff ") || line.hasPrefix("index ") {
+                piece.foregroundColor = Color.hqLabel2
+            } else if line.hasPrefix("+++") || line.hasPrefix("---") {
+                piece.foregroundColor = Color.hqLabel2
+            } else if line.hasPrefix("+") {
+                piece.foregroundColor = Color.hqGreen
+            } else if line.hasPrefix("-") {
+                piece.foregroundColor = Color.hqRed
+            } else {
+                piece.foregroundColor = Color.hqLabel
+            }
+            out.append(piece)
+        }
+        return out
+    }
+
+    var body: some View {
+        if let patch, !patch.isEmpty {
+            Text(tinted)
+                .font(Font.hqSystem(.caption, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, dp(12))
+                .padding(.vertical, dp(10))
+                .ocCardBack(.control, fill: OCColor.inset)
+        } else {
+            OCCard { OCEmpty("No patch preview available.") }
+        }
+    }
+}
+
+private struct OpenClawSessionDiffTab: View {
+    @Bindable var model: OpenClawSessionWorkspaceModel
+    var wide: Bool
+
+    private var scopes: [(title: String, value: String)] {
+        var all: [(title: String, value: String)] = [("Uncommitted", "uncommitted"), ("All Branch", "all")]
+        if !model.diffCommits.isEmpty || model.diffScope == "commit" { all.append(("Commit", "commit")) }
+        return all
+    }
+
+    private var branchLine: String? {
+        guard !model.branchName.isEmpty else { return nil }
+        let extra = model.baseRef.isEmpty ? "" : " (base \(model.baseRef)\(model.aheadCount > 0 ? ", +\(model.aheadCount)" : ""))"
+        return "Branch \(model.branchName)\(extra)"
+    }
+
+    /// The file whose patch shows beside the list in a wide pane: the picked one, or the first.
+    private var shownFile: OpenClawSessionWorkspaceModel.DiffFile? {
+        if let picked = model.selectedDiff, model.diffFiles.contains(where: { $0.id == picked.id }) { return picked }
+        return model.diffFiles.first
+    }
+
+    var body: some View {
+        scopeBar
+        if model.diffUnavailableReason != nil || model.diffFiles.isEmpty {
+            OCCard { OCEmpty(model.diffUnavailableCopy, systemImage: "arrow.triangle.branch") }
+        } else if wide {
+            HStack(alignment: .top, spacing: dp(14)) {
+                OCSection("Changes", count: model.diffFiles.count) { fileList }
+                    .frame(width: dp(280))
+                OCSection("Session diff · \(shownFile?.path ?? "")") {
+                    OpenClawSessionPatchCard(patch: shownFile?.patch)
+                }
+            }
+        } else {
+            OCSection("Changes", count: model.diffFiles.count) { fileList }
+        }
+        pullRequest
+    }
+
+    private var scopeBar: some View {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            HStack(spacing: dp(10)) {
+                OCLabel("Scope")
+                OCSeg("Scope", options: scopes, selection: $model.diffScope)
+                    .accessibilityIdentifier("openclaw.session-tools.scope")
+                if model.diffScope == "commit", !model.diffCommits.isEmpty {
+                    Menu {
+                        Picker("Commit", selection: $model.selectedCommitSha) {
+                            ForEach(model.diffCommits) { c in
+                                Text("\(c.shortSha) \(c.subject)").tag(c.sha)
+                            }
+                        }
+                    } label: {
+                        OCMenuLabel(text: commitLabel)
+                    }
+                    .accessibilityLabel("Commit")
+                }
+                Spacer(minLength: 0)
+            }
+            if branchLine != nil || model.diffUnavailableReason == nil {
+                HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+                    if let branchLine {
+                        Text(branchLine).foregroundStyle(Color.hqLabel2).lineLimit(1).truncationMode(.middle)
+                    }
+                    if model.diffUnavailableReason == nil {
+                        if branchLine != nil { Text("·").foregroundStyle(Color.hqLabel2) }
+                        Text("+\(model.totalAdditions)").foregroundStyle(Color.hqGreen)
+                        Text("/").foregroundStyle(Color.hqLabel2)
+                        Text("-\(model.totalDeletions)").foregroundStyle(Color.hqRed)
+                        if model.diffTruncated { Text("(truncated)").foregroundStyle(Color.hqOrange) }
+                    }
+                }
+                .font(OCLook.mono)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .onChange(of: model.diffScope) { _, _ in Task { await model.loadDiff() } }
+        .onChange(of: model.selectedCommitSha) { _, _ in Task { await model.loadDiff() } }
+    }
+
+    private var commitLabel: String {
+        guard let c = model.diffCommits.first(where: { $0.sha == model.selectedCommitSha }) else { return "Commit" }
+        return "\(c.shortSha) \(c.subject)"
+    }
+
+    private var fileList: some View {
+        OCRows {
+            ForEach(model.diffFiles) { file in
+                Button {
+                    model.selectedDiff = file
+                } label: {
+                    HStack(spacing: dp(10)) {
+                        Image(systemName: "doc")
+                            .font(Font.hq(.footnote))
+                            .foregroundStyle(wide && shownFile?.id == file.id ? OCColor.accentText : Color.hqLabel2)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: dp(2)) {
+                            Text(file.path)
+                                .font(OCLook.mono)
+                                .foregroundStyle(Color.hqLabel)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Text(file.status).font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel2)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Text("+\(file.additions)").font(OCLook.mono).foregroundStyle(Color.hqGreen)
+                        Text("-\(file.deletions)").font(OCLook.mono).foregroundStyle(Color.hqRed)
+                    }
+                    .padding(.horizontal, dp(14))
+                    .padding(.vertical, dp(10))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(wide && shownFile?.id == file.id ? OCColor.pressed : Color.clear)
+                    .contentShape(Rectangle())
+                }
+                .ocPress()
+                .accessibilityLabel("\(file.path), \(file.status), \(file.additions) added, \(file.deletions) removed")
+            }
+        }
+    }
+
+    private var pullRequest: some View {
+        OCSection("GitHub pull request") {
+            OCCard(spacing: 12) {
+                if !model.branchName.isEmpty || model.prPublisherSummary != nil {
+                    let facts = AnyLayout(wide ? AnyLayout(HStackLayout(alignment: .top, spacing: dp(12))) : AnyLayout(VStackLayout(alignment: .leading, spacing: dp(12))))
+                    facts {
+                        if !model.branchName.isEmpty {
+                            OCFieldGroup("Branch") {
+                                Text(model.branchName).lineLimit(1).truncationMode(.middle)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .ocField(mono: true)
+                            }
+                        }
+                        if let pub = model.prPublisherSummary {
+                            OCFieldGroup("Publisher") {
+                                Text(pub).lineLimit(1)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .ocField()
+                            }
+                        }
+                    }
+                }
+                let drafts = AnyLayout(wide ? AnyLayout(HStackLayout(alignment: .top, spacing: dp(12))) : AnyLayout(VStackLayout(alignment: .leading, spacing: dp(12))))
+                drafts {
+                    OCFieldGroup("PR title (optional)") {
+                        TextField("Title", text: $model.prTitleDraft)
+                            .ocField()
+                            .accessibilityIdentifier("openclaw.session-tools.pr-title")
+                    }
+                    OCFieldGroup("PR description (optional)") {
+                        TextField("What changed and why", text: $model.prBodyDraft, axis: .vertical)
+                            .lineLimit(1...4)
+                            .ocField()
+                            .accessibilityIdentifier("openclaw.session-tools.pr-body")
+                    }
+                }
+                let foot = AnyLayout(wide ? AnyLayout(HStackLayout(spacing: dp(12))) : AnyLayout(VStackLayout(alignment: .leading, spacing: dp(10))))
+                foot {
+                    OCHint("Publishing asks you to confirm the repository and branch first.")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        Task { await model.publishPR() }
+                    } label: {
+                        Label(model.busy ? "Publishing…" : "Publish GitHub Pull Request", systemImage: "arrow.triangle.pull")
+                    }
+                    .ocButton(.primary, fullWidth: !wide)
+                    .disabled(model.busy)
+                    .accessibilityIdentifier("openclaw.session-tools.publish")
+                }
+                if let pr = model.prUrl, let url = URL(string: pr) {
+                    Link("Open Pull Request", destination: url)
+                        .font(Font.hq(.footnote).weight(.semibold))
+                        .foregroundStyle(OCColor.accentText)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Files
+
+/// The open file: its text to edit, or the note that a binary file cannot be edited.
+private struct OpenClawSessionFileEditorBody: View {
+    @Bindable var model: OpenClawSessionWorkspaceModel
+    var binary: Bool
+
+    var body: some View {
+        if binary {
+            OCCard { OCEmpty("Binary File", message: "Binary files cannot be edited inline.", systemImage: "doc.fill") }
+        } else {
+            TextEditor(text: Binding(
+                get: { model.openFile?.content ?? "" },
+                set: { model.openFile?.content = $0 }
+            ))
+            .font(Font.hqSystem(.footnote, design: .monospaced))
+            .foregroundStyle(Color.hqLabel)
+            .scrollContentBackground(.hidden)
+            .padding(dp(8))
+            .ocCardBack(.control, fill: OCColor.inset)
+            .accessibilityLabel("File text")
+        }
+    }
+}
+
+private struct OpenClawSessionFilesTab: View {
+    @Bindable var model: OpenClawSessionWorkspaceModel
+    var wide: Bool
+
+    private var touchedCount: Int { model.sessionFiles.filter(\.touched).count }
+
+    var body: some View {
+        if wide {
+            HStack(alignment: .top, spacing: dp(14)) {
+                listColumn.frame(width: dp(270))
+                editorColumn
+            }
+        } else {
+            listColumn
+        }
+    }
+
+    private var listColumn: some View {
+        OCSection("Session workspace", count: model.sessionFiles.isEmpty ? nil : model.sessionFiles.count) {
+            HStack(spacing: dp(8)) {
+                OCSearchField("Filter files…", text: $model.fileSearch)
+                    .onSubmit { Task { await model.loadFiles() } }
+                    .accessibilityIdentifier("openclaw.session-tools.file-search")
+                Button("Search") { Task { await model.loadFiles() } }
+                    .ocButton()
+            }
+            if !wide {
+                Button {
+                    Task { await model.revealWorkspaceOnHost() }
+                } label: { Label("Reveal Workspace on Host", systemImage: "desktopcomputer") }
+                .ocButton(fullWidth: true)
+                .disabled(model.busy)
+            }
+            if model.sessionFiles.isEmpty {
+                OCCard { OCEmpty("No workspace files listed for this session.", systemImage: "folder") }
+            } else {
+                OCRows {
+                    ForEach(model.sessionFiles) { file in
+                        fileRow(file)
+                    }
+                }
+                if touchedCount > 0 {
+                    HStack(spacing: dp(8)) {
+                        OCChip("Touched in session", tone: .accent)
+                        Text(touchedCount == 1 ? "1 file" : "\(touchedCount) files")
+                            .font(Font.hq(.caption))
+                            .foregroundStyle(Color.hqLabel2)
+                    }
+                }
+            }
+        }
+    }
+
+    private func fileRow(_ file: OpenClawSessionWorkspaceModel.SessionFileEntry) -> some View {
+        let open = wide && model.openFile?.path == file.path
+        return Button {
+            Task { await model.openSessionFile(file) }
+        } label: {
+            HStack(spacing: dp(10)) {
+                Image(systemName: file.isDirectory ? "folder" : "doc")
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(file.touched ? OCColor.accentText : Color.hqLabel2)
+                    .frame(width: dp(20))
+                    .accessibilityHidden(true)
+                Text(file.path)
+                    .font(OCLook.mono)
+                    .foregroundStyle(Color.hqLabel)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if file.isDirectory {
+                    Text("folder").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+                }
+            }
+            .padding(.horizontal, dp(14))
+            .padding(.vertical, dp(10))
+            .frame(maxWidth: .infinity, minHeight: dp(DeviceWord.isMac ? 32 : 42), alignment: .leading)
+            .background(open ? OCColor.pressed : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .ocPress()
+        .disabled(file.isDirectory)
+        .accessibilityLabel(file.touched ? "\(file.path), touched in session" : file.path)
+    }
+
+    @ViewBuilder private var editorColumn: some View {
+        if let editor = model.openFile {
+            OCCard(spacing: 10) {
+                HStack(spacing: dp(8)) {
+                    Text(editor.path)
+                        .font(OCLook.mono)
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Close") { model.openFile = nil }
+                        .ocButton()
+                    if !editor.binary {
+                        Button(model.busy ? "Saving…" : "Save") { Task { await model.saveOpenFile() } }
+                            .ocButton(.primary)
+                            .disabled(model.busy)
+                    }
+                }
+                OpenClawSessionFileEditorBody(model: model, binary: editor.binary)
+                    .frame(minHeight: dp(360))
+                OCHint("Saving sends the file hash; if it is missing HQ asks you to re-open the file.")
+            }
+        } else {
+            OCCard {
+                OCEmpty("No file open", message: "Pick a file to read or edit it here.", systemImage: "doc.text")
+            }
+        }
+    }
+}
+
+// MARK: - Companion
+
+private struct OpenClawSessionCompanionTab: View {
+    @Bindable var model: OpenClawSessionWorkspaceModel
+
+    var body: some View {
+        let companion = model.companion
+        OCCard(spacing: 12) {
+            HStack(spacing: dp(8)) {
+                Text("Session Companion")
+                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !companion.turns.isEmpty {
+                    Button("Reset Companion", role: .destructive) { Task { await companion.clear() } }
+                        .ocButton(.danger)
+                }
+            }
+            if companion.turns.isEmpty {
+                OCHint("Ask the Session Companion questions about this conversation without adding turns to the main chat.")
+            } else {
+                ForEach(companion.turns) { turn in
+                    OpenClawCompanionTurnView(turn: turn) { Task { await companion.retry(turnId: turn.id) } }
+                }
+            }
+            HStack(spacing: dp(8)) {
+                TextField("Ask companion (max 400 chars)…", text: Bindable(companion).draft)
+                    .ocField()
+                    .onSubmit { if companion.canSendDraft { Task { await companion.ask() } } }
+                    .accessibilityIdentifier("openclaw.session-tools.companion-draft")
+                Button("Ask") { Task { await companion.ask() } }
+                    .ocButton()
+                    .disabled(!companion.canSendDraft)
+            }
+            if companion.trimmedDraftUTF16Count > 280 {
+                Text("\(companion.trimmedDraftUTF16Count)/\(OpenClawSideChatModel.maxQuestionUTF16)")
+                    .font(Font.hq(.caption2).monospacedDigit())
+                    .foregroundStyle(companion.isDraftOverLimit ? Color.hqRed : Color.hqLabel2)
+            }
+        }
+    }
+}
+
+/// One question and its answer, as Side Chat draws them: the question at the right, the answer at the left.
+private struct OpenClawCompanionTurnView: View {
+    var turn: OpenClawSideChatTurn
+    var retry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            HStack {
+                Spacer(minLength: dp(36))
+                Text(turn.question)
+                    .font(Font.hq(.subheadline))
+                    .foregroundStyle(Color.hqLabel)
+                    .padding(.horizontal, dp(12))
+                    .padding(.vertical, dp(8))
+                    .ocCardBack(.control, fill: OCColor.accent.opacity(0.12))
                     .textSelection(.enabled)
+            }
+            HStack {
+                VStack(alignment: .leading, spacing: dp(6)) {
+                    if turn.isPending {
+                        Text("Thinking…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+                    } else if let answer = turn.answer {
+                        Text(answer)
+                            .font(Font.hq(.subheadline))
+                            .foregroundStyle(turn.isError ? Color.hqRed : Color.hqLabel)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if turn.isError {
+                            Button("Retry", action: retry).ocButton()
+                        }
+                    }
+                }
+                .padding(.horizontal, dp(12))
+                .padding(.vertical, dp(8))
+                .ocCardBack(.control, fill: OCColor.inset)
+                Spacer(minLength: dp(36))
+            }
+        }
+    }
+}
+
+// MARK: - Branches
+
+private struct OpenClawSessionBranchesTab: View {
+    @Bindable var model: OpenClawSessionWorkspaceModel
+
+    var body: some View {
+        OCSection("Transcript branches") {
+            if model.branches.isEmpty {
+                OCCard { OCEmpty("No conversation branches found for this session.", systemImage: "arrow.triangle.branch") }
+            } else {
+                OCRows {
+                    ForEach(model.branches) { branch in
+                        OCRow(branch.headline, subtitle: branch.messageCount == 1 ? "1 message" : "\(branch.messageCount) messages") {
+                            OCRowIcon(systemName: "arrow.triangle.branch", tone: branch.active ? .accent : .neutral)
+                        } trailing: {
+                            if branch.active {
+                                OCChip("Active", tone: .ok)
+                            } else {
+                                Button("Switch to Branch") { Task { await model.switchBranch(branch) } }
+                                    .ocButton()
+                                    .disabled(model.busy)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        OCSection("Fork or rewind at user message") {
+            if model.userTurns.isEmpty {
+                OCCard { OCEmpty("No persisted user messages with entry IDs available on the active path.") }
+            } else {
+                OCRows {
+                    ForEach(Array(model.userTurns.prefix(30))) { turn in
+                        turnRow(turn)
+                    }
+                }
+            }
+        }
+
+        if let restored = model.restoredEditorText, !restored.isEmpty {
+            OCCard(spacing: 10) {
+                Text("Restored draft from fork / rewind")
+                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                OCCode(restored)
                 if model.restoredAttachmentCount > 0 {
-                    Text("\(model.restoredAttachmentCount) attachment(s) returned with draft.")
-                        .font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+                    OCHint("\(model.restoredAttachmentCount) attachment(s) returned with draft.")
                 }
                 Button {
                     UIPasteboard.general.string = restored
+                    Haptics.play(.success)
                 } label: {
                     Label("Copy Restored Draft", systemImage: "doc.on.doc")
                 }
-            } header: { HQSectionLabel { Text("Restored Draft from Fork / Rewind") } }
+                .ocButton()
+            }
         }
-
-        Section {
-            if model.branches.isEmpty {
-                Text("No conversation branches found for this session.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.branches) { br in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(br.headline).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                            Spacer()
-                            if br.active {
-                                Text("Active").font(Font.hq(.caption).weight(.medium)).foregroundStyle(Color.hqGreen)
-                            }
-                        }
-                        Text("\(br.messageCount) message(s)").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                        if !br.active {
-                            Button("Switch to Branch") { Task { await model.switchBranch(br) } }
-                                .font(Font.hq(.caption)).disabled(model.busy)
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-            }
-        } header: { HQSectionLabel { Text("Transcript Branches") } }
-
-        Section {
-            if model.userTurns.isEmpty {
-                Text("No persisted user messages with entry IDs available on the active path.")
-                    .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.userTurns.prefix(30)) { turn in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(turn.preview)
-                            .font(Font.hq(.subheadline))
-                            .foregroundStyle(Color.hqLabel)
-                            .lineLimit(3)
-                        HStack(spacing: 14) {
-                            Button("Fork Before Message") { Task { await model.forkAtUserTurn(turn) } }
-                                .font(Font.hq(.caption)).disabled(model.busy)
-                            Button("Rewind Here", role: .destructive) { Task { await model.rewindToUserTurn(turn) } }
-                                .font(Font.hq(.caption)).disabled(model.busy)
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-            }
-        } header: { HQSectionLabel { Text("Fork or Rewind at User Message") } }
     }
 
-    @ViewBuilder private var storageSections: some View {
-        Section {
-            LabeledContent("Hot Transcripts", value: "\(model.hotTranscripts)")
-            LabeledContent("Archived Transcripts", value: "\(model.coldTranscripts)")
-            if !model.dbSizeText.isEmpty { LabeledContent("Total Storage", value: model.dbSizeText) }
-            if !model.walSizeText.isEmpty { LabeledContent("WAL Size", value: model.walSizeText) }
-            if !model.archiveSizeText.isEmpty { LabeledContent("Archive + Embedded", value: model.archiveSizeText) }
-            LabeledContent("Maintenance", value: model.maintenanceRunning ? "Running" : "Idle")
-            if let last = model.maintenanceLastCompleted {
-                LabeledContent("Last Completed", value: last.formatted(date: .abbreviated, time: .shortened))
-            }
-            if model.maintenanceArchivedCount > 0 {
-                LabeledContent("Archived by Maintenance", value: "\(model.maintenanceArchivedCount)")
-            }
-            if let err = model.maintenanceLastError, !err.isEmpty {
-                Text(err).font(Font.hq(.caption)).foregroundStyle(Color.hqRed)
-            }
-            Button(model.busy ? "Running…" : "Run Storage Maintenance") {
-                Task { await model.runStorageMaintenance() }
+    private func turnRow(_ turn: OpenClawSessionWorkspaceModel.UserTurnEntry) -> some View {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            Text(turn.timestamp.map { "You · \($0.formatted(.relative(presentation: .named)))" } ?? "You")
+                .font(Font.hq(.caption))
+                .foregroundStyle(Color.hqLabel2)
+            Text(turn.preview)
+                .font(Font.hq(.subheadline))
+                .foregroundStyle(Color.hqLabel)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+            // Side by side when both fit; stacked on a narrow phone so neither label is cut off.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: dp(8)) { turnButtons(turn, fullWidth: false) }
+                VStack(alignment: .leading, spacing: dp(8)) { turnButtons(turn, fullWidth: true) }
             }
             .disabled(model.busy)
-        } header: { HQSectionLabel { Text("Transcript Storage") } }
+        }
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(12))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func turnButtons(_ turn: OpenClawSessionWorkspaceModel.UserTurnEntry, fullWidth: Bool) -> some View {
+        Button {
+            Task { await model.forkAtUserTurn(turn) }
+        } label: { Label("Fork Before Message", systemImage: "arrow.triangle.branch") }
+        .ocButton(fullWidth: fullWidth)
+        Button(role: .destructive) {
+            Task { await model.rewindToUserTurn(turn) }
+        } label: { Label("Rewind Here", systemImage: "arrow.uturn.backward") }
+        .ocButton(.danger, fullWidth: fullWidth)
+    }
+}
+
+// MARK: - Storage
+
+private struct OpenClawSessionStorageTab: View {
+    @Bindable var model: OpenClawSessionWorkspaceModel
+
+    var body: some View {
+        OCCard(spacing: 10) {
+            Text("Transcript Storage")
+                .font(Font.hq(.subheadline).weight(.semibold))
+                .foregroundStyle(Color.hqLabel)
+            line("Hot Transcripts", "\(model.hotTranscripts)")
+            line("Archived Transcripts", "\(model.coldTranscripts)")
+            if !model.dbSizeText.isEmpty { line("Total Storage", model.dbSizeText) }
+            if !model.walSizeText.isEmpty { line("WAL Size", model.walSizeText) }
+            if !model.archiveSizeText.isEmpty { line("Archive + Embedded", model.archiveSizeText) }
+            OCDivider()
+            HStack(spacing: dp(6)) {
+                Text("Maintenance").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                Spacer(minLength: dp(8))
+                OCDot(model.maintenanceRunning ? .ok : .neutral)
+                Text(model.maintenanceRunning ? "Running" : "Idle").font(OCLook.mono).foregroundStyle(Color.hqLabel)
+            }
+            .accessibilityElement(children: .combine)
+            if let last = model.maintenanceLastCompleted {
+                line("Last Completed", last.formatted(date: .abbreviated, time: .shortened))
+            }
+            if model.maintenanceArchivedCount > 0 {
+                line("Archived by Maintenance", "\(model.maintenanceArchivedCount)")
+            }
+            if let err = model.maintenanceLastError, !err.isEmpty {
+                Text(err).font(Font.hq(.caption)).foregroundStyle(Color.hqRed).fixedSize(horizontal: false, vertical: true)
+            }
+            Button {
+                Task { await model.runStorageMaintenance() }
+            } label: {
+                Label(model.busy ? "Running…" : "Run Storage Maintenance", systemImage: "externaldrive")
+            }
+            .ocButton(fullWidth: true)
+            .disabled(model.busy)
+            .accessibilityIdentifier("openclaw.session-tools.storage-run")
+        }
+    }
+
+    private func line(_ name: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+            Text(name).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+            Spacer(minLength: dp(8))
+            Text(value).font(OCLook.mono).foregroundStyle(Color.hqLabel).textSelection(.enabled)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

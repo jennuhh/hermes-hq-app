@@ -12,7 +12,8 @@ import UIKit
 enum OpenClawGatewayControlScreen {
     static func make(client: any GatewayClient, account: GatewayAccount, initialTab: OpenClawGatewayControlModel.Tab = .status) -> UIViewController {
         let model = OpenClawGatewayControlModel(client: client, account: account, initialTab: initialTab)
-        let page = MorePageController(title: "Status & Maintenance", identifier: "openclaw.status.page", OpenClawGatewayControlView(model: model))
+        let page = MorePageController(title: "Devices & Status", identifier: "openclaw.status.page", OpenClawGatewayControlView(model: model))
+        model.host = page
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.loadAll() } }
         page.onAppear = { [weak model] in Task { await model?.loadAll() } }
@@ -28,6 +29,8 @@ final class OpenClawGatewayControlModel {
         case updates = "Updates"
         case logs = "Logs"
         var id: String { rawValue }
+        /// The tab's name on the page (the health view is "Gateway", as on OpenClaw's own page).
+        var title: String { self == .status ? "Gateway" : rawValue }
     }
 
     struct PendingDevice: Identifiable, Hashable {
@@ -35,6 +38,116 @@ final class OpenClawGatewayControlModel {
         var displayName: String
         var platform: String?
         var remoteIp: String?
+        var deviceId: String? = nil
+        var requestedAtMs: Int? = nil
+        var roles: [String] = []
+        var scopes: [String] = []
+        var isRepair = false
+        var isNode = false
+    }
+
+    /// A machine's load, memory and disk, as `node.list` and `system.info` report them.
+    struct HostStats: Hashable {
+        var cpuCount: Int
+        var load: Double?
+        var memoryTotal: Double
+        var memoryFree: Double
+        var diskTotal: Double?
+        var diskAvailable: Double?
+
+        var loadFraction: Double? {
+            guard let load, cpuCount > 0 else { return nil }
+            return load / Double(cpuCount)
+        }
+        var memoryFraction: Double? { memoryTotal > 0 ? (memoryTotal - memoryFree) / memoryTotal : nil }
+        var diskFraction: Double? {
+            guard let diskTotal, let diskAvailable, diskTotal > 0 else { return nil }
+            return 1 - diskAvailable / diskTotal
+        }
+    }
+
+    /// One live connection from `system-presence`.
+    struct PresenceRow: Hashable {
+        var deviceId: String?
+        var instanceId: String?
+        var mode: String?
+        var host: String?
+        var platform: String?
+        var deviceFamily: String?
+        var modelIdentifier: String?
+        var version: String?
+        var lastInputSeconds: Int?
+        var ts: Int?
+    }
+
+    /// One machine on the Devices list: its pairing record and its node, matched by id (either may be missing).
+    struct DeviceEntry: Identifiable, Hashable {
+        var id: String
+        var name: String
+        var device: PairedDevice?
+        var node: NodeRow?
+        var platform: String?
+        var deviceFamily: String?
+        var modelIdentifier: String?
+        var version: String?
+        var remoteIp: String?
+        var roles: [String]
+        var connected: Bool
+        var autoApproved: Bool
+        var lastSeenAtMs: Int?
+        var approvedAtMs: Int?
+        var lastInputSeconds: Int?
+        var groupKey: String
+
+        var isSelf: Bool { device?.isSelf ?? false }
+    }
+
+    /// The newest pairing of a machine, and the older pairings of the same machine under it.
+    struct DeviceGroup: Identifiable, Hashable {
+        var id: String
+        var name: String
+        var primary: DeviceEntry
+        var duplicates: [DeviceEntry]
+    }
+
+    struct HostDisk: Hashable {
+        var path: String?
+        var total: Double
+        var available: Double
+    }
+
+    /// The gateway's own machine, from `system.info`.
+    struct GatewayHost: Hashable {
+        var machineName: String?
+        var hostname: String?
+        var osLabel: String?
+        var arch: String?
+        var nodeVersion: String?
+        var uptimeMs: Int?
+        var lanAddress: String?
+        var stats: HostStats?
+        var disks: [HostDisk] = []
+    }
+
+    struct UpdateStep: Identifiable, Hashable {
+        var id: String
+        var name: String
+        var status: String
+        var detail: String?
+    }
+
+    /// The newest update run in full, from `update.runs.get`.
+    struct UpdateRunDetail: Hashable {
+        var id: String
+        var status: String
+        var phase: String?
+        var steps: [UpdateStep]
+        var serviceRunning: Bool?
+        var pluginsOk: Bool?
+        var channelsReady: Bool?
+        var targetVersion: String?
+        var startedAtMs: Int?
+        var reason: String?
     }
 
     struct PairedDevice: Identifiable, Hashable {
@@ -45,6 +158,18 @@ final class OpenClawGatewayControlModel {
         var connected: Bool
         var isSelf: Bool
         var tokens: [OpenClawDevicesUpdatesSupport.DeviceTokenRow]
+        var roles: [String] = []
+        var scopes: [String] = []
+        var displayName: String? = nil
+        var operatorLabel: String? = nil
+        var clientId: String? = nil
+        var clientMode: String? = nil
+        var deviceFamily: String? = nil
+        var modelIdentifier: String? = nil
+        var version: String? = nil
+        var approvedVia: String? = nil
+        var lastSeenAtMs: Int? = nil
+        var approvedAtMs: Int? = nil
     }
 
     struct NodeRow: Identifiable, Hashable {
@@ -57,6 +182,17 @@ final class OpenClawGatewayControlModel {
         var commands: [String]
         var hostStatsSummary: String?
         var workerSlotsSummary: String?
+        var hostStats: HostStats? = nil
+        var paired = false
+        var displayName: String? = nil
+        var clientId: String? = nil
+        var clientMode: String? = nil
+        var deviceFamily: String? = nil
+        var modelIdentifier: String? = nil
+        var remoteIp: String? = nil
+        var lastSeenAtMs: Int? = nil
+        var connectedAtMs: Int? = nil
+        var approvedAtMs: Int? = nil
     }
 
     struct UsageWindowItem: Identifiable, Hashable {
@@ -86,6 +222,8 @@ final class OpenClawGatewayControlModel {
         var mode: String?
         var startedAtMs: Int?
         var summary: String?
+        var targetVersion: String? = nil
+        var finishedAtMs: Int? = nil
     }
 
     struct UpdateReportPreview: Identifiable, Hashable {
@@ -98,6 +236,8 @@ final class OpenClawGatewayControlModel {
 
     @ObservationIgnored let client: any GatewayClient
     @ObservationIgnored let account: GatewayAccount
+    /// The page this model draws on, for pushing Approvals and a desktop from the Devices list.
+    @ObservationIgnored weak var host: UIViewController?
 
     var tab: Tab
     var handshake: OpenClawHandshakeInfo?
@@ -120,6 +260,16 @@ final class OpenClawGatewayControlModel {
     var providerWindows: [ProviderWindow] = []
     var latencySamplesMs: [Double] = []
     var pingMonitorActive = false
+    var gatewayHost: GatewayHost?
+    var gatewayCpuRatio: Double?
+    var hostCpuUtilization: Double?
+    var heapBytes: Double?
+    var rssBytes: Double?
+    var delayP99Ms: Double?
+    var delayMaxMs: Double?
+    var cpuHistory: [Double] = []
+    var heapHistory: [Double] = []
+    var delayHistory: [Double] = []
 
     // Devices & Nodes
     var pendingDevices: [PendingDevice] = []
@@ -127,9 +277,11 @@ final class OpenClawGatewayControlModel {
     var pendingNodes: [PendingDevice] = []
     var nodes: [NodeRow] = []
     var presenceCount = 0
-    var selectedDevice: PairedDevice?
-    var selectedNode: NodeRow?
+    var presence: [PresenceRow] = []
+    var deviceGroups: [DeviceGroup] = []
+    var selectedEntry: DeviceEntry?
     var renamingDevice: PairedDevice?
+    var renamingNode: NodeRow?
     var renameDraft = ""
 
     // Setup Code QR Sheet
@@ -162,6 +314,7 @@ final class OpenClawGatewayControlModel {
     var campaignApplyAtMs: Int?
     var hasDeferrableCampaign = false
     var updateRuns: [UpdateRunRow] = []
+    var latestRun: UpdateRunDetail?
     var confirmRunUpdate = false
     var updateReportPreview: UpdateReportPreview?
 
@@ -236,9 +389,7 @@ final class OpenClawGatewayControlModel {
             errors.append("health: \(OpenClawErrors.message(for: error))")
         }
 
-        if let sys = try? await client.openClawNativeRequest("system.info", params: .object([:]), timeout: .seconds(10)) {
-            parseVitals(from: sys)
-        }
+        await pollSystemInfo()
 
         do {
             let usage = try await client.openClawNativeRequest("usage.status", params: .object([:]), timeout: .seconds(15))
@@ -271,10 +422,52 @@ final class OpenClawGatewayControlModel {
         }
     }
 
+    /// The gateway's host and process figures (`system.info`); each read adds a point to the activity charts.
+    func pollSystemInfo() async {
+        guard let sys = try? await client.openClawNativeRequest("system.info", params: .object([:]), timeout: .seconds(10)) else { return }
+        parseVitals(from: sys)
+        var host = GatewayHost(
+            machineName: RosterText.trimmed(sys["machineName"]),
+            hostname: RosterText.trimmed(sys["hostname"]),
+            osLabel: RosterText.trimmed(sys["osLabel"]) ?? RosterText.trimmed(sys["platform"]),
+            arch: RosterText.trimmed(sys["arch"]),
+            nodeVersion: RosterText.trimmed(sys["nodeVersion"]),
+            uptimeMs: sys["uptimeMs"]?.int,
+            lanAddress: RosterText.trimmed(sys["lanAddress"])
+        )
+        host.disks = (sys["disks"]?.array ?? []).compactMap { d in
+            guard let total = d["totalBytes"]?.double, total > 0, let free = d["availableBytes"]?.double else { return nil }
+            return HostDisk(path: RosterText.trimmed(d["path"]), total: total, available: free)
+        }
+        if let total = sys["memoryTotalBytes"]?.double, total > 0 {
+            host.stats = HostStats(
+                cpuCount: sys["cpuCount"]?.int ?? 0,
+                load: sys["loadAverage"]?.array?.first?.double,
+                memoryTotal: total,
+                memoryFree: sys["memoryFreeBytes"]?.double ?? 0,
+                diskTotal: host.disks.first?.total,
+                diskAvailable: host.disks.first?.available
+            )
+        }
+        gatewayHost = host
+        if let cpu = gatewayCpuRatio { Self.push(cpu, onto: &cpuHistory) }
+        if let heap = heapBytes { Self.push(heap, onto: &heapHistory) }
+        if let delay = delayP99Ms { Self.push(delay, onto: &delayHistory) }
+    }
+
+    private static func push(_ value: Double, onto history: inout [Double]) {
+        history.append(value)
+        if history.count > 60 { history.removeFirst(history.count - 60) }
+    }
+
     private func parseVitals(from obj: JSONValue) {
         if let el = obj["eventLoop"]?.object {
             let mean = el["meanMs"]?.double ?? 0
-            let p99 = el["p99Ms"]?.double ?? 0
+            let p99 = el["delayP99Ms"]?.double ?? el["p99Ms"]?.double ?? 0
+            if el["delayP99Ms"] != nil || el["p99Ms"] != nil { delayP99Ms = p99 }
+            if let top = el["delayMaxMs"]?.double ?? el["maxMs"]?.double { delayMaxMs = top }
+            if let ratio = el["cpuCoreRatio"]?.double { gatewayCpuRatio = ratio }
+            if let hostUse = obj["eventLoop"]?["cpuBreakdown"]?["hostUtilization"]?.double { hostCpuUtilization = hostUse }
             let util = el["utilization"]?.double
             let utilStr = util.map { String(format: " · %.0f%% util", $0 * 100) } ?? ""
             eventLoopSummary = String(format: "mean %.1f ms · p99 %.1f ms%@", mean, p99, utilStr)
@@ -282,12 +475,17 @@ final class OpenClawGatewayControlModel {
         if let pm = obj["processMemory"]?.object {
             let fmt = ByteCountFormatter()
             fmt.countStyle = .memory
+            if let bytes = pm["rssBytes"]?.double { rssBytes = bytes }
+            if let bytes = pm["heapUsedBytes"]?.double { heapBytes = bytes }
             let rss = pm["rssBytes"]?.double.map { fmt.string(fromByteCount: Int64($0)) }
             let heap = pm["heapUsedBytes"]?.double.map { fmt.string(fromByteCount: Int64($0)) }
             let parts = [rss.map { "RSS \($0)" }, heap.map { "Heap \($0)" }].compactMap { $0 }
             if !parts.isEmpty { processMemorySummary = parts.joined(separator: " · ") }
         }
     }
+
+    /// How many pings the chart and the four figures are worked out from.
+    static let pingSampleLimit = 100
 
     func pingLatencyOnce() async {
         let start = ContinuousClock.now
@@ -296,8 +494,8 @@ final class OpenClawGatewayControlModel {
             let elapsed = start.duration(to: .now)
             let ms = Double(elapsed.components.seconds) * 1000.0 + Double(elapsed.components.attoseconds) / 1e15
             latencySamplesMs.append(max(0.1, ms))
-            if latencySamplesMs.count > 40 {
-                latencySamplesMs.removeFirst(latencySamplesMs.count - 40)
+            if latencySamplesMs.count > Self.pingSampleLimit {
+                latencySamplesMs.removeFirst(latencySamplesMs.count - Self.pingSampleLimit)
             }
         } catch {}
     }
@@ -315,7 +513,12 @@ final class OpenClawGatewayControlModel {
                         id: id,
                         displayName: p["displayName"]?.string ?? p["clientId"]?.string ?? id,
                         platform: p["platform"]?.string,
-                        remoteIp: p["remoteIp"]?.string
+                        remoteIp: p["remoteIp"]?.string,
+                        deviceId: RosterText.trimmed(p["deviceId"]),
+                        requestedAtMs: p["ts"]?.int,
+                        roles: Self.roleList(p),
+                        scopes: p["scopes"]?.array?.compactMap(\.string) ?? [],
+                        isRepair: p["isRepair"]?.bool ?? false
                     )
                 }
                 pairedDevices = (dev["paired"]?.array ?? []).compactMap { d in
@@ -327,7 +530,19 @@ final class OpenClawGatewayControlModel {
                         remoteIp: d["remoteIp"]?.string,
                         connected: d["connected"]?.bool ?? false,
                         isSelf: !selfId.isEmpty && id == selfId,
-                        tokens: OpenClawDevicesUpdatesSupport.parseDeviceTokens(d["tokens"])
+                        tokens: OpenClawDevicesUpdatesSupport.parseDeviceTokens(d["tokens"]),
+                        roles: Self.roleList(d),
+                        scopes: d["scopes"]?.array?.compactMap(\.string) ?? [],
+                        displayName: RosterText.trimmed(d["displayName"]),
+                        operatorLabel: RosterText.trimmed(d["operatorLabel"]),
+                        clientId: RosterText.trimmed(d["clientId"]),
+                        clientMode: RosterText.trimmed(d["clientMode"]),
+                        deviceFamily: RosterText.trimmed(d["deviceFamily"]),
+                        modelIdentifier: RosterText.trimmed(d["modelIdentifier"]),
+                        version: RosterText.trimmed(d["version"]),
+                        approvedVia: RosterText.trimmed(d["approvedVia"]),
+                        lastSeenAtMs: d["lastSeenAtMs"]?.int,
+                        approvedAtMs: d["approvedAtMs"]?.int
                     )
                 }
             } catch {
@@ -341,7 +556,11 @@ final class OpenClawGatewayControlModel {
                         id: id,
                         displayName: p["displayName"]?.string ?? p["nodeId"]?.string ?? id,
                         platform: p["platform"]?.string,
-                        remoteIp: p["remoteIp"]?.string
+                        remoteIp: p["remoteIp"]?.string,
+                        deviceId: RosterText.trimmed(p["nodeId"]),
+                        requestedAtMs: p["ts"]?.int,
+                        roles: ["node"],
+                        isNode: true
                     )
                 }
             }
@@ -362,11 +581,13 @@ final class OpenClawGatewayControlModel {
                     }
                     if !parts.isEmpty { statsSummary = parts.joined(separator: " · ") }
                 }
+                let stats = Self.parseHostStats(n["hostStats"])
+                if let stats { statsSummary = OpenClawGatewayText.hostStatsLine(stats) ?? statsSummary }
                 var slotsSummary: String?
                 if let ws = n["workerSlots"]?.object {
-                    let used = ws["used"]?.int ?? ws["active"]?.int ?? 0
                     let cap = ws["capacity"]?.int ?? ws["total"]?.int ?? 0
-                    if cap > 0 { slotsSummary = "\(used)/\(cap)" }
+                    let used = ws["used"]?.int ?? ws["active"]?.int ?? ws["available"]?.int.map { max(0, cap - $0) } ?? 0
+                    if cap > 0 { slotsSummary = "\(used) of \(cap) in use" }
                 }
                 return NodeRow(
                     id: id,
@@ -377,7 +598,18 @@ final class OpenClawGatewayControlModel {
                     caps: n["caps"]?.array?.compactMap(\.string) ?? [],
                     commands: n["commands"]?.array?.compactMap(\.string) ?? [],
                     hostStatsSummary: statsSummary,
-                    workerSlotsSummary: slotsSummary
+                    workerSlotsSummary: slotsSummary,
+                    hostStats: stats,
+                    paired: n["paired"]?.bool ?? false,
+                    displayName: RosterText.trimmed(n["displayName"]),
+                    clientId: RosterText.trimmed(n["clientId"]),
+                    clientMode: RosterText.trimmed(n["clientMode"]),
+                    deviceFamily: RosterText.trimmed(n["deviceFamily"]),
+                    modelIdentifier: RosterText.trimmed(n["modelIdentifier"]),
+                    remoteIp: RosterText.trimmed(n["remoteIp"]),
+                    lastSeenAtMs: n["lastSeenAtMs"]?.int,
+                    connectedAtMs: n["connectedAtMs"]?.int,
+                    approvedAtMs: n["approvedAtMs"]?.int
                 )
             }
         } catch let err where !OpenClawErrors.isUnknownMethod(err) {
@@ -386,7 +618,196 @@ final class OpenClawGatewayControlModel {
 
         if let pres = try? await client.openClawNativeRequest("system-presence", params: .object([:]), timeout: .seconds(10)) {
             presenceCount = pres.array?.count ?? 0
+            presence = (pres.array ?? []).map { p in
+                PresenceRow(
+                    deviceId: RosterText.trimmed(p["deviceId"]),
+                    instanceId: RosterText.trimmed(p["instanceId"]),
+                    mode: RosterText.trimmed(p["mode"]),
+                    host: RosterText.trimmed(p["host"]),
+                    platform: RosterText.trimmed(p["platform"]),
+                    deviceFamily: RosterText.trimmed(p["deviceFamily"]),
+                    modelIdentifier: RosterText.trimmed(p["modelIdentifier"]),
+                    version: RosterText.trimmed(p["version"]),
+                    lastInputSeconds: p["lastInputSeconds"]?.int,
+                    ts: p["ts"]?.int
+                )
+            }
         }
+        rebuildDeviceGroups()
+    }
+
+    private static func roleList(_ raw: JSONValue) -> [String] {
+        var roles = raw["roles"]?.array?.compactMap(\.string) ?? []
+        if let one = RosterText.trimmed(raw["role"]), !roles.contains(one) { roles.append(one) }
+        return roles
+    }
+
+    private static func parseHostStats(_ raw: JSONValue?) -> HostStats? {
+        guard let raw, let total = raw["memoryTotalBytes"]?.double, total > 0 else { return nil }
+        return HostStats(
+            cpuCount: raw["cpuCount"]?.int ?? 0,
+            load: raw["loadAverage"]?.array?.first?.double,
+            memoryTotal: total,
+            memoryFree: min(total, max(0, raw["memoryFreeBytes"]?.double ?? 0)),
+            diskTotal: raw["diskTotalBytes"]?.double,
+            diskAvailable: raw["diskAvailableBytes"]?.double
+        )
+    }
+
+    // MARK: One list of machines (the web page's inventory: a device and its node are one row)
+
+    /// The gateway's own line in the presence list.
+    var gatewayPresence: PresenceRow? { presence.first { $0.mode?.lowercased() == "gateway" } }
+
+    var allEntries: [DeviceEntry] { deviceGroups.flatMap { [$0.primary] + $0.duplicates } }
+
+    /// Older pairings of a machine that are safe to clear: offline, and paired without a person's approval.
+    var staleEntries: [DeviceEntry] {
+        deviceGroups.flatMap { group in
+            group.duplicates.filter { entry in
+                guard !entry.connected, !entry.isSelf else { return false }
+                return entry.autoApproved || (entry.device != nil && entry.device?.approvedVia == nil)
+            }
+        }
+    }
+
+    func entry(id: String) -> DeviceEntry? { allEntries.first { $0.id == id } }
+
+    private func rebuildDeviceGroups() {
+        let nodeById = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var presenceById: [String: PresenceRow] = [:]
+        for row in presence {
+            for key in [row.deviceId, row.instanceId] {
+                if let key = key?.lowercased(), !key.isEmpty { presenceById[key] = row }
+            }
+        }
+        var entries: [DeviceEntry] = []
+        var seen = Set<String>()
+        for device in pairedDevices where seen.insert(device.id).inserted {
+            entries.append(Self.makeEntry(id: device.id, device: device, node: nodeById[device.id], presence: presenceById[device.id.lowercased()]))
+        }
+        for node in nodes where seen.insert(node.id).inserted {
+            entries.append(Self.makeEntry(id: node.id, device: nil, node: node, presence: presenceById[node.id.lowercased()]))
+        }
+        var buckets: [String: [DeviceEntry]] = [:]
+        for entry in entries { buckets[entry.groupKey, default: []].append(entry) }
+        let groups: [DeviceGroup] = buckets.compactMap { key, members in
+            let sorted = members.sorted(by: Self.entryComesFirst)
+            guard let first = sorted.first else { return nil }
+            return DeviceGroup(id: key, name: first.name, primary: first, duplicates: Array(sorted.dropFirst()))
+        }
+        deviceGroups = groups.sorted { a, b in
+            if a.primary.id == b.primary.id { return a.name < b.name }
+            return Self.entryComesFirst(a.primary, b.primary)
+        }
+        if let open = selectedEntry, let fresh = entry(id: open.id), fresh != open { selectedEntry = fresh }
+    }
+
+    private static func entryComesFirst(_ a: DeviceEntry, _ b: DeviceEntry) -> Bool {
+        if a.connected != b.connected { return a.connected }
+        let seenA = a.lastSeenAtMs ?? a.approvedAtMs ?? 0
+        let seenB = b.lastSeenAtMs ?? b.approvedAtMs ?? 0
+        if seenA != seenB { return seenA > seenB }
+        return a.id < b.id
+    }
+
+    private static func makeEntry(id: String, device: PairedDevice?, node: NodeRow?, presence: PresenceRow?) -> DeviceEntry {
+        var roles = device?.roles ?? []
+        if node?.paired == true, !roles.contains("node") { roles.append("node") }
+        let displayName = device?.displayName ?? node?.displayName
+        let clientId = device?.clientId ?? node?.clientId
+        let clientMode = device?.clientMode ?? node?.clientMode
+        let name = device?.operatorLabel ?? displayName ?? clientId ?? (device.map(\.label) ?? node?.name ?? id)
+        let groupKey: String
+        if let shown = displayName?.lowercased(), !shown.isEmpty {
+            groupKey = "name:\(shown)"
+        } else if clientId != nil || clientMode != nil {
+            groupKey = "client:\(clientId?.lowercased() ?? ""):\(clientMode?.lowercased() ?? "")"
+        } else {
+            groupKey = "id:\(id)"
+        }
+        let via = device?.approvedVia
+        let nodePlatform = node.flatMap { $0.platform == "unknown" ? nil : $0.platform }
+        return DeviceEntry(
+            id: id,
+            name: name,
+            device: device,
+            node: node,
+            platform: presence?.platform ?? device?.platform ?? nodePlatform,
+            deviceFamily: presence?.deviceFamily ?? device?.deviceFamily ?? node?.deviceFamily,
+            modelIdentifier: presence?.modelIdentifier ?? device?.modelIdentifier ?? node?.modelIdentifier,
+            version: presence?.version ?? device?.version ?? node?.version,
+            remoteIp: device?.remoteIp ?? node?.remoteIp,
+            roles: roles,
+            connected: node?.connected == true || device?.connected == true,
+            autoApproved: via == "silent" || via == "trusted-cidr" || via == "ssh-verified",
+            lastSeenAtMs: [device?.lastSeenAtMs, node?.lastSeenAtMs, node?.connectedAtMs, presence?.ts].compactMap { $0 }.max(),
+            approvedAtMs: [device?.approvedAtMs, node?.approvedAtMs].compactMap { $0 }.max(),
+            lastInputSeconds: presence?.lastInputSeconds,
+            groupKey: groupKey
+        )
+    }
+
+    /// The web page's rule for what a row's removal takes away: the node pairing, the device pairing, or both.
+    private func removeRecords(of entry: DeviceEntry) async throws {
+        guard !entry.isSelf else { return }
+        let other = entry.roles.filter { $0 != "node" }
+        if entry.roles.contains("node") || entry.node?.paired == true {
+            _ = try await client.openClawNativeRequest("node.pair.remove", params: .object(["nodeId": .string(entry.id)]), timeout: .seconds(15))
+        }
+        if entry.device != nil, !other.isEmpty || entry.roles.isEmpty {
+            _ = try await client.openClawNativeRequest("device.pair.remove", params: .object(["deviceId": .string(entry.id)]), timeout: .seconds(15))
+        }
+    }
+
+    func removeEntry(_ entry: DeviceEntry) async {
+        busy = true; errorMessage = nil; defer { busy = false }
+        do {
+            try await removeRecords(of: entry)
+            noticeMessage = "Removed \(entry.name)."
+            await loadDevicesAndNodes()
+        } catch { errorMessage = OpenClawErrors.message(for: error) }
+    }
+
+    func removeStaleEntries() async {
+        let stale = staleEntries
+        guard !stale.isEmpty else { return }
+        busy = true; errorMessage = nil; defer { busy = false }
+        var removed = 0
+        var failure: String?
+        for entry in stale {
+            do {
+                try await removeRecords(of: entry)
+                removed += 1
+            } catch { failure = OpenClawErrors.message(for: error) }
+        }
+        if removed > 0 { noticeMessage = removed == 1 ? "Removed 1 stale pairing." : "Removed \(removed) stale pairings." }
+        if let failure { errorMessage = failure }
+        await loadDevicesAndNodes()
+    }
+
+    // MARK: Pages this one opens
+
+    func openApprovals() {
+        host?.navigationController?.pushViewController(OpenClawExecApprovalsScreen.make(client: client, account: account), animated: true)
+    }
+
+    /// Terminal, Browser & Desktop on its Desktop tab, looking at this node (or at the gateway's own machine).
+    func openDesktop(nodeId: String?) {
+        let workspace = OpenClawLiveWorkspaceModel(client: client, account: account)
+        workspace.tab = .desktop
+        if let nodeId {
+            workspace.desktopSourceKind = "node"
+            workspace.selectedNodeId = nodeId
+        } else {
+            workspace.desktopSourceKind = "host"
+        }
+        let page = MorePageController(title: "Terminal, Browser & Desktop", identifier: "openclaw.live-workspace.page", OpenClawLiveWorkspaceView(model: workspace))
+        page.retained = [workspace]
+        page.keyRefresh = { [weak workspace] in Task { await workspace?.loadAll() } }
+        page.onAppear = { [weak workspace] in Task { await workspace?.loadAll() } }
+        page.onDisappear = { [weak workspace] in Task { await workspace?.releaseDesktopIfActive() } }
+        host?.navigationController?.pushViewController(page, animated: true)
     }
 
     func approveDevice(_ d: PendingDevice) async {
@@ -509,6 +930,7 @@ final class OpenClawGatewayControlModel {
                 "nodeId": .string(n.id),
                 "displayName": .string(displayName),
             ]), timeout: .seconds(15))
+            renamingNode = nil
             noticeMessage = "Renamed node to \(displayName)."
             await loadDevicesAndNodes()
         } catch { errorMessage = OpenClawErrors.message(for: error) }
@@ -568,6 +990,18 @@ final class OpenClawGatewayControlModel {
     }
 
     // MARK: Updates (Admin-gated)
+
+    /// What the Updates view needs when it stands on another page (About & Updates): the handshake, the running
+    /// version, then the update state.
+    func loadForUpdatesOnly() async {
+        loading = true
+        defer { loading = false }
+        handshake = client.openClawHandshakeInfo
+        if let st = try? await client.openClawNativeRequest("status", params: .object([:]), timeout: .seconds(10)) {
+            runtimeVersion = st["runtimeVersion"]?.string ?? runtimeVersion
+        }
+        await loadUpdates(refreshCheckout: false)
+    }
 
     func loadUpdates(refreshCheckout: Bool) async {
         guard isAdmin else { return }
@@ -635,9 +1069,35 @@ final class OpenClawGatewayControlModel {
                     status: r["status"]?.string ?? r["phase"]?.string ?? "unknown",
                     mode: RosterText.trimmed(r["mode"]),
                     startedAtMs: r["startedAtMs"]?.int ?? r["createdAtMs"]?.int,
-                    summary: RosterText.trimmed(r["reason"]) ?? RosterText.trimmed(r["error"])
+                    summary: RosterText.trimmed(r["reason"]) ?? RosterText.trimmed(r["error"]),
+                    targetVersion: RosterText.trimmed(r["target"]?["version"]) ?? RosterText.trimmed(r["targetVersion"]),
+                    finishedAtMs: r["finishedAtMs"]?.int ?? r["updatedAtMs"]?.int
                 )
             }
+        }
+
+        if let newest = updateRuns.first,
+           let res = try? await client.openClawNativeRequest("update.runs.get", params: .object(["runId": .string(newest.id)]), timeout: .seconds(15)),
+           let run = res["run"], run["runId"]?.string != nil || run["status"]?.string != nil {
+            let steps: [UpdateStep] = (run["steps"]?.array ?? []).enumerated().compactMap { index, step in
+                guard let name = RosterText.trimmed(step["step"]) else { return nil }
+                return UpdateStep(id: "\(index)-\(name)", name: name, status: step["status"]?.string ?? "pending", detail: RosterText.trimmed(step["detail"]))
+            }
+            let checks = run["verification"]
+            latestRun = UpdateRunDetail(
+                id: RosterText.trimmed(run["runId"]) ?? newest.id,
+                status: run["status"]?.string ?? newest.status,
+                phase: RosterText.trimmed(run["phase"]),
+                steps: steps,
+                serviceRunning: checks?["serviceRunning"]?.bool,
+                pluginsOk: checks?["pluginErrors"]?.array.map(\.isEmpty),
+                channelsReady: checks?["channelsReady"]?.bool,
+                targetVersion: RosterText.trimmed(run["target"]?["version"]) ?? newest.targetVersion,
+                startedAtMs: run["startedAtMs"]?.int ?? run["createdAtMs"]?.int ?? newest.startedAtMs,
+                reason: RosterText.trimmed(run["reason"]) ?? RosterText.trimmed(run["error"]) ?? newest.summary
+            )
+        } else if updateRuns.isEmpty {
+            latestRun = nil
         }
 
         if let snap = try? await OpenClawConfigPatcher.fetch(client: client, timeout: .seconds(10)) {
@@ -816,38 +1276,18 @@ final class OpenClawGatewayControlModel {
 
 struct OpenClawGatewayControlView: View {
     @Bindable var model: OpenClawGatewayControlModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private typealias Tab = OpenClawGatewayControlModel.Tab
+    private var wide: Bool { sizeClass == .regular }
 
     var body: some View {
-        List {
-            Section {
-                HQSegmentedPicker("View", options: OpenClawGatewayControlModel.Tab.allCases.map { ($0.rawValue, $0) }, selection: $model.tab)
-                    .labelsHidden()
-            }
-
-            if let notice = model.noticeMessage {
-                Section {
-                    Label(notice, systemImage: "checkmark.circle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqGreen)
-                }
-            }
-            if let err = model.errorMessage {
-                Section {
-                    Label(err, systemImage: "exclamationmark.triangle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqRed)
-                }
-            }
-
-            switch model.tab {
-            case .status: statusTab
-            case .devices: devicesTab
-            case .updates: updatesTab
-            case .logs: logsTab
-            }
+        OCPage(maxWidth: model.tab == .logs ? 1200 : 980) {
+            OpenClawGatewayBanners(notice: model.noticeMessage, error: model.errorMessage)
+            head
+            OCTabs(Tab.allCases, selection: $model.tab, identifier: "openclaw.status.tabs") { $0.title }
+            tabContent
         }
-        .listStyle(.insetGrouped)
-        .hqGroupedPage()
         .refreshable { await model.loadAll() }
         .onOpenClawEvents(
             client: model.client,
@@ -868,7 +1308,7 @@ struct OpenClawGatewayControlView: View {
                 model.noticeMessage = "Gateway signaled shutdown/restart."
             }
         }
-        .task(id: "\(model.tab.rawValue)|\(model.logTailPaused)|\(model.pingMonitorActive)") {
+        .task(id: "\(model.tab.rawValue)|\(model.logTailPaused)") {
             if model.tab == .logs && !model.logTailPaused {
                 await model.pollLogsTail(reset: model.logCursor == nil)
                 while !Task.isCancelled {
@@ -876,465 +1316,107 @@ struct OpenClawGatewayControlView: View {
                     guard !Task.isCancelled, model.tab == .logs, !model.logTailPaused else { break }
                     await model.pollLogsTail(reset: false)
                 }
-            } else if model.tab == .status && model.pingMonitorActive {
+            } else if model.tab == .status {
+                // One clock for the Gateway view: a ping every 2 s while Live is on, the host's figures every 5 s.
+                var tick = 0
                 while !Task.isCancelled {
-                    await model.pingLatencyOnce()
-                    try? await Task.sleep(for: .seconds(2))
+                    if model.pingMonitorActive, tick.isMultiple(of: 2) { await model.pingLatencyOnce() }
+                    if tick > 0, tick.isMultiple(of: 5) { await model.pollSystemInfo() }
+                    try? await Task.sleep(for: .seconds(1))
+                    tick += 1
                 }
             }
         }
         .sheet(item: $model.renamingDevice) { device in
-            NavigationStack {
-                Form {
-                    TextField("Device Name (max 64 chars)", text: $model.renameDraft).font(Font.hq(.body))
-                }
-                .hqGroupedPage()
-                .navigationTitle("Rename Device")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.renamingDevice = nil } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Save") {
-                            let name = String(model.renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
-                            guard !name.isEmpty else { return }
-                            Task { await model.renameDevice(device, to: name) }
-                        }
-                        .disabled(model.renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).count > 64 || model.busy)
-                    }
-                }
+            OpenClawAliasSheet(name: device.label, draft: $model.renameDraft, busy: model.busy, error: model.errorMessage) {
+                model.renamingDevice = nil
+            } onSave: { name in
+                Task { await model.renameDevice(device, to: name) }
             }
         }
-        .sheet(item: $model.selectedDevice) { dev in
-            OpenClawDeviceDetailSheet(model: model, device: dev)
+        .sheet(item: $model.renamingNode) { node in
+            OpenClawAliasSheet(name: node.name, draft: $model.renameDraft, busy: model.busy, error: model.errorMessage) {
+                model.renamingNode = nil
+            } onSave: { name in
+                Task { await model.renameNode(node, to: name) }
+            }
         }
-        .sheet(item: $model.selectedNode) { node in
-            OpenClawNodeDetailSheet(model: model, node: node)
+        .sheet(item: $model.selectedEntry) { entry in
+            OpenClawDeviceDetailsSheet(model: model, entry: entry)
         }
         .sheet(isPresented: $model.showingSetupQR) {
             OpenClawSetupCodeSheet(model: model)
         }
-        .sheet(item: $model.updateReportPreview) { _ in
-            OpenClawUpdateReportSheet(model: model)
-        }
-        .confirmationDialog("Install OpenClaw update now?", isPresented: $model.confirmRunUpdate, titleVisibility: .visible) {
-            Button("Install & Restart Gateway", role: .destructive) {
-                Task { await model.runUpdate() }
+    }
+
+    // MARK: Head
+
+    @ViewBuilder
+    private var head: some View {
+        switch model.tab {
+        case .status:
+            OpenClawGatewayHead(
+                title: "Gateway",
+                subtitle: "Gateway endpoint, credentials, and handshake status.",
+                learnMore: URL(string: "https://docs.openclaw.ai/gateway/remote")
+            ) {
+                pingButton
+                refreshButton
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("The gateway will restart briefly during installation and reconnect automatically.")
+        case .devices:
+            OpenClawGatewayHead(
+                title: "Devices",
+                subtitle: "Paired devices, pairing approvals, and exec bindings.",
+                learnMore: URL(string: "https://docs.openclaw.ai/nodes")
+            ) { refreshButton }
+        case .updates:
+            OpenClawGatewayHead(
+                title: "Updates",
+                subtitle: "Manage the connected Gateway's release channel and update policy.",
+                learnMore: nil
+            ) { refreshButton }
+        case .logs:
+            OpenClawGatewayHead(
+                title: "Logs",
+                subtitle: "The gateway's log as it is written, newest first.",
+                learnMore: nil
+            ) { refreshButton }
         }
     }
 
-    // MARK: Status Tab
-
-    @ViewBuilder
-    private var statusTab: some View {
-        Section {
-            LabeledContent("Health") {
-                Text(model.healthOk ? "Healthy" : (model.loading ? "Checking…" : "Unavailable"))
-                    .font(Font.hq(.body))
-                    .foregroundStyle(model.healthOk ? Color.hqGreen : Color.hqOrange)
-            }
-            if let sv = model.handshake?.serverVersion, !sv.isEmpty {
-                LabeledContent("Server Version") {
-                    Text(sv).font(Font.hqSystem(.footnote, design: .monospaced)).foregroundStyle(Color.hqLabel2)
-                }
-            }
-            if !model.runtimeVersion.isEmpty {
-                LabeledContent("Runtime Version") {
-                    Text(model.runtimeVersion).font(Font.hqSystem(.footnote, design: .monospaced)).foregroundStyle(Color.hqLabel2)
-                }
-            }
-            if let auth = model.handshake?.authMethod, !auth.isEmpty {
-                LabeledContent("Auth Method", value: auth)
-            }
-            LabeledContent("Active Sessions", value: "\(model.activeSessions)")
-            if let defModel = model.defaultModel, !defModel.isEmpty {
-                LabeledContent("Default Model") {
-                    Text(defModel).font(Font.hqSystem(.footnote, design: .monospaced)).foregroundStyle(Color.hqLabel2)
-                }
-            }
-            if let el = model.eventLoopSummary {
-                LabeledContent("Event Loop") {
-                    Text(el).font(Font.hqSystem(.caption, design: .monospaced)).foregroundStyle(Color.hqLabel2)
-                }
-            }
-            if let pm = model.processMemorySummary {
-                LabeledContent("Process Memory") {
-                    Text(pm).font(Font.hqSystem(.caption, design: .monospaced)).foregroundStyle(Color.hqLabel2)
-                }
-            }
-            Button("Probe Gateway Health") {
-                Task { await model.loadStatusAndVitals(probeHealth: true) }
-            }
-            .disabled(model.loading)
-        } header: {
-            HQSectionLabel { Text("OpenClaw Gateway") }
-        }
-
-        Section {
-            Toggle("Live RTT Latency Monitor (2s)", isOn: $model.pingMonitorActive)
-            if let stats = model.latencyStats {
-                HStack(spacing: 12) {
-                    metricChip("Now", String(format: "%.0f ms", stats.latestMs))
-                    metricChip("Avg", String(format: "%.0f ms", stats.avgMs))
-                    metricChip("p50", String(format: "%.0f ms", stats.p50Ms))
-                    metricChip("p95", String(format: "%.0f ms", stats.p95Ms))
-                }
-                let maxMs = max(10.0, model.latencySamplesMs.max() ?? 10.0)
-                HStack(alignment: .bottom, spacing: 2) {
-                    ForEach(Array(model.latencySamplesMs.enumerated()), id: \.offset) { _, sample in
-                        let h = max(3, CGFloat(sample / maxMs) * 28)
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(sample > 500 ? Color.hqOrange : Color.hqTint)
-                            .frame(maxWidth: .infinity, minHeight: h, maxHeight: h)
-                    }
-                }
-                .frame(height: 30)
-            } else {
-                Button("Ping Gateway Once") {
-                    Task { await model.pingLatencyOnce() }
-                }
-            }
-        } header: {
-            HQSectionLabel { Text("Connection Latency") }
-        }
-
-        if !model.statusWarnings.isEmpty {
-            Section {
-                ForEach(model.statusWarnings, id: \.self) { w in
-                    Label(w, systemImage: "exclamationmark.triangle.fill")
-                        .font(Font.hq(.caption))
-                        .foregroundStyle(Color.hqOrange)
-                }
-            } header: {
-                HQSectionLabel { Text("Startup & Runtime Warnings") }
-            }
-        }
-
-        if !model.degradedPlugins.isEmpty {
-            Section {
-                ForEach(model.degradedPlugins, id: \.self) { item in
-                    Label(item, systemImage: "exclamationmark.triangle")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqOrange)
-                }
-            } header: {
-                HQSectionLabel { Text("Degraded Plugins") }
-            }
-        }
-
-        if !model.providerWindows.isEmpty {
-            Section {
-                if model.usageRefreshing {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("Refreshing provider quota windows…").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                    }
-                }
-                ForEach(model.providerWindows) { p in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(p.displayName).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                            Spacer()
-                            if let plan = p.plan {
-                                Text(plan).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                            }
-                        }
-                        if let err = p.error {
-                            Text(err).font(Font.hq(.caption)).foregroundStyle(Color.hqRed)
-                        }
-                        ForEach(p.windows) { w in
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack {
-                                    Text(w.label).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                                    Spacer()
-                                    Text(String(format: "%.0f%%", w.usedPercent))
-                                        .font(Font.hqSystem(.caption, design: .monospaced))
-                                        .foregroundStyle(w.usedPercent >= 90 ? Color.hqRed : Color.hqLabel)
-                                }
-                                ProgressView(value: min(100, max(0, w.usedPercent)), total: 100)
-                                    .tint(w.usedPercent >= 90 ? Color.hqRed : Color.hqTint)
-                                if let reset = w.resetAt {
-                                    Text("Resets \(reset)").font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel3)
-                                }
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-            } header: {
-                HQSectionLabel { Text("Provider Usage Windows") }
-            }
-        }
-
-        if !model.channelSummary.isEmpty {
-            Section {
-                ForEach(model.channelSummary, id: \.self) { line in
-                    Text(line).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel)
-                }
-            } header: {
-                HQSectionLabel { Text("Channel Summary") }
-            }
-        }
+    private var refreshButton: some View {
+        OpenClawGatewayRefreshButton(busy: model.loading) { Task { await model.loadAll() } }
     }
 
-    // MARK: Devices & Nodes Tab
-
     @ViewBuilder
-    private var devicesTab: some View {
-        Section {
-            if model.isAdmin {
-                Button {
-                    model.showingSetupQR = true
-                } label: {
-                    Label("Pair Another Device (QR / Setup Code)…", systemImage: "qrcode")
-                        .font(Font.hq(.body))
-                        .foregroundStyle(Color.hqTint)
-                }
-                .disabled(model.busy)
-            } else {
-                Text("Generating setup codes requires operator.admin scope.")
-                    .font(Font.hq(.caption))
-                    .foregroundStyle(Color.hqLabel2)
+    private var pingButton: some View {
+        if wide {
+            Button {
+                Task { await model.pingLatencyOnce() }
+            } label: {
+                Label("Ping once", systemImage: "waveform.path.ecg")
             }
-            LabeledContent("Live Connections (Presence)", value: "\(model.presenceCount)")
-        } header: {
-            HQSectionLabel { Text("Device Pairing") }
-        }
-
-        if !model.pendingDevices.isEmpty {
-            Section {
-                ForEach(model.pendingDevices) { d in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(d.displayName).font(Font.hq(.headline))
-                        if let meta = [d.platform, d.remoteIp].compactMap({ $0 }).joined(separator: " · ").nilIfEmpty {
-                            Text(meta).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                        }
-                        HStack(spacing: 10) {
-                            Button("Approve") { Task { await model.approveDevice(d) } }
-                                .buttonStyle(.borderedProminent).font(Font.hq(.caption)).disabled(model.busy)
-                            Button("Reject", role: .destructive) { Task { await model.rejectDevice(d) } }
-                                .buttonStyle(.bordered).font(Font.hq(.caption)).disabled(model.busy)
-                        }
-                    }
-                }
-            } header: {
-                HQSectionLabel { Text("Pending Device Requests") }
-            }
-        }
-
-        Section {
-            if model.pairedDevices.isEmpty {
-                Text(model.canPair ? "No paired devices reported." : "Device list requires operator.pairing scope.")
-                    .font(Font.hq(.subheadline))
-                    .foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.pairedDevices) { d in
-                    Button {
-                        model.selectedDevice = d
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text(d.label).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                    if d.isSelf {
-                                        Text("This Device")
-                                            .font(Font.hq(.caption2).weight(.semibold))
-                                            .foregroundStyle(Color.hqTint)
-                                    }
-                                }
-                                Text("\(d.platform ?? "client") · \(d.connected ? "Connected" : "Offline") · \(d.tokens.count) token(s)")
-                                    .font(Font.hq(.caption))
-                                    .foregroundStyle(d.connected ? Color.hqGreen : Color.hqLabel2)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel3)
-                        }
-                    }
-                }
-            }
-        } header: {
-            HQSectionLabel { Text("Paired Devices (\(model.pairedDevices.count))") }
-        }
-
-        if !model.pendingNodes.isEmpty {
-            Section {
-                ForEach(model.pendingNodes) { n in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(n.displayName).font(Font.hq(.headline))
-                        HStack(spacing: 10) {
-                            Button("Approve Node") { Task { await model.approveNode(n) } }
-                                .buttonStyle(.borderedProminent).font(Font.hq(.caption)).disabled(model.busy)
-                            Button("Reject", role: .destructive) { Task { await model.rejectNode(n) } }
-                                .buttonStyle(.bordered).font(Font.hq(.caption)).disabled(model.busy)
-                        }
-                    }
-                }
-            } header: {
-                HQSectionLabel { Text("Pending Companion Nodes") }
-            }
-        }
-
-        Section {
-            if model.nodes.isEmpty {
-                Text("No companion nodes connected.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.nodes) { n in
-                    Button {
-                        model.selectedNode = n
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(n.name).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                Text("\(n.platform)\(n.version.map { " · \($0)" } ?? "") · \(n.caps.count) caps · \(n.commands.count) cmds")
-                                    .font(Font.hq(.caption))
-                                    .foregroundStyle(Color.hqLabel2)
-                                if let stats = n.hostStatsSummary {
-                                    Text(stats).font(Font.hqSystem(.caption2, design: .monospaced)).foregroundStyle(Color.hqLabel3)
-                                }
-                            }
-                            Spacer()
-                            Text(n.connected ? "Online" : "Offline")
-                                .font(Font.hq(.caption).weight(.medium))
-                                .foregroundStyle(n.connected ? Color.hqGreen : Color.hqLabel3)
-                            Image(systemName: "chevron.right").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel3)
-                        }
-                    }
-                }
-            }
-        } header: {
-            HQSectionLabel { Text("Companion Nodes (\(model.nodes.count))") }
-        }
-    }
-
-    // MARK: Updates Tab (Admin-gated)
-
-    @ViewBuilder
-    private var updatesTab: some View {
-        if !model.isAdmin {
-            Section {
-                Label("Gateway updates require operator.admin scope.", systemImage: "lock.shield")
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(Color.hqLabel2)
-            }
+            .ocButton()
+            .accessibilityIdentifier("openclaw.status.ping")
         } else {
-            Section {
-                if !model.currentVersion.isEmpty { LabeledContent("Current Version", value: model.currentVersion) }
-                LabeledContent("Channel", value: model.updateChannel)
-                if let kind = model.installKind { LabeledContent("Install Kind", value: kind) }
-                if let git = model.gitStatusSummary {
-                    LabeledContent("Git Checkout") {
-                        Text(git).font(Font.hqSystem(.caption, design: .monospaced)).foregroundStyle(Color.hqLabel2)
-                    }
-                }
-                if let latest = model.latestVersion {
-                    LabeledContent("Available Version") {
-                        Text(latest).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqGreen)
-                    }
-                }
-                if let behind = model.commitsBehind, behind > 0 {
-                    LabeledContent("Commits Behind", value: "\(behind)")
-                }
-                if let camp = model.campaignState {
-                    LabeledContent("Scheduled Campaign", value: camp)
-                }
-
-                HStack(spacing: 10) {
-                    Button("Check for Updates") {
-                        Task { await model.loadUpdates(refreshCheckout: true) }
-                    }
-                    .buttonStyle(.bordered)
-                    .font(Font.hq(.caption))
-                    .disabled(model.busy)
-
-                    if model.updateAvailable {
-                        Button(model.busy ? "Updating…" : "Install Update…") {
-                            model.confirmRunUpdate = true
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .font(Font.hq(.caption))
-                        .disabled(model.busy)
-                    }
-
-                    if model.hasDeferrableCampaign {
-                        Button("Postpone") {
-                            Task { await model.holdUpdate() }
-                        }
-                        .buttonStyle(.bordered)
-                        .font(Font.hq(.caption))
-                        .disabled(model.busy)
-                    }
-                }
-                .padding(.vertical, 2)
-            } header: {
-                HQSectionLabel { Text("OpenClaw Updates") }
+            Button {
+                Task { await model.pingLatencyOnce() }
+            } label: {
+                Image(systemName: "waveform.path.ecg")
             }
+            .ocButton(iconOnly: true)
+            .accessibilityLabel("Ping once")
+            .accessibilityIdentifier("openclaw.status.ping")
+        }
+    }
 
-            if !model.updateCommits.isEmpty {
-                Section {
-                    ForEach(model.updateCommits.prefix(8)) { c in
-                        HStack(alignment: .top, spacing: 8) {
-                            Text(String(c.sha.prefix(7)))
-                                .font(Font.hqSystem(.caption2, design: .monospaced))
-                                .foregroundStyle(Color.hqTint)
-                            Text(c.subject)
-                                .font(Font.hq(.caption))
-                                .foregroundStyle(Color.hqLabel)
-                        }
-                    }
-                } header: {
-                    HQSectionLabel { Text("Pending Commits") }
-                }
-            }
-
-            Section {
-                Picker("Update Channel", selection: $model.updateChannel) {
-                    Text("Stable").tag("stable")
-                    Text("Extended Stable").tag("extended-stable")
-                    Text("Beta").tag("beta")
-                    Text("Dev").tag("dev")
-                }
-                Toggle("Check on Startup", isOn: $model.updateCheckOnStart)
-                Toggle("Automatic Updates", isOn: $model.updateAutoEnabled)
-                Button("Save Update Policy") {
-                    Task { await model.saveUpdatePolicy() }
-                }
-                .disabled(model.busy)
-            } header: {
-                HQSectionLabel { Text("Update Policy") }
-            }
-
-            if !model.updateRuns.isEmpty {
-                Section {
-                    ForEach(Array(model.updateRuns.enumerated()), id: \.element.id) { idx, run in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(run.id).font(Font.hqSystem(.caption, design: .monospaced)).foregroundStyle(Color.hqLabel)
-                                Spacer()
-                                Text(run.status)
-                                    .font(Font.hq(.caption).weight(.medium))
-                                    .foregroundStyle(run.status == "ok" ? Color.hqGreen : (run.status == "error" || run.status == "failed" ? Color.hqRed : Color.hqOrange))
-                            }
-                            if let summary = run.summary {
-                                Text(summary).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                            }
-                            // OpenClaw `update.report` uses `runId` as `attemptId` and only accepts the latest failed run (`update-Ds4NPApl.mjs:533`).
-                            if idx == 0 && (run.status == "failed" || run.status == "error") {
-                                Button("Preview Failure Report…") {
-                                    Task { await model.previewUpdateReport(attemptId: run.id) }
-                                }
-                                .font(Font.hq(.caption))
-                                .disabled(model.busy)
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                } header: {
-                    HQSectionLabel { Text("Recent Update Runs") }
-                }
-            }
+    @ViewBuilder
+    private var tabContent: some View {
+        switch model.tab {
+        case .status: OpenClawGatewayStatusTab(model: model)
+        case .devices: OpenClawDevicesTab(model: model)
+        case .updates: OpenClawUpdatesView(model: model)
+        case .logs: logsTab
         }
     }
 
@@ -1342,110 +1424,103 @@ struct OpenClawGatewayControlView: View {
 
     @ViewBuilder
     private var logsTab: some View {
-        Section {
-            TextField("Filter logs (message or subsystem)…", text: $model.logSearch)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(OpenClawLogSupport.Level.allCases) { level in
-                        let on = model.enabledLogLevels.contains(level)
-                        Button(level.label) {
-                            if on { model.enabledLogLevels.remove(level) } else { model.enabledLogLevels.insert(level) }
-                        }
-                        .font(Font.hq(.caption2).weight(.semibold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(on ? logLevelColor(level).opacity(0.18) : Color.hqFill3, in: Capsule())
-                        .foregroundStyle(on ? logLevelColor(level) : Color.hqLabel3)
-                    }
-                }
-            }
-
-            HStack(spacing: 10) {
-                Button(model.logTailPaused ? "Resume Tail" : "Pause Tail") {
-                    model.logTailPaused.toggle()
-                }
-                .buttonStyle(.bordered)
-                .font(Font.hq(.caption))
-
-                Button("Reload") {
-                    Task { await model.pollLogsTail(reset: true) }
-                }
-                .buttonStyle(.bordered)
-                .font(Font.hq(.caption))
-
-                ShareLink(item: model.exportFilteredLogsText()) {
-                    Label("Export", systemImage: "square.and.arrow.up")
-                        .font(Font.hq(.caption))
-                }
-                .buttonStyle(.bordered)
-                .disabled(model.filteredLogs.isEmpty)
-            }
-
+        OCSection(model.logFile.isEmpty ? "Gateway logs" : model.logFile) {
+            OCSearchField("Filter logs (message or subsystem)", text: $model.logSearch)
+                .accessibilityIdentifier("openclaw.logs.search")
+            logLevelChips
+            logButtons
             if let warn = model.logTruncatedWarning {
-                Label(warn, systemImage: "exclamationmark.triangle")
-                    .font(Font.hq(.caption2))
-                    .foregroundStyle(Color.hqOrange)
+                OCNotice(warn, tone: .warn)
             }
-        } header: {
-            HQSectionLabel { Text(model.logFile.isEmpty ? "Gateway Logs" : model.logFile) }
         }
 
-        Section {
-            let visible = model.filteredLogs
+        let visible = model.filteredLogs
+        OCSection("Live stream", hint: "\(visible.count) of \(model.logEntries.count) buffered · 2 s tail") {
             if visible.isEmpty {
-                Text("No log lines match the active filters.")
-                    .font(Font.hq(.subheadline))
-                    .foregroundStyle(Color.hqLabel2)
+                OCCard { OCEmpty("No log lines match the active filters.") }
             } else {
-                ForEach(Array(visible.suffix(250).reversed())) { entry in
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(entry.level.label)
-                                .font(Font.hqSystem(.caption2, design: .monospaced).weight(.bold))
-                                .foregroundStyle(logLevelColor(entry.level))
-                            if let sub = entry.subsystem {
-                                Text(sub)
-                                    .font(Font.hqSystem(.caption2, design: .monospaced))
-                                    .foregroundStyle(Color.hqTint)
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                            if let ts = entry.timestamp {
-                                Text(ts.suffix(12))
-                                    .font(Font.hqSystem(.caption2, design: .monospaced))
-                                    .foregroundStyle(Color.hqLabel3)
-                            }
+                OCCard(spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: dp(8)) {
+                        ForEach(Array(visible.suffix(250).reversed())) { entry in
+                            logLine(entry)
                         }
-                        Text(entry.message)
-                            .font(Font.hqSystem(.caption2, design: .monospaced))
-                            .foregroundStyle(Color.hqLabel)
-                            .textSelection(.enabled)
                     }
-                    .padding(.vertical, 2)
                 }
             }
-        } header: {
-            HQSectionLabel { Text("Live Stream (\(model.filteredLogs.count) / \(model.logEntries.count) buffered · 2s tail)") }
         }
     }
 
-    private func metricChip(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(label).font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel3)
-            Text(value).font(Font.hqSystem(.caption, design: .monospaced).weight(.semibold)).foregroundStyle(Color.hqLabel)
+    private var logLevelChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: dp(6)) {
+                ForEach(OpenClawLogSupport.Level.allCases) { level in
+                    let on = model.enabledLogLevels.contains(level)
+                    Button {
+                        if on { model.enabledLogLevels.remove(level) } else { model.enabledLogLevels.insert(level) }
+                    } label: {
+                        OCChip(level.label, tone: on ? logLevelTone(level) : .neutral, mono: true)
+                            .opacity(on ? 1 : 0.5)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func logLevelColor(_ level: OpenClawLogSupport.Level) -> Color {
+    private var logButtons: some View {
+        HStack(spacing: dp(8)) {
+            Button(model.logTailPaused ? "Resume tail" : "Pause tail") {
+                model.logTailPaused.toggle()
+            }
+            .ocButton()
+
+            Button("Reload") {
+                Task { await model.pollLogsTail(reset: true) }
+            }
+            .ocButton()
+
+            ShareLink(item: model.exportFilteredLogsText()) {
+                Label("Export", systemImage: "square.and.arrow.up")
+            }
+            .ocButton()
+            .disabled(model.filteredLogs.isEmpty)
+        }
+    }
+
+    private func logLine(_ entry: OpenClawLogSupport.LogEntry) -> some View {
+        VStack(alignment: .leading, spacing: dp(2)) {
+            HStack(spacing: dp(6)) {
+                Text(entry.level.label)
+                    .font(Font.hqSystem(.caption2, design: .monospaced).weight(.bold))
+                    .foregroundStyle(logLevelTone(entry.level) == .neutral ? Color.hqLabel3 : logLevelTone(entry.level).color)
+                if let sub = entry.subsystem {
+                    Text(sub)
+                        .font(Font.hqSystem(.caption2, design: .monospaced))
+                        .foregroundStyle(OCColor.accentText)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if let ts = entry.timestamp {
+                    Text(ts.suffix(12))
+                        .font(Font.hqSystem(.caption2, design: .monospaced))
+                        .foregroundStyle(Color.hqLabel3)
+                }
+            }
+            Text(entry.message)
+                .font(Font.hqSystem(.caption2, design: .monospaced))
+                .foregroundStyle(Color.hqLabel)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func logLevelTone(_ level: OpenClawLogSupport.Level) -> OCTone {
         switch level {
-        case .trace, .debug: Color.hqLabel3
-        case .info: Color.hqTint
-        case .warn: Color.hqOrange
-        case .error, .fatal: Color.hqRed
+        case .trace, .debug: .neutral
+        case .info: .accent
+        case .warn: .warn
+        case .error, .fatal: .bad
         }
     }
 }

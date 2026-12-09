@@ -4,6 +4,8 @@
 // - Live `terminal.data` fed exclusively via `OpenClawNativeRPC.terminalDataStream()` (off Debug ring & eventHub)
 // - UTF-16 `seq` gap detection (`OpenClawTerminalSeqTracker`) triggering automatic re-attach if `dropIfSlow` drops chunks
 // - Graceful `terminal.exit { reason: "detached" }` banner distinguishing operator takeover from shell exit.
+// - `terminal.upload { sessionId, name, contentBase64 }` for the paperclip (the answered path is typed into the shell).
+// [openclaw-look] The terminal is a pane the Live Workspace page embeds (`OpenClawTerminalPane`); the sheet wraps it.
 
 import SwiftTerm
 import SwiftUI
@@ -23,6 +25,14 @@ final class OpenClawTerminalSessionModel {
     var errorMessage: String?
     var attaching = false
     var needsKeyboard = false
+    /// A bot opened this shell (the gateway's `owner` starts with "agent:").
+    var agentOwned = false
+    /// The tab's state once the shell is gone or taken: "exited (0)", "exited (signal 9)", "detached".
+    var exitLabel: String?
+    var uploading = false
+
+    /// The web caps each uploaded file at 16 MiB.
+    static let uploadLimit = 16 * 1024 * 1024
 
     @ObservationIgnored private var tracker = OpenClawTerminalSeqTracker(attachSeq: nil)
     @ObservationIgnored private var dataTask: Task<Void, Never>?
@@ -81,6 +91,7 @@ final class OpenClawTerminalSessionModel {
         errorMessage = nil
         detachedByOtherOperator = false
         exited = false
+        exitLabel = nil
         statusBanner = nil
         defer { attaching = false }
         do {
@@ -126,12 +137,20 @@ final class OpenClawTerminalSessionModel {
         let reason = RosterText.trimmed(payload["reason"])?.lowercased()
         if reason == "detached" {
             detachedByOtherOperator = true
-            statusBanner = "Detached — another operator took over this terminal."
+            exitLabel = "detached"
+            statusBanner = "Detached by another operator."
         } else {
             exited = true
             let code = payload["exitCode"]?.int
             let sig = payload["signal"]?.int.map(String.init) ?? RosterText.trimmed(payload["signal"])
             let err = RosterText.trimmed(payload["error"])
+            if let code {
+                exitLabel = "exited (\(code))"
+            } else if let sig {
+                exitLabel = "exited (signal \(sig))"
+            } else {
+                exitLabel = "exited"
+            }
             if let err {
                 statusBanner = "Terminal ended: \(err)"
             } else if let code {
@@ -181,6 +200,95 @@ final class OpenClawTerminalSessionModel {
         } catch {}
     }
 
+    /// The paperclip: sends each file to the gateway (`terminal.upload`), then types the paths it answers into the shell.
+    func uploadFiles(_ urls: [URL]) async {
+        guard !urls.isEmpty, !uploading, !detachedByOtherOperator, !exited else { return }
+        uploading = true
+        errorMessage = nil
+        defer { uploading = false }
+        var paths: [String] = []
+        for url in urls {
+            let name = url.lastPathComponent
+            let scoped = url.startAccessingSecurityScopedResource()
+            let data = await Task.detached { try? Data(contentsOf: url) }.value
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            guard let data else {
+                errorMessage = "Could not read \(name)."
+                return
+            }
+            guard data.count <= Self.uploadLimit else {
+                errorMessage = "File exceeds the 16 MiB terminal upload limit: \(name)"
+                return
+            }
+            do {
+                let res = try await client.openClawNativeRequest("terminal.upload", params: .object([
+                    "sessionId": .string(sessionId),
+                    "name": .string(name),
+                    "contentBase64": .string(data.base64EncodedString()),
+                ]), timeout: .seconds(120))
+                guard let path = RosterText.trimmed(res["path"]) else {
+                    errorMessage = "Upload failed: the gateway did not return a path for \(name)."
+                    return
+                }
+                switch Self.shellQuoted(path, shell: shell, style: RosterText.trimmed(res["uploadPathStyle"])) {
+                case .success(let quoted):
+                    paths.append(quoted)
+                case .failure(let problem):
+                    errorMessage = problem.message
+                    return
+                }
+            } catch {
+                errorMessage = OpenClawErrors.message(for: error)
+                return
+            }
+        }
+        sendInput(paths.joined(separator: " "))
+    }
+
+    struct UploadPathProblem: Error {
+        var message: String
+    }
+
+    /// A path as one word for the shell in front, as the web's terminal does it: a native path in double quotes
+    /// (a Windows drive or share path as it is, any other absolute path with \ " $ ` escaped); otherwise by the shell's
+    /// name: PowerShell single quotes, cmd.exe double quotes (no % or !), a POSIX shell single quotes unless every
+    /// character is plain. Any other shell is refused.
+    static func shellQuoted(_ path: String, shell: String, style: String?) -> Result<String, UploadPathProblem> {
+        let nativeProblem = UploadPathProblem(message: "Cannot safely insert the uploaded native file path")
+        if style == "native" {
+            guard !path.isEmpty, !path.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+                return .failure(nativeProblem)
+            }
+            if path.range(of: #"^(?:[A-Za-z]:[\\/]|\\\\)"#, options: .regularExpression) != nil {
+                return path.contains("\"") ? .failure(nativeProblem) : .success("\"\(path)\"")
+            }
+            guard path.hasPrefix("/") else { return .failure(nativeProblem) }
+            var escaped = ""
+            for character in path {
+                if "\\\"$`".contains(character) { escaped.append("\\") }
+                escaped.append(character)
+            }
+            return .success("\"\(escaped)\"")
+        }
+        let name = (shell.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? "").lowercased()
+        if name.range(of: #"^(?:pwsh|powershell)(?:\.exe)?$"#, options: .regularExpression) != nil {
+            return .success("'" + path.replacingOccurrences(of: "'", with: "''") + "'")
+        }
+        if name.range(of: #"^cmd(?:\.exe)?$"#, options: .regularExpression) != nil {
+            if path.contains("%") || path.contains("!") {
+                return .failure(UploadPathProblem(message: "Cannot safely insert an uploaded path containing % or ! into cmd.exe"))
+            }
+            return .success("\"" + path.replacingOccurrences(of: "\"", with: "\"\"") + "\"")
+        }
+        // An unknown shell name (the gateway sent none) is treated as POSIX, as HQ did before.
+        if !name.isEmpty, name.range(of: #"^(?:(?:ba|da|a|k|z)?sh|fish)(?:\.exe)?$"#, options: .regularExpression) == nil {
+            return .failure(UploadPathProblem(message: "Cannot safely insert an uploaded path into unsupported shell: \(name)"))
+        }
+        let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@%+=:,./-")
+        let isPlain = !path.isEmpty && path.unicodeScalars.allSatisfy { plain.contains($0) }
+        return .success(isPlain ? path : "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'")
+    }
+
     func closeSession() async {
         stop()
         _ = try? await client.openClawNativeRequest("terminal.close", params: .object([
@@ -189,6 +297,159 @@ final class OpenClawTerminalSessionModel {
     }
 }
 
+/// One terminal on a page: the thin strips (taken over, resyncing, an error), the screen, and the iPhone's key bar.
+/// The Live Workspace page shows one per open session; the full-screen sheet wraps one too.
+struct OpenClawTerminalPane: View {
+    @Bindable var model: OpenClawTerminalSessionModel
+    /// The key bar under the screen (the page hides it for the sessions behind the one in front).
+    var showsKeys = true
+
+    var body: some View {
+        VStack(spacing: 0) {
+            strips
+            OpenClawSwiftTermRepresentable(model: model)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(TerminalViewController.background))
+            if showsKeys && !DeviceWord.isMac { keyBar }
+        }
+        .task { await model.startAndAttach() }
+        .onDisappear { model.stop() }
+    }
+
+    @ViewBuilder private var strips: some View {
+        if model.statusBanner != nil || model.errorMessage != nil || model.uploading {
+            VStack(spacing: dp(6)) {
+                if let banner = model.statusBanner {
+                    OCNotice(banner, tone: .warn, systemImage: model.detachedByOtherOperator ? "person.2.slash" : "info.circle") {
+                        if model.detachedByOtherOperator {
+                            Button("Re-attach") { Task { await model.attachAndReplay() } }
+                                .ocButton(.primary)
+                        }
+                    }
+                }
+                if let err = model.errorMessage {
+                    OCNotice(err, tone: .bad)
+                }
+                if model.uploading {
+                    OCNotice("Uploading files…")
+                }
+            }
+            .padding(.horizontal, dp(12))
+            .padding(.vertical, dp(8))
+            .frame(maxWidth: .infinity)
+            .background(OCColor.page)
+        }
+    }
+
+    /// Quick keys a phone keyboard lacks (Ctrl+C, Esc, Tab, arrows) and Paste.
+    private var keyBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: dp(6)) {
+                termKey("Ctrl+C", "\u{03}")
+                termKey("Esc", "\u{1b}")
+                termKey("Tab", "\t")
+                termKey("↑", "\u{1b}[A", spoken: "Up")
+                termKey("↓", "\u{1b}[B", spoken: "Down")
+                termKey("←", "\u{1b}[D", spoken: "Left")
+                termKey("→", "\u{1b}[C", spoken: "Right")
+                Button {
+                    if let s = UIPasteboard.general.string, !s.isEmpty {
+                        model.sendInput(s)
+                    }
+                } label: {
+                    Text("Paste").font(Font.hqSystem(.caption, design: .monospaced))
+                }
+                .ocButton()
+            }
+            .padding(.horizontal, dp(10))
+            .padding(.vertical, dp(6))
+        }
+        .background(Color(TerminalViewController.background))
+    }
+
+    private func termKey(_ label: String, _ seq: String, spoken: String? = nil) -> some View {
+        Button { model.sendInput(seq) } label: {
+            Text(label).font(Font.hqSystem(.caption, design: .monospaced))
+        }
+        .ocButton()
+        .accessibilityLabel(spoken ?? label)
+    }
+}
+
+/// One tab of a strip above a live view (a shell on the Terminal tab, a page on the Browser tab): its name, a small
+/// badge, a state, and a close mark.
+struct OpenClawLiveTabChip: View {
+    var title: String
+    var systemImage: String
+    var badge: String?
+    var status: String?
+    var selected: Bool
+    var closeLabel: String
+    var onSelect: () -> Void
+    var onClose: (() -> Void)?
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: OCLook.radius(.small), style: .continuous)
+        HStack(spacing: dp(8)) {
+            Button(action: onSelect) {
+                HStack(spacing: dp(6)) {
+                    Image(systemName: systemImage)
+                        .font(Font.hq(.caption2))
+                        .foregroundStyle(Color.hqLabel3)
+                        .accessibilityHidden(true)
+                    Text(title)
+                        .font(Font.hqSystem(.caption, design: .monospaced))
+                        .foregroundStyle(selected ? Color.hqLabel : Color.hqLabel2)
+                        .lineLimit(1)
+                        .frame(maxWidth: dp(160), alignment: .leading)
+                        .fixedSize(horizontal: true, vertical: false)
+                    if let badge { OCChip(badge, tone: .ok) }
+                    if let status {
+                        Text(status)
+                            .font(Font.hqSystem(.caption2, design: .monospaced))
+                            .foregroundStyle(Color.hqLabel3)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(minHeight: dp(30))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            if let onClose {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(Font.hq(.caption2).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel2)
+                        .frame(minWidth: dp(20), minHeight: dp(30))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(closeLabel)
+            }
+        }
+        .padding(.horizontal, dp(10))
+        .background(selected ? OCColor.inset : Color.clear, in: shape)
+        .overlay { if selected && OCLook.on { shape.strokeBorder(OCColor.strongEdge, lineWidth: HQShape.hairline) } }
+    }
+}
+
+/// A square icon button's face on a live view's toolbar (a `Menu` label too, which takes no button style).
+struct OpenClawLiveIconFace: View {
+    var systemName: String
+    var on = false
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(Font.hq(.subheadline).weight(.medium))
+            .foregroundStyle(on ? OCColor.accentText : Color.hqLabel)
+            .frame(width: dp(34), height: dp(34))
+            .ocCardBack(.control, fill: OCColor.inset)
+            .contentShape(Rectangle())
+    }
+}
+
+/// The terminal alone on a full screen (kept for callers that present one session over a page).
 struct OpenClawInteractiveTerminalSheet: View {
     @Bindable var model: OpenClawTerminalSessionModel
     var onDismiss: () -> Void
@@ -196,92 +457,29 @@ struct OpenClawInteractiveTerminalSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                if let banner = model.statusBanner {
-                    HStack(spacing: 8) {
-                        Image(systemName: model.detachedByOtherOperator ? "person.2.slash" : "info.circle")
-                            .foregroundStyle(Color.hqOrange)
-                        Text(banner).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel)
-                        Spacer()
-                        if model.detachedByOtherOperator {
-                            Button("Re-attach") { Task { await model.attachAndReplay() } }
-                                .buttonStyle(.borderedProminent)
-                                .font(Font.hq(.caption2))
+            OpenClawTerminalPane(model: model)
+                .navigationTitle(model.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(model.needsKeyboard ? "Hide Keys" : "Keyboard") {
+                            model.needsKeyboard.toggle()
+                        }
+                        .font(Font.hq(.caption))
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") {
+                            model.stop()
+                            onDismiss()
+                            dismiss()
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.hqFill3)
                 }
-
-                if let err = model.errorMessage {
-                    HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.hqRed)
-                        Text(err).font(Font.hq(.caption)).foregroundStyle(Color.hqRed)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color.hqFill3)
-                }
-
-                OpenClawSwiftTermRepresentable(model: model)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(TerminalViewController.background))
-
-                // Quick terminal control strip (Ctrl+C, Esc, Tab, Arrows, Paste, Keyboard)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        termKey("Ctrl+C", "\u{03}")
-                        termKey("Esc", "\u{1b}")
-                        termKey("Tab", "\t")
-                        termKey("↑", "\u{1b}[A")
-                        termKey("↓", "\u{1b}[B")
-                        termKey("←", "\u{1b}[D")
-                        termKey("→", "\u{1b}[C")
-                        Button("Paste") {
-                            if let s = UIPasteboard.general.string, !s.isEmpty {
-                                model.sendInput(s)
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .font(Font.hqSystem(.caption, design: .monospaced))
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                }
-                .background(Color(TerminalViewController.background))
-            }
-            .navigationTitle(model.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(model.needsKeyboard ? "Hide Keys" : "Keyboard") {
-                        model.needsKeyboard.toggle()
-                    }
-                    .font(Font.hq(.caption))
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        model.stop()
-                        onDismiss()
-                        dismiss()
-                    }
-                }
-            }
-            .task { await model.startAndAttach() }
-            .onDisappear { model.stop() }
         }
-    }
-
-    private func termKey(_ label: String, _ seq: String) -> some View {
-        Button(label) { model.sendInput(seq) }
-            .buttonStyle(.bordered)
-            .font(Font.hqSystem(.caption, design: .monospaced))
     }
 }
 
-private struct OpenClawSwiftTermRepresentable: UIViewRepresentable {
+struct OpenClawSwiftTermRepresentable: UIViewRepresentable {
     let model: OpenClawTerminalSessionModel
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }

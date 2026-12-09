@@ -38,6 +38,9 @@ final class OpenClawMemoryImportModel {
         var status: String // planned | migrated | skipped | warning | conflict | error
         var label: String
         var relativePath: String?
+        /// Where the file is copied from and to, as the plan names them.
+        var source: String?
+        var target: String?
         var collectionId: String
         var collectionLabel: String
         var reason: String?
@@ -452,6 +455,8 @@ final class OpenClawMemoryImportModel {
                 status: (raw["status"]?.string ?? "skipped").lowercased(),
                 label: label,
                 relativePath: relPath,
+                source: RosterText.trimmed(raw["source"]),
+                target: RosterText.trimmed(raw["target"]),
                 collectionId: collId,
                 collectionLabel: collLabel,
                 reason: RosterText.trimmed(raw["reason"]),
@@ -503,8 +508,16 @@ final class OpenClawMemoryImportModel {
     }
 }
 
+// [openclaw-look] One column in the web's order, laid out once from the look kit's pieces: "Import assistant memory"
+// (the destination agent, Replace existing imports), "From past sessions" (the date range, Backfill), one card per
+// assistant with its files, then the result of the last import.
 struct OpenClawMemoryImportView: View {
     @Bindable var model: OpenClawMemoryImportModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// Assistant cards the person folded shut (a card with files starts open).
+    @State private var foldedProviders: Set<String> = []
+
+    private var wide: Bool { sizeClass == .regular }
 
     var body: some View {
         Group {
@@ -512,398 +525,714 @@ struct OpenClawMemoryImportView: View {
                 OpenClawScopeGateView(
                     symbol: "lock.shield",
                     title: "Admin Scope Required",
-                    message: "Memory Import and Session Backfill require `operator.admin` scope on this OpenClaw gateway."
+                    message: "Memory import requires operator.admin access."
                 )
+                // The bar's refresh stays in every state (sheet 3).
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) { refreshButton }
+                }
             } else {
-                contentList
+                page
             }
         }
     }
 
-    private var contentList: some View {
-        List {
-            Section {
-                if model.agentChoices.count > 1 {
-                    Picker("Target Agent", selection: $model.selectedAgentId) {
-                        ForEach(model.agentChoices) { choice in
-                            Text(choice.label).tag(choice.id)
-                        }
-                    }
-                    .font(Font.hq(.body))
-                    .onChange(of: model.selectedAgentId) { _, _ in
-                        model.resetBackfillState()
-                        model.lastApplyReport = nil
-                        Task { await model.loadPlan() }
-                    }
-                }
-                Toggle("Replace Existing Imports", isOn: Binding(
-                    get: { model.replaceExisting },
-                    set: { next in Task { await model.toggleReplaceExisting(next) } }
-                ))
-                .disabled(model.loading || model.busy)
-                if let ws = model.workspacePath {
-                    Text(ws)
-                        .font(Font.hqSystem(.caption2, design: .monospaced))
-                        .foregroundStyle(Color.hqLabel3)
-                }
-            } footer: {
-                HQSectionFooter {
-                    Text("Toggling Replace Existing automatically re-runs `migrations.memory.plan` because the gateway's plan fingerprint includes `overwrite`.")
-                }
+    private var page: some View {
+        OCPage {
+            OCMemoryPageHead(title: "Import Memory",
+                             intro: "Bring Codex and Claude Code memory into an agent workspace.",
+                             link: "https://docs.openclaw.ai/install/migrating") {
+                if wide { refreshButton.ocButton(iconOnly: true) }
             }
-
-            if let notice = model.noticeMessage {
-                Section {
-                    Label(notice, systemImage: "checkmark.circle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqGreen)
-                }
-            }
-            if let err = model.errorMessage {
-                Section {
-                    Label(err, systemImage: "exclamationmark.triangle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqRed)
-                }
-            }
-
+            assistantSection
+            notices
+            backfillSection
+            providerCards
             if let report = model.lastApplyReport {
-                Section {
-                    HStack {
-                        Label(
-                            report.isIncomplete ? "Import Completed with Issues" : "Import Complete",
-                            systemImage: report.isIncomplete ? "exclamationmark.triangle.fill" : "checkmark.seal.fill"
-                        )
-                        .font(Font.hq(.subheadline).weight(.semibold))
-                        .foregroundStyle(report.isIncomplete ? Color.hqOrange : Color.hqGreen)
-                        Spacer()
-                        Text(report.providerLabel).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                    }
-                    LabeledContent("Migrated", value: "\(report.migrated)")
-                    if report.conflicts > 0 { LabeledContent("Conflicts", value: "\(report.conflicts)") }
-                    if report.errors > 0 { LabeledContent("Errors", value: "\(report.errors)") }
-                    if let dir = report.reportDir {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Report Folder").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                            Text(dir).font(Font.hqSystem(.caption2, design: .monospaced)).textSelection(.enabled)
-                        }
-                    }
-                    if let bp = report.backupPath {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Backup Path").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                            Text(bp).font(Font.hqSystem(.caption2, design: .monospaced)).textSelection(.enabled)
-                        }
-                    }
-                    ForEach(report.issueItems) { item in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(item.label) (\(item.status))").font(Font.hq(.caption).weight(.medium))
-                            if let msg = item.message {
-                                Text(msg).font(Font.hq(.caption2)).foregroundStyle(Color.hqOrange)
-                            }
-                            if let rec = item.recoveryPath {
-                                Text("Recovery: \(rec)").font(Font.hqSystem(.caption2, design: .monospaced)).textSelection(.enabled)
-                            }
-                            if let recRec = item.recoveryRecordPath {
-                                Text("Record: \(recRec)").font(Font.hqSystem(.caption2, design: .monospaced)).textSelection(.enabled)
-                            }
-                        }
-                    }
-                } header: {
-                    HQSectionLabel { Text("Last Migration Report") }
-                }
-            }
-
-            // External Providers
-            if model.supportsMigrations {
-                if model.loading && model.providers.isEmpty {
-                    Section {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("Scanning external memory providers…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                        }
-                    } header: {
-                        HQSectionLabel { Text("External Memory Providers") }
-                    }
-                } else if model.providers.isEmpty {
-                    Section {
-                        Text("No external memory providers (Claude Code, Codex, etc.) detected on this gateway.")
-                            .font(Font.hq(.subheadline))
-                            .foregroundStyle(Color.hqLabel2)
-                    } header: {
-                        HQSectionLabel { Text("External Memory Providers") }
-                    }
-                } else {
-                    ForEach(model.providers) { provider in
-                        providerSection(provider)
-                    }
-                }
-            }
-
-            // Session Backfill
-            if model.supportsSessionBackfill {
-                backfillSection
+                reportCard(report)
             }
         }
-        .listStyle(.insetGrouped)
-        .hqGroupedPage()
         .refreshable { await model.loadPlan() }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    Task { await model.loadPlan() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .disabled(model.loading || model.busy)
+            if !wide {
+                ToolbarItem(placement: .primaryAction) { refreshButton }
             }
         }
+        .onChange(of: model.selectedAgentId) { _, _ in
+            model.resetBackfillState()
+            model.lastApplyReport = nil
+            Task { await model.loadPlan() }
+        }
+        .onChange(of: model.useFromDate) { _, _ in model.resetBackfillState() }
+        .onChange(of: model.fromDate) { _, _ in model.resetBackfillState() }
+        .onChange(of: model.useToDate) { _, _ in model.resetBackfillState() }
+        .onChange(of: model.toDate) { _, _ in model.resetBackfillState() }
         .alert(
-            "Import from \(model.confirmingProvider?.label ?? "Provider")?",
+            "Import from \(model.confirmingProvider?.label ?? "this assistant")?",
             isPresented: Binding(
-                get: { model.confirmingProvider != nil },
+                get: { !wide && model.confirmingProvider != nil },
                 set: { if !$0 { model.confirmingProvider = nil } }
             )
         ) {
             Button("Cancel", role: .cancel) { model.confirmingProvider = nil }
-            if let p = model.confirmingProvider {
-                Button(model.replaceExisting ? "Import & Replace" : "Import Selected") {
-                    model.confirmingProvider = nil
-                    Task { await model.applySelected(for: p) }
-                }
+            if let provider = model.confirmingProvider {
+                Button(confirmButtonTitle) { confirmImport(provider) }
             }
         } message: {
-            if let p = model.confirmingProvider {
-                let count = model.selectedIds(in: p).count
-                Text(model.replaceExisting
-                    ? "Import \(count) item(s) into \(model.selectedAgentId) and replace matching existing imports? OpenClaw writes a backup before overwriting."
-                    : "Import \(count) planned item(s) into \(model.selectedAgentId)'s memory imports folder?")
+            if let provider = model.confirmingProvider {
+                Text(confirmLines(provider).joined(separator: " "))
             }
         }
-        .alert("Rollback Session Backfill?", isPresented: $model.confirmingRollback) {
+        .sheet(isPresented: Binding(
+            get: { wide && model.confirmingProvider != nil },
+            set: { if !$0 { model.confirmingProvider = nil } }
+        )) {
+            if let provider = model.confirmingProvider {
+                confirmSheet(provider)
+                    .presentationSizing(.form) // the small centred dialog of sheet 2
+            }
+        }
+        .alert("Rollback session backfill?", isPresented: $model.confirmingRollback) {
             Button("Cancel", role: .cancel) {}
             Button("Rollback", role: .destructive) {
                 Task { await model.rollbackBackfill() }
             }
         } message: {
-            Text("Remove all session-backfill diary and staged short-term entries for \(model.selectedAgentId)?")
+            Text("Remove diary entries and staged memories created by session backfill for this agent. Session backfill cursors are rewound, so the same candidates can be staged again.")
         }
     }
 
-    @ViewBuilder private func providerSection(_ provider: OpenClawMemoryImportModel.MigrationProvider) -> some View {
-        Section {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(provider.label).font(Font.hq(.headline))
-                    if let desc = provider.description {
-                        Text(desc).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                    }
-                }
-                Spacer()
-                Text(provider.found ? "\(provider.total) file(s)" : "Not found")
-                    .font(Font.hq(.caption).weight(.semibold))
-                    .foregroundStyle(provider.found ? Color.hqTint : Color.hqLabel3)
-            }
+    private var refreshButton: some View {
+        Button {
+            Task { await model.loadPlan() }
+        } label: {
+            Image(systemName: "arrow.clockwise")
+        }
+        .disabled(model.loading || model.busy)
+        .accessibilityLabel("Refresh")
+    }
 
-            if let err = provider.error {
-                Label(err, systemImage: "exclamationmark.triangle.fill")
-                    .font(Font.hq(.caption))
-                    .foregroundStyle(Color.hqRed)
-            }
-            ForEach(provider.warnings, id: \.self) { w in
-                Label(w, systemImage: "exclamationmark.circle")
-                    .font(Font.hq(.caption))
-                    .foregroundStyle(Color.hqOrange)
-            }
-            if let src = provider.source {
-                Text("Source: \(src)")
-                    .font(Font.hqSystem(.caption2, design: .monospaced))
-                    .foregroundStyle(Color.hqLabel2)
-            }
-            if let dst = provider.target {
-                Text("Target: \(dst)")
-                    .font(Font.hqSystem(.caption2, design: .monospaced))
-                    .foregroundStyle(Color.hqLabel2)
-            }
+    @ViewBuilder private var notices: some View {
+        if let notice = model.noticeMessage {
+            OCNotice(notice, tone: .ok)
+        }
+        if let error = model.errorMessage {
+            OCNotice(error, tone: .bad)
+        }
+    }
 
-            if provider.found {
-                ForEach(provider.collections) { coll in
-                    let collKey = "\(provider.id)::\(coll.id)"
-                    let expanded = model.expandedCollectionKeys.contains(collKey)
-                    let selectableCount = coll.items.filter { OpenClawMigrationSelection.isSelectable(status: $0.status, overwrite: model.replaceExisting) }.count
-                    let conflictCount = coll.items.filter { $0.status == "conflict" }.count
-                    let allSelected = model.isCollectionFullySelected(coll, in: provider)
+    private var agentLabel: String {
+        model.agentChoices.first(where: { $0.id == model.selectedAgentId })?.label ?? model.selectedAgentId
+    }
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Button {
-                                model.toggleCollection(coll, in: provider)
-                            } label: {
-                                Image(systemName: allSelected ? "checkmark.square.fill" : "square")
-                                    .foregroundStyle(selectableCount > 0 ? Color.hqTint : Color.hqLabel3)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(selectableCount == 0 || model.busy)
+    private func rowTitles(_ title: String, _ subtitle: String?) -> some View {
+        VStack(alignment: .leading, spacing: dp(2)) {
+            Text(title).font(OCLook.rowTitle).foregroundStyle(Color.hqLabel)
+            if let subtitle {
+                Text(subtitle).font(OCLook.rowNote).foregroundStyle(Color.hqLabel2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
 
-                            Button {
-                                if expanded { model.expandedCollectionKeys.remove(collKey) } else { model.expandedCollectionKeys.insert(collKey) }
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(coll.label).font(Font.hq(.subheadline).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                        let bits = [
-                                            "\(selectableCount) ready",
-                                            conflictCount > 0 ? "\(conflictCount) existing" : nil,
-                                            "\(coll.items.count) total",
-                                        ].compactMap { $0 }.joined(separator: " · ")
-                                        Text(bits).font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel2)
-                                    }
-                                    Spacer()
-                                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                                        .font(Font.hq(.caption))
-                                        .foregroundStyle(Color.hqLabel3)
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
+    private func greyRow(_ text: String, tone: OCTone = .neutral) -> some View {
+        Text(text)
+            .font(Font.hq(.caption))
+            .foregroundStyle(tone.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .ocMemoryRowRoom()
+    }
 
-                        if expanded {
-                            ForEach(coll.items) { item in
-                                let canPick = OpenClawMigrationSelection.isSelectable(status: item.status, overwrite: model.replaceExisting)
-                                let isPicked = canPick && (model.selectedItemIdsByProvider[provider.id]?.contains(item.id) == true)
-                                Button {
-                                    model.toggleItem(item, in: provider)
-                                } label: {
-                                    HStack(alignment: .top, spacing: 8) {
-                                        Image(systemName: isPicked ? "checkmark.circle.fill" : (canPick ? "circle" : "minus.circle"))
-                                            .font(Font.hq(.caption))
-                                            .foregroundStyle(isPicked ? Color.hqTint : Color.hqLabel3)
-                                            .padding(.top, 2)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(item.label)
-                                                .font(Font.hqSystem(.caption, design: .monospaced))
-                                                .foregroundStyle(canPick ? Color.hqLabel : Color.hqLabel2)
-                                            if let note = item.reason ?? item.message {
-                                                Text(note).font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel3)
-                                            }
-                                        }
-                                        Spacer()
-                                        Text(item.status.capitalized)
-                                            .font(Font.hq(.caption2).weight(.semibold))
-                                            .foregroundStyle(item.status == "planned" ? Color.hqGreen : (item.status == "conflict" ? Color.hqOrange : Color.hqLabel3))
-                                    }
-                                    .padding(.leading, 24)
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(!canPick || model.busy)
-                            }
+    // MARK: Import assistant memory
+
+    private var assistantSection: some View {
+        OCMemorySection("Import assistant memory",
+                        help: "Review Codex consolidated memory and Claude Code auto-memory before copying it into OpenClaw.") {
+            if model.agentChoices.count > 1 {
+                Menu {
+                    Picker("Destination agent", selection: $model.selectedAgentId) {
+                        ForEach(model.agentChoices) { choice in
+                            Text(choice.label).tag(choice.id)
                         }
                     }
-                    .padding(.vertical, 2)
-                }
-
-                let selectedCount = model.selectedIds(in: provider).count
-                Button {
-                    model.confirmingProvider = provider
                 } label: {
-                    Label(
-                        model.busy ? "Importing…" : "Import Selected (\(selectedCount))",
-                        systemImage: "square.and.arrow.down"
-                    )
+                    HStack(spacing: dp(8)) {
+                        Text("Destination agent").foregroundStyle(Color.hqLabel2)
+                        Text(agentLabel).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(Font.hq(.caption2).weight(.semibold))
+                            .foregroundStyle(Color.hqLabel3)
+                            .accessibilityHidden(true)
+                    }
+                    .ocField()
                 }
-                .disabled(selectedCount == 0 || model.busy || provider.planFingerprint == nil)
+                .accessibilityLabel("Destination agent")
+                .accessibilityValue(agentLabel)
             }
-        } header: {
-            HQSectionLabel { Text(provider.label) }
+            OCRows {
+                OCToggleRow("Replace existing imports",
+                            subtitle: "Preview conflicts again and preserve item backups before replacement.",
+                            isOn: Binding(
+                                get: { model.replaceExisting },
+                                set: { next in Task { await model.toggleReplaceExisting(next) } }
+                            ))
+                    .disabled(model.loading || model.busy)
+                if let workspace = model.workspacePath {
+                    Text(workspace)
+                        .font(Font.hqSystem(.caption, design: .monospaced))
+                        .foregroundStyle(Color.hqLabel3)
+                        .textSelection(.enabled)
+                        .ocMemoryRowRoom()
+                }
+            }
         }
     }
 
-    @ViewBuilder private var backfillSection: some View {
-        Section {
-            Toggle("Filter From Date", isOn: $model.useFromDate)
-                .onChange(of: model.useFromDate) { _, _ in model.resetBackfillState() }
-            if model.useFromDate {
-                DatePicker("From", selection: $model.fromDate, displayedComponents: .date)
-                    .onChange(of: model.fromDate) { _, _ in model.resetBackfillState() }
-            }
-            Toggle("Filter To Date", isOn: $model.useToDate)
-                .onChange(of: model.useToDate) { _, _ in model.resetBackfillState() }
-            if model.useToDate {
-                DatePicker("To", selection: $model.toDate, displayedComponents: .date)
-                    .onChange(of: model.toDate) { _, _ in model.resetBackfillState() }
-            }
+    // MARK: From past sessions (`memory.sessionBackfill.*`)
 
+    private var backfillSection: some View {
+        OCMemorySection("From past sessions",
+                        help: "Stage trusted memories from earlier agent sessions. Dreaming promotes the useful ones into long-term memory.") {
+            if model.supportsSessionBackfill {
+                OCRows {
+                    dateRangeRow
+                    backfillButtonsRow
+                    backfillResultRows
+                    backfillPreviewRows
+                    greyRow("Past chats are processed in 14-day batches until done. Rollback removes only what Backfill added.")
+                }
+            } else {
+                OCCard { OCHint("Session backfill is unavailable on this Gateway.") }
+            }
+        }
+    }
+
+    private var dateRangeRow: some View {
+        let titles = rowTitles("Session date range", "Leave either date blank to scan the full available range.")
+        let fields = HStack(alignment: .top, spacing: dp(10)) {
+            dateField("From", isSet: $model.useFromDate, date: $model.fromDate)
+            dateField("To", isSet: $model.useToDate, date: $model.toDate)
+        }
+        return Group {
+            if wide {
+                HStack(alignment: .center, spacing: dp(12)) {
+                    titles
+                    Spacer(minLength: 0)
+                    fields
+                }
+            } else {
+                VStack(alignment: .leading, spacing: dp(10)) {
+                    titles
+                    fields
+                }
+            }
+        }
+        .ocMemoryRowRoom()
+    }
+
+    /// An optional date: "mm / dd / yyyy" until it is set, then the date with a clear button.
+    private func dateField(_ name: String, isSet: Binding<Bool>, date: Binding<Date>) -> some View {
+        VStack(alignment: .leading, spacing: dp(4)) {
+            OCHint(name)
+            if isSet.wrappedValue {
+                HStack(spacing: dp(6)) {
+                    DatePicker(name, selection: date, displayedComponents: .date)
+                        .labelsHidden()
+                    Button {
+                        isSet.wrappedValue = false
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(Color.hqLabel3)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear the \(name.lowercased()) date")
+                }
+            } else {
+                Button {
+                    isSet.wrappedValue = true
+                } label: {
+                    HStack(spacing: dp(8)) {
+                        Text("mm / dd / yyyy").foregroundStyle(Color.hqLabel3)
+                        Image(systemName: "calendar").foregroundStyle(Color.hqLabel2).accessibilityHidden(true)
+                    }
+                    .ocField(mono: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Set the \(name.lowercased()) date")
+            }
+        }
+    }
+
+    private var backfillButtons: some View {
+        HStack(spacing: dp(8)) {
             Button {
                 Task { await model.previewBackfill() }
             } label: {
-                Label("Preview Session Backfill", systemImage: "eye")
+                Label("Preview", systemImage: "eye")
             }
-            .disabled(model.busy)
-
-            Button {
+            .ocButton()
+            Button(model.busy && model.backfillProgress != nil ? "Applying…" : "Apply") {
                 Task { await model.applyBackfill() }
-            } label: {
-                Label(model.busy ? "Running Cursor Backfill…" : "Apply Session Backfill", systemImage: "play.fill")
             }
-            .disabled(model.busy)
-
-            Button(role: .destructive) {
+            .ocButton(.primary)
+            Button("Rollback") {
                 model.confirmingRollback = true
-            } label: {
-                Label("Rollback Session Backfill", systemImage: "arrow.uturn.backward")
             }
-            .disabled(model.busy)
+            .ocButton(.danger)
+        }
+        .disabled(model.busy)
+    }
 
-            if let prog = model.backfillProgress {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Progress: Batch \(prog.batches) · \(prog.uniqueDays) day(s) · \(prog.totalStaged) staged · \(prog.totalCandidates) candidates")
-                        .font(Font.hq(.footnote).weight(.medium))
-                    if let warn = prog.warning {
-                        Text(warn).font(Font.hq(.caption)).foregroundStyle(Color.hqOrange)
-                    }
-                }
+    private var backfillButtonsRow: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: dp(12)) {
+                rowTitles("Backfill", nil)
+                Spacer(minLength: 0)
+                backfillButtons
             }
-
-            if let rb = model.backfillRollbackResult {
-                Text("Rollback removed \(rb.removedDiaryEntries) diary entr(y/ies) and \(rb.removedStagedEntries) staged item(s).")
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(Color.hqLabel2)
+            VStack(alignment: .leading, spacing: dp(10)) {
+                rowTitles("Backfill", nil)
+                backfillButtons
             }
+        }
+        .ocMemoryRowRoom()
+    }
 
-            if let preview = model.backfillPreview {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("\(preview.candidates) candidate(s) across \(preview.days) day(s) (\(preview.staged) staged)")
-                        .font(Font.hq(.footnote).weight(.medium))
-                    if preview.truncated {
-                        Label("More days available beyond the 14-day preview batch; Apply loops through all remaining days automatically.", systemImage: "info.circle")
-                            .font(Font.hq(.caption))
-                            .foregroundStyle(Color.hqOrange)
-                    }
+    /// Live progress, the finished line and the rollback line, as grey rows in the card.
+    @ViewBuilder private var backfillResultRows: some View {
+        if let progress = model.backfillProgress {
+            greyRow("Processed \(OCMemoryText.count(progress.uniqueDays, "day", "days")) · \(progress.totalStaged.formatted()) staged")
+            if let warning = progress.warning {
+                greyRow(warning, tone: .warn)
+            }
+            if progress.exhausted || !model.busy {
+                greyRow("\(progress.totalStaged.formatted()) staged; promotion happens via dreaming")
+            }
+        }
+        if let rollback = model.backfillRollbackResult {
+            greyRow("Session backfill rolled back · \(OCMemoryText.count(rollback.removedDiaryEntries, "diary entry", "diary entries")) and \(OCMemoryText.count(rollback.removedStagedEntries, "staged entry", "staged entries")) removed")
+        }
+    }
+
+    @ViewBuilder private var backfillPreviewRows: some View {
+        if let preview = model.backfillPreview {
+            if preview.candidates == 0 {
+                greyRow("No new trusted session candidates were found.")
+            } else {
+                VStack(alignment: .leading, spacing: dp(8)) {
+                    rowTitles("\(OCMemoryText.count(preview.candidates, "candidate", "candidates")) across \(OCMemoryText.count(preview.days, "day", "days"))",
+                              preview.truncated
+                                ? "This preview shows the first bounded batch. Apply continues through the remaining candidates."
+                                : nil)
                     ForEach(preview.perDay) { day in
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: dp(2)) {
                             HStack {
-                                Text(day.day).font(Font.hqSystem(.caption, design: .monospaced).weight(.semibold))
-                                Spacer()
-                                Text("\(day.candidateCount) candidate(s)").font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel2)
+                                Text(day.day)
+                                    .font(Font.hqSystem(.caption, design: .monospaced))
+                                    .foregroundStyle(Color.hqLabel)
+                                Spacer(minLength: 0)
+                                Text(OCMemoryText.count(day.candidateCount, "candidate", "candidates"))
+                                    .font(Font.hq(.caption))
+                                    .foregroundStyle(Color.hqLabel2)
                             }
-                            ForEach(Array(day.samples.prefix(3).enumerated()), id: \.offset) { _, snippet in
-                                Text("• \(snippet)")
-                                    .font(Font.hq(.caption2))
+                            ForEach(Array(day.samples.prefix(3).enumerated()), id: \.offset) { _, sample in
+                                Text("• \(sample)")
+                                    .font(Font.hq(.caption))
                                     .foregroundStyle(Color.hqLabel2)
                                     .lineLimit(2)
                             }
                         }
-                        .padding(.top, 2)
                     }
                 }
-                .padding(.vertical, 2)
-            }
-        } header: {
-            HQSectionLabel { Text("Session Backfill") }
-        } footer: {
-            HQSectionFooter {
-                Text("Processes past sessions in 14-day cursor batches until exhausted. Rollback removes only backfilled diary and staged entries.")
+                .ocMemoryRowRoom()
             }
         }
+    }
+
+    // MARK: Assistants (`migrations.memory.plan` & `apply`)
+
+    @ViewBuilder private var providerCards: some View {
+        if !model.supportsMigrations {
+            EmptyView()
+        } else if model.loading && model.providers.isEmpty {
+            OCCard {
+                HStack(spacing: dp(10)) {
+                    ProgressView().controlSize(.small)
+                    Text("Looking for memory from other assistants…")
+                        .font(Font.hq(.subheadline))
+                        .foregroundStyle(Color.hqLabel2)
+                }
+            }
+        } else if model.providers.isEmpty {
+            OCCard {
+                Text("No importable memory found on this computer.")
+                    .font(Font.hq(.subheadline))
+                    .foregroundStyle(Color.hqLabel2)
+            }
+        } else {
+            ForEach(model.providers) { provider in
+                providerCard(provider)
+            }
+        }
+    }
+
+    private func initials(_ name: String) -> String {
+        let words = name.split(separator: " ")
+        if words.count >= 2 { return words.prefix(2).compactMap { word in word.first.map { String($0) } }.joined().uppercased() }
+        return String(name.prefix(2)).uppercased()
+    }
+
+    private func tile(_ name: String) -> some View {
+        Text(initials(name))
+            .font(Font.hq(.caption).weight(.bold))
+            .foregroundStyle(Color.hqOnTint)
+            .frame(width: dp(36), height: dp(36))
+            .background(OCColor.accent, in: RoundedRectangle(cornerRadius: OCLook.radius(.small), style: .continuous))
+            .accessibilityHidden(true)
+    }
+
+    private func filesChip(_ provider: OpenClawMemoryImportModel.MigrationProvider) -> String {
+        guard provider.found else { return "Not found" }
+        var text = OCMemoryText.count(provider.total, "file", "files")
+        if provider.conflicts > 0 { text += " · \(provider.conflicts.formatted()) existing" }
+        return text
+    }
+
+    private func isOpen(_ provider: OpenClawMemoryImportModel.MigrationProvider) -> Bool {
+        provider.found && !foldedProviders.contains(provider.id)
+    }
+
+    private func providerCard(_ provider: OpenClawMemoryImportModel.MigrationProvider) -> some View {
+        OCRows {
+            providerHead(provider)
+            providerFacts(provider)
+            if isOpen(provider) {
+                OCLabel("Review files").ocMemoryRowRoom()
+                providerFiles(provider)
+                providerFoot(provider)
+            }
+        }
+    }
+
+    private func providerHead(_ provider: OpenClawMemoryImportModel.MigrationProvider) -> some View {
+        let open = isOpen(provider)
+        return Button {
+            OCMemoryMotion.fold { if foldedProviders.contains(provider.id) { foldedProviders.remove(provider.id) } else { foldedProviders.insert(provider.id) } }
+        } label: {
+            HStack(alignment: .center, spacing: dp(12)) {
+                tile(provider.label)
+                rowTitles(provider.label, provider.description ?? "Import assistant memory into this agent workspace.")
+                Spacer(minLength: 0)
+                OCChip(filesChip(provider))
+                if provider.found {
+                    Image(systemName: "chevron.right")
+                        .font(Font.hq(.footnote).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel3)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .accessibilityHidden(true)
+                }
+            }
+            .ocMemoryRowRoom()
+        }
+        .ocPress()
+        .disabled(!provider.found)
+        .accessibilityValue(provider.found ? (open ? "Open" : "Closed") : "")
+    }
+
+    /// What the plan says about the assistant beyond its files: an error, warnings, where it reads and writes.
+    @ViewBuilder private func providerFacts(_ provider: OpenClawMemoryImportModel.MigrationProvider) -> some View {
+        if let error = provider.error {
+            greyRow(error, tone: .bad)
+        }
+        ForEach(Array(provider.warnings.enumerated()), id: \.offset) { _, warning in
+            greyRow(warning, tone: .warn)
+        }
+        if isOpen(provider), provider.source != nil || provider.target != nil {
+            VStack(alignment: .leading, spacing: dp(2)) {
+                if let source = provider.source { pathLine("Source", source) }
+                if let target = provider.target { pathLine("Destination", target) }
+            }
+            .ocMemoryRowRoom()
+        }
+    }
+
+    private func pathLine(_ name: String, _ path: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+            Text(name).foregroundStyle(Color.hqLabel3)
+            Text(path).foregroundStyle(Color.hqLabel2).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+        }
+        .font(Font.hqSystem(.caption, design: .monospaced))
+    }
+
+    /// The files: straight under "Review files" when the assistant has one group, under a folding group row
+    /// (with its own tick for the whole group) when it has several.
+    @ViewBuilder private func providerFiles(_ provider: OpenClawMemoryImportModel.MigrationProvider) -> some View {
+        ForEach(provider.collections) { collection in
+            let key = "\(provider.id)::\(collection.id)"
+            let single = provider.collections.count == 1
+            if !single {
+                collectionRow(collection, in: provider, key: key)
+            }
+            if single || model.expandedCollectionKeys.contains(key) {
+                ForEach(collection.items) { item in
+                    fileRow(item, in: provider, indented: !single)
+                }
+            }
+        }
+    }
+
+    private func collectionRow(_ collection: OpenClawMemoryImportModel.MigrationCollection,
+                               in provider: OpenClawMemoryImportModel.MigrationProvider, key: String) -> some View {
+        let open = model.expandedCollectionKeys.contains(key)
+        let ready = collection.items.filter { OpenClawMigrationSelection.isSelectable(status: $0.status, overwrite: model.replaceExisting) }.count
+        let existing = collection.items.filter { $0.status == "conflict" }.count
+        let all = model.isCollectionFullySelected(collection, in: provider)
+        let facts = [
+            "\(ready.formatted()) ready",
+            existing > 0 ? "\(existing.formatted()) existing" : nil,
+            "\(collection.items.count.formatted()) total",
+        ].compactMap { $0 }.joined(separator: " · ")
+        return HStack(alignment: .center, spacing: dp(10)) {
+            Button {
+                model.toggleCollection(collection, in: provider)
+            } label: {
+                Image(systemName: all ? "checkmark.square.fill" : "square")
+                    .font(Font.hq(.body))
+                    .foregroundStyle(ready > 0 ? OCColor.accentText : Color.hqLabel3)
+            }
+            .buttonStyle(.plain)
+            .disabled(ready == 0 || model.busy)
+            .accessibilityLabel("Select all files in \(collection.label)")
+            .accessibilityValue(all ? "Selected" : "Not selected")
+
+            Button {
+                OCMemoryMotion.fold { if open { model.expandedCollectionKeys.remove(key) } else { model.expandedCollectionKeys.insert(key) } }
+            } label: {
+                HStack(spacing: dp(8)) {
+                    rowTitles(collection.label, facts)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(Font.hq(.footnote).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel3)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .ocPress()
+            .accessibilityValue(open ? "Open" : "Closed")
+        }
+        .ocMemoryRowRoom()
+    }
+
+    /// The web's two words (Ready, Existing), and plain words for the states only HQ shows.
+    private func statusChip(_ status: String) -> (text: String, tone: OCTone) {
+        switch status {
+        case "planned": return ("Ready", .ok)
+        case "conflict": return ("Existing", .neutral)
+        case "migrated": return ("Imported", .ok)
+        case "error": return ("Error", .bad)
+        case "warning": return ("Warning", .warn)
+        default: return (status.capitalized, .neutral)
+        }
+    }
+
+    private func fileRow(_ item: OpenClawMemoryImportModel.MigrationItem,
+                         in provider: OpenClawMemoryImportModel.MigrationProvider, indented: Bool) -> some View {
+        let canPick = OpenClawMigrationSelection.isSelectable(status: item.status, overwrite: model.replaceExisting)
+        let picked = canPick && (model.selectedItemIdsByProvider[provider.id]?.contains(item.id) == true)
+        let chip = statusChip(item.status)
+        return Button {
+            model.toggleItem(item, in: provider)
+        } label: {
+            HStack(alignment: .top, spacing: dp(10)) {
+                Image(systemName: picked ? "checkmark.square.fill" : (canPick ? "square" : "minus.square"))
+                    .font(Font.hq(.body))
+                    .foregroundStyle(picked ? OCColor.accentText : Color.hqLabel3)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: dp(4)) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                        Text(item.label)
+                            .font(OCLook.mono)
+                            .foregroundStyle(canPick ? Color.hqLabel : Color.hqLabel2)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                        OCChip(chip.text, tone: chip.tone)
+                    }
+                    if let source = item.source { pathLine("Source", source) }
+                    if let target = item.target { pathLine("Destination", target) }
+                    if let note = item.reason ?? item.message {
+                        Text(note).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+            }
+            .padding(.leading, indented ? dp(24) : 0)
+            .ocMemoryRowRoom()
+        }
+        .ocPress()
+        .disabled(!canPick || model.busy)
+        .accessibilityValue(picked ? "Selected" : "Not selected")
+    }
+
+    private func providerFoot(_ provider: OpenClawMemoryImportModel.MigrationProvider) -> some View {
+        let selected = model.selectedIds(in: provider).count
+        return HStack(spacing: dp(10)) {
+            OCHint(selected == 0 ? "Select at least one file" : "\(selected.formatted()) selected")
+            Spacer(minLength: 0)
+            Button {
+                model.confirmingProvider = provider
+            } label: {
+                Label(model.busy ? "Importing…" : "Import selected", systemImage: "square.and.arrow.down")
+            }
+            .ocButton(.primary)
+            .disabled(selected == 0 || model.busy || provider.planFingerprint == nil)
+        }
+        .ocMemoryRowRoom()
+    }
+
+    // MARK: Confirm
+
+    private var confirmButtonTitle: String { model.replaceExisting ? "Import & Replace" : "Import memory" }
+
+    private func confirmImport(_ provider: OpenClawMemoryImportModel.MigrationProvider) {
+        model.confirmingProvider = nil
+        Task { await model.applySelected(for: provider) }
+    }
+
+    private func confirmLines(_ provider: OpenClawMemoryImportModel.MigrationProvider) -> [String] {
+        let count = model.selectedIds(in: provider).count
+        var lines = [
+            count == 1
+                ? "Copy 1 selected memory file into this agent workspace."
+                : "Copy \(count.formatted()) selected memory files into this agent workspace.",
+            "OpenClaw creates a verified pre-import backup before copying memory.",
+        ]
+        if model.replaceExisting {
+            lines.append("Existing destination files will be backed up in the migration report before replacement.")
+        }
+        return lines
+    }
+
+    /// The confirm as a small sheet in a wide pane: the facts in a card, the backup line as a callout.
+    private func confirmSheet(_ provider: OpenClawMemoryImportModel.MigrationProvider) -> some View {
+        let lines = confirmLines(provider)
+        let chosen = Set(model.selectedIds(in: provider))
+        let items = provider.items.filter { chosen.contains($0.id) }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: dp(14)) {
+                HStack(spacing: dp(12)) {
+                    tile(provider.label)
+                    Text("Import from \(provider.label)?")
+                        .font(Font.hq(.title3).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                OCHint(lines[0])
+                OCRows {
+                    OCRow("Destination agent", value: agentLabel)
+                    ForEach(Array(items.prefix(8))) { item in
+                        OCRow(item.label, value: statusChip(item.status).text)
+                    }
+                    if items.count > 8 {
+                        OCRow("And \(OCMemoryText.count(items.count - 8, "more file", "more files"))")
+                    }
+                }
+                OCNotice(lines[1])
+                if lines.count > 2 {
+                    OCNotice(lines[2], tone: .warn)
+                }
+                HStack(spacing: dp(8)) {
+                    Spacer(minLength: 0)
+                    Button("Cancel") { model.confirmingProvider = nil }
+                        .ocButton(.ghost)
+                    Button(confirmButtonTitle) { confirmImport(provider) }
+                        .ocButton(.primary)
+                }
+            }
+            .padding(dp(20))
+        }
+        .background(OCColor.page.ignoresSafeArea())
+        .tint(OCColor.accentText)
+    }
+
+    // MARK: Result of the last import
+
+    private func reportCard(_ report: OpenClawMemoryImportModel.ApplyReport) -> some View {
+        let line: String = {
+            if report.isIncomplete {
+                return "\(report.migrated.formatted()) imported · \(report.errors.formatted()) failed · \(OCMemoryText.count(report.conflicts, "conflict", "conflicts"))"
+            }
+            let imported = "\(OCMemoryText.count(report.migrated, "file", "files")) imported"
+            return report.reportDir.map { "\(imported) · report saved: \($0)" } ?? imported
+        }()
+        return OCRows {
+            HStack(alignment: .top, spacing: dp(10)) {
+                Image(systemName: report.isIncomplete ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                    .font(Font.hq(.body))
+                    .foregroundStyle(report.isIncomplete ? Color.hqOrange : Color.hqGreen)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: dp(2)) {
+                    Text(report.isIncomplete ? "Import incomplete" : "Import complete")
+                        .font(OCLook.rowTitle.weight(.semibold))
+                        .foregroundStyle(Color.hqLabel)
+                    Text(line)
+                        .font(OCLook.rowNote)
+                        .foregroundStyle(Color.hqLabel2)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(report.providerLabel)
+                        .font(Font.hq(.caption))
+                        .foregroundStyle(Color.hqLabel3)
+                }
+            }
+            .ocMemoryRowRoom()
+            if report.isIncomplete, let folder = report.reportDir {
+                reportPath("Report", "Report folder", folder)
+            }
+            if let backup = report.backupPath {
+                reportPath("Backup", "Pre-import backup", backup)
+            }
+            ForEach(Array(report.warnings.enumerated()), id: \.offset) { _, warning in
+                greyRow(warning, tone: .warn)
+            }
+            ForEach(report.issueItems) { item in
+                reportItemRows(item)
+            }
+        }
+    }
+
+    /// One row per path a file has to show, and its message when it has one.
+    @ViewBuilder private func reportItemRows(_ item: OpenClawMemoryImportModel.ApplyItemOutcome) -> some View {
+        if let message = item.message {
+            VStack(alignment: .leading, spacing: dp(2)) {
+                Text("\(item.label) (\(item.status))")
+                    .font(Font.hqSystem(.caption, design: .monospaced))
+                    .foregroundStyle(Color.hqLabel)
+                Text(message).font(Font.hq(.caption)).foregroundStyle(Color.hqOrange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .ocMemoryRowRoom()
+        }
+        if let path = item.recoveryPath { reportPath(item.label, "Recovery file", path) }
+        if let path = item.recoveryRecordPath { reportPath(item.label, "Recovery journal", path) }
+        if let path = item.backupPath { reportPath(item.label, "Item backup", path) }
+    }
+
+    private func reportPath(_ name: String, _ kind: String, _ path: String) -> some View {
+        VStack(alignment: .leading, spacing: dp(2)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                Text(name)
+                    .font(Font.hqSystem(.caption, design: .monospaced))
+                    .foregroundStyle(Color.hqLabel)
+                OCHint(kind)
+            }
+            Text(path)
+                .font(Font.hqSystem(.caption, design: .monospaced))
+                .foregroundStyle(Color.hqLabel2)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .ocMemoryRowRoom()
     }
 }

@@ -1,4 +1,5 @@
-// OpenClaw-native Channels page: fast status load + explicit Probe, Connected vs Add-a-Channel split,
+// OpenClaw-native Channels page, laid out once from the look kit (OpenClawLookKit): Connected channels, Add a
+// channel, DM access requests, in the web page's order and words. Fast status load + explicit Probe,
 // full WhatsApp QR `web.login.start` + cancellable `web.login.wait` loop (with channel restart on cancel),
 // guided Channel Wizard with WhatsApp QR handoff, full DM Pairing queue (senderId headline, notifySupported,
 // bootstrapCommandOwner, metadata, limits, 30s polling, confirmations), and per-channel Detail + Config/Nostr sheets.
@@ -93,6 +94,9 @@ final class OpenClawChannelsModel {
     var pairingPendingLimit: Int?
     var pairingTtlMs: Int?
     var pairingChannelFilter = ""
+    var pairingAccountFilter = ""
+    /// Goes up when something asks to see the DM access requests (the banner, a channel's "Review requests").
+    var pairingFocusToken = 0
     var issues: [StatusIssueRow] = []
     var partialSnapshot = false
     var statusWarnings: [String] = []
@@ -144,6 +148,8 @@ final class OpenClawChannelsModel {
         return channels.first { $0.id == selectedChannelId }
     }
 
+    /// The Channel filter's choices: every channel with a waiting request, and every connected channel (so a
+    /// channel's "Review requests" can show that nothing waits for it).
     var pairingChannelOptions: [(id: String, label: String)] {
         var seen: Set<String> = []
         var out: [(String, String)] = []
@@ -152,12 +158,71 @@ final class OpenClawChannelsModel {
                 out.append((req.channel, req.channelLabel))
             }
         }
+        for ch in connectedChannels where seen.insert(ch.id).inserted {
+            out.append((ch.id, ch.label))
+        }
+        return out.sorted { $0.1.localizedCaseInsensitiveCompare($1.1) == .orderedAscending }
+    }
+
+    /// The Account filter's choices, inside the picked channel when there is one.
+    var pairingAccountOptions: [(id: String, label: String)] {
+        var seen: Set<String> = []
+        var out: [(String, String)] = []
+        for req in pairingRequests where pairingChannelFilter.isEmpty || req.channel == pairingChannelFilter {
+            if seen.insert(req.accountId).inserted {
+                out.append((req.accountId, req.accountLabel ?? req.accountId))
+            }
+        }
+        for ch in connectedChannels where pairingChannelFilter.isEmpty || ch.id == pairingChannelFilter {
+            for acct in ch.accounts where seen.insert(acct.accountId).inserted {
+                out.append((acct.accountId, acct.name))
+            }
+        }
         return out.sorted { $0.1.localizedCaseInsensitiveCompare($1.1) == .orderedAscending }
     }
 
     var filteredPairingRequests: [OpenClawChannelsSupport.PairingRequest] {
-        guard !pairingChannelFilter.isEmpty else { return pairingRequests }
-        return pairingRequests.filter { $0.channel == pairingChannelFilter }
+        pairingRequests.filter { req in
+            (pairingChannelFilter.isEmpty || req.channel == pairingChannelFilter)
+                && (pairingAccountFilter.isEmpty || req.accountId == pairingAccountFilter)
+        }
+    }
+
+    func pendingPairingCount(channel: String) -> Int {
+        pairingRequests.filter { $0.channel == channel }.count
+    }
+
+    /// Drops a filter whose pick is no longer among its choices.
+    func tidyPairingFilters() {
+        if !pairingChannelFilter.isEmpty && !pairingChannelOptions.contains(where: { $0.id == pairingChannelFilter }) {
+            pairingChannelFilter = ""
+        }
+        if !pairingAccountFilter.isEmpty && !pairingAccountOptions.contains(where: { $0.id == pairingAccountFilter }) {
+            pairingAccountFilter = ""
+        }
+    }
+
+    /// Shows the DM access requests, filtered to one channel when one is given.
+    func reviewPairing(channel: String? = nil) {
+        if let channel {
+            pairingChannelFilter = channel
+            pairingAccountFilter = ""
+        }
+        pairingFocusToken += 1
+    }
+
+    /// What is wrong with a channel, in one line: its first issue, else its last error, else an account's.
+    func troubleLine(for ch: ChannelRow) -> String? {
+        if let issue = issues.first(where: { $0.channel == ch.id }) { return issue.message }
+        if let err = ch.lastError, !err.isEmpty { return err }
+        return ch.accounts.compactMap(\.lastError).first { !$0.isEmpty }
+    }
+
+    func state(of ch: ChannelRow) -> OpenClawChannelState {
+        if troubleLine(for: ch) != nil || ch.healthState == "error" { return .attention }
+        if ch.connected || ch.running || ch.accounts.contains(where: { $0.connected || $0.running }) { return .running }
+        if ch.isConnectedOrConfigured { return .configured }
+        return .idle
     }
 
     func load(probe: Bool = false) async {
@@ -198,9 +263,7 @@ final class OpenClawChannelsModel {
             pairingPendingLimit = snap.pendingLimit
             pairingTtlMs = snap.ttlMs
             pairingErrorMessage = nil
-            if !pairingChannelFilter.isEmpty && !pairingRequests.contains(where: { $0.channel == pairingChannelFilter }) {
-                pairingChannelFilter = ""
-            }
+            tidyPairingFilters()
         } catch {
             pairingErrorMessage = OpenClawErrors.message(for: error)
         }
@@ -452,24 +515,24 @@ final class OpenClawChannelsModel {
         do {
             let res = try await client.openClawNativeRequest("channels.pairing.approve", params: params, timeout: .seconds(25))
             approvingPairing = nil
-            var parts: [String] = ["Approved \(req.senderId) on \(req.channelLabel)."]
-            if let notif = RosterText.trimmed(res["notification"]), notif != "not-requested" {
-                switch notif {
-                case "sent": parts.append("Notification sent.")
-                case "failed": parts.append("Notification delivery failed.")
-                case "unsupported": parts.append("Channel does not support approval notifications.")
-                default: break
-                }
+            // The web page's result lines.
+            let notif = RosterText.trimmed(res["notification"]) ?? "not-requested"
+            let boot = RosterText.trimmed(res["commandOwnerBootstrap"]) ?? "not-requested"
+            let notifyFailed = notif == "failed"
+            let ownerFailed = boot == "unavailable"
+            if notifyFailed && ownerFailed {
+                noticeMessage = "DM access approved, but requester notification and command-owner setup both failed."
+            } else if notifyFailed {
+                noticeMessage = "DM access approved, but the requester notification could not be delivered."
+            } else if ownerFailed {
+                noticeMessage = "DM access approved, but the first command owner could not be configured."
+            } else {
+                var parts = [boot == "configured" ? "DM access approved and the first command owner was configured." : "DM access approved."]
+                if notif == "sent" { parts.append("The requester was notified.") }
+                if notif == "unsupported" { parts.append("This channel does not support approval notifications.") }
+                if boot == "already-configured" { parts.append("A command owner was already configured.") }
+                noticeMessage = parts.joined(separator: " ")
             }
-            if let boot = RosterText.trimmed(res["commandOwnerBootstrap"]), boot != "not-requested" {
-                switch boot {
-                case "configured": parts.append("Configured as command owner.")
-                case "already-configured": parts.append("Command owner was already configured.")
-                case "unavailable": parts.append("Command owner bootstrap unavailable.")
-                default: break
-                }
-            }
-            noticeMessage = parts.joined(separator: " ")
             await refreshPairingOnly()
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
@@ -488,7 +551,7 @@ final class OpenClawChannelsModel {
                 "accountId": .string(req.accountId),
                 "requestId": .string(req.id),
             ]), timeout: .seconds(20))
-            noticeMessage = "Dismissed pairing request from \(req.senderId)."
+            noticeMessage = "DM access request dismissed. The sender can request access again."
             await refreshPairingOnly()
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
@@ -643,267 +706,219 @@ final class OpenClawChannelsModel {
     }
 }
 
-struct OpenClawChannelsView: View {
-    @Bindable var model: OpenClawChannelsModel
+// MARK: - Shared pieces (the page and the channel sheet)
+
+/// The web page's three status words for a channel.
+enum OpenClawChannelState: Equatable {
+    case running, configured, attention, idle
+
+    var word: String {
+        switch self {
+        case .running: "Running"
+        case .configured: "Configured"
+        case .attention: "Needs attention"
+        case .idle: "Not set up"
+        }
+    }
+
+    var tone: OCTone {
+        switch self {
+        case .running: .ok
+        case .attention: .warn
+        case .configured, .idle: .neutral
+        }
+    }
+}
+
+/// A status dot and its word, kept whole at the end of a row.
+struct OpenClawChannelStateWord: View {
+    var word: String
+    var tone: OCTone
 
     var body: some View {
-        List {
-            if let notice = model.noticeMessage {
-                Section {
-                    Label(notice, systemImage: "checkmark.circle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqGreen)
-                }
-            }
-            if let err = model.errorMessage {
-                Section {
-                    Label(err, systemImage: "exclamationmark.triangle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqRed)
-                }
-            }
-            if model.partialSnapshot || !model.statusWarnings.isEmpty {
-                Section {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label("Partial channel snapshot", systemImage: "exclamationmark.triangle.fill")
-                            .font(Font.hq(.footnote).weight(.semibold))
-                            .foregroundStyle(Color.hqOrange)
-                        ForEach(Array(model.statusWarnings.prefix(3).enumerated()), id: \.offset) { _, w in
-                            Text(w).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                        }
-                    }
-                }
-            }
-
-            // Quick Actions
-            Section {
-                if model.isAdmin {
-                    Button {
-                        model.startChannelWizard()
-                    } label: {
-                        Label("Browse & Configure Channels Wizard…", systemImage: "wand.and.stars")
-                            .font(Font.hq(.body))
-                            .foregroundStyle(Color.hqTint)
-                    }
-                    Button {
-                        Task { await model.startWhatsAppQR() }
-                    } label: {
-                        let waLinked = model.channels.first(where: { $0.id == "whatsapp" })?.linked == true
-                        Label(waLinked ? "Relink WhatsApp via QR Code…" : "Link WhatsApp via QR Code…", systemImage: "qrcode")
-                            .font(Font.hq(.body))
-                            .foregroundStyle(Color.hqTint)
-                    }
-                    .disabled(model.busyId != nil)
-                } else {
-                    Text("Channel configuration requires operator.admin scope.")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqLabel2)
-                }
-            } header: {
-                HQSectionLabel { Text("Channel Setup") }
-            }
-
-            // DM Pairing Queue
-            if model.canPair && (!model.pairingRequests.isEmpty || model.pairingErrorMessage != nil) {
-                Section {
-                    if let pErr = model.pairingErrorMessage {
-                        Label(pErr, systemImage: "exclamationmark.triangle.fill")
-                            .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqRed)
-                    }
-                    if model.pairingChannelOptions.count > 1 {
-                        Picker("Channel", selection: $model.pairingChannelFilter) {
-                            Text("All Channels").tag("")
-                            ForEach(model.pairingChannelOptions, id: \.id) { opt in
-                                Text(opt.label).tag(opt.id)
-                            }
-                        }
-                        .font(Font.hq(.footnote))
-                    }
-                    ForEach(model.filteredPairingRequests) { req in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(req.senderId)
-                                    .font(Font.hqSystem(.headline, design: .monospaced))
-                                    .foregroundStyle(Color.hqLabel)
-                                Spacer()
-                                Text(req.channelLabel)
-                                    .font(Font.hq(.caption).weight(.medium))
-                                    .foregroundStyle(Color.hqTint)
-                            }
-                            Text("\(req.senderLabel) · \(req.accountLabel ?? req.accountId)")
-                                .font(Font.hq(.caption))
-                                .foregroundStyle(Color.hqLabel2)
-                            if let created = req.createdAt ?? req.expiresAt {
-                                let expSuffix = req.expiresAt.map { " · expires \($0)" } ?? ""
-                                Text("Requested \(created)\(expSuffix)")
-                                    .font(Font.hq(.caption2))
-                                    .foregroundStyle(Color.hqLabel3)
-                            }
-                            if !req.metadata.isEmpty {
-                                DisclosureGroup("Sender Details") {
-                                    ForEach(req.metadata.keys.sorted(), id: \.self) { k in
-                                        HStack {
-                                            Text(k).font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel3)
-                                            Spacer()
-                                            Text(req.metadata[k] ?? "")
-                                                .font(Font.hqSystem(.caption2, design: .monospaced))
-                                                .foregroundStyle(Color.hqLabel2)
-                                        }
-                                    }
-                                }
-                                .font(Font.hq(.caption))
-                            }
-                            HStack(spacing: 10) {
-                                Button("Approve…") {
-                                    model.beginApprovePairing(req)
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .font(Font.hq(.caption))
-                                .disabled(model.busyId != nil)
-
-                                Button("Dismiss", role: .destructive) {
-                                    model.dismissingPairing = req
-                                }
-                                .buttonStyle(.bordered)
-                                .font(Font.hq(.caption))
-                                .disabled(model.busyId != nil)
-                            }
-                            .padding(.top, 2)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                } header: {
-                    HQSectionLabel { Text("DM Pairing Requests (\(model.filteredPairingRequests.count))") }
-                } footer: {
-                    if let limit = model.pairingPendingLimit {
-                        let ttlText = model.pairingTtlMs.map { " · TTL \(max(1, $0 / 60_000)) min" } ?? ""
-                        Text("Limit: up to \(limit) pending per account\(ttlText). Auto-refreshes every 30s.")
-                            .font(Font.hq(.caption))
-                            .foregroundStyle(Color.hqLabel2)
-                    }
-                }
-            }
-
-            // Status Issues
-            if !model.issues.isEmpty {
-                Section {
-                    ForEach(model.issues) { issue in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(issue.channel.capitalized)
-                                    .font(Font.hq(.subheadline).weight(.semibold))
-                                    .foregroundStyle(Color.hqOrange)
-                                if let acct = issue.accountId {
-                                    Text(acct).font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel3)
-                                }
-                                Spacer()
-                                Text(issue.kind).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                            }
-                            Text(issue.message).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel)
-                            if let fix = issue.fix, !fix.isEmpty {
-                                Text("Fix: \(fix)").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                } header: {
-                    HQSectionLabel { Text("Channel Issues (\(model.issues.count))") }
-                }
-            }
-
-            // Connected & Configured Channels
-            Section {
-                if model.loading && model.channels.isEmpty {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text("Loading OpenClaw channels…")
-                            .font(Font.hq(.subheadline))
-                            .foregroundStyle(Color.hqLabel2)
-                    }
-                } else if model.connectedChannels.isEmpty {
-                    Text("No configured channels yet. Set up a channel below.")
-                        .font(Font.hq(.subheadline))
-                        .foregroundStyle(Color.hqLabel2)
-                } else {
-                    ForEach(model.connectedChannels) { ch in
-                        Button {
-                            model.selectedChannelId = ch.id
-                        } label: {
-                            HStack(spacing: 10) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 6) {
-                                        Text(ch.label)
-                                            .font(Font.hq(.body).weight(.medium))
-                                            .foregroundStyle(Color.hqLabel)
-                                        if ch.accounts.count > 1 {
-                                            Text("\(ch.accounts.count) accounts")
-                                                .font(Font.hq(.caption2))
-                                                .foregroundStyle(Color.hqLabel3)
-                                        }
-                                    }
-                                    if let detail = ch.detailLabel, !detail.isEmpty {
-                                        Text(detail).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                                    }
-                                    if let err = ch.lastError, !err.isEmpty {
-                                        Text(err).font(Font.hq(.caption)).foregroundStyle(Color.hqRed).lineLimit(2)
-                                    } else if let inbound = ch.lastInboundAt {
-                                        let date = Date(timeIntervalSince1970: Double(inbound) / 1000.0)
-                                        Text("Last inbound \(date.formatted(.relative(presentation: .named)))")
-                                            .font(Font.hq(.caption2))
-                                            .foregroundStyle(Color.hqLabel3)
-                                    }
-                                }
-                                Spacer()
-                                statusBadge(ch: ch)
-                                Image(systemName: "chevron.right")
-                                    .font(Font.hq(.caption).weight(.semibold))
-                                    .foregroundStyle(Color.hqLabel3)
-                            }
-                            .padding(.vertical, 4)
-                        }
-                    }
-                }
-            } header: {
-                HQSectionLabel { Text("Connected & Configured (\(model.connectedChannels.count))") }
-            }
-
-            // Available Channels (Add a Channel)
-            if !model.availableChannels.isEmpty {
-                Section {
-                    ForEach(model.availableChannels) { ch in
-                        HStack(spacing: 10) {
-                            Button {
-                                model.selectedChannelId = ch.id
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(ch.label).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
-                                    if let detail = ch.detailLabel, !detail.isEmpty {
-                                        Text(detail).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            if model.isAdmin {
-                                Button("Set up") {
-                                    model.startChannelWizard(channel: ch.id)
-                                }
-                                .buttonStyle(.bordered)
-                                .font(Font.hq(.caption))
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                } header: {
-                    HQSectionLabel { Text("Add a Channel") }
-                }
-            }
+        HStack(spacing: dp(6)) {
+            OCDot(tone)
+            Text(word)
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel2)
+                .lineLimit(1)
         }
-        .listStyle(.insetGrouped)
-        .hqGroupedPage()
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A service's square tile: two letters on one of the theme's colours (no brand logos are bundled).
+struct OpenClawChannelTile: View {
+    var id: String
+    var label: String
+    /// The "More channels…" tile: a plus on a quiet square.
+    var plus = false
+    var size: CGFloat = 36
+
+    private var code: String {
+        if plus { return "+" }
+        let letters = label.filter(\.isLetter)
+        let source = letters.isEmpty ? id : letters
+        return String(source.prefix(2)).uppercased()
+    }
+
+    private var fill: Color {
+        if plus { return OCColor.inset }
+        let palette: [Color] = [Color.hqTint, Color.hqGreen, Color.hqOrange, Color.hqLabel2]
+        let sum = id.unicodeScalars.reduce(0) { ($0 + Int($1.value)) % 1_000 }
+        return palette[sum % palette.count]
+    }
+
+    var body: some View {
+        Text(code)
+            .font(Font.hqSystem(.caption2, design: .monospaced, weight: .bold))
+            .foregroundStyle(plus ? Color.hqLabel2 : Color.hqOnTint)
+            .frame(width: dp(size), height: dp(size))
+            .background(fill, in: RoundedRectangle(cornerRadius: OCLook.radius(.small), style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+/// A section's name with its count, a grey line under it and a small control at the right.
+struct OpenClawChannelsSectionHead<Trailing: View>: View {
+    var title: String
+    var count: Int?
+    var subtitle: String?
+    @ViewBuilder var trailing: Trailing
+
+    init(_ title: String, count: Int? = nil, subtitle: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.count = count
+        self.subtitle = subtitle
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: dp(8)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
+                OCLabel(title, count: count)
+                if let subtitle { OCHint(subtitle) }
+            }
+            Spacer(minLength: 0)
+            trailing
+        }
+        .padding(.horizontal, dp(OCLook.on ? 2 : 16))
+    }
+}
+
+extension OpenClawChannelsSectionHead where Trailing == EmptyView {
+    init(_ title: String, count: Int? = nil, subtitle: String? = nil) {
+        self.init(title, count: count, subtitle: subtitle, trailing: { EmptyView() })
+    }
+}
+
+/// A channel row's tile, name and one grey (or amber) line.
+private struct OpenClawChannelRowWords: View {
+    var id: String
+    var title: String
+    var note: String?
+    var noteTone: OCTone = .neutral
+    var plus = false
+    /// A few grey words beside the name ("· 2 accounts" in a wide pane).
+    var titleNote: String?
+
+    var body: some View {
+        HStack(alignment: .center, spacing: dp(12)) {
+            OpenClawChannelTile(id: id, label: title, plus: plus)
+            VStack(alignment: .leading, spacing: dp(2)) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(4)) {
+                    Text(title)
+                        .font(OCLook.rowTitle)
+                        .foregroundStyle(Color.hqLabel)
+                    if let titleNote, !titleNote.isEmpty {
+                        Text("· \(titleNote)")
+                            .font(OCLook.rowNote)
+                            .foregroundStyle(Color.hqLabel2)
+                            .lineLimit(1)
+                    }
+                }
+                if let note, !note.isEmpty {
+                    Text(note)
+                        .font(OCLook.rowNote)
+                        .foregroundStyle(noteTone == .neutral ? Color.hqLabel2 : noteTone.color)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+private extension View {
+    /// A channel row's room inside its card.
+    func openClawChannelRowRoom() -> some View {
+        padding(.horizontal, dp(16))
+            .padding(.vertical, dp(10))
+            .frame(maxWidth: .infinity, minHeight: dp(DeviceWord.isMac ? 48 : 56), alignment: .leading)
+            .contentShape(Rectangle())
+    }
+}
+
+private struct OpenClawChannelChevron: View {
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(Font.hq(.footnote).weight(.semibold))
+            .foregroundStyle(Color.hqLabel3)
+            .accessibilityHidden(true)
+    }
+}
+
+/// When a time on the wire (ISO text, or a number of milliseconds) is, for "Requested … · Expires …".
+private enum OpenClawPairingTime {
+    static func date(_ raw: String?) -> Date? {
+        guard let raw, !raw.isEmpty else { return nil }
+        if let number = Double(raw) {
+            return Date(timeIntervalSince1970: number > 100_000_000_000 ? number / 1000 : number)
+        }
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let made = parser.date(from: raw) { return made }
+        parser.formatOptions = [.withInternetDateTime]
+        return parser.date(from: raw)
+    }
+
+    static func relative(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty else { return nil }
+        guard let made = date(raw) else { return raw }
+        return made.formatted(.relative(presentation: .numeric))
+    }
+
+    static func line(for req: OpenClawChannelsSupport.PairingRequest) -> String? {
+        var parts: [String] = []
+        if let asked = relative(req.createdAt) { parts.append("Requested \(asked)") }
+        if let ends = relative(req.expiresAt) { parts.append("Expires \(ends)") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+// MARK: - Page
+
+struct OpenClawChannelsView: View {
+    @Bindable var model: OpenClawChannelsModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// The requests whose "Sender details" are open.
+    @State private var openDetails: Set<String> = []
+
+    private static let pairingAnchor = "openclaw.channels.pairing"
+    private var wide: Bool { sizeClass == .regular }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            page(proxy)
+                .onChange(of: model.pairingFocusToken) { _, _ in showPairing(proxy) }
+        }
         .refreshable { await model.load(probe: true) }
         .task {
-            // 30s DM Pairing auto-poll while the Channels screen is visible.
+            // 30s DM access auto-poll while the Channels screen is visible.
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
                 guard !Task.isCancelled else { break }
@@ -912,173 +927,750 @@ struct OpenClawChannelsView: View {
                 }
             }
         }
+        .onChange(of: model.pairingChannelFilter) { _, _ in model.tidyPairingFilters() }
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    Task { await model.load(probe: true) }
-                } label: {
-                    if model.probing {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Text("Probe").font(Font.hq(.footnote).weight(.medium))
+            // The quick Refresh (no probe): in the bar on a phone, in the page's head in a wide pane.
+            if !wide {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await model.load(probe: false) }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
                     }
+                    .disabled(model.loading)
+                    .accessibilityLabel("Refresh")
                 }
-                .disabled(model.loading)
+            }
+        }
+        .modifier(OpenClawChannelsSheets(model: model))
+    }
 
+    private func showPairing(_ proxy: ScrollViewProxy) {
+        if HQMotion.reduced { proxy.scrollTo(Self.pairingAnchor, anchor: .top) } else { withAnimation(.easeOut(duration: HQMotion.move)) { proxy.scrollTo(Self.pairingAnchor, anchor: .top) } }
+    }
+
+    private func page(_ proxy: ScrollViewProxy) -> some View {
+        OCPage {
+            head
+            notices
+            connectedSection
+            addSection
+            pairingSection.id(Self.pairingAnchor)
+        }
+    }
+
+    // MARK: Head and notices
+
+    private var headLine: AttributedString {
+        var line = AttributedString("Channels and settings. ")
+        var more = AttributedString("Learn more")
+        more.link = URL(string: "https://docs.openclaw.ai/channels")
+        line.append(more)
+        return line
+    }
+
+    private var head: some View {
+        HStack(alignment: .top, spacing: dp(12)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
+                Text("Channels")
+                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                    .accessibilityAddTraits(.isHeader)
+                Text(headLine)
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+                    .tint(OCColor.accentText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            if wide {
                 Button {
                     Task { await model.load(probe: false) }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
+                .ocButton(iconOnly: true)
                 .disabled(model.loading)
+                .accessibilityLabel("Refresh")
+                .accessibilityIdentifier("openclaw.channels.refresh")
             }
-        }
-        .sheet(isPresented: Binding(get: { model.selectedChannelId != nil }, set: { if !$0 { model.selectedChannelId = nil } })) {
-            if let ch = model.selectedChannel {
-                OpenClawChannelDetailSheet(model: model, channel: ch)
-            }
-        }
-        .sheet(isPresented: Binding(get: { model.showingQR }, set: { next in
-            if !next && model.showingQR {
-                Task { await model.closeWhatsAppQR() }
-            }
-        })) {
-            NavigationStack {
-                VStack(spacing: 16) {
-                    if let img = model.qrImage {
-                        Image(uiImage: img)
-                            .interpolation(.none)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 240, height: 240)
-                            .padding(12)
-                            .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
-                    } else {
-                        ProgressView()
-                    }
-                    if let msg = model.qrStatusMessage {
-                        Text(msg)
-                            .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqLabel2)
-                            .multilineTextAlignment(.center)
-                    }
-                    if model.qrWaiting {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text("Waiting for scan in WhatsApp › Linked Devices…")
-                                .font(Font.hq(.caption))
-                                .foregroundStyle(Color.hqLabel3)
-                        }
-                    }
-                    Button("Regenerate QR") {
-                        Task { await model.startWhatsAppQR(accountId: model.qrAccountId, forceOverride: true) }
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(model.busyId != nil)
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.hqGroupedPage)
-                .navigationTitle("WhatsApp QR Login")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") {
-                            Task { await model.closeWhatsAppQR() }
-                        }
-                    }
-                }
-            }
-        }
-        .sheet(isPresented: Binding(get: { model.wizardModel != nil }, set: { next in
-            if !next, let wm = model.wizardModel {
-                Task { await model.handleWizardDismissed(wm) }
-            }
-        })) {
-            if let wm = model.wizardModel {
-                OpenClawWizardSheet(model: wm) {
-                    Task { await model.handleWizardDismissed(wm) }
-                }
-            }
-        }
-        .sheet(item: $model.approvingPairing) { req in
-            NavigationStack {
-                Form {
-                    Section("Approve Sender") {
-                        LabeledContent("Sender ID", value: req.senderId)
-                        LabeledContent("Identifier Field", value: req.senderLabel)
-                        LabeledContent("Channel", value: req.channelLabel)
-                        LabeledContent("Account", value: req.accountLabel ?? req.accountId)
-                    }
-                    Section("Options") {
-                        if req.notifySupported {
-                            Toggle("Notify sender on channel", isOn: $model.approveNotify)
-                        } else {
-                            Text("This channel does not support approval notifications.")
-                                .font(Font.hq(.caption))
-                                .foregroundStyle(Color.hqLabel2)
-                        }
-                        if !model.commandOwnerConfigured && model.isAdmin {
-                            Toggle("Configure as Command Owner", isOn: $model.approveBootstrapOwner)
-                        }
-                    }
-                }
-                .hqGroupedPage()
-                .navigationTitle("Approve Pairing")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { model.approvingPairing = nil }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Approve") { Task { await model.confirmApprovePairing() } }
-                            .disabled(model.busyId != nil)
-                    }
-                }
-            }
-        }
-        .confirmationDialog(
-            "Dismiss pairing request from \(model.dismissingPairing?.senderId ?? "")?",
-            isPresented: Binding(get: { model.dismissingPairing != nil }, set: { if !$0 { model.dismissingPairing = nil } }),
-            titleVisibility: .visible
-        ) {
-            if let req = model.dismissingPairing {
-                Button("Dismiss Request", role: .destructive) { Task { await model.confirmDismissPairing(req) } }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
-        .confirmationDialog(
-            "Log out \(model.pendingLogout?.channelLabel ?? "channel")?",
-            isPresented: Binding(get: { model.pendingLogout != nil }, set: { if !$0 { model.pendingLogout = nil } }),
-            titleVisibility: .visible
-        ) {
-            if let target = model.pendingLogout {
-                Button("Log Out & Clear Session", role: .destructive) {
-                    Task { await model.confirmLogout(target) }
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This signs out the channel account on your OpenClaw gateway and clears stored credentials.")
         }
     }
 
-    private func statusBadge(ch: OpenClawChannelsModel.ChannelRow) -> some View {
-        let (text, color): (String, Color) = if ch.lastError != nil || ch.healthState == "error" {
-            ("Attention", Color.hqRed)
-        } else if ch.connected {
-            ("Connected", Color.hqGreen)
-        } else if ch.running {
-            ("Running", Color.hqGreen)
-        } else if ch.linked {
-            ("Linked", Color.hqTint)
-        } else if ch.configured {
-            ("Stopped", Color.hqOrange)
-        } else {
-            ("Not Configured", Color.hqLabel3)
+    private var pendingLine: String {
+        let count = model.pairingRequests.count
+        return count == 1 ? "1 pending DM access request" : "\(count) pending DM access requests"
+    }
+
+    private var partialLine: String {
+        (["Some channel checks did not finish before the UI budget."] + model.statusWarnings.prefix(3)).joined(separator: "\n")
+    }
+
+    private var looseIssues: [OpenClawChannelsModel.StatusIssueRow] {
+        model.issues.filter { issue in !model.channels.contains { $0.id == issue.channel } }
+    }
+
+    private func looseIssueLine(_ issue: OpenClawChannelsModel.StatusIssueRow) -> String {
+        let account = issue.accountId.map { " (account \($0))" } ?? ""
+        var line = "\(issue.channel.capitalized)\(account), \(issue.kind): \(issue.message)"
+        if let fix = issue.fix, !fix.isEmpty { line += " Fix: \(fix)" }
+        return line
+    }
+
+    @ViewBuilder private var notices: some View {
+        // HQ's own: the requests sit below the fold on a phone, so a banner says they wait.
+        if !wide, model.canPair, !model.pairingRequests.isEmpty {
+            OCNotice(pendingLine, tone: .accent, systemImage: "exclamationmark.triangle") {
+                Button("Review requests") { model.reviewPairing() }
+                    .buttonStyle(.plain)
+                    .font(Font.hq(.footnote).weight(.semibold))
+                    .foregroundStyle(OCColor.accentText)
+            }
+            .accessibilityIdentifier("openclaw.channels.pendingBanner")
         }
-        return Text(text)
-            .font(Font.hq(.caption).weight(.medium))
-            .foregroundStyle(color)
+        if model.handshake != nil, !model.isAdmin {
+            OCNotice("Browsing only. Channel setup requires operator.admin access.", systemImage: "lock")
+        }
+        if let err = model.errorMessage {
+            OCNotice(err, tone: .bad) {
+                Button("Retry") { Task { await model.load(probe: false) } }
+                    .ocButton()
+                    .disabled(model.loading)
+            }
+        }
+        if let pairingError = model.pairingErrorMessage {
+            OCNotice(pairingError, tone: .bad)
+        }
+        if let notice = model.noticeMessage {
+            OCNotice(notice, tone: .ok)
+        }
+        if model.partialSnapshot || !model.statusWarnings.isEmpty {
+            OCNotice(partialLine, tone: .warn)
+        }
+        // An issue that belongs to no listed channel (the gateway's own) has no row to sit on.
+        ForEach(looseIssues) { issue in
+            OCNotice(looseIssueLine(issue), tone: .warn)
+        }
+    }
+
+    // MARK: Connected channels
+
+    private var firstLoad: Bool { model.loading && model.channels.isEmpty }
+
+    private var probeButton: some View {
+        Button {
+            Task { await model.load(probe: true) }
+        } label: {
+            if model.probing {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: "arrow.clockwise")
+            }
+        }
+        .ocButton(iconOnly: true)
+        .disabled(model.loading)
+        .accessibilityLabel("Probe channels")
+        .accessibilityIdentifier("openclaw.channels.probe")
+    }
+
+    private var connectedSection: some View {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            OpenClawChannelsSectionHead("Connected channels", count: firstLoad ? nil : model.connectedChannels.count) {
+                probeButton
+            }
+            if firstLoad {
+                loadingCard
+            } else if model.connectedChannels.isEmpty {
+                OCCard {
+                    Text("No channels connected yet. Pick one below to get started.")
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, dp(10))
+                }
+            } else {
+                OCRows {
+                    ForEach(model.connectedChannels) { ch in
+                        connectedRow(ch)
+                    }
+                }
+            }
+        }
+    }
+
+    private var loadingCard: some View {
+        OCRows {
+            Text("Loading OpenClaw channels…")
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel2)
+                .padding(.horizontal, dp(16))
+                .padding(.vertical, dp(12))
+            placeholderRow(nameWidth: 120, noteWidth: 210)
+            placeholderRow(nameWidth: 90, noteWidth: 180)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading OpenClaw channels…")
+    }
+
+    private func placeholderRow(nameWidth: CGFloat, noteWidth: CGFloat) -> some View {
+        HStack(spacing: dp(12)) {
+            RoundedRectangle(cornerRadius: OCLook.radius(.small), style: .continuous)
+                .fill(OCColor.inset)
+                .frame(width: dp(36), height: dp(36))
+            VStack(alignment: .leading, spacing: dp(8)) {
+                Capsule().fill(OCColor.inset).frame(width: dp(nameWidth), height: dp(9))
+                Capsule().fill(OCColor.inset).frame(width: dp(noteWidth), height: dp(7))
+            }
+        }
+        .openClawChannelRowRoom()
+    }
+
+    /// The account count: beside the name in a wide pane, in the grey line on a phone.
+    private func accountCount(_ ch: OpenClawChannelsModel.ChannelRow) -> String? {
+        ch.accounts.count > 1 ? "\(ch.accounts.count) accounts" : nil
+    }
+
+    private func connectedNote(_ ch: OpenClawChannelsModel.ChannelRow) -> (text: String?, tone: OCTone) {
+        let accounts: String? = wide ? nil : accountCount(ch)
+        if let trouble = model.troubleLine(for: ch) {
+            return ([accounts, trouble].compactMap { $0 }.joined(separator: " · "), .warn)
+        }
+        var parts: [String] = []
+        if wide, let detail = ch.detailLabel, !detail.isEmpty { parts.append(detail) }
+        if let accounts { parts.append(accounts) }
+        if let inbound = ch.lastInboundAt {
+            let date = Date(timeIntervalSince1970: Double(inbound) / 1000.0)
+            parts.append("Last message \(date.formatted(.relative(presentation: .named)))")
+        }
+        if parts.isEmpty, let detail = ch.detailLabel, !detail.isEmpty { parts.append(detail) }
+        return (parts.isEmpty ? nil : parts.joined(separator: " · "), .neutral)
+    }
+
+    private func connectedRow(_ ch: OpenClawChannelsModel.ChannelRow) -> some View {
+        let note = connectedNote(ch)
+        let state = model.state(of: ch)
+        return Button {
+            model.selectedChannelId = ch.id
+        } label: {
+            HStack(spacing: dp(10)) {
+                OpenClawChannelRowWords(id: ch.id, title: ch.label, note: note.text, noteTone: note.tone,
+                                        titleNote: wide ? accountCount(ch) : nil)
+                OpenClawChannelStateWord(word: state.word, tone: state.tone)
+                OpenClawChannelChevron()
+            }
+            .openClawChannelRowRoom()
+        }
+        .ocPress()
+        .accessibilityIdentifier("openclaw.channels.row.\(ch.id)")
+        .contextMenu { rowMenu(ch) }
+    }
+
+    /// What the page's old setup rows did, on the row they belong to.
+    @ViewBuilder private func rowMenu(_ ch: OpenClawChannelsModel.ChannelRow) -> some View {
+        Button {
+            model.selectedChannelId = ch.id
+        } label: {
+            Label("Open details", systemImage: "info.circle")
+        }
+        Button {
+            Task { await model.probeSingleChannel(ch.id) }
+        } label: {
+            Label("Probe", systemImage: "arrow.clockwise")
+        }
+        .disabled(model.busyId != nil)
+        if model.isAdmin {
+            Button {
+                model.startChannelWizard(channel: ch.id)
+            } label: {
+                Label("Run setup", systemImage: "wand.and.stars")
+            }
+            if ch.id == "whatsapp" {
+                Button {
+                    Task { await model.startWhatsAppQR(accountId: ch.defaultAccountId) }
+                } label: {
+                    Label(ch.linked ? "Relink with a QR code" : "Link with a QR code", systemImage: "qrcode")
+                }
+                .disabled(model.busyId != nil)
+            }
+        }
+    }
+
+    // MARK: Add a channel
+
+    private var addSection: some View {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            OpenClawChannelsSectionHead("Add a channel", subtitle: "Pick a service and follow the guided setup.")
+            OCRows {
+                ForEach(model.availableChannels) { ch in
+                    addRow(ch)
+                }
+                moreRow
+            }
+        }
+    }
+
+    private func addRow(_ ch: OpenClawChannelsModel.ChannelRow) -> some View {
+        let detail = ch.detailLabel.flatMap { $0.isEmpty ? nil : $0 } ?? "Guided step-by-step setup"
+        return HStack(spacing: dp(10)) {
+            // The name opens the channel's sheet; only "Set up" starts setup.
+            Button {
+                model.selectedChannelId = ch.id
+            } label: {
+                HStack(spacing: dp(10)) {
+                    OpenClawChannelRowWords(id: ch.id, title: ch.label, note: detail)
+                    if !model.isAdmin { OpenClawChannelChevron() }
+                }
+            }
+            .ocPress()
+            .accessibilityIdentifier("openclaw.channels.row.\(ch.id)")
+            if model.isAdmin {
+                Button("Set up") {
+                    model.startChannelWizard(channel: ch.id)
+                }
+                .ocButton()
+                .accessibilityLabel("Set up \(ch.label)")
+                .accessibilityIdentifier("openclaw.channels.setup.\(ch.id)")
+            }
+        }
+        .openClawChannelRowRoom()
+        .contextMenu { rowMenu(ch) }
+    }
+
+    private var moreRow: some View {
+        Button {
+            model.startChannelWizard()
+        } label: {
+            HStack(spacing: dp(10)) {
+                OpenClawChannelRowWords(id: "more", title: "More channels…",
+                                        note: "Browse every available channel, including installable plugins.", plus: true)
+                OpenClawChannelChevron()
+            }
+            .openClawChannelRowRoom()
+        }
+        .ocPress()
+        .disabled(!model.isAdmin)
+        .opacity(model.isAdmin ? 1 : 0.56)
+        .accessibilityIdentifier("openclaw.channels.more")
+    }
+
+    // MARK: DM access requests
+
+    private var pairingSection: some View {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            OpenClawChannelsSectionHead("DM access requests", count: model.canPair ? model.filteredPairingRequests.count : nil,
+                                        subtitle: "Review people waiting to send direct messages to pairing-protected channels.") {
+                if model.canPair {
+                    Button {
+                        Task { await model.refreshPairingOnly() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .ocButton(iconOnly: true)
+                    .accessibilityLabel("Refresh DM access requests")
+                }
+            }
+            if model.canPair {
+                OCRows {
+                    pairingFilters
+                    ForEach(model.filteredPairingRequests) { req in
+                        requestRow(req)
+                    }
+                    if model.filteredPairingRequests.isEmpty {
+                        pairingLine(model.pairingRequests.isEmpty ? "No pending DM access requests." : "No pending requests match these filters.",
+                                    centred: true)
+                    }
+                    if let limits = limitsLine {
+                        pairingLine(limits, centred: false)
+                    }
+                }
+            } else {
+                OCCard {
+                    Text("This connection does not have operator.pairing access, so DM requests cannot be reviewed.")
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private var limitsLine: String? {
+        guard let limit = model.pairingPendingLimit else { return nil }
+        let holds = "Each channel account can hold up to \(limit) pending requests."
+        guard let ttl = model.pairingTtlMs else { return holds }
+        return "Requests expire after \(max(1, ttl / 60_000)) minutes. \(holds)"
+    }
+
+    private func pairingLine(_ text: String, centred: Bool) -> some View {
+        Text(text)
+            .font(Font.hq(centred ? .footnote : .caption))
+            .foregroundStyle(Color.hqLabel2)
+            .multilineTextAlignment(centred ? .center : .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: centred ? .center : .leading)
+            .padding(.horizontal, dp(16))
+            .padding(.vertical, dp(centred ? 18 : 11))
+    }
+
+    private var channelFilterName: String {
+        model.pairingChannelOptions.first { $0.id == model.pairingChannelFilter }?.label ?? "All channels"
+    }
+
+    private var accountFilterName: String {
+        model.pairingAccountOptions.first { $0.id == model.pairingAccountFilter }?.label ?? "All accounts"
+    }
+
+    private var pairingFilters: some View {
+        HStack(alignment: .top, spacing: dp(10)) {
+            OCFieldGroup("Channel") {
+                Menu {
+                    Picker("Channel", selection: $model.pairingChannelFilter) {
+                        Text("All channels").tag("")
+                        ForEach(model.pairingChannelOptions, id: \.id) { opt in
+                            Text(opt.label).tag(opt.id)
+                        }
+                    }
+                } label: {
+                    filterLabel(channelFilterName)
+                }
+                .accessibilityLabel("Channel")
+                .accessibilityValue(channelFilterName)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            OCFieldGroup("Account") {
+                Menu {
+                    Picker("Account", selection: $model.pairingAccountFilter) {
+                        Text("All accounts").tag("")
+                        ForEach(model.pairingAccountOptions, id: \.id) { opt in
+                            Text(opt.label).tag(opt.id)
+                        }
+                    }
+                } label: {
+                    filterLabel(accountFilterName)
+                }
+                .accessibilityLabel("Account")
+                .accessibilityValue(accountFilterName)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(12))
+    }
+
+    private func filterLabel(_ text: String) -> some View {
+        HStack(spacing: dp(6)) {
+            Text(text).lineLimit(1)
+            Spacer(minLength: dp(4))
+            Image(systemName: "chevron.down")
+                .font(Font.hq(.caption2).weight(.semibold))
+                .foregroundStyle(Color.hqLabel3)
+                .accessibilityHidden(true)
+        }
+        .ocField()
+    }
+
+    private func toggleDetails(_ id: String) {
+        if openDetails.contains(id) { openDetails.remove(id) } else { openDetails.insert(id) }
+    }
+
+    private func requestRow(_ req: OpenClawChannelsSupport.PairingRequest) -> some View {
+        let account = req.accountLabel ?? req.accountId
+        return VStack(alignment: .leading, spacing: dp(6)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                Text(req.senderId)
+                    .font(Font.hqSystem(.headline, design: .monospaced))
+                    .foregroundStyle(Color.hqLabel)
+                    .textSelection(.enabled)
+                Spacer(minLength: 0)
+                OCChip(req.channelLabel, tone: .accent)
+            }
+            Text("\(req.senderLabel) · account \(account)")
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel2)
+                .fixedSize(horizontal: false, vertical: true)
+            if let when = OpenClawPairingTime.line(for: req) {
+                Text(when)
+                    .font(Font.hq(.caption))
+                    .foregroundStyle(Color.hqLabel2)
+            }
+            if !req.metadata.isEmpty {
+                senderDetails(req)
+            }
+            HStack(spacing: dp(8)) {
+                Button("Approve") {
+                    model.beginApprovePairing(req)
+                }
+                .ocButton(.primary)
+                .disabled(model.busyId != nil)
+                .accessibilityLabel("Approve \(req.senderId) for \(req.channelLabel), account \(account)")
+
+                Button("Dismiss", role: .destructive) {
+                    model.dismissingPairing = req
+                }
+                .ocButton()
+                .disabled(model.busyId != nil)
+                .accessibilityLabel("Dismiss \(req.senderId) for \(req.channelLabel), account \(account)")
+            }
+            .padding(.top, dp(4))
+        }
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(12))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func senderDetails(_ req: OpenClawChannelsSupport.PairingRequest) -> some View {
+        let open = openDetails.contains(req.id)
+        Button {
+            if HQMotion.reduced { toggleDetails(req.id) } else { withAnimation(.easeOut(duration: HQMotion.fade)) { toggleDetails(req.id) } }
+        } label: {
+            HStack(spacing: dp(4)) {
+                Text("Sender details")
+                Image(systemName: "chevron.right")
+                    .font(Font.hq(.caption2).weight(.semibold))
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .accessibilityHidden(true)
+            }
+            .font(Font.hq(.caption))
+            .foregroundStyle(OCColor.accentText)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(open ? "Open" : "Closed")
+        if open {
+            VStack(alignment: .leading, spacing: dp(4)) {
+                ForEach(req.metadata.keys.sorted(), id: \.self) { key in
+                    HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
+                        Text(key)
+                            .font(Font.hq(.caption))
+                            .foregroundStyle(Color.hqLabel2)
+                        Spacer(minLength: 0)
+                        Text(req.metadata[key] ?? "")
+                            .font(Font.hqSystem(.caption, design: .monospaced))
+                            .foregroundStyle(Color.hqLabel)
+                            .multilineTextAlignment(.trailing)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            .padding(.horizontal, dp(10))
+            .padding(.vertical, dp(8))
+            .ocCardBack(.control, fill: OCColor.inset)
+        }
+    }
+}
+
+// MARK: - Sheets and questions
+
+private struct OpenClawChannelsSheets: ViewModifier {
+    @Bindable var model: OpenClawChannelsModel
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: Binding(get: { model.selectedChannelId != nil }, set: { if !$0 { model.selectedChannelId = nil } })) {
+                if let ch = model.selectedChannel {
+                    OpenClawChannelDetailSheet(model: model, channel: ch)
+                }
+            }
+            .sheet(isPresented: Binding(get: { model.showingQR }, set: { next in
+                if !next && model.showingQR {
+                    Task { await model.closeWhatsAppQR() }
+                }
+            })) {
+                OpenClawWhatsAppQRSheet(model: model)
+            }
+            .sheet(isPresented: Binding(get: { model.wizardModel != nil }, set: { next in
+                if !next, let wm = model.wizardModel {
+                    Task { await model.handleWizardDismissed(wm) }
+                }
+            })) {
+                if let wm = model.wizardModel {
+                    OpenClawWizardSheet(model: wm) {
+                        Task { await model.handleWizardDismissed(wm) }
+                    }
+                }
+            }
+            .sheet(item: $model.approvingPairing) { req in
+                OpenClawPairingApproveSheet(model: model, request: req)
+            }
+            .confirmationDialog(
+                "Dismiss pairing request from \(model.dismissingPairing?.senderId ?? "")?",
+                isPresented: Binding(get: { model.dismissingPairing != nil }, set: { if !$0 { model.dismissingPairing = nil } }),
+                titleVisibility: .visible
+            ) {
+                if let req = model.dismissingPairing {
+                    Button("Dismiss Request", role: .destructive) { Task { await model.confirmDismissPairing(req) } }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This removes the current request but does not block the sender. They can request access again later.")
+            }
+    }
+}
+
+/// Approve DM access: the web's one line of what it does, the request's facts, and the two options.
+private struct OpenClawPairingApproveSheet: View {
+    @Bindable var model: OpenClawChannelsModel
+    let request: OpenClawChannelsSupport.PairingRequest
+
+    var body: some View {
+        NavigationStack {
+            OCPage {
+                Text("This lets the sender talk to the agent in direct messages. It does not grant group access.")
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let err = model.errorMessage {
+                    OCNotice(err, tone: .bad)
+                }
+                OCRows {
+                    OCRow("Sender ID", value: request.senderId, monoValue: true)
+                    OCRow("Identifier field", value: request.senderLabel, monoValue: true)
+                    OCRow("Channel", value: request.channelLabel, monoValue: true)
+                    OCRow("Account", value: request.accountLabel ?? request.accountId, monoValue: true)
+                }
+                OCRows {
+                    if request.notifySupported {
+                        OCToggleRow("Notify the requester after approval", isOn: $model.approveNotify)
+                    } else {
+                        OCRow("Notify the requester after approval",
+                              subtitle: "This channel does not support approval notifications.")
+                            .opacity(0.56)
+                    }
+                    if !model.commandOwnerConfigured {
+                        if model.isAdmin {
+                            OCToggleRow("Also make this sender the first command owner",
+                                        subtitle: "Command owners can run privileged commands and approve dangerous actions. This option is only available while no owner is configured.",
+                                        isOn: $model.approveBootstrapOwner)
+                        } else {
+                            OCRow("Also make this sender the first command owner",
+                                  subtitle: "No command owner is configured. This connection needs operator.admin to assign the first owner.")
+                                .opacity(0.56)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Approve DM access")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { model.approvingPairing = nil }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Approve") { Task { await model.confirmApprovePairing() } }
+                        .disabled(model.busyId != nil)
+                }
+            }
+        }
+    }
+}
+
+/// Set up WhatsApp: the code in a white square in a card, with the web's scan help (beside it in a wide sheet, above
+/// it on a phone), the live state and "New QR code".
+private struct OpenClawWhatsAppQRSheet: View {
+    @Bindable var model: OpenClawChannelsModel
+    @State private var width: CGFloat = 0
+
+    private var sideBySide: Bool { width > 520 }
+
+    var body: some View {
+        NavigationStack {
+            OCPage(maxWidth: 640) {
+                HStack(alignment: .center, spacing: dp(12)) {
+                    OpenClawChannelTile(id: "whatsapp", label: "WhatsApp", size: 40)
+                    VStack(alignment: .leading, spacing: dp(2)) {
+                        Text("Set up WhatsApp")
+                            .font(Font.hq(.title3).weight(.semibold))
+                            .foregroundStyle(Color.hqLabel)
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Guided channel setup")
+                            .font(Font.hq(.footnote))
+                            .foregroundStyle(Color.hqLabel2)
+                    }
+                }
+                OCCard(spacing: 14) {
+                    if sideBySide {
+                        HStack(alignment: .center, spacing: dp(20)) {
+                            code
+                            words
+                        }
+                    } else {
+                        words
+                        code.frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .navigationTitle("WhatsApp")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Link later") {
+                        Task { await model.closeWhatsAppQR() }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var code: some View {
+        let side = dp(sideBySide ? 180 : 240)
+        Group {
+            if let img = model.qrImage {
+                Image(uiImage: img)
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .accessibilityLabel("WhatsApp QR code")
+            } else {
+                ProgressView()
+            }
+        }
+        .frame(width: side, height: side)
+        .padding(dp(12))
+        // A QR code is read on white, whatever the theme.
+        .background(Color.white, in: RoundedRectangle(cornerRadius: OCLook.radius(.control), style: .continuous))
+    }
+
+    private var stateLine: (text: String, tone: OCTone) {
+        if model.qrConnected { return ("WhatsApp is linked and ready.", .ok) }
+        if model.qrWaiting { return ("Waiting for scan…", .warn) }
+        if model.busyId == "whatsapp-qr" { return ("Generating QR code…", .neutral) }
+        return (model.qrImage == nil ? "No QR code yet." : "Not waiting for a scan.", .neutral)
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            Text("Link WhatsApp by scanning the QR code")
+                .font(Font.hq(.subheadline).weight(.semibold))
+                .foregroundStyle(Color.hqLabel)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("On your phone, open WhatsApp → Settings → Linked devices → Link a device, then scan this code.")
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel)
+                .fixedSize(horizontal: false, vertical: true)
+            if let msg = model.qrStatusMessage, !msg.isEmpty {
+                Text(msg)
+                    .font(Font.hq(.caption))
+                    .foregroundStyle(Color.hqLabel2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: dp(6)) {
+                OCDot(stateLine.tone)
+                Text(stateLine.text)
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+            }
+            .accessibilityElement(children: .combine)
+            Button {
+                Task { await model.startWhatsAppQR(accountId: model.qrAccountId, forceOverride: true) }
+            } label: {
+                Label("New QR code", systemImage: "arrow.clockwise")
+            }
+            .ocButton()
+            .disabled(model.busyId != nil)
+            .padding(.top, dp(2))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

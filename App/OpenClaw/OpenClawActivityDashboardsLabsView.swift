@@ -1,5 +1,7 @@
 // Dedicated OpenClaw Activity (Sessions Feed, Live Runs/Tools, Audit & Run Inspector, Task Suggestions, Artifacts)
 // and Labs (`OpenClawLabsEngine` backed by `OpenClawConfigPatcher` reading `sourceConfig ?? resolved ?? config`).
+// [openclaw-look] Both pages are laid out once from the look kit (`OpenClawLookKit.swift`), which draws them for the
+// Native look and for the OpenClaw Look.
 
 import Observation
 import SwiftUI
@@ -22,12 +24,58 @@ enum OpenClawActivityScreen {
 @MainActor @Observable
 final class OpenClawActivityModel {
     enum Tab: String, CaseIterable, Identifiable {
-        case feed = "Feed"
-        case live = "Live"
+        case feed = "Sessions"
+        case live = "Live activity"
         case audit = "Audit"
         case suggestions = "Tasks"
         case artifacts = "Artifacts"
         var id: String { rawValue }
+    }
+
+    /// How far back the Sessions tab looks (the web page's time pills; sent as `activeMinutes`).
+    enum FeedRange: String, CaseIterable, Identifiable {
+        case day, week, month, all
+        var id: String { rawValue }
+
+        var short: String {
+            switch self {
+            case .day: "24h"
+            case .week: "7d"
+            case .month: "30d"
+            case .all: "All time"
+            }
+        }
+
+        var long: String {
+            switch self {
+            case .day: "Last 24 hours"
+            case .week: "Last 7 days"
+            case .month: "Last 30 days"
+            case .all: "All time"
+            }
+        }
+
+        var activeMinutes: Int? {
+            switch self {
+            case .day: 1440
+            case .week: 10080
+            case .month: 43200
+            case .all: nil
+            }
+        }
+    }
+
+    struct FeedDayGroup: Identifiable {
+        var id: String
+        var title: String
+        var rows: [SessionFeedRow]
+    }
+
+    struct PulseStats: Equatable {
+        var sessions: Int?
+        var started: Int?
+        var people: Int?
+        var running: Int?
     }
 
     struct SessionFeedRow: Identifiable, Hashable {
@@ -40,6 +88,18 @@ final class OpenClawActivityModel {
         var summaryText: String?
         var updatedAtMs: Double
         var branch: String?
+        var channel: String?
+        /// A scheduled run (the web folds these into one row per day).
+        var isAutomation = false
+        var hasActiveRun = false
+        /// The active run the session's digest names, for "Inspect run".
+        var runId: String?
+        /// `activitySummary.state`: current, updating, stale, unavailable (nil on a gateway that does not say).
+        var recapState: String?
+        var recapUpdatedAtMs: Double?
+        var canEnsureRecap = false
+
+        var isRunning: Bool { hasActiveRun || status == "running" }
     }
 
     struct LiveToolEvent: Identifiable, Hashable {
@@ -66,12 +126,27 @@ final class OpenClawActivityModel {
     var pulseCounts: [Int] = []
     var feedPeople: [(id: String, label: String)] = []
     var feedPeopleFilter = "__all__"
+    var feedQuery = ""
+    var feedRange: FeedRange = .week
+    var pulseStats = PulseStats()
+    /// The pulse's bucket edges as sent (ms), for the dates under its bars.
+    var pulseBoundaries: [Double] = []
+    var recapBusy: Set<String> = []
+    /// "Older images": a session's pictures, four at a time.
+    var feedImages: [String: [ArtifactRow]] = [:]
+    var feedImagesDone: Set<String> = []
+    var feedImagesBusy: Set<String> = []
+    @ObservationIgnored private var feedImageCursor: [String: String] = [:]
+    @ObservationIgnored private var feedReload: Task<Void, Never>?
 
     // Live Activity
     var activeSessions: [SessionFeedRow] = []
     var liveEvents: [LiveToolEvent] = []
     var liveFilterText = ""
     var liveStatusFilter = "all"
+    var liveToolFilter = "all"
+    var liveAutoFollow = true
+    var liveExpandAll = false
 
     // Audit Activity
     var events: [AuditEvent] = []
@@ -123,12 +198,95 @@ final class OpenClawActivityModel {
         let q = liveFilterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return liveEvents.filter { ev in
             if liveStatusFilter != "all" && ev.status != liveStatusFilter { return false }
+            if liveToolFilter != "all" && ev.toolName != liveToolFilter { return false }
             if !q.isEmpty {
-                let hay = "\(ev.toolName) \(ev.sessionKey) \(ev.detail)".lowercased()
+                let hay = "\(ev.toolName) \(ev.sessionKey) \(ev.runId ?? "") \(ev.detail)".lowercased()
                 if !hay.contains(q) { return false }
             }
             return true
         }
+    }
+
+    /// The tool names seen so far, for the "All tools" menu.
+    var liveToolNames: [String] {
+        Array(Set(liveEvents.map(\.toolName))).sorted()
+    }
+
+    /// "bot · session" for an entry, from the sessions this page already knows.
+    func sessionWords(for key: String, agentId: String? = nil) -> String {
+        guard !key.isEmpty else { return agentId ?? "" }
+        if let row = activeSessions.first(where: { $0.key == key }) ?? feedSessions.first(where: { $0.key == key }) {
+            return "\(row.agentId) · \(row.title)"
+        }
+        if let agentId, !agentId.isEmpty { return "\(agentId) · \(key)" }
+        return key
+    }
+
+    var canRetryRecap: Bool {
+        canWrite && handshake?.supportsMethod("sessions.activitySummary.ensure") != false
+    }
+
+    var canListImages: Bool {
+        handshake?.supportsMethod("artifacts.list") != false
+    }
+
+    var feedFiltersAreDefault: Bool {
+        feedPeopleFilter == "__all__" && feedQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// The feed by day, newest first: Today, Yesterday, then the date.
+    var feedDayGroups: [FeedDayGroup] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        var order: [String] = []
+        var byDay: [String: FeedDayGroup] = [:]
+        for row in feedSessions {
+            let id: String
+            let title: String
+            if row.updatedAtMs <= 0 {
+                id = "unknown"
+                title = "Unknown date"
+            } else {
+                let day = calendar.startOfDay(for: Date(timeIntervalSince1970: row.updatedAtMs / 1000))
+                id = String(Int(day.timeIntervalSince1970))
+                let back = calendar.dateComponents([.day], from: day, to: today).day ?? 0
+                if back <= 0 { title = "Today" }
+                else if back == 1 { title = "Yesterday" }
+                else { title = day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()) }
+            }
+            if byDay[id] == nil {
+                order.append(id)
+                byDay[id] = FeedDayGroup(id: id, title: title, rows: [])
+            }
+            byDay[id]?.rows.append(row)
+        }
+        return order.compactMap { byDay[$0] }
+    }
+
+    /// The search field and the filters changed: read the feed again (a typed search waits a moment first).
+    func feedFilterChanged(debounce: Bool = false) {
+        feedReload?.cancel()
+        feedReload = Task { [weak self] in
+            if debounce { try? await Task.sleep(for: .milliseconds(350)) }
+            guard !Task.isCancelled else { return }
+            await self?.loadSessionsFeed()
+        }
+    }
+
+    /// The pulse's bucket edges: an hour each for the last day, a day each otherwise, the last one ending now.
+    private func pulseEdges(nowMs: Double) -> [Double] {
+        let hourMs = 3_600_000.0
+        if feedRange == .day {
+            return (0...24).map { nowMs - Double(24 - $0) * hourMs }
+        }
+        let days = feedRange == .week ? 7 : 30
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date(timeIntervalSince1970: nowMs / 1000))
+        var edges: [Double] = (0..<days).compactMap { index in
+            calendar.date(byAdding: .day, value: -(days - 1 - index), to: today).map { $0.timeIntervalSince1970 * 1000 }
+        }
+        edges.append(nowMs)
+        return edges
     }
 
     func openSession(_ key: String, agentId: String? = nil) {
@@ -156,8 +314,7 @@ final class OpenClawActivityModel {
 
     func loadSessionsFeed() async {
         let nowMs = Date().timeIntervalSince1970 * 1000
-        let hourMs = 3_600_000.0
-        let boundaries = (0...12).map { nowMs - Double(12 - $0) * hourMs }
+        let boundaries = pulseEdges(nowMs: nowMs)
         var params: [String: JSONValue] = [
             "includeActivitySummary": .bool(true),
             "activityPulseBoundaries": .array(boundaries.map(JSONValue.number)),
@@ -170,6 +327,9 @@ final class OpenClawActivityModel {
         } else if feedPeopleFilter != "__all__" {
             params["involvingProfileId"] = .string(feedPeopleFilter)
         }
+        if let minutes = feedRange.activeMinutes { params["activeMinutes"] = .number(Double(minutes)) }
+        let query = feedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !query.isEmpty { params["search"] = .string(query) }
 
         do {
             let res = try await client.openClawNativeRequest("sessions.list", params: .object(params), timeout: .seconds(15))
@@ -181,8 +341,14 @@ final class OpenClawActivityModel {
             }
 
             if let buckets = res["activityPulse"]?["buckets"]?.array ?? res["activityPulse"]?.array {
-                pulseCounts = buckets.map { $0["count"]?.int ?? $0.int ?? 0 }
+                pulseCounts = buckets.map { $0["count"]?.int ?? $0["sessions"]?.int ?? $0.int ?? 0 }
+                pulseBoundaries = boundaries
+            } else {
+                pulseCounts = []
             }
+            let pulse = res["activityPulse"]
+            pulseStats = PulseStats(sessions: pulse?["sessions"]?.int, started: pulse?["started"]?.int,
+                                    people: pulse?["people"]?.int, running: pulse?["running"]?.int)
             feedPeople = (res["people"]?.array ?? []).compactMap { p in
                 guard let id = RosterText.trimmed(p["profileId"]) ?? RosterText.trimmed(p["id"]) else { return nil }
                 return (id: id, label: RosterText.trimmed(p["displayName"]) ?? RosterText.trimmed(p["label"]) ?? id)
@@ -193,27 +359,72 @@ final class OpenClawActivityModel {
             if !missing.isEmpty, canWrite, handshake?.supportsMethod("sessions.activitySummary.ensure") != false {
                 let batch: [JSONValue] = missing.map { .object(["key": .string($0.key), "agentId": .string($0.agentId)]) }
                 if let ensured = try? await client.openClawNativeRequest("sessions.activitySummary.ensure", params: .object(["sessions": .array(batch)]), timeout: .seconds(15)) {
-                    var summaryByKey: [String: (String?, String?)] = [:]
-                    for row in ensured["sessions"]?.array ?? [] {
-                        if let k = row["key"]?.string {
-                            let s = row["activitySummary"]
-                            summaryByKey[k] = (RosterText.trimmed(s?["headline"]), RosterText.trimmed(s?["summary"]) ?? RosterText.trimmed(s?["text"]))
-                        }
-                    }
-                    if !summaryByKey.isEmpty {
-                        feedSessions = feedSessions.map { r in
-                            var copy = r
-                            if let got = summaryByKey[r.key] {
-                                copy.summaryHeadline = got.0 ?? copy.summaryHeadline
-                                copy.summaryText = got.1 ?? copy.summaryText
-                            }
-                            return copy
-                        }
-                    }
+                    applyEnsuredSummaries(ensured)
                 }
             }
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
+        }
+    }
+
+    /// Folds the recaps `sessions.activitySummary.ensure` returned into the feed's rows.
+    private func applyEnsuredSummaries(_ ensured: JSONValue) {
+        var summaryByKey: [String: JSONValue] = [:]
+        for row in ensured["sessions"]?.array ?? [] {
+            if let k = row["key"]?.string, let summary = row["activitySummary"] { summaryByKey[k] = summary }
+        }
+        guard !summaryByKey.isEmpty else { return }
+        feedSessions = feedSessions.map { r in
+            guard let s = summaryByKey[r.key] else { return r }
+            var copy = r
+            copy.summaryHeadline = RosterText.trimmed(s["headline"]) ?? copy.summaryHeadline
+            copy.summaryText = RosterText.trimmed(s["summary"]) ?? RosterText.trimmed(s["text"]) ?? copy.summaryText
+            copy.recapState = RosterText.trimmed(s["state"]) ?? copy.recapState
+            copy.recapUpdatedAtMs = s["updatedAt"]?.double ?? copy.recapUpdatedAtMs
+            if let can = s["canEnsure"]?.bool { copy.canEnsureRecap = can }
+            return copy
+        }
+    }
+
+    /// "Retry recap": asks the gateway to write this one session's recap again.
+    func retryRecap(_ row: SessionFeedRow) async {
+        guard canRetryRecap, !recapBusy.contains(row.key) else { return }
+        recapBusy.insert(row.key)
+        defer { recapBusy.remove(row.key) }
+        let batch: [JSONValue] = [.object(["key": .string(row.key), "agentId": .string(row.agentId)])]
+        do {
+            let ensured = try await client.openClawNativeRequest("sessions.activitySummary.ensure", params: .object(["sessions": .array(batch)]), timeout: .seconds(20))
+            applyEnsuredSummaries(ensured)
+        } catch {
+            errorMessage = OpenClawErrors.message(for: error)
+        }
+    }
+
+    /// "Older images": the next (up to four) pictures the session made, oldest last.
+    func loadOlderImages(_ row: SessionFeedRow) async {
+        guard !feedImagesBusy.contains(row.key), !feedImagesDone.contains(row.key) else { return }
+        guard let params = OpenClawActivitySupport.buildArtifactsListParams(
+            sessionKey: row.key, runId: nil, agentId: row.agentId, imagesOnly: true, limit: 4, cursor: feedImageCursor[row.key]
+        ) else { return }
+        feedImagesBusy.insert(row.key)
+        defer { feedImagesBusy.remove(row.key) }
+        do {
+            let res = try await client.openClawNativeRequest("artifacts.list", params: params, timeout: .seconds(15))
+            let found = (res["artifacts"]?.array ?? []).compactMap {
+                OpenClawActivitySupport.parseArtifact($0, fallbackSessionKey: row.key)
+            }
+            let seen = Set((feedImages[row.key] ?? []).map(\.id))
+            feedImages[row.key, default: []].append(contentsOf: found.filter { !seen.contains($0.id) })
+            if let next = RosterText.trimmed(res["nextCursor"]), !found.isEmpty {
+                feedImageCursor[row.key] = next
+            } else {
+                feedImagesDone.insert(row.key)
+            }
+        } catch {
+            feedImagesDone.insert(row.key)
+            if !OpenClawErrors.isUnknownMethod(error) {
+                errorMessage = OpenClawErrors.message(for: error)
+            }
         }
     }
 
@@ -422,402 +633,1183 @@ final class OpenClawActivityModel {
             summaryHeadline: RosterText.trimmed(summary?["headline"]),
             summaryText: RosterText.trimmed(summary?["summary"]) ?? RosterText.trimmed(summary?["text"]),
             updatedAtMs: s["updatedAt"]?.double ?? s["lastActivityAt"]?.double ?? 0,
-            branch: RosterText.trimmed(s["gitBranch"]) ?? RosterText.trimmed(s["branch"])
+            branch: RosterText.trimmed(s["gitBranch"]) ?? RosterText.trimmed(s["branch"]),
+            channel: RosterText.trimmed(s["channel"]),
+            isAutomation: s["hasAutomation"]?.bool == true || s["createdVia"]?.string == "cron",
+            hasActiveRun: s["hasActiveRun"]?.bool == true,
+            runId: RosterText.trimmed(s["observerDigest"]?["runId"]),
+            recapState: RosterText.trimmed(summary?["state"]),
+            recapUpdatedAtMs: summary?["updatedAt"]?.double,
+            canEnsureRecap: summary?["canEnsure"]?.bool == true
         )
     }
 }
 
-struct OpenClawActivityView: View {
-    @Bindable var model: OpenClawActivityModel
+// MARK: - Shared words and small pieces (Activity, Dashboards, Run inspector)
+
+/// Plain words for the states these pages show, and the tone each one takes.
+enum OpenClawActivityWords {
+    /// "timed_out" → "Timed out".
+    static func status(_ raw: String) -> String {
+        let words = raw.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = words.first else { return "" }
+        return first.uppercased() + words.dropFirst().lowercased()
+    }
+
+    /// Coral while it runs, green when it went well, red for errors and blocks, amber for the ones that stopped short.
+    static func tone(_ raw: String) -> OCTone {
+        let s = raw.lowercased()
+        if s.contains("fail") || s.contains("err") || s.contains("block") || s.contains("den") || s.contains("reject") { return .bad }
+        if s.contains("timed") || s.contains("cancel") || s.contains("pending") || s.contains("wait") || s.contains("ambiguous") { return .warn }
+        if s.contains("run") || s.contains("start") || s.contains("progress") { return .accent }
+        if s.contains("succe") || s.contains("done") || s.contains("complete") || s.contains("allow") || s.contains("grant")
+            || s == "ok" || s == "present" { return .ok }
+        return .neutral
+    }
+
+    /// "26m ago" from a time in milliseconds.
+    static func ago(_ ms: Double, now: Date = Date()) -> String {
+        let seconds = max(0, now.timeIntervalSince1970 - ms / 1000)
+        if seconds < 60 { return "just now" }
+        if seconds < 3600 { return "\(Int(seconds / 60))m ago" }
+        if seconds < 86400 { return "\(Int(seconds / 3600))h ago" }
+        return "\(Int(seconds / 86400))d ago"
+    }
+}
+
+/// A bot's or a person's face where only the name is known: the first letter on a soft round of the accent.
+struct OpenClawInitialFace: View {
+    var name: String
+    var diameter: CGFloat = 28
 
     var body: some View {
-        List {
-            if let banner = model.banner {
-                Section {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.hqGreen)
-                        Text(banner).font(Font.hqSystem(.footnote))
-                    }
-                }
-            }
-            if let err = model.errorMessage {
-                Section {
-                    Text(err).font(Font.hqSystem(.footnote)).foregroundStyle(Color.hqRed)
-                }
-            }
+        Text(String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)).uppercased())
+            .font(Font.hq(.caption2).weight(.semibold))
+            .foregroundStyle(OCColor.accentText)
+            .frame(width: dp(diameter), height: dp(diameter))
+            .background(OCColor.accent.opacity(0.18), in: Circle())
+            .accessibilityHidden(true)
+    }
+}
 
-            Section {
-                HQSegmentedPicker("View", options: OpenClawActivityModel.Tab.allCases.map { ($0.rawValue, $0) }, selection: $model.selectedTab)
-                    .labelsHidden()
-            }
+/// A small underlined link under a card's text (Inspect run, Retry recap).
+private struct OpenClawActivityLink: View {
+    var title: String
+    var action: () -> Void
 
-            switch model.selectedTab {
-            case .feed: feedSections
-            case .live: liveSections
-            case .audit: auditSections
-            case .suggestions: suggestionsSections
-            case .artifacts: artifactsSections
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(Font.hq(.caption))
+                .underline()
+                .foregroundStyle(Color.hqLabel2)
+                .frame(minHeight: dp(24))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Activity page
+
+struct OpenClawActivityView: View {
+    @Bindable var model: OpenClawActivityModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private static let liveTop = "openclaw.activity.live.top"
+
+    var body: some View {
+        let wide = sizeClass == .regular
+        HStack(spacing: 0) {
+            page(wide: wide)
+            if wide, let inspector = model.inspectorModel {
+                Rectangle().fill(OCColor.divider).frame(width: HQShape.hairline)
+                OpenClawRunInspectorPanel(model: inspector) { model.inspectorModel = nil }
+                    .frame(width: dp(372))
+                    .id(inspector.id)
             }
         }
-        .hqGroupedPage()
-        .refreshable { await model.load() }
+        .background(OCColor.page.ignoresSafeArea())
         .onOpenClawEvents(client: model.client, matching: ["task.suggestion", "sessions.changed", "agent", "session.tool"]) { ev in
             await model.handleLiveEvent(ev)
         }
-        .sheet(item: $model.inspectorModel) { insp in
+        .sheet(item: sheetInspector(wide: wide)) { insp in
             OpenClawRunInspectorSheet(model: insp)
         }
         .sheet(isPresented: $model.showArtifactImagePreview) {
-            NavigationStack {
-                Group {
-                    if let img = model.artifactPreviewImage {
-                        ScrollView([.horizontal, .vertical]) {
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFit()
-                                .padding(16)
-                        }
+            OpenClawActivityImagePreview(model: model)
+        }
+    }
+
+    /// The inspector is a sheet in a narrow window and a side panel in a wide one.
+    private func sheetInspector(wide: Bool) -> Binding<OpenClawRunInspectorModel?> {
+        Binding(
+            get: { wide ? nil : model.inspectorModel },
+            set: { next in if !wide { model.inspectorModel = next } }
+        )
+    }
+
+    private func page(wide: Bool) -> some View {
+        ScrollViewReader { proxy in
+            OCPage("Activity", subtitle: "Recent sessions across people using this gateway.") {
+                if let banner = model.banner {
+                    OCNotice(banner, tone: .ok)
+                }
+                if let err = model.errorMessage {
+                    OCNotice(err, tone: .bad)
+                }
+                OCTabs(OpenClawActivityModel.Tab.allCases, selection: $model.selectedTab,
+                       identifier: "openclaw.activity.tabs") { $0.rawValue }
+                switch model.selectedTab {
+                case .feed: OpenClawActivitySessionsTab(model: model, wide: wide)
+                case .live: OpenClawActivityLiveTab(model: model, wide: wide, topID: Self.liveTop)
+                case .audit: OpenClawActivityAuditTab(model: model, wide: wide)
+                case .suggestions: OpenClawActivityTasksTab(model: model)
+                case .artifacts: OpenClawActivityArtifactsTab(model: model, wide: wide)
+                }
+            }
+            .refreshable { await model.load() }
+            .onChange(of: model.liveEvents.first?.id) { _, _ in
+                guard model.selectedTab == .live, model.liveAutoFollow else { return }
+                if HQMotion.reduced { proxy.scrollTo(Self.liveTop, anchor: .top) }
+                else { withAnimation(.easeOut(duration: HQMotion.fade)) { proxy.scrollTo(Self.liveTop, anchor: .top) } }
+            }
+        }
+    }
+}
+
+/// An image artifact, zoomable, under its file name.
+private struct OpenClawActivityImagePreview: View {
+    @Bindable var model: OpenClawActivityModel
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let img = model.artifactPreviewImage {
+                    ScrollView([.horizontal, .vertical]) {
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFit()
+                            .padding(dp(16))
+                            .accessibilityLabel(model.artifactPreviewTitle)
                     }
                 }
-                .background(Color.hqGroupedPage)
-                .navigationTitle(model.artifactPreviewTitle)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { model.showArtifactImagePreview = false }
-                    }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(OCColor.page)
+            .navigationTitle(model.artifactPreviewTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { model.showArtifactImagePreview = false }
                 }
             }
         }
     }
+}
 
-    @ViewBuilder
-    private var feedSections: some View {
+// MARK: Sessions tab
+
+private struct OpenClawActivitySessionsTab: View {
+    @Bindable var model: OpenClawActivityModel
+    var wide: Bool
+    @State private var openAutomationDays: Set<String> = []
+
+    var body: some View {
+        controls
         if !model.pulseCounts.isEmpty {
-            Section("Recent Activity Pulse") {
-                let peak = max(1, model.pulseCounts.max() ?? 1)
-                HStack(alignment: .bottom, spacing: 4) {
-                    ForEach(Array(model.pulseCounts.enumerated()), id: \.offset) { _, count in
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(count > 0 ? Color.hqTint : Color.hqFill3)
-                            .frame(height: max(4, CGFloat(count) / CGFloat(peak) * 34))
-                    }
-                }
-                .frame(height: 38, alignment: .bottom)
-            }
+            OpenClawActivityPulseCard(model: model, wide: wide)
         }
-
-        Section("Sessions Activity Feed (\(model.feedSessions.count))") {
-            if !model.feedPeople.isEmpty {
-                Picker("People", selection: $model.feedPeopleFilter) {
-                    Text("Everyone").tag("__all__")
-                    Text("Involving Me").tag("__me__")
-                    ForEach(model.feedPeople, id: \.id) { p in
-                        Text(p.label).tag(p.id)
-                    }
-                }
-                .onChange(of: model.feedPeopleFilter) { _, _ in
-                    Task { await model.loadSessionsFeed() }
-                }
-            }
-            if model.loading && model.feedSessions.isEmpty {
-                ProgressView("Loading activity feed…")
-            } else if model.feedSessions.isEmpty {
-                Text("No recent session activity.")
-                    .foregroundStyle(Color.hqLabel2)
+        if model.feedSessions.isEmpty {
+            if model.loading {
+                OCEmpty("Loading activity feed…")
+            } else if model.feedFiltersAreDefault {
+                OCEmpty("No recent session activity.", systemImage: "waveform.path.ecg")
             } else {
-                ForEach(model.feedSessions) { s in
-                    Button {
-                        model.openSession(s.key, agentId: s.agentId)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(s.title).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                Spacer()
-                                Text(s.status).font(Font.hq(.caption).weight(.semibold))
-                                    .foregroundStyle(s.status == "running" ? Color.hqTint : Color.hqLabel2)
-                            }
-                            if let hl = s.summaryHeadline {
-                                Text(hl).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel)
-                            }
-                            if let txt = s.summaryText, txt != s.summaryHeadline {
-                                Text(txt).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(2)
-                            }
-                            HStack(spacing: 8) {
-                                Text(s.agentId).font(Font.hqSystem(.caption2, design: .monospaced)).foregroundStyle(Color.hqLabel3)
-                                if let br = s.branch {
-                                    Text(br).font(Font.hqSystem(.caption2, design: .monospaced)).foregroundStyle(Color.hqTint)
-                                }
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                    .buttonStyle(.plain)
-                }
+                OCEmpty("No sessions match these filters.", systemImage: "magnifyingglass")
+            }
+        } else {
+            ForEach(model.feedDayGroups) { group in
+                OCLabel(group.title)
+                    .padding(.top, dp(4))
+                dayRows(group)
             }
         }
     }
 
-    @ViewBuilder
-    private var liveSections: some View {
-        Section("Current Work (\(model.activeSessions.count))") {
-            if model.activeSessions.isEmpty {
-                Text("No sessions actively running right now.")
-                    .foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.activeSessions) { s in
-                    Button {
-                        model.openSession(s.key, agentId: s.agentId)
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(s.title).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                Text(s.agentId).font(Font.hqSystem(.caption, design: .monospaced)).foregroundStyle(Color.hqLabel2)
-                            }
-                            Spacer()
-                            Label("Running", systemImage: "bolt.fill")
-                                .font(Font.hq(.caption))
-                                .foregroundStyle(Color.hqTint)
-                        }
+    private var peopleTitle: String {
+        switch model.feedPeopleFilter {
+        case "__all__": return "Everyone"
+        case "__me__": return "Involving me"
+        default: return model.feedPeople.first(where: { $0.id == model.feedPeopleFilter })?.label ?? "Everyone"
+        }
+    }
+
+    private var peopleMenu: some View {
+        Menu {
+            Picker("People", selection: $model.feedPeopleFilter) {
+                Text("Everyone").tag("__all__")
+                Text("Involving me").tag("__me__")
+                ForEach(model.feedPeople, id: \.id) { person in
+                    Text(person.label).tag(person.id)
+                }
+            }
+        } label: {
+            OCMenuLabel(text: peopleTitle, systemImage: "person.2")
+        }
+        .accessibilityLabel("Filter sessions by person")
+        .accessibilityValue(peopleTitle)
+    }
+
+    private func rangePills(long: Bool) -> some View {
+        OCSeg("Time range",
+              options: OpenClawActivityModel.FeedRange.allCases.map { (title: long ? $0.long : $0.short, value: $0) },
+              selection: $model.feedRange)
+    }
+
+    @ViewBuilder private var controls: some View {
+        Group {
+            if wide {
+                HStack(spacing: dp(10)) {
+                    OCSearchField("Search session titles…", text: $model.feedQuery)
+                        .frame(maxWidth: .infinity)
+                    ViewThatFits(in: .horizontal) {
+                        rangePills(long: true)
+                        rangePills(long: false)
                     }
-                    .buttonStyle(.plain)
+                    peopleMenu
+                }
+            } else {
+                OCSearchField("Search session titles…", text: $model.feedQuery)
+                HStack(spacing: dp(8)) {
+                    rangePills(long: false)
+                    Spacer(minLength: 0)
+                    peopleMenu
                 }
             }
         }
+        .onChange(of: model.feedQuery) { _, _ in model.feedFilterChanged(debounce: true) }
+        .onChange(of: model.feedRange) { _, _ in model.feedFilterChanged() }
+        .onChange(of: model.feedPeopleFilter) { _, _ in model.feedFilterChanged() }
+    }
 
-        Section("Live Tool Stream (\(model.filteredLiveEvents.count))") {
+    @ViewBuilder private func dayRows(_ group: OpenClawActivityModel.FeedDayGroup) -> some View {
+        let automation = group.rows.filter(\.isAutomation)
+        if model.feedFiltersAreDefault && automation.count >= 2 {
+            let open = openAutomationDays.contains(group.id)
+            automationFold(group.id, count: automation.count, open: open)
+            if open {
+                ForEach(automation) { row in
+                    OpenClawActivitySessionCard(model: model, row: row, wide: wide)
+                }
+            }
+            ForEach(group.rows.filter { !$0.isAutomation }) { row in
+                OpenClawActivitySessionCard(model: model, row: row, wide: wide)
+            }
+        } else {
+            ForEach(group.rows) { row in
+                OpenClawActivitySessionCard(model: model, row: row, wide: wide)
+            }
+        }
+    }
+
+    private func flipAutomation(_ day: String) {
+        if openAutomationDays.contains(day) { openAutomationDays.remove(day) } else { openAutomationDays.insert(day) }
+    }
+
+    private func automationFold(_ day: String, count: Int, open: Bool) -> some View {
+        Button {
+            if HQMotion.reduced { flipAutomation(day) }
+            else { withAnimation(.easeOut(duration: HQMotion.fade)) { flipAutomation(day) } }
+        } label: {
+            HStack(spacing: dp(12)) {
+                Image(systemName: "clock")
+                    .foregroundStyle(Color.hqLabel2)
+                    .frame(width: dp(28))
+                    .accessibilityHidden(true)
+                Text("\(count) automation sessions")
+                    .font(OCLook.rowTitle)
+                    .foregroundStyle(Color.hqLabel)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(Font.hq(.footnote).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel3)
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, dp(16))
+            .padding(.vertical, dp(12))
+            .ocCardBack()
+            .contentShape(Rectangle())
+        }
+        .ocPress()
+        .accessibilityValue(open ? "Open" : "Closed")
+    }
+}
+
+/// The pulse: the range's name, its counts, a bar per day (per hour for the last day), the dates under them.
+private struct OpenClawActivityPulseCard: View {
+    var model: OpenClawActivityModel
+    var wide: Bool
+
+    private var statsLine: String {
+        let stats = model.pulseStats
+        var parts: [String] = []
+        parts.append("\(stats.sessions ?? model.feedSessions.count) sessions")
+        if let started = stats.started { parts.append("\(started) started") }
+        if let people = stats.people { parts.append("\(people) people") }
+        if let running = stats.running { parts.append("\(running) running now") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func edgeLabel(_ index: Int) -> String {
+        guard index >= 0, index < model.pulseBoundaries.count else { return "" }
+        let date = Date(timeIntervalSince1970: model.pulseBoundaries[index] / 1000)
+        if model.feedRange == .day { return date.formatted(date: .omitted, time: .shortened) }
+        return date.formatted(.dateTime.month(.abbreviated).day())
+    }
+
+    private func barHeight(_ count: Int, peak: Int) -> CGFloat {
+        max(dp(2), CGFloat(count) / CGFloat(peak) * dp(36))
+    }
+
+    private func barColor(_ count: Int, peak: Int) -> Color {
+        if count == 0 { return OCColor.divider }
+        return count == peak ? OCColor.accent : OCColor.accent.opacity(0.56)
+    }
+
+    var body: some View {
+        let counts = model.pulseCounts
+        let peak = max(1, counts.max() ?? 1)
+        OCCard {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                Image(systemName: "waveform.path.ecg")
+                    .foregroundStyle(Color.hqLabel2)
+                    .accessibilityHidden(true)
+                Text(model.feedRange.long)
+                    .font(Font.hq(.footnote).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                Spacer(minLength: 0)
+                if wide { stats }
+            }
+            if !wide { stats }
+            HStack(alignment: .bottom, spacing: dp(2)) {
+                ForEach(Array(counts.enumerated()), id: \.offset) { _, count in
+                    RoundedRectangle(cornerRadius: dp(2), style: .continuous)
+                        .fill(barColor(count, peak: peak))
+                        .frame(height: barHeight(count, peak: peak))
+                }
+            }
+            .frame(height: dp(36), alignment: .bottom)
             HStack {
-                TextField("Filter live events…", text: $model.liveFilterText)
-                if !model.liveEvents.isEmpty {
-                    Button("Clear") { model.liveEvents.removeAll() }
-                        .font(Font.hq(.caption))
+                Text(edgeLabel(0))
+                Spacer(minLength: 0)
+                Text(edgeLabel(counts.count / 2))
+                Spacer(minLength: 0)
+                Text(edgeLabel(counts.count - 1))
+            }
+            .font(Font.hq(.caption2))
+            .foregroundStyle(Color.hqLabel2)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(model.feedRange.long): \(statsLine)")
+    }
+
+    private var stats: some View {
+        Text(statsLine)
+            .font(Font.hq(.footnote))
+            .monospacedDigit()
+            .foregroundStyle(Color.hqLabel2)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// One session in the feed: who ran it, its name and state, a small line of facts, the recap, then small links.
+private struct OpenClawActivitySessionCard: View {
+    var model: OpenClawActivityModel
+    var row: OpenClawActivityModel.SessionFeedRow
+    var wide: Bool
+
+    private var ago: String { row.updatedAtMs > 0 ? OpenClawActivityWords.ago(row.updatedAtMs) : "" }
+
+    private var hasRecap: Bool { row.summaryHeadline != nil || row.summaryText != nil }
+
+    /// The recap's state in the web page's words, when there is something to say.
+    private var recapNote: String? {
+        if model.recapBusy.contains(row.key) { return "Updating recap…" }
+        switch row.recapState {
+        case "unavailable": return hasRecap ? "Couldn’t refresh recap" : "Recap unavailable"
+        case "stale": return hasRecap ? "New activity since this recap" : "No recap yet"
+        case "updating": return "Updating recap…"
+        case "current":
+            if let at = row.recapUpdatedAtMs, at > 0, hasRecap { return "Recap updated \(OpenClawActivityWords.ago(at))" }
+            return hasRecap ? nil : "No recap yet"
+        default: return nil
+        }
+    }
+
+    private var canRetry: Bool {
+        (row.recapState == "unavailable" || row.recapState == "stale") && row.canEnsureRecap && model.canRetryRecap
+            && !model.recapBusy.contains(row.key)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(6)) {
+            Button {
+                model.openSession(row.key, agentId: row.agentId)
+            } label: {
+                HStack(alignment: .top, spacing: dp(12)) {
+                    OpenClawInitialFace(name: row.agentId)
+                    VStack(alignment: .leading, spacing: dp(6)) {
+                        titleLine
+                        metaLine
+                        recap
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .ocPress()
+            .accessibilityHint("Opens the session")
+            links
+                .padding(.leading, dp(40))
+        }
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(14))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .ocCardBack()
+    }
+
+    private var titleLine: some View {
+        HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+            Text(row.title)
+                .font(Font.hq(.subheadline).weight(.semibold))
+                .foregroundStyle(Color.hqLabel)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if row.isRunning {
+                OCChip("Running", tone: .ok, dot: true)
+            } else if row.status != "idle" && !row.status.isEmpty {
+                OCChip(OpenClawActivityWords.status(row.status), tone: OpenClawActivityWords.tone(row.status))
+            }
+            if wide && !ago.isEmpty {
+                Text(ago)
+                    .font(Font.hq(.caption))
+                    .foregroundStyle(Color.hqLabel2)
+            }
+        }
+    }
+
+    private var metaLine: some View {
+        OCFlowLayout(spacing: dp(8)) {
+            Text(row.agentId)
+            if row.isAutomation { Text("Automation") }
+            if let channel = row.channel { Text("Channel: \(channel)") }
+            if let branch = row.branch {
+                OCChip(branch, tone: .accent, systemImage: "arrow.triangle.branch", mono: true)
+            }
+            if !wide && !ago.isEmpty { Text(ago) }
+        }
+        .font(Font.hq(.caption))
+        .foregroundStyle(Color.hqLabel2)
+    }
+
+    @ViewBuilder private var recap: some View {
+        if let headline = row.summaryHeadline {
+            Text(headline)
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if let text = row.summaryText, text != row.summaryHeadline {
+            Text(text)
+                .font(Font.hq(.footnote))
+                .foregroundStyle(row.summaryHeadline == nil ? Color.hqLabel : Color.hqLabel2)
+                .multilineTextAlignment(.leading)
+                .lineLimit(4)
+        }
+    }
+
+    @ViewBuilder private var pictures: some View {
+        let images = model.feedImages[row.key] ?? []
+        if !images.isEmpty {
+            OCFlowLayout(spacing: dp(6)) {
+                ForEach(images) { image in
+                    Button {
+                        Task { await model.downloadArtifact(image) }
+                    } label: {
+                        OCChip(image.title, systemImage: "photo")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.busy)
+                    .accessibilityHint("Opens the image")
                 }
             }
-            HQSegmentedPicker("Status", options: [
-                ("All", "all"),
-                ("Running", "running"),
-                ("Done", "done"),
-                ("Error", "error"),
-            ], selection: $model.liveStatusFilter)
-            .labelsHidden()
+        } else if model.feedImagesDone.contains(row.key) {
+            Text("No images")
+                .font(Font.hq(.caption))
+                .foregroundStyle(Color.hqLabel2)
+        }
+    }
 
-            if model.filteredLiveEvents.isEmpty {
-                Text("Listening for live agent and tool activity events…")
-                    .font(Font.hq(.footnote))
+    @ViewBuilder private var links: some View {
+        pictures
+        OCFlowLayout(spacing: dp(12)) {
+            if let note = recapNote {
+                Text(note)
+                    .font(Font.hq(.caption))
                     .foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.filteredLiveEvents) { ev in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(ev.toolName).font(Font.hqSystem(.subheadline, design: .monospaced))
-                            Spacer()
-                            Text(ev.status)
-                                .font(Font.hq(.caption).weight(.semibold))
-                                .foregroundStyle(ev.status == "error" ? Color.hqRed : (ev.status == "done" ? Color.hqGreen : Color.hqTint))
-                        }
-                        if !ev.detail.isEmpty {
-                            Text(ev.detail).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(2)
-                        }
-                        HStack(spacing: 10) {
-                            Text(ev.receivedAt.formatted(date: .omitted, time: .standard))
-                                .font(Font.hqSystem(.caption2, design: .monospaced))
-                                .foregroundStyle(Color.hqLabel3)
-                            if let rid = ev.runId, !rid.isEmpty {
-                                Button("Inspect Run") { model.openInspector(runId: rid) }
-                                    .font(Font.hq(.caption).weight(.semibold))
-                            }
-                        }
+                    .frame(minHeight: dp(24))
+            }
+            if canRetry {
+                OpenClawActivityLink(title: "Retry recap") {
+                    Task { await model.retryRecap(row) }
+                }
+            }
+            if model.canListImages && !model.feedImagesDone.contains(row.key) {
+                OpenClawActivityLink(title: model.feedImagesBusy.contains(row.key) ? "Loading images…" : "Older images") {
+                    Task { await model.loadOlderImages(row) }
+                }
+            }
+            if let runId = row.runId {
+                OpenClawActivityLink(title: "Inspect run") {
+                    model.openInspector(runId: runId)
+                }
+            }
+        }
+    }
+}
+
+// MARK: Live activity and Audit: one entry row
+
+/// One entry of the live list or the audit list: the time, a bold name, grey "bot · session", a status chip,
+/// a line of detail, then whatever small line the list adds under it.
+private struct OpenClawActivityEntryRow<Footer: View>: View {
+    var time: String
+    var title: String
+    var monoTitle = false
+    var who: String
+    var status: String
+    var detail: String
+    var monoDetail = false
+    var expanded = false
+    var wide: Bool
+    @ViewBuilder var footer: Footer
+
+    private var failed: Bool { OpenClawActivityWords.tone(status) == .bad }
+
+    private var titleFont: Font {
+        monoTitle ? Font.hqSystem(.subheadline, design: .monospaced).weight(.semibold) : Font.hq(.subheadline).weight(.semibold)
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
+            Text(time)
+                .font(Font.hqSystem(.caption2, design: .monospaced))
+                .foregroundStyle(Color.hqLabel3)
+                .frame(minWidth: dp(48), alignment: .leading)
+            VStack(alignment: .leading, spacing: dp(4)) {
+                HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                    Text(title)
+                        .font(titleFont)
+                        .foregroundStyle(Color.hqLabel)
+                        .lineLimit(1)
+                    if wide && !who.isEmpty { whoText }
+                    Spacer(minLength: 0)
+                    if !status.isEmpty {
+                        OCChip(OpenClawActivityWords.status(status), tone: OpenClawActivityWords.tone(status))
                     }
+                }
+                if !wide && !who.isEmpty { whoText }
+                if !detail.isEmpty {
+                    Text(detail)
+                        .font(monoDetail ? Font.hqSystem(.caption, design: .monospaced) : Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(expanded ? nil : 2)
+                }
+                footer
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(10))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(failed ? Color.hqRed.opacity(0.06) : Color.clear)
+        .contentShape(Rectangle())
+    }
+
+    private var whoText: some View {
+        Text(who)
+            .font(Font.hq(.caption))
+            .foregroundStyle(Color.hqLabel2)
+            .lineLimit(1)
+    }
+}
+
+/// A card holding one plain grey line (a list's loading or empty text).
+private struct OpenClawActivityLine: View {
+    var text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        OCCard {
+            Text(text)
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+// MARK: Live activity tab
+
+private struct OpenClawActivityLiveTab: View {
+    @Bindable var model: OpenClawActivityModel
+    var wide: Bool
+    var topID: String
+
+    private static let statuses: [(id: String, title: String)] = [
+        ("all", "All"), ("running", "Running"), ("done", "Done"), ("error", "Error"),
+    ]
+
+    private static let clock: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+
+    var body: some View {
+        OCSection("Active sessions", count: model.activeSessions.count) {
+            OCRows {
+                if model.activeSessions.isEmpty {
+                    OCRow("No active sessions.", titleTone: .neutral)
+                } else {
+                    ForEach(model.activeSessions) { row in
+                        Button {
+                            model.openSession(row.key, agentId: row.agentId)
+                        } label: {
+                            OCRow(row.title, subtitle: row.agentId, leading: {
+                                OpenClawInitialFace(name: row.agentId)
+                            }, trailing: {
+                                OCChip("Running", tone: .ok, dot: true)
+                            })
+                        }
+                        .ocPress()
+                        .accessibilityHint("Opens the session")
+                    }
+                }
+            }
+        }
+        head
+            .id(topID)
+        filters
+        let shown = model.filteredLiveEvents
+        if shown.isEmpty {
+            OpenClawActivityLine(model.liveEvents.isEmpty
+                ? "No activity yet. Only activity received while this view is open appears here."
+                : "No activity matches these filters.")
+        } else {
+            OCRows {
+                ForEach(shown) { event in
+                    entry(event)
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private var auditSections: some View {
-        Section("Audit Filters") {
-            Picker("Kind", selection: $model.auditKindFilter) {
-                Text("All Kinds").tag("all")
-                Text("Agent Runs").tag("agent_run")
-                Text("Tool Actions").tag("tool_action")
-                Text("Messages").tag("message")
+    @ViewBuilder private func entry(_ event: OpenClawActivityModel.LiveToolEvent) -> some View {
+        let row = OpenClawActivityEntryRow(
+            time: Self.clock.string(from: event.receivedAt),
+            title: event.toolName,
+            monoTitle: true,
+            who: model.sessionWords(for: event.sessionKey),
+            status: event.status,
+            detail: event.detail.isEmpty ? "No output preview." : event.detail,
+            monoDetail: true,
+            expanded: model.liveExpandAll,
+            wide: wide
+        ) { EmptyView() }
+        if let runId = event.runId, !runId.isEmpty {
+            Button {
+                model.openInspector(runId: runId)
+            } label: {
+                row
             }
-            .onChange(of: model.auditKindFilter) { _, _ in Task { await model.loadAudit(append: false) } }
+            .ocPress()
+            .accessibilityHint("Inspects the run")
+        } else {
+            row
+        }
+    }
 
-            Picker("Status", selection: $model.auditStatusFilter) {
-                Text("All Statuses").tag("all")
-                ForEach(["started", "succeeded", "failed", "cancelled", "timed_out", "blocked"], id: \.self) { st in
-                    Text(st.replacingOccurrences(of: "_", with: " ").capitalized).tag(st)
+    private var followToggle: some View {
+        Toggle("Auto-follow", isOn: $model.liveAutoFollow)
+            .font(Font.hq(.footnote))
+            .foregroundStyle(Color.hqLabel)
+            .ocSwitch()
+            .fixedSize()
+    }
+
+    private var expandButton: some View {
+        Button(model.liveExpandAll ? "Collapse all" : "Expand all") {
+            model.liveExpandAll.toggle()
+        }
+        .ocButton()
+    }
+
+    private var clearButton: some View {
+        Button("Clear") {
+            model.liveEvents.removeAll()
+        }
+        .ocButton()
+        .disabled(model.liveEvents.isEmpty)
+        .accessibilityLabel("Clear activity entries")
+    }
+
+    private var head: some View {
+        HStack(spacing: dp(8)) {
+            OCLabel("Agent activity entries", count: model.liveEvents.count)
+            Spacer(minLength: 0)
+            if wide {
+                followToggle
+                expandButton
+                clearButton
+            }
+        }
+        .padding(.top, dp(4))
+    }
+
+    private var statusTitle: String {
+        if model.liveStatusFilter == "all" { return "All statuses" }
+        return Self.statuses.first(where: { $0.id == model.liveStatusFilter })?.title ?? "All statuses"
+    }
+
+    private var toolMenu: some View {
+        Menu {
+            Picker("Tool", selection: $model.liveToolFilter) {
+                Text("All tools").tag("all")
+                ForEach(model.liveToolNames, id: \.self) { name in
+                    Text(name).tag(name)
                 }
             }
-            .onChange(of: model.auditStatusFilter) { _, _ in Task { await model.loadAudit(append: false) } }
+        } label: {
+            OCMenuLabel(text: model.liveToolFilter == "all" ? "All tools" : model.liveToolFilter)
+        }
+        .accessibilityLabel("Filter by tool")
+    }
 
+    private var statusMenu: some View {
+        Menu {
+            Picker("Status", selection: $model.liveStatusFilter) {
+                Text("All statuses").tag("all")
+                ForEach(Self.statuses.dropFirst(), id: \.id) { status in
+                    Text(status.title).tag(status.id)
+                }
+            }
+        } label: {
+            OCMenuLabel(text: statusTitle)
+        }
+        .accessibilityLabel("Filter by status")
+    }
+
+    @ViewBuilder private var filters: some View {
+        if wide {
+            HStack(spacing: dp(10)) {
+                OCSearchField("Filter by activity, summary, run, session", text: $model.liveFilterText)
+                    .frame(maxWidth: .infinity)
+                toolMenu
+                OCSeg("Status", options: Self.statuses.map { (title: $0.title, value: $0.id) },
+                      selection: $model.liveStatusFilter)
+            }
+        } else {
+            OCSearchField("Filter by activity, summary, run, session", text: $model.liveFilterText)
+            HStack(spacing: dp(8)) {
+                toolMenu
+                statusMenu
+                Spacer(minLength: 0)
+                clearButton
+            }
+            HStack(spacing: dp(8)) {
+                followToggle
+                Spacer(minLength: 0)
+                expandButton
+            }
+        }
+    }
+}
+
+// MARK: Audit tab
+
+private struct OpenClawActivityAuditTab: View {
+    @Bindable var model: OpenClawActivityModel
+    var wide: Bool
+
+    private static let kinds: [(id: String, title: String)] = [
+        ("all", "All kinds"), ("agent_run", "Agent runs"), ("tool_action", "Tool actions"), ("message", "Messages"),
+    ]
+    private static let statuses = ["started", "succeeded", "failed", "cancelled", "timed_out", "blocked"]
+
+    private static let clock: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+
+    private var kindTitle: String {
+        Self.kinds.first(where: { $0.id == model.auditKindFilter })?.title ?? "All kinds"
+    }
+
+    private var statusTitle: String {
+        model.auditStatusFilter == "all" ? "All statuses" : OpenClawActivityWords.status(model.auditStatusFilter)
+    }
+
+    var body: some View {
+        HStack(spacing: dp(8)) {
+            Menu {
+                Picker("Kind", selection: $model.auditKindFilter) {
+                    ForEach(Self.kinds, id: \.id) { kind in
+                        Text(kind.title).tag(kind.id)
+                    }
+                }
+            } label: {
+                OCMenuLabel(text: kindTitle)
+            }
+            .accessibilityLabel("Filter by kind")
+            Menu {
+                Picker("Status", selection: $model.auditStatusFilter) {
+                    Text("All statuses").tag("all")
+                    ForEach(Self.statuses, id: \.self) { status in
+                        Text(OpenClawActivityWords.status(status)).tag(status)
+                    }
+                }
+            } label: {
+                OCMenuLabel(text: statusTitle)
+            }
+            .accessibilityLabel("Filter by status")
+            Spacer(minLength: 0)
             Button {
                 model.openInspector()
             } label: {
-                Label("Open Run / Execution Inspector", systemImage: "magnifyingglass.circle")
+                if wide { Label("Run inspector", systemImage: "magnifyingglass") } else { Text("Run inspector") }
             }
+            .ocButton()
         }
+        .onChange(of: model.auditKindFilter) { _, _ in Task { await model.loadAudit(append: false) } }
+        .onChange(of: model.auditStatusFilter) { _, _ in Task { await model.loadAudit(append: false) } }
 
-        Section("Audit Events (\(model.events.count))") {
-            if model.loading && model.events.isEmpty {
-                ProgressView("Loading audit events…")
-            } else if model.events.isEmpty {
-                Text("No audit activity matches these filters.")
-                    .foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.events) { ev in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(ev.title).font(Font.hqSystem(.body, weight: .medium))
-                            Spacer()
-                            if !ev.status.isEmpty {
-                                Text(ev.status)
-                                    .font(Font.hqSystem(.caption, weight: .semibold))
-                                    .foregroundStyle(ev.status == "failed" || ev.status == "blocked" ? Color.hqRed : Color.hqLabel2)
-                            }
-                        }
-                        if !ev.detail.isEmpty {
-                            Text(ev.detail)
-                                .font(Font.hqSystem(.footnote))
-                                .foregroundStyle(Color.hqLabel2)
-                                .lineLimit(2)
-                        }
-                        HStack(spacing: 10) {
-                            Text(ev.kind).font(Font.hqSystem(.caption2, design: .monospaced)).foregroundStyle(Color.hqLabel3)
-                            if let ms = ev.occurredAtMs, ms > 0 {
-                                Text(Date(timeIntervalSince1970: ms / 1000.0).formatted(date: .omitted, time: .shortened))
-                                    .font(Font.hqSystem(.caption2))
-                                    .foregroundStyle(Color.hqLabel3)
-                            }
-                            if let dur = ev.durationMs {
-                                Text("\(dur) ms").font(Font.hqSystem(.caption2, design: .monospaced)).foregroundStyle(Color.hqLabel3)
-                            }
-                            if let runId = ev.runId, !runId.isEmpty {
-                                Button("Inspect Run") { model.openInspector(runId: runId) }
-                                    .font(Font.hqSystem(.caption, weight: .semibold))
-                            }
-                        }
-                    }
-                    .padding(.vertical, 2)
+        OCLabel("Audit events", count: model.events.count)
+            .padding(.top, dp(4))
+        if model.events.isEmpty {
+            OpenClawActivityLine(model.loading ? "Loading audit events…" : "No audit activity matches these filters.")
+        } else {
+            OCRows {
+                ForEach(model.events) { event in
+                    entry(event)
                 }
-
-                if model.auditNextCursor != nil {
-                    Button(model.loadingMoreAudit ? "Loading…" : "Load Older Events") {
-                        Task { await model.loadAudit(append: true) }
-                    }
-                    .disabled(model.loadingMoreAudit)
+            }
+            if let cursor = model.auditNextCursor, !cursor.isEmpty {
+                Button(model.loadingMoreAudit ? "Loading…" : "Load older events") {
+                    Task { await model.loadAudit(append: true) }
                 }
+                .ocButton(fullWidth: true)
+                .disabled(model.loadingMoreAudit)
             }
         }
     }
 
-    @ViewBuilder
-    private var suggestionsSections: some View {
-        Section("Task Suggestions (\(model.suggestions.count))") {
-            if model.suggestions.isEmpty {
-                Text("No pending task suggestions.")
-                    .foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.suggestions) { s in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(s.title).font(Font.hqSystem(.body, weight: .medium))
-                        if !s.tldr.isEmpty {
-                            Text(s.tldr).font(Font.hqSystem(.footnote)).foregroundStyle(Color.hqLabel2)
-                        }
-                        if !s.cwd.isEmpty {
-                            Text(s.cwd).font(Font.hqSystem(.caption2, design: .monospaced)).foregroundStyle(Color.hqLabel3)
-                        }
-                        if model.isAdmin {
-                            HQSegmentedPicker("Mode", options: [
-                                ("Worktree", "worktree"),
-                                ("Local", "local"),
-                                ("Cloud", "cloud"),
-                                ("Session", "session"),
-                            ], selection: Binding(
-                                get: { model.acceptModeByTask[s.id] ?? "worktree" },
-                                set: { model.acceptModeByTask[s.id] = $0 }
-                            ))
-                            .labelsHidden()
-                        }
-                        HStack(spacing: 12) {
-                            if model.isAdmin {
-                                Button("Accept & Start") {
-                                    Task { await model.actOnSuggestion(s, accept: true) }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(model.busy)
-                            } else {
-                                Text("Accept requires operator.admin").font(Font.hq(.caption)).foregroundStyle(Color.hqOrange)
-                            }
-                            if model.canWrite {
-                                Button("Dismiss", role: .destructive) {
-                                    Task { await model.actOnSuggestion(s, accept: false) }
-                                }
-                                .buttonStyle(.bordered)
-                                .disabled(model.busy)
-                            }
-                        }
+    private func time(_ event: OpenClawActivityModel.AuditEvent) -> String {
+        guard let ms = event.occurredAtMs, ms > 0 else { return "" }
+        return Self.clock.string(from: Date(timeIntervalSince1970: ms / 1000))
+    }
+
+    private func title(_ event: OpenClawActivityModel.AuditEvent) -> String {
+        return event.title.isEmpty ? OpenClawActivityWords.status(event.action) : event.title
+    }
+
+    private func who(_ event: OpenClawActivityModel.AuditEvent) -> String {
+        let words = model.sessionWords(for: event.sessionKey ?? "", agentId: event.agentId)
+        if !words.isEmpty { return words }
+        return event.actorLabel ?? ""
+    }
+
+    private func kindWord(_ event: OpenClawActivityModel.AuditEvent) -> String {
+        switch event.kind {
+        case "agent_run": return "agent run"
+        case "tool_action": return "tool action"
+        default: return event.kind.replacingOccurrences(of: "_", with: " ")
+        }
+    }
+
+    /// The parsed detail already carries the error, reason and stage (and the title the channel and direction), so
+    /// only a tool entry adds its channel here.
+    private func detail(_ event: OpenClawActivityModel.AuditEvent) -> String {
+        var parts: [String] = []
+        if !event.detail.isEmpty { parts.append(event.detail) }
+        if event.toolName != nil, let channel = event.channel { parts.append("Channel: \(channel)") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func entry(_ event: OpenClawActivityModel.AuditEvent) -> some View {
+        OpenClawActivityEntryRow(
+            time: time(event),
+            title: title(event),
+            monoTitle: event.toolName != nil,
+            who: who(event),
+            status: event.status,
+            detail: detail(event),
+            wide: wide
+        ) {
+            OCFlowLayout(spacing: dp(12)) {
+                Text(kindWord(event))
+                    .font(Font.hqSystem(.caption2, design: .monospaced))
+                    .foregroundStyle(Color.hqLabel3)
+                    .frame(minHeight: dp(24))
+                if let ms = event.durationMs {
+                    Text("\(ms) ms")
+                        .font(Font.hqSystem(.caption2, design: .monospaced))
+                        .foregroundStyle(Color.hqLabel3)
+                        .frame(minHeight: dp(24))
+                }
+                if let runId = event.runId, !runId.isEmpty {
+                    OpenClawActivityLink(title: "Inspect run") {
+                        model.openInspector(runId: runId)
                     }
-                    .padding(.vertical, 4)
                 }
             }
         }
     }
+}
 
-    @ViewBuilder
-    private var artifactsSections: some View {
-        Section("Artifact Scope (Session or Run Required)") {
-            if !model.artifactSessions.isEmpty {
-                Picker("Session", selection: $model.selectedArtifactSessionKey) {
-                    Text("None").tag("")
-                    ForEach(model.artifactSessions, id: \.key) { item in
-                        Text("\(item.label) (\(item.agentId))").tag(item.key)
+// MARK: Tasks tab
+
+private struct OpenClawActivityTasksTab: View {
+    @Bindable var model: OpenClawActivityModel
+
+    private static let modes: [(title: String, value: String)] = [
+        ("Worktree", "worktree"), ("Local", "local"), ("Cloud", "cloud"), ("Session", "session"),
+    ]
+
+    var body: some View {
+        OCLabel("Task suggestions", count: model.suggestions.count)
+        if model.suggestions.isEmpty {
+            OCEmpty("No pending task suggestions.", systemImage: "checklist")
+        } else {
+            ForEach(model.suggestions) { suggestion in
+                card(suggestion)
+            }
+        }
+    }
+
+    private func mode(_ id: String) -> Binding<String> {
+        Binding(
+            get: { model.acceptModeByTask[id] ?? "worktree" },
+            set: { model.acceptModeByTask[id] = $0 }
+        )
+    }
+
+    private func modeTitle(_ id: String) -> String {
+        let current = model.acceptModeByTask[id] ?? "worktree"
+        return Self.modes.first(where: { $0.value == current })?.title ?? "Worktree"
+    }
+
+    private func card(_ suggestion: OpenClawActivityModel.TaskSuggestion) -> some View {
+        OCCard(spacing: 12) {
+            HStack(alignment: .top, spacing: dp(12)) {
+                OpenClawInitialFace(name: suggestion.agentId ?? suggestion.title)
+                VStack(alignment: .leading, spacing: dp(4)) {
+                    Text(suggestion.title)
+                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !suggestion.tldr.isEmpty {
+                        Text(suggestion.tldr)
+                            .font(Font.hq(.footnote))
+                            .foregroundStyle(Color.hqLabel2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !suggestion.cwd.isEmpty {
+                        Text(suggestion.cwd)
+                            .font(Font.hqSystem(.caption2, design: .monospaced))
+                            .foregroundStyle(Color.hqLabel3)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
                 }
-                .onChange(of: model.selectedArtifactSessionKey) { _, _ in
-                    Task { await model.loadArtifacts() }
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            TextField("Run ID (optional)", text: $model.artifactRunIdFilter)
-                .font(Font.hqSystem(.footnote, design: .monospaced))
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-            Toggle("Images Only (max 4)", isOn: $model.artifactImagesOnly)
-                .onChange(of: model.artifactImagesOnly) { _, _ in
-                    Task { await model.loadArtifacts() }
-                }
-            Button("Query Artifacts") {
-                Task { await model.loadArtifacts() }
-            }
-            .disabled(model.selectedArtifactSessionKey.isEmpty && model.artifactRunIdFilter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-
-        Section("Artifacts (\(model.artifacts.count))") {
-            if model.selectedArtifactSessionKey.isEmpty && model.artifactRunIdFilter.isEmpty {
-                Text("Select a session or enter a Run ID to browse generated artifacts.")
+            HStack(spacing: dp(10)) {
+                Text("Mode")
                     .font(Font.hq(.footnote))
                     .foregroundStyle(Color.hqLabel2)
-            } else if model.artifacts.isEmpty {
-                Text("No artifacts found for this session/run.")
-                    .foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.artifacts) { art in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(art.title).font(Font.hqSystem(.body, weight: .medium))
-                            let meta = [art.mimeType ?? art.type, art.sizeBytes.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }].compactMap { $0 }.joined(separator: " · ")
-                            Text(meta).font(Font.hqSystem(.caption, design: .monospaced)).foregroundStyle(Color.hqLabel2)
+                ViewThatFits(in: .horizontal) {
+                    OCSeg("Mode", options: Self.modes, selection: mode(suggestion.id))
+                    Menu {
+                        Picker("Mode", selection: mode(suggestion.id)) {
+                            ForEach(Self.modes, id: \.value) { item in
+                                Text(item.title).tag(item.value)
+                            }
                         }
-                        Spacer()
-                        Button("Download") {
-                            Task { await model.downloadArtifact(art) }
-                        }
-                        .font(Font.hq(.caption))
-                        .buttonStyle(.bordered)
-                        .disabled(model.busy)
+                    } label: {
+                        OCMenuLabel(text: modeTitle(suggestion.id))
                     }
+                    .accessibilityLabel("Mode")
+                }
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: dp(8)) {
+                Button("Accept & Start") {
+                    Task { await model.actOnSuggestion(suggestion, accept: true) }
+                }
+                .ocButton(.primary)
+                .disabled(model.busy || !model.isAdmin)
+                Button("Dismiss") {
+                    Task { await model.actOnSuggestion(suggestion, accept: false) }
+                }
+                .ocButton()
+                .disabled(model.busy || !model.canWrite)
+                Spacer(minLength: 0)
+            }
+            if !model.isAdmin {
+                OCHint("Accept requires operator.admin")
+            }
+        }
+        .contextMenu {
+            if !suggestion.sessionKey.isEmpty {
+                Button("Open session", systemImage: "bubble.left") {
+                    model.openSession(suggestion.sessionKey, agentId: suggestion.agentId)
                 }
             }
+        }
+    }
+}
+
+// MARK: Artifacts tab
+
+private struct OpenClawActivityArtifactsTab: View {
+    @Bindable var model: OpenClawActivityModel
+    var wide: Bool
+
+    private var sessionTitle: String {
+        model.artifactSessions.first(where: { $0.key == model.selectedArtifactSessionKey })?.label ?? "None"
+    }
+
+    private var hasScope: Bool {
+        !model.selectedArtifactSessionKey.isEmpty
+            || !model.artifactRunIdFilter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        OCLabel("Artifact scope")
+        OCCard(spacing: 12) {
+            if wide {
+                HStack(alignment: .top, spacing: dp(12)) {
+                    sessionField
+                    runField
+                }
+            } else {
+                sessionField
+                runField
+            }
+            OCToggleRow("Images only (max 4)", isOn: $model.artifactImagesOnly)
+            Button("Query artifacts") {
+                Task { await model.loadArtifacts() }
+            }
+            .ocButton(.primary)
+            .disabled(!hasScope)
+            OCHint("Pick a session or enter a run id. One of the two is required.")
+        }
+        .onChange(of: model.selectedArtifactSessionKey) { _, _ in Task { await model.loadArtifacts() } }
+        .onChange(of: model.artifactImagesOnly) { _, _ in Task { await model.loadArtifacts() } }
+
+        OCLabel("Artifacts", count: model.artifacts.count)
+            .padding(.top, dp(4))
+        if model.artifacts.isEmpty {
+            OpenClawActivityLine(hasScope
+                ? "No artifacts found for this session/run."
+                : "Select a session or enter a Run ID to browse generated artifacts.")
+        } else {
+            OCGrid(minimum: 180) {
+                ForEach(model.artifacts) { artifact in
+                    OpenClawActivityArtifactCard(model: model, artifact: artifact)
+                }
+            }
+        }
+    }
+
+    private var sessionField: some View {
+        OCFieldGroup("Session") {
+            Menu {
+                Picker("Session", selection: $model.selectedArtifactSessionKey) {
+                    Text("None").tag("")
+                    ForEach(model.artifactSessions, id: \.key) { session in
+                        Text(session.label).tag(session.key)
+                    }
+                }
+            } label: {
+                OCMenuLabel(text: sessionTitle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityLabel("Session")
+            .accessibilityValue(sessionTitle)
+        }
+    }
+
+    private var runField: some View {
+        OCFieldGroup("Run ID (optional)") {
+            TextField("Run ID", text: $model.artifactRunIdFilter)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onSubmit { Task { await model.loadArtifacts() } }
+                .ocField(mono: true)
+        }
+    }
+}
+
+/// One artifact: a tile for its kind, its name, kind and size, then Download.
+private struct OpenClawActivityArtifactCard: View {
+    var model: OpenClawActivityModel
+    var artifact: OpenClawActivityModel.ArtifactRow
+
+    private var isImage: Bool {
+        artifact.type == "image" || (artifact.mimeType ?? "").hasPrefix("image/")
+    }
+
+    private var facts: String {
+        var parts = [artifact.type.isEmpty ? "file" : artifact.type]
+        if let bytes = artifact.sizeBytes, bytes > 0 {
+            parts.append(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        OCCard {
+            Image(systemName: isImage ? "photo" : "doc")
+                .font(Font.hq(.title2))
+                .foregroundStyle(Color.hqLabel3)
+                .frame(maxWidth: .infinity, minHeight: dp(72))
+                .background(OCColor.inset, in: RoundedRectangle(cornerRadius: dp(8), style: .continuous))
+                .accessibilityHidden(true)
+            Text(artifact.filename ?? artifact.title)
+                .font(Font.hq(.footnote).weight(.semibold))
+                .foregroundStyle(Color.hqLabel)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Text(facts)
+                .font(Font.hq(.caption))
+                .foregroundStyle(Color.hqLabel2)
+                .lineLimit(1)
+            Button(isImage ? "Open" : "Download") {
+                Task { await model.downloadArtifact(artifact) }
+            }
+            .ocButton(fullWidth: true)
+            .disabled(model.busy)
+            .accessibilityLabel("\(isImage ? "Open" : "Download") \(artifact.filename ?? artifact.title)")
         }
     }
 }
@@ -967,81 +1959,214 @@ final class OpenClawLabsModel {
 
 struct OpenClawLabsView: View {
     @Bindable var model: OpenClawLabsModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private static let subtitle = "Labs contains experimental capabilities that may change, break, or disappear between releases."
 
     var body: some View {
-        List {
-            if !model.isAdmin {
-                Section {
-                    Label("Read-only: modifying Labs settings requires operator.admin scope.", systemImage: "lock.shield")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqOrange)
-                }
+        let wide = sizeClass == .regular
+        OCPage("Labs", subtitle: Self.subtitle, actions: {
+            if wide {
+                Button { Task { await model.load() } } label: { Image(systemName: "arrow.clockwise") }
+                    .ocButton(.ghost, iconOnly: true)
+                    .disabled(model.loading)
+                    .accessibilityLabel("Refresh")
             }
-            if let banner = model.banner {
-                Section {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.hqGreen)
-                        Text(banner).font(Font.hqSystem(.footnote))
-                    }
-                }
+        }) {
+            OpenClawLabsLink(title: "Learn more") {
+                model.openDocs("https://docs.openclaw.ai/concepts/experimental-features")
             }
-            if let err = model.errorMessage {
-                Section {
-                    Text(err).font(Font.hqSystem(.footnote)).foregroundStyle(Color.hqRed)
-                }
+            notices
+            VStack(alignment: .leading, spacing: dp(4)) {
+                OCLabel("Experimental features")
+                OCHint("Changes save without restarting the Gateway. Code Mode and Tool Search apply to future agent runs.")
             }
-            if model.loaded && !model.configValid {
-                Section {
-                    Label("Gateway config has validation errors; fix them in Gateway Config before changing Labs flags.", systemImage: "exclamationmark.triangle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqOrange)
-                }
-            }
-
-            Section("Experimental Capabilities") {
+            OCRows {
                 ForEach(OpenClawLabsEngine.FeatureID.allCases) { feature in
-                    let st = model.state(for: feature)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Toggle(feature.title, isOn: Binding(
-                            get: { st.enabled },
-                            set: { v in Task { await model.toggle(feature, to: v) } }
-                        ))
-                        .disabled(!model.canEdit)
-
-                        Text(feature.description)
-                            .font(Font.hq(.caption))
-                            .foregroundStyle(Color.hqLabel2)
-
-                        HStack(spacing: 8) {
-                            let defText = st.defaultEnabled ? "Default: On" : "Default: Off"
-                            Text(st.overridden ? "\(defText) · Overridden" : defText)
-                                .font(Font.hq(.caption2))
-                                .foregroundStyle(st.overridden ? Color.hqTint : Color.hqLabel3)
-                            Spacer()
-                            Button("Docs") { model.openDocs(feature.docsURL) }
-                                .font(Font.hq(.caption2))
-                        }
-                    }
-                    .padding(.vertical, 2)
-
-                    // Native `labs-page.ts:246`: Executor picker stays visible even when Code Mode is off (per-model overrides!).
+                    OpenClawLabsFeatureRow(model: model, feature: feature)
+                    // The web keeps the executor row in view even with Code Mode off (models can override it).
                     if feature == .codeMode {
-                        Picker("Code Mode Executor", selection: Binding(
-                            get: { model.codeModeExecutor },
-                            set: { v in Task { await model.setCodeModeExecutor(v) } }
-                        )) {
-                            Text("Node.js (Default)").tag("node")
-                            Text("QuickJS Sandbox").tag("quickjs")
-                        }
-                        .disabled(!model.canEdit)
+                        OpenClawLabsExecutorRow(model: model, wide: wide)
                     }
                 }
             }
         }
-        .hqGroupedPage()
         .refreshable { await model.load() }
         .onOpenClawEvents(client: model.client, matching: ["config.changed"]) { _ in
             await model.load()
         }
+    }
+
+    @ViewBuilder private var notices: some View {
+        if !model.isAdmin {
+            OCNotice("Read-only: changing Labs settings requires the operator.admin scope.", tone: .warn, systemImage: "lock.shield")
+        }
+        if let banner = model.banner {
+            OCNotice(banner, tone: .ok)
+        }
+        if let err = model.errorMessage {
+            OCNotice(err, tone: .bad)
+        }
+        if model.loaded && !model.configValid {
+            OCNotice("The gateway config has errors. Fix them in Config before changing Labs switches.", tone: .warn)
+        }
+    }
+}
+
+/// The web Labs page's names and explanations for each switch.
+private enum OpenClawLabsWords {
+    static func title(_ feature: OpenClawLabsEngine.FeatureID) -> String {
+        switch feature {
+        case .decisionAssistance: "Decision assistance"
+        case .codeMode: "Code Mode"
+        case .toolSearch: "Tool Search for all models"
+        case .customPluginUi: "Custom plugin UI"
+        case .hostDesktop: "Host Desktop"
+        case .workerDesktop: "Cloud Worker Desktop"
+        }
+    }
+
+    static func explanation(_ feature: OpenClawLabsEngine.FeatureID) -> String {
+        switch feature {
+        case .decisionAssistance:
+            "Enable experimental assistance from your configured Decision model. See the documentation for supported uses, setup, and data handling."
+        case .codeMode:
+            "Set the global default for compact JavaScript tool workflows. On selects Auto for evaluated models; Off disables the default. Per-model Code Mode overrides are in Agent Defaults → Models (Advanced)."
+        case .toolSearch:
+            "Defer tool schemas and discover tools on demand. Enabled by default with structured tool calls; turning it off disables the global default."
+        case .customPluginUi:
+            "Let installed plugins add pages, widgets, and custom views. Their JavaScript runs with your signed-in permissions, so enable only plugins you trust. Bundled plugin views remain available."
+        case .hostDesktop:
+            "Watch and control this Gateway machine from the Desktop panel through its existing VNC or Screen Sharing server."
+        case .workerDesktop:
+            "Watch and control node-carried desktops from capable Crabbox AWS, Azure, or Hetzner profiles with desktop: true."
+        }
+    }
+
+    /// Host Desktop says Disabled / Enabled, as on the web; the others say Off / On.
+    static func defaultLine(_ feature: OpenClawLabsEngine.FeatureID, on: Bool) -> String {
+        if feature == .hostDesktop { return on ? "Default: Enabled" : "Default: Disabled" }
+        return on ? "Default: On" : "Default: Off"
+    }
+}
+
+/// An underlined link in the accent (Learn more, Documentation).
+private struct OpenClawLabsLink: View {
+    var title: String
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(Font.hq(.footnote))
+                .underline()
+                .foregroundStyle(OCColor.accentText)
+                .frame(minHeight: dp(24))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isLink)
+    }
+}
+
+/// One switch: its name, what it does, the Documentation link, its default, and the switch at the right.
+private struct OpenClawLabsFeatureRow: View {
+    var model: OpenClawLabsModel
+    var feature: OpenClawLabsEngine.FeatureID
+
+    var body: some View {
+        let state = model.state(for: feature)
+        let title = OpenClawLabsWords.title(feature)
+        HStack(alignment: .top, spacing: dp(12)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
+                Text(title)
+                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                Text(OpenClawLabsWords.explanation(feature))
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+                    .fixedSize(horizontal: false, vertical: true)
+                OpenClawLabsLink(title: "Documentation") { model.openDocs(feature.docsURL) }
+                    .accessibilityLabel("Documentation for \(title)")
+                HStack(spacing: dp(4)) {
+                    Text(OpenClawLabsWords.defaultLine(feature, on: state.defaultEnabled))
+                        .foregroundStyle(Color.hqLabel3)
+                    if state.overridden {
+                        Text("· Overridden")
+                            .foregroundStyle(OCColor.accentText)
+                    }
+                }
+                .font(Font.hq(.caption))
+                .accessibilityElement(children: .combine)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Toggle(title, isOn: Binding(
+                get: { state.enabled },
+                set: { next in Task { await model.toggle(feature, to: next) } }
+            ))
+            .labelsHidden()
+            .ocSwitch()
+            .disabled(!model.canEdit)
+        }
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(12))
+    }
+}
+
+/// Code Mode's executor: its own row with a menu, full width on a phone.
+private struct OpenClawLabsExecutorRow: View {
+    var model: OpenClawLabsModel
+    var wide: Bool
+
+    private static let explanation = "Node.js is for trusted code; its VM is not a security sandbox. QuickJS runs code in an isolated WebAssembly runtime. Calls through OpenClaw tools use the same permissions. Applies to new runs; agent overrides take precedence."
+
+    private var pick: String { model.codeModeExecutor == "quickjs" ? "QuickJS (isolated)" : "Node.js (default)" }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: dp(4)) {
+            Text("Code Mode executor")
+                .font(Font.hq(.subheadline).weight(.semibold))
+                .foregroundStyle(Color.hqLabel)
+            Text(Self.explanation)
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var menu: some View {
+        Menu {
+            Picker("Code Mode executor", selection: Binding(
+                get: { model.codeModeExecutor },
+                set: { next in Task { await model.setCodeModeExecutor(next) } }
+            )) {
+                Text("Node.js (default)").tag("node")
+                Text("QuickJS (isolated)").tag("quickjs")
+            }
+        } label: {
+            OCMenuLabel(text: pick)
+        }
+        .disabled(!model.canEdit)
+        .accessibilityLabel("Code Mode executor")
+        .accessibilityValue(pick)
+    }
+
+    var body: some View {
+        Group {
+            if wide {
+                HStack(alignment: .top, spacing: dp(12)) {
+                    words
+                    menu
+                }
+            } else {
+                VStack(alignment: .leading, spacing: dp(8)) {
+                    words
+                    menu
+                }
+            }
+        }
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(12))
     }
 }

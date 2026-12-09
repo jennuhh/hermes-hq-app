@@ -1,6 +1,11 @@
 // OpenClaw-native MCP Servers & MCP Apps (`config.mcp.servers.*`, `config.mcp.apps.enabled`,
 // `mcp.app.{discover,launch,view,settings,onboard,mention}`, URL redaction, shell-quoted stdio args,
 // `enabled: null` canonical re-enable, `replacePaths` on delete, and Origin-safe Control UI / CLI OAuth sign-in).
+//
+// [openclaw-look] The page is laid out once from the look kit (OpenClawLookKit.swift), top to bottom as the web's
+// settings page: the Servers counts, the operator commands, Configured servers, then the MCP section with the MCP
+// Apps switch and HQ's app launcher for the chat session.
+// solid-ok: the Add server sheet is one of the OpenClaw pages, which draw their own page colour from the look kit.
 
 import Observation
 import SwiftUI
@@ -10,10 +15,29 @@ import UIKit
 enum OpenClawMCPScreen {
     static func make(client: any GatewayClient, account: GatewayAccount, sessionKey: String? = nil) -> UIViewController {
         let model = OpenClawMCPModel(client: client, account: account, sessionKey: sessionKey)
-        let page = MorePageController(title: "MCP Servers", identifier: "openclaw.mcp.page", OpenClawMCPView(model: model))
+        let page = MorePageController(title: "MCP", identifier: "openclaw.mcp.page", OpenClawMCPView(model: model))
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.load() } }
         page.onAppear = { [weak model] in Task { await model?.load() } }
+        if !DeviceWord.isMac {
+            // Add server and the page's menu: in the bar on a phone or an iPad, in the page on the Mac.
+            let add = UIBarButtonItem(image: UIImage(systemName: "plus"), primaryAction: UIAction { [weak model] _ in
+                Task { await model?.beginAddIfAllowed() }
+            })
+            add.accessibilityLabel = "Add server"
+            add.accessibilityIdentifier = "openclaw.mcp.add"
+            let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
+                UIAction(title: "Refresh", image: UIImage(systemName: "arrow.clockwise")) { [weak model] _ in
+                    Task { await model?.load() }
+                },
+                UIAction(title: "Learn more", image: UIImage(systemName: "book")) { [weak model] _ in
+                    Task { await model?.openDocs() }
+                },
+            ]))
+            more.accessibilityLabel = "More"
+            more.accessibilityIdentifier = "openclaw.mcp.more"
+            page.navigationItem.rightBarButtonItems = [more, add]
+        }
         return page
     }
 }
@@ -30,6 +54,22 @@ final class OpenClawMCPModel {
         var authMode: String
         var isOperatorOAuth: Bool
         var rawObject: [String: JSONValue]
+        /// The server's small tags, as the web shows them.
+        var toolFilter = false
+        var parallel = false
+        var tls: String? = nil
+
+        var tags: [String] {
+            [toolFilter ? "tool filter" : nil, parallel ? "parallel" : nil, tls].compactMap { $0 }
+        }
+
+        /// "streamable-http · oauth", "sse · headers", "stdio".
+        var kindLine: String {
+            if transport == "stdio" { return "stdio" }
+            return "\(transport) · \(authMode.isEmpty ? "headers" : authMode)"
+        }
+
+        var loginCommand: String { "openclaw mcp login \(id)" }
     }
 
     struct AppEntrypoint: Identifiable, Hashable {
@@ -61,6 +101,13 @@ final class OpenClawMCPModel {
     @ObservationIgnored let client: any GatewayClient
     @ObservationIgnored let account: GatewayAccount
     @ObservationIgnored private let authBrowser = OpenClawAuthBrowser()
+    static let docsURL = "https://docs.openclaw.ai/tools/mcp"
+    static let operatorCommands = [
+        "openclaw mcp status --verbose",
+        "openclaw mcp doctor --probe",
+        "openclaw mcp login <name>",
+        "openclaw mcp reload",
+    ]
     let explicitSessionKey: String?
 
     var servers: [ServerRow] = []
@@ -151,7 +198,11 @@ final class OpenClawMCPModel {
                     transport: transport,
                     authMode: RosterText.trimmed(obj["auth"]) ?? "",
                     isOperatorOAuth: OpenClawMCPSupport.isOperatorOAuthServer(obj),
-                    rawObject: obj
+                    rawObject: obj,
+                    toolFilter: Self.isSet(obj["toolFilter"]),
+                    parallel: obj["supportsParallelToolCalls"]?.bool == true,
+                    tls: obj["sslVerify"]?.bool == false ? "TLS verify off"
+                        : (Self.isSet(obj["clientCert"]) || Self.isSet(obj["clientKey"]) ? "mTLS" : nil)
                 )
             }
         } catch {
@@ -198,9 +249,44 @@ final class OpenClawMCPModel {
         } catch {}
     }
 
+    private static func isSet(_ value: JSONValue?) -> Bool {
+        switch value {
+        case nil, .null?, .bool(false)?: false
+        case .string(let text)?: !text.isEmpty
+        default: true
+        }
+    }
+
+    var enabledCount: Int { servers.filter(\.enabled).count }
+    var oauthCount: Int { servers.filter { $0.authMode == "oauth" }.count }
+    var filteredCount: Int { servers.filter(\.toolFilter).count }
+
+    func openDocs() {
+        guard let url = URL(string: Self.docsURL) else { return }
+        authBrowser.open(url)
+    }
+
+    /// A tap on a command box: the command goes to the pasteboard.
+    func copyCommand(_ command: String) {
+        UIPasteboard.general.string = command
+        Haptics.play(.light)
+        errorMessage = nil
+        noticeMessage = "Copied: \(command)"
+    }
+
+    /// The navigation bar's + on a phone (the page's own Add server button only shows to an admin).
+    func beginAddIfAllowed() {
+        guard isAdmin else {
+            errorMessage = "This device can't change MCP servers on this gateway."
+            return
+        }
+        beginAdd()
+    }
+
     // MARK: Server CRUD
 
     func beginAdd() {
+        errorMessage = nil
         editingExistingName = nil
         draftName = ""
         draftTransport = "streamable-http"
@@ -211,6 +297,7 @@ final class OpenClawMCPModel {
     }
 
     func beginEdit(_ server: ServerRow) {
+        errorMessage = nil
         editingExistingName = server.id
         draftName = server.id
         draftTransport = server.transport
@@ -224,7 +311,7 @@ final class OpenClawMCPModel {
         let name = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
         let target = draftTarget.trimmingCharacters(in: .whitespacesAndNewlines)
         guard OpenClawMCPSupport.isValidServerName(name) else {
-            errorMessage = "Server name must start with a letter/digit and contain only letters, digits, '.', '_', or '-'."
+            errorMessage = "Server names use letters, numbers, dots, dashes, or underscores."
             return
         }
         if editingExistingName == nil && servers.contains(where: { $0.id == name }) {
@@ -232,12 +319,12 @@ final class OpenClawMCPModel {
             return
         }
         guard !target.isEmpty else {
-            errorMessage = draftTransport == "stdio" ? "Command is required." : "URL is required."
+            errorMessage = "Enter a URL for HTTP transports or a valid command line for stdio."
             return
         }
         if draftTransport != "stdio" {
             guard let u = URL(string: target), let s = u.scheme?.lowercased(), s == "http" || s == "https" else {
-                errorMessage = "HTTP/SSE MCP server target must be a valid http(s):// URL."
+                errorMessage = "Enter a URL for HTTP transports or a valid command line for stdio."
                 return
             }
         }
@@ -463,160 +550,26 @@ final class OpenClawMCPModel {
     }
 }
 
+// MARK: - The page
+
 struct OpenClawMCPView: View {
     @Bindable var model: OpenClawMCPModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var appsOpen = true
+
+    private var wide: Bool { sizeClass == .regular }
 
     var body: some View {
-        List {
-            if let notice = model.noticeMessage {
-                Section {
-                    Label(notice, systemImage: "checkmark.circle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqGreen)
-                }
-            }
-            if let err = model.errorMessage {
-                Section {
-                    Label(err, systemImage: "exclamationmark.triangle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqRed)
-                }
-            }
-
-            Section {
-                if model.loading && model.servers.isEmpty {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text("Loading MCP servers…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                    }
-                } else if model.servers.isEmpty {
-                    Text("No MCP servers configured in OpenClaw config yet.")
-                        .font(Font.hq(.subheadline))
-                        .foregroundStyle(Color.hqLabel2)
-                } else {
-                    ForEach(model.servers) { srv in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(srv.id).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                    Text("\(srv.transport.uppercased()) · \(srv.displayTarget)")
-                                        .font(Font.hqSystem(.caption, design: .monospaced))
-                                        .foregroundStyle(Color.hqLabel2)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                                Toggle("", isOn: Binding(
-                                    get: { srv.enabled },
-                                    set: { on in Task { await model.toggleServer(srv, enabled: on) } }
-                                ))
-                                .labelsHidden()
-                                .disabled(model.busy || !model.isAdmin)
-                            }
-                            HStack(spacing: 12) {
-                                if model.isAdmin {
-                                    Button("Edit") { model.beginEdit(srv) }
-                                        .font(Font.hq(.caption))
-                                        .disabled(model.busy)
-                                }
-                                if srv.isOperatorOAuth && model.isAdmin {
-                                    Button("Sign In (OAuth)") { model.openOAuthSignIn(srv) }
-                                        .font(Font.hq(.caption))
-                                        .disabled(model.busy)
-                                }
-                                if model.isAdmin {
-                                    Button("Remove", role: .destructive) { model.removeCandidate = srv }
-                                        .font(Font.hq(.caption))
-                                        .disabled(model.busy)
-                                }
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                }
-                if model.isAdmin {
-                    Button("Add MCP Server…") { model.beginAdd() }
-                        .font(Font.hq(.body))
-                }
-            } header: {
-                HQSectionLabel { Text("MCP Servers (\(model.servers.count))") }
-            }
-
-            Section {
-                Toggle("Enable MCP Apps", isOn: Binding(
-                    get: { model.mcpAppsEnabled },
-                    set: { next in Task { await model.setMCPAppsEnabled(next) } }
-                ))
-                .disabled(model.busy || !model.isAdmin)
-
-                if model.mcpAppsEnabled {
-                    if model.appEntrypoints.isEmpty {
-                        Text("No MCP App entrypoints advertised for \(model.activeSessionKey).")
-                            .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqLabel2)
-                    } else {
-                        ForEach(model.appEntrypoints) { ep in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(ep.title).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
-                                    Text("\(ep.serverName) · \(ep.toolName) (\(ep.entrypointType))")
-                                        .font(Font.hq(.caption))
-                                        .foregroundStyle(Color.hqLabel2)
-                                }
-                                Spacer()
-                                if ep.entrypointType == "file" {
-                                    Text("Session File")
-                                        .font(Font.hq(.caption2))
-                                        .foregroundStyle(Color.hqLabel3)
-                                } else {
-                                    HStack(spacing: 8) {
-                                        if ep.quickAction {
-                                            Button("Quick") { Task { await model.launchApp(ep, useQuickAction: true) } }
-                                                .font(Font.hq(.caption))
-                                                .buttonStyle(.bordered)
-                                                .disabled(model.busy || !model.canWrite)
-                                        }
-                                        Button("Launch") { Task { await model.launchApp(ep, useQuickAction: false) } }
-                                            .font(Font.hq(.caption))
-                                            .buttonStyle(.borderedProminent)
-                                            .disabled(model.busy || !model.canWrite)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    ForEach(model.appSettingsServers, id: \.self) { srvName in
-                        Button("App Settings: \(srvName)") {
-                            Task { await model.openAppSettings(serverName: srvName) }
-                        }
-                        .font(Font.hq(.caption))
-                    }
-
-                    ForEach(model.onboardingOffers) { offer in
-                        Button("Onboard \(offer.title)") {
-                            Task { await model.onboardPlugin(offer) }
-                        }
-                        .font(Font.hq(.caption))
-                    }
-
-                    if !model.mentionServerName.isEmpty {
-                        HStack {
-                            TextField("Search @mentions in \(model.mentionServerName)…", text: $model.mentionQuery)
-                            Button("Search") { Task { await model.searchMentions() } }
-                                .font(Font.hq(.caption))
-                                .disabled(model.busy || model.mentionQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-                        ForEach(model.mentionResults, id: \.self) { res in
-                            Text(res).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                        }
-                    }
-                }
-            } header: {
-                HQSectionLabel { Text("MCP Apps") }
-            }
+        OCPage("MCP", subtitle: "Connect and manage MCP servers that provide tools to OpenClaw.") {
+            if DeviceWord.isMac { headActions }
+        } content: {
+            if let notice = model.noticeMessage { OCNotice(notice, tone: .ok) }
+            if let error = model.errorMessage, !model.showingEditor { OCNotice(error, tone: .bad) }
+            OCMCPCounts(model: model, wide: wide)
+            OCMCPCommands(model: model, wide: wide)
+            OCMCPServers(model: model, wide: wide)
+            OCMCPAppsSection(model: model, wide: wide, isOpen: $appsOpen)
         }
-        .listStyle(.insetGrouped)
-        .hqGroupedPage()
         .refreshable { await model.load() }
         .onOpenClawEvents(client: model.client, matching: ["config.changed", "mcp.app.hostContextChanged", "mcp.app.resourceUpdated"]) { _ in
             await model.load()
@@ -632,90 +585,574 @@ struct OpenClawMCPView: View {
             Button("Cancel", role: .cancel) {}
         }
         .sheet(isPresented: $model.showingEditor) {
-            NavigationStack {
-                Form {
-                    Section("MCP Server") {
-                        TextField("Server name (e.g. linear)", text: $model.draftName)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                            .disabled(model.editingExistingName != nil)
-                        Picker("Transport", selection: $model.draftTransport) {
-                            Text("Streamable HTTP").tag("streamable-http")
-                            Text("SSE").tag("sse")
-                            Text("Stdio").tag("stdio")
-                        }
-                        TextField(model.draftTransport == "stdio" ? "npx" : "https://mcp.example.com", text: $model.draftTarget)
-                            .font(Font.hqSystem(.body, design: .monospaced))
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                        if model.draftTransport == "stdio" {
-                            TextField("Arguments (supports quoted args)", text: $model.draftArgs)
-                                .font(Font.hqSystem(.body, design: .monospaced))
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                        } else {
-                            Picker("Authentication", selection: $model.draftAuth) {
-                                Text("Default / Headers").tag("")
-                                Text("OAuth").tag("oauth")
-                            }
-                        }
-                    }
-                }
-                .hqGroupedPage()
-                .navigationTitle(model.editingExistingName == nil ? "Add MCP Server" : "Edit \(model.editingExistingName ?? "")")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.showingEditor = false } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Save") { Task { await model.saveServer() } }
-                            .disabled(model.draftName.isEmpty || model.draftTarget.isEmpty || model.busy)
-                    }
-                }
-            }
+            OCMCPEditorSheet(model: model)
         }
         .sheet(item: $model.activeAppView) { view in
-            NavigationStack {
-                Group {
-                    if let url = view.standaloneUrl {
-                        OpenClawAuthenticatedWebSurface(title: view.title, url: url, headers: model.client.openClawHTTPHeaders)
-                    } else if let html = view.htmlContent, !html.isEmpty {
-                        OpenClawIsolatedHTMLSurface(title: view.title, html: html)
-                    } else if let result = view.toolResultSummary {
-                        ScrollView {
-                            Text(result)
-                                .font(Font.hqSystem(.caption, design: .monospaced))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(16)
-                                .textSelection(.enabled)
-                        }
-                        .background(Color.hqGroupedPage)
-                    } else {
-                        Text("MCP App launched (viewId: \(view.viewId)).")
-                            .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqLabel2)
-                    }
-                }
-                .navigationTitle(view.title)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { model.activeAppView = nil } }
-                }
-            }
+            OCMCPAppViewSheet(model: model, view: view)
         }
         .sheet(isPresented: Binding(get: { model.settingsServerName != nil }, set: { if !$0 { model.settingsServerName = nil } })) {
             NavigationStack {
-                ScrollView {
-                    Text(model.settingsJSONText)
-                        .font(Font.hqSystem(.caption, design: .monospaced))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
+                OCPage { OCCode(model.settingsJSONText) }
+                    .navigationTitle("\(model.settingsServerName ?? "App") Settings")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { model.settingsServerName = nil } }
+                    }
+            }
+        }
+    }
+
+    @ViewBuilder private var headActions: some View {
+        Button("Learn more") { model.openDocs() }
+            .ocButton(.ghost)
+        Button { Task { await model.load() } } label: { Image(systemName: "arrow.clockwise") }
+            .ocButton(.secondary, iconOnly: true)
+            .disabled(model.loading)
+            .accessibilityLabel("Refresh")
+            .accessibilityIdentifier("openclaw.mcp.refresh")
+    }
+}
+
+/// A section's small-caps name with a control at its right and a grey line under it (the web puts the hint above
+/// the card, not below).
+private struct OCMCPSectionHead<Trailing: View>: View {
+    var title: String
+    var hint: String?
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(alignment: .center, spacing: dp(8)) {
+            VStack(alignment: .leading, spacing: dp(4)) {
+                OCLabel(title)
+                if let hint { OCHint(hint) }
+            }
+            Spacer(minLength: 0)
+            trailing
+        }
+        .padding(.horizontal, dp(OCLook.on ? 2 : 16))
+        .padding(.top, dp(4))
+    }
+}
+
+// MARK: - Servers: the four counts
+
+private struct OCMCPCounts: View {
+    var model: OpenClawMCPModel
+    var wide: Bool
+
+    var body: some View {
+        if wide {
+            OCSection("Servers") {
+                OCRows {
+                    OCRow("Servers", value: model.servers.count.formatted(), monoValue: true)
+                    OCRow("Enabled", value: model.enabledCount.formatted(), monoValue: true)
+                    OCRow("OAuth", value: model.oauthCount.formatted(), monoValue: true)
+                    OCRow("Filtered", value: model.filteredCount.formatted(), monoValue: true)
+                }
+            }
+        } else {
+            // On a phone four full rows would take a third of the screen: four tiles in one row instead.
+            OCSection("Servers") {
+                HStack(spacing: dp(8)) {
+                    OCStat("Servers", value: model.servers.count.formatted())
+                    OCStat("Enabled", value: model.enabledCount.formatted())
+                    OCStat("OAuth", value: model.oauthCount.formatted())
+                    OCStat("Filtered", value: model.filteredCount.formatted())
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Operator commands
+
+private struct OCMCPCommands: View {
+    var model: OpenClawMCPModel
+    var wide: Bool
+
+    var body: some View {
+        OCMCPSectionHead(title: "MCP operator commands",
+                         hint: wide ? "Status, diagnostics, auth, probing, and runtime reload." : nil) { EmptyView() }
+        OCCard(spacing: 8) {
+            if wide {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: dp(8)), GridItem(.flexible())], spacing: dp(8)) {
+                    ForEach(OpenClawMCPModel.operatorCommands, id: \.self) { OCMCPCommandBox(model: model, command: $0) }
+                }
+            } else {
+                ForEach(OpenClawMCPModel.operatorCommands, id: \.self) { OCMCPCommandBox(model: model, command: $0) }
+            }
+        }
+    }
+}
+
+/// A command in the code face; a tap copies it.
+private struct OCMCPCommandBox: View {
+    var model: OpenClawMCPModel
+    var command: String
+
+    var body: some View {
+        Button { model.copyCommand(command) } label: {
+            HStack(spacing: dp(8)) {
+                Text(command)
+                    .font(Font.hqSystem(.caption, design: .monospaced))
+                    .foregroundStyle(Color.hqLabel)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "doc.on.doc")
+                    .font(Font.hq(.caption))
+                    .foregroundStyle(Color.hqLabel3)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, dp(10))
+            .frame(minHeight: dp(DeviceWord.isMac ? 28 : 34))
+            .ocCardBack(.control, fill: OCColor.inset)
+        }
+        .ocPress()
+        .accessibilityLabel("Copy command: \(command)")
+    }
+}
+
+// MARK: - Configured servers
+
+private struct OCMCPServers: View {
+    var model: OpenClawMCPModel
+    var wide: Bool
+
+    var body: some View {
+        OCMCPSectionHead(title: "Configured servers",
+                         hint: wide ? "Edits save automatically. With automatic reload enabled, MCP connections rebuild on next use." : nil) {
+            if model.isAdmin {
+                Button { model.beginAdd() } label: { Label("Add server", systemImage: "plus") }
+                    .ocButton()
+                    .accessibilityIdentifier("openclaw.mcp.addserver")
+            }
+        }
+        if model.loading && model.servers.isEmpty {
+            OCCard {
+                HStack(spacing: dp(10)) {
+                    ProgressView()
+                    Text("Loading MCP servers…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, dp(16))
+            }
+        } else if model.servers.isEmpty {
+            OCCard {
+                OCEmpty("No MCP servers configured.", message: "Set up your first MCP server") {
+                    if model.isAdmin {
+                        Button { model.beginAdd() } label: { Label("Add server", systemImage: "plus") }
+                            .ocButton(.primary)
+                    }
+                }
+            }
+        } else if wide {
+            OCRows {
+                ForEach(model.servers) { server in
+                    ViewThatFits(in: .horizontal) {
+                        OCMCPServerWideRow(model: model, server: server)
+                        OCMCPServerStack(model: model, server: server)
+                    }
+                    .padding(.horizontal, dp(16))
+                    .padding(.vertical, dp(12))
+                    .contextMenu { OCMCPServerMenu(model: model, server: server) }
+                }
+            }
+        } else {
+            ForEach(model.servers) { server in
+                OCMCPServerStack(model: model, server: server)
+                    .padding(.horizontal, dp(14))
+                    .padding(.vertical, dp(12))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .ocCardBack()
+                    .contextMenu { OCMCPServerMenu(model: model, server: server) }
+            }
+        }
+    }
+}
+
+/// A server's name, its address in the code face, then its kind and tags.
+private struct OCMCPServerFacts: View {
+    var server: OpenClawMCPModel.ServerRow
+    /// The Enabled dot sits in this line (a phone) or in its own column (a wide row).
+    var showsState: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(2)) {
+            Text(server.id)
+                .font(Font.hq(.subheadline).weight(.semibold))
+                .foregroundStyle(Color.hqLabel)
+                .lineLimit(1)
+            Text(server.transport == "stdio" && !server.argsLine.isEmpty ? "\(server.displayTarget) …" : server.displayTarget)
+                .font(Font.hqSystem(.caption, design: .monospaced))
+                .foregroundStyle(Color.hqLabel2)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            OCFlowLayout(spacing: dp(6)) {
+                Text(server.kindLine).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+                if showsState { OCMCPServerState(enabled: server.enabled) }
+                ForEach(server.tags, id: \.self) { OCChip($0) }
+            }
+        }
+    }
+}
+
+private struct OCMCPServerState: View {
+    var enabled: Bool
+
+    var body: some View {
+        HStack(spacing: dp(4)) {
+            OCDot(enabled ? .ok : .neutral)
+            Text(enabled ? "Enabled" : "Disabled").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// One server across a wide card: facts, state, the login command, then Sign in, Edit, Disable or Enable, and the bin.
+private struct OCMCPServerWideRow: View {
+    var model: OpenClawMCPModel
+    var server: OpenClawMCPModel.ServerRow
+
+    var body: some View {
+        HStack(alignment: .center, spacing: dp(10)) {
+            OCMCPServerFacts(server: server, showsState: false)
+                .frame(minWidth: dp(180), idealWidth: dp(240), maxWidth: .infinity, alignment: .leading)
+            OCMCPServerState(enabled: server.enabled)
+                .frame(width: dp(84), alignment: .leading)
+            if server.authMode == "oauth" {
+                OCMCPCommandBox(model: model, command: server.loginCommand)
+                    .frame(width: dp(210))
+            }
+            if model.isAdmin {
+                if server.isOperatorOAuth {
+                    Button("Sign in") { model.openOAuthSignIn(server) }
+                        .ocButton()
+                        .disabled(model.busy)
+                }
+                Button("Edit") { model.beginEdit(server) }
+                    .ocButton()
+                    .disabled(model.busy)
+                    .accessibilityLabel("Edit \(server.id)")
+                Button(server.enabled ? "Disable" : "Enable") { Task { await model.toggleServer(server, enabled: !server.enabled) } }
+                    .ocButton()
+                    .disabled(model.busy)
+                    .accessibilityLabel("\(server.enabled ? "Disable" : "Enable") \(server.id)")
+                Button { model.removeCandidate = server } label: { Image(systemName: "trash") }
+                    .ocButton(.danger, iconOnly: true)
+                    .disabled(model.busy)
+                    .accessibilityLabel("Remove \(server.id)")
+            }
+        }
+        .accessibilityIdentifier("openclaw.mcp.server.\(server.id)")
+    }
+}
+
+/// One server stacked for a phone: facts and HQ's switch, the login command, then full-width buttons.
+private struct OCMCPServerStack: View {
+    var model: OpenClawMCPModel
+    var server: OpenClawMCPModel.ServerRow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(10)) {
+            HStack(alignment: .top, spacing: dp(10)) {
+                OCMCPServerFacts(server: server, showsState: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Toggle("Enable \(server.id)", isOn: Binding(
+                    get: { server.enabled },
+                    set: { on in Task { await model.toggleServer(server, enabled: on) } }
+                ))
+                .labelsHidden()
+                .ocSwitch()
+                .disabled(model.busy || !model.isAdmin)
+            }
+            if server.authMode == "oauth" {
+                OCMCPCommandBox(model: model, command: server.loginCommand)
+            }
+            if model.isAdmin {
+                HStack(spacing: dp(8)) {
+                    if server.isOperatorOAuth {
+                        Button("Sign in") { model.openOAuthSignIn(server) }
+                            .ocButton(.secondary, fullWidth: true)
+                            .disabled(model.busy)
+                    }
+                    Button("Edit") { model.beginEdit(server) }
+                        .ocButton(.secondary, fullWidth: true)
+                        .disabled(model.busy)
+                        .accessibilityLabel("Edit \(server.id)")
+                    Button { model.removeCandidate = server } label: { Image(systemName: "trash") }
+                        .ocButton(.danger, iconOnly: true)
+                        .disabled(model.busy)
+                        .accessibilityLabel("Remove \(server.id)")
+                }
+            }
+        }
+        .accessibilityIdentifier("openclaw.mcp.server.\(server.id)")
+    }
+}
+
+/// The same actions on a long press or a right click.
+private struct OCMCPServerMenu: View {
+    var model: OpenClawMCPModel
+    var server: OpenClawMCPModel.ServerRow
+
+    var body: some View {
+        if model.isAdmin {
+            Button { model.beginEdit(server) } label: { Label("Edit", systemImage: "pencil") }
+            if server.isOperatorOAuth {
+                Button { model.openOAuthSignIn(server) } label: { Label("Sign in", systemImage: "person.badge.key") }
+            }
+            Button { Task { await model.toggleServer(server, enabled: !server.enabled) } } label: {
+                Label(server.enabled ? "Disable" : "Enable", systemImage: server.enabled ? "pause.circle" : "play.circle")
+            }
+            Button(role: .destructive) { model.removeCandidate = server } label: { Label("Remove", systemImage: "trash") }
+        }
+        if server.authMode == "oauth" {
+            Button { model.copyCommand(server.loginCommand) } label: { Label("Copy login command", systemImage: "doc.on.doc") }
+        }
+    }
+}
+
+// MARK: - The MCP section: MCP Apps and HQ's app launcher
+
+private struct OCMCPAppsSection: View {
+    @Bindable var model: OpenClawMCPModel
+    var wide: Bool
+    @Binding var isOpen: Bool
+
+    private var enabled: Binding<Bool> {
+        Binding(get: { model.mcpAppsEnabled }, set: { next in Task { await model.setMCPAppsEnabled(next) } })
+    }
+
+    var body: some View {
+        OCMCPSectionHead(title: "MCP", hint: "Model Context Protocol server definitions") {
+            Button { model.openDocs() } label: {
+                Image(systemName: "questionmark.circle")
+                    .font(Font.hq(.subheadline))
+                    .foregroundStyle(Color.hqLabel2)
+                    .frame(width: dp(28), height: dp(28))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Help for MCP")
+        }
+        OCFold("MCP Apps",
+               subtitle: "MCP Apps UI support. When enabled, configured MCP servers may provide interactive HTML views for their tool results.",
+               isOpen: $isOpen) {
+            OCToggleRow("MCP Apps Enabled",
+                        subtitle: "Opt-in MCP Apps rendering and app-to-server bridge. Keep disabled unless you trust the configured MCP servers that provide app UI resources.",
+                        isOn: enabled)
+                .disabled(model.busy || !model.isAdmin)
+                .accessibilityIdentifier("openclaw.mcp.apps.enabled")
+            if wide && model.mcpAppsEnabled {
+                // A wide pane keeps the launcher in the same card, under the switch.
+                OCDivider().padding(.leading, dp(16))
+                OCMCPAppRows(model: model, wide: true)
+                OCDivider().padding(.leading, dp(16))
+                OCMCPAppTools(model: model, wide: true)
+                    .padding(.horizontal, dp(16))
+                    .padding(.vertical, dp(12))
+            }
+        }
+        if !wide && model.mcpAppsEnabled {
+            // A phone splits it into three cards (switch, apps, settings and search) so no button runs off the edge.
+            OCSection("Apps in this chat session") {
+                VStack(alignment: .leading, spacing: 0) { OCMCPAppRows(model: model, wide: false) }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .ocCardBack()
+            }
+            OCCard { OCMCPAppTools(model: model, wide: false) }
+        }
+    }
+}
+
+/// One row per app the session offers: Launch on each, Quick where there is a quick action, "Session File" on file apps.
+private struct OCMCPAppRows: View {
+    var model: OpenClawMCPModel
+    var wide: Bool
+
+    var body: some View {
+        if model.appEntrypoints.isEmpty {
+            Text("No MCP App entrypoints advertised for \(model.activeSessionKey).")
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, dp(16))
+                .padding(.vertical, dp(12))
+        } else {
+            ForEach(Array(model.appEntrypoints.enumerated()), id: \.element.id) { index, entry in
+                if index > 0 { OCDivider().padding(.leading, dp(16)) }
+                OCRow(entry.title, subtitle: "\(entry.serverName) · \(entry.toolName) (\(entry.entrypointType))") {
+                    if wide { OCRowIcon(systemName: "square.grid.2x2", tone: .neutral) }
+                } trailing: {
+                    OCMCPAppButtons(model: model, entry: entry)
+                }
+            }
+        }
+    }
+}
+
+private struct OCMCPAppButtons: View {
+    var model: OpenClawMCPModel
+    var entry: OpenClawMCPModel.AppEntrypoint
+
+    var body: some View {
+        if entry.entrypointType == "file" {
+            Text("Session File")
+                .font(Font.hq(.caption))
+                .foregroundStyle(Color.hqLabel2)
+        } else {
+            HStack(spacing: dp(8)) {
+                if entry.quickAction {
+                    Button("Quick") { Task { await model.launchApp(entry, useQuickAction: true) } }
+                        .ocButton(.outline)
+                        .disabled(model.busy || !model.canWrite)
+                        .accessibilityLabel("Quick action, \(entry.title)")
+                }
+                Button { Task { await model.launchApp(entry, useQuickAction: false) } } label: {
+                    Label("Launch", systemImage: "play")
+                }
+                .ocButton(.primary)
+                .disabled(model.busy || !model.canWrite)
+                .accessibilityLabel("Launch \(entry.title)")
+            }
+        }
+    }
+}
+
+/// App Settings, Onboard, and the @mention search with its results line.
+private struct OCMCPAppTools: View {
+    @Bindable var model: OpenClawMCPModel
+    var wide: Bool
+
+    private var hasButtons: Bool { !model.appSettingsServers.isEmpty || !model.onboardingOffers.isEmpty }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(10)) {
+            if hasButtons {
+                OCFlowLayout(spacing: dp(8)) {
+                    ForEach(model.appSettingsServers, id: \.self) { name in
+                        Button { Task { await model.openAppSettings(serverName: name) } } label: {
+                            Label("App Settings: \(name)", systemImage: "slider.horizontal.3")
+                        }
+                        .ocButton()
+                        .disabled(model.busy)
+                    }
+                    ForEach(model.onboardingOffers) { offer in
+                        Button("Onboard \(offer.title)") { Task { await model.onboardPlugin(offer) } }
+                            .ocButton()
+                            .disabled(model.busy)
+                    }
+                }
+            }
+            if !model.mentionServerName.isEmpty {
+                HStack(spacing: dp(8)) {
+                    OCSearchField("Search @mentions in \(model.mentionServerName)…", text: $model.mentionQuery)
+                        .submitLabel(.search)
+                        .onSubmit { Task { await model.searchMentions() } }
+                    Button("Search") { Task { await model.searchMentions() } }
+                        .ocButton()
+                        .disabled(model.busy || model.mentionQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                if !model.mentionResults.isEmpty {
+                    Text(model.mentionResults.joined(separator: " · "))
+                        .font(Font.hq(.caption))
+                        .foregroundStyle(Color.hqLabel2)
                         .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .background(Color.hqGroupedPage)
-                .navigationTitle("\(model.settingsServerName ?? "App") Settings")
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { model.settingsServerName = nil } }
+            }
+            if !hasButtons && model.mentionServerName.isEmpty {
+                Text("No app settings or mentions are offered in this chat session.")
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+            }
+        }
+    }
+}
+
+// MARK: - Add server / Edit sheet
+
+private struct OCMCPEditorSheet: View {
+    @Bindable var model: OpenClawMCPModel
+
+    private var isStdio: Bool { model.draftTransport == "stdio" }
+
+    var body: some View {
+        NavigationStack {
+            OCPage {
+                if let error = model.errorMessage { OCNotice(error, tone: .bad) }
+                OCFieldGroup("Name") {
+                    TextField("linear", text: $model.draftName)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .ocField(mono: true)
+                        .disabled(model.editingExistingName != nil)
+                        .accessibilityIdentifier("openclaw.mcp.editor.name")
                 }
+                OCFieldGroup("Transport") {
+                    OCSeg("Transport", options: [("Streamable HTTP", "streamable-http"), ("SSE", "sse"), ("Stdio", "stdio")],
+                          selection: $model.draftTransport)
+                }
+                OCFieldGroup("URL or command") {
+                    TextField(isStdio ? "npx" : "https://mcp.example.com", text: $model.draftTarget)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(isStdio ? .default : .URL)
+                        .ocField(mono: true)
+                        .accessibilityIdentifier("openclaw.mcp.editor.target")
+                }
+                if isStdio {
+                    OCFieldGroup("Arguments") {
+                        TextField("-y files-mcp /Users/me/Documents", text: $model.draftArgs)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .ocField(mono: true)
+                    }
+                } else {
+                    OCFieldGroup("Authentication") {
+                        OCSeg("Authentication", options: [("Default / Headers", ""), ("OAuth", "oauth")], selection: $model.draftAuth)
+                    }
+                }
+                OCHint("Server names use letters, numbers, dots, dashes, or underscores. Choose Stdio to enter a command and its arguments (quoted args are supported).")
+            }
+            .navigationTitle(model.editingExistingName.map { "Edit \($0)" } ?? "Add server")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.showingEditor = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { Task { await model.saveServer() } }
+                        .disabled(model.draftName.isEmpty || model.draftTarget.isEmpty || model.busy)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+// MARK: - A launched app
+
+private struct OCMCPAppViewSheet: View {
+    var model: OpenClawMCPModel
+    var view: OpenClawMCPModel.ActiveAppView
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let url = view.standaloneUrl {
+                    OpenClawAuthenticatedWebSurface(title: view.title, url: url, headers: model.client.openClawHTTPHeaders)
+                } else if let html = view.htmlContent, !html.isEmpty {
+                    OpenClawIsolatedHTMLSurface(title: view.title, html: html)
+                } else if let result = view.toolResultSummary {
+                    OCPage { OCCode(result) }
+                } else {
+                    OCPage { OCNotice("MCP App launched (viewId: \(view.viewId)).", tone: .ok) }
+                }
+            }
+            .navigationTitle(view.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { model.activeAppView = nil } }
             }
         }
     }

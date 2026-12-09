@@ -15,6 +15,19 @@ enum OpenClawCustodianScreen {
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.refreshAll() } }
         page.onAppear = { [weak model] in Task { await model?.appear() } }
+        if !DeviceWord.isMac {
+            // On a phone the head has no room for Reset: the nav bar's ••• holds it (and New session again).
+            let fresh = UIAction(title: "New session", image: UIImage(systemName: "plus")) { [weak model] _ in
+                Task { await model?.createNewSession() }
+            }
+            let reset = UIAction(title: "Reset", image: UIImage(systemName: "arrow.counterclockwise")) { [weak model] _ in
+                Task { await model?.resetSession() }
+            }
+            let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [fresh, reset]))
+            more.accessibilityLabel = "More"
+            more.accessibilityIdentifier = "openclaw.custodian.more"
+            page.navigationItem.rightBarButtonItem = more
+        }
         return page
     }
 }
@@ -26,6 +39,10 @@ final class OpenClawCustodianModel {
         var role: String // user | assistant | system
         var text: String
         var masked: Bool = false
+        /// When it was said (shown beside OpenClaw's words).
+        var at: Date? = nil
+        /// A saved message from before this visit (drawn under the "Earlier" line).
+        var earlier = false
     }
 
     struct QuestionOption: Identifiable, Hashable {
@@ -38,10 +55,15 @@ final class OpenClawCustodianModel {
 
     struct ChatQuestion: Identifiable, Hashable {
         var id: String
-        var header: String
+        /// The question's own short title; nil when the gateway sends none (the card then shows no label).
+        var header: String?
         var question: String
         var options: [QuestionOption]
         var allowFreeText: Bool
+        /// The web page answers a skipped "other" question with the words "Skip for now", any other with `cancel`.
+        var isOther = false
+        /// `skipAction == "exit"`: skipping leaves setup on the web page, which HQ has no twin of (no Skip is shown).
+        var skipExits = false
     }
 
     struct HostedStepOption: Identifiable, Hashable {
@@ -85,6 +107,9 @@ final class OpenClawCustodianModel {
     @ObservationIgnored let account: GatewayAccount
     @ObservationIgnored private let authBrowser = OpenClawAuthBrowser()
     @ObservationIgnored private var hasInitializedSession = false
+
+    /// What the chat shows in place of a secret (the web page's wording).
+    static let sensitiveReplyText = "Sensitive reply sent"
 
     var sessionIds: [String] = []
     var sessionId: String = ""
@@ -228,7 +253,9 @@ final class OpenClawCustodianModel {
             let hist = try await client.openClawNativeRequest("openclaw.chat.history", params: .object(["limit": .number(60)]), timeout: .seconds(15))
             turns = (hist["turns"]?.array ?? []).enumerated().compactMap { idx, t in
                 guard let text = t["text"]?.string, !text.isEmpty else { return nil }
-                return Turn(id: "\(idx)-\(t["at"]?.double ?? 0)", role: t["role"]?.string ?? "assistant", text: text)
+                let stamp = t["at"]?.double ?? 0
+                let at: Date? = stamp > 0 ? Date(timeIntervalSince1970: stamp > 100_000_000_000 ? stamp / 1000.0 : stamp) : nil
+                return Turn(id: "\(idx)-\(stamp)", role: t["role"]?.string ?? "assistant", text: text, at: at, earlier: true)
             }
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
@@ -250,7 +277,15 @@ final class OpenClawCustodianModel {
         }
     }
 
-    func send(_ overrideMessage: String? = nil) async {
+    /// Answers the open question as skipped, the way the web page's "Skip for now" does: it sends `cancel` (or the
+    /// words themselves for an "other" question) and shows "Skip for now" in the chat.
+    func skipQuestion() async {
+        guard let question = activeQuestion, !question.skipExits else { return }
+        await send(question.isOther ? "Skip for now" : "cancel", display: "Skip for now")
+    }
+
+    /// `display`: what the chat shows for this message when it differs from what is sent (an option's name).
+    func send(_ overrideMessage: String? = nil, display: String? = nil) async {
         let raw = overrideMessage ?? draft
         let msg = sensitiveInput ? raw : raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !msg.isEmpty else { return }
@@ -260,8 +295,9 @@ final class OpenClawCustodianModel {
         turns.append(Turn(
             id: UUID().uuidString,
             role: "user",
-            text: wasSensitive ? "•••••••• (sent securely)" : msg,
-            masked: wasSensitive
+            text: wasSensitive ? Self.sensitiveReplyText : (display ?? msg),
+            masked: wasSensitive,
+            at: Date()
         ))
         sending = true
         errorMessage = nil
@@ -287,9 +323,9 @@ final class OpenClawCustodianModel {
         var ans: [String: JSONValue] = ["stepId": .string(step.id)]
         if let value { ans["value"] = value }
         if !step.sensitive, let s = value?.string, !s.isEmpty {
-            turns.append(Turn(id: UUID().uuidString, role: "user", text: s))
+            turns.append(Turn(id: UUID().uuidString, role: "user", text: s, at: Date()))
         } else if step.sensitive {
-            turns.append(Turn(id: UUID().uuidString, role: "user", text: "•••••••• (submitted securely)", masked: true))
+            turns.append(Turn(id: UUID().uuidString, role: "user", text: Self.sensitiveReplyText, masked: true, at: Date()))
         }
         stepTextDraft = ""
         do {
@@ -390,7 +426,7 @@ final class OpenClawCustodianModel {
         sensitiveInput = res["sensitive"]?.bool ?? false
         if let reply = RosterText.trimmed(res["reply"]) {
             if turns.last?.role != "assistant" || turns.last?.text != reply {
-                turns.append(Turn(id: UUID().uuidString, role: "assistant", text: reply))
+                turns.append(Turn(id: UUID().uuidString, role: "assistant", text: reply, at: Date()))
             }
         }
         if let handoffKind = RosterText.trimmed(res["handoff"]?["kind"]) {
@@ -419,10 +455,12 @@ final class OpenClawCustodianModel {
             }
             activeQuestion = ChatQuestion(
                 id: qid,
-                header: RosterText.trimmed(q["header"]) ?? "Choose an Option",
+                header: RosterText.trimmed(q["header"]),
                 question: RosterText.trimmed(q["question"]) ?? "",
                 options: opts,
-                allowFreeText: q["allowFreeText"]?.bool ?? true
+                allowFreeText: q["allowFreeText"]?.bool ?? true,
+                isOther: q["isOther"]?.bool ?? false,
+                skipExits: q["skipAction"]?.string == "exit"
             )
         } else {
             activeQuestion = nil
@@ -456,317 +494,747 @@ final class OpenClawCustodianModel {
     }
 }
 
+// [openclaw-look] Ask OpenClaw is a chat, as the web page is: the mascot head, OpenClaw's words beside a small
+// mascot, your own in a bubble at the right, questions / guided steps / approvals as cards in the conversation, and
+// the message box pinned to the bottom. History opens Recent changes (a sheet on a phone, a side column when wide).
 struct OpenClawCustodianView: View {
     @Bindable var model: OpenClawCustodianModel
+    @Environment(\.horizontalSizeClass) var sizeClass
+    @State var showChanges = false
+
+    private static let bottomID = "openclaw.custodian.bottom"
+    private var wide: Bool { sizeClass == .regular }
 
     var body: some View {
-        List {
+        Group {
             if !model.isSupported {
-                OpenClawScopeGateView(
-                    symbol: "wand.and.stars",
-                    title: "Custodian Unavailable",
-                    message: "This OpenClaw gateway does not advertise the `openclaw.chat` Custodian API."
-                )
+                gate(symbol: "wand.and.stars", title: "Custodian Unavailable",
+                     message: "This OpenClaw gateway does not advertise the `openclaw.chat` Custodian API.")
             } else if !model.isAdmin {
-                OpenClawScopeGateView(
-                    symbol: "lock.shield",
-                    title: "Admin Scope Required",
-                    message: "Ask OpenClaw (Custodian) requires `operator.admin` scope on this paired device."
-                )
+                gate(symbol: "lock.shield", title: "Admin Scope Required",
+                     message: "Ask OpenClaw (Custodian) requires `operator.admin` scope on this paired device.")
             } else {
-                if let err = model.errorMessage {
-                    Section {
-                        Label(err, systemImage: "exclamationmark.triangle.fill")
-                            .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqRed)
-                    }
-                }
-
-                if let handoff = model.handoffBanner {
-                    Section {
-                        Label(handoff, systemImage: "arrow.triangle.turn.up.right.diamond.fill")
-                            .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqTint)
-                    }
-                }
-
-                if let aid = model.actionAgentId {
-                    Section {
-                        Button {
-                            model.openAgentSession(aid)
-                        } label: {
-                            Label("Open Agent \"\(aid)\" in Chat", systemImage: "bubble.left.and.text.bubble.right.fill")
-                        }
-                    }
-                }
-
-                if !model.pendingApprovals.isEmpty {
-                    Section {
-                        ForEach(model.pendingApprovals) { appr in
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(appr.title).font(Font.hq(.subheadline).weight(.semibold))
-                                if !appr.description.isEmpty {
-                                    Text(appr.description).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
-                                }
-                                HStack(spacing: 12) {
-                                    Button("Approve Once") {
-                                        Task { await model.resolveApproval(appr, decision: "allow-once") }
-                                    }
-                                    .buttonStyle(.borderedProminent)
-                                    .disabled(model.sending)
-                                    Button("Deny", role: .destructive) {
-                                        Task { await model.resolveApproval(appr, decision: "deny") }
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .disabled(model.sending)
-                                }
-                            }
-                            .padding(.vertical, 2)
-                        }
-                    } header: { HQSectionLabel { Text("Pending Custodian Approvals") } }
-                }
-
-                Section {
-                    if model.sessionIds.count > 1 {
-                        Picker("Session", selection: Binding(
-                            get: { model.sessionId },
-                            set: { next in Task { await model.switchSession(to: next) } }
-                        )) {
-                            ForEach(model.sessionIds, id: \.self) { sid in
-                                Text(sid).tag(sid)
-                            }
-                        }
-                    }
-                    HStack(spacing: 12) {
-                        Button("New Session") { Task { await model.createNewSession() } }
-                            .disabled(model.sending)
-                        Spacer()
-                        Button("Reset") { Task { await model.resetSession() } }
-                            .disabled(model.sending)
-                        Button("History") { Task { await model.loadSavedHistory() } }
-                            .disabled(model.loading || model.sending)
-                    }
-                    .font(Font.hq(.caption))
-                } header: { HQSectionLabel { Text("Caretaker Session") } }
-
-                if let step = model.activeStep {
-                    hostedWizardStepSection(step)
-                }
-
-                if let question = model.activeQuestion {
-                    Section {
-                        Text(question.question).font(Font.hq(.subheadline).weight(.medium))
-                        ForEach(question.options) { opt in
-                            Button {
-                                Task { await model.send(opt.reply) }
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack {
-                                        Text(opt.label).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                        if opt.recommended {
-                                            Text("Recommended").font(Font.hq(.caption2).weight(.semibold)).foregroundStyle(Color.hqTint)
-                                        }
-                                    }
-                                    if let desc = opt.description {
-                                        Text(desc).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                                    }
-                                }
-                            }
-                            .disabled(model.sending)
-                        }
-                    } header: { HQSectionLabel { Text(question.header) } }
-                }
-
-                Section {
-                    if model.turns.isEmpty {
-                        Text(model.loading ? "Connecting to Custodian…" : "Ask OpenClaw's caretaker to configure channels, diagnose health, or update gateway settings.")
-                            .font(Font.hq(.subheadline))
-                            .foregroundStyle(Color.hqLabel2)
-                    } else {
-                        ForEach(model.turns) { turn in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(turn.role == "user" ? "You" : "OpenClaw")
-                                    .font(Font.hq(.caption).weight(.semibold))
-                                    .foregroundStyle(turn.role == "user" ? Color.hqTint : Color.hqLabel2)
-                                if turn.masked {
-                                    Text(turn.text).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
-                                } else {
-                                    Text(LocalizedStringKey(turn.text))
-                                        .font(Font.hq(.body))
-                                        .foregroundStyle(Color.hqLabel)
-                                        .textSelection(.enabled)
-                                }
-                            }
-                            .padding(.vertical, 2)
-                        }
-                    }
-
-                    if model.sensitiveInput {
-                        Label("Secret input requested — your entry is masked and will not be echoed in chat.", systemImage: "lock.fill")
-                            .font(Font.hq(.caption))
-                            .foregroundStyle(Color.hqOrange)
-                    }
-
-                    HStack(spacing: 8) {
-                        if model.sensitiveInput {
-                            SecureField("Enter secret securely…", text: $model.draft)
-                                .font(Font.hq(.body))
-                                .submitLabel(.send)
-                                .onSubmit { Task { await model.send() } }
-                        } else {
-                            TextField("Ask OpenClaw…", text: $model.draft)
-                                .font(Font.hq(.body))
-                                .submitLabel(.send)
-                                .onSubmit { Task { await model.send() } }
-                        }
-                        Button(model.sending ? "…" : "Send") { Task { await model.send() } }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(model.sending || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                } header: { HQSectionLabel { Text("Custodian Chat") } }
-
-                if !model.changes.isEmpty {
-                    Section {
-                        ForEach(model.changes) { c in
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Text(c.summary).font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                    Spacer()
-                                    if let ms = c.atMs, ms > 0 {
-                                        Text(Date(timeIntervalSince1970: ms / 1000.0).formatted(date: .omitted, time: .shortened))
-                                            .font(Font.hq(.caption2))
-                                            .foregroundStyle(Color.hqLabel3)
-                                    }
-                                }
-                                HStack(spacing: 6) {
-                                    Text("\(c.kind) · \(c.source)").font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel2)
-                                    if c.invalid {
-                                        Text("INVALID").font(Font.hq(.caption2).weight(.semibold)).foregroundStyle(Color.hqRed)
-                                    }
-                                    if c.opaqueChange {
-                                        Text("EXTERNAL").font(Font.hq(.caption2).weight(.semibold)).foregroundStyle(Color.hqOrange)
-                                    }
-                                }
-                                if !c.changedPaths.isEmpty {
-                                    Text(c.changedPaths.joined(separator: ", "))
-                                        .font(Font.hqSystem(.caption2, design: .monospaced))
-                                        .foregroundStyle(Color.hqLabel3)
-                                        .lineLimit(2)
-                                }
-                            }
-                            .padding(.vertical, 2)
-                        }
-                        if model.changesNextCursor != nil {
-                            Button(model.loadingMoreChanges ? "Loading…" : "Load Older Changes") {
-                                Task { await model.loadChanges(append: true) }
-                            }
-                            .disabled(model.loadingMoreChanges)
-                        }
-                    } header: { HQSectionLabel { Text("System Changes Ledger") } }
-                }
+                chat
             }
         }
-        .listStyle(.insetGrouped)
-        .hqGroupedPage()
-        .refreshable { await model.refreshAll() }
         .onOpenClawEvents(client: model.client, matching: ["openclaw.approval.requested", "openclaw.approval.resolved", "config.changed"]) { _ in
             await model.refreshAll()
         }
     }
 
-    @ViewBuilder
-    private func hostedWizardStepSection(_ step: OpenClawCustodianModel.HostedStep) -> some View {
-        Section {
+    private func gate(symbol: String, title: String, message: String) -> some View {
+        OpenClawScopeGateView(symbol: symbol, title: title, message: message)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(OCColor.page.ignoresSafeArea())
+    }
+
+    private var chat: some View {
+        HStack(spacing: 0) {
+            conversation
+            if wide && showChanges {
+                Rectangle().fill(OCColor.divider).frame(width: HQShape.hairline)
+                OpenClawRecentChangesView(model: model, inSheet: false) { showChanges = false }
+                    .environment(\.horizontalSizeClass, .compact)
+                    .frame(width: dp(320))
+            }
+        }
+        .background(OCColor.page.ignoresSafeArea())
+        .sheet(isPresented: Binding(get: { showChanges && !wide }, set: { if !$0 { showChanges = false } })) {
+            NavigationStack {
+                OpenClawRecentChangesView(model: model, inSheet: true) { showChanges = false }
+                    .navigationTitle("Recent changes")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showChanges = false }
+                        }
+                    }
+            }
+        }
+    }
+
+    private var conversation: some View {
+        ScrollViewReader { proxy in
+            OCPage(maxWidth: dp(CustodianMetrics.column)) {
+                CustodianHead(model: model, wide: wide, showChanges: $showChanges)
+                CustodianTurns(model: model, wide: wide)
+                CustodianPending(model: model, wide: wide)
+                Color.clear.frame(height: 1).id(Self.bottomID)
+            }
+            .refreshable { await model.refreshAll() }
+            .safeAreaInset(edge: .bottom, spacing: 0) { CustodianComposer(model: model, wide: wide) }
+            .onChange(of: model.turns.count) { _, _ in proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+            .onChange(of: model.sending) { _, _ in proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+        }
+    }
+}
+
+private enum CustodianMetrics {
+    /// The conversation's column in a wide pane, as on the web page.
+    static let column: CGFloat = 760
+
+    static func sessionName(_ id: String) -> String {
+        let short = id.hasPrefix("hq-custodian-") ? String(id.dropFirst("hq-custodian-".count)) : id
+        return short.isEmpty ? id : short
+    }
+}
+
+/// OpenClaw's mascot: a round red face with two eyes, drawn from theme colours.
+private struct CustodianMascot: View {
+    var size: CGFloat
+
+    var body: some View {
+        Circle()
+            .fill(Color.hqRed)
+            .frame(width: dp(size), height: dp(size))
+            .overlay {
+                HStack(spacing: dp(size * 0.2)) {
+                    Circle().fill(Color.hqPage).frame(width: dp(size * 0.13), height: dp(size * 0.13))
+                    Circle().fill(Color.hqPage).frame(width: dp(size * 0.13), height: dp(size * 0.13))
+                }
+                .offset(y: -dp(size * 0.07))
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// The head that scrolls with the chat: mascot, name, one line, History; the session picker, New session and Reset
+/// beside History when wide, the picker and New session on their own row on a phone.
+private struct CustodianHead: View {
+    var model: OpenClawCustodianModel
+    var wide: Bool
+    @Binding var showChanges: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(12)) {
+            HStack(alignment: .center, spacing: dp(12)) {
+                CustodianMascot(size: 38)
+                VStack(alignment: .leading, spacing: dp(2)) {
+                    Text("OpenClaw")
+                        .font(Font.hq(.title3).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("System setup and care.")
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
+                }
+                Spacer(minLength: 0)
+                if wide {
+                    sessionMenu(fill: false)
+                    newSession.ocButton(.ghost)
+                    Button("Reset") { Task { await model.resetSession() } }
+                        .ocButton(.ghost)
+                        .disabled(model.sending)
+                        .accessibilityIdentifier("openclaw.custodian.reset")
+                }
+                Button("History") { showChanges.toggle() }
+                    .ocButton(.ghost)
+                    .accessibilityIdentifier("openclaw.custodian.history")
+            }
+            if !wide {
+                HStack(spacing: dp(8)) {
+                    sessionMenu(fill: true)
+                    newSession.ocButton()
+                }
+            }
+            OCDivider()
+        }
+    }
+
+    private var newSession: some View {
+        Button("New session") { Task { await model.createNewSession() } }
+            .disabled(model.sending)
+            .accessibilityIdentifier("openclaw.custodian.new-session")
+    }
+
+    private func sessionMenu(fill: Bool) -> some View {
+        Menu {
+            ForEach(model.sessionIds, id: \.self) { sid in
+                Button {
+                    Task { await model.switchSession(to: sid) }
+                } label: {
+                    if sid == model.sessionId {
+                        Label(CustodianMetrics.sessionName(sid), systemImage: "checkmark")
+                    } else {
+                        Text(CustodianMetrics.sessionName(sid))
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: dp(6)) {
+                Text(fill ? "Session: \(CustodianMetrics.sessionName(model.sessionId))" : CustodianMetrics.sessionName(model.sessionId))
+                    .lineLimit(1)
+                if fill { Spacer(minLength: 0) }
+                Image(systemName: "chevron.down")
+                    .font(Font.hq(.caption2).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel3)
+                    .accessibilityHidden(true)
+            }
+            .ocField()
+        }
+        .disabled(model.sending)
+        .accessibilityLabel("Session")
+        .accessibilityValue(CustodianMetrics.sessionName(model.sessionId))
+        .accessibilityIdentifier("openclaw.custodian.session")
+    }
+}
+
+/// The turns: OpenClaw's as plain words beside the mascot, yours in a bubble at the right. Saved messages from
+/// before this visit come under the "Earlier" line.
+private struct CustodianTurns: View {
+    var model: OpenClawCustodianModel
+    var wide: Bool
+
+    var body: some View {
+        let firstEarlier = model.turns.first(where: \.earlier)?.id
+        if firstEarlier == nil {
+            Button("Earlier messages") { Task { await model.loadSavedHistory() } }
+                .ocButton(.ghost)
+                .disabled(model.loading || model.sending)
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("openclaw.custodian.earlier")
+        }
+        if model.turns.isEmpty {
+            HStack(alignment: .top, spacing: dp(10)) {
+                CustodianMascot(size: wide ? 30 : 26)
+                Text(model.loading ? "Connecting to OpenClaw…" : "Ask OpenClaw's caretaker to configure channels, diagnose health, or update gateway settings.")
+                    .font(Font.hq(.subheadline))
+                    .foregroundStyle(Color.hqLabel2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        ForEach(model.turns) { turn in
+            if turn.id == firstEarlier { CustodianEarlierLine() }
+            CustodianTurnRow(turn: turn, wide: wide)
+        }
+    }
+}
+
+private struct CustodianEarlierLine: View {
+    var body: some View {
+        HStack(spacing: dp(10)) {
+            OCDivider()
+            OCLabel("Earlier")
+            OCDivider()
+        }
+    }
+}
+
+private struct CustodianTurnRow: View {
+    var turn: OpenClawCustodianModel.Turn
+    var wide: Bool
+
+    var body: some View {
+        if turn.role == "user" { mine } else { theirs }
+    }
+
+    private var mine: some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: dp(44))
+            Group {
+                if turn.masked {
+                    HStack(spacing: dp(8)) {
+                        Image(systemName: "lock").accessibilityHidden(true)
+                        Text(turn.text)
+                    }
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+                } else {
+                    Text(turn.text)
+                        .font(Font.hq(.body))
+                        .foregroundStyle(Color.hqMeText)
+                        .textSelection(.enabled)
+                }
+            }
+            .padding(.horizontal, dp(14))
+            .padding(.vertical, dp(10))
+            .background(turn.masked ? OCColor.inset : Color.hqMeBubble, in: RoundedRectangle(cornerRadius: dp(18), style: .continuous))
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("You: \(turn.text)")
+    }
+
+    private var theirs: some View {
+        HStack(alignment: .top, spacing: dp(10)) {
+            CustodianMascot(size: wide ? 30 : 26)
+            VStack(alignment: .leading, spacing: dp(6)) {
+                Text(LocalizedStringKey(turn.text))
+                    .font(Font.hq(.body))
+                    .foregroundStyle(Color.hqLabel)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: dp(8)) {
+                    Text("OpenClaw")
+                    if let at = turn.at {
+                        Text(at.formatted(date: .omitted, time: .shortened)).monospacedDigit()
+                    }
+                    Button {
+                        UIPasteboard.general.string = turn.text
+                        Haptics.play(.selection)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Copy message")
+                }
+                .font(Font.hq(.caption2))
+                .foregroundStyle(Color.hqLabel3)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// What waits on you after OpenClaw's last words: the question, the guided step, approvals, the hand-off, the error.
+private struct CustodianPending: View {
+    @Bindable var model: OpenClawCustodianModel
+    var wide: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(12)) {
+            if let question = model.activeQuestion {
+                CustodianQuestionCard(model: model, question: question, wide: wide)
+            }
+            if let step = model.activeStep {
+                CustodianStepCard(model: model, step: step)
+            }
+            ForEach(model.pendingApprovals) { approval in
+                CustodianApprovalCard(model: model, approval: approval)
+            }
+            if let handoff = model.handoffBanner {
+                OCNotice(handoff, tone: .accent, systemImage: "arrow.triangle.turn.up.right.diamond.fill")
+            }
+            if let agentId = model.actionAgentId {
+                Button {
+                    model.openAgentSession(agentId)
+                } label: {
+                    Label("Open agent “\(agentId)” in chat", systemImage: "bubble.left.and.text.bubble.right")
+                }
+                .ocButton()
+                .accessibilityIdentifier("openclaw.custodian.open-agent")
+            }
+            if let error = model.errorMessage {
+                OCNotice(error, tone: .bad)
+            }
+        }
+        .padding(.leading, dp(wide ? 40 : 36))
+        if model.sending || (model.loading && !model.turns.isEmpty) {
+            HStack(alignment: .center, spacing: dp(10)) {
+                CustodianMascot(size: wide ? 30 : 26)
+                Text("•••")
+                    .font(Font.hq(.title3))
+                    .tracking(dp(3))
+                    .foregroundStyle(Color.hqLabel2)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("OpenClaw is thinking")
+        }
+    }
+}
+
+/// A question with choices: its own short title, the options (one may be recommended), and Skip for now.
+private struct CustodianQuestionCard: View {
+    var model: OpenClawCustodianModel
+    var question: OpenClawCustodianModel.ChatQuestion
+    var wide: Bool
+
+    var body: some View {
+        OCCard {
+            if let header = question.header { OCLabel(header) }
+            if !question.question.isEmpty {
+                Text(question.question)
+                    .font(Font.hq(.subheadline))
+                    .foregroundStyle(Color.hqLabel)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if wide {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: dp(8), alignment: .top), GridItem(.flexible(), alignment: .top)],
+                          alignment: .leading, spacing: dp(8)) { options }
+            } else {
+                VStack(spacing: dp(8)) { options }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                if question.allowFreeText { OCHint("Or type your own answer below.") }
+                Spacer(minLength: 0)
+                if !question.skipExits {
+                    Button("Skip for now") { Task { await model.skipQuestion() } }
+                        .ocButton(.ghost)
+                        .disabled(model.sending)
+                        .accessibilityIdentifier("openclaw.custodian.question.skip")
+                }
+            }
+        }
+    }
+
+    private var options: some View {
+        ForEach(question.options) { option in
+            Button {
+                Task { await model.send(option.reply, display: option.label) }
+            } label: {
+                CustodianOptionTile(title: option.label, note: option.description, recommended: option.recommended)
+            }
+            .ocPress()
+            .disabled(model.sending)
+        }
+    }
+}
+
+private struct CustodianOptionTile: View {
+    var title: String
+    var note: String?
+    var recommended = false
+    var picked: Bool?
+
+    var body: some View {
+        HStack(alignment: .center, spacing: dp(8)) {
+            if let picked {
+                Image(systemName: picked ? "checkmark.square.fill" : "square")
+                    .foregroundStyle(picked ? OCColor.accentText : Color.hqLabel3)
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: dp(2)) {
+                Text(title).font(Font.hq(.subheadline).weight(.medium)).foregroundStyle(Color.hqLabel)
+                if let note, !note.isEmpty {
+                    Text(note).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if recommended { OCChip("Recommended", tone: .accent) }
+        }
+        .padding(.horizontal, dp(12))
+        .padding(.vertical, dp(10))
+        .frame(maxWidth: .infinity, minHeight: dp(44), alignment: .leading)
+        .ocCardBack(.control, fill: OCColor.inset)
+        .overlay {
+            if recommended {
+                RoundedRectangle(cornerRadius: OCLook.radius(.control), style: .continuous)
+                    .strokeBorder(OCColor.accent.opacity(0.56), lineWidth: HQShape.hairline)
+            }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(picked == true ? .isSelected : [])
+    }
+}
+
+/// A guided setup step as one card: a device code, a link, a value, a secret, a yes / no, or a pick from a list.
+private struct CustodianStepCard: View {
+    @Bindable var model: OpenClawCustodianModel
+    var step: OpenClawCustodianModel.HostedStep
+
+    var body: some View {
+        OCCard {
+            OCLabel("Guided step · \(step.title)")
             if !step.message.isEmpty {
-                Text(step.message).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                Text(step.message)
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let code = step.deviceCode {
-                HStack {
-                    Text(code).font(Font.hqSystem(.title3, design: .monospaced).weight(.bold))
-                    Spacer()
-                    Button("Copy Code") { UIPasteboard.general.string = code }.font(Font.hq(.caption))
-                }
+                Text(code)
+                    .font(Font.hqSystem(.title3, design: .monospaced).weight(.bold))
+                    .tracking(dp(3))
+                    .foregroundStyle(Color.hqLabel)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, dp(12))
+                    .ocCardBack(.control, fill: OCColor.inset)
+                    .accessibilityLabel("Code \(code)")
             }
-            if let extUrl = step.externalUrl {
-                Button("Open Authorization Link") { model.openExternalURL(extUrl) }
-                    .buttonStyle(.bordered)
+            links
+            answer
+            HStack {
+                Spacer(minLength: 0)
+                Button("Cancel") { Task { await model.cancelWizardStep() } }
+                    .ocButton(.danger)
+                    .disabled(model.sending)
+                    .accessibilityIdentifier("openclaw.custodian.step.cancel")
             }
+        }
+    }
 
-            switch step.type {
-            case "text":
-                if step.sensitive {
-                    SecureField(step.placeholder ?? "Enter secret…", text: $model.stepTextDraft)
-                } else {
-                    TextField(step.placeholder ?? "Enter value…", text: $model.stepTextDraft)
-                        .autocorrectionDisabled()
-                }
-                Button("Submit") {
-                    let v = model.stepTextDraft
-                    Task { await model.submitWizardStepAnswer(value: .string(v)) }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(model.sending)
-
-            case "confirm":
-                HStack(spacing: 12) {
-                    Button("Confirm") { Task { await model.submitWizardStepAnswer(value: .bool(true)) } }
-                        .buttonStyle(.borderedProminent).disabled(model.sending)
-                    Button("Decline") { Task { await model.submitWizardStepAnswer(value: .bool(false)) } }
-                        .buttonStyle(.bordered).disabled(model.sending)
-                }
-
-            case "select":
-                ForEach(step.options) { opt in
+    @ViewBuilder private var links: some View {
+        if step.externalUrl != nil || step.deviceCode != nil {
+            HStack(spacing: dp(8)) {
+                if let link = step.externalUrl {
                     Button {
-                        Task { await model.submitWizardStepAnswer(value: opt.rawValue) }
+                        model.openExternalURL(link)
                     } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(opt.label).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
-                            if let hint = opt.hint {
-                                Text(hint).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                            }
-                        }
+                        Label("Open authorization link", systemImage: "arrow.up.right.square")
                     }
+                    .ocButton(.primary, fullWidth: true)
+                }
+                if let code = step.deviceCode {
+                    Button {
+                        UIPasteboard.general.string = code
+                        Haptics.play(.selection)
+                    } label: {
+                        Label("Copy code", systemImage: "doc.on.doc")
+                    }
+                    .ocButton()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var answer: some View {
+        switch step.type {
+        case "text":
+            HStack(spacing: dp(8)) {
+                Group {
+                    if step.sensitive {
+                        SecureField(step.placeholder ?? "Enter sensitive value…", text: $model.stepTextDraft)
+                    } else {
+                        TextField(step.placeholder ?? "Enter value…", text: $model.stepTextDraft)
+                            .autocorrectionDisabled()
+                    }
+                }
+                .ocField()
+                .submitLabel(.done)
+                .onSubmit { submitText() }
+                Button("Submit") { submitText() }
+                    .ocButton(.primary)
+                    .disabled(model.sending)
+            }
+        case "confirm":
+            HStack(spacing: dp(8)) {
+                Button("Confirm") { Task { await model.submitWizardStepAnswer(value: .bool(true)) } }
+                    .ocButton(.primary)
+                    .disabled(model.sending)
+                Button("Decline") { Task { await model.submitWizardStepAnswer(value: .bool(false)) } }
+                    .ocButton()
+                    .disabled(model.sending)
+            }
+        case "select":
+            VStack(spacing: dp(8)) {
+                ForEach(step.options) { option in
+                    Button {
+                        Task { await model.submitWizardStepAnswer(value: option.rawValue) }
+                    } label: {
+                        CustodianOptionTile(title: option.label, note: option.hint)
+                    }
+                    .ocPress()
                     .disabled(model.sending)
                 }
-
-            case "multiselect":
-                ForEach(step.options) { opt in
-                    let picked = model.stepSelectedMultiIds.contains(opt.id)
+            }
+        case "multiselect":
+            VStack(spacing: dp(8)) {
+                ForEach(step.options) { option in
+                    let picked = model.stepSelectedMultiIds.contains(option.id)
                     Button {
-                        if picked { model.stepSelectedMultiIds.remove(opt.id) }
-                        else { model.stepSelectedMultiIds.insert(opt.id) }
+                        if picked { model.stepSelectedMultiIds.remove(option.id) } else { model.stepSelectedMultiIds.insert(option.id) }
                     } label: {
-                        HStack {
-                            Image(systemName: picked ? "checkmark.square.fill" : "square")
-                                .foregroundStyle(picked ? Color.hqTint : Color.hqLabel3)
-                            Text(opt.label).foregroundStyle(Color.hqLabel)
-                        }
+                        CustodianOptionTile(title: option.label, note: option.hint, picked: picked)
                     }
+                    .ocPress()
                 }
-                Button("Continue (\(model.stepSelectedMultiIds.count) selected)") {
-                    let chosen = step.options.filter { model.stepSelectedMultiIds.contains($0.id) }.map(\.rawValue)
-                    Task { await model.submitWizardStepAnswer(value: .array(chosen)) }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(model.sending)
-
-            default:
-                Button("Continue") {
-                    Task { await model.submitWizardStepAnswer(value: nil) }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(model.sending)
             }
-
-            Button("Cancel Wizard", role: .destructive) {
-                Task { await model.cancelWizardStep() }
+            Button("Continue (\(model.stepSelectedMultiIds.count) selected)") {
+                let chosen = step.options.filter { model.stepSelectedMultiIds.contains($0.id) }.map(\.rawValue)
+                Task { await model.submitWizardStepAnswer(value: .array(chosen)) }
             }
-            .font(Font.hq(.caption))
+            .ocButton(.primary)
             .disabled(model.sending)
-        } header: {
-            HQSectionLabel { Text("Guided Step: \(step.title)") }
+        default:
+            Button("Continue") { Task { await model.submitWizardStepAnswer(value: nil) } }
+                .ocButton(.primary)
+                .disabled(model.sending)
         }
+    }
+
+    private func submitText() {
+        guard !model.sending else { return }
+        let value = model.stepTextDraft
+        Task { await model.submitWizardStepAnswer(value: .string(value)) }
+    }
+}
+
+private struct CustodianApprovalCard: View {
+    var model: OpenClawCustodianModel
+    var approval: OpenClawCustodianModel.SystemApproval
+
+    var body: some View {
+        OCCard {
+            HStack(alignment: .firstTextBaseline) {
+                // The kit draws the look; the page does not ask which look is on.
+                OCChip("Approval needed", tone: .warn, dot: true)
+                    .accessibilityLabel("Approval needed")
+                Spacer(minLength: 0)
+                OCHint("system-agent")
+            }
+            Text(approval.title)
+                .font(Font.hq(.subheadline).weight(.semibold))
+                .foregroundStyle(Color.hqLabel)
+                .fixedSize(horizontal: false, vertical: true)
+            if !approval.description.isEmpty { OCHint(approval.description) }
+            HStack(spacing: dp(8)) {
+                Button("Approve once") { Task { await model.resolveApproval(approval, decision: "allow-once") } }
+                    .ocButton(.primary)
+                    .disabled(model.sending)
+                Button("Deny") { Task { await model.resolveApproval(approval, decision: "deny") } }
+                    .ocButton(.danger)
+                    .disabled(model.sending)
+            }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: OCLook.radius(.card), style: .continuous)
+                .strokeBorder(Color.hqOrange.opacity(0.32), lineWidth: HQShape.hairline)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+/// The message box pinned to the bottom. While OpenClaw waits for a secret it masks the typing and shows a lock.
+private struct CustodianComposer: View {
+    @Bindable var model: OpenClawCustodianModel
+    var wide: Bool
+
+    private var canSend: Bool {
+        !model.sending && !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        HStack(spacing: dp(8)) {
+            if model.sensitiveInput {
+                Image(systemName: "lock.fill")
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqOrange)
+                    .accessibilityHidden(true)
+                SecureField("Enter sensitive value…", text: $model.draft)
+                    .accessibilityHint("Your entry is masked and is not shown in the chat")
+            } else {
+                TextField("Message OpenClaw…", text: $model.draft)
+            }
+            Button {
+                Task { await model.send() }
+            } label: {
+                Image(systemName: "arrow.up")
+                    .font(Font.hq(.footnote).weight(.semibold))
+                    .foregroundStyle(canSend ? Color.hqOnTint : Color.hqLabel2)
+                    .frame(width: dp(30), height: dp(30))
+                    .background(canSend ? OCColor.accent : OCColor.inset, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSend)
+            .accessibilityLabel("Send")
+            .accessibilityIdentifier("openclaw.custodian.send")
+        }
+        .textFieldStyle(.plain)
+        .font(Font.hq(.body))
+        .foregroundStyle(Color.hqLabel)
+        .submitLabel(.send)
+        .onSubmit { if canSend { Task { await model.send() } } }
+        .padding(.leading, dp(16))
+        .padding(.trailing, dp(8))
+        .frame(minHeight: dp(DeviceWord.isMac ? 44 : 48))
+        .ocCardBack(.card, fill: OCColor.field)
+        .frame(maxWidth: dp(CustodianMetrics.column))
+        .padding(.horizontal, OCLook.gutter(wide))
+        .padding(.top, dp(6))
+        .padding(.bottom, dp(8))
+        .frame(maxWidth: .infinity)
+        .background(OCColor.page)
+        .accessibilityIdentifier("openclaw.custodian.message")
+    }
+}
+
+/// Recent changes: what changed on this system, newest first. A sheet on a phone, a side column in a wide pane.
+private struct OpenClawRecentChangesView: View {
+    var model: OpenClawCustodianModel
+    var inSheet: Bool
+    var close: () -> Void
+
+    var body: some View {
+        OCPage(maxWidth: .infinity) {
+            if !inSheet {
+                HStack(alignment: .center) {
+                    Text("Recent changes")
+                        .font(Font.hq(.headline))
+                        .foregroundStyle(Color.hqLabel)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    Button(action: close) { Image(systemName: "xmark") }
+                        .ocButton(.ghost, iconOnly: true)
+                        .accessibilityLabel("Close")
+                }
+            }
+            OCHint("What changed on this system, newest first.")
+            if model.changes.isEmpty {
+                OCEmpty("No recorded changes yet.")
+            } else {
+                ForEach(model.changes) { change in
+                    OCDivider()
+                    CustodianChangeBlock(change: change)
+                }
+                if model.changesNextCursor != nil {
+                    Button(model.loadingMoreChanges ? "Loading…" : "Load more") {
+                        Task { await model.loadChanges(append: true) }
+                    }
+                    .ocButton(.secondary, fullWidth: inSheet)
+                    .disabled(model.loadingMoreChanges)
+                    .accessibilityIdentifier("openclaw.custodian.changes.more")
+                }
+            }
+        }
+        .refreshable { await model.loadChanges(append: false) }
+        .accessibilityIdentifier("openclaw.custodian.changes")
+    }
+}
+
+private struct CustodianChangeBlock: View {
+    var change: OpenClawCustodianModel.ChangeEntry
+
+    private var sourceName: String {
+        switch change.source.lowercased() {
+        case "manual", "manual-edit", "manual_edit": return "manual edit"
+        case "plugin-install", "plugin_install": return "plugin install"
+        case "cli": return "CLI"
+        default: return change.source
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(6)) {
+            HStack(alignment: .center, spacing: dp(6)) {
+                OCChip(sourceName)
+                if change.kind != "operation", change.kind != change.source { OCChip(change.kind) }
+                if change.opaqueChange { OCChip("external", tone: .warn) }
+                if change.invalid { OCChip("invalid", tone: .bad) }
+                Spacer(minLength: 0)
+                if let ms = change.atMs, ms > 0 {
+                    Text(Date(timeIntervalSince1970: ms / 1000.0).formatted(.relative(presentation: .named)))
+                        .font(Font.hq(.caption2))
+                        .foregroundStyle(Color.hqLabel2)
+                }
+            }
+            Text(change.summary)
+                .font(Font.hq(.footnote).weight(.medium))
+                .foregroundStyle(Color.hqLabel)
+                .fixedSize(horizontal: false, vertical: true)
+            if change.invalid {
+                Text("This manual edit did not pass configuration validation.")
+                    .font(Font.hq(.caption))
+                    .foregroundStyle(Color.hqRed)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if change.changedPaths.isEmpty {
+                if change.opaqueChange {
+                    OCHint("Formatting or comments changed without visible configuration path changes.")
+                }
+            } else {
+                OCHint("Changed paths (\(change.changedPaths.count))")
+                Text(change.changedPaths.joined(separator: "\n"))
+                    .font(Font.hqSystem(.caption2, design: .monospaced))
+                    .foregroundStyle(Color.hqLabel2)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -780,6 +1248,25 @@ enum OpenClawMeetingsLogbookScreen {
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.load() } }
         page.onAppear = { [weak model] in Task { await model?.load() } }
+        // Meeting capture has no page of its own in HQ yet: it opens the OpenClaw Config page.
+        model.openMeetingCapture = { [weak page] in
+            guard let nav = page?.navigationController else { return }
+            nav.pushViewController(OpenClawConfigScreen.make(client: client, account: account), animated: true)
+        }
+        if !DeviceWord.isMac {
+            // On a phone or iPad the two head actions live in the nav bar (the Mac draws them in the page's head).
+            let refresh = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"), primaryAction: UIAction { [weak model] _ in
+                Task { await model?.load() }
+            })
+            refresh.accessibilityLabel = "Refresh"
+            refresh.accessibilityIdentifier = "openclaw.meetings.refresh"
+            let capture = UIBarButtonItem(image: UIImage(systemName: "gearshape"), primaryAction: UIAction { [weak model] _ in
+                model?.openMeetingCapture?()
+            })
+            capture.accessibilityLabel = "Meeting capture"
+            capture.accessibilityIdentifier = "openclaw.meetings.capture"
+            page.navigationItem.rightBarButtonItems = [refresh, capture]
+        }
         return page
     }
 }
@@ -803,6 +1290,7 @@ final class OpenClawMeetingsLogbookModel {
         var title: String
         var provider: String
         var startedAt: String
+        var endedAt: String = ""
         var active: Bool
         var utteranceCount: Int
         var participants: [String]
@@ -818,12 +1306,21 @@ final class OpenClawMeetingsLogbookModel {
         var text: String
     }
 
+    /// The meetings of one day, under its heading.
+    struct TranscriptDay: Identifiable, Hashable {
+        var id: String
+        var title: String
+        var rows: [TranscriptRow]
+    }
+
     typealias LogbookDay = OpenClawLogbookSupport.DayRow
     typealias LogbookCard = OpenClawLogbookSupport.TimelineCard
     typealias LogbookStats = OpenClawLogbookSupport.TimelineStats
 
     @ObservationIgnored let client: any GatewayClient
     @ObservationIgnored let account: GatewayAccount
+    /// Opens the page that holds meeting capture's settings (set by the screen, which owns the navigation).
+    @ObservationIgnored var openMeetingCapture: (() -> Void)?
 
     var tab: Tab = .meetings
 
@@ -834,6 +1331,17 @@ final class OpenClawMeetingsLogbookModel {
     var transcriptQuery = ""
     var transcriptsNextCursor: String?
     var transcriptsError: String?
+    /// The archive refused this operator (drawn as the "Transcript access is restricted" card).
+    var transcriptsRestricted = false
+    /// The page of meetings shown (Next page swaps the rows, as the web page does).
+    var transcriptsPage = 1
+    // The folded Filters group: exact-match ids and a started-at range (`yyyy-mm-dd`, UTC), sent with `transcripts.list`.
+    var filtersOpen = false
+    var filterProviderId = ""
+    var filterAccountId = ""
+    var filterAgentId = ""
+    var filterStartedAfter = ""
+    var filterStartedBefore = ""
 
     // Meeting Reader Sheet (`transcripts.get`, `transcripts.summarize`, `transcripts.export`)
     var readerRow: TranscriptRow?
@@ -844,6 +1352,8 @@ final class OpenClawMeetingsLogbookModel {
     var readerUtterances: [Utterance] = []
     var readerUtteranceQuery = ""
     var readerUtteranceCursor: String?
+    /// The search the lines shown were loaded with (its matches are tinted; "Clear search" empties it).
+    var readerAppliedQuery = ""
     var readerLoading = false
 
     // Logbook (`logbook.*`)
@@ -857,6 +1367,9 @@ final class OpenClawMeetingsLogbookModel {
     var logbookPendingFrames = 0
     var logbookAnalysisRunning = false
     var logbookLastCaptureError: String?
+    var logbookCaptureIntervalSeconds: Int?
+    /// `logbook.status` answered (so a missing vision model is a fact, not a page still loading).
+    var logbookStatusLoaded = false
     var logbookToday = ""
     var selectedDay = ""
     var logbookDays: [LogbookDay] = []
@@ -900,8 +1413,71 @@ final class OpenClawMeetingsLogbookModel {
 
     // MARK: Meetings (`transcripts.*`)
 
+    var hasMeetingFilters: Bool {
+        [transcriptQuery, filterProviderId, filterAccountId, filterAgentId, filterStartedAfter, filterStartedBefore]
+            .contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    func clearMeetingFilters() async {
+        transcriptQuery = ""
+        filterProviderId = ""
+        filterAccountId = ""
+        filterAgentId = ""
+        filterStartedAfter = ""
+        filterStartedBefore = ""
+        await loadMeetings(append: false)
+    }
+
+    /// The rows grouped by the day they started, in the order the gateway sent them (newest first).
+    var transcriptDays: [TranscriptDay] {
+        var days: [TranscriptDay] = []
+        let calendar = Calendar.current
+        for row in transcripts {
+            let started = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(row.startedAt))
+                ?? (try? Date.ISO8601FormatStyle().parse(row.startedAt))
+            let key: String
+            let title: String
+            if let started {
+                let day = calendar.startOfDay(for: started)
+                key = String(Int(day.timeIntervalSince1970))
+                let short = day.formatted(.dateTime.month(.abbreviated).day())
+                if calendar.isDateInToday(day) {
+                    title = "Today · \(short)"
+                } else if calendar.isDateInYesterday(day) {
+                    title = "Yesterday · \(short)"
+                } else {
+                    title = "\(day.formatted(.dateTime.weekday(.wide))) · \(short)"
+                }
+            } else {
+                key = "unknown"
+                title = "Date unknown"
+            }
+            if let last = days.indices.last, days[last].id == key {
+                days[last].rows.append(row)
+            } else if let earlier = days.firstIndex(where: { $0.id == key }) {
+                days[earlier].rows.append(row)
+            } else {
+                days.append(TranscriptDay(id: key, title: title, rows: [row]))
+            }
+        }
+        return days
+    }
+
+    /// A date filter as the web page sends it: a bare `yyyy-mm-dd` becomes that day's start in UTC.
+    static func meetingFilterDate(_ raw: String) -> String? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let parts = text.split(separator: "-", omittingEmptySubsequences: false)
+        let bare = parts.count == 3 && parts[0].count == 4 && parts[1].count == 2 && parts[2].count == 2
+            && parts.allSatisfy { $0.allSatisfy(\.isNumber) }
+        return bare ? "\(text)T00:00:00.000Z" : text
+    }
+
+    /// `append`: the next page. It replaces the rows shown (the page is "Page n", with First page / Next page).
     func loadMeetings(append: Bool) async {
+        if append, (transcriptsNextCursor ?? "").isEmpty { return }
         transcriptsError = nil
+        transcriptsRestricted = false
         if !append, let st = try? await client.openClawNativeRequest("transcripts.status", params: .object([:]), timeout: .seconds(12)) {
             transcriptProviders = (st["providers"]?.array ?? []).compactMap { p in
                 guard let pid = p["providerId"]?.string else { return nil }
@@ -912,7 +1488,13 @@ final class OpenClawMeetingsLogbookModel {
 
         var params: [String: JSONValue] = ["limit": .number(40)]
         let q = transcriptQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !q.isEmpty { params["query"] = .string(q) }
+        if !q.isEmpty { params["query"] = .string(String(q.prefix(256))) }
+        for (key, raw) in [("providerId", filterProviderId), ("accountId", filterAccountId), ("agentId", filterAgentId)] {
+            let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty { params[key] = .string(value) }
+        }
+        if let after = Self.meetingFilterDate(filterStartedAfter) { params["startedAfter"] = .string(after) }
+        if let before = Self.meetingFilterDate(filterStartedBefore) { params["startedBefore"] = .string(before) }
         if append, let cur = transcriptsNextCursor, !cur.isEmpty { params["cursor"] = .string(cur) }
 
         do {
@@ -924,6 +1506,7 @@ final class OpenClawMeetingsLogbookModel {
                     title: RosterText.trimmed(s["title"]) ?? sel,
                     provider: RosterText.trimmed(s["providerName"]) ?? RosterText.trimmed(s["providerId"]) ?? "transcript",
                     startedAt: s["startedAt"]?.string ?? "",
+                    endedAt: s["endedAt"]?.string ?? s["stoppedAt"]?.string ?? "",
                     active: s["active"]?.bool ?? false,
                     utteranceCount: s["utteranceCount"]?.int ?? 0,
                     participants: (s["participants"]?.array ?? []).compactMap(\.string),
@@ -931,15 +1514,12 @@ final class OpenClawMeetingsLogbookModel {
                     overview: RosterText.trimmed(s["overview"])
                 )
             }
-            if append {
-                let seen = Set(transcripts.map(\.id))
-                transcripts.append(contentsOf: rows.filter { !seen.contains($0.id) })
-            } else {
-                transcripts = rows
-            }
+            transcripts = rows
+            transcriptsPage = append ? transcriptsPage + 1 : 1
             transcriptsNextCursor = RosterText.trimmed(tr["nextCursor"])
         } catch {
             if OpenClawErrors.isMissingScope(error) {
+                transcriptsRestricted = true
                 transcriptsError = "Transcript archive access is restricted for this operator profile."
             } else if !OpenClawErrors.isUnknownMethod(error) {
                 transcriptsError = OpenClawErrors.message(for: error)
@@ -955,6 +1535,7 @@ final class OpenClawMeetingsLogbookModel {
         readerActionItems = []
         readerUtterances = []
         readerUtteranceQuery = ""
+        readerAppliedQuery = ""
         readerUtteranceCursor = nil
         Task { await loadReader(appendUtterances: false) }
     }
@@ -976,6 +1557,7 @@ final class OpenClawMeetingsLogbookModel {
         do {
             let res = try await client.openClawNativeRequest("transcripts.get", params: .object(params), timeout: .seconds(20))
             applyReaderPayload(res, appendUtterances: appendUtterances)
+            readerAppliedQuery = q
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
         }
@@ -1031,7 +1613,7 @@ final class OpenClawMeetingsLogbookModel {
             return Utterance(
                 id: u["id"]?.string ?? "u-\(seq)",
                 sequence: seq,
-                speaker: RosterText.trimmed(u["speakerLabel"]) ?? RosterText.trimmed(u["speakerId"]) ?? "Speaker",
+                speaker: RosterText.trimmed(u["speakerLabel"]) ?? RosterText.trimmed(u["speakerId"]) ?? "Unknown speaker",
                 startedAt: RosterText.trimmed(u["startedAt"]),
                 text: u["text"]?.string ?? ""
             )
@@ -1062,6 +1644,8 @@ final class OpenClawMeetingsLogbookModel {
             logbookPendingFrames = lb["pendingFrames"]?.int ?? 0
             logbookAnalysisRunning = lb["analysisRunning"]?.bool ?? false
             logbookLastCaptureError = RosterText.trimmed(lb["lastCaptureError"])
+            logbookCaptureIntervalSeconds = lb["captureIntervalSeconds"]?.int
+            logbookStatusLoaded = true
             logbookToday = RosterText.trimmed(lb["today"]) ?? logbookToday
             if selectedDay.isEmpty, !logbookToday.isEmpty { selectedDay = logbookToday }
         } catch {
@@ -1213,223 +1797,415 @@ final class OpenClawMeetingsLogbookModel {
     }
 }
 
+// [openclaw-look] Meetings & Logbook, laid out once from the look kit. Meetings: capture chips, search and the folded
+// filters, meetings grouped by day, and a reader with Summary and Transcript tabs (a sheet on a phone, the right-hand
+// column in a wide pane). Logbook: the day bar and status chips, timeline cards, and the three side cards.
 struct OpenClawMeetingsLogbookView: View {
     @Bindable var model: OpenClawMeetingsLogbookModel
+    @Environment(\.horizontalSizeClass) var sizeClass
+
+    private var wide: Bool { sizeClass == .regular }
+    private var tabOptions: [(title: String, value: OpenClawMeetingsLogbookModel.Tab)] {
+        OpenClawMeetingsLogbookModel.Tab.allCases.map { (title: $0.rawValue, value: $0) }
+    }
+    private var subtitle: String {
+        model.tab == .meetings
+            ? "Meeting notes and transcripts across this gateway."
+            : "Screen timeline summaries, daily standups, and activity Q&A."
+    }
 
     var body: some View {
-        List {
-            Section {
-                HQSegmentedPicker("View", options: OpenClawMeetingsLogbookModel.Tab.allCases.map { ($0.rawValue, $0) }, selection: $model.tab)
-                    .labelsHidden()
+        OCPage(wide ? model.tab.rawValue : nil, subtitle: wide ? subtitle : nil, maxWidth: wide ? .infinity : 980,
+               actions: { headActions }, content: { pageContent })
+            .refreshable { await model.load() }
+            .onChange(of: model.selectedDay) { _, _ in
+                Task { await model.loadLogbookDay() }
             }
-            if let notice = model.noticeMessage {
-                Section {
-                    Label(notice, systemImage: "checkmark.circle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqGreen)
-                }
+            .sheet(item: Binding(get: { wide ? nil : model.readerRow }, set: { if !wide { model.readerRow = $0 } })) { row in
+                MeetingReaderSheet(model: model, row: row)
             }
-            if let err = model.errorMessage {
-                Section {
-                    Label(err, systemImage: "exclamationmark.triangle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqRed)
-                }
+            .sheet(isPresented: $model.showKeyframeSheet) {
+                LogbookKeyframeSheet(model: model)
             }
+    }
 
-            switch model.tab {
-            case .meetings: meetingsSections
-            case .logbook: logbookSections
-            }
-        }
-        .listStyle(.insetGrouped)
-        .hqGroupedPage()
-        .refreshable { await model.load() }
-        .sheet(item: $model.readerRow) { row in
-            meetingReaderSheet(row)
-        }
-        .sheet(isPresented: $model.showKeyframeSheet) {
-            NavigationStack {
-                Group {
-                    if let img = model.previewKeyframeImage {
-                        ScrollView([.horizontal, .vertical]) {
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFit()
-                                .padding(12)
-                        }
-                    }
+    @ViewBuilder private var headActions: some View {
+        OCSeg("View", options: tabOptions, selection: $model.tab)
+        if DeviceWord.isMac {
+            if model.tab == .meetings, model.openMeetingCapture != nil {
+                Button {
+                    model.openMeetingCapture?()
+                } label: {
+                    Label("Meeting capture", systemImage: "gearshape")
                 }
-                .background(Color.hqGroupedPage)
-                .navigationTitle(model.previewKeyframeTitle)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { model.showKeyframeSheet = false }
-                    }
-                }
+                .ocButton()
+                .accessibilityIdentifier("openclaw.meetings.capture")
             }
+            Button {
+                Task { await model.load() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .ocButton(.secondary, iconOnly: true)
+            .accessibilityLabel("Refresh")
+            .accessibilityIdentifier("openclaw.meetings.refresh")
         }
     }
 
-    @ViewBuilder
-    private var meetingsSections: some View {
-        if !model.transcriptProviders.isEmpty || model.activeCaptureCount > 0 {
-            Section {
-                if model.activeCaptureCount > 0 {
-                    Label("\(model.activeCaptureCount) live capture(s) in progress", systemImage: "waveform.circle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqTint)
-                }
-                ForEach(model.transcriptProviders) { p in
-                    LabeledContent(p.name, value: p.availability.capitalized)
-                }
-            } header: { HQSectionLabel { Text("Capture Status") } }
+    @ViewBuilder private var pageContent: some View {
+        if !wide {
+            HQSegmentedPicker("View", options: tabOptions, selection: $model.tab)
+                .labelsHidden()
+            Text(subtitle)
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel2)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        if let notice = model.noticeMessage {
+            OCNotice(notice, tone: .ok)
+        }
+        if let error = model.errorMessage {
+            OCNotice(error, tone: .bad)
+        }
+        switch model.tab {
+        case .meetings: MeetingsTabView(model: model, wide: wide)
+        case .logbook: LogbookTabView(model: model, wide: wide)
+        }
+    }
+}
 
-        Section {
-            HStack(spacing: 8) {
-                TextField("Search transcripts…", text: $model.transcriptQuery)
-                    .submitLabel(.search)
-                    .onSubmit { Task { await model.loadMeetings(append: false) } }
-                Button("Search") { Task { await model.loadMeetings(append: false) } }
-                    .font(Font.hq(.caption))
-            }
-            if let err = model.transcriptsError {
-                Label(err, systemImage: "lock.shield")
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(Color.hqOrange)
-            } else if model.transcripts.isEmpty {
-                Text("No meeting transcripts recorded yet.")
-                    .font(Font.hq(.subheadline))
-                    .foregroundStyle(Color.hqLabel2)
+// MARK: Meetings tab
+
+private enum MeetingsText {
+    static let docs = URL(string: "https://docs.openclaw.ai/cli/transcripts")
+
+    static func date(_ iso: String) -> Date? {
+        guard !iso.isEmpty else { return nil }
+        if let made = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(iso) { return made }
+        return try? Date.ISO8601FormatStyle().parse(iso)
+    }
+
+    static func clock(_ iso: String) -> String {
+        date(iso)?.formatted(date: .omitted, time: .shortened) ?? iso
+    }
+
+    /// "Today", "Yesterday", or the short date.
+    static func dayWord(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return "Today" }
+        if calendar.isDateInYesterday(date) { return "Yesterday" }
+        return date.formatted(.dateTime.month(.abbreviated).day())
+    }
+
+    /// A day's heading: "Today · Dec 8", "Yesterday · Dec 7", "Monday · Dec 1".
+    static func dayTitle(_ date: Date) -> String {
+        let calendar = Calendar.current
+        let short = date.formatted(.dateTime.month(.abbreviated).day())
+        if calendar.isDateInToday(date) { return "Today · \(short)" }
+        if calendar.isDateInYesterday(date) { return "Yesterday · \(short)" }
+        return "\(date.formatted(.dateTime.weekday(.wide))) · \(short)"
+    }
+
+    static func length(from start: Date, to end: Date) -> String? {
+        let minutes = Int((end.timeIntervalSince(start) / 60).rounded())
+        guard minutes > 0 else { return nil }
+        return minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes) min"
+    }
+
+    /// The row's grey line: when, how long, where from, how much was saved.
+    static func line(_ row: OpenClawMeetingsLogbookModel.TranscriptRow, range: Bool = false) -> String {
+        var parts: [String] = []
+        if let start = date(row.startedAt) {
+            let clock = start.formatted(date: .omitted, time: .shortened)
+            if row.active {
+                parts.append("\(clock) – in progress")
+            } else if range, let end = date(row.endedAt) {
+                parts.append("\(dayWord(start)) \(clock) – \(end.formatted(date: .omitted, time: .shortened))")
             } else {
-                ForEach(model.transcripts) { row in
-                    Button {
-                        model.openReader(for: row)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(row.title).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                Spacer()
-                                if row.active {
-                                    Text("LIVE").font(Font.hq(.caption2).weight(.bold)).foregroundStyle(Color.hqRed)
-                                } else {
-                                    Text("\(row.utteranceCount) lines").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                                }
-                            }
-                            HStack(spacing: 8) {
-                                Text(row.provider).font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel3)
-                                if !row.participants.isEmpty {
-                                    Text(row.participants.prefix(3).joined(separator: ", "))
-                                        .font(Font.hq(.caption2))
-                                        .foregroundStyle(Color.hqLabel2)
-                                        .lineLimit(1)
-                                }
-                            }
-                            if let ov = row.overview, !ov.isEmpty {
-                                Text(ov).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(2)
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                    .buttonStyle(.plain)
-                }
-                if model.transcriptsNextCursor != nil {
-                    Button("Load Older Meetings") {
-                        Task { await model.loadMeetings(append: true) }
-                    }
-                }
+                parts.append("\(dayWord(start)) \(clock)")
+                if let end = date(row.endedAt), let length = length(from: start, to: end) { parts.append(length) }
             }
-        } header: { HQSectionLabel { Text("Meeting Transcripts (\(model.transcripts.count))") } }
+        } else if row.active {
+            parts.append("In progress")
+        }
+        parts.append(row.provider)
+        parts.append("\(row.utteranceCount.formatted()) saved utterances")
+        return parts.joined(separator: " · ")
+    }
+}
+
+private struct MeetingsTabView: View {
+    @Bindable var model: OpenClawMeetingsLogbookModel
+    var wide: Bool
+
+    var body: some View {
+        MeetingsCaptureChips(model: model, wide: wide)
+        if wide {
+            HStack(alignment: .top, spacing: dp(16)) {
+                VStack(alignment: .leading, spacing: dp(14)) {
+                    MeetingsLibrary(model: model, wide: true)
+                }
+                .frame(width: dp(360))
+                readerPane.frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+        } else {
+            MeetingsLibrary(model: model, wide: false)
+        }
     }
 
-    private func meetingReaderSheet(_ row: OpenClawMeetingsLogbookModel.TranscriptRow) -> some View {
-        NavigationStack {
-            List {
-                Section("Summary") {
-                    if model.readerSummaryMarkdown.isEmpty {
-                        Text("No summary generated yet.")
-                            .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqLabel2)
-                    } else {
-                        if !model.readerSummarySource.isEmpty {
-                            Text("Source: \(model.readerSummarySource)")
-                                .font(Font.hq(.caption2))
-                                .foregroundStyle(Color.hqLabel3)
-                        }
-                        Text(LocalizedStringKey(model.readerSummaryMarkdown))
-                            .font(Font.hq(.footnote))
-                            .textSelection(.enabled)
+    @ViewBuilder private var readerPane: some View {
+        if let row = model.readerRow {
+            OCCard(spacing: 12) {
+                MeetingReaderContent(model: model, row: row, inSheet: false)
+                    .id(row.id)
+            }
+        } else {
+            OCCard {
+                OCEmpty("Select a meeting", message: "Its summary and transcript open here.", systemImage: "text.bubble")
+            }
+        }
+    }
+}
+
+/// Capture status as chips under the subtitle: live captures first, then one chip per transcript provider.
+private struct MeetingsCaptureChips: View {
+    var model: OpenClawMeetingsLogbookModel
+    var wide: Bool
+
+    var body: some View {
+        if !model.transcriptProviders.isEmpty || model.activeCaptureCount > 0 {
+            VStack(alignment: .leading, spacing: dp(8)) {
+                if wide { OCLabel("Capture status") }
+                OCChipFlow {
+                    if model.activeCaptureCount > 0 {
+                        OCChip(model.activeCaptureCount == 1 ? "1 live capture" : "\(model.activeCaptureCount) live captures",
+                               tone: .bad, dot: true)
                     }
-                    if !model.readerDecisions.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Decisions").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
-                            ForEach(model.readerDecisions, id: \.self) { d in
-                                Text("• \(d)").font(Font.hq(.footnote))
-                            }
-                        }
-                    }
-                    if !model.readerActionItems.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Action Items").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
-                            ForEach(model.readerActionItems, id: \.self) { a in
-                                Text("• \(a)").font(Font.hq(.footnote))
-                            }
-                        }
-                    }
-                    HStack(spacing: 12) {
-                        Button(model.busy ? "Summarizing…" : "Generate Summary") {
-                            Task { await model.summarizeReader() }
-                        }
-                        .disabled(model.busy || !model.canWrite)
-                        Spacer()
-                        Menu("Export") {
-                            Button("Export Markdown") { Task { await model.exportTranscript(format: "markdown") } }
-                            Button("Export JSONL") { Task { await model.exportTranscript(format: "jsonl") } }
-                        }
-                        .disabled(model.busy)
+                    ForEach(model.transcriptProviders) { provider in
+                        let available = provider.availability.lowercased() == "available"
+                        OCChip("\(provider.name) · \(provider.availability.capitalized)", tone: available ? .ok : .neutral, dot: true)
                     }
                 }
+            }
+            .accessibilityIdentifier("openclaw.meetings.capture-status")
+        }
+    }
+}
 
-                Section("Transcript (\(model.readerUtterances.count))") {
-                    HStack(spacing: 8) {
-                        TextField("Search inside transcript…", text: $model.readerUtteranceQuery)
-                            .submitLabel(.search)
-                            .onSubmit { Task { await model.loadReader(appendUtterances: false) } }
-                        Button("Find") { Task { await model.loadReader(appendUtterances: false) } }
-                            .font(Font.hq(.caption))
-                    }
-                    if model.readerLoading && model.readerUtterances.isEmpty {
-                        ProgressView("Loading transcript…")
-                    } else if model.readerUtterances.isEmpty {
-                        Text("No utterances matched.")
+/// Search, the folded filters, and the meetings by day.
+private struct MeetingsLibrary: View {
+    @Bindable var model: OpenClawMeetingsLogbookModel
+    var wide: Bool
+
+    var body: some View {
+        OCFieldGroup("Search meetings") {
+            OCSearchField("", text: $model.transcriptQuery)
+                .submitLabel(.search)
+                .onSubmit { Task { await model.loadMeetings(append: false) } }
+                .accessibilityIdentifier("openclaw.meetings.search")
+        }
+        filters
+        VStack(alignment: .leading, spacing: dp(2)) {
+            OCLabel("Meetings by day")
+            OCHint("Newest first · grouped by meeting date")
+        }
+        list
+    }
+
+    @ViewBuilder private var filters: some View {
+        VStack(alignment: .leading, spacing: dp(10)) {
+            Button {
+                model.filtersOpen.toggle()
+            } label: {
+                HStack(spacing: dp(6)) {
+                    Image(systemName: model.filtersOpen ? "chevron.down" : "chevron.right")
+                        .font(Font.hq(.caption2).weight(.semibold))
+                        .accessibilityHidden(true)
+                    Text("Filters")
+                }
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel2)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(model.filtersOpen ? "Open" : "Closed")
+            .accessibilityIdentifier("openclaw.meetings.filters")
+            if model.filtersOpen {
+                OCGrid(minimum: 140) {
+                    field("Provider ID", text: $model.filterProviderId)
+                    field("Account ID", text: $model.filterAccountId)
+                    field("Agent ID", text: $model.filterAgentId)
+                }
+                OCGrid(minimum: 140) {
+                    field("Started on or after", text: $model.filterStartedAfter, prompt: "yyyy-mm-dd")
+                    field("Started before", text: $model.filterStartedBefore, prompt: "yyyy-mm-dd")
+                }
+                OCHint("Search titles, source IDs, saved summaries, and transcript text. Dates use UTC. Provider, account, and agent IDs are exact matches. Source meeting URLs and private source metadata are not searched.")
+            }
+            HStack(spacing: dp(8)) {
+                Button {
+                    Task { await model.loadMeetings(append: false) }
+                } label: {
+                    Label("Filter", systemImage: "magnifyingglass")
+                }
+                .ocButton()
+                Button("Clear filters") { Task { await model.clearMeetingFilters() } }
+                    .ocButton()
+                    .disabled(!model.hasMeetingFilters)
+            }
+        }
+    }
+
+    private func field(_ label: String, text: Binding<String>, prompt: String = "") -> some View {
+        OCFieldGroup(label) {
+            TextField(prompt, text: text)
+                .ocField()
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onSubmit { Task { await model.loadMeetings(append: false) } }
+                .accessibilityLabel(label)
+        }
+    }
+
+    @ViewBuilder private var list: some View {
+        if model.transcriptsRestricted {
+            LogbookSetupCard(symbol: "lock", tone: .warn, title: "Transcript access is restricted",
+                             message: "This connection needs operator read access and permission to read the shared archive. Ask a Gateway administrator to review your access.")
+        } else if let error = model.transcriptsError {
+            OCNotice(error, tone: .warn)
+        } else if model.transcripts.isEmpty {
+            empty
+        } else {
+            ForEach(model.transcriptDays) { day in
+                VStack(alignment: .leading, spacing: dp(8)) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(day.title)
+                            .font(Font.hq(.footnote).weight(.semibold))
+                            .foregroundStyle(Color.hqLabel)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 0)
+                        Text(day.rows.count.formatted())
                             .font(Font.hq(.footnote))
+                            .monospacedDigit()
                             .foregroundStyle(Color.hqLabel2)
-                    } else {
-                        ForEach(model.readerUtterances) { utt in
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack {
-                                    Text(utt.speaker).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqTint)
-                                    Spacer()
-                                    if let ts = utt.startedAt {
-                                        Text(ts).font(Font.hqSystem(.caption2, design: .monospaced)).foregroundStyle(Color.hqLabel3)
-                                    }
-                                }
-                                Text(utt.text).font(Font.hq(.footnote)).textSelection(.enabled)
+                    }
+                    OCRows {
+                        ForEach(day.rows) { row in
+                            Button {
+                                model.openReader(for: row)
+                            } label: {
+                                MeetingRowView(row: row, selected: wide && model.readerRow?.id == row.id)
                             }
-                            .padding(.vertical, 2)
-                        }
-                        if model.readerUtteranceCursor != nil {
-                            Button("Load More Lines") {
-                                Task { await model.loadReader(appendUtterances: true) }
-                            }
-                            .disabled(model.readerLoading)
+                            .ocPress()
                         }
                     }
                 }
             }
-            .hqGroupedPage()
-            .navigationTitle(row.title)
+        }
+        if !model.transcriptsRestricted, model.transcriptsPage > 1 || model.transcriptsNextCursor != nil {
+            HStack(spacing: dp(8)) {
+                Text("Page \(model.transcriptsPage)")
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+                Spacer(minLength: 0)
+                Button("First page") { Task { await model.loadMeetings(append: false) } }
+                    .ocButton(.ghost)
+                    .disabled(model.transcriptsPage <= 1)
+                Button("Next page") { Task { await model.loadMeetings(append: true) } }
+                    .ocButton()
+                    .disabled(model.transcriptsNextCursor == nil)
+                    .accessibilityIdentifier("openclaw.meetings.next-page")
+            }
+        }
+    }
+
+    private var empty: some View {
+        OCCard(spacing: 8) {
+            Text(model.hasMeetingFilters ? "No meetings match your search" : "Your meeting notes, together")
+                .font(Font.hq(.headline))
+                .foregroundStyle(Color.hqLabel)
+            Text("Try clearing the filters, or set up a source in Meeting capture. Agent chat history is on the Sessions page.")
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel2)
+                .fixedSize(horizontal: false, vertical: true)
+            if let docs = MeetingsText.docs {
+                Button("Set up meeting transcripts") { UIApplication.shared.open(docs) }
+                    .buttonStyle(.plain)
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(OCColor.accentText)
+                    .underline()
+                    .accessibilityAddTraits(.isLink)
+            }
+        }
+    }
+}
+
+private struct MeetingRowView: View {
+    var row: OpenClawMeetingsLogbookModel.TranscriptRow
+    var selected: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(4)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                Text(row.title)
+                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                if row.active { OCChip("Live capture", tone: .bad, dot: true) }
+            }
+            Text(MeetingsText.line(row))
+                .font(Font.hq(.caption))
+                .foregroundStyle(Color.hqLabel2)
+                .lineLimit(1)
+            if !row.participants.isEmpty {
+                Text(row.participants.joined(separator: ", "))
+                    .font(Font.hq(.caption))
+                    .foregroundStyle(Color.hqLabel2)
+                    .lineLimit(1)
+            }
+            if let overview = row.overview, !overview.isEmpty {
+                Text(overview)
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+        }
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(12))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(selected ? OCColor.accent.opacity(0.12) : Color.clear)
+        .overlay(alignment: .leading) {
+            if selected { Rectangle().fill(OCColor.accent).frame(width: dp(2)) }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+// MARK: Meeting reader
+
+private struct MeetingReaderSheet: View {
+    var model: OpenClawMeetingsLogbookModel
+    var row: OpenClawMeetingsLogbookModel.TranscriptRow
+
+    var body: some View {
+        NavigationStack {
+            OCPage {
+                MeetingReaderContent(model: model, row: row, inSheet: true)
+            }
+            .refreshable { await model.loadReader(appendUtterances: false) }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                MeetingDownloads(model: model, fullWidth: true)
+                    .padding(.horizontal, dp(16))
+                    .padding(.vertical, dp(8))
+                    .background(OCColor.page)
+            }
+            .navigationTitle("Transcript reader")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -1438,187 +2214,766 @@ struct OpenClawMeetingsLogbookView: View {
             }
         }
     }
+}
 
-    @ViewBuilder
-    private var logbookSections: some View {
-        switch model.logbookDiagnostic {
-        case .pluginDisabled:
-            Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Logbook Plugin Disabled").font(Font.hq(.subheadline).weight(.semibold))
-                    Text("Enable the bundled Logbook plugin to record screen timeline summaries, daily standups, and activity Q&A.")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqLabel2)
-                    if model.isAdmin {
-                        Button(model.busy ? "Enabling…" : "Enable Logbook Plugin") {
-                            Task { await model.enableLogbookPlugin() }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(model.busy)
-                    } else {
-                        Text("Enabling plugins requires operator.admin scope.").font(Font.hq(.caption)).foregroundStyle(Color.hqOrange)
-                    }
-                }
-                .padding(.vertical, 4)
-            } header: { HQSectionLabel { Text("Logbook") } }
+private struct MeetingDownloads: View {
+    var model: OpenClawMeetingsLogbookModel
+    var fullWidth: Bool
 
-        case .serviceNotRunning:
-            Section {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("Logbook Service Is Not Running", systemImage: "pause.circle")
-                        .font(Font.hq(.subheadline).weight(.semibold))
-                        .foregroundStyle(Color.hqOrange)
-                    Text(model.logbookError ?? "The Logbook plugin is enabled, but its background capture/analysis service is currently stopped on the gateway.")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqLabel2)
-                }
-                .padding(.vertical, 4)
-            } header: { HQSectionLabel { Text("Logbook Status") } }
-
-        case .noCaptureNode, .none:
-            if model.logbookDiagnostic == .noCaptureNode {
-                Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label("No macOS Capture Node Paired", systemImage: "desktopcomputer")
-                            .font(Font.hq(.subheadline).weight(.semibold))
-                            .foregroundStyle(Color.hqOrange)
-                        Text("Logbook screen capture requires a paired macOS node with `screen.snapshot` permitted (not blocked by `gateway.nodes.commands.deny`).")
-                            .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqLabel2)
-                    }
-                    .padding(.vertical, 4)
-                } header: { HQSectionLabel { Text("Capture Setup") } }
+    var body: some View {
+        HStack(spacing: dp(8)) {
+            Button {
+                Task { await model.exportTranscript(format: "markdown") }
+            } label: {
+                Label("Download Markdown", systemImage: "arrow.down.to.line")
             }
-
-            Section {
-                if !model.logbookDays.isEmpty {
-                    Picker("Day", selection: $model.selectedDay) {
-                        ForEach(model.logbookDays) { d in
-                            Text("\(d.day) (\(d.cards) cards)").tag(d.day)
-                        }
-                    }
-                    .onChange(of: model.selectedDay) { _, _ in
-                        Task { await model.loadLogbookDay() }
-                    }
-                }
-                LabeledContent("Capture State") {
-                    let stateText = model.logbookCaptureEnabled
-                        ? (model.logbookCapturePaused ? "Paused" : "Active")
-                        : "Off"
-                    Text(stateText)
-                        .foregroundStyle(model.logbookCaptureEnabled && !model.logbookCapturePaused ? Color.hqGreen : Color.hqLabel2)
-                }
-                if let node = model.logbookNodeName ?? model.logbookNodeId {
-                    LabeledContent("Capture Node", value: node)
-                }
-                if let vm = model.logbookVisionModel {
-                    LabeledContent("Vision Model", value: vm)
-                }
-                if model.logbookPendingFrames > 0 || model.logbookAnalysisRunning {
-                    LabeledContent("Pending Frames", value: "\(model.logbookPendingFrames)\(model.logbookAnalysisRunning ? " (Analyzing…)" : "")")
-                }
-                if let err = model.logbookLastCaptureError {
-                    Text("Last capture error: \(err)").font(Font.hq(.caption)).foregroundStyle(Color.hqRed)
-                }
-                if model.canWrite {
-                    HStack(spacing: 12) {
-                        Button(model.logbookCapturePaused ? "Resume Capture" : "Pause Capture") {
-                            Task { await model.setCapturePaused(!model.logbookCapturePaused) }
-                        }
-                        .disabled(model.busy)
-                        Spacer()
-                        Button("Analyze Now") {
-                            Task { await model.analyzeNow() }
-                        }
-                        .disabled(model.busy)
-                    }
-                }
-            } header: { HQSectionLabel { Text("Daily Logbook") } }
-
-            if let stats = model.logbookStats, stats.trackedMs > 0 {
-                Section {
-                    LabeledContent("Tracked Time", value: formatMinutes(stats.trackedMs))
-                    if stats.distractionMs > 0 {
-                        LabeledContent("Distractions", value: formatMinutes(stats.distractionMs))
-                    }
-                    ForEach(stats.categories.prefix(5), id: \.category) { cat in
-                        LabeledContent(cat.category.capitalized, value: formatMinutes(cat.ms))
-                    }
-                } header: { HQSectionLabel { Text("Daily Stats") } }
+            .ocButton(.secondary, fullWidth: fullWidth)
+            Button {
+                Task { await model.exportTranscript(format: "jsonl") }
+            } label: {
+                Label("Download JSONL", systemImage: "arrow.down.to.line")
             }
+            .ocButton(.secondary, fullWidth: fullWidth)
+        }
+        .disabled(model.busy)
+    }
+}
 
-            Section {
-                if model.standupText.isEmpty {
-                    Text("No cached standup for this day yet.").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
-                } else {
-                    Text(model.standupText).font(Font.hq(.footnote)).textSelection(.enabled)
-                }
-                if model.canWrite {
-                    Button(model.busy ? "Generating…" : "Regenerate Standup") {
-                        Task { await model.regenerateStandup() }
-                    }
-                    .disabled(model.busy)
-                }
-            } header: { HQSectionLabel { Text("Daily Standup") } }
+nonisolated private enum MeetingReaderTab: String, Hashable {
+    case summary = "Summary"
+    case transcript = "Transcript"
+}
 
-            Section {
-                HStack {
-                    TextField("Ask about \(model.selectedDay.isEmpty ? "your day" : model.selectedDay)…", text: $model.askDraft)
-                        .font(Font.hq(.body))
-                    Button("Ask") { Task { await model.askLogbook() } }
-                        .disabled(model.busy || !model.canWrite || model.askDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                if !model.askAnswer.isEmpty {
-                    Text(model.askAnswer).font(Font.hq(.footnote)).textSelection(.enabled)
-                }
-            } header: { HQSectionLabel { Text("Ask Logbook") } }
+private struct MeetingReaderContent: View {
+    @Bindable var model: OpenClawMeetingsLogbookModel
+    var row: OpenClawMeetingsLogbookModel.TranscriptRow
+    var inSheet: Bool
+    @State var tab: MeetingReaderTab = .summary
 
-            Section {
-                if model.logbookCards.isEmpty {
-                    Text("No timeline cards for this day.").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
-                } else {
-                    ForEach(model.logbookCards) { card in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(card.title).font(Font.hq(.subheadline).weight(.medium))
-                                Spacer()
-                                if !card.category.isEmpty {
-                                    Text(card.category).font(Font.hq(.caption2)).foregroundStyle(Color.hqTint)
-                                }
-                            }
-                            if let s = card.startMs, let e = card.endMs {
-                                Text("\(formatTime(s)) – \(formatTime(e))\(card.appPrimary.map { " · \($0)" } ?? "")")
-                                    .font(Font.hq(.caption2))
-                                    .foregroundStyle(Color.hqLabel3)
-                            }
-                            if !card.summary.isEmpty {
-                                Text(card.summary).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
-                            }
-                            if !card.detail.isEmpty {
-                                Text(card.detail).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel3)
-                            }
-                            if let frameId = card.keyframeId, frameId > 0, model.canWrite {
-                                Button("View Keyframe") {
-                                    Task { await model.loadKeyframe(frameId, title: card.title) }
-                                }
-                                .font(Font.hq(.caption))
-                                .disabled(model.busy)
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(12)) {
+            head
+            if inSheet, let error = model.errorMessage {
+                OCNotice(error, tone: .bad)
+            }
+            HStack(alignment: .center, spacing: dp(8)) {
+                OCTabs([MeetingReaderTab.summary, .transcript], selection: $tab, identifier: "openclaw.meetings.reader.tabs") { $0.rawValue }
+                if !inSheet { MeetingDownloads(model: model, fullWidth: false) }
+            }
+            switch tab {
+            case .summary: MeetingSummaryTab(model: model)
+            case .transcript: MeetingTranscriptTab(model: model)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var head: some View {
+        VStack(alignment: .leading, spacing: dp(4)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                Text(row.title)
+                    .font(Font.hq(.title3).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                if row.active { OCChip("Live capture", tone: .bad, dot: true) }
+            }
+            Text(MeetingsText.line(row, range: true))
+                .font(Font.hq(.caption))
+                .foregroundStyle(Color.hqLabel2)
+                .fixedSize(horizontal: false, vertical: true)
+            if !row.participants.isEmpty {
+                Text(row.participants.joined(separator: ", "))
+                    .font(Font.hq(.caption))
+                    .foregroundStyle(Color.hqLabel2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct MeetingSummaryTab: View {
+    var model: OpenClawMeetingsLogbookModel
+
+    var body: some View {
+        OCNotice("Check the transcript before relying on decisions or action items.")
+        if model.readerSummaryMarkdown.isEmpty {
+            OCHint(model.readerLoading ? "Loading summary…" : "No saved summary preview is available.")
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                OCChip("Model-generated notes")
+                Spacer(minLength: 0)
+                if !model.readerSummarySource.isEmpty { OCHint(model.readerSummarySource) }
+            }
+            Text(LocalizedStringKey(model.readerSummaryMarkdown))
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if !model.readerDecisions.isEmpty { bullets("Decisions", model.readerDecisions) }
+        if !model.readerActionItems.isEmpty { bullets("Action items", model.readerActionItems) }
+        Button(model.busy ? "Summarizing…" : "Generate summary") {
+            Task { await model.summarizeReader() }
+        }
+        .ocButton()
+        .disabled(model.busy || !model.canWrite)
+        .accessibilityIdentifier("openclaw.meetings.reader.summarize")
+    }
+
+    private func bullets(_ title: String, _ items: [String]) -> some View {
+        VStack(alignment: .leading, spacing: dp(4)) {
+            Text(title)
+                .font(Font.hq(.footnote).weight(.semibold))
+                .foregroundStyle(Color.hqLabel)
+            ForEach(items, id: \.self) { item in
+                Text("• \(item)")
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct MeetingTranscriptTab: View {
+    @Bindable var model: OpenClawMeetingsLogbookModel
+
+    var body: some View {
+        OCFieldGroup("Search within this transcript") {
+            HStack(spacing: dp(8)) {
+                OCSearchField("", text: $model.readerUtteranceQuery)
+                    .submitLabel(.search)
+                    .onSubmit { Task { await model.loadReader(appendUtterances: false) } }
+                Button("Search") { Task { await model.loadReader(appendUtterances: false) } }
+                    .ocButton()
+            }
+        }
+        if !model.readerAppliedQuery.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+                OCHint("Matching utterances for “\(model.readerAppliedQuery)” across this transcript, loaded in pages.")
+                Button("Clear search") {
+                    model.readerUtteranceQuery = ""
+                    Task { await model.loadReader(appendUtterances: false) }
                 }
-            } header: { HQSectionLabel { Text("Timeline (\(model.logbookCards.count))") } }
+                .buttonStyle(.plain)
+                .font(Font.hq(.caption))
+                .foregroundStyle(OCColor.accentText)
+            }
+        }
+        if model.readerLoading && model.readerUtterances.isEmpty {
+            HStack(spacing: dp(8)) {
+                ProgressView()
+                Text("Loading transcript…").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+            }
+        } else if model.readerUtterances.isEmpty {
+            if !model.readerAppliedQuery.isEmpty {
+                OCHint("No utterances matched.")
+            } else if model.readerRow?.active == true {
+                OCHint("Waiting for speech…")
+            } else {
+                OCHint("No speech captured")
+            }
+        } else {
+            VStack(alignment: .leading, spacing: dp(10)) {
+                ForEach(Array(model.readerUtterances.enumerated()), id: \.element.id) { index, utterance in
+                    if index > 0 { OCDivider() }
+                    line(utterance)
+                }
+            }
+            if model.readerUtteranceCursor != nil {
+                Button("Load more lines") { Task { await model.loadReader(appendUtterances: true) } }
+                    .ocButton()
+                    .disabled(model.readerLoading)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("openclaw.meetings.reader.more")
+            }
         }
     }
 
-    private func formatMinutes(_ ms: Double) -> String {
-        let mins = Int(round(ms / 60_000.0))
-        if mins >= 60 { return "\(mins / 60)h \(mins % 60)m" }
+    private func line(_ utterance: OpenClawMeetingsLogbookModel.Utterance) -> some View {
+        VStack(alignment: .leading, spacing: dp(4)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+                Text(utterance.speaker)
+                    .font(Font.hq(.caption).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                if let started = utterance.startedAt {
+                    Text(MeetingsText.clock(started))
+                        .font(Font.hqSystem(.caption2, design: .monospaced))
+                        .foregroundStyle(Color.hqLabel3)
+                }
+            }
+            Text(marked(utterance.text))
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The line with each match of the search in the accent colour.
+    private func marked(_ text: String) -> AttributedString {
+        var out = AttributedString(text)
+        let query = model.readerAppliedQuery
+        guard !query.isEmpty else { return out }
+        let ink = OCColor.accentText
+        var from = out.startIndex
+        while from < out.endIndex, let found = out[from...].range(of: query, options: .caseInsensitive) {
+            out[found].swiftUI.foregroundColor = ink
+            from = found.upperBound
+        }
+        return out
+    }
+}
+
+// MARK: Logbook tab
+
+private enum LogbookText {
+    static func minutes(_ ms: Double) -> String {
+        let mins = Int((ms / 60_000.0).rounded())
+        if mins >= 60 { return "\(mins / 60)h \(String(format: "%02d", mins % 60))m" }
         return "\(mins)m"
     }
 
-    private func formatTime(_ ms: Double) -> String {
+    static func clock(_ ms: Double) -> String {
         Date(timeIntervalSince1970: ms / 1000.0).formatted(date: .omitted, time: .shortened)
+    }
+
+    /// The day `count` days from `day` ("yyyy-MM-dd"), or nil when `day` is not a date.
+    static func shift(_ day: String, by count: Int) -> String? {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        guard let start = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])),
+              let moved = calendar.date(byAdding: .day, value: count, to: start) else { return nil }
+        let made = calendar.dateComponents([.year, .month, .day], from: moved)
+        return String(format: "%04d-%02d-%02d", made.year ?? 0, made.month ?? 0, made.day ?? 0)
+    }
+
+    /// A steady pick from the theme's tones for a category's name (the web page hashes the name to a hue).
+    static func tone(_ category: String) -> OCTone {
+        var hash: Int32 = 0
+        for unit in category.lowercased().utf16 { hash = hash &* 31 &+ Int32(truncatingIfNeeded: unit) }
+        let tones: [OCTone] = [.accent, .ok, .warn, .bad, .neutral]
+        return tones[Int(hash.magnitude % UInt32(tones.count))]
+    }
+}
+
+private struct LogbookTabView: View {
+    @Bindable var model: OpenClawMeetingsLogbookModel
+    var wide: Bool
+
+    var body: some View {
+        switch model.logbookDiagnostic {
+        case .pluginDisabled:
+            LogbookSetupCard(symbol: nil, tone: .neutral, title: "Logbook Plugin Disabled",
+                             message: "Enable the bundled Logbook plugin to record screen timeline summaries, daily standups, and activity Q&A.",
+                             actionTitle: model.isAdmin ? (model.busy ? "Enabling…" : "Enable Logbook") : nil,
+                             actionDisabled: model.busy,
+                             note: "Needs operator.admin scope",
+                             action: { Task { await model.enableLogbookPlugin() } })
+        case .serviceNotRunning:
+            LogbookSetupCard(symbol: "pause.circle", tone: .warn, title: "Logbook Service Is Not Running",
+                             message: model.logbookError ?? "The Logbook plugin is enabled, but its background capture/analysis service is currently stopped on the gateway.")
+        case .noCaptureNode, .none:
+            if model.logbookDiagnostic == .noCaptureNode {
+                LogbookSetupCard(symbol: "exclamationmark.triangle", tone: .warn, title: "No macOS Capture Node Paired",
+                                 message: "Logbook screen capture requires a paired macOS node with screen.snapshot permitted (not blocked by gateway.nodes.commands.deny).")
+            } else if let error = model.logbookError {
+                OCNotice(error, tone: .bad)
+            }
+            LogbookDayBar(model: model)
+            LogbookStatusChips(model: model)
+            if wide {
+                HStack(alignment: .top, spacing: dp(16)) {
+                    VStack(alignment: .leading, spacing: dp(10)) { LogbookTimeline(model: model) }
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                    VStack(alignment: .leading, spacing: dp(12)) {
+                        LogbookGlanceCard(model: model, bars: true)
+                        LogbookStandupCard(model: model)
+                        LogbookAskCard(model: model)
+                    }
+                    .frame(width: dp(320))
+                }
+            } else {
+                LogbookGlanceCard(model: model, bars: false)
+                LogbookTimeline(model: model)
+                LogbookStandupCard(model: model)
+                LogbookAskCard(model: model)
+            }
+        }
+    }
+}
+
+/// A setup or blocked state as its own card: an icon, the name, what to do, and the way forward when there is one.
+private struct LogbookSetupCard: View {
+    var symbol: String?
+    var tone: OCTone
+    var title: String
+    var message: String
+    var actionTitle: String?
+    var actionDisabled = false
+    var note: String?
+    var action: (() -> Void)?
+
+    var body: some View {
+        OCCard(spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                if let symbol {
+                    Image(systemName: symbol).foregroundStyle(tone.color).accessibilityHidden(true)
+                }
+                Text(title)
+                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(message)
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel2)
+                .fixedSize(horizontal: false, vertical: true)
+            if actionTitle != nil || note != nil {
+                HStack(alignment: .center, spacing: dp(8)) {
+                    if let actionTitle, let action {
+                        Button(actionTitle, action: action)
+                            .ocButton(.primary)
+                            .disabled(actionDisabled)
+                    }
+                    Spacer(minLength: 0)
+                    if let note { OCHint(note) }
+                }
+            }
+        }
+    }
+}
+
+/// The day bar: previous / next day around the date (its menu lists the days with their card counts), Today when on
+/// an older day, then Pause / Resume and Analyze now.
+private struct LogbookDayBar: View {
+    @Bindable var model: OpenClawMeetingsLogbookModel
+
+    private var onToday: Bool {
+        model.logbookToday.isEmpty || model.selectedDay.isEmpty || model.selectedDay >= model.logbookToday
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: dp(8)) {
+                days
+                Spacer(minLength: dp(8))
+                actions
+            }
+            VStack(alignment: .leading, spacing: dp(8)) {
+                days
+                actions
+            }
+        }
+    }
+
+    private var days: some View {
+        HStack(spacing: dp(8)) {
+            Button { step(-1) } label: { Image(systemName: "chevron.left") }
+                .ocButton(.secondary, iconOnly: true)
+                .disabled(model.selectedDay.isEmpty)
+                .accessibilityLabel("Previous day")
+            Menu {
+                ForEach(model.logbookDays) { day in
+                    Button("\(day.day) (\(day.cards) cards)") { model.selectedDay = day.day }
+                }
+            } label: {
+                Text(model.selectedDay.isEmpty ? "Today" : model.selectedDay)
+                    .font(OCLook.mono)
+                    .foregroundStyle(Color.hqLabel)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .accessibilityLabel("Day")
+            .accessibilityValue(model.selectedDay)
+            .accessibilityIdentifier("openclaw.logbook.day")
+            Button { step(1) } label: { Image(systemName: "chevron.right") }
+                .ocButton(.secondary, iconOnly: true)
+                .disabled(onToday)
+                .accessibilityLabel("Next day")
+            if !onToday {
+                Button("Today") { model.selectedDay = model.logbookToday }
+                    .ocButton(.ghost)
+            }
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        if model.canWrite {
+            HStack(spacing: dp(8)) {
+                Button(model.logbookCapturePaused ? "Resume" : "Pause") {
+                    Task { await model.setCapturePaused(!model.logbookCapturePaused) }
+                }
+                .ocButton()
+                .disabled(model.busy)
+                .accessibilityIdentifier("openclaw.logbook.pause")
+                Button("Analyze now") { Task { await model.analyzeNow() } }
+                    .ocButton()
+                    .disabled(model.busy)
+                    .accessibilityIdentifier("openclaw.logbook.analyze")
+            }
+        }
+    }
+
+    private func step(_ count: Int) {
+        guard let next = LogbookText.shift(model.selectedDay, by: count) else { return }
+        if count > 0, !model.logbookToday.isEmpty, next > model.logbookToday { return }
+        model.selectedDay = next
+    }
+}
+
+/// Status chips, then the vision model and the last capture error as one caption line.
+private struct LogbookStatusChips: View {
+    var model: OpenClawMeetingsLogbookModel
+
+    private var captureText: String {
+        if model.logbookCapturePaused { return "Capture paused" }
+        guard model.logbookCaptureEnabled else { return "Capture off" }
+        if let seconds = model.logbookCaptureIntervalSeconds, seconds > 0 { return "Capturing every \(seconds)s" }
+        return "Capturing"
+    }
+
+    var body: some View {
+        let healthy = model.logbookCaptureEnabled && !model.logbookCapturePaused && model.logbookLastCaptureError == nil
+        VStack(alignment: .leading, spacing: dp(6)) {
+            OCChipFlow {
+                OCChip(captureText, tone: healthy ? .ok : .warn, dot: true)
+                if let node = model.logbookNodeName ?? model.logbookNodeId {
+                    OCChip(node, systemImage: "desktopcomputer")
+                }
+                if model.logbookPendingFrames > 0 {
+                    OCChip("\(model.logbookPendingFrames) frames queued")
+                }
+                if model.logbookAnalysisRunning { OCChip("Analyzing…", tone: .warn) }
+                if model.logbookLastCaptureError != nil { OCChip("Capture error", tone: .bad) }
+                if model.logbookStatusLoaded, model.logbookVisionModel == nil { OCChip("No vision model", tone: .warn) }
+            }
+            if let vision = model.logbookVisionModel {
+                HStack(alignment: .firstTextBaseline, spacing: dp(4)) {
+                    Text("Vision model:").font(Font.hq(.caption))
+                    Text(vision).font(Font.hqSystem(.caption, design: .monospaced)).textSelection(.enabled)
+                }
+                .foregroundStyle(Color.hqLabel2)
+            } else if model.logbookStatusLoaded {
+                OCHint("Set plugins.entries.logbook.config.visionModel or configure tools.media models.")
+            }
+            if let error = model.logbookLastCaptureError {
+                Text("Last capture error: \(error)")
+                    .font(Font.hq(.caption))
+                    .foregroundStyle(Color.hqRed)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityIdentifier("openclaw.logbook.status")
+    }
+}
+
+private struct LogbookTimeline: View {
+    var model: OpenClawMeetingsLogbookModel
+    @State var open: Set<String> = []
+
+    var body: some View {
+        OCLabel("Timeline", count: model.logbookCards.count)
+        if model.logbookCards.isEmpty {
+            OCCard {
+                OCEmpty("Nothing on the timeline yet.",
+                        message: "Logbook is collecting snapshots; cards appear after the first analysis batch completes.")
+            }
+        } else {
+            ForEach(model.logbookCards) { card in
+                LogbookTimelineCardView(model: model, card: card, open: open.contains(card.id)) {
+                    if open.contains(card.id) { open.remove(card.id) } else { open.insert(card.id) }
+                }
+            }
+        }
+    }
+}
+
+/// One stretch of the day: the time range, a stripe in the category's colour, the title and one line, then the
+/// category, app and length. Open, it shows the screen snapshot (tap for full size), the detail and distractions.
+private struct LogbookTimelineCardView: View {
+    var model: OpenClawMeetingsLogbookModel
+    var card: OpenClawMeetingsLogbookModel.LogbookCard
+    var open: Bool
+    var toggle: () -> Void
+
+    private var tone: OCTone { LogbookText.tone(card.category) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(10)) {
+            Button(action: toggle) { summary }
+                .ocPress()
+                .accessibilityValue(open ? "Open" : "Closed")
+            if open { detail }
+        }
+        .padding(dp(12))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .ocCardBack()
+    }
+
+    private var summary: some View {
+        HStack(alignment: .top, spacing: dp(10)) {
+            VStack(alignment: .leading, spacing: dp(2)) {
+                if let start = card.startMs { Text(LogbookText.clock(start)) }
+                if let end = card.endMs { Text(LogbookText.clock(end)) }
+            }
+            .font(Font.hqSystem(.caption2, design: .monospaced))
+            .foregroundStyle(Color.hqLabel2)
+            .frame(width: dp(58), alignment: .leading)
+            VStack(alignment: .leading, spacing: dp(2)) {
+                Text(card.title)
+                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                    .multilineTextAlignment(.leading)
+                if !card.summary.isEmpty {
+                    Text(card.summary)
+                        .font(Font.hq(.caption))
+                        .foregroundStyle(Color.hqLabel2)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(open ? nil : 2)
+                }
+            }
+            .padding(.leading, dp(12))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) {
+                RoundedRectangle(cornerRadius: dp(2), style: .continuous)
+                    .fill(tone == .neutral ? Color.hqLabel3 : tone.color)
+                    .frame(width: dp(3))
+            }
+            VStack(alignment: .trailing, spacing: dp(4)) {
+                if !card.category.isEmpty { OCChip(card.category.capitalized, tone: tone) }
+                if let app = card.appPrimary {
+                    Text(app).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
+                }
+                if let start = card.startMs, let end = card.endMs, end > start {
+                    Text(LogbookText.minutes(end - start))
+                        .font(Font.hqSystem(.caption2, design: .monospaced))
+                        .foregroundStyle(Color.hqLabel2)
+                }
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private var detail: some View {
+        HStack(alignment: .top, spacing: dp(10)) {
+            if let frameId = card.keyframeId, frameId > 0, model.canWrite {
+                Button {
+                    Task { await model.loadKeyframe(frameId, title: card.title) }
+                } label: {
+                    Image(systemName: "photo")
+                        .font(Font.hq(.title3))
+                        .foregroundStyle(Color.hqLabel2)
+                        .frame(width: dp(92), height: dp(60))
+                        .ocCardBack(.control, fill: OCColor.inset)
+                }
+                .buttonStyle(.plain)
+                .disabled(model.busy)
+                .accessibilityLabel("View screen snapshot")
+            }
+            VStack(alignment: .leading, spacing: dp(6)) {
+                if !card.detail.isEmpty {
+                    Text(card.detail)
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !card.distractions.isEmpty {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+                        OCLabel("Distractions")
+                        Text(card.distractions.joined(separator: " · "))
+                            .font(Font.hq(.caption))
+                            .foregroundStyle(Color.hqLabel2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if card.detail.isEmpty && card.distractions.isEmpty {
+                    OCHint("No more detail for this stretch.")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.leading, dp(68))
+    }
+}
+
+private struct LogbookBar: View {
+    var fraction: Double
+    var color: Color
+
+    var body: some View {
+        Capsule()
+            .fill(OCColor.inset)
+            .frame(height: dp(6))
+            .overlay(alignment: .leading) {
+                GeometryReader { box in
+                    Capsule().fill(color).frame(width: box.size.width * CGFloat(min(1, max(0, fraction))))
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+private struct LogbookGlanceCard: View {
+    var model: OpenClawMeetingsLogbookModel
+    /// A bar per category (the side column); one line of them on a phone.
+    var bars: Bool
+
+    var body: some View {
+        if let stats = model.logbookStats, stats.trackedMs > 0 {
+            let focus = max(0, stats.trackedMs - stats.distractionMs) / stats.trackedMs
+            OCCard {
+                Text("Day at a glance")
+                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                LogbookBar(fraction: focus, color: Color.hqGreen)
+                HStack {
+                    Text("\(Int((focus * 100).rounded()))% focus")
+                    Spacer(minLength: dp(8))
+                    Text("\(LogbookText.minutes(stats.trackedMs)) tracked")
+                }
+                .font(Font.hq(.caption))
+                .foregroundStyle(Color.hqLabel2)
+                if stats.distractionMs > 0 {
+                    OCHint("Distractions \(LogbookText.minutes(stats.distractionMs))")
+                }
+                categories(stats)
+                if !stats.apps.isEmpty {
+                    OCChipFlow {
+                        ForEach(stats.apps.prefix(6), id: \.domain) { app in
+                            OCChip(app.domain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func categories(_ stats: OpenClawMeetingsLogbookModel.LogbookStats) -> some View {
+        let top = Array(stats.categories.prefix(5))
+        if bars {
+            let most = max(1, top.map(\.ms).max() ?? 1)
+            ForEach(top, id: \.category) { item in
+                let tone = LogbookText.tone(item.category)
+                HStack(spacing: dp(8)) {
+                    Text(item.category.capitalized)
+                        .font(Font.hq(.caption))
+                        .foregroundStyle(Color.hqLabel)
+                        .lineLimit(1)
+                        .frame(width: dp(78), alignment: .leading)
+                    LogbookBar(fraction: item.ms / most, color: tone == .neutral ? Color.hqLabel3 : tone.color)
+                    Text(LogbookText.minutes(item.ms))
+                        .font(Font.hqSystem(.caption2, design: .monospaced))
+                        .foregroundStyle(Color.hqLabel2)
+                        .frame(width: dp(58), alignment: .trailing)
+                }
+            }
+        } else if !top.isEmpty {
+            Text(top.map { "\($0.category.capitalized) \(LogbookText.minutes($0.ms))" }.joined(separator: " · "))
+                .font(Font.hq(.caption))
+                .foregroundStyle(Color.hqLabel)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct LogbookStandupCard: View {
+    var model: OpenClawMeetingsLogbookModel
+
+    var body: some View {
+        OCCard {
+            HStack(alignment: .center, spacing: dp(8)) {
+                Text("Daily standup")
+                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                Spacer(minLength: 0)
+                if model.canWrite {
+                    Button(model.busy ? "Generating…" : (model.standupText.isEmpty ? "Generate" : "Regenerate")) {
+                        Task { await model.regenerateStandup() }
+                    }
+                    .ocButton()
+                    .disabled(model.busy)
+                    .accessibilityIdentifier("openclaw.logbook.standup")
+                }
+            }
+            if model.standupText.isEmpty {
+                OCHint("Turn today's timeline into a ready-to-paste standup update.")
+            } else {
+                Text(LocalizedStringKey(model.standupText))
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct LogbookAskCard: View {
+    @Bindable var model: OpenClawMeetingsLogbookModel
+
+    private var canAsk: Bool {
+        !model.busy && model.canWrite && !model.askDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        OCCard {
+            Text("Ask your day")
+                .font(Font.hq(.subheadline).weight(.semibold))
+                .foregroundStyle(Color.hqLabel)
+            HStack(spacing: dp(8)) {
+                TextField("When did I review the gateway PR?", text: $model.askDraft)
+                    .ocField()
+                    .submitLabel(.send)
+                    .onSubmit { if canAsk { Task { await model.askLogbook() } } }
+                    .accessibilityIdentifier("openclaw.logbook.ask")
+                Button("Ask") { Task { await model.askLogbook() } }
+                    .ocButton()
+                    .disabled(!canAsk)
+            }
+            if !model.askAnswer.isEmpty {
+                Text(model.askAnswer)
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct LogbookKeyframeSheet: View {
+    var model: OpenClawMeetingsLogbookModel
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let image = model.previewKeyframeImage {
+                    ScrollView([.horizontal, .vertical]) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .padding(dp(12))
+                            .accessibilityLabel("Screen snapshot from this activity")
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(OCColor.page.ignoresSafeArea())
+            .navigationTitle(model.previewKeyframeTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { model.showKeyframeSheet = false }
+                }
+            }
+        }
     }
 }

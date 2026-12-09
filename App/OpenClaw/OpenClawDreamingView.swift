@@ -15,6 +15,7 @@ enum OpenClawDreamingScreen {
     ) -> UIViewController {
         let model = OpenClawDreamingModel(client: client, account: account, bots: bots, initialAgentId: initialAgentId)
         let page = MorePageController(title: "Dreaming", identifier: "openclaw.dreaming.page", OpenClawDreamingView(model: model))
+        model.host = page
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.load() } }
         page.onAppear = { [weak model] in Task { await model?.load() } }
@@ -52,6 +53,8 @@ final class OpenClawDreamingModel {
 
     @ObservationIgnored let client: any GatewayClient
     @ObservationIgnored let account: GatewayAccount
+    /// The page's controller, to push Memory Wiki from the "Schedule, activity, engine health" row.
+    @ObservationIgnored weak var host: UIViewController?
     let bots: [Bot]
 
     var subTab: SubTab = .scene
@@ -156,48 +159,101 @@ final class OpenClawDreamingModel {
         (dreaming?.shortTermEntries ?? []).filter { $0.groundedCount > 0 }
     }
 
-    var heroState: (title: String, subtitle: String, tint: Color, symbol: String) {
-        if memorySlot.isOff {
-            return ("Memory engine off", "Memory slot is set to \"none\" in gateway config.", Color.hqLabel2, "moon.zzz")
+    /// The picked agent's name as the picker shows it.
+    var selectedAgentLabel: String {
+        agentChoices.first(where: { $0.id == selectedAgentId })?.label ?? selectedAgentId
+    }
+
+    /// The picked agent's bot, for its face in the night scene (a system agent has none).
+    var selectedBot: Bot? { bots.first(where: { $0.id == selectedAgentId }) }
+
+    /// Dreaming runs: the switch is on and a memory engine is set.
+    var dreamingActive: Bool { dreamingEnabled && !memorySlot.isOff }
+
+    /// The one grey line under the scene's state: what was promoted and when the next sweep runs.
+    func sceneLine(wide: Bool) -> String {
+        if memorySlot.isOff { return "Memory engine is off" }
+        guard let d = dreaming else {
+            if loading && status == nil { return "Checking \(selectedAgentLabel)'s dream cycle…" }
+            return dreamingEnabled ? "Waiting for the first sweep" : "Turn dreaming on to tidy memory overnight"
         }
-        if loading && status == nil {
-            return ("Waking memory…", "Checking \(selectedAgentId)'s memory engine and dream cycle.", Color.hqLabel2, "moon.zzz")
+        var parts = ["\(d.promotedToday) promoted"]
+        if d.enabled {
+            if let next = Self.formatEpochTime(d.sharedNextRunAtMs) {
+                parts.append("next sweep \(next)")
+            } else {
+                parts.append(d.sharedManagedCronPresent ? "sweep scheduled" : "no sweep scheduled")
+            }
+            if wide { parts.append(d.timezone ?? "Gateway local timezone") }
         }
+        return parts.joined(separator: " · ")
+    }
+
+    /// What the Next dream sweep row shows at its right.
+    var nextSweepValue: String {
+        guard let d = dreaming else { return dreamingEnabled ? "Not loaded" : "Off" }
+        if let next = Self.formatEpochTime(d.sharedNextRunAtMs) { return next }
+        if !d.enabled { return "Off" }
+        return d.sharedManagedCronPresent ? "Scheduled" : "Not scheduled"
+    }
+
+    /// The schedule and its timezone, under the Next dream sweep row's name.
+    var nextSweepNote: String {
+        let zone = dreaming?.timezone ?? "Gateway local timezone"
+        if let cron = dreaming?.sharedCron, !cron.isEmpty { return "\(cron) · \(zone)" }
+        return zone
+    }
+
+    /// A problem with the memory engine or the dream store, shown as a strip under the tabs. The full engine facts
+    /// are on Memory Wiki › Overview.
+    var healthNotice: (text: String, tone: OCTone)? {
+        if memorySlot.isOff { return nil }
         switch status {
         case .noSearchRuntime(_, let err):
-            return ("No search runtime", err ?? "No memory search runtime is registered for this agent.", Color.hqOrange, "exclamationmark.triangle.fill")
+            return ("No search runtime. " + (err ?? "No memory search runtime is registered for this agent."), .warn)
         case .probeError(_, let msg):
-            return ("Memory needs attention", msg, Color.hqOrange, "exclamationmark.triangle.fill")
+            return ("Memory needs attention. \(msg)", .warn)
         case .providerRuntime(let pr):
             switch pr.healthStatus {
-            case "ready":
-                let sub = pr.healthMessage ?? (pr.provider.isEmpty ? "Provider-runtime memory ready." : "\(pr.provider) runtime ready.")
-                return ("Memory is awake", sub, Color.hqGreen, "moon.stars.fill")
-            case "degraded":
-                return ("Memory degraded", pr.healthMessage ?? "\(pr.provider) reported degraded health.", Color.hqOrange, "exclamationmark.triangle.fill")
-            default:
-                return ("Memory unavailable", pr.healthMessage ?? "\(pr.provider) runtime unavailable.", Color.hqRed, "xmark.octagon.fill")
+            case "ready": return nil
+            case "degraded": return ("Memory degraded. " + (pr.healthMessage ?? "\(pr.provider) reported degraded health."), .warn)
+            default: return ("Memory unavailable. " + (pr.healthMessage ?? "\(pr.provider) runtime unavailable."), .bad)
             }
         case .builtIn(let b):
             if b.hasEmbeddingFailure {
-                return ("Memory needs attention", b.embeddingError ?? "Embedding readiness probe failed.", Color.hqOrange, "exclamationmark.triangle.fill")
+                return ("Memory needs attention. " + (b.embeddingError ?? "Embedding readiness probe failed."), .warn)
             }
-            if let storeErr = b.dreaming?.storeError {
-                return ("Dream store warning", storeErr, Color.hqOrange, "exclamationmark.triangle.fill")
-            }
-            if dreamingEnabled {
-                let parts = [
-                    b.provider.isEmpty ? nil : b.provider,
-                    b.dreaming?.sharedCron,
-                    b.dreaming?.timezone,
-                ].compactMap { $0 }.filter { !$0.isEmpty }
-                return ("Memory is awake", parts.isEmpty ? "Dreaming cycle active." : parts.joined(separator: " · "), Color.hqGreen, "moon.stars.fill")
-            }
-            return ("Memory is hibernating", "Turn on Dreaming to consolidate short-term memories into long-term knowledge.", Color.hqLabel2, "moon.zzz.fill")
+            if let storeErr = b.dreaming?.storeError { return ("Dream store warning. \(storeErr)", .warn) }
+            if let phaseErr = b.dreaming?.phaseSignalError { return (phaseErr, .warn) }
+            return nil
         case nil:
-            return ("Memory status unavailable", "Pull to refresh to check this agent.", Color.hqLabel2, "moon.zzz")
+            return nil
         }
     }
+
+    /// Opens Memory Wiki (its Overview holds the schedule, activity and engine health cards) for the picked agent.
+    func openMemoryOverview() {
+        let vc = OpenClawMemoryWikiScreen.make(client: client, account: account, bots: bots, initialAgentId: selectedAgentId)
+        host?.navigationController?.pushViewController(vc, animated: true)
+    }
+
+    // MARK: Settings drafts
+
+    /// Every draft in one line, to tell whether the sheet holds a change.
+    var draftSignature: String {
+        [
+            draftFrequency, draftTimezone, draftModel, String(draftVerboseLogging), draftStorageMode, String(draftSeparateReports),
+            String(draftLightEnabled), draftLightLookbackDays, draftLightLimit,
+            String(draftDeepEnabled), draftDeepLimit, draftDeepMinScore, draftDeepMinRecallCount, draftDeepMinUniqueQueries,
+            draftDeepRecencyHalfLifeDays, draftDeepMaxAgeDays,
+            String(draftRemEnabled), draftRemLookbackDays, draftRemLimit, draftRemMinPatternStrength,
+        ].joined(separator: "\u{1F}")
+    }
+
+    /// The drafts as the gateway last gave them.
+    var loadedDraftSignature = ""
+
+    var settingsChanged: Bool { draftSignature != loadedDraftSignature }
 
     // MARK: Loading
 
@@ -302,7 +358,18 @@ final class OpenClawDreamingModel {
         if let cfgEnabled = dreamCfg?["enabled"]?.bool, status == nil || status?.isProviderRuntime == true {
             dreamingEnabled = cfgEnabled
         }
-        populateSettingsDrafts(from: dreamCfg)
+        lastDreamConfig = dreamCfg
+        // An open sheet keeps what the person typed; a reload under it (a live config event) must not wipe it.
+        if !showingSettings { populateSettingsDrafts(from: dreamCfg) }
+    }
+
+    /// The `dreaming` config as last loaded, so a cancelled sheet can drop its edits.
+    @ObservationIgnored private var lastDreamConfig: JSONValue?
+
+    /// Drops unsaved edits when the settings sheet closes without saving.
+    func discardSettingsDrafts() {
+        guard settingsChanged else { return }
+        populateSettingsDrafts(from: lastDreamConfig)
     }
 
     private func populateSettingsDrafts(from dreamCfg: JSONValue?) {
@@ -333,6 +400,7 @@ final class OpenClawDreamingModel {
         draftRemLookbackDays = rem?["lookbackDays"]?.int.map(String.init) ?? ""
         draftRemLimit = rem?["limit"]?.int.map(String.init) ?? ""
         draftRemMinPatternStrength = rem?["minPatternStrength"]?.double.map { Self.formatDecimal($0) } ?? ""
+        loadedDraftSignature = draftSignature
     }
 
     // MARK: Global Toggle (Optimistic + Rollback + Multi-Agent Confirmation)
@@ -516,6 +584,13 @@ final class OpenClawDreamingModel {
         return fmt.localizedString(for: date, relativeTo: Date())
     }
 
+    /// A sweep's time of day ("3:00 AM"), from seconds or milliseconds.
+    static func formatEpochTime(_ raw: Double?) -> String? {
+        guard let raw, raw > 0 else { return nil }
+        let secs = raw > 10_000_000_000 ? raw / 1000.0 : raw
+        return Date(timeIntervalSince1970: secs).formatted(date: .omitted, time: .shortened)
+    }
+
     private static func formatDecimal(_ v: Double) -> String {
         String(format: "%.2f", v).replacingOccurrences(of: "\\.?0+$", with: "", options: .regularExpression)
     }
@@ -533,102 +608,51 @@ final class OpenClawDreamingModel {
     }
 }
 
+// MARK: - Page
+
+/// [openclaw-look] The Dreaming page, laid out once from the look kit: the agent and the on/off pill, then Scene |
+/// Diary | Advanced. The schedule, activity and engine health cards live once, on Memory Wiki › Overview.
 struct OpenClawDreamingView: View {
     @Bindable var model: OpenClawDreamingModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private var wide: Bool { sizeClass == .regular }
 
     var body: some View {
-        List {
-            if model.agentChoices.count > 1 {
-                Section {
-                    Picker("Agent", selection: $model.selectedAgentId) {
-                        ForEach(model.agentChoices) { choice in
-                            Text(choice.label).tag(choice.id)
-                        }
-                    }
-                    .font(Font.hq(.body))
-                    .onChange(of: model.selectedAgentId) { _, _ in
-                        Task { await model.load() }
-                    }
-                }
-            }
-
-            Section {
-                HQSegmentedPicker(
-                    "Section",
-                    options: OpenClawDreamingModel.SubTab.allCases.map { ($0.rawValue, $0) },
-                    selection: $model.subTab
-                )
-                .labelsHidden()
-            }
-
-            if let banner = model.banner {
-                Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.hqGreen)
-                            Text(banner).font(Font.hq(.footnote))
-                        }
-                        if let archive = model.archiveDirToCopy {
-                            Button {
-                                UIPasteboard.general.string = archive
-                            } label: {
-                                Label("Copy Archive Path", systemImage: "doc.on.doc")
-                                    .font(Font.hq(.caption))
-                            }
-                        }
-                    }
-                }
-            }
-
-            if let err = model.errorMessage {
-                Section {
-                    Label(err, systemImage: "exclamationmark.triangle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqRed)
-                }
-            }
-
-            switch model.subTab {
-            case .scene:
-                sceneSections
-            case .diary:
-                diarySections
-            case .advanced:
-                advancedSections
-            }
-        }
-        .listStyle(.insetGrouped)
-        .hqGroupedPage()
+        OCPage(
+            wide ? "Dreaming" : nil,
+            subtitle: wide ? "How the bots tidy their memory overnight." : nil,
+            actions: { if wide { headControls } },
+            content: { pageContent }
+        )
         .refreshable { await model.load() }
+        .onChange(of: model.selectedAgentId) { _, _ in
+            Task { await model.load() }
+        }
         .onOpenClawEvents(client: model.client, matching: ["config.changed", "plugins.changed", "cron"]) { _ in
             await model.load()
         }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    Task { await model.load() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .disabled(model.loading)
+            if !wide {
+                ToolbarItem(placement: .primaryAction) { refreshButton }
             }
         }
         .alert(
-            model.pendingToggleTarget == true ? "Enable Dreaming Globally?" : "Pause Dreaming Globally?",
+            model.pendingToggleTarget == true ? "Turn On Dreaming for All Agents" : "Turn Off Dreaming for All Agents",
             isPresented: Binding(
                 get: { model.pendingToggleTarget != nil },
                 set: { if !$0 { model.pendingToggleTarget = nil } }
             )
         ) {
             Button("Cancel", role: .cancel) { model.pendingToggleTarget = nil }
-            Button(model.pendingToggleTarget == true ? "Enable for All Agents" : "Pause for All Agents") {
+            Button(model.pendingToggleTarget == true ? "Turn On" : "Turn Off") {
                 if let target = model.pendingToggleTarget {
                     model.pendingToggleTarget = nil
                     Task { await model.confirmDreamingToggle(target) }
                 }
             }
         } message: {
-            Text("Dreaming is configured at the gateway memory-engine level. Changing it applies to every agent sharing this memory plugin.")
+            Text("Dreaming is a global setting; it is not scoped to this agent. It is set on the gateway's memory engine, so changing it applies to every agent that shares this memory plugin.")
         }
         .alert(
             model.pendingDoctorAction?.title ?? "Confirm Action",
@@ -652,482 +676,908 @@ struct OpenClawDreamingView: View {
         }
     }
 
-    // MARK: Scene Tab
-
-    @ViewBuilder private var sceneSections: some View {
-        Section {
-            let hero = model.heroState
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: hero.symbol)
-                    .font(Font.hqSystem(.title2))
-                    .foregroundStyle(hero.tint)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(hero.title).font(Font.hq(.headline))
-                    Text(hero.subtitle).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
-                }
-            }
-            .padding(.vertical, 4)
-
-            Toggle("Enable Dreaming (All Agents)", isOn: Binding(
-                get: { model.dreamingEnabled },
-                set: { next in model.pendingToggleTarget = next }
-            ))
-            .disabled(model.busy || model.memorySlot.isOff || !model.isAdmin || !model.dreamingSchemaSupported)
-
-            if !model.dreamingSchemaSupported && !model.memorySlot.isOff {
-                Text("The active memory plugin (\(model.memorySlot.pluginId ?? "")) does not declare a `dreaming` configuration section.")
-                    .font(Font.hq(.caption))
-                    .foregroundStyle(Color.hqLabel2)
-            } else if !model.isAdmin {
-                Text("Requires `operator.admin` scope to toggle or configure Dreaming.")
-                    .font(Font.hq(.caption))
-                    .foregroundStyle(Color.hqLabel2)
+    @ViewBuilder private var pageContent: some View {
+        if !wide {
+            HStack(spacing: dp(8)) {
+                if model.agentChoices.count > 1 { agentMenu }
+                Spacer(minLength: 0)
+                dreamingPill
             }
         }
+        OCTabs(OpenClawDreamingModel.SubTab.allCases, selection: $model.subTab, identifier: "openclaw.dreaming.tabs") {
+            $0.rawValue
+        }
+        notices
+        switch model.subTab {
+        case .scene: sceneTab
+        case .diary: diaryTab
+        case .advanced: advancedTab
+        }
+    }
 
-        if let d = model.dreaming {
-            Section {
-                LabeledContent("Promoted Today", value: "\(d.promotedToday)")
-                LabeledContent("Promoted Total", value: "\(d.promotedTotal)")
-                LabeledContent("Waiting Short-Term", value: "\(d.shortTermCount)")
-                LabeledContent("Phase Signals", value: "\(d.phaseSignalCount)")
-                LabeledContent("Light / REM Hits", value: "\(d.lightPhaseHitCount) / \(d.remPhaseHitCount)")
-                LabeledContent("Signals (Recall · Daily · Grounded)", value: "\(d.recallSignalCount) · \(d.dailySignalCount) · \(d.groundedSignalCount)")
-                if let last = d.lastPromotedAt {
-                    LabeledContent("Last Promoted", value: last)
+    // MARK: Head
+
+    @ViewBuilder private var headControls: some View {
+        if model.agentChoices.count > 1 { agentMenu }
+        dreamingPill
+        refreshButton.ocButton(.secondary, iconOnly: true)
+    }
+
+    private var refreshButton: some View {
+        Button {
+            Task { await model.load() }
+        } label: {
+            Image(systemName: "arrow.clockwise")
+        }
+        .disabled(model.loading)
+        .accessibilityLabel("Refresh")
+        .accessibilityIdentifier("openclaw.dreaming.refresh")
+    }
+
+    private var agentMenu: some View {
+        Menu {
+            Picker("Agent", selection: $model.selectedAgentId) {
+                ForEach(model.agentChoices) { choice in
+                    Text(choice.label).tag(choice.id)
                 }
-                if let phaseErr = d.phaseSignalError {
-                    Label(phaseErr, systemImage: "exclamationmark.triangle.fill")
-                        .font(Font.hq(.caption))
-                        .foregroundStyle(Color.hqOrange)
-                }
-            } header: {
-                HQSectionLabel { Text("Dreaming Activity") }
             }
+        } label: {
+            OCMenuLabel(text: model.selectedAgentLabel, systemImage: "person.crop.circle")
+        }
+        .accessibilityLabel("Agent")
+        .accessibilityValue(model.selectedAgentLabel)
+        .accessibilityIdentifier("openclaw.dreaming.agent")
+    }
 
-            if !d.phases.isEmpty {
-                Section {
-                    if let next = OpenClawDreamingModel.formatEpochRelative(d.sharedNextRunAtMs) {
-                        LabeledContent("Next Dream Sweep", value: next)
-                    } else if d.enabled {
-                        LabeledContent("Next Dream Sweep", value: d.sharedManagedCronPresent ? "Scheduled" : "Not scheduled")
+    /// The on/off switch as the head's pill: it asks before it changes anything, since the setting is global.
+    private var dreamingPill: some View {
+        Button {
+            model.pendingToggleTarget = !model.dreamingEnabled
+        } label: {
+            DreamStatePill(on: model.dreamingActive)
+        }
+        .buttonStyle(.plain)
+        .disabled(model.busy || model.memorySlot.isOff || !model.isAdmin || !model.dreamingSchemaSupported)
+        .accessibilityLabel("Dreaming")
+        .accessibilityValue(model.dreamingActive ? "On" : "Off")
+        .accessibilityHint("Turns dreaming on or off for all agents")
+        .accessibilityIdentifier("openclaw.dreaming.toggle")
+    }
+
+    // MARK: Notices
+
+    @ViewBuilder private var notices: some View {
+        if let banner = model.banner {
+            OCNotice(banner, tone: .ok) {
+                if let archive = model.archiveDirToCopy {
+                    Button {
+                        UIPasteboard.general.string = archive
+                    } label: {
+                        Label("Copy archive path", systemImage: "doc.on.doc")
                     }
-                    if let cron = d.sharedCron {
-                        LabeledContent("Schedule") {
-                            Text(cron).font(Font.hqSystem(.footnote, design: .monospaced)).foregroundStyle(Color.hqLabel2)
-                        }
-                    }
-                    if let tz = d.timezone {
-                        LabeledContent("Timezone", value: tz)
-                    }
-                    ForEach(d.phases) { phase in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text("\(phase.title) Phase").font(Font.hq(.body).weight(.medium))
-                                Spacer()
-                                Text(phase.statusLabel)
-                                    .font(Font.hq(.caption).weight(.semibold))
-                                    .foregroundStyle(phase.enabled && phase.managedCronPresent ? Color.hqGreen : (phase.enabled ? Color.hqOrange : Color.hqLabel2))
-                            }
-                            let details = phaseParameterSummary(phase)
-                            if !details.isEmpty {
-                                Text(details).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                } header: {
-                    HQSectionLabel { Text("Dream Schedule & Phases") }
+                    .ocButton(.ghost)
                 }
             }
         }
-
-        Section {
-            switch model.status {
-            case .providerRuntime(let pr):
-                LabeledContent("Backend", value: pr.provider.isEmpty ? "Provider Runtime" : pr.provider)
-                LabeledContent("Health") {
-                    Text(pr.healthStatus.capitalized)
-                        .foregroundStyle(pr.healthStatus == "ready" ? Color.hqGreen : (pr.healthStatus == "degraded" ? Color.hqOrange : Color.hqRed))
-                }
-                if let msg = pr.healthMessage {
-                    Text(msg).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                }
-            case .builtIn(let b):
-                LabeledContent("Engine Slot", value: model.memorySlot.pluginId ?? "Off")
-                LabeledContent("Provider", value: b.provider.isEmpty ? "Unknown" : b.provider)
-                LabeledContent("Embeddings") {
-                    if !b.embeddingChecked {
-                        Text("Not checked").foregroundStyle(Color.hqLabel2)
-                    } else if b.embeddingOK == true {
-                        Text(b.embeddingCached ? "Healthy (cached)" : "Healthy").foregroundStyle(Color.hqGreen)
-                    } else {
-                        Text("Unavailable").foregroundStyle(Color.hqOrange)
-                    }
-                }
-                if b.hasEmbeddingFailure, let err = b.embeddingError {
-                    Text(err).font(Font.hq(.caption)).foregroundStyle(Color.hqOrange)
-                }
-                if let rt = b.embeddingRuntime {
-                    if !rt.summaryLine.isEmpty {
-                        LabeledContent("Runtime", value: rt.summaryLine)
-                    }
-                    if let loadErr = rt.loadError {
-                        Text(loadErr).font(Font.hq(.caption)).foregroundStyle(Color.hqOrange)
-                    }
-                }
-                // Only built-in backends honor `probe: true` (`respondProviderMemoryStatus` ignores `probe`).
-                Button {
-                    Task { await model.load(probeEmbeddings: true) }
-                } label: {
-                    Label(model.probing ? "Probing Embeddings…" : "Test Embeddings", systemImage: "stethoscope")
-                }
-                .disabled(model.probing || model.loading)
-            case .noSearchRuntime(_, let err):
-                LabeledContent("Status", value: "No Search Runtime")
-                if let err { Text(err).font(Font.hq(.caption)).foregroundStyle(Color.hqOrange) }
-            case .probeError(_, let msg):
-                LabeledContent("Status", value: "Probe Error")
-                Text(msg).font(Font.hq(.caption)).foregroundStyle(Color.hqOrange)
-            case nil:
-                Text("Not loaded yet.").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
-            }
-        } header: {
-            HQSectionLabel { Text("Engine Health") }
+        if let err = model.errorMessage {
+            OCNotice(err, tone: .bad)
         }
+        if model.memorySlot.isOff {
+            OCNotice("Memory engine is Off. Choose an engine in Settings to enable dreaming.")
+        } else if !model.dreamingSchemaSupported {
+            OCNotice("The active memory plugin (\(model.memorySlot.pluginId ?? "")) has no dreaming settings.", tone: .warn)
+        } else if !model.isAdmin {
+            OCNotice("Turning dreaming on or off, and changing its settings, needs admin access (operator.admin).", tone: .warn)
+        }
+        if let health = model.healthNotice {
+            OCNotice(health.text, tone: health.tone)
+        }
+    }
 
-        if model.dreamingSchemaSupported && !model.memorySlot.isOff {
-            Section {
-                Button {
-                    model.showingSettings = true
-                } label: {
-                    Label("Dreaming Schedule, Storage & Phase Tuning…", systemImage: "slider.horizontal.3")
+    // MARK: Scene tab
+
+    @ViewBuilder private var sceneTab: some View {
+        DreamSceneView(
+            active: model.dreamingActive,
+            bot: model.selectedBot,
+            agentLabel: model.selectedAgentLabel,
+            line: model.sceneLine(wide: wide),
+            phases: scenePhases,
+            wide: wide
+        )
+        OCSection("Dreaming status") {
+            if wide {
+                // Three cards of one height side by side, as on the Mac sheet.
+                HStack(alignment: .top, spacing: dp(12)) {
+                    OCRows { nextSweepRow.frame(maxHeight: .infinity) }
+                    OCRows { memoryOverviewRow.frame(maxHeight: .infinity) }
+                    if showsSettingsRow { OCRows { settingsRow.frame(maxHeight: .infinity) } }
                 }
-                .disabled(!model.isAdmin || model.busy)
-            } header: {
-                HQSectionLabel { Text("Configuration") }
+                .fixedSize(horizontal: false, vertical: true)
+            } else {
+                OCRows {
+                    nextSweepRow
+                    memoryOverviewRow
+                    if showsSettingsRow { settingsRow }
+                }
             }
         }
     }
 
-    // MARK: Diary Tab
-
-    @ViewBuilder private var diarySections: some View {
-        Section {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(model.diaryPath).font(Font.hqSystem(.subheadline, design: .monospaced))
-                    if let updated = OpenClawDreamingModel.formatEpochRelative(model.diaryUpdatedAtMs) {
-                        Text("Updated \(updated)").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                    }
-                }
-                Spacer()
-                Button("Reload") { Task { await model.loadDiary() } }
-                    .font(Font.hq(.caption))
-            }
-            if !model.diaryEntries.isEmpty {
-                Toggle("Show Raw Markdown", isOn: $model.showRawDiary)
-                    .font(Font.hq(.subheadline))
-            }
+    private var scenePhases: [DreamScenePhase] {
+        (model.dreaming?.phases ?? []).map { phase in
+            let on = phase.enabled && model.dreamingActive
+            let time = OpenClawDreamingModel.formatEpochTime(phase.nextRunAtMs)
+            let word = on ? (time ?? (phase.managedCronPresent ? "scheduled" : "not scheduled")) : "off"
+            return DreamScenePhase(id: phase.id, title: phase.title, value: word, on: on, scheduled: phase.managedCronPresent)
         }
+    }
 
-        if !model.diaryFound || model.diaryRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            Section {
-                Text("No dream diary entries yet for \(model.selectedAgentId). Run Backfill Dream Diary in Advanced to generate entries from daily workspace notes.")
-                    .font(Font.hq(.subheadline))
-                    .foregroundStyle(Color.hqLabel2)
-            }
-        } else if model.showRawDiary || model.diaryEntries.isEmpty {
-            Section {
-                Text(model.diaryRaw)
-                    .font(Font.hqSystem(.footnote, design: .monospaced))
-                    .textSelection(.enabled)
+    private var showsSettingsRow: Bool { model.dreamingSchemaSupported && !model.memorySlot.isOff }
+
+    private var nextSweepRow: some View {
+        OCRow("Next dream sweep", subtitle: model.nextSweepNote, value: model.nextSweepValue, leading: {
+            OCRowIcon(systemName: "clock")
+        })
+        .accessibilityElement(children: .combine)
+    }
+
+    private var memoryOverviewRow: some View {
+        Button {
+            model.openMemoryOverview()
+        } label: {
+            OCRow("Schedule, activity, engine health", subtitle: "Shown once, on Memory Wiki › Overview", chevron: true, leading: {
+                OCRowIcon(systemName: "book.closed")
+            })
+        }
+        .ocPress()
+        .accessibilityIdentifier("openclaw.dreaming.memory-overview")
+    }
+
+    private var settingsRow: some View {
+        Button {
+            model.showingSettings = true
+        } label: {
+            OCRow("Dreaming settings", subtitle: "Schedule, storage and phase tuning", chevron: true, leading: {
+                OCRowIcon(systemName: "slider.horizontal.3")
+            })
+        }
+        .ocPress()
+        .disabled(model.busy)
+        .accessibilityIdentifier("openclaw.dreaming.settings")
+    }
+
+    // MARK: Diary tab
+
+    private var diaryIsEmpty: Bool {
+        !model.diaryFound || model.diaryRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var activeDiaryEntry: OpenClawDreamDiaryEntry? {
+        model.diaryEntries.first(where: { $0.id == model.selectedDiaryEntryId }) ?? model.diaryEntries.first
+    }
+
+    @ViewBuilder private var diaryTab: some View {
+        diaryHead
+        if diaryIsEmpty {
+            diaryEmpty
+        } else if model.diaryEntries.isEmpty {
+            OCCode(model.diaryRaw)
+        } else if wide {
+            HStack(alignment: .top, spacing: dp(16)) {
+                VStack(alignment: .leading, spacing: dp(8)) {
+                    OCLabel("Entries", count: model.diaryEntries.count)
+                    diaryDayList
+                    rawToggle
+                }
+                .frame(width: dp(230))
+                diaryReading
             }
         } else {
-            Section {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(model.diaryEntries) { entry in
-                            let selected = entry.id == model.selectedDiaryEntryId
-                            Button(entry.dateLabel) {
-                                model.selectedDiaryEntryId = entry.id
-                            }
-                            .font(Font.hq(.caption).weight(selected ? .semibold : .regular))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(selected ? Color.hqTint.opacity(0.18) : Color.hqFill3)
-                            .foregroundStyle(selected ? Color.hqTint : Color.hqLabel)
-                            .clipShape(Capsule())
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-                if let active = model.diaryEntries.first(where: { $0.id == model.selectedDiaryEntryId }) ?? model.diaryEntries.first {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(active.dateLabel)
-                            .font(Font.hq(.headline))
-                        if let attr = try? AttributedString(markdown: active.bodyMarkdown, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
-                            Text(attr)
-                                .font(Font.hq(.subheadline))
-                                .textSelection(.enabled)
-                        } else {
-                            Text(active.bodyMarkdown)
-                                .font(Font.hq(.subheadline))
-                                .textSelection(.enabled)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-            } header: {
-                HQSectionLabel { Text("Diary Entries (\(model.diaryEntries.count))") }
-            }
+            diaryDayChips
+            rawToggle
+            diaryReading
         }
     }
 
-    // MARK: Advanced Tab
-
-    @ViewBuilder private var advancedSections: some View {
-        if let d = model.dreaming {
-            Section {
-                Text("\(model.stagedDailyEntries.count) from daily log · \(d.shortTermCount) waiting · \(d.promotedToday) promoted today")
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(Color.hqLabel2)
-            }
-        }
-
-        Section {
-            if !model.canWriteDoctor {
-                Text("Requires `operator.write` scope to run Dreaming maintenance actions.")
-                    .font(Font.hq(.caption))
-                    .foregroundStyle(Color.hqLabel2)
-            }
-
-            Button {
-                Task { await model.runDoctorAction("doctor.memory.backfillDreamDiary", label: "Backfill Dream Diary") }
-            } label: {
-                Label("Backfill Dream Diary", systemImage: "arrow.triangle.2.circlepath")
-            }
-            .disabled(model.busy || !model.canWriteDoctor)
-
-            Button {
-                model.pendingDoctorAction = .init(
-                    method: "doctor.memory.dedupeDreamDiary",
-                    title: "Deduplicate Dream Diary",
-                    message: "Remove duplicate entries from \(model.selectedAgentId)'s \(model.diaryPath)?",
-                    destructive: false
-                )
-            } label: {
-                Label("Deduplicate Dream Diary", systemImage: "line.3.horizontal.decrease.circle")
-            }
-            .disabled(model.busy || !model.canWriteDoctor)
-
-            Button {
-                model.pendingDoctorAction = .init(
-                    method: "doctor.memory.repairDreamingArtifacts",
-                    title: "Repair Dreaming Artifacts",
-                    message: "Archive corrupted dreaming diary or cache artifacts for \(model.selectedAgentId) into a timestamped backup folder?",
-                    destructive: false
-                )
-            } label: {
-                Label("Repair Dreaming Artifacts", systemImage: "wrench.and.screwdriver")
-            }
-            .disabled(model.busy || !model.canWriteDoctor)
-
-            Button(role: .destructive) {
-                model.pendingDoctorAction = .init(
-                    method: "doctor.memory.resetDreamDiary",
-                    title: "Reset Backfill Diary Entries",
-                    message: "Remove backfilled entries from \(model.selectedAgentId)'s dream diary? This cannot be undone.",
-                    destructive: true
-                )
-            } label: {
-                Label("Reset Backfill Diary Entries", systemImage: "trash")
-            }
-            .disabled(model.busy || !model.canWriteDoctor)
-
-            Button(role: .destructive) {
-                model.pendingDoctorAction = .init(
-                    method: "doctor.memory.resetGroundedShortTerm",
-                    title: "Clear Daily-Log Staged Candidates",
-                    message: "Remove grounded short-term candidates staged from daily logs for \(model.selectedAgentId)?",
-                    destructive: true
-                )
-            } label: {
-                Label("Clear Grounded Short-Term", systemImage: "arrow.counterclockwise")
-            }
-            .disabled(model.busy || !model.canWriteDoctor)
-        } header: {
-            HQSectionLabel { Text("Doctor & Maintenance (\(model.selectedAgentId))") }
-        }
-
-        if !model.stagedDailyEntries.isEmpty {
-            Section {
-                ForEach(model.stagedDailyEntries) { entry in
-                    entryRow(entry, showPromotedAt: false)
-                }
-            } header: {
-                HQSectionLabel { Text("Staged from Daily Log (\(model.stagedDailyEntries.count))") }
-            }
-        }
-
-        if let d = model.dreaming, !d.shortTermEntries.isEmpty {
-            Section {
-                HQSegmentedPicker(
-                    "Sort",
-                    options: OpenClawDreamingModel.ShortTermSort.allCases.map { ($0.rawValue, $0) },
-                    selection: $model.shortTermSort
-                )
-                .labelsHidden()
-                ForEach(model.sortedShortTermEntries) { entry in
-                    entryRow(entry, showPromotedAt: false)
-                }
-            } header: {
-                HQSectionLabel { Text("Waiting Short-Term Memories (\(d.shortTermEntries.count))") }
-            }
-        }
-
-        if let d = model.dreaming, !d.promotedEntries.isEmpty {
-            Section {
-                ForEach(d.promotedEntries) { entry in
-                    entryRow(entry, showPromotedAt: true)
-                }
-            } header: {
-                HQSectionLabel { Text("Promoted Memories (\(d.promotedEntries.count))") }
-            }
-        }
-    }
-
-    private func entryRow(_ entry: OpenClawDreamingEntry, showPromotedAt: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(entry.origin.rawValue)
-                    .font(Font.hq(.caption2).weight(.semibold))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.hqTint.opacity(0.12))
-                    .foregroundStyle(Color.hqTint)
-                    .clipShape(Capsule())
-                let loc: String = {
-                    if let s = entry.startLine, let e = entry.endLine { return "\(entry.path):\(s)-\(e)" }
-                    return entry.path
-                }()
-                if !loc.isEmpty {
-                    Text(loc)
-                        .font(Font.hqSystem(.caption2, design: .monospaced))
-                        .foregroundStyle(Color.hqLabel2)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Text("\(entry.totalSignalCount) sig")
-                    .font(Font.hq(.caption2))
-                    .foregroundStyle(Color.hqLabel3)
-            }
-            if !entry.snippet.isEmpty {
-                Text(entry.snippet)
-                    .font(Font.hq(.footnote))
+    private var diaryHead: some View {
+        VStack(alignment: .leading, spacing: dp(6)) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                Text("Dream Diary")
+                    .font(Font.hq(.headline))
                     .foregroundStyle(Color.hqLabel)
-                    .lineLimit(4)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Text(diaryMeta)
+                    .font(Font.hqSystem(.caption2, design: .monospaced))
+                    .foregroundStyle(Color.hqLabel2)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
-            HStack(spacing: 10) {
-                Text("Recall \(entry.recallCount)")
-                Text("Daily \(entry.dailyCount)")
-                Text("Grounded \(entry.groundedCount)")
-                if entry.phaseHitCount > 0 { Text("Phase \(entry.phaseHitCount)") }
-                if showPromotedAt, let promoted = entry.promotedAt {
-                    Text(promoted)
-                }
-            }
-            .font(Font.hq(.caption2))
-            .foregroundStyle(Color.hqLabel3)
+            OCHint("This is the raw dream diary the system writes while replaying and consolidating memory; use it to inspect what the memory system is noticing, and where it still looks noisy or thin.")
         }
-        .padding(.vertical, 2)
     }
 
-    private func phaseParameterSummary(_ phase: OpenClawDreamPhaseStatus) -> String {
-        var items: [String] = []
-        if let lb = phase.lookbackDays { items.append("lookback \(lb)d") }
-        if let lim = phase.limit { items.append("limit \(lim)") }
-        if let ms = phase.minScore { items.append(String(format: "minScore %.2f", ms)) }
-        if let mr = phase.minRecallCount { items.append("minRecall \(mr)") }
-        if let mu = phase.minUniqueQueries { items.append("minQueries \(mu)") }
-        if let hl = phase.recencyHalfLifeDays { items.append("halfLife \(hl)d") }
-        if let ma = phase.maxAgeDays { items.append("maxAge \(ma)d") }
-        if let mp = phase.minPatternStrength { items.append(String(format: "minPattern %.2f", mp)) }
-        return items.joined(separator: " · ")
+    private var diaryMeta: String {
+        if let updated = OpenClawDreamingModel.formatEpochRelative(model.diaryUpdatedAtMs) {
+            return "\(model.diaryPath) · updated \(updated)"
+        }
+        return model.diaryPath
+    }
+
+    private var diaryEmpty: some View {
+        OCCard {
+            OCEmpty(
+                model.diaryFound ? "The diary is waiting" : "No dreams yet",
+                message: "Dreams will appear here after the first dreaming cycle runs. Backfill writes entries for \(model.selectedAgentLabel) from the daily workspace notes.",
+                systemImage: "moon.zzz"
+            ) {
+                Button("Backfill") { model.pendingDoctorAction = DreamMaintenance.backfill.pending(model) }
+                    .ocButton()
+                    .disabled(model.busy || !model.canWriteDoctor)
+            }
+        }
+    }
+
+    private var diaryDayChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: dp(6)) {
+                ForEach(model.diaryEntries) { entry in
+                    let chosen = entry.id == activeDiaryEntry?.id
+                    Button {
+                        model.selectedDiaryEntryId = entry.id
+                    } label: {
+                        OCChip(entry.dateLabel, tone: chosen ? .accent : .neutral)
+                            .padding(.vertical, dp(4))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(chosen ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, dp(1))
+        }
+        .accessibilityIdentifier("openclaw.dreaming.diary.days")
+    }
+
+    private var diaryDayList: some View {
+        VStack(alignment: .leading, spacing: dp(2)) {
+            ForEach(model.diaryEntries) { entry in
+                let chosen = entry.id == activeDiaryEntry?.id
+                Button {
+                    model.selectedDiaryEntryId = entry.id
+                } label: {
+                    DreamDiaryDayRow(title: entry.dateLabel, chosen: chosen)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(chosen ? .isSelected : [])
+            }
+        }
+        .accessibilityIdentifier("openclaw.dreaming.diary.days")
+    }
+
+    private var rawToggle: some View {
+        OCRows {
+            OCToggleRow("Show raw Markdown", isOn: $model.showRawDiary)
+        }
+    }
+
+    @ViewBuilder private var diaryReading: some View {
+        if model.showRawDiary {
+            OCCode(model.diaryRaw)
+        } else if let entry = activeDiaryEntry {
+            DreamDiaryEntryCard(entry: entry)
+        }
+    }
+
+    // MARK: Advanced tab
+
+    @ViewBuilder private var advancedTab: some View {
+        advancedHead
+        if !model.canWriteDoctor {
+            OCNotice("Maintenance actions need write access (operator.write).", tone: .warn)
+        }
+        maintenance
+        if wide {
+            HStack(alignment: .top, spacing: dp(14)) {
+                dailyLogList.frame(maxWidth: .infinity, alignment: .topLeading)
+                waitingList.frame(maxWidth: .infinity, alignment: .topLeading)
+                promotedList.frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+        } else {
+            // Waiting first on a phone: it is the list people act on.
+            waitingList
+            dailyLogList
+            promotedList
+        }
+    }
+
+    private var advancedHead: some View {
+        VStack(alignment: .leading, spacing: dp(4)) {
+            DreamEyebrow(text: "Review")
+            Text("Daily Log Review")
+                .font(Font.hq(.headline))
+                .foregroundStyle(Color.hqLabel)
+                .accessibilityAddTraits(.isHeader)
+            OCHint("Review what came from the daily log, what is waiting for promotion, and what was promoted recently.")
+            if let d = model.dreaming {
+                Text("\(model.stagedDailyEntries.count) from daily log · \(d.shortTermCount) waiting · \(d.promotedToday) promoted today")
+                    .font(Font.hq(.subheadline))
+                    .foregroundStyle(Color.hqLabel)
+                    .padding(.top, dp(4))
+            }
+        }
+    }
+
+    @ViewBuilder private var maintenance: some View {
+        if wide {
+            OCCard {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: dp(12)) {
+                        maintenanceWords
+                        Spacer(minLength: dp(8))
+                        HStack(spacing: dp(6)) { maintenanceButtons }
+                    }
+                    VStack(alignment: .leading, spacing: dp(10)) {
+                        maintenanceWords
+                        OCChipFlow { maintenanceButtons }
+                    }
+                }
+            }
+        } else {
+            OCChipFlow { maintenanceButtons }
+        }
+    }
+
+    private var maintenanceWords: some View {
+        VStack(alignment: .leading, spacing: dp(2)) {
+            Text("Maintenance for \(model.selectedAgentLabel)")
+                .font(OCLook.rowTitle)
+                .foregroundStyle(Color.hqLabel)
+                .lineLimit(1)
+            Text("Needs write access. Each action asks before it runs.")
+                .font(OCLook.rowNote)
+                .foregroundStyle(Color.hqLabel2)
+                .lineLimit(1)
+        }
+    }
+
+    private var maintenanceButtons: some View {
+        ForEach(DreamMaintenance.allCases) { action in
+            Button(action.short) { model.pendingDoctorAction = action.pending(model) }
+                .ocButton(action.kind)
+                .disabled(model.busy || !model.canWriteDoctor)
+                .accessibilityLabel(action.title)
+                .accessibilityIdentifier("openclaw.dreaming.maintenance.\(action.rawValue)")
+        }
+    }
+
+    private var sortSeg: some View {
+        OCSeg(
+            "Sort",
+            options: [("Most recent", OpenClawDreamingModel.ShortTermSort.recent), ("Strongest support", .signals)],
+            selection: $model.shortTermSort
+        )
+    }
+
+    private var waitingList: some View {
+        DreamEntryList(
+            title: "Waiting for Promotion",
+            hint: "Current short-term candidates waiting to graduate into real memory.",
+            empty: "Nothing is waiting.",
+            entries: model.sortedShortTermEntries,
+            showPromotedAt: false
+        ) { sortSeg }
+    }
+
+    private var dailyLogList: some View {
+        DreamEntryList(
+            title: "From the Daily Log",
+            hint: "Replay candidates pulled from older daily log entries.",
+            empty: "Nothing from the daily log.",
+            entries: model.stagedDailyEntries,
+            showPromotedAt: false
+        ) { EmptyView() }
+    }
+
+    private var promotedList: some View {
+        DreamEntryList(
+            title: "Recent Promotions",
+            hint: "Items that already made it through promotion.",
+            empty: "Nothing promoted yet.",
+            entries: model.dreaming?.promotedEntries ?? [],
+            showPromotedAt: true
+        ) { EmptyView() }
     }
 }
 
-// MARK: - Dreaming Settings Sheet
+// MARK: - Maintenance actions
 
+/// The five doctor actions, in the web's order with its short names. Each asks before it runs.
+private enum DreamMaintenance: String, CaseIterable, Identifiable {
+    case dedupe, repair, backfill, reset, clearReplayed
+
+    var id: String { rawValue }
+
+    var short: String {
+        switch self {
+        case .dedupe: "Dedupe Diary"
+        case .repair: "Repair Dream Cache"
+        case .backfill: "Backfill"
+        case .reset: "Reset"
+        case .clearReplayed: "Clear Replayed"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .dedupe: "Deduplicate Dream Diary"
+        case .repair: "Repair Dreaming Artifacts"
+        case .backfill: "Backfill Dream Diary"
+        case .reset: "Reset Backfill Diary Entries"
+        case .clearReplayed: "Clear Daily-Log Staged Candidates"
+        }
+    }
+
+    var method: String {
+        switch self {
+        case .dedupe: "doctor.memory.dedupeDreamDiary"
+        case .repair: "doctor.memory.repairDreamingArtifacts"
+        case .backfill: "doctor.memory.backfillDreamDiary"
+        case .reset: "doctor.memory.resetDreamDiary"
+        case .clearReplayed: "doctor.memory.resetGroundedShortTerm"
+        }
+    }
+
+    var destructive: Bool { self == .reset || self == .clearReplayed }
+
+    var kind: OCButtonKind {
+        if destructive { return .danger }
+        return .secondary
+    }
+
+    @MainActor func pending(_ model: OpenClawDreamingModel) -> OpenClawDreamingModel.PendingDoctorAction {
+        let agent = model.selectedAgentLabel
+        let message: String
+        switch self {
+        case .dedupe:
+            message = "Remove duplicate entries from \(agent)'s \(model.diaryPath)?"
+        case .repair:
+            message = "Archive corrupted dreaming diary or cache artifacts for \(agent) into a timestamped backup folder?"
+        case .backfill:
+            message = "Write dream diary entries for \(agent) from the daily workspace notes?"
+        case .reset:
+            message = "Remove backfilled entries from \(agent)'s dream diary? This cannot be undone."
+        case .clearReplayed:
+            message = "Remove grounded short-term candidates staged from daily logs for \(agent)?"
+        }
+        return .init(method: method, title: title, message: message, destructive: destructive)
+    }
+}
+
+// MARK: - Page pieces
+
+/// The head's on/off pill: small caps in a green outline in the look, a tinted capsule with it off.
+private struct DreamStatePill: View {
+    var on: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        let look = OCLook.on
+        let words = on ? "Dreaming on" : "Dreaming off"
+        HStack(spacing: dp(8)) {
+            OCDot(on ? .ok : .neutral)
+            Text(look ? words.uppercased() : words)
+                .tracking(look ? 0.9 : 0)
+                .lineLimit(1)
+        }
+        .font(Font.hq(look ? .caption : .subheadline).weight(.semibold))
+        .foregroundStyle(ink(look))
+        .padding(.horizontal, dp(14))
+        .frame(minHeight: dp(DeviceWord.isMac ? 28 : 34))
+        .background(look ? Color.clear : (on ? Color.hqGreen.opacity(0.12) : OCColor.inset), in: Capsule())
+        .overlay {
+            if look { Capsule().strokeBorder(on ? Color.hqGreen.opacity(0.4) : OCColor.strongEdge, lineWidth: HQShape.hairline) }
+        }
+        .contentShape(Capsule())
+        .opacity(enabled ? 1 : 0.6)
+        .fixedSize()
+    }
+
+    private func ink(_ look: Bool) -> Color {
+        guard on else { return Color.hqLabel2 }
+        return look ? Color.hqLabel : Color.hqGreen
+    }
+}
+
+/// The small accent word above a tab's title ("Review").
+private struct DreamEyebrow: View {
+    var text: String
+
+    var body: some View {
+        let look = OCLook.on
+        Text(look ? text.uppercased() : text)
+            .font(Font.hq(look ? .caption2 : .footnote).weight(.semibold))
+            .tracking(look ? 0.9 : 0)
+            .foregroundStyle(OCColor.accentText)
+    }
+}
+
+private struct DreamScenePhase: Identifiable {
+    var id: String
+    var title: String
+    var value: String
+    var on: Bool
+    var scheduled: Bool
+}
+
+/// The night scene: stars, a moon, the bot asleep with its thought above it, the state and one pill per phase.
+private struct DreamSceneView: View {
+    var active: Bool
+    var bot: Bot?
+    var agentLabel: String
+    var line: String
+    var phases: [DreamScenePhase]
+    var wide: Bool
+    @State private var twinkle = false
+
+    private static let thoughts = ["connecting distant dots…", "sorting the day's notes…", "keeping what matters…"]
+
+    /// Twenty fixed stars, as parts of the card's width and height.
+    private static let stars: [CGPoint] = (0..<20).map { index in
+        CGPoint(x: CGFloat((index * 37 + 37) % 100) / 100, y: CGFloat((index * 82 + 53) % 72 + 6) / 100)
+    }
+
+    private var thought: String {
+        Self.thoughts[Calendar.current.component(.day, from: Date()) % Self.thoughts.count]
+    }
+
+    var body: some View {
+        let look = OCLook.on
+        let shape = RoundedRectangle(cornerRadius: OCLook.radius(.card), style: .continuous)
+        VStack(spacing: dp(10)) {
+            if active {
+                Text(thought)
+                    .font(Font.hq(.footnote).italic())
+                    .foregroundStyle(OCColor.accentText)
+                    .padding(.horizontal, dp(14))
+                    .padding(.vertical, dp(8))
+                    .background(OCColor.accent.opacity(look ? 0.08 : 0.14), in: Capsule())
+                    .overlay { if look { Capsule().strokeBorder(OCColor.accent.opacity(0.32), lineWidth: HQShape.hairline) } }
+                    .accessibilityHidden(true)
+            }
+            sleeper
+            Text(look ? stateWords.uppercased() : stateWords)
+                .font(look ? Font.hq(.caption) : Font.hq(.headline))
+                .tracking(look ? 1.6 : 0)
+                .foregroundStyle(Color.hqLabel)
+                .padding(.top, dp(6))
+            HStack(spacing: dp(6)) {
+                OCDot(active ? .ok : .neutral)
+                Text(line)
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+                    .multilineTextAlignment(.center)
+            }
+            if !phases.isEmpty { phasePills.padding(.top, dp(8)) }
+        }
+        .padding(.horizontal, dp(12))
+        .padding(.vertical, dp(24))
+        .frame(maxWidth: .infinity, minHeight: dp(wide ? 410 : 372))
+        .background { sky }
+        .clipShape(shape)
+        .overlay { if look { shape.strokeBorder(OCColor.edge, lineWidth: HQShape.hairline) } }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("openclaw.dreaming.scene")
+        .onAppear { twinkle = !HQMotion.reduced }
+    }
+
+    private var stateWords: String { active ? "Dreaming active" : "Dreaming idle" }
+
+    private var sleeper: some View {
+        let size = dp(78)
+        return Group {
+            if let bot {
+                BotAvatar(bot: bot, size: size, presence: false)
+            } else {
+                // A system agent has no face: its first letter with closed eyes under it.
+                Circle()
+                    .fill(OCColor.accent)
+                    .frame(width: size, height: size)
+                    .overlay {
+                        Text(String(agentLabel.prefix(1)).uppercased())
+                            .font(Font.hq(.title2).weight(.bold))
+                            .foregroundStyle(Color.hqOnTint)
+                    }
+            }
+        }
+        .shadow(color: OCColor.accent.opacity(0.24), radius: dp(24))
+        .overlay(alignment: .topTrailing) {
+            if active {
+                Text("z  Z")
+                    .font(Font.hq(.subheadline).weight(.bold))
+                    .foregroundStyle(OCColor.accentText)
+                    .fixedSize()
+                    .offset(x: dp(30), y: -dp(12))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var phasePills: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: dp(8)) {
+                ForEach(phases) { DreamPhasePill(phase: $0) }
+            }
+            VStack(spacing: dp(8)) {
+                HStack(spacing: dp(8)) {
+                    ForEach(phases.prefix(2)) { DreamPhasePill(phase: $0) }
+                }
+                HStack(spacing: dp(8)) {
+                    ForEach(phases.dropFirst(2)) { DreamPhasePill(phase: $0) }
+                }
+            }
+            VStack(spacing: dp(8)) {
+                ForEach(phases) { DreamPhasePill(phase: $0) }
+            }
+        }
+    }
+
+    /// The card's back: a glow from the foot, the stars and the moon.
+    private var sky: some View {
+        ZStack {
+            OCColor.card
+            RadialGradient(
+                colors: [OCColor.accent.opacity(0.24), OCColor.accent.opacity(0)],
+                center: .bottom, startRadius: 0, endRadius: dp(wide ? 520 : 340)
+            )
+            GeometryReader { geo in
+                ForEach(Array(Self.stars.enumerated()), id: \.offset) { index, star in
+                    Circle()
+                        .fill(Color.hqLabel2)
+                        .frame(width: dp(2), height: dp(2))
+                        .opacity(twinkle && index % 3 == 0 ? 0.2 : 0.7)
+                        .position(x: star.x * geo.size.width, y: star.y * geo.size.height)
+                }
+                // A slow twinkle only; still under Reduce Motion.
+                .animation(HQMotion.reduced ? nil : .easeInOut(duration: HQMotion.move * 8).repeatForever(autoreverses: true), value: twinkle)
+            }
+            Circle()
+                .fill(RadialGradient(
+                    colors: [Color.hqOrange.opacity(0.56), Color.hqOrange],
+                    center: UnitPoint(x: 0.35, y: 0.35), startRadius: 0, endRadius: dp(28)
+                ))
+                .frame(width: dp(38), height: dp(38))
+                .shadow(color: Color.hqOrange.opacity(0.32), radius: dp(16))
+                .padding(.top, dp(20))
+                .padding(.trailing, dp(28))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// One phase in the scene: its name and its next time, or "off".
+private struct DreamPhasePill: View {
+    var phase: DreamScenePhase
+
+    var body: some View {
+        let look = OCLook.on
+        HStack(spacing: dp(8)) {
+            OCDot(phase.on ? (phase.scheduled ? .ok : .warn) : .neutral)
+            Text(look ? phase.title.uppercased() : phase.title)
+                .font(Font.hq(.caption).weight(.semibold))
+                .tracking(look ? 0.9 : 0)
+                .foregroundStyle(Color.hqLabel)
+            Text(phase.value)
+                .font(Font.hq(.caption))
+                .foregroundStyle(Color.hqLabel2)
+        }
+        .lineLimit(1)
+        .padding(.horizontal, dp(12))
+        .padding(.vertical, dp(6))
+        .background(OCColor.inset.opacity(look ? 0.5 : 1), in: Capsule())
+        .overlay { if look { Capsule().strokeBorder(OCColor.strongEdge, lineWidth: HQShape.hairline) } }
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(phase.title) phase, \(phase.value)")
+    }
+}
+
+// MARK: - Diary pieces
+
+/// One day in the Mac's column of diary entries.
+private struct DreamDiaryDayRow: View {
+    var title: String
+    var chosen: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: OCLook.radius(.control), style: .continuous)
+        Text(title)
+            .font(Font.hq(.subheadline).weight(chosen ? .semibold : .regular))
+            .foregroundStyle(chosen ? Color.hqLabel : Color.hqLabel2)
+            .lineLimit(2)
+            .padding(.horizontal, dp(12))
+            .padding(.vertical, dp(10))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(chosen ? OCColor.accent.opacity(0.12) : Color.clear, in: shape)
+            .overlay { if chosen && OCLook.on { shape.strokeBorder(OCColor.accent.opacity(0.32), lineWidth: HQShape.hairline) } }
+            .contentShape(shape)
+    }
+}
+
+/// One diary entry as a reading card: its date, then the Markdown with headings as section names.
+private struct DreamDiaryEntryCard: View {
+    var entry: OpenClawDreamDiaryEntry
+
+    private enum Block {
+        case heading(String)
+        case bullet(String)
+        case text(String)
+    }
+
+    private var blocks: [Block] {
+        var out: [Block] = []
+        var paragraph: [String] = []
+        func flush() {
+            if !paragraph.isEmpty { out.append(.text(paragraph.joined(separator: " "))) }
+            paragraph.removeAll()
+        }
+        for raw in entry.bodyMarkdown.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty {
+                flush()
+            } else if line.hasPrefix("#") {
+                flush()
+                let name = line.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty { out.append(.heading(name)) }
+            } else if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("• ") {
+                flush()
+                out.append(.bullet(String(line.dropFirst(2))))
+            } else {
+                paragraph.append(line)
+            }
+        }
+        flush()
+        return out
+    }
+
+    private func inline(_ text: String) -> AttributedString {
+        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+    }
+
+    var body: some View {
+        OCCard(spacing: 10) {
+            OCLabel(entry.dateLabel)
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                switch block {
+                case .heading(let name):
+                    OCLabel(name).padding(.top, dp(6))
+                case .bullet(let text):
+                    HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+                        Text("•").foregroundStyle(Color.hqLabel2).accessibilityHidden(true)
+                        Text(inline(text)).fixedSize(horizontal: false, vertical: true)
+                    }
+                case .text(let text):
+                    Text(inline(text)).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .font(Font.hq(.subheadline))
+            .foregroundStyle(Color.hqLabel)
+            .textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - Review pieces
+
+/// One of the Advanced tab's three lists: its name and count, a help line, a control (the sort), then the entries.
+private struct DreamEntryList<Control: View>: View {
+    var title: String
+    var hint: String
+    var empty: String
+    var entries: [OpenClawDreamingEntry]
+    var showPromotedAt: Bool
+    @ViewBuilder var control: Control
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            OCLabel(title, count: entries.count)
+            OCHint(hint)
+            if !entries.isEmpty { control }
+            if entries.isEmpty {
+                OCCard { OCHint(empty) }
+            } else {
+                OCRows {
+                    ForEach(entries) { entry in
+                        DreamEntryRow(entry: entry, showPromotedAt: showPromotedAt)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One remembered line: the text and its signals chip, the file and lines with the origin word, then the counts.
+private struct DreamEntryRow: View {
+    var entry: OpenClawDreamingEntry
+    var showPromotedAt: Bool
+
+    private var place: String {
+        var loc = entry.path
+        if let start = entry.startLine, let end = entry.endLine { loc = "\(entry.path):\(start)-\(end)" }
+        let origin: String
+        switch entry.origin {
+        case .dailyLog: origin = "replayed"
+        case .live: origin = "live"
+        case .mixed: origin = "mixed"
+        }
+        var parts = [loc, origin].filter { !$0.isEmpty }
+        if showPromotedAt, let promoted = entry.promotedAt, !promoted.isEmpty { parts.append("promoted \(promoted)") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var counts: String {
+        var parts = ["Recall \(entry.recallCount)", "Daily \(entry.dailyCount)", "Grounded \(entry.groundedCount)"]
+        if entry.phaseHitCount > 0 { parts.append("Phase \(entry.phaseHitCount)") }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(4)) {
+            HStack(alignment: .top, spacing: dp(8)) {
+                Text(entry.snippet.isEmpty ? entry.path : entry.snippet)
+                    .font(Font.hq(.subheadline))
+                    .foregroundStyle(Color.hqLabel)
+                    .lineLimit(4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                OCChip("\(entry.totalSignalCount) signals")
+            }
+            Text(place)
+                .font(Font.hqSystem(.caption2, design: .monospaced))
+                .foregroundStyle(Color.hqLabel2)
+                .lineLimit(2)
+            Text(counts)
+                .font(Font.hqSystem(.caption2, design: .monospaced))
+                .foregroundStyle(Color.hqLabel3)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(12))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - Dreaming settings sheet
+
+/// The schedule, storage and phase tuning sheet, in the web's groups and words. Blank means the gateway's default;
+/// saving never touches the on/off switch. Without admin access it opens read-only.
 private struct OpenClawDreamingSettingsSheet: View {
     @Bindable var model: OpenClawDreamingModel
     @Environment(\.dismiss) private var dismiss
+    @State private var width: CGFloat = 0
+
+    /// Two columns once the sheet is wide enough for them (the Mac's sheet), one on a phone.
+    private var wide: Bool { width >= dp(720) }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    TextField("Cron / Frequency (blank = default 0 3 * * *)", text: $model.draftFrequency)
-                        .font(Font.hqSystem(.body, design: .monospaced))
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                    TextField("Timezone (blank = default)", text: $model.draftTimezone)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                    TextField("Model override (provider/model, blank = default)", text: $model.draftModel)
-                        .font(Font.hqSystem(.body, design: .monospaced))
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                    Toggle("Verbose Logging", isOn: $model.draftVerboseLogging)
-                } header: {
-                    HQSectionLabel { Text("Schedule & Execution") }
-                } footer: {
-                    HQSectionFooter { Text("Clearing Frequency, Timezone, or Model sends `null` to reset that field to gateway default. Saving here never changes the global Dreaming on/off switch.") }
+            OCPage(maxWidth: 940) {
+                OCHint("Dreaming runs as one managed automation across every agent workspace, so these settings are global. They are owned by the \(model.memorySlot.pluginId ?? "memory") plugin.")
+                if !model.isAdmin {
+                    OCNotice("Read only. Changing these settings needs admin access (operator.admin).", tone: .warn)
                 }
-
-                Section {
-                    Picker("Storage Mode", selection: $model.draftStorageMode) {
-                        Text("Separate").tag("separate")
-                        Text("Inline").tag("inline")
-                        Text("Both").tag("both")
-                    }
-                    Toggle("Separate Reports", isOn: $model.draftSeparateReports)
-                } header: {
-                    HQSectionLabel { Text("Storage") }
+                if let err = model.errorMessage {
+                    OCNotice(err, tone: .bad)
                 }
-
-                Section {
-                    Toggle("Enable Light Phase", isOn: $model.draftLightEnabled)
-                    TextField("Lookback Days (default 2)", text: $model.draftLightLookbackDays).keyboardType(.numberPad)
-                    TextField("Limit (default 100)", text: $model.draftLightLimit).keyboardType(.numberPad)
-                } header: {
-                    HQSectionLabel { Text("Light Phase") }
-                }
-
-                Section {
-                    Toggle("Enable Deep Phase", isOn: $model.draftDeepEnabled)
-                    TextField("Limit (default 10)", text: $model.draftDeepLimit).keyboardType(.numberPad)
-                    TextField("Min Score 0..1 (default 0.75)", text: $model.draftDeepMinScore).keyboardType(.decimalPad)
-                    TextField("Min Recall Count (default 3)", text: $model.draftDeepMinRecallCount).keyboardType(.numberPad)
-                    TextField("Min Unique Queries (default 3)", text: $model.draftDeepMinUniqueQueries).keyboardType(.numberPad)
-                    TextField("Recency Half-Life Days (default 14)", text: $model.draftDeepRecencyHalfLifeDays).keyboardType(.numberPad)
-                    TextField("Max Age Days >= 1 (default 30)", text: $model.draftDeepMaxAgeDays).keyboardType(.numberPad)
-                } header: {
-                    HQSectionLabel { Text("Deep Phase") }
-                }
-
-                Section {
-                    Toggle("Enable REM Phase", isOn: $model.draftRemEnabled)
-                    TextField("Lookback Days (default 7)", text: $model.draftRemLookbackDays).keyboardType(.numberPad)
-                    TextField("Limit (default 10)", text: $model.draftRemLimit).keyboardType(.numberPad)
-                    TextField("Min Pattern Strength 0..1 (default 0.75)", text: $model.draftRemMinPatternStrength).keyboardType(.decimalPad)
-                } header: {
-                    HQSectionLabel { Text("REM Phase") }
-                }
+                groups.disabled(!model.isAdmin)
             }
-            .hqGroupedPage()
-            .navigationTitle("Dreaming Settings")
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .navigationTitle("Dreaming settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1137,9 +1587,203 @@ private struct OpenClawDreamingSettingsSheet: View {
                     Button(model.busy ? "Saving…" : "Save") {
                         Task { await model.saveSettings() }
                     }
-                    .disabled(model.busy || !model.isAdmin)
+                    .disabled(model.busy || !model.isAdmin || !model.settingsChanged)
                 }
             }
         }
+        .presentationSizing(.page)
+        // Cancel or a swipe down: the next open starts from the saved settings, not the abandoned edits.
+        .onDisappear { model.discardSettingsDrafts() }
+    }
+
+    @ViewBuilder private var groups: some View {
+        if wide {
+            HStack(alignment: .top, spacing: dp(16)) {
+                VStack(alignment: .leading, spacing: dp(16)) {
+                    scheduleGroup
+                    storageGroup
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                VStack(alignment: .leading, spacing: dp(16)) {
+                    lightGroup
+                    deepGroup
+                    remGroup
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+        } else {
+            scheduleGroup
+            storageGroup
+            lightGroup
+            deepGroup
+            remGroup
+        }
+    }
+
+    private func group<Card: View>(_ title: String, _ hint: String, @ViewBuilder card: () -> Card) -> some View {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            OCLabel(title)
+            OCHint(hint)
+            card()
+        }
+    }
+
+    // MARK: Schedule, storage
+
+    private var scheduleGroup: some View {
+        group("Schedule", "When the full sweep runs and which model narrates it.") {
+            OCRows {
+                DreamSettingRow(
+                    title: "Dreaming frequency",
+                    help: "Cron cadence for the full dreaming sweep (light, REM, then deep). Leave empty for the plugin default."
+                ) {
+                    TextField("0 3 * * *", text: $model.draftFrequency)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .ocField(mono: true)
+                        .accessibilityLabel("Dreaming frequency")
+                }
+                DreamSettingRow(title: "Timezone", help: "IANA timezone used to interpret the cron cadence.") {
+                    TextField("Gateway local timezone", text: $model.draftTimezone)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .ocField()
+                        .accessibilityLabel("Timezone")
+                }
+                DreamSettingRow(title: "Dreaming model", help: "Provider/model override for dream diary narration.") {
+                    TextField("Agent model", text: $model.draftModel)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .ocField(mono: true)
+                        .accessibilityLabel("Dreaming model")
+                }
+                OCToggleRow(
+                    "Verbose logging",
+                    subtitle: "Log each dreaming phase in detail. Useful when tuning thresholds.",
+                    isOn: $model.draftVerboseLogging
+                )
+            }
+        }
+    }
+
+    private var storageGroup: some View {
+        group("Storage", "Where promoted memories and dreaming reports are written.") {
+            OCRows {
+                VStack(alignment: .leading, spacing: dp(10)) {
+                    DreamSettingWords(title: "Storage mode", help: "Inline writes into the memory file; separate keeps a dedicated report file.")
+                    OCSeg(
+                        "Storage mode",
+                        options: [("Inline", "inline"), ("Separate", "separate"), ("Both", "both")],
+                        selection: $model.draftStorageMode
+                    )
+                }
+                .padding(.horizontal, dp(16))
+                .padding(.vertical, dp(12))
+                OCToggleRow(
+                    "Separate reports",
+                    subtitle: "Keep dreaming reports out of the main memory file.",
+                    isOn: $model.draftSeparateReports
+                )
+            }
+        }
+    }
+
+    // MARK: Phases
+
+    private var lightGroup: some View {
+        group("Light phase", "Cheap recent-activity pass that stages replay candidates.") {
+            OCRows {
+                enabledRow("Light phase enabled", isOn: $model.draftLightEnabled)
+                fieldGrid {
+                    numberField("Lookback days", "2", $model.draftLightLookbackDays)
+                    numberField("Limit", "100", $model.draftLightLimit)
+                }
+            }
+        }
+    }
+
+    private var deepGroup: some View {
+        group("Deep phase", "Scored promotion pass that graduates short-term entries into memory.") {
+            OCRows {
+                enabledRow("Deep phase enabled", isOn: $model.draftDeepEnabled)
+                fieldGrid {
+                    numberField("Limit", "10", $model.draftDeepLimit)
+                    numberField("Minimum score", "0.75", $model.draftDeepMinScore, decimal: true)
+                    numberField("Minimum recalls", "3", $model.draftDeepMinRecallCount)
+                    numberField("Minimum unique queries", "3", $model.draftDeepMinUniqueQueries)
+                    numberField("Recency half-life (days)", "14", $model.draftDeepRecencyHalfLifeDays)
+                    numberField("Maximum age (days)", "30", $model.draftDeepMaxAgeDays)
+                }
+            }
+        }
+    }
+
+    private var remGroup: some View {
+        group("REM phase", "Pattern pass that looks for recurring themes across the lookback window.") {
+            OCRows {
+                enabledRow("REM phase enabled", isOn: $model.draftRemEnabled)
+                fieldGrid {
+                    numberField("Lookback days", "7", $model.draftRemLookbackDays)
+                    numberField("Limit", "10", $model.draftRemLimit)
+                    numberField("Minimum pattern strength", "0.75", $model.draftRemMinPatternStrength, decimal: true)
+                }
+            }
+        }
+    }
+
+    private func enabledRow(_ spoken: String, isOn: Binding<Bool>) -> some View {
+        OCToggleRow("Enabled", subtitle: "Run this phase during the sweep.", isOn: isOn)
+            .accessibilityLabel(spoken)
+    }
+
+    /// A phase's number fields: two across on a phone, three in the wide sheet.
+    private func fieldGrid<Fields: View>(@ViewBuilder fields: () -> Fields) -> some View {
+        let column = GridItem(.flexible(), spacing: dp(10), alignment: .bottom)
+        return LazyVGrid(columns: Array(repeating: column, count: wide ? 3 : 2), alignment: .leading, spacing: dp(10)) {
+            fields()
+        }
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(12))
+    }
+
+    /// A number field under its name; the grey placeholder is the gateway's default.
+    private func numberField(_ label: String, _ placeholder: String, _ text: Binding<String>, decimal: Bool = false) -> some View {
+        OCFieldGroup(label) {
+            TextField(placeholder, text: text)
+                .keyboardType(decimal ? .decimalPad : .numberPad)
+                .ocField(mono: true)
+                .accessibilityLabel(label)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A setting's name with its grey help line under it.
+private struct DreamSettingWords: View {
+    var title: String
+    var help: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(2)) {
+            Text(title).font(OCLook.rowTitle).foregroundStyle(Color.hqLabel)
+            Text(help).font(OCLook.rowNote).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// A setting row: the name and help at the left, the value's control at the right.
+private struct DreamSettingRow<Control: View>: View {
+    var title: String
+    var help: String
+    @ViewBuilder var control: Control
+
+    var body: some View {
+        HStack(alignment: .center, spacing: dp(12)) {
+            DreamSettingWords(title: title, help: help)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            control.frame(width: dp(150))
+        }
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(12))
     }
 }

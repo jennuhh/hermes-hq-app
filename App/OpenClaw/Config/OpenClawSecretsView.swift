@@ -1,3 +1,6 @@
+// [openclaw-look] The page is laid out once from the look kit (OpenClawLookKit.swift): the web Secrets table in a wide
+// pane, three short lines per secret on a phone. On screen the kinds are "Protected secret" (secret) and
+// "Agent-readable environment" (env); the gateway values do not change.
 // OpenClaw-native Secrets & Environment screen (`secrets.store.{list,set,delete}`, `secrets.reload`).
 // Supports Add & Edit flows, `allowedHosts` strictly for `secret` kind (never sent on `env`), regex & byte-cap validation,
 // placeholder rejection (`***`), auto-kind classification, Bulk `.env` import, delete confirmation, and honest reload notices.
@@ -55,8 +58,25 @@ final class OpenClawSecretsModel {
     var bulkEnvText = ""
     var bulkStatus: String?
 
+    /// Names that look like keys, tokens or passwords import as protected secrets.
+    var bulkAutoProtect = true
+    /// A line's access as the person picked it in the preview, by name.
+    var bulkKindOverrides: [String: String] = [:]
+
     // Delete confirmation
     var pendingDelete: Entry?
+    /// A protected secret the person asked to make agent-readable: asked about first.
+    var pendingReadable: Entry?
+
+    static let protectedHint = "Hidden after save and inert unless referenced by a SecretRef or used through enabled destination-bound Gateway egress. It is never directly readable."
+    static let readableHint = "Visible to admins and plaintext to Gateway-hosted agent commands. The agent can print, transmit, or persist it. Applies from the next run."
+
+    /// The kind as the page names it.
+    static func accessName(_ kind: String) -> String {
+        kind == "secret" ? "Protected secret" : "Agent-readable environment"
+    }
+
+    static func accessSymbol(_ kind: String) -> String { kind == "secret" ? "lock" : "eye" }
 
     init(client: any GatewayClient, account: GatewayAccount) {
         self.client = client
@@ -76,12 +96,83 @@ final class OpenClawSecretsModel {
         return entries.filter { e in
             e.name.lowercased().contains(q)
                 || e.kind.lowercased().contains(q)
+                || Self.accessName(e.kind).lowercased().contains(q)
                 || e.allowedHosts.contains { $0.lowercased().contains(q) }
         }
     }
 
     var parsedBulkPreview: OpenClawSecretsValidator.DotEnvParseResult {
         OpenClawSecretsValidator.parseDotEnv(bulkEnvText)
+    }
+
+    /// The pasted lines as they will be saved: the person's pick first, then the automatic guess (or plain
+    /// environment when that is off).
+    var bulkEntries: [OpenClawSecretsValidator.ParsedDotEnvEntry] {
+        parsedBulkPreview.entries.map { item in
+            var out = item
+            out.kind = bulkKindOverrides[item.name] ?? (bulkAutoProtect ? item.kind : "env")
+            return out
+        }
+    }
+
+    /// The Access menu on a row. To protected saves at once (the value is known); to agent-readable asks first.
+    func requestAccess(_ entry: Entry, kind: String) {
+        guard entry.kind != kind, !busy else { return }
+        if kind == "env" {
+            pendingReadable = entry
+        } else {
+            Task { await makeProtected(entry) }
+        }
+    }
+
+    /// A protected value is never sent back, so the new agent-readable value has to be typed: the editor opens on it.
+    func confirmReadable(_ entry: Entry) {
+        openEdit(entry)
+        draftKind = "env"
+        draftValue = ""
+        userPinnedKind = true
+    }
+
+    private func makeProtected(_ entry: Entry) async {
+        let built = OpenClawSecretsValidator.buildSetParams(
+            name: entry.name,
+            value: entry.value ?? "",
+            kind: "secret",
+            allowedHostsRaw: "",
+            includeAllowedHosts: false
+        )
+        guard case .success(let params) = built else {
+            // An empty or masked value cannot be a secret: the editor asks for a real one.
+            openEdit(entry)
+            draftKind = "secret"
+            draftValue = ""
+            return
+        }
+        busy = true
+        errorMessage = nil
+        noticeMessage = nil
+        defer { busy = false }
+        do {
+            let res = try await client.openClawNativeRequest("secrets.store.set", params: params, timeout: .seconds(20))
+            noticeMessage = Self.savedNotice(name: entry.name, kind: "secret", warnings: res["warningCount"]?.int ?? 0,
+                                             reloaded: res["reloaded"]?.bool ?? true)
+            await load()
+        } catch {
+            errorMessage = OpenClawErrors.message(for: error)
+            await load()
+        }
+    }
+
+    static func savedNotice(name: String, kind: String, warnings: Int, reloaded: Bool = true) -> String {
+        var text = kind == "secret"
+            ? "Saved \(name) as Protected secret. Add a SecretRef or enable destination-bound Gateway egress to use it."
+            : "Saved \(name) as Agent-readable environment. It applies from the next run."
+        if warnings > 0 {
+            text += warnings == 1 ? " 1 reload warning." : " \(warnings) reload warnings."
+        } else if !reloaded {
+            text += " No active config refers to it yet, so nothing was reloaded."
+        }
+        return text
     }
 
     func load() async {
@@ -163,15 +254,9 @@ final class OpenClawSecretsModel {
                 let savedName = params["name"]?.string ?? targetName
                 showingEditor = false
                 draftValue = ""
-                let reloaded = res["reloaded"]?.bool ?? true
-                let warnCount = res["warningCount"]?.int ?? 0
-                if warnCount > 0 {
-                    noticeMessage = "Saved \(savedName) (\(warnCount) reload warning(s))."
-                } else if !reloaded {
-                    noticeMessage = "Saved \(savedName) (no active config currently references it)."
-                } else {
-                    noticeMessage = "Saved \(savedName) and reloaded runtime secrets."
-                }
+                let savedKind = params["kind"]?.string ?? draftKind
+                noticeMessage = Self.savedNotice(name: savedName, kind: savedKind, warnings: res["warningCount"]?.int ?? 0,
+                                                 reloaded: res["reloaded"]?.bool ?? true)
                 await load()
             } catch {
                 errorMessage = OpenClawErrors.message(for: error)
@@ -220,7 +305,8 @@ final class OpenClawSecretsModel {
 
     func runBulkImport() async {
         let parsed = parsedBulkPreview
-        guard !parsed.entries.isEmpty else {
+        let items = bulkEntries
+        guard !items.isEmpty else {
             errorMessage = "No valid KEY=VALUE lines found to import."
             return
         }
@@ -231,9 +317,10 @@ final class OpenClawSecretsModel {
         defer { busy = false }
 
         var succeeded = 0
+        var protected = 0
         var failedLines: [String] = parsed.invalidLines
         var lastErr: String?
-        for item in parsed.entries {
+        for item in items {
             do {
                 _ = try await client.openClawNativeRequest("secrets.store.set", params: .object([
                     "name": .string(item.name),
@@ -241,6 +328,7 @@ final class OpenClawSecretsModel {
                     "kind": .string(item.kind),
                 ]), timeout: .seconds(20))
                 succeeded += 1
+                if item.kind == "secret" { protected += 1 }
             } catch {
                 failedLines.append(item.rawLine)
                 lastErr = "\(item.name): \(OpenClawErrors.message(for: error))"
@@ -249,11 +337,13 @@ final class OpenClawSecretsModel {
 
         if failedLines.isEmpty {
             bulkEnvText = ""
+            bulkKindOverrides = [:]
             showingBulkImport = false
-            noticeMessage = "Imported \(succeeded) secret/env entr(y/ies)."
+            let noun = succeeded == 1 ? "1 entry" : "\(succeeded) entries"
+            noticeMessage = "Saved \(noun) (\(protected) protected, \(succeeded - protected) agent-readable)."
         } else {
             bulkEnvText = failedLines.joined(separator: "\n")
-            bulkStatus = "Imported \(succeeded); \(failedLines.count) line(s) failed and were kept for retry."
+            bulkStatus = "Saved \(succeeded). \(failedLines.count == 1 ? "1 line" : "\(failedLines.count) lines") failed and stayed here to try again."
             if let lastErr { errorMessage = lastErr }
         }
         await load()
@@ -270,6 +360,10 @@ final class OpenClawSecretsModel {
 
 struct OpenClawSecretsView: View {
     @Bindable var model: OpenClawSecretsModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private var wide: Bool { sizeClass == .regular }
+    private typealias Entry = OpenClawSecretsModel.Entry
 
     var body: some View {
         Group {
@@ -280,132 +374,36 @@ struct OpenClawSecretsView: View {
                     message: "Managing OpenClaw team secrets and environment variables requires `operator.admin` scope."
                 )
             } else {
-                secretsList
+                secretsPage
             }
         }
     }
 
-    private var secretsList: some View {
-        List {
-            if let notice = model.noticeMessage {
-                Section {
-                    Label(notice, systemImage: "checkmark.circle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqGreen)
-                }
-            }
-            if let err = model.errorMessage {
-                Section {
-                    Label(err, systemImage: "exclamationmark.triangle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqRed)
-                }
-            }
-
-            Section {
-                TextField("Filter by name, kind, or host…", text: $model.searchQuery)
-                    .font(Font.hq(.body))
-            }
-
-            Section {
-                if model.loading && model.entries.isEmpty {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text("Loading secrets…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+    private var secretsPage: some View {
+        OCPage("Secrets", subtitle: "Choose protected, write-only secrets or intentionally agent-readable Gateway environment values.") {
+            if wide { reloadButton }
+        } content: {
+            if let notice = model.noticeMessage { OCNotice(notice, tone: .ok) }
+            if let err = model.errorMessage, !model.showingEditor, !model.showingBulkImport { OCNotice(err, tone: .bad) }
+            countRow
+            if !wide { filterField }
+            tableCard
+            if wide { explanations }
+        }
+        .refreshable { await model.load() }
+        .toolbar {
+            if !wide {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        Task { await model.reloadSecrets() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
                     }
-                } else if model.filteredEntries.isEmpty {
-                    Text(model.entries.isEmpty ? "No secrets or environment variables stored yet." : "No matching entries.")
-                        .font(Font.hq(.subheadline))
-                        .foregroundStyle(Color.hqLabel2)
-                } else {
-                    ForEach(model.filteredEntries) { entry in
-                        HStack(spacing: 10) {
-                            Button {
-                                model.openEdit(entry)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 6) {
-                                        Text(entry.name)
-                                            .font(Font.hqSystem(.footnote, design: .monospaced).weight(.semibold))
-                                            .foregroundStyle(Color.hqLabel)
-                                        Text(entry.kind == "secret" ? "Secret" : "Env")
-                                            .font(Font.hq(.caption2).weight(.semibold))
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 1)
-                                            .background((entry.kind == "secret" ? Color.hqOrange : Color.hqTint).opacity(0.18))
-                                            .foregroundStyle(entry.kind == "secret" ? Color.hqOrange : Color.hqTint)
-                                            .clipShape(Capsule())
-                                    }
-                                    if entry.kind == "env" {
-                                        Text(entry.value?.isEmpty == false ? entry.value! : "(empty string)")
-                                            .font(Font.hqSystem(.caption, design: .monospaced))
-                                            .foregroundStyle(Color.hqLabel2)
-                                            .lineLimit(1)
-                                    } else {
-                                        Text(entry.allowedHosts.isEmpty ? "Protected secret (redacted)" : "Hosts: \(entry.allowedHosts.joined(separator: ", "))")
-                                            .font(Font.hq(.caption))
-                                            .foregroundStyle(Color.hqLabel2)
-                                            .lineLimit(2)
-                                    }
-                                    let meta = [
-                                        OpenClawSecretsModel.formatRelativeMs(entry.updatedAtMs).map { "Updated \($0)" },
-                                        entry.updatedBy.map { "by \($0)" },
-                                    ].compactMap { $0 }.joined(separator: " ")
-                                    if !meta.isEmpty {
-                                        Text(meta).font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel3)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-
-                            Button(role: .destructive) {
-                                model.pendingDelete = entry
-                            } label: {
-                                Image(systemName: "trash").foregroundStyle(Color.hqRed)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(model.busy)
-                        }
-                        .padding(.vertical, 2)
-                    }
+                    .disabled(model.busy)
+                    .accessibilityLabel("Reload secrets on gateway")
                 }
-            } header: {
-                HQSectionLabel { Text("Team Secrets & Environment (\(model.filteredEntries.count))") }
-            } footer: {
-                HQSectionFooter {
-                    Text("Tap any row to rotate its secret, update its env value, or edit allowed hosts.")
-                }
-            }
-
-            Section {
-                Button {
-                    model.openAdd()
-                } label: {
-                    Label("Add Secret or Env Variable…", systemImage: "plus.circle")
-                }
-                .disabled(model.busy)
-
-                Button {
-                    model.bulkStatus = nil
-                    model.showingBulkImport = true
-                } label: {
-                    Label("Bulk Import .env…", systemImage: "doc.badge.plus")
-                }
-                .disabled(model.busy)
-
-                Button {
-                    Task { await model.reloadSecrets() }
-                } label: {
-                    Label(model.busy ? "Reloading…" : "Reload Secrets on Gateway", systemImage: "arrow.triangle.2.circlepath")
-                }
-                .disabled(model.busy)
             }
         }
-        .listStyle(.insetGrouped)
-        .hqGroupedPage()
-        .refreshable { await model.load() }
         .alert(
             "Delete \(model.pendingDelete?.name ?? "Entry")?",
             isPresented: Binding(
@@ -423,86 +421,318 @@ struct OpenClawSecretsView: View {
         } message: {
             Text("Permanently remove \(model.pendingDelete?.name ?? "this variable") from OpenClaw's team secret store?")
         }
+        .alert(
+            "Make \(model.pendingReadable?.name ?? "this secret") agent-readable?",
+            isPresented: Binding(
+                get: { model.pendingReadable != nil },
+                set: { if !$0 { model.pendingReadable = nil } }
+            )
+        ) {
+            Button("Cancel", role: .cancel) { model.pendingReadable = nil }
+            if let entry = model.pendingReadable {
+                Button("Continue") {
+                    model.pendingReadable = nil
+                    model.confirmReadable(entry)
+                }
+            }
+        } message: {
+            Text("\(OpenClawSecretsModel.readableHint) The stored value is never shown, so you type the value again on the next screen.")
+        }
         .sheet(isPresented: $model.showingEditor) {
-            editorSheet
+            OpenClawSecretEditorSheet(model: model)
         }
         .sheet(isPresented: $model.showingBulkImport) {
-            bulkImportSheet
+            OpenClawSecretsBulkSheet(model: model)
+                .presentationSizing(.page)
         }
     }
 
-    private var editorSheet: some View {
-        NavigationStack {
-            Form {
-                if let err = model.errorMessage {
-                    Section {
-                        Label(err, systemImage: "exclamationmark.triangle.fill")
-                            .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqRed)
-                    }
+    // MARK: Head
+
+    private var reloadButton: some View {
+        Button {
+            Task { await model.reloadSecrets() }
+        } label: {
+            Image(systemName: "arrow.clockwise")
+        }
+        .ocButton(.secondary, iconOnly: true)
+        .disabled(model.busy)
+        .accessibilityLabel("Reload secrets on gateway")
+        .accessibilityIdentifier("openclaw.secrets.reload")
+    }
+
+    private var filterField: some View {
+        OCSearchField("Filter by name, access, or host…", text: $model.searchQuery)
+            .accessibilityIdentifier("openclaw.secrets.filter")
+    }
+
+    private var countRow: some View {
+        HStack(alignment: .center, spacing: dp(8)) {
+            OCLabel("Secrets", count: model.filteredEntries.count)
+            Spacer(minLength: 0)
+            if wide { filterField.frame(width: dp(280)) }
+            Button("Bulk Add") {
+                model.bulkStatus = nil
+                model.showingBulkImport = true
+            }
+            .ocButton()
+            .disabled(model.busy)
+            .accessibilityIdentifier("openclaw.secrets.bulkAdd")
+            Button {
+                model.openAdd()
+            } label: {
+                Label("Add", systemImage: "plus")
+            }
+            .ocButton(.primary)
+            .disabled(model.busy)
+            .accessibilityIdentifier("openclaw.secrets.add")
+        }
+    }
+
+    // MARK: Table
+
+    @ViewBuilder private var tableCard: some View {
+        if model.loading && model.entries.isEmpty {
+            OCCard {
+                VStack(spacing: dp(8)) {
+                    ProgressView()
+                    Text("Loading secrets…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 }
-
-                Section {
-                    HQSegmentedPicker("Kind", options: [("Secret", "secret"), ("Env Var", "env")], selection: Binding(
-                        get: { model.draftKind },
-                        set: { next in
-                            model.draftKind = next
-                            model.userPinnedKind = true
-                        }
-                    ))
-                    .labelsHidden()
-
-                    if let locked = model.editingExistingName {
-                        LabeledContent("Name") {
-                            Text(locked).font(Font.hqSystem(.body, design: .monospaced))
-                        }
-                    } else {
-                        TextField("KEY_NAME", text: Binding(
-                            get: { model.draftName },
-                            set: { model.updateDraftName($0) }
-                        ))
-                        .font(Font.hqSystem(.body, design: .monospaced))
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.characters)
-                    }
-
-                    if model.draftKind == "secret" {
-                        SecureField(model.editingExistingName != nil ? "Enter new secret value" : "Secret value", text: $model.draftValue)
-                            .font(Font.hqSystem(.body, design: .monospaced))
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                    } else {
-                        TextField("Value (empty string allowed)", text: $model.draftValue)
-                            .font(Font.hqSystem(.body, design: .monospaced))
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                    }
-                } header: {
-                    HQSectionLabel { Text(model.editingExistingName != nil ? "Edit Entry" : "New Entry") }
-                } footer: {
-                    HQSectionFooter {
-                        Text("Keys must match ^[A-Z][A-Z0-9_]{0,127}$ (max 64 KB UTF-8 value). Secret values cannot be empty or masked placeholders like `***`.")
-                    }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, dp(32))
+                .accessibilityElement(children: .combine)
+            }
+        } else if model.filteredEntries.isEmpty {
+            OCCard {
+                if model.entries.isEmpty {
+                    OCEmpty("No secrets or environment variables stored yet.", systemImage: "key")
+                } else {
+                    OCEmpty("No matching entries.")
                 }
+            }
+        } else if wide {
+            wideTable
+        } else {
+            compactList
+        }
+    }
 
-                if model.draftKind == "secret" {
-                    Section {
-                        TextEditor(text: $model.draftAllowedHosts)
-                            .font(Font.hqSystem(.footnote, design: .monospaced))
-                            .frame(minHeight: 80)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                    } header: {
-                        HQSectionLabel { Text("Allowed Hosts (Optional)") }
-                    } footer: {
-                        HQSectionFooter {
-                            Text("Restrict outbound HTTP secret injection to these hostnames (comma or newline separated, max 128). Leave blank to keep existing hosts or allow any host.")
-                        }
+    private static func valueText(_ entry: Entry) -> String {
+        guard entry.kind == "env" else { return "••••••••" }
+        if let value = entry.value, !value.isEmpty { return value }
+        return "(empty string)"
+    }
+
+    private static func hostsText(_ entry: Entry) -> String {
+        entry.kind == "secret" && !entry.allowedHosts.isEmpty ? entry.allowedHosts.joined(separator: ", ") : "None"
+    }
+
+    private static func updatedText(_ entry: Entry) -> String {
+        [
+            OpenClawSecretsModel.formatRelativeMs(entry.updatedAtMs),
+            entry.updatedBy.map { "by \($0)" },
+        ].compactMap { $0 }.joined(separator: " ")
+    }
+
+    private func accessMenu(_ entry: Entry) -> some View {
+        let name = OpenClawSecretsModel.accessName(entry.kind)
+        return Menu {
+            ForEach(["secret", "env"], id: \.self) { kind in
+                Button {
+                    model.requestAccess(entry, kind: kind)
+                } label: {
+                    if entry.kind == kind {
+                        Label(OpenClawSecretsModel.accessName(kind), systemImage: "checkmark")
+                    } else {
+                        Text(OpenClawSecretsModel.accessName(kind))
                     }
                 }
             }
-            .hqGroupedPage()
-            .navigationTitle(model.editingExistingName != nil ? "Edit Secret / Env" : "Add Secret / Env")
+        } label: {
+            if wide {
+                OCMenuLabel(text: name, systemImage: OpenClawSecretsModel.accessSymbol(entry.kind))
+            } else {
+                OCChip(name, tone: entry.kind == "env" ? .warn : .neutral, systemImage: OpenClawSecretsModel.accessSymbol(entry.kind))
+            }
+        }
+        .disabled(model.busy)
+        .accessibilityLabel("Access for \(entry.name)")
+        .accessibilityValue(name)
+    }
+
+    @ViewBuilder private func rowActions(_ entry: Entry) -> some View {
+        Button("Edit", systemImage: "pencil") { model.openEdit(entry) }
+        Button("Delete", systemImage: "trash", role: .destructive) { model.pendingDelete = entry }
+            .disabled(model.busy)
+    }
+
+    private func actionsMenu(_ entry: Entry) -> some View {
+        Menu {
+            rowActions(entry)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(Font.hq(.subheadline))
+                .foregroundStyle(Color.hqLabel2)
+                .frame(width: dp(32), height: dp(28))
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Actions for \(entry.name)")
+    }
+
+    private var compactList: some View {
+        OCRows {
+            ForEach(model.filteredEntries) { entry in
+                compactRow(entry)
+            }
+        }
+    }
+
+    private func compactRow(_ entry: Entry) -> some View {
+        VStack(alignment: .leading, spacing: dp(6)) {
+            HStack(alignment: .center, spacing: dp(8)) {
+                Text(entry.name)
+                    .font(OCLook.mono.weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                actionsMenu(entry)
+            }
+            HStack(alignment: .center, spacing: dp(8)) {
+                accessMenu(entry)
+                Text(Self.valueText(entry))
+                    .font(OCLook.mono)
+                    .foregroundStyle(Color.hqLabel2)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Text([ "Hosts: \(Self.hostsText(entry))", Self.updatedText(entry) ].filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(Font.hq(.caption))
+                .foregroundStyle(Color.hqLabel2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(12))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { model.openEdit(entry) }
+        .contextMenu { rowActions(entry) }
+        .accessibilityAction(named: "Edit") { model.openEdit(entry) }
+        .accessibilityIdentifier("openclaw.secrets.row.\(entry.name)")
+    }
+
+    private var wideTable: some View {
+        Grid(alignment: .leading, horizontalSpacing: dp(16), verticalSpacing: 0) {
+            GridRow(alignment: .center) {
+                OCLabel("Name").padding(.vertical, dp(10))
+                OCLabel("Access")
+                OCLabel("Value")
+                OCLabel("Allowed hosts")
+                OCLabel("Last updated")
+                Color.clear.frame(width: dp(32), height: dp(1)).accessibilityHidden(true)
+            }
+            ForEach(model.filteredEntries) { entry in
+                OCDivider().gridCellUnsizedAxes(.horizontal)
+                wideRow(entry)
+            }
+        }
+        .padding(.horizontal, dp(16))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .ocCardBack()
+    }
+
+    private func wideRow(_ entry: Entry) -> some View {
+        GridRow(alignment: .center) {
+            Button {
+                model.openEdit(entry)
+            } label: {
+                Text(entry.name)
+                    .font(OCLook.mono)
+                    .foregroundStyle(Color.hqLabel)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .ocPress()
+            .padding(.vertical, dp(10))
+            .contextMenu { rowActions(entry) }
+            .accessibilityHint("Opens the editor")
+            .accessibilityIdentifier("openclaw.secrets.row.\(entry.name)")
+            accessMenu(entry)
+            Text(Self.valueText(entry))
+                .font(OCLook.mono)
+                .foregroundStyle(Color.hqLabel2)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .contextMenu { rowActions(entry) }
+            Text(Self.hostsText(entry))
+                .font(entry.kind == "secret" && !entry.allowedHosts.isEmpty ? OCLook.mono : Font.hq(.subheadline))
+                .foregroundStyle(entry.kind == "secret" && !entry.allowedHosts.isEmpty ? Color.hqLabel : Color.hqLabel2)
+                .lineLimit(2)
+                .contextMenu { rowActions(entry) }
+            Text(Self.updatedText(entry))
+                .font(Font.hq(.subheadline))
+                .foregroundStyle(Color.hqLabel2)
+                .lineLimit(1)
+                .contextMenu { rowActions(entry) }
+            actionsMenu(entry)
+        }
+        // A modifier on the GridRow itself would turn it into one spanning cell, so each cell carries the menu.
+    }
+
+    private var explanations: some View {
+        OCGrid(minimum: 280) {
+            OpenClawSecretAccessNote(kind: "secret")
+            OpenClawSecretAccessNote(kind: "env")
+        }
+    }
+}
+
+/// What one access mode means, in the web page's words.
+private struct OpenClawSecretAccessNote: View {
+    var kind: String
+
+    var body: some View {
+        OCCard(spacing: 6) {
+            HStack(spacing: dp(8)) {
+                Image(systemName: OpenClawSecretsModel.accessSymbol(kind))
+                    .foregroundStyle(Color.hqLabel)
+                    .accessibilityHidden(true)
+                Text(OpenClawSecretsModel.accessName(kind))
+                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .foregroundStyle(Color.hqLabel)
+                if kind == "env" { OCChip("High risk", tone: .warn) }
+            }
+            OCHint(kind == "secret" ? OpenClawSecretsModel.protectedHint : OpenClawSecretsModel.readableHint)
+        }
+    }
+}
+
+// MARK: - Add / edit
+
+struct OpenClawSecretEditorSheet: View {
+    @Bindable var model: OpenClawSecretsModel
+    @State private var revealValue = false
+    @State private var confirmingDelete = false
+
+    private var editing: OpenClawSecretsModel.Entry? {
+        guard let name = model.editingExistingName else { return nil }
+        return model.entries.first { $0.name == name }
+    }
+
+    var body: some View {
+        NavigationStack {
+            OCPage(maxWidth: 640) {
+                if let err = model.errorMessage { OCNotice(err, tone: .bad) }
+                accessModes
+                nameField
+                valueField
+                if model.draftKind == "secret" { hostsField }
+                foot
+            }
+            .navigationTitle(model.editingExistingName != nil ? "Edit Secret" : "Add Secret")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -518,49 +748,279 @@ struct OpenClawSecretsView: View {
                     .disabled(model.busy)
                 }
             }
+            .alert("Delete \(model.editingExistingName ?? "Entry")?", isPresented: $confirmingDelete) {
+                Button("Cancel", role: .cancel) {}
+                if let entry = editing {
+                    Button("Delete", role: .destructive) {
+                        model.draftValue = ""
+                        model.showingEditor = false
+                        Task { await model.confirmDelete(entry) }
+                    }
+                }
+            } message: {
+                Text("Permanently remove \(model.editingExistingName ?? "this variable") from OpenClaw's team secret store?")
+            }
         }
     }
 
-    private var bulkImportSheet: some View {
-        let preview = model.parsedBulkPreview
-        let secretCount = preview.entries.filter { $0.kind == "secret" }.count
-        let envCount = preview.entries.count - secretCount
+    private var accessModes: some View {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            Text("Access mode").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel)
+            modeCard("secret", hint: "Hidden after save and inert unless referenced by a SecretRef or used through destination-bound Gateway egress. Never directly readable.")
+            modeCard("env", hint: "Visible to admins and plaintext to Gateway-hosted agent commands. Applies from the next run.")
+        }
+    }
 
-        return NavigationStack {
-            Form {
-                if let status = model.bulkStatus {
-                    Section {
-                        Text(status).font(Font.hq(.footnote)).foregroundStyle(Color.hqOrange)
+    private func modeCard(_ kind: String, hint: String) -> some View {
+        let chosen = model.draftKind == kind
+        let shape = RoundedRectangle(cornerRadius: OCLook.radius(.control), style: .continuous)
+        return Button {
+            model.draftKind = kind
+            model.userPinnedKind = true
+        } label: {
+            HStack(alignment: .top, spacing: dp(10)) {
+                Image(systemName: chosen ? "largecircle.fill.circle" : "circle")
+                    .font(Font.hq(.body))
+                    .foregroundStyle(chosen ? OCColor.accentText : Color.hqLabel3)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: dp(4)) {
+                    HStack(spacing: dp(8)) {
+                        Text(OpenClawSecretsModel.accessName(kind))
+                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .foregroundStyle(Color.hqLabel)
+                        if kind == "env" { OCChip("High risk", tone: .warn) }
+                    }
+                    OCHint(hint)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .multilineTextAlignment(.leading)
+            }
+            .padding(.horizontal, dp(12))
+            .padding(.vertical, dp(12))
+            .ocCardBack(.control, fill: chosen ? OCColor.pressed : nil)
+            .overlay { if chosen { shape.strokeBorder(OCColor.accent, lineWidth: dp(1)) } }
+            .contentShape(shape)
+        }
+        .ocPress()
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityIdentifier("openclaw.secrets.mode.\(kind)")
+    }
+
+    private var nameField: some View {
+        OCFieldGroup("Name", hint: "Use SERVICE_API_KEY style: capitals, numbers and underscores.") {
+            if let locked = model.editingExistingName {
+                HStack(spacing: dp(8)) {
+                    Text(locked).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "lock").foregroundStyle(Color.hqLabel3).accessibilityHidden(true)
+                }
+                .ocField(mono: true)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Name, \(locked), locked")
+            } else {
+                TextField("KEY_NAME", text: Binding(
+                    get: { model.draftName },
+                    set: { model.updateDraftName($0) }
+                ))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.characters)
+                .ocField(mono: true)
+                .accessibilityIdentifier("openclaw.secrets.name")
+            }
+        }
+    }
+
+    private var valueField: some View {
+        let secret = model.draftKind == "secret"
+        return OCFieldGroup(
+            "Value",
+            hint: secret ? "Max 64 KiB. The stored value is never shown again." : "Max 64 KiB. An empty value is allowed."
+        ) {
+            HStack(spacing: dp(8)) {
+                Group {
+                    if secret && !revealValue {
+                        SecureField(model.editingExistingName != nil ? "Enter new secret value" : "Secret value", text: $model.draftValue)
+                    } else {
+                        TextField(secret ? (model.editingExistingName != nil ? "Enter new secret value" : "Secret value") : "Value (empty string allowed)",
+                                  text: $model.draftValue)
                     }
                 }
-                Section {
-                    TextEditor(text: $model.bulkEnvText)
-                        .font(Font.hqSystem(.footnote, design: .monospaced))
-                        .frame(minHeight: 200)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                } header: {
-                    HQSectionLabel { Text("Paste .env Lines") }
-                } footer: {
-                    HQSectionFooter {
-                        Text("Supports `#` comments, `export KEY=VALUE`, and quoted values. Detected: \(secretCount) secret(s), \(envCount) env var(s), \(preview.invalidLines.count) invalid line(s).")
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                if secret {
+                    Button {
+                        revealValue.toggle()
+                    } label: {
+                        Image(systemName: revealValue ? "eye.slash" : "eye").foregroundStyle(Color.hqLabel2)
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(revealValue ? "Hide value" : "Show value")
                 }
             }
-            .hqGroupedPage()
-            .navigationTitle("Bulk Import .env")
+            .ocField(mono: true)
+            .accessibilityIdentifier("openclaw.secrets.value")
+        }
+    }
+
+    private var hostsField: some View {
+        OCFieldGroup(
+            "Allowed hosts",
+            hint: "Exact hostnames only, one per line or comma-separated. No wildcards or ports."
+                + (model.editingExistingName != nil ? " Leave blank to keep the existing hosts." : " Leave blank to allow any host.")
+        ) {
+            TextEditor(text: $model.draftAllowedHosts)
+                .font(OCLook.mono)
+                .foregroundStyle(Color.hqLabel)
+                .scrollContentBackground(.hidden)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .padding(.horizontal, dp(6))
+                .padding(.vertical, dp(4))
+                .frame(minHeight: dp(80))
+                .ocFieldBack()
+                .accessibilityLabel("Allowed hosts")
+        }
+    }
+
+    @ViewBuilder private var foot: some View {
+        if let entry = editing {
+            let updated = [
+                OpenClawSecretsModel.formatRelativeMs(entry.updatedAtMs),
+                entry.updatedBy.map { "by \($0)" },
+            ].compactMap { $0 }.joined(separator: " ")
+            if !updated.isEmpty { OCHint("Last updated \(updated)") }
+            Button {
+                confirmingDelete = true
+            } label: {
+                Label("Delete \(entry.name)", systemImage: "trash")
+            }
+            .ocButton(.danger)
+            .disabled(model.busy)
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+    }
+}
+
+// MARK: - Bulk Add
+
+struct OpenClawSecretsBulkSheet: View {
+    @Bindable var model: OpenClawSecretsModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    var body: some View {
+        let entries = model.bulkEntries
+        NavigationStack {
+            OCPage(maxWidth: 860) {
+                if let status = model.bulkStatus { OCNotice(status, tone: .warn) }
+                if let err = model.errorMessage { OCNotice(err, tone: .bad) }
+                if sizeClass == .regular {
+                    HStack(alignment: .top, spacing: dp(16)) {
+                        pasteColumn.frame(maxWidth: .infinity, alignment: .topLeading)
+                        previewColumn(entries).frame(maxWidth: .infinity, alignment: .topLeading)
+                    }
+                } else {
+                    pasteColumn
+                    previewColumn(entries)
+                }
+            }
+            .navigationTitle("Bulk Add")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { model.showingBulkImport = false }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(model.busy ? "Importing…" : "Import (\(preview.entries.count))") {
+                    Button(model.busy ? "Importing…" : "Import (\(entries.count))") {
                         Task { await model.runBulkImport() }
                     }
-                    .disabled(model.busy || preview.entries.isEmpty)
+                    .disabled(model.busy || entries.isEmpty)
                 }
             }
         }
+    }
+
+    private var pasteColumn: some View {
+        VStack(alignment: .leading, spacing: dp(10)) {
+            OCFieldGroup("Paste .env lines", hint: "Reads # comments, export KEY=VALUE and quoted values.") {
+                TextEditor(text: $model.bulkEnvText)
+                    .font(OCLook.mono)
+                    .foregroundStyle(Color.hqLabel)
+                    .scrollContentBackground(.hidden)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .padding(.horizontal, dp(6))
+                    .padding(.vertical, dp(4))
+                    .frame(minHeight: dp(200))
+                    .ocFieldBack()
+                    .accessibilityLabel("Paste .env lines")
+                    .accessibilityIdentifier("openclaw.secrets.bulkText")
+            }
+            Toggle(isOn: $model.bulkAutoProtect) {
+                Text("Protect credential-like names automatically")
+                    .font(Font.hq(.subheadline))
+                    .foregroundStyle(Color.hqLabel)
+            }
+            .ocSwitch()
+            OCHint("Names that look like keys, tokens or passwords are saved as Protected secret. You can change each one in the list.")
+        }
+    }
+
+    private func previewColumn(_ entries: [OpenClawSecretsValidator.ParsedDotEnvEntry]) -> some View {
+        let protected = entries.filter { $0.kind == "secret" }.count
+        let skipped = model.parsedBulkPreview.invalidLines.count
+        return VStack(alignment: .leading, spacing: dp(10)) {
+            HStack(alignment: .center, spacing: dp(8)) {
+                Text(entries.count == 1 ? "1 entry" : "\(entries.count) entries")
+                    .font(Font.hq(.footnote).weight(.medium))
+                    .foregroundStyle(Color.hqLabel)
+                Spacer(minLength: 0)
+                if protected > 0 {
+                    OCChip(protected == 1 ? "1 protected secret detected" : "\(protected) protected secrets detected", tone: .ok)
+                }
+            }
+            if entries.isEmpty {
+                OCCard { OCEmpty("No entries yet", message: "Paste KEY=VALUE lines to see them here.") }
+            } else {
+                OCRows {
+                    ForEach(entries) { item in
+                        previewRow(item)
+                    }
+                }
+            }
+            if skipped > 0 {
+                OCNotice(skipped == 1 ? "1 line is not KEY=VALUE and will be skipped." : "\(skipped) lines are not KEY=VALUE and will be skipped.",
+                         tone: .warn)
+            }
+        }
+    }
+
+    private func previewRow(_ item: OpenClawSecretsValidator.ParsedDotEnvEntry) -> some View {
+        HStack(alignment: .center, spacing: dp(8)) {
+            Text(item.name)
+                .font(OCLook.mono)
+                .foregroundStyle(Color.hqLabel)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Menu {
+                ForEach(["secret", "env"], id: \.self) { kind in
+                    Button {
+                        model.bulkKindOverrides[item.name] = kind
+                    } label: {
+                        if item.kind == kind {
+                            Label(OpenClawSecretsModel.accessName(kind), systemImage: "checkmark")
+                        } else {
+                            Text(OpenClawSecretsModel.accessName(kind))
+                        }
+                    }
+                }
+            } label: {
+                OCMenuLabel(text: OpenClawSecretsModel.accessName(item.kind), systemImage: OpenClawSecretsModel.accessSymbol(item.kind))
+            }
+            .accessibilityLabel("Access for \(item.name)")
+            .accessibilityValue(OpenClawSecretsModel.accessName(item.kind))
+        }
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(8))
     }
 }

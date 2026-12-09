@@ -2,6 +2,11 @@
 // 6-stage `plugins.install.progress`, Capability Consent & Install Policy Warning sheets, `plugins.uninstall`,
 // `plugins.reload`, `plugins.refresh`, `plugins.catalog.{browse,categories,get}`, `plugins.skills.read`,
 // `plugins.credentials.inspect`, `plugins.uiDescriptors`, and live `plugins.changed` WS updates).
+//
+// [openclaw-look] The page is laid out once from the look kit (OpenClawLookKit.swift), as the web's store-style hub:
+// head, the hub tabs (Plugins · Skills · Skill workshop), one search field, filter chips, then shelves of cards
+// (Installed plugins, Featured, Trending, Available, Explore plugins) and the Plugin apps card. A card opens the
+// plugin's own page (Plugins/OpenClawPluginDetailSheets.swift), pushed; consent and uninstall stay sheets.
 
 import Observation
 import SwiftUI
@@ -13,8 +18,31 @@ enum OpenClawPluginsScreen {
         let model = OpenClawPluginsModel(client: client, account: account)
         let page = MorePageController(title: "Plugins", identifier: "openclaw.plugins.page", OpenClawPluginsView(model: model))
         page.retained = [model]
+        model.host = page
         page.keyRefresh = { [weak model] in Task { await model?.loadInstalled() } }
-        page.onAppear = { [weak model] in Task { await model?.loadInstalled() } }
+        page.onAppear = { [weak model] in
+            model?.front = OpenClawPluginsModel.hubPage
+            Task { await model?.loadInstalled() }
+        }
+        if !DeviceWord.isMac {
+            // Reload and the page's menu: in the bar on a phone or an iPad, in the page's head on the Mac.
+            let refresh = UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"), primaryAction: UIAction { [weak model] _ in
+                Task { await model?.reloadEverything() }
+            })
+            refresh.accessibilityLabel = "Refresh"
+            refresh.accessibilityIdentifier = "openclaw.plugins.refresh"
+            let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
+                UIAction(title: "Refresh Plugin Registry", image: UIImage(systemName: "arrow.triangle.2.circlepath")) { [weak model] _ in
+                    Task { await model?.refreshRegistryIfAllowed() }
+                },
+                UIAction(title: "Learn more", image: UIImage(systemName: "book")) { [weak model] _ in
+                    Task { await model?.openDocs() }
+                },
+            ]))
+            more.accessibilityLabel = "More"
+            more.accessibilityIdentifier = "openclaw.plugins.more"
+            page.navigationItem.rightBarButtonItems = [more, refresh]
+        }
         return page
     }
 }
@@ -36,6 +64,15 @@ final class OpenClawPluginsModel {
         case bundled = "bundled"
         var id: String { rawValue }
         var label: String { rawValue.capitalized }
+        var symbol: String {
+            switch self {
+            case .all: "square.grid.2x2"
+            case .featured: "star"
+            case .trending: "chart.bar"
+            case .official: "checkmark.shield"
+            case .bundled: "powerplug"
+            }
+        }
     }
 
     struct PluginRow: Identifiable, Hashable {
@@ -70,6 +107,8 @@ final class OpenClawPluginsModel {
         var localInstallSource: String? // clawhub | official
         var packageName: String?
         var pluginId: String?
+        var downloads: Int? = nil
+        var categories: [String] = []
     }
 
     struct Category: Identifiable, Hashable {
@@ -111,6 +150,10 @@ final class OpenClawPluginsModel {
         var mcpAuthNotes: [String]
         var reviewToken: String?
         var readme: String?
+        /// What the plugin may do under the policy in force (`grants`); nil when the gateway does not say.
+        var promptContextAllowed: Bool? = nil
+        var conversationAllowed: Bool? = nil
+        var modelOverrideAllowed: Bool? = nil
     }
 
     struct CatalogDetail: Identifiable {
@@ -126,6 +169,9 @@ final class OpenClawPluginsModel {
         var mcpServers: [String]
         var readme: String?
         var item: CatalogItem
+        var securityAuditURL: String? = nil
+        var repository: String? = nil
+        var documentation: String? = nil
     }
 
     struct ConsentPrompt: Identifiable {
@@ -147,6 +193,16 @@ final class OpenClawPluginsModel {
     @ObservationIgnored let client: any GatewayClient
     @ObservationIgnored let account: GatewayAccount
     @ObservationIgnored private var activeInstallRequestId: String?
+    @ObservationIgnored private let authBrowser = OpenClawAuthBrowser()
+    /// The hub page, to push a plugin's page, a whole shelf, or MCP from.
+    @ObservationIgnored weak var host: UIViewController?
+    /// The plugin page on show (popped after an uninstall, or once a catalog plugin is installed).
+    @ObservationIgnored weak var detailPage: UIViewController?
+
+    static let hubPage = "hub"
+    static let docsURL = "https://docs.openclaw.ai/plugins/manage-plugins"
+    /// Which of this model's pages is in front: the one that presents the consent, warning and uninstall sheets.
+    var front = OpenClawPluginsModel.hubPage
 
     var tab: Tab = .installed
     var allPlugins: [PluginRow] = []
@@ -158,6 +214,11 @@ final class OpenClawPluginsModel {
     var searchQuery = ""
     var catalogNextCursor: String?
     var catalogRemoteError: String?
+    /// The search the catalog on show was read with (the page reads again when the field moves on from it).
+    var committedQuery = ""
+    var featuredItems: [CatalogItem] = []
+    var trendingItems: [CatalogItem] = []
+    var showAllInstalled = false
 
     var surfaces: [SurfaceTabRow] = []
     var openingSurface: SurfaceTabRow?
@@ -191,6 +252,21 @@ final class OpenClawPluginsModel {
     }
 
     var canMutate: Bool { isAdmin && mutationAllowed && !mutationInFlight }
+    /// This device may change plugins at all (a button shows, and greys while a change is on its way).
+    var mayMutate: Bool { isAdmin && mutationAllowed }
+
+    var trimmedQuery: String { searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// A search or a filter chip is on: the shelves give way to one grid of results.
+    var isFiltering: Bool { !trimmedQuery.isEmpty || selectedIntent != .all || selectedCategory != nil }
+
+    /// Installed plugins the search field's words name.
+    var installedMatches: [PluginRow] {
+        let q = trimmedQuery.lowercased()
+        guard !q.isEmpty else { return [] }
+        return installedPlugins.filter {
+            $0.name.lowercased().contains(q) || $0.id.lowercased().contains(q) || $0.description.lowercased().contains(q)
+        }
+    }
 
     var installedPlugins: [PluginRow] { allPlugins.filter(\.installed) }
     var availablePlugins: [PluginRow] { allPlugins.filter { !$0.installed } }
@@ -281,7 +357,8 @@ final class OpenClawPluginsModel {
             "pageSize": .number(40),
             "intent": .string(selectedIntent.rawValue),
         ]
-        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let q = trimmedQuery
+        if !append { committedQuery = q }
         if !q.isEmpty {
             // OpenClaw rejects `query` + `cursor` together (`plugins-CiKmNuLM.mjs:300-303`)!
             params["query"] = .string(q)
@@ -294,25 +371,7 @@ final class OpenClawPluginsModel {
             let res = try await client.openClawNativeRequest("plugins.catalog.browse", params: .object(params), timeout: .seconds(25))
             catalogRemoteError = RosterText.trimmed(res["remoteError"])
             catalogNextCursor = RosterText.trimmed(res["nextCursor"])
-            let rows: [CatalogItem] = (res["items"]?.array ?? []).compactMap { item in
-                guard let id = item["id"]?.string else { return nil }
-                let cat = item["catalog"]?.object ?? [:]
-                let local = item["local"]?.object ?? [:]
-                return CatalogItem(
-                    id: id,
-                    name: cat["name"]?.string ?? id,
-                    summary: cat["summary"]?.string ?? "",
-                    author: RosterText.trimmed(cat["author"]),
-                    version: RosterText.trimmed(cat["latestVersion"]),
-                    official: cat["official"]?.bool ?? false,
-                    verificationTier: RosterText.trimmed(cat["verificationTier"]),
-                    installed: local["installed"]?.bool ?? false,
-                    localAction: local["action"]?.string ?? "install",
-                    localInstallSource: RosterText.trimmed(local["install"]?["source"]),
-                    packageName: RosterText.trimmed(local["install"]?["packageName"]) ?? RosterText.trimmed(cat["packageName"]),
-                    pluginId: RosterText.trimmed(local["install"]?["pluginId"]) ?? RosterText.trimmed(local["pluginId"])
-                )
-            }
+            let rows = Self.catalogItems(from: res)
             if append {
                 let seen = Set(catalogItems.map(\.id))
                 catalogItems.append(contentsOf: rows.filter { !seen.contains($0.id) })
@@ -321,6 +380,125 @@ final class OpenClawPluginsModel {
             }
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
+        }
+    }
+
+    private static func catalogItems(from res: JSONValue) -> [CatalogItem] {
+        (res["items"]?.array ?? []).compactMap { item in
+            guard let id = item["id"]?.string else { return nil }
+            let cat = item["catalog"]?.object ?? [:]
+            let local = item["local"]?.object ?? [:]
+            return CatalogItem(
+                id: id,
+                name: cat["name"]?.string ?? id,
+                summary: cat["summary"]?.string ?? "",
+                author: RosterText.trimmed(cat["author"]),
+                version: RosterText.trimmed(cat["latestVersion"]),
+                official: cat["official"]?.bool ?? false,
+                verificationTier: RosterText.trimmed(cat["verificationTier"]),
+                installed: local["installed"]?.bool ?? false,
+                localAction: local["action"]?.string ?? "install",
+                localInstallSource: RosterText.trimmed(local["install"]?["source"]),
+                packageName: RosterText.trimmed(local["install"]?["packageName"]) ?? RosterText.trimmed(cat["packageName"]),
+                pluginId: RosterText.trimmed(local["install"]?["pluginId"]) ?? RosterText.trimmed(local["pluginId"]),
+                downloads: cat["downloads"]?.int,
+                categories: (cat["categories"]?.array ?? []).compactMap(\.string)
+            )
+        }
+    }
+
+    /// One read of the catalog for a shelf (Featured, Trending), leaving the page's own results alone.
+    func fetchCatalog(intent: CatalogIntent, pageSize: Int) async -> [CatalogItem] {
+        guard let res = try? await client.openClawNativeRequest("plugins.catalog.browse", params: .object([
+            "pageSize": .number(Double(pageSize)),
+            "intent": .string(intent.rawValue),
+        ]), timeout: .seconds(25)) else { return [] }
+        return Self.catalogItems(from: res)
+    }
+
+    func loadShelves() async {
+        featuredItems = await fetchCatalog(intent: .featured, pageSize: 8)
+        trendingItems = await fetchCatalog(intent: .trending, pageSize: 8)
+    }
+
+    /// The page's first read of the catalog (the installed list is read as the page appears).
+    func firstCatalogLoad() async {
+        guard catalogItems.isEmpty, !browsing else { return }
+        await browseCatalog()
+        await loadShelves()
+    }
+
+    /// Reload: the installed list, the catalog on show and its shelves.
+    func reloadEverything() async {
+        await loadInstalled()
+        await browseCatalog()
+        await loadShelves()
+    }
+
+    func pick(intent: CatalogIntent) {
+        guard selectedIntent != intent || selectedCategory != nil else { return }
+        selectedCategory = nil
+        selectedIntent = intent
+        Task { await browseCatalog() }
+    }
+
+    func pick(category: String) {
+        selectedIntent = .all
+        selectedCategory = selectedCategory == category ? nil : category
+        Task { await browseCatalog() }
+    }
+
+    // MARK: Pages (a plugin's own page, a whole shelf, MCP, the hub's other tabs)
+
+    func openDocs() { openExternal(Self.docsURL) }
+
+    func openExternal(_ raw: String) {
+        guard let url = URL(string: raw), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return }
+        authBrowser.open(url)
+    }
+
+    func openHub(_ tab: OCSkillsHubTab) {
+        OCSkillsHub.open(tab, from: host, client: client, account: account)
+    }
+
+    func openMCP() {
+        push(OpenClawMCPScreen.make(client: client, account: account))
+    }
+
+    func openShelf(_ shelf: OCPluginsShelf) {
+        let id = "shelf:\(UUID().uuidString)"
+        let page = MorePageController(title: shelf.title, identifier: "openclaw.plugins.shelf",
+                                      OpenClawPluginShelfView(model: self, shelf: shelf, pageID: id))
+        page.onAppear = { [weak self] in self?.front = id }
+        push(page)
+    }
+
+    private func pushDetail(_ subject: OpenClawPluginDetailSubject) {
+        let id = "detail:\(UUID().uuidString)"
+        let page = MorePageController(title: subject.name, identifier: "openclaw.plugins.detail",
+                                      OpenClawPluginDetailView(model: self, subject: subject, pageID: id))
+        page.onAppear = { [weak self] in self?.front = id }
+        detailPage = page
+        push(page)
+    }
+
+    private func push(_ page: UIViewController) {
+        page.navigationItem.largeTitleDisplayMode = .never
+        host?.navigationController?.pushViewController(page, animated: true)
+    }
+
+    /// Leaves the plugin page on show (after an uninstall, or once its plugin is installed).
+    func closeDetail() {
+        guard let page = detailPage, let nav = page.navigationController, nav.topViewController === page else { return }
+        nav.popViewController(animated: true)
+    }
+
+    /// A catalog card's tap: the installed plugin's page when it is installed here, the catalog's page otherwise.
+    func open(_ item: CatalogItem) async {
+        if item.installed, let pid = item.pluginId, let row = installedPlugins.first(where: { $0.id == pid }) {
+            await inspect(row)
+        } else {
+            await openCatalogDetail(item)
         }
     }
 
@@ -414,8 +592,10 @@ final class OpenClawPluginsModel {
             let restart = res["restartRequired"]?.bool == true ? " (restart recommended)" : ""
             noticeMessage = "\(mode == "update" ? "Updated" : "Installed") \(item.name)\(restart)."
             catalogDetail = nil
+            if mode != "update" { closeDetail() }
             await loadInstalled()
             await browseCatalog()
+            await loadShelves()
         } catch {
             if let consent = OpenClawPluginsSupport.extractCapabilityConsent(error),
                let token = consent.reviewToken {
@@ -494,6 +674,8 @@ final class OpenClawPluginsModel {
             inspection = nil
             noticeMessage = "Uninstalled \(plugin.name)."
             await loadInstalled()
+            // Leave the plugin page once the uninstall sheet has had the list's read to finish closing.
+            closeDetail()
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
         }
@@ -514,6 +696,16 @@ final class OpenClawPluginsModel {
         }
     }
 
+    /// The navigation bar's menu row: the head's button only shows to a device that may change plugins.
+    func refreshRegistryIfAllowed() async {
+        guard mayMutate else {
+            errorMessage = "This device can't change plugins on this gateway."
+            return
+        }
+        guard !mutationInFlight else { return }
+        await refreshAllPlugins()
+    }
+
     func refreshAllPlugins() async {
         mutationInFlight = true
         errorMessage = nil
@@ -532,7 +724,9 @@ final class OpenClawPluginsModel {
     func inspect(_ plugin: PluginRow) async {
         errorMessage = nil
         do {
-            inspection = try await fetchInspection(pluginId: plugin.id)
+            let info = try await fetchInspection(pluginId: plugin.id)
+            inspection = info
+            pushDetail(.installed(info))
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
         }
@@ -545,7 +739,7 @@ final class OpenClawPluginsModel {
                 "id": .string(item.id),
             ]), timeout: .seconds(20))
             let det = res["detail"] ?? .object([:])
-            catalogDetail = CatalogDetail(
+            let detail = CatalogDetail(
                 id: item.id,
                 name: item.name,
                 summary: item.summary,
@@ -553,15 +747,27 @@ final class OpenClawPluginsModel {
                 version: item.version,
                 official: item.official,
                 verification: RosterText.trimmed(det["verification"]?["tier"]) ?? item.verificationTier,
-                security: RosterText.trimmed(det["security"]?["status"]),
+                security: RosterText.trimmed(det["security"]?["verdict"]) ?? RosterText.trimmed(det["security"]?["status"]),
                 skills: (det["skills"]?.array ?? []).compactMap { $0.string ?? RosterText.trimmed($0["name"]) },
                 mcpServers: (det["mcpServers"]?.array ?? []).compactMap { $0.string ?? RosterText.trimmed($0["name"]) },
                 readme: RosterText.trimmed(det["readme"]),
-                item: item
+                item: item,
+                securityAuditURL: RosterText.trimmed(det["security"]?["auditUrl"]),
+                repository: RosterText.trimmed(det["repositoryUrl"]) ?? RosterText.trimmed(det["verification"]?["sourceRepo"]),
+                documentation: RosterText.trimmed(det["documentationUrl"])
             )
+            catalogDetail = detail
+            pushDetail(.catalog(detail))
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
         }
+    }
+
+    private static func modelOverride(_ grants: JSONValue?) -> Bool? {
+        let llm = grants?["llm"]?["allowModelOverride"]?.bool
+        let sub = grants?["subagent"]?["allowModelOverride"]?.bool
+        if llm == nil, sub == nil { return grants?.object == nil ? nil : false }
+        return llm == true || sub == true
     }
 
     private func fetchInspection(pluginId: String?, catalogId: String? = nil) async throws -> PluginInspection {
@@ -607,58 +813,49 @@ final class OpenClawPluginsModel {
             credentials: creds,
             mcpAuthNotes: mcpAuth,
             reviewToken: RosterText.trimmed(res["reviewToken"]),
-            readme: RosterText.trimmed(res["overview"]?["readme"])
+            readme: RosterText.trimmed(res["overview"]?["readme"]),
+            promptContextAllowed: res["grants"]?["hooks"]?["allowPromptInjection"]?["effective"]?.bool,
+            conversationAllowed: res["grants"]?["hooks"]?["allowConversationAccess"]?["effective"]?.bool,
+            modelOverrideAllowed: Self.modelOverride(res["grants"])
         )
     }
 }
 
+
+// MARK: - The hub page
+
 struct OpenClawPluginsView: View {
     @Bindable var model: OpenClawPluginsModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private var wide: Bool { sizeClass == .regular }
 
     var body: some View {
-        List {
-            Section {
-                HQSegmentedPicker("View", options: OpenClawPluginsModel.Tab.allCases.map { ($0.rawValue, $0) }, selection: $model.tab)
-                    .labelsHidden()
-                    .onChange(of: model.tab) { _, newValue in
-                        if newValue == .catalog && model.catalogItems.isEmpty {
-                            Task { await model.browseCatalog() }
-                        }
-                    }
-            }
-
-            if let prog = model.installProgressText {
-                Section {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text(prog).font(Font.hq(.footnote)).foregroundStyle(Color.hqTint)
-                    }
-                }
-            }
-            if let notice = model.noticeMessage {
-                Section {
-                    Label(notice, systemImage: "checkmark.circle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqGreen)
-                }
-            }
-            if let err = model.errorMessage {
-                Section {
-                    Label(err, systemImage: "exclamationmark.triangle.fill")
-                        .font(Font.hq(.footnote))
-                        .foregroundStyle(Color.hqRed)
-                }
-            }
-
-            switch model.tab {
-            case .installed: installedSections
-            case .catalog: catalogSections
-            case .surfaces: surfacesSection
+        OCPage("Plugins", subtitle: "Extend your Claw with tools") {
+            if DeviceWord.isMac { OCPluginsHeadActions(model: model) }
+        } content: {
+            OCSkillsHubTabs(current: .plugins) { model.openHub($0) }
+            OCSearchField("Search plugins", text: $model.searchQuery)
+                .submitLabel(.search)
+                .onSubmit { Task { await model.browseCatalog(append: false) } }
+                .accessibilityIdentifier("openclaw.plugins.search")
+            OCPluginsFilterChips(model: model)
+            OCPluginsBanners(model: model)
+            if model.isFiltering {
+                OCPluginsResults(model: model, wide: wide)
+            } else {
+                OCPluginsShelves(model: model, wide: wide)
             }
         }
-        .listStyle(.insetGrouped)
-        .hqGroupedPage()
-        .refreshable { await model.loadInstalled() }
+        .refreshable { await model.reloadEverything() }
+        .task { await model.firstCatalogLoad() }
+        .task(id: model.searchQuery) {
+            // The field searches as you type, a moment after the last key.
+            guard model.trimmedQuery != model.committedQuery else { return }
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled, model.trimmedQuery != model.committedQuery else { return }
+            await model.browseCatalog(append: false)
+        }
         .onOpenClawEvents(client: model.client, matching: ["plugins.changed", "plugins.install.progress", "plugins.controlUi.changed"]) { ev in
             if ev.name == "plugins.install.progress" {
                 model.handleProgressEvent(ev)
@@ -666,273 +863,697 @@ struct OpenClawPluginsView: View {
                 await model.loadInstalled()
             }
         }
-        .sheet(item: $model.inspection) { info in
-            OpenClawPluginInspectionSheet(model: model, info: info)
+        .modifier(OpenClawPluginSheets(model: model, page: OpenClawPluginsModel.hubPage))
+    }
+}
+
+/// The head's buttons on the Mac (a phone and an iPad carry them in the navigation bar).
+private struct OCPluginsHeadActions: View {
+    var model: OpenClawPluginsModel
+
+    var body: some View {
+        Button("Learn more") { model.openDocs() }
+            .ocButton(.ghost)
+        if model.mayMutate {
+            Button("Refresh Plugin Registry") { Task { await model.refreshAllPlugins() } }
+                .ocButton()
+                .disabled(model.mutationInFlight)
+                .accessibilityIdentifier("openclaw.plugins.registry")
         }
-        .sheet(item: $model.catalogDetail) { detail in
-            OpenClawPluginCatalogDetailSheet(model: model, detail: detail)
-        }
-        .sheet(item: $model.consentPrompt) { prompt in
-            OpenClawPluginConsentSheet(prompt: prompt, onDismiss: { model.consentPrompt = nil })
-        }
-        .sheet(item: $model.openingSurface) { surface in
-            if let url = surface.url {
-                NavigationStack {
-                    OpenClawAuthenticatedWebSurface(title: surface.label, url: url, headers: model.client.openClawHTTPHeaders)
-                        .navigationTitle(surface.label)
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) { Button("Done") { model.openingSurface = nil } }
-                        }
+        Button { Task { await model.reloadEverything() } } label: { Image(systemName: "arrow.clockwise") }
+            .ocButton(.secondary, iconOnly: true)
+            .disabled(model.loading)
+            .accessibilityLabel("Refresh")
+            .accessibilityIdentifier("openclaw.plugins.refresh")
+    }
+}
+
+// MARK: - Filter chips
+
+private struct OCPluginsFilterChips: View {
+    var model: OpenClawPluginsModel
+
+    var body: some View {
+        OCChipFlow {
+            ForEach(OpenClawPluginsModel.CatalogIntent.allCases) { intent in
+                OCPluginsFilterChip(title: intent.label, systemImage: intent.symbol,
+                                    isOn: model.selectedCategory == nil && model.selectedIntent == intent) {
+                    model.pick(intent: intent)
+                }
+            }
+            ForEach(model.categories) { category in
+                OCPluginsFilterChip(title: category.label, systemImage: OCPluginsSymbols.category(category.id),
+                                    isOn: model.selectedCategory == category.id) {
+                    model.pick(category: category.id)
                 }
             }
         }
-        .alert(item: $model.policyWarningPrompt) { warn in
-            Alert(
-                title: Text(warn.title),
-                message: Text(warn.message),
-                primaryButton: .destructive(Text("Acknowledge & Install")) {
-                    Task { await warn.retryAction() }
-                },
-                secondaryButton: .cancel()
-            )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("openclaw.plugins.filters")
+    }
+}
+
+private struct OCPluginsFilterChip: View {
+    var title: String
+    var systemImage: String
+    var isOn: Bool
+    var action: () -> Void
+
+    var body: some View {
+        let look = OCLook.on
+        let shape = look ? AnyShape(RoundedRectangle(cornerRadius: OCLook.radius(.small), style: .continuous)) : AnyShape(Capsule())
+        Button {
+            Haptics.play(.selection)
+            action()
+        } label: {
+            HStack(spacing: dp(4)) {
+                Image(systemName: systemImage).accessibilityHidden(true)
+                Text(title).lineLimit(1)
+            }
+            .font(Font.hq(.caption).weight(isOn ? .semibold : .regular))
+            .foregroundStyle(ink(look))
+            .padding(.horizontal, dp(10))
+            .frame(minHeight: dp(DeviceWord.isMac ? 24 : 30))
+            .background(fill(look), in: shape)
+            .overlay { if look { shape.stroke(isOn ? OCColor.strongEdge : OCColor.edge, lineWidth: HQShape.hairline) } }
+            .contentShape(shape)
         }
-        .sheet(item: $model.uninstallCandidate) { plugin in
-            NavigationStack {
-                Form {
-                    Section {
-                        Text("Uninstall \"\(plugin.name)\" from this OpenClaw gateway?").font(Font.hq(.body))
-                        Toggle("Keep plugin data files on disk", isOn: $model.uninstallKeepFiles)
-                    }
-                    Section {
-                        Button("Uninstall \(plugin.name)", role: .destructive) {
-                            Task { await model.confirmAndUninstall(plugin, keepFiles: model.uninstallKeepFiles) }
-                        }
-                        .disabled(model.mutationInFlight)
-                    }
-                }
-                .hqGroupedPage()
-                .navigationTitle("Confirm Uninstall")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.uninstallCandidate = nil } }
-                }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    private func ink(_ look: Bool) -> Color {
+        if look { return isOn ? Color.hqLabel : Color.hqLabel2 }
+        return isOn ? Color.hqOnTint : Color.hqLabel
+    }
+
+    private func fill(_ look: Bool) -> Color {
+        if look { return isOn ? OCColor.inset : Color.clear }
+        return isOn ? OCColor.accent : OCColor.inset
+    }
+}
+
+@MainActor
+enum OCPluginsSymbols {
+    /// A small picture for a catalog category, by the words in its slug.
+    static func category(_ slug: String) -> String {
+        let s = slug.lowercased()
+        if s.contains("channel") { return "bubble.left" }
+        if s.contains("provider") { return "shippingbox" }
+        if s.contains("model") { return "brain" }
+        if s.contains("memory") { return "book" }
+        if s.contains("context") { return "doc" }
+        if s.contains("web") { return "globe" }
+        if s.contains("voice") { return "mic" }
+        if s.contains("media") { return "photo" }
+        if s.contains("tool") { return "wrench.and.screwdriver" }
+        if s.contains("runtime") { return "cpu" }
+        if s.contains("gateway") { return "server.rack" }
+        if s.contains("security") { return "lock" }
+        return "tag"
+    }
+}
+
+// MARK: - Banners (install progress, saved, error, catalog warning)
+
+struct OCPluginsBanners: View {
+    var model: OpenClawPluginsModel
+    var catalogWarning = true
+
+    var body: some View {
+        if let progress = model.installProgressText { OCPluginsProgressBanner(text: progress) }
+        if let notice = model.noticeMessage { OCNotice(notice, tone: .ok) }
+        if let error = model.errorMessage { OCNotice(error, tone: .bad) }
+        if catalogWarning, let remote = model.catalogRemoteError {
+            OCNotice("Catalog warning: \(remote)", tone: .warn)
+        }
+    }
+}
+
+/// The slim install line: a spinner and the step the gateway is on, in the accent.
+private struct OCPluginsProgressBanner: View {
+    var text: String
+
+    var body: some View {
+        let look = OCLook.on
+        let shape = RoundedRectangle(cornerRadius: OCLook.radius(.control), style: .continuous)
+        HStack(spacing: dp(8)) {
+            ProgressView().controlSize(.small)
+            Text(text)
+                .font(Font.hq(.footnote))
+                .foregroundStyle(OCColor.accentText)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, dp(12))
+        .padding(.vertical, dp(8))
+        .background(OCColor.accent.opacity(look ? 0.08 : 0.12), in: shape)
+        .overlay { if look { shape.strokeBorder(OCColor.accent.opacity(0.32), lineWidth: HQShape.hairline) } }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("openclaw.plugins.progress")
+    }
+}
+
+// MARK: - Shelves
+
+/// The shelves the hub page and the "View all" pages show.
+enum OCPluginsShelf: String {
+    case featured, trending
+
+    var title: String {
+        switch self {
+        case .featured: "Featured"
+        case .trending: "Trending"
+        }
+    }
+
+    var intent: OpenClawPluginsModel.CatalogIntent {
+        switch self {
+        case .featured: .featured
+        case .trending: .trending
+        }
+    }
+}
+
+/// A shelf's bold name, a grey note beside it, and a link or a count at the right.
+private struct OCPluginsShelfHead: View {
+    var title: String
+    var note: String?
+    var count: Int?
+    var link: String?
+    var action: (() -> Void)?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+            Text(title)
+                .font(Font.hq(.headline))
+                .foregroundStyle(Color.hqLabel)
+                .accessibilityAddTraits(.isHeader)
+            if let note {
+                Text(note).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if let count {
+                Text(count.formatted()).font(Font.hq(.caption)).monospacedDigit().foregroundStyle(Color.hqLabel2)
+            }
+            if let link, let action {
+                Button(link, action: action)
+                    .buttonStyle(.plain)
+                    .font(Font.hq(.caption))
+                    .foregroundStyle(Color.hqLabel2)
+            }
+        }
+        .padding(.top, dp(4))
+    }
+}
+
+/// Cards four across in a wide pane (as many as fit), one per row on a phone.
+private struct OCPluginsCardGrid<Content: View>: View {
+    var wide: Bool
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if wide {
+            OCGrid(minimum: 220) { content }
+        } else {
+            VStack(spacing: dp(8)) { content }
+        }
+    }
+}
+
+private struct OCPluginsShelves: View {
+    @Bindable var model: OpenClawPluginsModel
+    var wide: Bool
+
+    var body: some View {
+        installed
+        if !model.featuredItems.isEmpty { catalogShelf(.featured, items: model.featuredItems) }
+        if !model.trendingItems.isEmpty { catalogShelf(.trending, items: model.trendingItems) }
+        if !model.availablePlugins.isEmpty { available }
+        explore
+        OCPluginsAppsCard(model: model, wide: wide)
+    }
+
+    // Installed plugins: a first row, then "Show all N" opens the rest in place.
+    @ViewBuilder private var installed: some View {
+        let all = model.installedPlugins
+        let room = wide ? 4 : 2
+        let shown = model.showAllInstalled ? all : Array(all.prefix(room))
+        OCPluginsShelfHead(title: "Installed plugins",
+                           link: all.count > room ? (model.showAllInstalled ? "Hide" : "Show all \(all.count)") : nil) {
+            model.showAllInstalled.toggle()
+        }
+        if model.loading && all.isEmpty {
+            OCPluginsLoading(text: "Loading plugins…")
+        } else if all.isEmpty {
+            OCCard { OCEmpty("No optional plugins installed", systemImage: "puzzlepiece.extension") }
+        } else {
+            OCPluginsCardGrid(wide: wide) {
+                ForEach(shown) { plugin in OCPluginsInstalledCard(model: model, plugin: plugin) }
             }
         }
     }
 
-    @ViewBuilder
-    private var installedSections: some View {
-        if model.canMutate {
-            Section {
-                Button("Refresh Plugin Registry") { Task { await model.refreshAllPlugins() } }
+    @ViewBuilder private func catalogShelf(_ shelf: OCPluginsShelf, items: [OpenClawPluginsModel.CatalogItem]) -> some View {
+        OCPluginsShelfHead(title: shelf.title, link: "View all") { model.openShelf(shelf) }
+        OCPluginsCardGrid(wide: wide) {
+            ForEach(items.prefix(wide ? 8 : 2)) { item in OCPluginsCatalogCard(model: model, item: item) }
+        }
+    }
+
+    @ViewBuilder private var available: some View {
+        OCPluginsShelfHead(title: "Available", note: wide ? "Curated plugins that ship with OpenClaw" : "Curated plugins",
+                           count: model.availablePlugins.count)
+        OCPluginsCardGrid(wide: wide) {
+            ForEach(model.availablePlugins) { plugin in OCPluginsAvailableCard(model: model, plugin: plugin) }
+        }
+    }
+
+    @ViewBuilder private var explore: some View {
+        OCPluginsShelfHead(title: "Explore plugins")
+        if model.browsing && model.catalogItems.isEmpty {
+            OCPluginsLoading(text: "Loading plugins…")
+        } else if model.catalogItems.isEmpty {
+            OCCard { OCEmpty("No plugins found", message: "Try a different search or choose another filter.") }
+        } else {
+            OCPluginsCardGrid(wide: wide) {
+                ForEach(model.catalogItems) { item in OCPluginsCatalogCard(model: model, item: item) }
+            }
+            OCPluginsLoadMore(model: model, wide: wide)
+        }
+    }
+}
+
+/// One grid in place of the shelves while a search or a filter chip is on: installed matches first.
+private struct OCPluginsResults: View {
+    @Bindable var model: OpenClawPluginsModel
+    var wide: Bool
+
+    private var title: String {
+        if !model.trimmedQuery.isEmpty { return "Results" }
+        if let slug = model.selectedCategory { return model.categories.first { $0.id == slug }?.label ?? "Results" }
+        return model.selectedIntent.label
+    }
+
+    var body: some View {
+        let installed = model.installedMatches
+        let installedIds = Set(installed.map(\.id))
+        let items = model.catalogItems.filter { item in !(item.pluginId.map(installedIds.contains) ?? false) }
+        OCPluginsShelfHead(title: title, count: installed.count + items.count)
+        if model.browsing && installed.isEmpty && items.isEmpty {
+            OCPluginsLoading(text: "Loading plugins…")
+        } else if installed.isEmpty && items.isEmpty {
+            OCCard { OCEmpty("No plugins found", message: "Try a different search or choose another filter.") }
+        } else {
+            OCPluginsCardGrid(wide: wide) {
+                ForEach(installed) { plugin in OCPluginsInstalledCard(model: model, plugin: plugin) }
+                ForEach(items) { item in OCPluginsCatalogCard(model: model, item: item) }
+            }
+            OCPluginsLoadMore(model: model, wide: wide)
+        }
+    }
+}
+
+/// "Load more" under the catalog's cards, while the gateway holds a next page (a search has none).
+private struct OCPluginsLoadMore: View {
+    var model: OpenClawPluginsModel
+    var wide: Bool
+
+    var body: some View {
+        if model.catalogNextCursor != nil && model.trimmedQuery.isEmpty {
+            Button(model.browsing ? "Loading more…" : "Load more") {
+                Task { await model.browseCatalog(append: true) }
+            }
+            .ocButton(.secondary, fullWidth: !wide)
+            .frame(minWidth: wide ? dp(220) : nil)
+            .frame(maxWidth: .infinity)
+            .disabled(model.browsing)
+            .accessibilityIdentifier("openclaw.plugins.loadmore")
+        }
+    }
+}
+
+struct OCPluginsLoading: View {
+    var text: String
+
+    var body: some View {
+        HStack(spacing: dp(10)) {
+            ProgressView()
+            Text(text).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, dp(24))
+    }
+}
+
+// MARK: - Cards
+
+/// A plugin's square icon tile.
+struct OCPluginsTile: View {
+    var systemName = "puzzlepiece.extension"
+    var side: CGFloat = 36
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(Font.hq(side > 40 ? .title3 : .subheadline))
+            .foregroundStyle(Color.hqLabel)
+            .frame(width: dp(side), height: dp(side))
+            .ocCardBack(side > 40 ? .control : .small, fill: OCColor.inset)
+            .accessibilityHidden(true)
+    }
+}
+
+/// What an installed plugin's state line says, in the web's words.
+@MainActor
+enum OCPluginsState {
+    static func line(_ plugin: OpenClawPluginsModel.PluginRow) -> (text: String, tone: OCTone) {
+        let state = (plugin.runtimeState ?? plugin.state).lowercased()
+        if plugin.error?.isEmpty == false || state == "error" { return ("Needs attention", .bad) }
+        if plugin.state.lowercased() == "needs-setup" || state == "needs-setup" { return ("Setup required", .warn) }
+        if plugin.enabled { return ("Enabled", .ok) }
+        return ("Installed · Disabled", .neutral)
+    }
+}
+
+/// The shell every plugin card shares: tile, name, a grey line, a control at the right, then what the card adds.
+private struct OCPluginsCardShell<Source: View, Trailing: View, Foot: View>: View {
+    var name: String
+    var open: () -> Void
+    @ViewBuilder var source: Source
+    @ViewBuilder var trailing: Trailing
+    @ViewBuilder var foot: Foot
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            HStack(alignment: .center, spacing: dp(10)) {
+                OCPluginsTile()
+                VStack(alignment: .leading, spacing: dp(1)) {
+                    Text(name)
+                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel)
+                        .lineLimit(1)
+                    source
+                        .font(Font.hq(.caption))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                trailing
+            }
+            foot
+        }
+        .padding(.horizontal, dp(12))
+        .padding(.vertical, dp(10))
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .ocCardBack()
+        .contentShape(Rectangle())
+        .onTapGesture(perform: open)
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: "Open \(name)", open)
+    }
+}
+
+/// An installed plugin: its switch and its menu on the card, its state under them.
+private struct OCPluginsInstalledCard: View {
+    var model: OpenClawPluginsModel
+    var plugin: OpenClawPluginsModel.PluginRow
+
+    var body: some View {
+        let state = OCPluginsState.line(plugin)
+        OCPluginsCardShell(name: plugin.name, open: { Task { await model.inspect(plugin) } }) {
+            Text([plugin.version.map { "v\($0)" }, plugin.origin].compactMap { $0 }.joined(separator: " · "))
+        } trailing: {
+            Toggle("Enable \(plugin.name)", isOn: Binding(
+                get: { plugin.enabled },
+                set: { on in Task { await model.toggle(plugin, enabled: on) } }
+            ))
+            .labelsHidden()
+            .ocSwitch()
+            .disabled(!model.canMutate)
+            menu
+        } foot: {
+            HStack(spacing: dp(6)) {
+                OCDot(state.tone)
+                Text(state.text).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+            }
+            if let error = plugin.error, !error.isEmpty {
+                Text(error).font(Font.hq(.caption)).foregroundStyle(Color.hqRed).lineLimit(3)
+            }
+        }
+        .contextMenu { actions }
+        .accessibilityIdentifier("openclaw.plugins.installed.\(plugin.id)")
+    }
+
+    private var menu: some View {
+        Menu { actions } label: {
+            Image(systemName: "ellipsis")
+                .font(Font.hq(.subheadline))
+                .foregroundStyle(Color.hqLabel2)
+                .frame(width: dp(28), height: dp(28))
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("More for \(plugin.name)")
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button { Task { await model.inspect(plugin) } } label: { Label("Details and settings", systemImage: "info.circle") }
+            .disabled(model.mutationInFlight)
+        if model.mayMutate {
+            if plugin.origin != "bundled" {
+                Button { Task { await model.updateInstalledPlugin(plugin) } } label: { Label("Update", systemImage: "arrow.down.circle") }
                     .disabled(model.mutationInFlight)
             }
-        }
-
-        Section {
-            if model.loading && model.installedPlugins.isEmpty {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("Loading OpenClaw plugins…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                }
-            } else if model.installedPlugins.isEmpty {
-                Text("No plugins installed.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.installedPlugins) { plugin in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(plugin.name).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                let meta = [plugin.version.map { "v\($0)" }, plugin.runtimeState ?? plugin.state, plugin.origin].compactMap { $0 }.joined(separator: " · ")
-                                if !meta.isEmpty {
-                                    Text(meta).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                                }
-                            }
-                            Spacer()
-                            Toggle("", isOn: Binding(
-                                get: { plugin.enabled },
-                                set: { on in Task { await model.toggle(plugin, enabled: on) } }
-                            ))
-                            .labelsHidden()
-                            .disabled(!model.canMutate)
-                        }
-                        if !plugin.description.isEmpty {
-                            Text(plugin.description).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(2)
-                        }
-                        if let err = plugin.error, !err.isEmpty {
-                            Text(err).font(Font.hq(.caption)).foregroundStyle(Color.hqRed)
-                        }
-                        HStack(spacing: 12) {
-                            Button("Details & Config") { Task { await model.inspect(plugin) } }
-                                .font(Font.hq(.caption))
-                                .disabled(model.mutationInFlight)
-                            if model.canMutate {
-                                if plugin.origin != "bundled" {
-                                    Button("Update") { Task { await model.updateInstalledPlugin(plugin) } }
-                                        .font(Font.hq(.caption))
-                                        .disabled(model.mutationInFlight)
-                                }
-                                Button("Reload") { Task { await model.reloadPlugin(plugin.id) } }
-                                    .font(Font.hq(.caption))
-                                    .disabled(model.mutationInFlight)
-                                if plugin.removable {
-                                    Button("Uninstall", role: .destructive) {
-                                        model.uninstallKeepFiles = false
-                                        model.uninstallCandidate = plugin
-                                    }
-                                    .font(Font.hq(.caption))
-                                    .disabled(model.mutationInFlight)
-                                }
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-        } header: {
-            HQSectionLabel { Text("Installed Plugins (\(model.installedPlugins.count))") }
-        }
-
-        if !model.availablePlugins.isEmpty {
-            Section {
-                ForEach(model.availablePlugins) { plugin in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(plugin.name).font(Font.hq(.body).weight(.medium))
-                            if !plugin.description.isEmpty {
-                                Text(plugin.description).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(2)
-                            }
-                        }
-                        Spacer()
-                        if model.canMutate {
-                            Button("Install") { Task { await model.installAvailablePlugin(plugin) } }
-                                .buttonStyle(.borderedProminent)
-                                .font(Font.hq(.caption))
-                                .disabled(model.mutationInFlight)
-                        }
-                    }
-                }
-            } header: {
-                HQSectionLabel { Text("Available Curated Plugins (\(model.availablePlugins.count))") }
+            Button { Task { await model.reloadPlugin(plugin.id) } } label: { Label("Reload", systemImage: "arrow.clockwise") }
+                .disabled(model.mutationInFlight)
+            if plugin.removable {
+                Button(role: .destructive) {
+                    model.uninstallKeepFiles = false
+                    model.uninstallCandidate = plugin
+                } label: { Label("Uninstall", systemImage: "trash") }
+                .disabled(model.mutationInFlight)
             }
         }
     }
+}
 
-    @ViewBuilder
-    private var catalogSections: some View {
-        Section {
-            HStack {
-                TextField("Search ClawHub plugins…", text: $model.searchQuery)
-                    .font(Font.hq(.body))
-                    .submitLabel(.search)
-                    .onSubmit { Task { await model.browseCatalog(append: false) } }
-                Button("Search") { Task { await model.browseCatalog(append: false) } }
-                    .font(Font.hq(.subheadline))
-                    .disabled(model.browsing)
-            }
-            Picker("Intent", selection: $model.selectedIntent) {
-                ForEach(OpenClawPluginsModel.CatalogIntent.allCases) { intent in
-                    Text(intent.label).tag(intent)
-                }
-            }
-            .onChange(of: model.selectedIntent) { _, _ in Task { await model.browseCatalog(append: false) } }
+/// A ClawHub plugin: publisher and installs, two lines of what it does, Install or the Installed pill.
+struct OCPluginsCatalogCard: View {
+    var model: OpenClawPluginsModel
+    var item: OpenClawPluginsModel.CatalogItem
 
-            if !model.categories.isEmpty {
-                Picker("Category", selection: $model.selectedCategory) {
-                    Text("All Categories").tag(String?.none)
-                    ForEach(model.categories) { cat in Text(cat.label).tag(String?.some(cat.id)) }
-                }
-                .onChange(of: model.selectedCategory) { _, _ in Task { await model.browseCatalog(append: false) } }
-            }
-            if let remErr = model.catalogRemoteError {
-                Label("Catalog warning: \(remErr)", systemImage: "exclamationmark.triangle")
-                    .font(Font.hq(.caption))
-                    .foregroundStyle(Color.hqOrange)
-            }
-        }
-
-        Section {
-            if model.browsing && model.catalogItems.isEmpty {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("Loading plugin catalog…").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                }
-            } else if model.catalogItems.isEmpty {
-                Text("No matching plugins found.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-            } else {
-                ForEach(model.catalogItems) { item in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Button {
-                                Task { await model.openCatalogDetail(item) }
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.name).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                                    let by = [item.author, item.version.map { "v\($0)" }, item.official ? "Official" : nil, item.verificationTier].compactMap { $0 }.joined(separator: " · ")
-                                    if !by.isEmpty {
-                                        Text(by).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                                    }
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            Spacer()
-                            if item.installed {
-                                Text("Installed").font(Font.hq(.caption).weight(.medium)).foregroundStyle(Color.hqGreen)
-                            } else if item.localAction == "unavailable" {
-                                Text("Unavailable").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel3)
-                            } else if model.canMutate {
-                                Button("Install") { Task { await model.installCatalogItem(item) } }
-                                    .buttonStyle(.borderedProminent)
-                                    .disabled(model.mutationInFlight)
-                            }
-                        }
-                        if !item.summary.isEmpty {
-                            Text(item.summary).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-
-                if model.catalogNextCursor != nil && model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Button(model.browsing ? "Loading…" : "Load More Plugins") {
-                        Task { await model.browseCatalog(append: true) }
-                    }
-                    .disabled(model.browsing)
-                }
-            }
-        } header: {
-            HQSectionLabel { Text("Plugin Catalog") }
-        }
+    private var source: String {
+        let publisher = item.official ? "Official" : (item.author ?? "Community")
+        let installs = item.downloads.map { "\($0.formatted(.number.notation(.compactName))) installs" }
+        return [publisher, installs].compactMap { $0 }.joined(separator: " · ")
     }
 
-    @ViewBuilder
-    private var surfacesSection: some View {
-        Section {
-            if model.surfaces.isEmpty {
-                Text("No plugin UI surfaces registered on this gateway.")
-                    .font(Font.hq(.subheadline))
+    var body: some View {
+        OCPluginsCardShell(name: item.name, open: { Task { await model.open(item) } }) {
+            Text(source)
+        } trailing: {
+            if item.installed {
+                OCChip("Installed", tone: .ok)
+            } else if item.localAction == "unavailable" {
+                OCChip("Unavailable")
+            } else if model.mayMutate {
+                Button("Install") { Task { await model.installCatalogItem(item) } }
+                    .ocButton(.outline)
+                    .disabled(model.mutationInFlight)
+                    .accessibilityLabel("Install \(item.name)")
+            }
+        } foot: {
+            if !item.summary.isEmpty {
+                Text(item.summary)
+                    .font(Font.hq(.footnote))
                     .foregroundStyle(Color.hqLabel2)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .accessibilityIdentifier("openclaw.plugins.catalog.\(item.id)")
+    }
+}
+
+/// A curated plugin that ships with OpenClaw and is not installed yet.
+private struct OCPluginsAvailableCard: View {
+    var model: OpenClawPluginsModel
+    var plugin: OpenClawPluginsModel.PluginRow
+
+    var body: some View {
+        OCPluginsCardShell(name: plugin.name, open: { Task { await model.inspect(plugin) } }) {
+            Text("\((plugin.origin ?? "bundled").capitalized) · \(Text("Curated").foregroundStyle(OCColor.accentText))")
+        } trailing: {
+            if model.mayMutate {
+                Button("Install") { Task { await model.installAvailablePlugin(plugin) } }
+                    .ocButton(.outline)
+                    .disabled(model.mutationInFlight)
+                    .accessibilityLabel("Install \(plugin.name)")
+            }
+        } foot: {
+            if !plugin.description.isEmpty {
+                Text(plugin.description)
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .accessibilityIdentifier("openclaw.plugins.available.\(plugin.id)")
+    }
+}
+
+// MARK: - Plugin apps (the plugins' own pages)
+
+private struct OCPluginsAppsCard: View {
+    @Bindable var model: OpenClawPluginsModel
+    var wide: Bool
+
+    var body: some View {
+        OCCard(spacing: 12) {
+            VStack(alignment: .leading, spacing: dp(2)) {
+                Text("Plugin apps")
+                    .font(Font.hq(.headline))
+                    .foregroundStyle(Color.hqLabel)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Open an app directly, without sending a message to your agent.")
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            OCDivider()
+            if model.surfaces.isEmpty {
+                Text("No plugin apps are available for this agent.")
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+            } else if wide {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: dp(24)), GridItem(.flexible())], alignment: .leading, spacing: dp(10)) {
+                    ForEach(model.surfaces) { surface in OCPluginsAppRow(model: model, surface: surface) }
+                }
             } else {
-                ForEach(model.surfaces) { s in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(s.label).font(Font.hq(.body).weight(.medium)).foregroundStyle(Color.hqLabel)
-                            Text("\(s.pluginName) · \(s.surface)").font(Font.hq(.caption)).foregroundStyle(Color.hqTint)
-                            if let desc = s.description, !desc.isEmpty {
-                                Text(desc).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                ForEach(model.surfaces) { surface in OCPluginsAppRow(model: model, surface: surface) }
+            }
+            Button("Configure MCP servers") { model.openMCP() }
+                .ocButton(.secondary, fullWidth: true)
+                .accessibilityIdentifier("openclaw.plugins.mcp")
+        }
+        .accessibilityIdentifier("openclaw.plugins.apps")
+    }
+}
+
+private struct OCPluginsAppRow: View {
+    var model: OpenClawPluginsModel
+    var surface: OpenClawPluginsModel.SurfaceTabRow
+
+    var body: some View {
+        HStack(spacing: dp(10)) {
+            Image(systemName: "square.grid.2x2")
+                .font(Font.hq(.subheadline))
+                .foregroundStyle(Color.hqLabel2)
+                .frame(width: dp(22))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: dp(1)) {
+                Text(surface.label).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel).lineLimit(1)
+                Text("\(surface.pluginName) · \(surface.surface)")
+                    .font(Font.hq(.caption))
+                    .foregroundStyle(Color.hqLabel2)
+                    .lineLimit(1)
+                if let note = surface.description, !note.isEmpty {
+                    Text(note).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if surface.url != nil {
+                Button("Open") { model.openingSurface = surface }
+                    .ocButton()
+                    .accessibilityLabel("Open \(surface.label)")
+            }
+        }
+    }
+}
+
+// MARK: - A whole shelf ("View all")
+
+struct OpenClawPluginShelfView: View {
+    @Bindable var model: OpenClawPluginsModel
+    var shelf: OCPluginsShelf
+    var pageID: String
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var items: [OpenClawPluginsModel.CatalogItem] = []
+    @State private var loading = true
+
+    var body: some View {
+        let wide = sizeClass == .regular
+        OCPage(shelf.title, subtitle: "Plugins from ClawHub") {
+            OCPluginsBanners(model: model, catalogWarning: false)
+            if loading && items.isEmpty {
+                OCPluginsLoading(text: "Loading plugins…")
+            } else if items.isEmpty {
+                OCCard { OCEmpty("No plugins found", message: "Try a different search or choose another filter.") }
+            } else {
+                OCPluginsCardGrid(wide: wide) {
+                    ForEach(items) { item in OCPluginsCatalogCard(model: model, item: item) }
+                }
+            }
+        }
+        .refreshable { await load() }
+        .task { await load() }
+        .onChange(of: model.installedPlugins.count) { _, _ in Task { await load() } }
+        .onOpenClawEvents(client: model.client, matching: ["plugins.install.progress"]) { ev in
+            model.handleProgressEvent(ev)
+        }
+        .modifier(OpenClawPluginSheets(model: model, page: pageID))
+    }
+
+    private func load() async {
+        let seed = shelf == .featured ? model.featuredItems : model.trendingItems
+        if items.isEmpty { items = seed }
+        let read = await model.fetchCatalog(intent: shelf.intent, pageSize: 40)
+        if !read.isEmpty || seed.isEmpty { items = read }
+        loading = false
+    }
+}
+
+// MARK: - Sheets every plugins page shares (consent, policy warning, uninstall, a plugin app)
+
+/// Presents the model's sheets from the page in front only, so a pushed plugin page shows them over itself.
+struct OpenClawPluginSheets: ViewModifier {
+    @Bindable var model: OpenClawPluginsModel
+    var page: String
+
+    private func front<Item>(_ binding: Binding<Item?>) -> Binding<Item?> {
+        let isFront = model.front == page
+        return Binding(get: { isFront ? binding.wrappedValue : nil }, set: { binding.wrappedValue = $0 })
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: front($model.consentPrompt)) { prompt in
+                OpenClawPluginConsentSheet(prompt: prompt, onDismiss: { model.consentPrompt = nil })
+            }
+            .sheet(item: front($model.openingSurface)) { surface in
+                if let url = surface.url {
+                    NavigationStack {
+                        OpenClawAuthenticatedWebSurface(title: surface.label, url: url, headers: model.client.openClawHTTPHeaders)
+                            .navigationTitle(surface.label)
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) { Button("Done") { model.openingSurface = nil } }
                             }
-                        }
-                        Spacer()
-                        if s.url != nil {
-                            Button("Open") { model.openingSurface = s }
-                                .font(Font.hq(.caption))
-                                .buttonStyle(.bordered)
-                        }
                     }
                 }
             }
-        } header: {
-            HQSectionLabel { Text("Registered Plugin Surfaces (\(model.surfaces.count))") }
-        }
+            .alert(item: front($model.policyWarningPrompt)) { warn in
+                Alert(
+                    title: Text(warn.title),
+                    message: Text(warn.message),
+                    primaryButton: .destructive(Text("Acknowledge & Install")) {
+                        Task { await warn.retryAction() }
+                    },
+                    secondaryButton: .cancel()
+                )
+            }
+            .sheet(item: front($model.uninstallCandidate)) { plugin in
+                OpenClawPluginUninstallSheet(model: model, plugin: plugin)
+            }
     }
 }

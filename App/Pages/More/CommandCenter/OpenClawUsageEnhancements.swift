@@ -8,6 +8,7 @@
 import Charts
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 // MARK: - Usage Status & Quotas (`usage.status` with `refreshing` backoff)
 
@@ -178,19 +179,96 @@ nonisolated struct OpenClawUsageSessionRow: Identifiable, Equatable, Sendable {
     var messageCount: Int
     var errorCount: Int
     var contextWeight: Double?
+    var provider: String?
+    var channel: String?
+    var updatedAt: Date?
+    var firstActivity: Date?
+    var lastActivity: Date?
+    var durationMs: Double?
+    var toolCalls = 0
+    var tools: [String] = []
+    /// The days ("yyyy-MM-dd") this session used tokens on.
+    var days: [String] = []
+
+    var lastSeen: Date? { lastActivity ?? updatedAt }
+}
+
+/// One day of the range: tokens by type, cost, and what happened that day.
+nonisolated struct OpenClawUsageDayRow: Identifiable, Equatable, Sendable {
+    var id: String { date }
+    var date: String
+    var day: Date
+    var input = 0
+    var output = 0
+    var cacheRead = 0
+    var cacheWrite = 0
+    var totalTokens = 0
+    var cost: Double = 0
+    var messages = 0
+    var toolCalls = 0
+    var errors = 0
+}
+
+/// Who started sessions: one identity's share of the range.
+nonisolated struct OpenClawUsageCreatorRow: Identifiable, Equatable, Sendable {
+    var id: String { key }
+    var key: String
+    var label: String
+    var tokens: Int
+    var cost: Double?
+    var sessions: Int
+}
+
+/// A file made when the share sheet asks for it (Daily CSV, Sessions CSV, JSON).
+nonisolated struct OpenClawUsageExport: Transferable, Sendable {
+    var name: String
+    var build: @Sendable () -> Data
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .data) { item in
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(item.name)
+            try item.build().write(to: url, options: .atomic)
+            return SentTransferredFile(url)
+        }
+    }
 }
 
 @MainActor @Observable
 final class OpenClawUsageExtraModel {
+    enum ListMode: String, CaseIterable, Identifiable {
+        case recent = "Recent"
+        case viewed = "Recently viewed"
+        case pinned = "Pinned"
+        var id: String { rawValue }
+    }
+
+    enum SortKey: String, CaseIterable, Identifiable {
+        case recent = "Recent"
+        case tokens = "Tokens"
+        case cost = "Cost"
+        case messages = "Messages"
+        case errors = "Errors"
+        var id: String { rawValue }
+    }
+
     @ObservationIgnored let client: any GatewayClient
 
     var quotas: [OpenClawProviderQuota] = []
     var quotasRefreshing = false
     var cacheStatusNote: String?
 
-    var selectedRange: String = "30d" // today | 7d | 30d | 90d | 1y | all
+    var selectedRange: String = "30d" // today | 7d | 30d | 90d | 1y | all | custom
     var selectedAgent: String = "all"
     var availableAgents: [String] = []
+    /// The two date fields: what the picked range covers, or the owner's own dates when the range is "custom".
+    var customStart = Calendar.current.date(byAdding: .day, value: -29, to: Date()) ?? Date()
+    var customEnd = Date()
+    var utc = false
+    var selectedCreator: String = "all"
+    var availableCreators: [OpenClawUsageCreatorRow] = []
+    /// Historical lineage (`groupBy: "family"`) instead of the current instance.
+    var historical = false
+    var showsCost = false
 
     var totalInput = 0
     var totalOutput = 0
@@ -200,17 +278,48 @@ final class OpenClawUsageExtraModel {
     var totalCost: Double = 0
     var avgLatencyMs: Int?
     var p95LatencyMs: Int?
+    var sessionCount = 0
+    var limitReached = false
 
+    var messagesTotal = 0
+    var messagesUser = 0
+    var messagesAssistant = 0
+    var messageErrors = 0
+    var toolCallsTotal = 0
+    var uniqueTools = 0
+
+    var daily: [OpenClawUsageDayRow] = []
     var byAgent: [OpenClawUsageBreakdownRow] = []
     var byProvider: [OpenClawUsageBreakdownRow] = []
     var byChannel: [OpenClawUsageBreakdownRow] = []
+    var byModel: [OpenClawUsageBreakdownRow] = []
+    var topTools: [OpenClawUsageBreakdownRow] = []
+    var byCreator: [OpenClawUsageCreatorRow] = []
     var sessions: [OpenClawUsageSessionRow] = []
+
+    // The Sessions list: its filter line, chips, tabs and order.
+    var filterText = ""
+    var filterChannel: String?
+    var filterProvider: String?
+    var filterModel: String?
+    var filterTool: String?
+    var filterDay: String?
+    var listMode: ListMode = .recent
+    var sortKey: SortKey = .recent
+    var ascending = false
+    var shownCount = 20
+    var chartByType = true
+    var pinnedKeys: Set<String> = Set(UserDefaults.standard.stringArray(forKey: OpenClawUsageExtraModel.pinnedDefaultsKey) ?? [])
+    var viewedKeys: [String] = UserDefaults.standard.stringArray(forKey: OpenClawUsageExtraModel.viewedDefaultsKey) ?? []
 
     var inspectingSession: OpenClawUsageSessionRow?
     var loading = false
     var errorMessage: String?
 
     @ObservationIgnored private var quotaTask: Task<Void, Never>?
+
+    static let pinnedDefaultsKey = "openclaw.usage.pinned-sessions"
+    static let viewedDefaultsKey = "openclaw.usage.viewed-sessions"
 
     init(client: any GatewayClient) {
         self.client = client
@@ -219,6 +328,52 @@ final class OpenClawUsageExtraModel {
     isolated deinit {
         quotaTask?.cancel()
     }
+
+    // MARK: Choices that reload
+
+    func reload() { Task { await loadAll() } }
+
+    func pickRange(_ range: String) {
+        guard range != selectedRange else { return }
+        selectedRange = range
+        let days: Int? = switch range {
+        case "today": 0
+        case "7d": 6
+        case "30d": 29
+        case "90d": 89
+        case "1y": 364
+        default: nil
+        }
+        if let days {
+            customEnd = Date()
+            customStart = Calendar.current.date(byAdding: .day, value: -days, to: customEnd) ?? customEnd
+        }
+        filterDay = nil
+        reload()
+    }
+
+    func setCustomStart(_ date: Date) {
+        customStart = date
+        if customEnd < date { customEnd = date }
+        selectedRange = "custom"
+        filterDay = nil
+        reload()
+    }
+
+    func setCustomEnd(_ date: Date) {
+        customEnd = date
+        if customStart > date { customStart = date }
+        selectedRange = "custom"
+        filterDay = nil
+        reload()
+    }
+
+    func setUTC(_ on: Bool) { guard on != utc else { return }; utc = on; reload() }
+    func setHistorical(_ on: Bool) { guard on != historical else { return }; historical = on; reload() }
+    func setAgent(_ id: String) { guard id != selectedAgent else { return }; selectedAgent = id; reload() }
+    func setCreator(_ key: String) { guard key != selectedCreator else { return }; selectedCreator = key; reload() }
+
+    // MARK: Loading
 
     func loadAll() async {
         loading = true
@@ -232,9 +387,12 @@ final class OpenClawUsageExtraModel {
             "includeContextWeight": .bool(true),
         ]
         if selectedRange == "today" {
-            let today = Self.isoDay(Date())
+            let today = isoDay(Date())
             params["startDate"] = .string(today)
             params["endDate"] = .string(today)
+        } else if selectedRange == "custom" {
+            params["startDate"] = .string(isoDay(customStart))
+            params["endDate"] = .string(isoDay(customEnd))
         } else {
             params["range"] = .string(selectedRange)
         }
@@ -244,61 +402,144 @@ final class OpenClawUsageExtraModel {
         } else {
             params["agentId"] = .string(selectedAgent)
         }
+        // The plain request is what every gateway takes; these are the web page's newer keys, sent only when chosen.
+        var newer: [String: JSONValue] = [:]
+        if utc { newer["mode"] = .string("utc") }
+        if historical { newer["groupBy"] = .string("family") }
+        if selectedCreator != "all" { newer["creatorKey"] = .string(selectedCreator) }
 
         do {
-            let res = try await client.openClawNativeRequest("sessions.usage", params: .object(params), timeout: .seconds(25))
-            let totals = res["totals"]
-            totalInput = totals?["input"]?.int ?? 0
-            totalOutput = totals?["output"]?.int ?? 0
-            totalCacheRead = totals?["cacheRead"]?.int ?? 0
-            totalCacheWrite = totals?["cacheWrite"]?.int ?? 0
-            totalTokens = totals?["totalTokens"]?.int ?? (totalInput + totalOutput + totalCacheRead + totalCacheWrite)
-            totalCost = totals?["totalCost"]?.double ?? 0
-
-            let agg = res["aggregates"]
-            if let cs = agg?["cacheStatus"] {
-                if cs["stale"]?.bool == true || cs["paused"]?.bool == true || cs["warming"]?.bool == true {
-                    cacheStatusNote = RosterText.trimmed(cs["message"]) ?? "Usage index is still updating in the background."
-                } else {
-                    cacheStatusNote = nil
-                }
+            let res: JSONValue
+            if newer.isEmpty {
+                res = try await client.openClawNativeRequest("sessions.usage", params: .object(params), timeout: .seconds(25))
             } else {
-                cacheStatusNote = nil
+                res = try await client.openClawNativeRequest(
+                    "sessions.usage", params: .object(params.merging(newer) { _, new in new }), timeout: .seconds(25))
             }
-            avgLatencyMs = agg?["latency"]?["avgMs"]?.int
-            p95LatencyMs = agg?["latency"]?["p95Ms"]?.int
-
-            byAgent = Self.parseBreakdown(agg?["byAgent"]?.array ?? [], labelKey: "agentId")
-            byProvider = Self.parseBreakdown(agg?["byProvider"]?.array ?? [], labelKey: "provider")
-            byChannel = Self.parseBreakdown(agg?["byChannel"]?.array ?? [], labelKey: "channel")
-            if selectedAgent == "all" {
-                let ids = byAgent.map(\.label).filter { !$0.isEmpty }
-                if !ids.isEmpty { availableAgents = ids }
-            }
-
-            sessions = (res["sessions"]?.array ?? []).prefix(50).compactMap { row in
-                guard let key = RosterText.trimmed(row["key"]), !key.isEmpty else { return nil }
-                let u = row["usage"]
-                let tok = u?["totalTokens"]?.int ?? ((u?["input"]?.int ?? 0) + (u?["output"]?.int ?? 0))
-                let cost = u?["totalCost"]?.double
-                let msgs = u?["messageCounts"]?["total"]?.int ?? 0
-                let errs = u?["messageCounts"]?["errors"]?.int ?? 0
-                return OpenClawUsageSessionRow(
-                    key: key,
-                    label: RosterText.trimmed(row["label"]) ?? OpenClawWorkspaceParser.fallbackDisplayName(forKey: key),
-                    agentId: RosterText.trimmed(row["agentId"]),
-                    model: RosterText.trimmed(row["model"]),
-                    tokens: tok,
-                    cost: cost,
-                    messageCount: msgs,
-                    errorCount: errs,
-                    contextWeight: row["contextWeight"]?.double
-                )
-            }
-            .sorted { ($0.cost ?? 0, $0.tokens) > ($1.cost ?? 0, $1.tokens) }
+            apply(res)
         } catch {
             errorMessage = OpenClawErrors.message(for: error)
         }
+    }
+
+    private func apply(_ res: JSONValue) {
+        let totals = res["totals"]
+        totalInput = totals?["input"]?.int ?? 0
+        totalOutput = totals?["output"]?.int ?? 0
+        totalCacheRead = totals?["cacheRead"]?.int ?? 0
+        totalCacheWrite = totals?["cacheWrite"]?.int ?? 0
+        totalTokens = totals?["totalTokens"]?.int ?? (totalInput + totalOutput + totalCacheRead + totalCacheWrite)
+        totalCost = totals?["totalCost"]?.double ?? 0
+
+        let agg = res["aggregates"]
+        if let cs = agg?["cacheStatus"] {
+            if cs["stale"]?.bool == true || cs["paused"]?.bool == true || cs["warming"]?.bool == true {
+                cacheStatusNote = RosterText.trimmed(cs["message"]) ?? "Usage index is still updating in the background."
+            } else {
+                cacheStatusNote = nil
+            }
+        } else {
+            cacheStatusNote = nil
+        }
+        avgLatencyMs = agg?["latency"]?["avgMs"]?.int
+        p95LatencyMs = agg?["latency"]?["p95Ms"]?.int
+
+        let msgs = agg?["messages"]
+        messagesTotal = msgs?["total"]?.int ?? 0
+        messagesUser = msgs?["user"]?.int ?? 0
+        messagesAssistant = msgs?["assistant"]?.int ?? 0
+        messageErrors = msgs?["errors"]?.int ?? 0
+        let tools = agg?["tools"]
+        toolCallsTotal = tools?["totalCalls"]?.int ?? msgs?["toolCalls"]?.int ?? 0
+        uniqueTools = tools?["uniqueTools"]?.int ?? 0
+        topTools = (tools?["tools"]?.array ?? []).enumerated().compactMap { idx, row in
+            guard let name = RosterText.trimmed(row["name"]) else { return nil }
+            return OpenClawUsageBreakdownRow(id: "\(idx)-\(name)", label: name, tokens: row["count"]?.int ?? 0, cost: nil, count: row["count"]?.int)
+        }
+        .sorted { $0.tokens > $1.tokens }
+
+        byAgent = Self.parseBreakdown(agg?["byAgent"]?.array ?? [], labelKey: "agentId")
+        byProvider = Self.parseBreakdown(agg?["byProvider"]?.array ?? [], labelKey: "provider")
+        byChannel = Self.parseBreakdown(agg?["byChannel"]?.array ?? [], labelKey: "channel")
+        byModel = Self.parseBreakdown(agg?["byModel"]?.array ?? [], labelKey: "model")
+        byCreator = (agg?["byCreator"]?.array ?? []).compactMap { row in
+            guard let key = RosterText.trimmed(row["key"]) else { return nil }
+            let rowTotals = row["totals"]
+            let label = RosterText.trimmed(row["actor"]?["name"]) ?? RosterText.trimmed(row["actor"]?["label"]) ?? key
+            return OpenClawUsageCreatorRow(
+                key: key,
+                label: label,
+                tokens: rowTotals?["totalTokens"]?.int ?? 0,
+                cost: rowTotals?["totalCost"]?.double,
+                sessions: row["sessionCount"]?.int ?? 0
+            )
+        }
+        .sorted { $0.tokens > $1.tokens }
+        if selectedAgent == "all" {
+            let ids = byAgent.map(\.label).filter { !$0.isEmpty }
+            if !ids.isEmpty { availableAgents = ids }
+        }
+        if selectedCreator == "all", !byCreator.isEmpty { availableCreators = byCreator }
+
+        // Days: tokens by type come from `costDaily`; messages, tool calls and errors from `aggregates.daily`.
+        var days: [String: OpenClawUsageDayRow] = [:]
+        for row in res["costDaily"]?.array ?? [] {
+            guard let date = RosterText.trimmed(row["date"]), let day = parseDay(date) else { continue }
+            var item = OpenClawUsageDayRow(date: date, day: day)
+            item.input = row["input"]?.int ?? 0
+            item.output = row["output"]?.int ?? 0
+            item.cacheRead = row["cacheRead"]?.int ?? 0
+            item.cacheWrite = row["cacheWrite"]?.int ?? 0
+            item.totalTokens = row["totalTokens"]?.int ?? (item.input + item.output + item.cacheRead + item.cacheWrite)
+            item.cost = row["totalCost"]?.double ?? 0
+            days[date] = item
+        }
+        for row in agg?["daily"]?.array ?? [] {
+            guard let date = RosterText.trimmed(row["date"]), let day = parseDay(date) else { continue }
+            var item = days[date] ?? OpenClawUsageDayRow(date: date, day: day)
+            if item.totalTokens == 0 { item.totalTokens = row["tokens"]?.int ?? 0 }
+            if item.cost == 0 { item.cost = row["cost"]?.double ?? 0 }
+            item.messages = row["messages"]?.int ?? 0
+            item.toolCalls = row["toolCalls"]?.int ?? 0
+            item.errors = row["errors"]?.int ?? 0
+            days[date] = item
+        }
+        daily = days.values.sorted { $0.date < $1.date }
+
+        limitReached = res["sessionsLimitReached"]?.bool ?? false
+        sessions = (res["sessions"]?.array ?? []).compactMap { row in Self.parseSession(row) }
+            .sorted { ($0.cost ?? 0, $0.tokens) > ($1.cost ?? 0, $1.tokens) }
+        sessionCount = agg?["sessionCount"]?.int ?? sessions.count
+        shownCount = 20
+    }
+
+    private static func parseSession(_ row: JSONValue) -> OpenClawUsageSessionRow? {
+        guard let key = RosterText.trimmed(row["key"]), !key.isEmpty else { return nil }
+        let u = row["usage"]
+        func date(_ value: JSONValue?) -> Date? {
+            OpenClawTranslation.unixSeconds(value).map { Date(timeIntervalSince1970: $0) }
+        }
+        var item = OpenClawUsageSessionRow(
+            key: key,
+            label: RosterText.trimmed(row["label"]) ?? OpenClawWorkspaceParser.fallbackDisplayName(forKey: key),
+            agentId: RosterText.trimmed(row["agentId"]),
+            model: RosterText.trimmed(row["model"]),
+            tokens: u?["totalTokens"]?.int ?? ((u?["input"]?.int ?? 0) + (u?["output"]?.int ?? 0)),
+            cost: u?["totalCost"]?.double,
+            messageCount: u?["messageCounts"]?["total"]?.int ?? 0,
+            errorCount: u?["messageCounts"]?["errors"]?.int ?? 0,
+            contextWeight: row["contextWeight"]?.double
+        )
+        item.provider = RosterText.trimmed(row["modelProvider"])
+        item.channel = RosterText.trimmed(row["channel"])
+        item.updatedAt = date(row["updatedAt"])
+        item.firstActivity = date(u?["firstActivity"])
+        item.lastActivity = date(u?["lastActivity"])
+        item.durationMs = u?["durationMs"]?.double
+        item.toolCalls = u?["toolUsage"]?["totalCalls"]?.int ?? 0
+        item.tools = (u?["toolUsage"]?["tools"]?.array ?? []).compactMap { RosterText.trimmed($0["name"]) }
+        item.days = (u?["dailyBreakdown"]?.array ?? []).compactMap { RosterText.trimmed($0["date"]) }
+        return item
     }
 
     private func startQuotaFetch() {
@@ -339,165 +580,980 @@ final class OpenClawUsageExtraModel {
         .sorted { $0.tokens > $1.tokens }
     }
 
-    private static func isoDay(_ date: Date) -> String {
+    // MARK: Days
+
+    private func dayFormatter() -> DateFormatter {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
         f.locale = Locale(identifier: "en_US_POSIX")
-        return f.string(from: date)
+        if utc, let zone = TimeZone(identifier: "UTC") { f.timeZone = zone }
+        return f
+    }
+
+    func isoDay(_ date: Date) -> String { dayFormatter().string(from: date) }
+    func parseDay(_ text: String) -> Date? { dayFormatter().date(from: text) }
+
+    // MARK: Figures the web page works out
+
+    /// cacheRead / (input + cacheRead + cacheWrite), as the web page counts a cache hit.
+    var cacheHitRate: Double? {
+        let base = totalInput + totalCacheRead + totalCacheWrite
+        return base > 0 ? Double(totalCacheRead) / Double(base) : nil
+    }
+
+    var errorRate: Double? { messagesTotal > 0 ? Double(messageErrors) / Double(messagesTotal) : nil }
+    var avgTokensPerMessage: Int? { messagesTotal > 0 ? totalTokens / messagesTotal : nil }
+    var avgCostPerMessage: Double? { messagesTotal > 0 ? totalCost / Double(messagesTotal) : nil }
+
+    /// Tokens a minute, over the time sessions were active.
+    var throughput: Int? {
+        let minutes = sessions.reduce(0.0) { $0 + ($1.durationMs ?? 0) } / 60_000
+        return minutes > 0 ? Int((Double(totalTokens) / minutes).rounded()) : nil
+    }
+
+    var peakErrorDays: [OpenClawUsageBreakdownRow] {
+        daily.filter { $0.errors > 0 }.sorted { $0.errors > $1.errors }
+            .map { OpenClawUsageBreakdownRow(id: $0.date, label: $0.date, tokens: $0.errors, cost: nil, count: $0.errors) }
+    }
+
+    /// Tokens by weekday (Sunday first) and by hour, counted at each session's last activity.
+    var activity: (weekdays: [Int], hours: [Int], errorHours: [Int]) {
+        var weekdays = Array(repeating: 0, count: 7)
+        var hours = Array(repeating: 0, count: 24)
+        var errorHours = Array(repeating: 0, count: 24)
+        var calendar = Calendar.current
+        if utc, let zone = TimeZone(identifier: "UTC") { calendar.timeZone = zone }
+        for session in sessions {
+            guard let seen = session.lastSeen else { continue }
+            let parts = calendar.dateComponents([.weekday, .hour], from: seen)
+            if let weekday = parts.weekday, (1...7).contains(weekday) { weekdays[weekday - 1] += session.tokens }
+            if let hour = parts.hour, (0..<24).contains(hour) {
+                hours[hour] += session.tokens
+                errorHours[hour] += session.errorCount
+            }
+        }
+        return (weekdays, hours, errorHours)
+    }
+
+    // MARK: Sessions list
+
+    var channelChoices: [String] { Array(Set(sessions.compactMap(\.channel))).sorted() }
+    var providerChoices: [String] { Array(Set(sessions.compactMap(\.provider))).sorted() }
+    var modelChoices: [String] { Array(Set(sessions.compactMap(\.model))).sorted() }
+    var toolChoices: [String] { Array(Set(sessions.flatMap(\.tools))).sorted() }
+
+    var hasFilters: Bool {
+        !filterText.trimmingCharacters(in: .whitespaces).isEmpty || filterChannel != nil || filterProvider != nil
+            || filterModel != nil || filterTool != nil || filterDay != nil
+    }
+
+    func clearFilters() {
+        filterText = ""
+        filterChannel = nil
+        filterProvider = nil
+        filterModel = nil
+        filterTool = nil
+        filterDay = nil
+    }
+
+    /// One word of the filter line: `key:agent:main:cron*`, `model:…`, `agent:…`, `channel:…`, `provider:…`, `tool:…`,
+    /// `has:errors`, `minTokens:2000`; any other word is looked for in the session's name and key.
+    private static func matches(_ session: OpenClawUsageSessionRow, word: String) -> Bool {
+        func glob(_ pattern: String, _ text: String?) -> Bool {
+            guard let text = text?.lowercased() else { return false }
+            let pattern = pattern.lowercased()
+            if pattern.hasSuffix("*") { return text.hasPrefix(pattern.dropLast()) }
+            if pattern.hasPrefix("*") { return text.hasSuffix(pattern.dropFirst()) }
+            return text.contains(pattern)
+        }
+        guard let colon = word.firstIndex(of: ":") else {
+            return glob(word, session.label) || glob(word, session.key)
+        }
+        let name = word[..<colon].lowercased()
+        let value = String(word[word.index(after: colon)...])
+        guard !value.isEmpty else { return true }
+        switch name {
+        case "key": return glob(value, session.key)
+        case "model": return glob(value, session.model)
+        case "agent": return glob(value, session.agentId)
+        case "channel": return glob(value, session.channel)
+        case "provider": return glob(value, session.provider)
+        case "tool": return session.tools.contains { glob(value, $0) }
+        case "has": return value.lowercased() == "errors" ? session.errorCount > 0 : true
+        case "mintokens": return session.tokens >= (Int(value) ?? 0)
+        default: return glob(word, session.label) || glob(word, session.key)
+        }
+    }
+
+    var filteredSessions: [OpenClawUsageSessionRow] {
+        var rows: [OpenClawUsageSessionRow]
+        switch listMode {
+        case .recent: rows = sessions
+        case .pinned: rows = sessions.filter { pinnedKeys.contains($0.key) }
+        case .viewed: rows = viewedKeys.compactMap { key in sessions.first { $0.key == key } }
+        }
+        if let filterChannel { rows = rows.filter { $0.channel == filterChannel } }
+        if let filterProvider { rows = rows.filter { $0.provider == filterProvider } }
+        if let filterModel { rows = rows.filter { $0.model == filterModel } }
+        if let filterTool { rows = rows.filter { $0.tools.contains(filterTool) } }
+        if let filterDay {
+            rows = rows.filter { row in
+                row.days.isEmpty ? row.lastSeen.map { isoDay($0) } == filterDay : row.days.contains(filterDay)
+            }
+        }
+        let words = filterText.split(whereSeparator: \.isWhitespace).map(String.init)
+        if !words.isEmpty {
+            rows = rows.filter { row in words.allSatisfy { Self.matches(row, word: $0) } }
+        }
+        if listMode == .viewed && sortKey == .recent && !ascending { return rows }
+        let up = ascending
+        func ordered<T: Comparable>(_ a: T, _ b: T) -> Bool { up ? a < b : a > b }
+        switch sortKey {
+        case .recent: return rows.sorted { ordered($0.lastSeen ?? .distantPast, $1.lastSeen ?? .distantPast) }
+        case .tokens: return rows.sorted { ordered($0.tokens, $1.tokens) }
+        case .cost: return rows.sorted { ordered($0.cost ?? 0, $1.cost ?? 0) }
+        case .messages: return rows.sorted { ordered($0.messageCount, $1.messageCount) }
+        case .errors: return rows.sorted { ordered($0.errorCount, $1.errorCount) }
+        }
+    }
+
+    func togglePin(_ key: String) {
+        if pinnedKeys.contains(key) { pinnedKeys.remove(key) } else { pinnedKeys.insert(key) }
+        UserDefaults.standard.set(Array(pinnedKeys).sorted(), forKey: Self.pinnedDefaultsKey)
+    }
+
+    func inspect(_ session: OpenClawUsageSessionRow) {
+        viewedKeys.removeAll { $0 == session.key }
+        viewedKeys.insert(session.key, at: 0)
+        if viewedKeys.count > 30 { viewedKeys = Array(viewedKeys.prefix(30)) }
+        UserDefaults.standard.set(viewedKeys, forKey: Self.viewedDefaultsKey)
+        inspectingSession = session
+    }
+
+    // MARK: Export
+
+    nonisolated private static func csv(_ fields: [String]) -> String {
+        fields.map { field in
+            field.contains(",") || field.contains("\"") || field.contains("\n")
+                ? "\"" + field.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+                : field
+        }
+        .joined(separator: ",")
+    }
+
+    var dailyCSV: OpenClawUsageExport {
+        let days = daily
+        return OpenClawUsageExport(name: "openclaw-usage-daily.csv") {
+            var lines = ["date,input,output,cacheRead,cacheWrite,totalTokens,totalCost,messages,toolCalls,errors"]
+            for d in days {
+                lines.append(OpenClawUsageExtraModel.csv([d.date, "\(d.input)", "\(d.output)", "\(d.cacheRead)", "\(d.cacheWrite)", "\(d.totalTokens)",
+                                       String(format: "%.4f", d.cost), "\(d.messages)", "\(d.toolCalls)", "\(d.errors)"]))
+            }
+            return Data(lines.joined(separator: "\n").utf8)
+        }
+    }
+
+    var sessionsCSV: OpenClawUsageExport {
+        let rows = filteredSessions
+        return OpenClawUsageExport(name: "openclaw-usage-sessions.csv") {
+            var lines = ["key,label,agent,channel,provider,model,totalTokens,totalCost,messages,errors"]
+            for s in rows {
+                lines.append(OpenClawUsageExtraModel.csv([s.key, s.label, s.agentId ?? "", s.channel ?? "", s.provider ?? "", s.model ?? "", "\(s.tokens)",
+                                       s.cost.map { String(format: "%.4f", $0) } ?? "", "\(s.messageCount)", "\(s.errorCount)"]))
+            }
+            return Data(lines.joined(separator: "\n").utf8)
+        }
+    }
+
+    var jsonExport: OpenClawUsageExport {
+        let days = daily, rows = filteredSessions
+        let totals: [String: Double] = [
+            "input": Double(totalInput), "output": Double(totalOutput), "cacheRead": Double(totalCacheRead),
+            "cacheWrite": Double(totalCacheWrite), "totalTokens": Double(totalTokens), "totalCost": totalCost,
+        ]
+        return OpenClawUsageExport(name: "openclaw-usage.json") {
+            let object: [String: Any] = [
+                "totals": totals,
+                "daily": days.map { d -> [String: Any] in
+                    ["date": d.date, "input": d.input, "output": d.output, "cacheRead": d.cacheRead, "cacheWrite": d.cacheWrite,
+                     "totalTokens": d.totalTokens, "totalCost": d.cost, "messages": d.messages, "toolCalls": d.toolCalls, "errors": d.errors]
+                },
+                "sessions": rows.map { s -> [String: Any] in
+                    ["key": s.key, "label": s.label, "agentId": s.agentId ?? "", "channel": s.channel ?? "", "model": s.model ?? "",
+                     "totalTokens": s.tokens, "totalCost": s.cost ?? 0, "messages": s.messageCount, "errors": s.errorCount]
+                },
+            ]
+            return (try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])) ?? Data()
+        }
     }
 }
 
+// MARK: - Usage page (one bare row in the host list, drawn with the OpenClaw pages' kit)
+
 struct OpenClawUsageExtraSections: View {
+    @Bindable var model: OpenClawUsageExtraModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private var wide: Bool { sizeClass == .regular }
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: dp(16)) {
+                OCPageHead(title: "Usage", subtitle: "API usage and costs.") {
+                    if model.loading { ProgressView().controlSize(.small) }
+                    if wide {
+                        // The web's Refresh, as the one round button in a wide pane's head (usage.html).
+                        Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
+                            .ocButton(iconOnly: true)
+                            .disabled(model.loading)
+                            .accessibilityLabel("Refresh")
+                            .accessibilityIdentifier("openclaw.usage.refresh")
+                    }
+                }
+                OpenClawUsageRangeCard(model: model, wide: wide)
+                OpenClawUsageFilterBar(model: model)
+                if let note = model.cacheStatusNote {
+                    OCNotice(note, tone: .warn, systemImage: "info.circle")
+                }
+                if let err = model.errorMessage {
+                    OCNotice(err, tone: .bad)
+                }
+                OpenClawUsageDailyCard(model: model)
+                people
+                OpenClawUsageOverview(model: model, wide: wide)
+                OpenClawUsageTopCards(model: model)
+                OpenClawUsageActivityCard(model: model)
+                OpenClawUsageSessionsList(model: model)
+            }
+            .padding(.vertical, dp(6))
+            .tint(OCColor.accentText)
+            .sheet(item: $model.inspectingSession) { session in
+                OpenClawSessionUsageDrilldownSheet(client: model.client, session: session)
+            }
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .hqDesktopBareRow()
+        }
+    }
+
+    /// Provider quotas and Started by: quotas first on a phone, side by side in a wide pane.
+    @ViewBuilder private var people: some View {
+        let showsQuotas = !model.quotas.isEmpty || model.quotasRefreshing
+        if wide && showsQuotas && !model.byCreator.isEmpty {
+            HStack(alignment: .top, spacing: dp(14)) {
+                OpenClawUsageStartedBy(model: model).layoutPriority(1.25)
+                OpenClawUsageQuotas(model: model).frame(maxWidth: dp(360))
+            }
+        } else {
+            if showsQuotas { OpenClawUsageQuotas(model: model) }
+            if !model.byCreator.isEmpty { OpenClawUsageStartedBy(model: model) }
+        }
+    }
+}
+
+// MARK: Reporting range
+
+private struct OpenClawUsageRangeCard: View {
+    @Bindable var model: OpenClawUsageExtraModel
+    var wide: Bool
+
+    private var ranges: [(title: String, value: String)] {
+        [("Today", "today"), ("7d", "7d"), ("30d", "30d"), ("90d", "90d"), ("1y", "1y"), ("All", "all")]
+    }
+
+    var body: some View {
+        OCSection("Reporting range") {
+            OCCard(spacing: 12) {
+                narrowSafe {
+                    OCSeg("Range", options: ranges, selection: Binding(get: { model.selectedRange }, set: { model.pickRange($0) }))
+                        .accessibilityIdentifier("openclaw.usage.range")
+                }
+                dates
+                OCChipFlow {
+                    zoneMenu
+                    if !model.availableCreators.isEmpty { creatorMenu }
+                    if !model.availableAgents.isEmpty { agentMenu }
+                }
+                let toggles = wide
+                    ? AnyLayout(HStackLayout(spacing: dp(10)))
+                    : AnyLayout(VStackLayout(alignment: .leading, spacing: dp(10)))
+                toggles {
+                    narrowSafe {
+                        OCSeg("Scope", options: [(title: "Current instance", value: false), (title: "Historical lineage", value: true)],
+                              selection: Binding(get: { model.historical }, set: { model.setHistorical($0) }))
+                            .accessibilityIdentifier("openclaw.usage.scope")
+                    }
+                    OCSeg("Show", options: [(title: "Tokens", value: false), (title: "Cost", value: true)], selection: $model.showsCost)
+                        .accessibilityIdentifier("openclaw.usage.value")
+                }
+                OCDivider()
+                OCGrid(minimum: 96, spacing: 10) {
+                    OCStat("Tokens", value: UsageFormat.compact(model.totalTokens))
+                    OCStat("Cost", value: UsageFormat.cost(model.totalCost))
+                    OCStat("Sessions", value: model.sessionCount.formatted(.number.grouping(.automatic)))
+                }
+                HStack(spacing: dp(8)) {
+                    Text("\(UsageFormat.sessions(model.sessionCount)) in range")
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    exportMenu
+                }
+            }
+        }
+    }
+
+    /// A fixed-size pill row that scrolls sideways on a narrow phone instead of running off the card.
+    @ViewBuilder private func narrowSafe<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        if wide {
+            content()
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) { content() }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        }
+    }
+
+    private var dates: some View {
+        HStack(spacing: dp(8)) {
+            DatePicker("Start date", selection: Binding(get: { model.customStart }, set: { model.setCustomStart($0) }),
+                       in: ...Date(), displayedComponents: .date)
+                .labelsHidden()
+                .accessibilityIdentifier("openclaw.usage.start")
+            Text("to").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+            DatePicker("End date", selection: Binding(get: { model.customEnd }, set: { model.setCustomEnd($0) }),
+                       in: ...Date(), displayedComponents: .date)
+                .labelsHidden()
+                .accessibilityIdentifier("openclaw.usage.end")
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var zoneMenu: some View {
+        Menu {
+            Picker("Time zone", selection: Binding(get: { model.utc }, set: { model.setUTC($0) })) {
+                Text("Local").tag(false)
+                Text("UTC").tag(true)
+            }
+        } label: {
+            OCMenuLabel(text: model.utc ? "UTC" : "Local", systemImage: "clock")
+        }
+        .accessibilityLabel("Time zone")
+    }
+
+    private var creatorMenu: some View {
+        Menu {
+            Picker("Identity", selection: Binding(get: { model.selectedCreator }, set: { model.setCreator($0) })) {
+                Text("All identities").tag("all")
+                ForEach(model.availableCreators) { row in
+                    Text(row.label).tag(row.key)
+                }
+            }
+        } label: {
+            OCMenuLabel(text: model.availableCreators.first { $0.key == model.selectedCreator }?.label ?? "All identities",
+                        systemImage: "person")
+        }
+        .accessibilityLabel("Identity")
+    }
+
+    private var agentMenu: some View {
+        Menu {
+            Picker("Bot", selection: Binding(get: { model.selectedAgent }, set: { model.setAgent($0) })) {
+                Text("All bots").tag("all")
+                ForEach(model.availableAgents, id: \.self) { aid in
+                    Text(aid).tag(aid)
+                }
+            }
+        } label: {
+            OCMenuLabel(text: model.selectedAgent == "all" ? "All bots" : model.selectedAgent, systemImage: "person.2")
+        }
+        .accessibilityLabel("Bot")
+        .accessibilityIdentifier("openclaw.usage.agent")
+    }
+
+    private var exportMenu: some View {
+        Menu {
+            ShareLink(item: model.dailyCSV, preview: SharePreview("openclaw-usage-daily.csv")) { Label("Daily CSV", systemImage: "tablecells") }
+            ShareLink(item: model.sessionsCSV, preview: SharePreview("openclaw-usage-sessions.csv")) { Label("Sessions CSV", systemImage: "tablecells") }
+            ShareLink(item: model.jsonExport, preview: SharePreview("openclaw-usage.json")) { Label("JSON", systemImage: "curlybraces") }
+        } label: {
+            OCMenuLabel(text: "Export", systemImage: "square.and.arrow.up")
+        }
+        .accessibilityIdentifier("openclaw.usage.export")
+    }
+}
+
+// MARK: Filter line and chips
+
+private struct OpenClawUsageFilterBar: View {
     @Bindable var model: OpenClawUsageExtraModel
 
     var body: some View {
-        // Provider Plan Quotas (`usage.status`)
-        if !model.quotas.isEmpty || model.quotasRefreshing {
-            Section {
-                if model.quotasRefreshing && model.quotas.isEmpty {
-                    HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            OCSearchField("Filter sessions (e.g. key:agent:main:cron* model:example-large has:errors minTokens:2000)", text: $model.filterText)
+                .accessibilityIdentifier("openclaw.usage.filter")
+            OCChipFlow {
+                chip("Channel", model.channelChoices, $model.filterChannel)
+                chip("Provider", model.providerChoices, $model.filterProvider)
+                chip("Model", model.modelChoices, $model.filterModel)
+                chip("Tool", model.toolChoices, $model.filterTool)
+                if let day = model.filterDay {
+                    Button {
+                        model.filterDay = nil
+                    } label: {
+                        OCChip(day, tone: .accent, systemImage: "xmark", mono: true)
+                    }
+                    .ocPress()
+                    .accessibilityLabel("Clear day \(day)")
+                }
+                if model.hasFilters {
+                    Button("Clear filters") { model.clearFilters() }
+                        .ocButton(.ghost)
+                }
+            }
+            OCHint(DeviceWord.isMac ? "Tip: use filters or click bars to refine days." : "Tip: use filters or tap bars to refine days.")
+        }
+    }
+
+    @ViewBuilder private func chip(_ name: String, _ choices: [String], _ selection: Binding<String?>) -> some View {
+        if !choices.isEmpty {
+            Menu {
+                Picker(name, selection: selection) {
+                    Text("Any \(name.lowercased())").tag(String?.none)
+                    ForEach(choices, id: \.self) { choice in
+                        Text(choice).tag(String?.some(choice))
+                    }
+                }
+            } label: {
+                OCMenuLabel(text: selection.wrappedValue ?? name)
+            }
+            .accessibilityLabel(name)
+        }
+    }
+}
+
+// MARK: Daily chart and tokens by type
+
+private enum OpenClawUsageTokenType: String, CaseIterable, Identifiable {
+    case output = "Output"
+    case input = "Input"
+    case cacheWrite = "Cache write"
+    case cacheRead = "Cache read"
+    var id: String { rawValue }
+
+    var color: Color {
+        switch self {
+        case .output: Color.hqTint
+        case .input: Color.hqGreen
+        case .cacheWrite: Color.hqOrange
+        case .cacheRead: Color.hqLabel3
+        }
+    }
+
+    func value(_ day: OpenClawUsageDayRow) -> Int {
+        switch self {
+        case .output: day.output
+        case .input: day.input
+        case .cacheWrite: day.cacheWrite
+        case .cacheRead: day.cacheRead
+        }
+    }
+}
+
+private struct OpenClawUsageDailyCard: View {
+    @Bindable var model: OpenClawUsageExtraModel
+    @State private var picked: Date?
+
+    private var byType: Bool { model.chartByType && !model.showsCost }
+
+    var body: some View {
+        OCSection(model.showsCost ? "Daily Cost" : "Daily Token Usage") {
+            if !model.showsCost {
+                OCSeg("Bars", options: [(title: "Total", value: false), (title: "By Type", value: true)], selection: $model.chartByType)
+            }
+        } content: {
+            OCCard(spacing: 12) {
+                if model.daily.isEmpty {
+                    OCEmpty(model.loading ? "Loading usage…" : "No usage for these dates and filters.", systemImage: "chart.bar")
+                } else {
+                    chart
+                    OCDivider()
+                    typeStrip
+                }
+            }
+        }
+    }
+
+    private var chart: some View {
+        Chart {
+            ForEach(model.daily) { day in
+                if byType {
+                    ForEach(OpenClawUsageTokenType.allCases) { type in
+                        BarMark(x: .value("Day", day.day, unit: .day), y: .value("Tokens", type.value(day)))
+                            .foregroundStyle(type.color)
+                            .opacity(model.filterDay == nil || model.filterDay == day.date ? 1 : 0.35)
+                    }
+                } else {
+                    BarMark(x: .value("Day", day.day, unit: .day),
+                            y: .value(model.showsCost ? "Cost" : "Tokens", model.showsCost ? day.cost : Double(day.totalTokens)))
+                        .foregroundStyle(Color.hqTint)
+                        .opacity(model.filterDay == nil || model.filterDay == day.date ? 1 : 0.35)
+                }
+            }
+        }
+        .chartLegend(.hidden)
+        .chartXSelection(value: $picked)
+        .frame(height: dp(180))
+        .onChange(of: picked) { _, date in
+            guard let date else { return }
+            let day = model.isoDay(date)
+            guard model.daily.contains(where: { $0.date == day }) else { return }
+            model.filterDay = day
+        }
+        .accessibilityLabel(model.showsCost ? "Daily cost" : "Daily token usage")
+    }
+
+    private struct Part: Identifiable {
+        var type: OpenClawUsageTokenType
+        var value: Int
+        var id: String { type.rawValue }
+    }
+
+    private var parts: [Part] {
+        [Part(type: .output, value: model.totalOutput), Part(type: .input, value: model.totalInput),
+         Part(type: .cacheWrite, value: model.totalCacheWrite), Part(type: .cacheRead, value: model.totalCacheRead)]
+    }
+
+    private var typeStrip: some View {
+        let total = max(1, parts.reduce(0) { $0 + $1.value })
+        return VStack(alignment: .leading, spacing: dp(8)) {
+            OCLabel("Tokens by type")
+            GeometryReader { geo in
+                HStack(spacing: 0) {
+                    ForEach(parts) { part in
+                        Rectangle()
+                            .fill(part.type.color)
+                            .frame(width: geo.size.width * CGFloat(part.value) / CGFloat(total))
+                    }
+                }
+            }
+            .frame(height: dp(10))
+            .clipShape(Capsule())
+            .accessibilityHidden(true)
+            OCChipFlow {
+                ForEach(parts) { part in
+                    HStack(spacing: dp(6)) {
+                        Circle().fill(part.type.color).frame(width: dp(8), height: dp(8)).accessibilityHidden(true)
+                        Text("\(part.type.rawValue) \(UsageFormat.compact(part.value))")
+                            .font(Font.hq(.caption))
+                            .foregroundStyle(Color.hqLabel2)
+                    }
+                }
+            }
+            Text("Total: \(UsageFormat.compact(model.totalTokens))")
+                .font(Font.hq(.footnote).weight(.semibold).monospacedDigit())
+                .foregroundStyle(Color.hqLabel)
+        }
+    }
+}
+
+// MARK: Provider quotas, Started by
+
+private struct OpenClawUsageQuotas: View {
+    var model: OpenClawUsageExtraModel
+
+    var body: some View {
+        OCSection("Provider quotas") {
+            if model.quotasRefreshing && model.quotas.isEmpty {
+                OCCard {
+                    HStack(spacing: dp(10)) {
                         ProgressView()
                         Text("Refreshing provider plan quotas…").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     }
                 }
-                ForEach(model.quotas) { prov in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(prov.displayName).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
-                            Spacer()
-                            if let plan = prov.plan {
-                                Text(plan).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                            }
-                        }
-                        if let err = prov.error, !err.isEmpty {
-                            Text(err).font(Font.hq(.caption)).foregroundStyle(Color.hqOrange)
-                        }
-                        ForEach(prov.windows) { w in
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Text(w.label).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                                    Spacer()
-                                    Text("\(Int((w.leftFraction * 100).rounded()))% left")
-                                        .font(Font.hq(.caption).monospacedDigit())
-                                        .foregroundStyle(w.leftFraction < 0.15 ? Color.hqRed : Color.hqLabel)
-                                }
-                                ProgressView(value: w.leftFraction)
-                                    .tint(w.leftFraction < 0.15 ? Color.hqRed : Color.hqTint)
-                                if let reset = w.resetAt {
-                                    Text("Resets \(UsageDates.until(reset, now: Date()))")
-                                        .font(Font.hq(.caption2))
-                                        .foregroundStyle(Color.hqLabel3)
-                                }
-                            }
-                        }
+            }
+            ForEach(model.quotas) { prov in
+                OCCard(spacing: 8) {
+                    HStack(spacing: dp(8)) {
+                        Text(prov.displayName).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                        Spacer(minLength: 0)
+                        if let plan = prov.plan { OCChip(plan) }
                     }
-                    .padding(.vertical, 4)
-                }
-            } header: {
-                HQSectionLabel { Text("Provider Quotas") }
-            }
-        }
-
-        // OpenClaw Filters, Cache Breakdown & Latency
-        Section {
-            Picker("Range", selection: $model.selectedRange) {
-                Text("Today").tag("today")
-                Text("7 Days").tag("7d")
-                Text("30 Days").tag("30d")
-                Text("90 Days").tag("90d")
-                Text("1 Year").tag("1y")
-                Text("All Time").tag("all")
-            }
-            .onChange(of: model.selectedRange) { _, _ in Task { await model.loadAll() } }
-
-            if !model.availableAgents.isEmpty {
-                Picker("Bot Filter", selection: $model.selectedAgent) {
-                    Text("All Bots").tag("all")
-                    ForEach(model.availableAgents, id: \.self) { aid in
-                        Text(aid).tag(aid)
+                    if let err = prov.error, !err.isEmpty {
+                        Text(err).font(Font.hq(.caption)).foregroundStyle(Color.hqOrange).fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(prov.windows) { w in
+                        window(w)
                     }
                 }
-                .onChange(of: model.selectedAgent) { _, _ in Task { await model.loadAll() } }
             }
+        }
+    }
 
-            if let note = model.cacheStatusNote {
-                Label(note, systemImage: "info.circle")
-                    .font(Font.hq(.caption))
-                    .foregroundStyle(Color.hqOrange)
+    private func window(_ w: OpenClawProviderQuotaWindow) -> some View {
+        let low = w.leftFraction < 0.15
+        let left = "\(Int((w.leftFraction * 100).rounded()))% left"
+        let reset = w.resetAt.map { " · Resets \(UsageDates.until($0, now: Date()))" } ?? ""
+        return VStack(alignment: .leading, spacing: dp(4)) {
+            HStack(spacing: dp(8)) {
+                Text(w.label).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+                Spacer(minLength: 0)
+                Text(left + reset)
+                    .font(Font.hq(.caption).monospacedDigit())
+                    .foregroundStyle(low ? Color.hqRed : Color.hqLabel)
             }
-            if let err = model.errorMessage {
-                Label(err, systemImage: "exclamationmark.triangle.fill")
-                    .font(Font.hq(.caption))
-                    .foregroundStyle(Color.hqRed)
-            }
-
-            LabeledContent("Total (incl. Cache)", value: UsageFormat.compact(model.totalTokens))
-            LabeledContent("Input / Output", value: "\(UsageFormat.compact(model.totalInput)) / \(UsageFormat.compact(model.totalOutput))")
-            LabeledContent("Cache Read / Write", value: "\(UsageFormat.compact(model.totalCacheRead)) / \(UsageFormat.compact(model.totalCacheWrite))")
-            if let avg = model.avgLatencyMs {
-                let p95 = model.p95LatencyMs.map { " · p95 \($0)ms" } ?? ""
-                LabeledContent("Latency", value: "avg \(avg)ms\(p95)")
-            }
-        } header: {
-            HQSectionLabel { Text("OpenClaw Token & Cache Breakdown") }
+            ProgressView(value: w.leftFraction)
+                .tint(low ? Color.hqRed : Color.hqTint)
+                .accessibilityHidden(true)
         }
+        .accessibilityElement(children: .combine)
+    }
+}
 
-        if !model.byAgent.isEmpty {
-            Section {
-                ForEach(model.byAgent.prefix(8)) { row in
-                    LabeledContent(row.label, value: "\(UsageFormat.compact(row.tokens))\(row.cost.map { " · \(UsageFormat.cost($0))" } ?? "")")
-                }
-            } header: { HQSectionLabel { Text("By Agent") } }
-        }
+private struct OpenClawUsageStartedBy: View {
+    var model: OpenClawUsageExtraModel
+    @State private var showsAll = false
 
-        if !model.byProvider.isEmpty {
-            Section {
-                ForEach(model.byProvider.prefix(8)) { row in
-                    LabeledContent(row.label, value: "\(UsageFormat.compact(row.tokens))\(row.cost.map { " · \(UsageFormat.cost($0))" } ?? "")")
-                }
-            } header: { HQSectionLabel { Text("By Provider") } }
-        }
-
-        if !model.byChannel.isEmpty {
-            Section {
-                ForEach(model.byChannel.prefix(8)) { row in
-                    LabeledContent(row.label, value: "\(UsageFormat.compact(row.tokens))\(row.count.map { " · \($0)" } ?? "")")
-                }
-            } header: { HQSectionLabel { Text("By Channel") } }
-        }
-
-        if !model.sessions.isEmpty {
-            Section {
-                ForEach(model.sessions.prefix(20)) { s in
-                    Button {
-                        model.inspectingSession = s
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(s.label).font(Font.hq(.body)).foregroundStyle(Color.hqLabel).lineLimit(1)
-                                Text([s.agentId, s.model, "\(s.messageCount) msgs", s.errorCount > 0 ? "\(s.errorCount) err" : nil].compactMap { $0 }.joined(separator: " · "))
-                                    .font(Font.hq(.caption))
-                                    .foregroundStyle(Color.hqLabel2)
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(UsageFormat.compact(s.tokens)).font(Font.hq(.footnote).monospacedDigit()).foregroundStyle(Color.hqLabel)
-                                if let cost = s.cost {
-                                    Text(UsageFormat.cost(cost)).font(Font.hq(.caption2).monospacedDigit()).foregroundStyle(Color.hqLabel2)
-                                }
-                            }
+    var body: some View {
+        let rows = showsAll ? model.byCreator : Array(model.byCreator.prefix(5))
+        let top = max(1, model.byCreator.map(\.tokens).max() ?? 1)
+        OCSection("Started by", count: model.byCreator.count) {
+            OCRows {
+                ForEach(rows) { row in
+                    VStack(alignment: .leading, spacing: dp(6)) {
+                        HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                            Text(row.label).font(OCLook.rowTitle).foregroundStyle(Color.hqLabel).lineLimit(1)
+                            Spacer(minLength: dp(8))
+                            Text("\(UsageFormat.compact(row.tokens)) · \(UsageFormat.cost(row.cost)) · \(UsageFormat.sessions(row.sessions))")
+                                .font(Font.hq(.caption).monospacedDigit())
+                                .foregroundStyle(Color.hqLabel2)
+                                .lineLimit(1)
                         }
+                        OpenClawUsageBar(fraction: Double(row.tokens) / Double(top))
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, dp(16))
+                    .padding(.vertical, dp(10))
+                    .accessibilityElement(children: .combine)
                 }
-            } header: {
-                HQSectionLabel { Text("Top Sessions (Tap for Timeseries & Logs)") }
             }
-            .sheet(item: $model.inspectingSession) { session in
-                OpenClawSessionUsageDrilldownSheet(client: model.client, session: session)
+            if model.byCreator.count > 5 {
+                Button(showsAll ? "Show less" : "Show more") { showsAll.toggle() }
+                    .ocButton(.ghost)
+            }
+            OCHint("Usage grouped by who started each session. This is session attribution, not per-turn billing.")
+        }
+    }
+}
+
+/// A thin share bar: how much of the largest row this row is.
+private struct OpenClawUsageBar: View {
+    var fraction: Double
+    var color: Color = Color.hqTint
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(OCColor.inset)
+                Capsule().fill(color).frame(width: max(dp(2), geo.size.width * CGFloat(min(1, max(0, fraction)))))
             }
         }
+        .frame(height: dp(5))
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: Usage overview tiles
+
+private struct OpenClawUsageOverview: View {
+    var model: OpenClawUsageExtraModel
+    var wide: Bool
+
+    private func percent(_ value: Double?) -> String {
+        value.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
+    }
+
+    private var cacheTone: OCTone {
+        guard let rate = model.cacheHitRate else { return .neutral }
+        return rate > 0.6 ? .ok : (rate > 0.3 ? .warn : .bad)
+    }
+
+    var body: some View {
+        OCSection("Usage overview") {
+            OCGrid(minimum: wide ? 200 : 140, spacing: 10) {
+                OCStat("Messages", value: UsageFormat.compact(model.messagesTotal),
+                       note: "\(UsageFormat.compact(model.messagesUser)) user · \(UsageFormat.compact(model.messagesAssistant)) assistant", inCard: true)
+                OCStat("Throughput", value: model.throughput.map { "\(UsageFormat.compact($0)) tok/min" } ?? "—", inCard: true)
+                OCStat("Tool Calls", value: UsageFormat.compact(model.toolCallsTotal),
+                       note: model.uniqueTools > 0 ? "\(model.uniqueTools) tools used" : nil, inCard: true)
+                OCStat("Avg Tokens / Msg", value: UsageFormat.compact(model.avgTokensPerMessage), inCard: true)
+                OCStat("Cache Hit Rate", value: percent(model.cacheHitRate), tone: cacheTone, inCard: true)
+                OCStat("Error Rate", value: percent(model.errorRate), tone: (model.errorRate ?? 0) > 0.05 ? .bad : .neutral, inCard: true)
+                OCStat("Avg Cost / Msg", value: UsageFormat.cost(model.avgCostPerMessage), inCard: true)
+                OCStat("Sessions", value: model.sessionCount.formatted(.number.grouping(.automatic)), inCard: true)
+                OCStat("Errors", value: UsageFormat.compact(model.messageErrors), tone: model.messageErrors > 0 ? .bad : .neutral, inCard: true)
+                if let avg = model.avgLatencyMs {
+                    OCStat("Latency", value: "\(avg) ms", note: model.p95LatencyMs.map { "p95 \($0) ms" }, inCard: true)
+                }
+            }
+        }
+    }
+}
+
+// MARK: Top lists
+
+private struct OpenClawUsageTopCard: View {
+    var title: String
+    var rows: [OpenClawUsageBreakdownRow]
+    /// Rows count things (tool calls, errors) instead of tokens.
+    var counts = false
+    var showsCost = false
+    @State private var showsAll = false
+
+    var body: some View {
+        let shown = showsAll ? rows : Array(rows.prefix(5))
+        let top = max(1, rows.map(\.tokens).max() ?? 1)
+        OCCard(spacing: 8) {
+            Text(title).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+            ForEach(shown) { row in
+                VStack(alignment: .leading, spacing: dp(4)) {
+                    HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                        Text(row.label).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: dp(8))
+                        Text(value(row)).font(Font.hq(.caption).monospacedDigit()).foregroundStyle(Color.hqLabel2)
+                    }
+                    OpenClawUsageBar(fraction: Double(row.tokens) / Double(top), color: counts && title.contains("Error") ? Color.hqRed : Color.hqTint)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if rows.count > 5 {
+                Button(showsAll ? "Show less" : "Show more") { showsAll.toggle() }
+                    .ocButton(.ghost)
+            }
+        }
+    }
+
+    private func value(_ row: OpenClawUsageBreakdownRow) -> String {
+        if counts { return row.tokens.formatted(.number.grouping(.automatic)) }
+        if showsCost, let cost = row.cost { return UsageFormat.cost(cost) }
+        return UsageFormat.compact(row.tokens)
+    }
+}
+
+private struct OpenClawUsageTopCards: View {
+    var model: OpenClawUsageExtraModel
+
+    var body: some View {
+        let errorDays = model.peakErrorDays
+        if !(model.byModel.isEmpty && model.byProvider.isEmpty && model.topTools.isEmpty && model.byAgent.isEmpty
+            && model.byChannel.isEmpty && errorDays.isEmpty) {
+            OCGrid(minimum: 260, spacing: 10) {
+                if !model.byModel.isEmpty { OpenClawUsageTopCard(title: "Top Models", rows: model.byModel, showsCost: model.showsCost) }
+                if !model.byProvider.isEmpty { OpenClawUsageTopCard(title: "Top Providers", rows: model.byProvider, showsCost: model.showsCost) }
+                if !model.topTools.isEmpty { OpenClawUsageTopCard(title: "Top Tools", rows: model.topTools, counts: true) }
+                if !model.byAgent.isEmpty { OpenClawUsageTopCard(title: "Top Agents", rows: model.byAgent, showsCost: model.showsCost) }
+                if !model.byChannel.isEmpty { OpenClawUsageTopCard(title: "Top Channels", rows: model.byChannel, showsCost: model.showsCost) }
+                if !errorDays.isEmpty { OpenClawUsageTopCard(title: "Peak Error Days", rows: errorDays, counts: true) }
+            }
+        }
+    }
+}
+
+// MARK: Activity by time
+
+private struct OpenClawUsageActivityCard: View {
+    var model: OpenClawUsageExtraModel
+
+    private let dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+    var body: some View {
+        let activity = model.activity
+        if activity.hours.contains(where: { $0 > 0 }) {
+            if activity.errorHours.contains(where: { $0 > 0 }) {
+                OCCard(spacing: 8) {
+                    Text("Peak Error Hours").font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                    hourStrip(activity.errorHours, color: Color.hqRed, unit: "errors")
+                }
+            }
+            OCCard(spacing: 10) {
+                Text("Activity by Time").font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                weekdays(activity.weekdays)
+                hourStrip(activity.hours, color: Color.hqTint, unit: "tokens")
+                OCHint("Estimated from session spans (first/last activity). Time zone: \(model.utc ? "UTC" : "Local").")
+            }
+        }
+    }
+
+    private func weekdays(_ values: [Int]) -> some View {
+        let top = max(1, values.max() ?? 1)
+        return HStack(alignment: .bottom, spacing: dp(8)) {
+            ForEach(Array(values.enumerated()), id: \.offset) { index, value in
+                VStack(spacing: dp(4)) {
+                    RoundedRectangle(cornerRadius: dp(4), style: .continuous)
+                        .fill(Color.hqTint.opacity(value > 0 ? 0.9 : 0.15))
+                        .frame(height: max(dp(3), dp(56) * CGFloat(value) / CGFloat(top)))
+                    Text(dayNames[index]).font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel2)
+                }
+                .frame(maxWidth: .infinity, alignment: .bottom)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(dayNames[index]), \(UsageFormat.compact(value)) tokens")
+            }
+        }
+        .frame(height: dp(78), alignment: .bottom)
+    }
+
+    private func hourStrip(_ values: [Int], color: Color, unit: String) -> some View {
+        let top = max(1, values.max() ?? 1)
+        return VStack(alignment: .leading, spacing: dp(4)) {
+            HStack(spacing: dp(2)) {
+                ForEach(Array(values.enumerated()), id: \.offset) { hour, value in
+                    RoundedRectangle(cornerRadius: dp(2), style: .continuous)
+                        .fill(color.opacity(value > 0 ? 0.2 + 0.8 * Double(value) / Double(top) : 0.08))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: dp(18))
+                        .accessibilityLabel("\(hour):00, \(UsageFormat.compact(value)) \(unit)")
+                }
+            }
+            HStack {
+                Text("0:00")
+                Spacer()
+                Text("12:00")
+                Spacer()
+                Text("23:00")
+            }
+            .font(Font.hq(.caption2))
+            .foregroundStyle(Color.hqLabel3)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+// MARK: Sessions
+
+private struct OpenClawUsageSessionsList: View {
+    @Bindable var model: OpenClawUsageExtraModel
+
+    var body: some View {
+        let rows = model.filteredSessions
+        let shown = Array(rows.prefix(model.shownCount))
+        OCSection("Sessions", count: rows.count) {
+            sortMenu
+        } content: {
+            OCSeg("List", options: OpenClawUsageExtraModel.ListMode.allCases.map { (title: $0.rawValue, value: $0) }, selection: $model.listMode)
+                .accessibilityIdentifier("openclaw.usage.sessions-mode")
+            if model.limitReached {
+                OCNotice("Showing first 1,000 sessions. Narrow date range for complete results.", tone: .warn)
+            }
+            if rows.isEmpty {
+                OCCard {
+                    OCEmpty(model.sessions.isEmpty ? "No sessions in range" : emptyTitle,
+                            message: model.sessions.isEmpty ? nil : "No usage for these dates and filters.", systemImage: "bubble.left.and.bubble.right")
+                }
+            } else {
+                OCRows {
+                    ForEach(shown) { session in
+                        OpenClawUsageSessionRowView(model: model, session: session)
+                    }
+                }
+                if rows.count > shown.count {
+                    Button("Show more") { model.shownCount += 20 }
+                        .ocButton(fullWidth: true)
+                }
+                OCHint("Showing \(shown.count) of \(rows.count) · Select a session to see its per-turn chart and usage logs.")
+            }
+        }
+    }
+
+    private var emptyTitle: String {
+        switch model.listMode {
+        case .recent: "No sessions match"
+        case .viewed: "No recently viewed sessions"
+        case .pinned: "No pinned sessions"
+        }
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort", selection: $model.sortKey) {
+                ForEach(OpenClawUsageExtraModel.SortKey.allCases) { key in
+                    Text(key.rawValue).tag(key)
+                }
+            }
+            Picker("Order", selection: $model.ascending) {
+                Text("Descending").tag(false)
+                Text("Ascending").tag(true)
+            }
+        } label: {
+            OCMenuLabel(text: model.sortKey.rawValue, systemImage: model.ascending ? "arrow.up" : "arrow.down")
+        }
+        .accessibilityLabel("Sort sessions")
+    }
+}
+
+private struct OpenClawUsageSessionRowView: View {
+    var model: OpenClawUsageExtraModel
+    var session: OpenClawUsageSessionRow
+
+    private var pinned: Bool { model.pinnedKeys.contains(session.key) }
+
+    private var detail: String {
+        let age = session.lastSeen.map { $0.formatted(.relative(presentation: .named)) }
+        return [session.agentId, session.model, session.channel, age].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    var body: some View {
+        HStack(spacing: dp(10)) {
+            Button { model.inspect(session) } label: { label }
+                .ocPress()
+            Button {
+                Haptics.play(.selection)
+                model.togglePin(session.key)
+            } label: {
+                Image(systemName: pinned ? "pin.fill" : "pin")
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(pinned ? OCColor.accentText : Color.hqLabel3)
+                    .frame(width: dp(32), height: dp(32))
+                    .contentShape(Rectangle())
+            }
+            .ocPress()
+            .accessibilityLabel(pinned ? "Unpin \(session.label)" : "Pin \(session.label)")
+        }
+        .padding(.horizontal, dp(14))
+        .padding(.vertical, dp(10))
+        .contextMenu {
+            Button { model.inspect(session) } label: { Label("Show Usage", systemImage: "chart.bar") }
+            Button { model.togglePin(session.key) } label: {
+                Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
+            }
+            Button {
+                UIPasteboard.general.string = session.key
+            } label: { Label("Copy Session Key", systemImage: "doc.on.doc") }
+        }
+    }
+
+    private var label: some View {
+        HStack(spacing: dp(10)) {
+            Text(String((session.agentId ?? session.label).prefix(1)).uppercased())
+                .font(Font.hq(.caption).weight(.semibold))
+                .foregroundStyle(OCColor.accentText)
+                .frame(width: dp(28), height: dp(28))
+                .background(OCColor.accent.opacity(0.18), in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: dp(2)) {
+                Text(session.label).font(OCLook.rowTitle).foregroundStyle(Color.hqLabel).lineLimit(1)
+                Text(detail).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if session.errorCount > 0 {
+                OCChip(session.errorCount == 1 ? "1 error" : "\(session.errorCount) errors", tone: .bad)
+            }
+            VStack(alignment: .trailing, spacing: dp(2)) {
+                Text(UsageFormat.compact(session.tokens)).font(Font.hq(.footnote).monospacedDigit()).foregroundStyle(Color.hqLabel)
+                if let cost = session.cost {
+                    Text(UsageFormat.cost(cost)).font(Font.hq(.caption2).monospacedDigit()).foregroundStyle(Color.hqLabel2)
+                }
+            }
+        }
+        .contentShape(Rectangle())
     }
 }
 
@@ -528,64 +1584,90 @@ private struct OpenClawSessionUsageDrilldownSheet: View {
     @State private var loading = true
     @State private var errorMessage: String?
 
+    private var subtitle: String {
+        [session.agentId, session.model, session.channel].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private var export: OpenClawUsageExport {
+        let key = session.key, label = session.label, tokens = session.tokens, cost = session.cost ?? 0
+        let turns = points.map { ["turn": $0.index, "tokens": $0.tokens, "cumulativeTokens": $0.cumulativeTokens] }
+        let entries = logs.map { ["role": $0.role, "content": $0.content] }
+        return OpenClawUsageExport(name: "openclaw-session-usage.json") {
+            let object: [String: Any] = ["key": key, "label": label, "totalTokens": tokens, "totalCost": cost, "turns": turns, "logs": entries]
+            return (try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])) ?? Data()
+        }
+    }
+
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    LabeledContent("Total Tokens", value: UsageFormat.compact(session.tokens))
-                    if let cost = session.cost { LabeledContent("Estimated Cost", value: UsageFormat.cost(cost)) }
-                    if let cw = session.contextWeight { LabeledContent("Context Weight", value: String(format: "%.1f%%", cw * 100)) }
-                } header: { HQSectionLabel { Text("Session Summary") } }
-
+            OCPage(session.label, subtitle: subtitle.isEmpty ? nil : subtitle) {
+                OCGrid(minimum: 110, spacing: 10) {
+                    OCStat("Total tokens", value: UsageFormat.compact(session.tokens), inCard: true)
+                    OCStat("Est. cost", value: UsageFormat.cost(session.cost), inCard: true)
+                    OCStat("Context", value: session.contextWeight.map { String(format: "%.1f%%", $0 * 100) } ?? "—", inCard: true)
+                }
                 if let err = errorMessage {
-                    Section { Label(err, systemImage: "exclamationmark.triangle.fill").font(Font.hq(.footnote)).foregroundStyle(Color.hqRed) }
+                    OCNotice(err, tone: .bad)
                 }
-
                 if !points.isEmpty {
-                    Section {
-                        Chart(points) { pt in
-                            BarMark(x: .value("Turn", pt.index), y: .value("Tokens", pt.tokens))
-                                .foregroundStyle(Color.hqTint)
-                        }
-                        .frame(height: 170)
-                    } header: { HQSectionLabel { Text("Per-Turn Token Timeseries") } }
-                }
-
-                Section {
-                    if loading && logs.isEmpty {
-                        ProgressView()
-                    } else if logs.isEmpty {
-                        Text("No usage log entries returned for this session.")
-                            .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                    } else {
-                        ForEach(logs) { log in
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Text(log.role.capitalized).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqTint)
-                                    Spacer()
-                                    if let t = log.tokens {
-                                        Text("\(UsageFormat.compact(t)) tok").font(Font.hq(.caption2).monospacedDigit()).foregroundStyle(Color.hqLabel2)
-                                    }
-                                    if let c = log.cost {
-                                        Text(UsageFormat.cost(c)).font(Font.hq(.caption2).monospacedDigit()).foregroundStyle(Color.hqLabel2)
-                                    }
-                                }
-                                Text(log.content).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel).lineLimit(4)
+                    OCSection("Per-turn token timeseries") {
+                        OCCard {
+                            Chart(points) { pt in
+                                BarMark(x: .value("Turn", pt.index), y: .value("Tokens", pt.tokens))
+                                    .foregroundStyle(Color.hqTint)
                             }
-                            .padding(.vertical, 2)
+                            .frame(height: dp(170))
+                            .accessibilityLabel("Tokens per turn")
                         }
                     }
-                } header: { HQSectionLabel { Text("Usage Logs") } }
+                }
+                OCSection("Usage logs", count: logs.isEmpty ? nil : logs.count) {
+                    if loading && logs.isEmpty {
+                        OCCard { ProgressView() }
+                    } else if logs.isEmpty {
+                        OCCard { OCEmpty("No usage log entries returned for this session.", systemImage: "list.bullet.rectangle") }
+                    } else {
+                        OCRows {
+                            ForEach(logs) { log in
+                                logRow(log)
+                            }
+                        }
+                    }
+                }
             }
-            .listStyle(.insetGrouped)
-            .hqGroupedPage()
-            .navigationTitle(session.label)
+            .navigationTitle("Session Usage")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) {
+                    ShareLink(item: export, preview: SharePreview("openclaw-session-usage.json")) {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .accessibilityLabel("Share usage")
+                    .disabled(loading)
+                }
             }
             .task { await load() }
         }
+    }
+
+    private func logRow(_ log: LogEntry) -> some View {
+        VStack(alignment: .leading, spacing: dp(4)) {
+            HStack(spacing: dp(8)) {
+                Text(log.role.capitalized).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(OCColor.accentText)
+                Spacer(minLength: 0)
+                if let t = log.tokens {
+                    Text("\(UsageFormat.compact(t)) tok").font(Font.hq(.caption2).monospacedDigit()).foregroundStyle(Color.hqLabel2)
+                }
+                if let c = log.cost {
+                    Text(UsageFormat.cost(c)).font(Font.hq(.caption2).monospacedDigit()).foregroundStyle(Color.hqLabel2)
+                }
+            }
+            Text(log.content).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel).lineLimit(4)
+        }
+        .padding(.horizontal, dp(16))
+        .padding(.vertical, dp(10))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func load() async {

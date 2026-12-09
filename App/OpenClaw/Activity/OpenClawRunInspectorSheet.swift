@@ -54,6 +54,12 @@ final class OpenClawRunInspectorModel {
         var detail: String
     }
 
+    struct IdentityFact: Identifiable, Hashable {
+        var id: String { label }
+        var label: String
+        var value: String
+    }
+
     @ObservationIgnored let client: any GatewayClient
 
     var queryRunId: String
@@ -61,6 +67,13 @@ final class OpenClawRunInspectorModel {
     var runStatus = ""
     var identityState = ""
     var coverageSummary = ""
+    /// `coverage.state` as the gateway sent it: enforced, attribution-only, unattributed, unknown, unsupported.
+    var coverageState = ""
+    var runToolName = ""
+    var runSession = ""
+    var runRecordedAtMs: Double?
+    /// The identity context's facts that came with a readable value, in the web inspector's order.
+    var identityFacts: [IdentityFact] = []
     var candidates: [CandidateExecution] = []
     var decisions: [DecisionDisplay] = []
     var nextDecisionCursor: String?
@@ -106,6 +119,13 @@ final class OpenClawRunInspectorModel {
             let res = try await client.openClawNativeRequest("audit.run.inspect", params: .object(params), timeout: .seconds(15))
             runStatus = res["run"]?["status"]?.string ?? "unknown"
             identityState = res["identity"]?["state"]?.string ?? ""
+
+            let run = res["run"]
+            runToolName = RosterText.trimmed(run?["toolName"]) ?? RosterText.trimmed(run?["tool"]) ?? ""
+            runSession = RosterText.trimmed(run?["sessionLabel"]) ?? RosterText.trimmed(run?["sessionKey"]) ?? ""
+            runRecordedAtMs = run?["recordedAt"]?.double ?? run?["occurredAt"]?.double ?? run?["startedAt"]?.double
+            coverageState = RosterText.trimmed(res["coverage"]?["state"]) ?? ""
+            identityFacts = Self.parseIdentityFacts(res["identity"]?["context"])
 
             if let cov = res["coverage"] {
                 if let s = cov.string {
@@ -161,130 +181,321 @@ final class OpenClawRunInspectorModel {
             errorMessage = OpenClawErrors.message(for: error)
         }
     }
+
+    /// The facts the web inspector lists under "Identity and authority", each with the first readable value it has.
+    private static func parseIdentityFacts(_ context: JSONValue?) -> [IdentityFact] {
+        guard let context, context.object != nil else { return [] }
+        let order: [(key: String, label: String)] = [
+            ("invoker", "Invoker"), ("representedSubject", "Represented subject"), ("sponsor", "Sponsor"),
+            ("agentPrincipal", "Agent principal"), ("agentDefinition", "Agent definition"),
+            ("runtimeInstance", "Runtime instance"), ("trustDomain", "Trust domain"), ("ingress", "Ingress"),
+        ]
+        let fields = ["label", "principalReference", "domainReference", "runtimeReference", "definitionReference",
+                      "sourceReference", "kind", "value"]
+        return order.compactMap { item in
+            guard let raw = context[item.key] else { return nil }
+            if let text = RosterText.trimmed(raw) { return IdentityFact(label: item.label, value: text) }
+            for field in fields {
+                if let text = RosterText.trimmed(raw[field]) { return IdentityFact(label: item.label, value: text) }
+            }
+            return nil
+        }
+    }
+
+    /// The whole answer as a file, for the share sheet.
+    func shareSummary() {
+        guard !rawJSON.isEmpty, let data = rawJSON.data(using: .utf8) else { return }
+        OpenClawShareHelper.share(data: data, filename: "run-inspector.json")
+    }
 }
 
+/// The inspector as a sheet (a phone, or any narrow window): the column under a bar with Share and Done.
 struct OpenClawRunInspectorSheet: View {
     @Bindable var model: OpenClawRunInspectorModel
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            List {
-                if let err = model.errorMessage {
-                    Section {
-                        Text(err).font(Font.hq(.footnote)).foregroundStyle(Color.hqRed)
-                    }
-                }
-
-                Section("Lookup (`runId` XOR `executionId`)") {
-                    TextField("Run ID", text: $model.queryRunId)
-                        .font(Font.hqSystem(.footnote, design: .monospaced))
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .onChange(of: model.queryRunId) { _, next in
-                            if !next.isEmpty { model.queryExecutionId = "" }
-                        }
-                    TextField("Execution ID", text: $model.queryExecutionId)
-                        .font(Font.hqSystem(.footnote, design: .monospaced))
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .onChange(of: model.queryExecutionId) { _, next in
-                            if !next.isEmpty { model.queryRunId = "" }
-                        }
-                    Button(model.loading ? "Inspecting…" : "Inspect") {
-                        Task { await model.inspect() }
-                    }
-                    .disabled(model.loading)
-                }
-
-                if !model.runStatus.isEmpty {
-                    Section("Run Summary") {
-                        LabeledContent("Status", value: model.runStatus)
-                        if !model.identityState.isEmpty {
-                            LabeledContent("Identity", value: model.identityState)
-                        }
-                        if !model.coverageSummary.isEmpty {
-                            Text(model.coverageSummary)
-                                .font(Font.hq(.caption))
-                                .foregroundStyle(Color.hqLabel2)
-                        }
-                    }
-                }
-
-                if !model.candidates.isEmpty {
-                    Section("Execution Candidates (\(model.candidates.count))") {
-                        ForEach(model.candidates) { c in
-                            Button(c.label) {
-                                model.queryRunId = ""
-                                model.queryExecutionId = c.executionId
-                                Task { await model.inspect() }
-                            }
-                            .font(Font.hqSystem(.caption, design: .monospaced))
-                        }
-                        if model.nextExecutionCursor != nil {
-                            Button("Load More Candidates") {
-                                Task { await model.inspect(appendExecutions: true) }
-                            }
-                            .disabled(model.loading)
-                        }
-                    }
-                }
-
-                Section("Policy & Tool Decisions (\(model.decisions.count))") {
-                    if model.decisions.isEmpty {
-                        Text(model.loading ? "Loading decisions…" : "No decision displays returned.")
-                            .font(Font.hq(.footnote))
-                            .foregroundStyle(Color.hqLabel2)
-                    } else {
-                        ForEach(model.decisions) { d in
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Text(d.title).font(Font.hq(.subheadline).weight(.medium))
-                                    Spacer()
-                                    if !d.outcome.isEmpty {
-                                        Text(d.outcome).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqTint)
-                                    }
-                                }
-                                if !d.summary.isEmpty {
-                                    Text(d.summary).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
-                                }
-                                if !d.detail.isEmpty {
-                                    Text(d.detail).font(Font.hq(.caption2)).foregroundStyle(Color.hqLabel3)
-                                }
-                            }
-                            .padding(.vertical, 2)
-                        }
-                        if model.nextDecisionCursor != nil {
-                            Button("Load More Decisions") {
-                                Task { await model.inspect(appendDecisions: true) }
-                            }
-                            .disabled(model.loading)
-                        }
-                    }
-                }
-
-                if !model.rawJSON.isEmpty {
-                    Section {
-                        DisclosureGroup("Raw Audit Payload", isExpanded: $model.showRawJSON) {
-                            Text(model.rawJSON)
-                                .font(Font.hqSystem(.caption2, design: .monospaced))
-                                .textSelection(.enabled)
-                        }
-                    }
-                }
+            OCPage {
+                OpenClawRunInspectorBody(model: model)
             }
-            .hqGroupedPage()
-            .navigationTitle("Run Inspector")
+            .navigationTitle("Run inspector")
+            .navigationBarTitleDisplayMode(.inline)
             .task {
                 if !model.queryRunId.isEmpty || !model.queryExecutionId.isEmpty {
                     await model.inspect()
                 }
             }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { model.shareSummary() } label: { Image(systemName: "square.and.arrow.up") }
+                        .disabled(model.rawJSON.isEmpty)
+                        .accessibilityLabel("Share run summary")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
         }
+    }
+}
+
+/// The inspector as a side panel beside the page (a wide window): its own head with Share and Close.
+struct OpenClawRunInspectorPanel: View {
+    @Bindable var model: OpenClawRunInspectorModel
+    var close: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: dp(14)) {
+                HStack(spacing: dp(6)) {
+                    Text("Run inspector")
+                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .foregroundStyle(Color.hqLabel)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    Button { model.shareSummary() } label: { Image(systemName: "square.and.arrow.up") }
+                        .ocButton(.ghost, iconOnly: true)
+                        .disabled(model.rawJSON.isEmpty)
+                        .accessibilityLabel("Share run summary")
+                    Button(action: close) { Image(systemName: "xmark") }
+                        .ocButton(.ghost, iconOnly: true)
+                        .accessibilityLabel("Close run inspector")
+                }
+                OpenClawRunInspectorBody(model: model)
+            }
+            .padding(dp(14))
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(OCColor.page)
+        .tint(OCColor.accentText)
+        .task {
+            if !model.queryRunId.isEmpty || !model.queryExecutionId.isEmpty {
+                await model.inspect()
+            }
+        }
+        .accessibilityIdentifier("openclaw.activity.inspector")
+    }
+}
+
+/// The inspector's column, in the web inspector's order: lookup, the warning and coverage, run summary, identity,
+/// matching executions, decision receipts.
+struct OpenClawRunInspectorBody: View {
+    @Bindable var model: OpenClawRunInspectorModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: dp(14)) {
+            if let err = model.errorMessage {
+                OCNotice(err, tone: .bad)
+            }
+            lookup
+            if !model.runStatus.isEmpty {
+                coverage
+                summary
+                if !model.identityFacts.isEmpty { identity }
+            }
+            if !model.candidates.isEmpty { executions }
+            receipts
+            if !model.rawJSON.isEmpty {
+                OCFold("Raw audit payload", isOpen: $model.showRawJSON) {
+                    OCCode(model.rawJSON).padding(dp(10))
+                }
+            }
+        }
+    }
+
+    private var lookup: some View {
+        VStack(alignment: .leading, spacing: dp(8)) {
+            HStack(spacing: dp(8)) {
+                TextField("Run ID", text: $model.queryRunId)
+                    .ocField(mono: true)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .onChange(of: model.queryRunId) { _, next in
+                        if !next.isEmpty { model.queryExecutionId = "" }
+                    }
+                    .accessibilityLabel("Run ID")
+                TextField("Execution ID", text: $model.queryExecutionId)
+                    .ocField(mono: true)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .onChange(of: model.queryExecutionId) { _, next in
+                        if !next.isEmpty { model.queryRunId = "" }
+                    }
+                    .accessibilityLabel("Execution ID")
+            }
+            Button(model.loading ? "Inspecting…" : "Inspect") {
+                Task { await model.inspect() }
+            }
+            .ocButton(.primary, fullWidth: true)
+            .disabled(model.loading)
+            OCHint("Enter a run ID or an execution ID, one or the other.")
+        }
+    }
+
+    private var coverageLabel: String {
+        switch model.coverageState {
+        case "enforced": "Enforced"
+        case "attribution-only": "Attribution only"
+        case "unattributed": "Unattributed"
+        case "unsupported": "Unsupported"
+        case "": "Inspection coverage"
+        default: "Unknown"
+        }
+    }
+
+    private var coverageTone: OCTone {
+        switch model.coverageState {
+        case "enforced": .ok
+        case "attribution-only", "unattributed": .warn
+        default: .neutral
+        }
+    }
+
+    @ViewBuilder private var coverage: some View {
+        OCNotice("Best-effort audit warning: for operational diagnostics, not a lossless compliance record.", tone: .warn)
+        OCCard(spacing: 4) {
+            Text(coverageLabel)
+                .font(Font.hq(.subheadline).weight(.semibold))
+                .foregroundStyle(coverageTone == .neutral ? Color.hqLabel : coverageTone.color)
+            Text(model.identityState.isEmpty
+                 ? "Inspection coverage."
+                 : "Inspection coverage. Evidence state: \(OpenClawActivityWords.status(model.identityState)).")
+                .font(Font.hq(.footnote))
+                .foregroundStyle(Color.hqLabel2)
+                .fixedSize(horizontal: false, vertical: true)
+            if !model.coverageSummary.isEmpty {
+                OCHint(model.coverageSummary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var summary: some View {
+        OCSection("Run summary") {
+            OCRows {
+                OCRow("Status", trailing: {
+                    OCChip(OpenClawActivityWords.status(model.runStatus), tone: OpenClawActivityWords.tone(model.runStatus))
+                })
+                if !model.identityState.isEmpty {
+                    OCRow("Identity", value: OpenClawActivityWords.status(model.identityState))
+                }
+                if !model.runToolName.isEmpty {
+                    OCRow("Tool call", value: model.runToolName, monoValue: true)
+                }
+                if !model.runSession.isEmpty {
+                    OCRow("Session", value: model.runSession)
+                }
+                if let ms = model.runRecordedAtMs, ms > 0 {
+                    OCRow("Recorded at", value: Date(timeIntervalSince1970: ms / 1000).formatted(date: .abbreviated, time: .standard))
+                }
+            }
+        }
+    }
+
+    private var identity: some View {
+        OCSection("Identity and authority") {
+            OCRows {
+                ForEach(model.identityFacts) { fact in
+                    OCRow(fact.label, value: fact.value, monoValue: true)
+                }
+            }
+        }
+    }
+
+    private var executions: some View {
+        OCSection("Matching executions", count: model.candidates.count) {
+            OCRows {
+                ForEach(model.candidates) { candidate in
+                    Button {
+                        model.queryRunId = ""
+                        model.queryExecutionId = candidate.executionId
+                        Task { await model.inspect() }
+                    } label: {
+                        HStack(spacing: dp(8)) {
+                            Text(candidate.label)
+                                .font(OCLook.mono)
+                                .foregroundStyle(Color.hqLabel)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "chevron.right")
+                                .font(Font.hq(.footnote).weight(.semibold))
+                                .foregroundStyle(Color.hqLabel3)
+                                .accessibilityHidden(true)
+                        }
+                        .padding(.horizontal, dp(16))
+                        .padding(.vertical, dp(10))
+                        .contentShape(Rectangle())
+                    }
+                    .ocPress()
+                    .accessibilityLabel("Inspect execution \(candidate.label)")
+                }
+            }
+            if model.nextExecutionCursor != nil {
+                Button("Load more executions") {
+                    Task { await model.inspect(appendExecutions: true) }
+                }
+                .ocButton(.secondary, fullWidth: true)
+                .disabled(model.loading)
+            }
+        }
+    }
+
+    private var receipts: some View {
+        OCSection("Decision receipts", count: model.decisions.count,
+                  hint: model.decisions.isEmpty ? nil : "Decision receipts are read-only.") {
+            if model.decisions.isEmpty {
+                OCCard {
+                    Text(model.loading ? "Loading decisions…" : "No decision receipts returned.")
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(Color.hqLabel2)
+                }
+            } else {
+                ForEach(model.decisions) { decision in
+                    OpenClawRunInspectorReceipt(decision: decision)
+                }
+                if model.nextDecisionCursor != nil {
+                    Button("Load more receipts") {
+                        Task { await model.inspect(appendDecisions: true) }
+                    }
+                    .ocButton(.secondary, fullWidth: true)
+                    .disabled(model.loading)
+                }
+            }
+        }
+    }
+}
+
+/// One decision receipt: the outcome chip, what was decided on, the recorded reason.
+private struct OpenClawRunInspectorReceipt: View {
+    var decision: OpenClawRunInspectorModel.DecisionDisplay
+
+    var body: some View {
+        OCCard(spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
+                if !decision.outcome.isEmpty {
+                    OCChip(OpenClawActivityWords.status(decision.outcome), tone: OpenClawActivityWords.tone(decision.outcome))
+                }
+                Text(decision.title)
+                    .font(Font.hq(.subheadline).weight(.medium))
+                    .foregroundStyle(Color.hqLabel)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if !decision.summary.isEmpty {
+                Text(decision.summary)
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqLabel2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !decision.detail.isEmpty {
+                Text(decision.detail)
+                    .font(Font.hq(.caption2))
+                    .foregroundStyle(Color.hqLabel3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
