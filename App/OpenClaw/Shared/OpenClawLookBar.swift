@@ -27,6 +27,21 @@ import UIKit
 
     static func isMarked(_ item: UINavigationItem) -> Bool { objc_getAssociatedObject(item, markKey) != nil }
 
+    private static let roundKey = malloc(1)!
+
+    /// [openclaw-look] The OpenClaw chat's item (the Main chat mockup, chat.html): round buttons in the bar's ink, but
+    /// not the page-coloured bar. The chat's top stays clear and the conversation fades softly under it (the chat's
+    /// own soft edge, `ChatViewController.applyChatLook`), so `sync` leaves its appearances to the chat. Set or cleared
+    /// as the chat's gateway is or is not OpenClaw; `active` still decides whether anything is drawn.
+    static func setRound(_ item: UINavigationItem, _ on: Bool) {
+        objc_setAssociatedObject(item, roundKey, on ? true : nil, .OBJC_ASSOCIATION_RETAIN)
+    }
+
+    /// The item's buttons stand on discs in the look: a marked page's, or the OpenClaw chat's (`setRound`).
+    static func isRound(_ item: UINavigationItem) -> Bool {
+        isMarked(item) || objc_getAssociatedObject(item, roundKey) != nil
+    }
+
     /// [openclaw-look] Review 2026-12-09: marking by a page controller's identifier missed OpenClaw pages hosted under
     /// another one (Usage is "more-usage.page", Questions "openclaw-questions.page"). Every `OCPage` marks the page it
     /// stands in (`OCBarMarker`): the controller directly on a navigation stack, found up the responder chain. A stack
@@ -64,7 +79,7 @@ import UIKit
     /// The glyph colour of a bar item on `item`'s bar: the bar's ink on a marked page in the look, the Desktop Look's
     /// quiet grey (`label2`) everywhere else (`DesktopBars.flattenButtons`).
     static func glyphInk(for item: UINavigationItem) -> UIColor {
-        active && isMarked(item) ? ink : HQPalette.label2
+        active && isRound(item) ? ink : HQPalette.label2
     }
 
     /// Whether the round, page-coloured bar is drawn now: the OpenClaw Look, off the Mac.
@@ -130,7 +145,7 @@ import UIKit
     }
 
     private static func place(in bar: UINavigationBar) {
-        let wanted = active && (bar.topItem.map(isMarked) ?? false)
+        let wanted = active && (bar.topItem.map(isRound) ?? false)
         var buttons: [UIView] = []
         func walk(_ view: UIView) {
             for sub in view.subviews {

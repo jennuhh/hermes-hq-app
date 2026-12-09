@@ -1502,6 +1502,14 @@ final class ChatEdgeStandIn: UIView {
         didSet { if hard != oldValue { updateColors() } }
     }
 
+    /// [openclaw-look] The OpenClaw Look's chat top (the Main chat mockup, chat.html: the bar stands on the page's own
+    /// colour, the conversation and the contour lines start under it, "the top of the chat fades softly under the bar.
+    /// No hard band"): the page colour whole down to the bar's foot, then run out to nothing over the last `tail` points.
+    /// Zero: off (the iOS look's see-through fade).
+    var pageBarTail: CGFloat = 0 {
+        didSet { if pageBarTail != oldValue { updateColors(); setNeedsLayout() } }
+    }
+
     /// Draws a whisper bottom hairline at the foot of the hard translucent sheet (used in Native mode when the
     /// extra-chats banner owns the header edge).
     var showsHairline = false {
@@ -1563,6 +1571,17 @@ final class ChatEdgeStandIn: UIView {
         // point is … a blur that fades away". Kept, it is the blur alone on a picture and a light veil of the page
         // colour over it otherwise (the clock stays readable); the conversation and the picture show through it.
         let veil: CGFloat = picture.showsOwnPicture ? 0 : 1
+        if pageBarTail > 0 {
+            // [openclaw-look] Whole under the clock and the bar (the mockup's nav is the page), soft under its foot.
+            // No blur: its material's own tint outlived the wash in the tail, a lighter strip under the bar's foot.
+            blur.isHidden = true
+            wash.colors = [page.cgColor, page.cgColor, page.withAlphaComponent(0).cgColor]
+            placeStops()
+            #if DEBUG
+            accessibilityValue = solid ? "opaque=1" : "opaque=0"
+            #endif
+            return
+        }
         // [refine 2026-12-08] The Mac's bar holds a plain title (no glass pills round it as on the iPhone), so its
         // veil is firmer behind the title and still runs out to nothing at the bar's foot.
         wash.colors = solid
@@ -1598,7 +1617,11 @@ final class ChatEdgeStandIn: UIView {
     private func placeStops() {
         guard !hard else { return }
         let solid = HQAccessibility.reduceTransparency
-        if keeps, bounds.height > 0 {
+        if pageBarTail > 0, bounds.height > 0 {
+            let foot = NSNumber(value: Double(max(0, (bounds.height - pageBarTail) / bounds.height)))
+            blurMask.locations = [0, foot, 1]
+            wash.locations = [0, foot, 1]
+        } else if keeps, bounds.height > 0 {
             // [refine 2026-12-08] The Mac has no clock to hold the blur behind: whole over the title, thinning from
             // 60 % of the way down.
             let whole = DeviceWord.isMac ? bounds.height * 0.6 : min((window?.safeAreaInsets.top ?? 0) * 0.75, bounds.height * 0.5)

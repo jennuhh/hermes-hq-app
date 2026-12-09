@@ -266,17 +266,30 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private var topEdgeBottom: NSLayoutConstraint!
     /// [edge-fade-height] 24 in the iOS look on the iPhone (the fade there is the stand-in, at full strength until its
     /// last 26 pt); 30 under the system's edge (Desktop Look, Mac).
-    @MainActor static var topEdgeBelowShownStatus: CGFloat { DeviceWord.isMac || Theme.isDesktop ? dp(30) : 24 }
+    @MainActor static var topEdgeBelowShownStatus: CGFloat { topEdgeBelowShownStatus(hardTop: Theme.isDesktop) }
+    /// [openclaw-look] `hardTop`: the Desktop Look's hard band is drawn (not in the OpenClaw Look's chat, `ocLookChat`).
+    @MainActor static func topEdgeBelowShownStatus(hardTop: Bool) -> CGFloat { DeviceWord.isMac || hardTop ? dp(30) : 24 }
     /// [edge-fade-height] Owner 2026-11-17: "Our fade … from the top of the screen goes down too far" (Grok's is
     /// shorter). With no status showing the element ran on past the empty status row and 10 pt more, 28 pt under the
     /// bar, and the blur frosted the first message well below the pills. It ends at the bar's foot now.
     /// The Desktop Look's hard band keeps its old foot, 10 pt under the (empty) status row.
     /// The Mac keeps it too (its chat bar draws its own band, `updateTopBand`).
-    @MainActor static var topEdgeBelowStatus: CGFloat {
+    @MainActor static var topEdgeBelowStatus: CGFloat { topEdgeBelowStatus(hardTop: Theme.isDesktop) }
+    @MainActor static func topEdgeBelowStatus(hardTop: Bool) -> CGFloat {
         // [refine 2026-12-08] The Mac's iOS look ends its edge at the bar's foot as the iPhone does (`macSoftTop`).
-        if Theme.isDesktop { return 10 }
+        if hardTop { return 10 }
         return -(ChatMetrics.statusLineHeight + ChatMetrics.statusPillTop) + topEdgeTail
     }
+    /// The chat is on an OpenClaw gateway.
+    private var isOpenClawChat: Bool { (session as? LiveChatSession)?.client.account.isOpenClaw == true }
+    /// [openclaw-look] Owner's Main chat mockup (chat.html, "Kept from HQ"): "The top of the chat fades softly under
+    /// the bar. No hard band." In the OpenClaw Look the iPhone's chat top is the iOS look's soft edge (`edgeStandIn`
+    /// kept, the system's edge off), not the Desktop Look's frosted band cut off on a hairline; its buttons stand on
+    /// discs (`applyChatLook`). Every other chat in the Desktop Look keeps the hard band; the Mac is untouched.
+    private var ocLookChat: Bool { !DeviceWord.isMac && Theme.isDesktop && isOpenClawChat }
+    /// [openclaw-look] How far under the bar's foot the OpenClaw chat's page-coloured top fades out: the soft fade the
+    /// Main chat mockup asks for in place of the Desktop Look's hard band.
+    static let ocTopEdgeTail: CGFloat = 24
     /// How far past the bar's foot the fade runs out (the system's ran ~30 pt).
     static let topEdgeTail: CGFloat = MacIdiom.pt(10)
     /// The chat has finished its first appearance (the stand-in's hand-over to the system's edge is due from then on).
@@ -2866,7 +2879,16 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // [refine 2026-12-08] On the Mac the status capsule is its own opaque plate, so the edge never runs on past
         // it: it ends at the bar's foot whether a status shows or not.
         let macSoft = DeviceWord.isMac && !Theme.isDesktop
-        let edge = statusPill.text == nil || macSoft ? Self.topEdgeBelowStatus : Self.topEdgeBelowShownStatus
+        let hardTop = Theme.isDesktop && !ocLookChat   // [openclaw-look] the OpenClaw chat keeps the soft fade
+        var edge = statusPill.text == nil || macSoft ? Self.topEdgeBelowStatus(hardTop: hardTop) : Self.topEdgeBelowShownStatus(hardTop: hardTop)
+        // [openclaw-look] The OpenClaw chat's page-coloured top runs out over `ocTopEdgeTail` under the bar's foot
+        // (`ChatEdgeStandIn.pageBarTail`), or under the status capsule while one shows.
+        if ocLookChat {
+            edge += Self.ocTopEdgeTail - (statusPill.text == nil ? Self.topEdgeTail : Self.topEdgeBelowShownStatus(hardTop: false))
+        }
+        #if !targetEnvironment(macCatalyst)
+        edgeStandIn.pageBarTail = ocLookChat ? Self.ocTopEdgeTail : 0
+        #endif
         if let topEdgeBottom, topEdgeBottom.constant != edge { topEdgeBottom.constant = edge }
     }
 
@@ -2890,6 +2912,14 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         var clear: UINavigationBarAppearance? = desktop ? ThemeChrome.solidBar() : nil
         #if !targetEnvironment(macCatalyst)
         updateMobileTopEdgeLook()
+        // [openclaw-look] The OpenClaw chat's ‹ and ⋯ on round discs in the bar's ink (chat.html's `.navbtn`), drawn
+        // only while the look is on (`OCLookBar.active`); its bar stays clear over the soft fade.
+        let round = isOpenClawChat
+        if OCLookBar.isRound(navigationItem) != round {
+            OCLookBar.setRound(navigationItem, round)
+            navigationController?.navigationBar.setNeedsLayout()
+        }
+        if let clear, ocLookChat { clear.titleTextAttributes[.foregroundColor] = OCLookBar.ink }
         #endif
         #if targetEnvironment(macCatalyst)
         // [mac-audit #5] Owner 2026-11-02: in the Desktop Look the chat's bar showed the list pane's band (and a
@@ -2934,11 +2964,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// keeps the soft fade ([chat-soft-edge]), except when a bot chat's extra-chats strip is active at the top — then
     /// the top banner becomes the same solid translucent sheet so the extra chats live cleanly inside it.
     private var usesHardTopBanner: Bool {
-        Theme.isDesktop || (topAccessory as? SessionStripController)?.hasBanner == true
+        (Theme.isDesktop && !ocLookChat) || (topAccessory as? SessionStripController)?.hasBanner == true
     }
 
     private func updateMobileTopEdgeLook() {
-        let desktop = Theme.isDesktop
+        let desktop = Theme.isDesktop && !ocLookChat
         let hardTop = usesHardTopBanner
         let edgeStyle: UIScrollEdgeEffect.Style = desktop ? .hard : .soft
         if edgeHost.topEdgeEffect.style != edgeStyle { edgeHost.topEdgeEffect.style = edgeStyle }
