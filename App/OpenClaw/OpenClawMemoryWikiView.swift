@@ -1120,6 +1120,7 @@ struct OpenClawMemoryWikiView: View {
                 ToolbarItem(placement: .primaryAction) {
                     agentMenu { agentFace }
                 }
+                .ocBarItem()
             }
         }
         .onChange(of: model.selectedAgentId) { _, _ in

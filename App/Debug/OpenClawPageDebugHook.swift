@@ -12,6 +12,8 @@
 // - `-HQDebugOpenClawTab <title>`   …and pick the tab with that name on it ("Devices", "Run history"). Any `OCTabs`
 //                                   bar that has a tab of that name takes it, once. Several names, split by commas,
 //                                   reach tabs inside tabs ("Sources,Wiki")
+// - `-HQDebugOpenClawScroll <pt>`  …and scroll the page that far down once it has loaded (4 s), for the bar's
+//                                   scrolled look (its standard appearance, not the scroll-edge one at rest)
 // - `-HQDebugOpenClawShot <path>`   [mac] …and write the window as a PNG to that path once the page has had
 //                                   `-HQDebugOpenClawShotDelay <s>` (default 6) to load (the Mac has no `simctl io`)
 
@@ -55,6 +57,7 @@ enum OpenClawPageDebugHook {
             }
             try? await Task.sleep(for: .seconds(1))
             await open(route, root: root)
+            scrollIfAsked(root)
             shootIfAsked(root)
         }
     }
@@ -133,6 +136,27 @@ enum OpenClawPageDebugHook {
             let stack = UINavigationController(rootViewController: page)
             stack.modalPresentationStyle = .fullScreen
             root.present(stack, animated: false)
+        }
+    }
+
+    /// `-HQDebugOpenClawScroll <pt>`: the front page's tallest scroll view moved that far down (as far as it goes).
+    private static func scrollIfAsked(_ root: MainTabController) {
+        let distance = defaults.double(forKey: "HQDebugOpenClawScroll")
+        guard distance > 0 else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4))
+            guard let stack = root.selectedViewController as? UINavigationController,
+                  let page = stack.topViewController else { return }
+            var found: [UIScrollView] = []
+            func walk(_ view: UIView) {
+                if let scroll = view as? UIScrollView, scroll.contentSize.height > scroll.bounds.height { found.append(scroll) }
+                view.subviews.forEach(walk)
+            }
+            walk(page.view)
+            guard let list = found.max(by: { $0.bounds.height < $1.bounds.height }) else { return }
+            let top = -list.adjustedContentInset.top
+            let bottom = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
+            list.setContentOffset(CGPoint(x: 0, y: min(top + distance, max(top, bottom))), animated: true)
         }
     }
 

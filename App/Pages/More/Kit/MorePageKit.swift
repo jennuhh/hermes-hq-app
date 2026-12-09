@@ -36,6 +36,9 @@ final class MorePageController<Content: View>: UIHostingController<MorePageRoot<
         self.title = title
         navigationItem.largeTitleDisplayMode = .never
         if let identifier { view.accessibilityIdentifier = identifier }
+        // [openclaw-look] An OpenClaw page ("openclaw.…", "openclaw-questions.…"): the look's page-coloured bar with round
+        // buttons, from its first frame (an `OCPage` inside marks its page too, whatever the identifier: `OCBarMarker`).
+        if identifier?.hasPrefix("openclaw") == true { OCLookBar.mark(navigationItem) }
     }
 
     @MainActor required dynamic init?(coder: NSCoder) { fatalError("init(coder:) is not used") }

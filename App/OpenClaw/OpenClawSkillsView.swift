@@ -1168,7 +1168,8 @@ struct OpenClawSkillsView: View {
         }
         .toolbar {
             if !wide, model.availableAgentIds.count > 1 || canUpdateAll || model.canWrite {
-                ToolbarItem(placement: .primaryAction) { moreMenu }
+                ToolbarItem(placement: .primaryAction) { moreMenu.ocBarGlyph() }
+                    .ocBarItem()
             }
         }
         .sheet(item: $model.detailSkill) { skill in

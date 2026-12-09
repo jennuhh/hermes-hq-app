@@ -1119,11 +1119,14 @@ struct OpenClawWorkboardView: View {
                     }
                     .disabled(model.loading)
                     .accessibilityLabel("Refresh")
+                    .ocBarGlyph()
                 }
+                .ocBarItem()
             }
             ToolbarItem(placement: .primaryAction) {
-                WorkboardMoreMenu(model: model)
+                WorkboardMoreMenu(model: model).ocBarGlyph()
             }
+            .ocBarItem()
         }
     }
 

@@ -989,7 +989,9 @@ struct OpenClawChannelsView: View {
                     }
                     .disabled(model.loading)
                     .accessibilityLabel("Refresh")
+                    .ocBarGlyph()
                 }
+                .ocBarItem()
             }
         }
         .modifier(OpenClawChannelsSheets(model: model))

@@ -19,7 +19,7 @@ extension ChatPromptCell {
         let view = alertViews.view ?? makeAlertView()
         alertViews.row = row
         view.isHidden = false
-        view.frame = overlayFrame
+        view.frame = contentView.bounds
         // Sit right above `card` and below every TextDrawView so decorative fills paint behind crisp text.
         contentView.insertSubview(view, aboveSubview: askHostCard)
         view.configure(g)

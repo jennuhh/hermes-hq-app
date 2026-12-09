@@ -529,7 +529,8 @@ struct OpenClawMemoryImportView: View {
                 )
                 // The bar's refresh stays in every state (sheet 3).
                 .toolbar {
-                    ToolbarItem(placement: .primaryAction) { refreshButton }
+                    ToolbarItem(placement: .primaryAction) { refreshButton.ocBarGlyph() }
+                        .ocBarItem()
                 }
             } else {
                 page
@@ -555,7 +556,8 @@ struct OpenClawMemoryImportView: View {
         .refreshable { await model.loadPlan() }
         .toolbar {
             if !wide {
-                ToolbarItem(placement: .primaryAction) { refreshButton }
+                ToolbarItem(placement: .primaryAction) { refreshButton.ocBarGlyph() }
+                    .ocBarItem()
             }
         }
         .onChange(of: model.selectedAgentId) { _, _ in

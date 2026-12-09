@@ -731,13 +731,17 @@ struct OpenClawSkillWorkshopView: View {
         .onChange(of: model.selectedAgentId) { _, _ in Task { await model.load() } }
         .toolbar {
             if !wide {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    if model.isAdmin {
+                // One item a button, as a UIKit page's bar items: the same round buttons and spacing (review 2026-12-09).
+                if model.isAdmin {
+                    ToolbarItem(placement: .primaryAction) {
                         Button { model.showCreateSheet = true } label: { Image(systemName: "plus") }
                             .accessibilityLabel("New suggestion")
+                            .ocBarGlyph()
                     }
-                    moreMenu
+                    .ocBarItem()
                 }
+                ToolbarItem(placement: .primaryAction) { moreMenu.ocBarGlyph() }
+                    .ocBarItem()
             }
         }
         .sheet(isPresented: $model.showCreateSheet) {
@@ -798,7 +802,11 @@ struct OpenClawSkillWorkshopView: View {
 
     /// The look's underline tabs; with the look off, iOS's one segmented control with the count in each title
     /// ("Skills 5"), so it matches the hub's control above it and leaves room for the switch beside it.
-    @ViewBuilder private var innerTabs: some View {
+    @ViewBuilder private var innerTabs: some View { innerTabs(fitted: false) }
+
+    /// `fitted`: with the look off, each segment as wide as its own label ("Skills 5" no longer as wide as
+    /// "Suggestions 2"), so the switch fits beside them on a phone, as in the mockup.
+    @ViewBuilder private func innerTabs(fitted: Bool) -> some View {
         if OCLook.on {
             OCTabs(OpenClawSkillWorkshopModel.Tab.allCases, selection: $model.selectedTab,
                    identifier: "openclaw.skill-workshop.tabs",
@@ -806,10 +814,18 @@ struct OpenClawSkillWorkshopView: View {
                 .fixedSize(horizontal: true, vertical: false)
         } else {
             let tabs = OpenClawSkillWorkshopModel.Tab.allCases
-            let segments = OCSeg("Workshop section",
-                                 options: tabs.map { (title: "\($0.rawValue) \(tabCount($0).formatted())", value: $0) },
-                                 selection: $model.selectedTab)
-                .accessibilityIdentifier("openclaw.skill-workshop.tabs")
+            let options = tabs.map { (title: "\($0.rawValue) \(tabCount($0).formatted())", value: $0) }
+            let segments = Group {
+                if fitted {
+                    HQSegmentedPicker("Workshop section", options: options, selection: $model.selectedTab, keepsLabelsWhole: true)
+                        .fixedSize()
+                        // UIKit's segments take their titles once: new counts make the control again.
+                        .id(options.map(\.title).joined(separator: "|"))
+                } else {
+                    OCSeg("Workshop section", options: options, selection: $model.selectedTab)
+                }
+            }
+            .accessibilityIdentifier("openclaw.skill-workshop.tabs")
             #if DEBUG
             segments.task {
                 // `-HQDebugOpenClawTab <title>` picks a tab here too, as it does on `OCTabs`.
@@ -823,8 +839,11 @@ struct OpenClawSkillWorkshopView: View {
         }
     }
 
-    private var selfLearning: some View {
-        HStack(spacing: dp(8)) {
+    private var selfLearning: some View { selfLearning(compact: false) }
+
+    /// `compact`: the label a step smaller and closer to the switch, for the phone's one row with the tabs.
+    private func selfLearning(compact: Bool) -> some View {
+        HStack(spacing: dp(compact ? 6 : 8)) {
             Toggle("Self-learning", isOn: Binding(
                 get: { model.selfLearningEnabled },
                 set: { next in Task { await model.setSelfLearning(next) } }
@@ -834,7 +853,7 @@ struct OpenClawSkillWorkshopView: View {
             .disabled(model.busy || !model.isAdmin)
             .accessibilityIdentifier("openclaw.skill-workshop.self-learning")
             Text("Self-learning")
-                .font(Font.hq(.subheadline))
+                .font(Font.hq(compact ? .footnote : .subheadline))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(1)
                 .accessibilityHidden(true)
@@ -864,6 +883,11 @@ struct OpenClawSkillWorkshopView: View {
                     innerTabs
                     Spacer(minLength: 0)
                     selfLearning
+                }
+                HStack(spacing: dp(8)) {
+                    innerTabs(fitted: true)
+                    Spacer(minLength: 0)
+                    selfLearning(compact: true)
                 }
                 VStack(alignment: .leading, spacing: dp(10)) {
                     innerTabs

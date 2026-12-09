@@ -161,6 +161,7 @@ final class JobDetailViewController: UIHostingController<HQScaledRoot<JobDetailV
         // [openclaw-look] jobs-2: on an OpenClaw gateway a phone's bar holds Run now (the round play button) and a "…"
         // menu with Edit, Clone, Pause, the scratchpad, the scheduler and Delete; the Mac's buttons stand in the head.
         if model.isOpenClaw {
+            OCLookBar.mark(navigationItem)   // [openclaw-look] the page-coloured bar with round buttons
             navigationItem.rightBarButtonItems = DeviceWord.isMac ? [] : [moreItem, runItem]
         } else {
             navigationItem.rightBarButtonItem = editItem

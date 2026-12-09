@@ -401,7 +401,9 @@ struct OpenClawSecretsView: View {
                     }
                     .disabled(model.busy)
                     .accessibilityLabel("Reload secrets on gateway")
+                    .ocBarGlyph()
                 }
+                .ocBarItem()
             }
         }
         .alert(

@@ -634,7 +634,8 @@ struct OpenClawDreamingView: View {
         }
         .toolbar {
             if !wide {
-                ToolbarItem(placement: .primaryAction) { refreshButton }
+                ToolbarItem(placement: .primaryAction) { refreshButton.ocBarGlyph() }
+                    .ocBarItem()
             }
         }
         .alert(
