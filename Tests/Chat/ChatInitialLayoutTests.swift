@@ -149,4 +149,74 @@ private final class InitialLayoutTestSession: ChatSessionModel, ChatActivityProv
         #expect(chat.composer.frame.minY > 650,
                 "composer must stay anchored at bottom after detaching from window (minY=\(chat.composer.frame.minY))")
     }
+
+    /// Presenting a `ChatViewController` inside a modal `UINavigationController` sheet (as `GoalPage.make` and
+    /// `TodoSheet.make` do) when the window's Dynamic Type category differs from off-window defaults must not crash
+    /// inside `_UINavigationBarTitleControl.updateConstraints`, even though `chat.view.window` is still `nil` when
+    /// the sheet's navigation bar enters the window.
+    @Test func presentingChatInSheetWithNonDefaultTextSizeDoesNotCrash() async {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            return
+        }
+        for category in [UIContentSizeCategory.small, .extraLarge, .accessibilityLarge] {
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: 430, height: 932)
+            window.traitOverrides.preferredContentSizeCategory = category
+            let presenter = UIViewController()
+            window.rootViewController = presenter
+            window.makeKeyAndVisible()
+            window.layoutIfNeeded()
+            defer { window.isHidden = true; window.rootViewController = nil }
+
+            let session = InitialLayoutTestSession(messages: sampleMessages())
+            let chat = ChatViewController(session: session)
+            chat.loadViewIfNeeded()
+            chat.titleOverride = "Goal"
+            let mark = UIImageView(image: UIImage(systemName: "smallcircle.filled.circle"))
+            chat.titleAccessoryView = mark
+            let nav = ChatSheet.wrap(chat, title: "Goal", detents: [.large()])
+            nav.sheetPresentationController?.selectedDetentIdentifier = .large
+
+            await withCheckedContinuation { done in
+                presenter.present(nav, animated: true) { done.resume() }
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+            window.layoutIfNeeded()
+            #expect(chat.view.window === window, "category \(category.rawValue): chat must be in window")
+            #expect(chat.navigationItem.titleView?.window === window, "category \(category.rawValue): titleView must remain in bar")
+            await withCheckedContinuation { done in
+                presenter.dismiss(animated: false) { done.resume() }
+            }
+        }
+    }
+
+    /// Cold-launch mounting of a pre-stacked `ChatViewController` into a window whose Dynamic Type category differs
+    /// from off-window defaults must also defer title reinstallation instead of pulling `titleView` out of
+    /// `_UINavigationBarTitleControl` during `UINavigationController.viewDidMoveToWindow`.
+    @Test func mountingChatNavigationStackWithNonDefaultTextSizeDoesNotCrash() async {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            return
+        }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 430, height: 932)
+        window.traitOverrides.preferredContentSizeCategory = .extraLarge
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        let session = InitialLayoutTestSession(messages: sampleMessages())
+        let root = UIViewController()
+        let nav = UINavigationController(rootViewController: root)
+        let chat = ChatViewController(session: session)
+        chat.loadViewIfNeeded()
+        nav.setViewControllers([root, chat], animated: false)
+
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        chat.settleForInitialDisplay()
+        try? await Task.sleep(for: .milliseconds(50))
+        window.layoutIfNeeded()
+
+        #expect(chat.view.window === window)
+        #expect(chat.navigationItem.titleView?.window === window)
+    }
 }

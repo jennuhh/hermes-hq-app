@@ -2341,8 +2341,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// inside the bar's own layout or constraint pass: a text-size change reaches the title view while
     /// `_UINavigationBarTitleControl` is updating its constraints, and pulling the view out of the bar at that moment
     /// makes UIKit activate a constraint against a view that is no longer in the bar (NSGenericException, the
-    /// Large <-> Extra Large crash). So: nothing happens when the size is unchanged, and a changed size is installed
-    /// on the next turn of the main run loop, once, however many callers asked.
+    /// Large <-> Extra Large crash). This also happens when a modal `UINavigationController` (such as a goal or task
+    /// sheet) or a cold-launch stack enters a window whose Dynamic Type category differs from off-window defaults:
+    /// the bar enters the window and lays out `_UINavigationBarTitleControl` while `viewIfLoaded?.window` is still
+    /// `nil`. So only size synchronously before the title view belongs to any bar or navigation controller; once in
+    /// one, reinstall on the next turn of the main run loop, once, however many callers asked.
     private func sizeTitle() {
         let size = titleView.intrinsicContentSize
         guard titleInBar else {
@@ -2352,11 +2355,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             return
         }
         guard size != installedTitleSize else { return }
-        if viewIfLoaded?.window == nil {
+        if titleView.superview == nil, titleView.window == nil, navigationController == nil {
             installedTitleSize = size
             titleView.frame.size = size
-            takeTitleDown()
-            putTitleInBar()
             return
         }
         guard !titleReinstallQueued else { return }
@@ -2364,6 +2365,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.titleReinstallQueued = false
+            guard self.titleInBar else { return }
             let size = self.titleView.intrinsicContentSize
             guard size != self.installedTitleSize else { return }
             self.installedTitleSize = size
