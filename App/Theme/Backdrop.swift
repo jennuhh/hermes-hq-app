@@ -673,11 +673,40 @@ final class BackdropView: UIView {
         readInk()
     }
 
+    private struct InkCacheKey: Equatable {
+        let hidden: Bool
+        let imageID: ObjectIdentifier?
+        let imageSize: CGSize
+        let viewSize: CGSize
+        let safeTop: Int
+        let dim: Int
+        let cards: Bool
+        let dark: Bool
+        let contrast: Bool
+        let themeGen: Int
+    }
+    private var lastInkKey: InkCacheKey?
+
     /// [backdrop-ink] Reads the two inks off the picture on show, as it is laid out here, and says so when one changed.
     private func readInk() {
+        let img = imageView.image
+        let key = InkCacheKey(
+            hidden: isHidden,
+            imageID: img.map(ObjectIdentifier.init),
+            imageSize: img?.size ?? .zero,
+            viewSize: imageView.bounds.size,
+            safeTop: Int(safeAreaInsets.top.rounded()),
+            dim: backdrop.dim,
+            cards: Backdrop.app.cards,
+            dark: traitCollection.userInterfaceStyle == .dark,
+            contrast: traitCollection.accessibilityContrast == .high || HQAccessibility.overrides.contrast,
+            themeGen: ThemeTable.generation
+        )
+        if key == lastInkKey { return }
+        lastInkKey = key
         var bar: BackdropInk?, page: BackdropInk?
         var dim = Double(backdrop.dim) / 100
-        if !isHidden, let image = imageView.image, let tones = BackdropTones.of(image) {
+        if !isHidden, let image = img, let tones = BackdropTones.of(image) {
             let size = imageView.bounds.size
             let whole = tones.tone(in: BackdropInkMath.region(image: image.size, view: size, band: nil))
             // A one-look skin's rows can't take the other mode's ink: with Soft Cards off, more Dim instead.
@@ -795,12 +824,14 @@ final class BackdropView: UIView {
     private func begin() {
         guard link == nil, Self.running === self else { return }
         hold(presented: false)
-        let link = CADisplayLink(target: self, selector: #selector(tick))   // motion-ok: follows the system's page slide frame by frame, which Reduce Motion already shortens
+        let proxy = HQDisplayLinkProxy(owner: self) { still, _ in still.tick() }
+        let link = CADisplayLink(target: proxy, selector: #selector(HQDisplayLinkProxy.tick(_:)))   // motion-ok: follows the system's page slide frame by frame, which Reduce Motion already shortens
+        link.preferredFrameRateRange = HQMotion.interactiveFrameRate
         link.add(to: .main, forMode: .common)
         self.link = link
     }
 
-    @objc private func tick() { hold(presented: true) }
+    private func tick() { hold(presented: true) }
 
     private func hold(presented: Bool) {
         guard let container else { return end() }

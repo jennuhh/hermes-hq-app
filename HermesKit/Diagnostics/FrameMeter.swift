@@ -279,7 +279,7 @@ final class FrameMeter {
     /// [diagnostics] The window's touches (MeteredWindow.sendEvent): a scroll is measured from its first dragged move
     /// until it has stopped coasting. Costs a pointer walk per touch-down and a flag read per move.
     func touches(_ event: UIEvent) {
-        guard event.type == .touches, let touches = event.allTouches, touches.count == 1, let touch = touches.first else { return }
+        guard LogUploader.isEnabled, event.type == .touches, let touches = event.allTouches, touches.count == 1, let touch = touches.first else { return }
         switch touch.phase {
         case .began:
             touchedScrollViews = []

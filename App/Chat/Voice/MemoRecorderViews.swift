@@ -387,6 +387,7 @@ final class MemoLockedRow: UIView {
         dot.layer.shadowOpacity = 0.9
         dot.layer.shadowRadius = 4
         dot.layer.shadowOffset = .zero
+        dot.layer.shadowPath = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: dp(8), height: dp(8)), transform: nil)
         pill.addSubview(dot)
         timer.font = MemoRecorderStyle.timerFont(cap: 20, base: .subheadline)
         timer.textColor = ChatPalette.label
@@ -518,7 +519,19 @@ final class MemoLockedRow: UIView {
 
     private func reviewTick() {
         guard reviewing, let reviewFile, window != nil, AppVisibility.shared.isVisible else { stopReviewLink(); return }
-        showReview(file: reviewFile, ending: false)
+        let player = MemoPlayer.shared
+        // [perf] Only update playback progress and timer text at 30 Hz instead of rebuilding the full UIImage/waveform/layout every tick.
+        guard player.state(of: reviewFile.path) == .playing else {
+            showReview(file: reviewFile, ending: false)
+            return
+        }
+        let bars = reviewBars
+        let duration = player.isCurrent(reviewFile.path) && player.duration > 0 ? player.duration : reviewFile.seconds
+        let current = player.currentTime(reviewFile.path)
+        let played = duration > 0 ? Int((current / duration * Double(bars)).rounded()) : 0
+        if reviewWave.played != played { reviewWave.played = played }
+        let nextTime = MemoPolicy.length(max(0, duration - current))
+        if timer.text != nextTime { timer.text = nextTime }
     }
 
     override func didMoveToSuperview() {
@@ -635,6 +648,7 @@ final class MemoRecorderOverlay: UIView {
         circle.layer.shadowOpacity = 0.35
         circle.layer.shadowRadius = 6
         circle.layer.shadowOffset = CGSize(width: 0, height: dp(4))
+        circle.layer.shadowPath = CGPath(ellipseIn: circle.bounds, transform: nil)
         addSubview(circle)
         micGlyph.image = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(26), weight: .regular))
         micGlyph.tintColor = .white

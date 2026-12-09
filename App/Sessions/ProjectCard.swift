@@ -750,6 +750,8 @@ final class SessionListCell: UICollectionViewListCell {
 /// above stays where it is.
 final class SessionHeaderCell: UICollectionViewListCell {
     private(set) var captionView: (UIView & UIContentView)?
+    /// [perf] Last rendered header signature so `refreshVisibleHeaders()` skips rebuilding `UIHostingConfiguration` when nothing changed.
+    var renderedHeaderSignature: AnyHashable?
 
     var caption: UIContentConfiguration? {
         didSet {
@@ -784,6 +786,7 @@ final class SessionHeaderCell: UICollectionViewListCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         caption = nil
+        renderedHeaderSignature = nil
     }
 
     /// [sessions-collapse] "Projects" takes its own taps (it closes every project; See All, Edit): kept over the

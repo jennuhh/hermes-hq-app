@@ -397,8 +397,16 @@ final class LiveTiles: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         readButtons(webView)
+        fitZoom(webView)
         guard webView.alpha < 1 else { return }
         UIView.animate(withDuration: HQMotion.reduced ? 0 : 0.2) { webView.alpha = 1 }
+    }
+
+    /// [mac-tiles] As the tile's picture (`PageSnapshots.draw`): a page that doesn't fit its tile over the zoom is shown
+    /// at the tile's own size, not grown and cut off. The box asks again when its size or zoom changes.
+    private func fitZoom(_ webView: WKWebView) {
+        guard let web = webView as? LiveTileWeb, let box = web.superview as? LiveTileBox else { return }
+        box.checkFit(web)
     }
 
     // MARK: VoiceOver
@@ -468,6 +476,8 @@ private final class LiveTileHandler: NSObject, WKScriptMessageHandler {
 /// A live tile's web view in its Grid cell (the view moves to whichever cell shows the tile now).
 struct LiveTileHost: UIViewRepresentable {
     let web: WKWebView
+    /// [mac-tiles] The tile's zoom (`ArtifactsViewController.tileZoom`).
+    var zoom: CGFloat = 1
 
     func makeUIView(context: Context) -> LiveTileBox {
         let box = LiveTileBox()
@@ -477,6 +487,7 @@ struct LiveTileHost: UIViewRepresentable {
     }
 
     func updateUIView(_ box: LiveTileBox, context: Context) {
+        box.zoom = zoom
         box.setNeedsLayout()
         guard web.superview !== box else { return }
         web.removeFromSuperview()
@@ -488,14 +499,47 @@ struct LiveTileHost: UIViewRepresentable {
 /// its picture is (`PageSnapshots.Shape.frame`'s zoom), so its words are the size of the app's own. At 1 (a phone at
 /// 100 %) the page fills the box as before.
 final class LiveTileBox: UIView {
+    /// The page's zoom, as its picture's (`PageSnapshots.Shape.frame`).
+    var zoom: CGFloat = 1
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        let zoom = ArtifactsViewController.tileScale
+        // [mac-tiles] A new size or zoom (the tile's size changed, the window's width moved the zoom): the page is tried
+        // over the zoom again, as its picture is drawn again for the new shape.
+        let shape = FitShape(size: bounds.size, zoom: zoom)
+        let changed = shape != fitShape
+        if changed {
+            fitShape = shape
+            for case let web as LiveTileWeb in subviews { web.unzoomed = false }
+        }
+        defer { if changed { for case let web as LiveTileWeb in subviews { checkFit(web) } } }
         for web in subviews {
+            let zoom = (web as? LiveTileWeb)?.unzoomed == true ? 1 : max(0.5, self.zoom)
             web.transform = .identity
             web.frame = CGRect(x: 0, y: 0, width: (bounds.width / zoom).rounded(), height: (bounds.height / zoom).rounded())
             web.transform = zoom == 1 ? .identity : CGAffineTransform(scaleX: zoom, y: zoom)
             web.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        }
+    }
+
+    private struct FitShape: Equatable { var size: CGSize; var zoom: CGFloat }
+    private var fitShape: FitShape?
+
+    /// [mac-tiles] Does the page fit the tile over the zoom? Asked once the page has laid out at the new size, and once
+    /// more for a page that builds itself from script after it loads. A page that doesn't fit is shown at the tile's
+    /// own size (`LiveTileWeb.unzoomed`), as `PageSnapshots.draw` pictures it; only a new size or zoom tries again.
+    func checkFit(_ web: LiveTileWeb) {
+        guard zoom != 1, !bounds.isEmpty, !web.unzoomed, let shape = fitShape else { return }
+        let fits = "(function(){var d=document.documentElement;return d.scrollHeight<=Math.min(d.clientHeight,innerHeight)+1&&d.scrollWidth<=d.clientWidth+1})()"
+        for delay in [0.25, 1.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak web] in
+                guard let self, let web, web.superview === self, self.fitShape == shape, !web.unzoomed, !web.isLoading else { return }
+                web.evaluateJavaScript(fits) { [weak self, weak web] value, _ in
+                    guard let self, let web, value as? Bool == false, web.superview === self, self.fitShape == shape else { return }
+                    web.unzoomed = true
+                    self.setNeedsLayout()
+                }
+            }
         }
     }
 
@@ -532,6 +576,8 @@ final class LiveTileBox: UIView {
     override func didAddSubview(_ subview: UIView) {
         super.didAddSubview(subview)
         _ = openTap
+        // [mac-tiles] A page moved in from another box (a reused cell, Favorites) is tried over the zoom afresh here.
+        if subview is LiveTileWeb { fitShape = nil; setNeedsLayout() }
     }
 
     @objc private func openUndrawn() {
@@ -542,4 +588,6 @@ final class LiveTileBox: UIView {
 /// [live-tiles] A live tile's web view: it knows how to open its tile (a click before its page has drawn).
 final class LiveTileWeb: WKWebView {
     var openTile: (() -> Void)?
+    /// [mac-tiles] Its page doesn't fit the tile over the zoom: shown at the tile's own size (`LiveTileBox.checkFit`).
+    var unzoomed = false
 }

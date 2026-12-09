@@ -1838,8 +1838,10 @@ nonisolated enum ActivityLayouts {
         ])
         header.append(NSAttributedString(string: "  "))
         header.append(fileStats(added: d.added, removed: d.removed, font: headerFont))
-        let headerTK = TextKitLayout(header, width: columnW - 2 * pad)
-        let headerFrame = CGRect(x: ChatMetrics.sideInset + pad, y: gap + pad, width: columnW - 2 * pad, height: headerTK.size.height)
+        let headerWidth = columnW - 2 * pad
+        let headerTK = TextKitLayout(header, width: headerWidth)
+        TextKitPool.offer(headerTK, width: headerWidth)
+        let headerFrame = CGRect(x: ChatMetrics.sideInset + pad, y: gap + pad, width: headerWidth, height: headerTK.size.height)
         let font = codeFont(style)
         let text = diffPreviewText(d.lines, font: font)
         let textTK = TextKitLayout(text, width: columnW - 2 * pad)

@@ -246,7 +246,23 @@ nonisolated enum SidebarFingerprint {
     }
 
     private static func quote(_ s: String) -> String {
-        (try? String(data: JSONEncoder().encode(s), encoding: .utf8)) ?? "\"\(s)\""
+        var out = "\""
+        out.reserveCapacity(s.utf8.count + 2)
+        for scalar in s.unicodeScalars {
+            switch scalar.value {
+            case 0x22: out += "\\\""
+            case 0x5C: out += "\\\\"
+            case 0x08: out += "\\b"
+            case 0x0C: out += "\\f"
+            case 0x0A: out += "\\n"
+            case 0x0D: out += "\\r"
+            case 0x09: out += "\\t"
+            case 0x00..<0x20: out += String(format: "\\u%04x", scalar.value)
+            default: out.unicodeScalars.append(scalar)
+            }
+        }
+        out += "\""
+        return out
     }
 }
 

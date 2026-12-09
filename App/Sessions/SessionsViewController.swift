@@ -123,6 +123,81 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     private var unfoldLink: CADisplayLink?
     private var unfoldWatch: (() -> Void)?
     private var unfoldReport: (() -> Void)?
+    /// [perf] Cached target date for `rolloverTimer` so repeated reloads don't recreate the midnight timer.
+    private var rolloverFireDate: Date?
+    /// [perf] Cached signature for `updateMacBarScope` so repeated reloads don't rebuild bar buttons and images.
+    private var lastMacBarScopeKey: MacBarScopeKey?
+
+    private struct MacBarScopeKey: Equatable {
+        struct ChipState: Equatable {
+            var chip: SessionStatusChip
+            var count: Int
+            var picked: Bool
+        }
+        var shown: Bool
+        var title: String
+        var chips: [ChipState]
+        var dark: Bool
+        var scale: CGFloat
+        var themeGen: Int
+        var fontSize: CGFloat
+    }
+
+    private struct HeaderSignature: Hashable {
+        var section: Int
+        var id: String
+        var title: String
+        var dropTarget: Bool
+        var badge: Int?
+        var mark: SessionProjectState?
+        var tally: Int?
+        var firstProject: Bool
+        var projectsCount: Int?
+        var hasNewChat: Bool
+        var hasLook: Bool
+        var hasSettings: Bool
+        var hasRename: Bool
+        var hasDelete: Bool
+        var hasEditCaption: Bool
+        var hasFoldCaption: Bool
+        var seeAllTotal: Int?
+        var seeAllExpanded: Bool
+        var foldCollapsed: Bool?
+        var foldTotal: Int?
+        var foldUnread: Int?
+        var foldOpensPage: Bool?
+        var orderFavorite: Bool?
+        var orderArchived: Bool?
+        var orderHasMoveUp: Bool
+        var orderHasMoveDown: Bool
+        var orderHasArchive: Bool
+        var orderTitle: String?
+        var hasSummary: Bool
+        var summaryBots: [ProjectBot]
+        var summaryTotal: Int
+        var summaryUnread: Int
+        var summaryLatestTitle: String?
+        var summaryTime: String
+        var summaryCollapsed: Bool
+        var summaryWorking: Bool
+        var summaryWhole: Int?
+        var summaryHome: Bool
+        var summaryAfterCard: Bool
+        var summaryHasNested: Bool
+        var summaryAfterNested: Bool
+        var summaryLook: ProjectLook
+        var summaryNeeds: Int
+        var summaryBusy: Int
+        var summaryReady: Int
+        var summaryDigestSubtitle: String?
+        var summaryDigestBotName: String?
+        var summaryDigestKey: String?
+        var summaryDigestState: SessionProjectState
+        var hasQuickNewChat: Bool
+        var hasPickBotNewChat: Bool
+        var hasMotion: Bool
+        var themeGen: Int
+    }
     /// [project-unfold] While a group opens or closes: what changes across the headers on screen moves on the rows'
     /// spring. Which group each header view last drew, so a header given another group's (reused) never animates.
     private var headerMotion: Animation?
@@ -327,6 +402,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         if let ringObserver { NotificationCenter.default.removeObserver(ringObserver) }
         if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
         rolloverTimer?.invalidate()
+        unfoldLink?.invalidate()
         searchTask?.cancel()
     }
 
@@ -967,13 +1043,74 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
         let projectsCount: Int? = firstProject
             ? (group.projectsTotal ?? groups.filter { SessionListPipeline.isProject($0.id) }.count)
             : nil
+        let mark = pageSection ? SessionListPipeline.pageSectionState(id) : nil
+        let tally = (summary == nil && badge == nil && !searching && group.total > 0) ? group.total : nil
+        let signature = HeaderSignature(
+            section: section,
+            id: id,
+            title: title,
+            dropTarget: dropTarget,
+            badge: badge,
+            mark: mark,
+            tally: tally,
+            firstProject: firstProject,
+            projectsCount: projectsCount,
+            hasNewChat: onNewChat != nil,
+            hasLook: onLook != nil,
+            hasSettings: onSettings != nil,
+            hasRename: onRename != nil,
+            hasDelete: onDelete != nil,
+            hasEditCaption: onEdit != nil,
+            hasFoldCaption: onFoldCaption != nil,
+            seeAllTotal: seeAll?.total,
+            seeAllExpanded: seeAll?.expanded ?? false,
+            foldCollapsed: fold?.collapsed,
+            foldTotal: fold?.total,
+            foldUnread: fold?.unread,
+            foldOpensPage: fold?.opensPage,
+            orderFavorite: order?.favorite,
+            orderArchived: order?.archived,
+            orderHasMoveUp: order?.onMoveUp != nil,
+            orderHasMoveDown: order?.onMoveDown != nil,
+            orderHasArchive: order?.onArchive != nil,
+            orderTitle: order?.reorderTitle,
+            hasSummary: summary != nil,
+            summaryBots: summary?.bots ?? [],
+            summaryTotal: summary?.total ?? 0,
+            summaryUnread: summary?.unread ?? 0,
+            summaryLatestTitle: summary?.latestTitle,
+            summaryTime: summary?.time ?? "",
+            summaryCollapsed: summary?.collapsed ?? false,
+            summaryWorking: summary?.working ?? false,
+            summaryWhole: summary?.whole,
+            summaryHome: summary?.home ?? false,
+            summaryAfterCard: summary?.afterCard ?? false,
+            summaryHasNested: summary?.hasNested ?? false,
+            summaryAfterNested: summary?.afterNested ?? false,
+            summaryLook: summary?.look ?? ProjectLook(),
+            summaryNeeds: summary?.needs ?? 0,
+            summaryBusy: summary?.busy ?? 0,
+            summaryReady: summary?.ready ?? 0,
+            summaryDigestSubtitle: summary?.digestSubtitle,
+            summaryDigestBotName: summary?.digestBotName,
+            summaryDigestKey: group.digestKey,
+            summaryDigestState: summary?.digestState ?? .quiet,
+            hasQuickNewChat: summary?.onQuickNewChat != nil,
+            hasPickBotNewChat: summary?.onPickBotNewChat != nil,
+            hasMotion: motion != nil,
+            themeGen: Theme.shared.generation
+        )
+        if header.renderedHeaderSignature == AnyHashable(signature) {
+            return
+        }
+        header.renderedHeaderSignature = AnyHashable(signature)
         let view = SessionDateHeaderView(title: title, onNewChat: onNewChat, onLook: onLook, onSettings: onSettings,
                                          onRename: onRename, onDelete: onDelete, fold: fold,
                                          order: order, dropTarget: dropTarget, summary: summary, badge: badge,
                                          // [three-piles] the piles have no state of their own (each row says its own);
                                          // [project-by-status] By Status's sections do.
-                                         mark: pageSection ? SessionListPipeline.pageSectionState(id) : nil,
-                                         tally: (summary == nil && badge == nil && !searching && group.total > 0) ? group.total : nil,
+                                         mark: mark,
+                                         tally: tally,
                                          caption: firstProject ? SessionListPipeline.projectsTitle : nil,
                                          captionCount: projectsCount, onEditCaption: onEdit,
                                          onFoldCaption: onFoldCaption, seeAll: seeAll,
@@ -1414,6 +1551,9 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     /// where a masked row still shows above its header's foot is counted. One log line per fold says how it went.
     private func watchUnfold(section: Int, opening: Bool,
                              inSection: @escaping () -> [UIView], cover: @escaping (UIView) -> Void) {
+        let traceLeaks = AppLog.detailed
+        // [perf] Closing folds need no per-frame late-cell covering; skip CADisplayLink altogether unless detailed logging is enabled.
+        guard opening || traceLeaks else { return }
         let header = UICollectionView.elementKindSectionHeader
         var frames = 0, late = 0, leaks = 0, firstLeak: Int?, worst: CGFloat = 0
         unfoldWatch = { [weak self] in
@@ -1431,7 +1571,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                     cover(view)
                 }
             }
-            guard self.unfoldBegan != nil,
+            guard traceLeaks, self.unfoldBegan != nil,
                   let foot = self.collectionView.supplementaryView(forElementKind: header, at: IndexPath(item: 0, section: section)) as? SessionHeaderCell
             else { return }
             frames += 1
@@ -1446,16 +1586,19 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             if above > 2 { leaks += 1; firstLeak = firstLeak ?? frames }
         }
         let link = CADisplayLink(target: UnfoldTick { [weak self] in self?.unfoldWatch?() }, selector: #selector(UnfoldTick.tick))   // motion-ok: only watches unfold's springs
+        link.preferredFrameRateRange = HQMotion.interactiveFrameRate
         link.add(to: .main, forMode: .common)
         unfoldLink = link
         let rows = unfoldMasks.count
-        // The line, as the watch stops (endUnfold).
-        unfoldReport = { [weak self] in
-            let began = self?.unfoldBegan ?? CACurrentMediaTime()
-            AppLog.trace("sessions", "fold \(opening ? "open" : "close"): \(rows) rows masked, \(late) late, "
-                + "\(leaks) of \(frames) frames showed a row above its header"
-                + (firstLeak.map { " (from frame \($0), up to \(Int(worst.rounded())) pt)" } ?? "")
-                + String(format: ", %.0f ms", (CACurrentMediaTime() - began) * 1000))
+        if traceLeaks {
+            // The line, as the watch stops (endUnfold).
+            unfoldReport = { [weak self] in
+                let began = self?.unfoldBegan ?? CACurrentMediaTime()
+                AppLog.trace("sessions", "fold \(opening ? "open" : "close"): \(rows) rows masked, \(late) late, "
+                    + "\(leaks) of \(frames) frames showed a row above its header"
+                    + (firstLeak.map { " (from frame \($0), up to \(Int(worst.rounded())) pt)" } ?? "")
+                    + String(format: ", %.0f ms", (CACurrentMediaTime() - began) * 1000))
+            }
         }
     }
 
@@ -2089,14 +2232,25 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
 
     /// The groups change at 4 AM: reload then (a timer that fired late after a suspension still fires on resume).
     private func scheduleRollover() {
+        guard !groups.isEmpty, let next = SessionGrouping.nextRollover(after: Date()) else {
+            rolloverTimer?.invalidate()
+            rolloverTimer = nil
+            rolloverFireDate = nil
+            return
+        }
+        let target = next.addingTimeInterval(1)
+        if rolloverTimer != nil, rolloverFireDate == target { return }
         rolloverTimer?.invalidate()
-        guard !groups.isEmpty, let next = SessionGrouping.nextRollover(after: Date()) else { return }
-        let timer = Timer(fire: next.addingTimeInterval(1), interval: 0, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.setNeedsReload(animated: false) }
+        let timer = Timer(fire: target, interval: 0, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.rolloverFireDate = nil
+                self?.setNeedsReload(animated: false)
+            }
         }
         timer.tolerance = 60
         RunLoop.main.add(timer, forMode: .common)
         rolloverTimer = timer
+        rolloverFireDate = target
     }
 
     private func pulledToRefresh() {
@@ -3244,12 +3398,34 @@ extension SessionsViewController {
     /// Bots/Projects switch while preserving 1-click unread/working filtering.
     private func updateMacBarScope(shown: Bool) {
         guard DeviceWord.isMac else { return }
+        let title = shown ? SessionsHeaderModel.scopeTitle(
+            projects: headerModel.pills == .projects,
+            pickedProjects: headerModel.pickedProjects,
+            labels: headerModel.projects.map { ($0.key, $0.label) },
+            bot: headerModel.picked.flatMap { id in headerModel.bots.first { $0.id == id }?.name }
+        ) : ""
+        let chipStates: [MacBarScopeKey.ChipState] = shown ? headerModel.shownStatus.map { chip in
+            .init(chip: chip, count: headerModel.statusChips[chip] ?? 0, picked: headerModel.status == chip)
+        } : []
+        let scopeKey = MacBarScopeKey(
+            shown: shown,
+            title: title,
+            chips: chipStates,
+            dark: traitCollection.userInterfaceStyle == .dark,
+            scale: max(traitCollection.displayScale, 2),
+            themeGen: Theme.shared.generation,
+            fontSize: HQFont.preferred(.footnote).pointSize
+        )
+        if lastMacBarScopeKey == scopeKey { return }
+        lastMacBarScopeKey = scopeKey
         var items = navigationItem.rightBarButtonItems ?? []
         let managed = Set(([macScopeItem].compactMap { $0 } + macStatusItems).map(ObjectIdentifier.init))
         items.removeAll { managed.contains(ObjectIdentifier($0)) }
         macStatusItems = []
         guard shown else {
-            navigationItem.rightBarButtonItems = items
+            if (navigationItem.rightBarButtonItems ?? []) != items {
+                navigationItem.rightBarButtonItems = items
+            }
             return
         }
         let button: UIButton
@@ -3275,12 +3451,6 @@ extension SessionsViewController {
             macScopeItem = item
             button = made
         }
-        let title = SessionsHeaderModel.scopeTitle(
-            projects: headerModel.pills == .projects,
-            pickedProjects: headerModel.pickedProjects,
-            labels: headerModel.projects.map { ($0.key, $0.label) },
-            bot: headerModel.picked.flatMap { id in headerModel.bots.first { $0.id == id }?.name }
-        )
         var config = UIButton.Configuration.plain()
         config.attributedTitle = AttributedString(title, attributes: AttributeContainer([
             .font: HQFont.face(ofSize: HQFont.preferred(.footnote).pointSize, weight: .medium),

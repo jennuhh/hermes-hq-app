@@ -84,10 +84,14 @@ nonisolated enum RPCFrame: Sendable {
         return .object([:])
     }
 
-    private static func encode(_ value: JSONValue) -> String {
+    private static let sharedEncoder: JSONEncoder = {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes]
-        guard let data = try? encoder.encode(value) else { return "{}" }
+        return encoder
+    }()
+
+    private static func encode(_ value: JSONValue) -> String {
+        guard let data = try? sharedEncoder.encode(value) else { return "{}" }
         return String(decoding: data, as: UTF8.self)
     }
 }

@@ -3,6 +3,7 @@
 // sourcePreview, botPreview), `HB/row-helpers.ts` (previewKind) and the cron title helpers. Pure.
 
 import Foundation
+import os
 
 /// A JS-flavoured regular expression (ICU through NSRegularExpression): `test`, `replace` (first match, like a JS
 /// regex without `g`) and `replaceAll` (with `g`), `$1` templates.
@@ -135,16 +136,29 @@ nonisolated enum RosterPreview {
             ?? ClarifyLate.bubbleWords(raw)
     }
 
+    private static let cleanPreviewCache = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
+
     /// The machine-free text of a preview ("" when nothing human is left); a model switch reads as the chat's marker.
     /// A bare [SILENT] is "" too (UX study #210): the chat hides that line unless it answers your own message, so the
     /// list no longer says "Nothing to report" for it; a bot row shows its role line instead (`botPreview`).
     static func cleanPreviewText(_ raw: String?, model: (String) -> String = { $0 }) -> String {
         let value = raw ?? ""
+        if value.isEmpty { return "" }
         if Hydration.isSilenceMarker(value) { return "" }   // a bare NO_REPLY, as the chat hides it
         if modelSwitchCut.test(value) { return rowPreview(value, model: model).trimmingCharacters(in: .whitespacesAndNewlines) }
-        if let card = cardBubbleWords(value) { return stripMarkdown(card) }
-        let withoutCardTag = cardWireTag.replace(value, "")
-        return stripMarkdown(sentinel.replaceAll(note.replaceAll(scheduler.replace(withoutCardTag, ""), " "), " "))
+        if let hit = cleanPreviewCache.withLock({ $0[value] }) { return hit }
+        let cleaned: String
+        if let card = cardBubbleWords(value) {
+            cleaned = stripMarkdown(card)
+        } else {
+            let withoutCardTag = cardWireTag.replace(value, "")
+            cleaned = stripMarkdown(sentinel.replaceAll(note.replaceAll(scheduler.replace(withoutCardTag, ""), " "), " "))
+        }
+        cleanPreviewCache.withLock { cache in
+            if cache.count >= 512 { cache.removeAll(keepingCapacity: true) }
+            cache[value] = cleaned
+        }
+        return cleaned
     }
 
     /// [botsaid] A message another bot delivered ("Message from agent 'ivy': …").

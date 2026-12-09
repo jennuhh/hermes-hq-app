@@ -23,7 +23,11 @@ nonisolated final class TranscriptCache: Sendable {
         var entryBytes = 256 * 1024
         var maxEntries = 64
         var totalBytes = 16 * 1024 * 1024
+        #if targetEnvironment(macCatalyst)
+        var memoryEntries = 32
+        #else
         var memoryEntries = 8
+        #endif
         var writeDelay: Duration = .milliseconds(100)
     }
 

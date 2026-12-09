@@ -150,8 +150,12 @@ final class ActivityShelfView: UIView {
     @objc private func toggled() { Haptics.play(.selection); onToggle?() }
     @objc private func collapseAllTapped() { Haptics.play(.selection); onCollapseAll?() }
 
+    private var collapseHovering = false
+
     @objc private func collapseHovered(_ recognizer: UIHoverGestureRecognizer) {
         let over = recognizer.state == .began || recognizer.state == .changed
+        guard over != collapseHovering else { return }
+        collapseHovering = over
         UIView.animate(withDuration: HQMotion.hover, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { // motion-ok: tint only
             self.collapseAll.tintColor = over ? ChatPalette.label : ChatPalette.label2
         }
@@ -653,9 +657,15 @@ final class ShelfHeader: UIControl {
     /// They wrap now (an open card's header always may; a chip unless told to keep to one line).
     private var wrapsNow: Bool { requiresFullText || (isLarge && !(compact && !open)) }
 
+    private var labelToken = 0
+
     fileprivate func updateFonts() {
         let size = min(HQFont.preferred(.subheadline, compatibleWith: traitCollection).pointSize, 22)
-        label.font = HQFont.face(ofSize: size, weight: callBadge ? .semibold : .regular)
+        let nextFont = HQFont.face(ofSize: size, weight: callBadge ? .semibold : .regular)
+        if label.font != nextFont {
+            label.font = nextFont
+            labelToken &+= 1
+        }
         valueLabel.font = HQFont.face(ofSize: size)
         label.numberOfLines = wrapsNow ? maximumWrappedLines : 1
         let config = UIImage.SymbolConfiguration(pointSize: (size * 0.7).rounded(), weight: .semibold)
@@ -673,7 +683,7 @@ final class ShelfHeader: UIControl {
     /// The words, an optional right-aligned value, and whether a spinner (in `color`) leads them. `spoken` keeps a
     /// row's full sentence for VoiceOver ("Goal active · Turn 3/20") while it draws as "Goal ··· Active · Turn 3/20".
     func set(words: String, value: String? = nil, spoken: String? = nil, spinner color: UIColor?) {
-        if label.text != words { label.text = words; setNeedsLayout() }
+        if label.text != words { label.text = words; labelToken &+= 1; setNeedsLayout() }
         let value = value?.isEmpty == false ? value : nil
         if valueLabel.text != value { valueLabel.text = value; valueLabel.isHidden = value == nil; setNeedsLayout() }
         if let color {
@@ -696,15 +706,22 @@ final class ShelfHeader: UIControl {
     }
 
     func setOpen(_ open: Bool, animated: Bool) {
+        let changed = self.open != open
         self.open = open
-        label.numberOfLines = wrapsNow ? maximumWrappedLines : 1
-        more.isHidden = !(showsMore && open)
-        leadingDot.isHidden = !(showsLeadingDot && open)
+        let lines = wrapsNow ? maximumWrappedLines : 1
+        if label.numberOfLines != lines { label.numberOfLines = lines }
+        let hideMore = !(showsMore && open)
+        if more.isHidden != hideMore { more.isHidden = hideMore }
+        let hideDot = !(showsLeadingDot && open)
+        if leadingDot.isHidden != hideDot { leadingDot.isHidden = hideDot }
         accessibilityValue = open ? "expanded" : "collapsed"
         let angle: CGFloat = switch chevronStyle { case .disclosure: open ? .pi / 2 : 0; case .expand: open ? .pi : 0; case .back, .hidden: 0 }
-        let turn = { self.chevron.transform = CGAffineTransform(rotationAngle: angle) }
-        if animated && !HQMotion.reduced { HQMotion.ease(HQMotion.pane, changes: turn) } else { turn() }
-        setNeedsLayout()
+        let target = CGAffineTransform(rotationAngle: angle)
+        if chevron.transform != target {
+            let turn = { self.chevron.transform = target }
+            if animated && !HQMotion.reduced { HQMotion.ease(HQMotion.pane, changes: turn) } else { turn() }
+        }
+        if changed { setNeedsLayout() }
     }
 
     /// 44 pt; at accessibility sizes the words wrap and the header grows.
@@ -771,7 +788,7 @@ final class ShelfHeader: UIControl {
         let labelH = wrapsNow ? ceil(label.sizeThatFits(CGSize(width: wordsW, height: .greatestFiniteMagnitude)).height) : ceil(label.font.lineHeight)
         label.frame = CGRect(x: x, y: (h - labelH) / 2, width: wordsW, height: labelH)
         // Sand luminous text-mask shimmer on live running steps (`--sand-shimmer`).
-        Shimmer.set(spinner != nil && window != nil && !isHidden, on: label, font: label.font)
+        Shimmer.set(spinner != nil && window != nil && !isHidden, on: label, font: label.font, contentToken: labelToken)
         guard chevronStyle != .back, chevronStyle != .hidden else { return }
         if valueLabel.isHidden && !isRow {
             chevron.frame = CGRect(x: label.frame.maxX + dp(6), y: (h - 16) / 2, width: chevW - 4, height: dp(16))
@@ -789,7 +806,7 @@ final class ShelfHeader: UIControl {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        Shimmer.set(spinner != nil && window != nil && !isHidden, on: label, font: label.font)
+        Shimmer.set(spinner != nil && window != nil && !isHidden, on: label, font: label.font, contentToken: labelToken)
     }
 
     override var isHighlighted: Bool { didSet { alpha = isHighlighted ? 0.6 : 1 } }

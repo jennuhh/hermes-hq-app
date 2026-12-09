@@ -303,20 +303,35 @@ final class MacRailHead: UIControl {
     /// [macpass-sidebar] Pressed through accessibility while scrolled out of view: its own action (`Row.accessibilityActivate`).
     override func accessibilityActivate() -> Bool { sendActions(for: .touchUpInside); return true }
 
-    /// The roster changed: the face is drawn again only when this head's avatar visuals changed.
+    /// The roster changed: redraw only what actually changed (skipping SwiftUI avatar rebuilds and sidebar relayout
+    /// when only non-visual or tooltip-only step fields ticked).
     @discardableResult
     func update(_ next: MacBotsRail.Item) -> Bool {
         guard next != item else { return false }
+        let prevUnread = unread
+        let prevWaits = waits
+        let prevNameText = name.text
+        let prevStatus = status.text
+        let prevStatusHidden = status.isHidden
         item = next
         let avatarSize = inRow ? MacBotsRail.rowFace : MacBotsRail.face
         let nextLook = AvatarLook(next, size: avatarSize)
-        if nextLook != avatarLook {
+        let avatarChanged = nextLook != avatarLook
+        if avatarChanged {
             avatarLook = nextLook
             face.configuration = Self.configuration(next, size: avatarSize)
         }
         describe()
-        recolor()   // [mac-layout] unread turns the name bold
-        return true
+        let visualChanged = avatarChanged
+            || name.text != prevNameText
+            || status.text != prevStatus
+            || status.isHidden != prevStatusHidden
+            || unread != prevUnread
+            || waits != prevWaits
+        if visualChanged {
+            recolor()   // [mac-layout] unread turns the name bold
+        }
+        return visualChanged
     }
 
     /// A pinned tile's face (`tile`: the waking spinner and attention badge; `faceArc`: the working arc), with the
@@ -353,26 +368,35 @@ final class MacRailHead: UIControl {
         // second later on top of it. The open sidebar's rows keep theirs (`layoutSubviews`).
         toolTip = nil
         if MacRailPeek.shared.anchor === self { MacRailPeek.shared.show(for: self) }   // a reply landed under the pointer
-        name.text = item.name
+        if name.text != item.name { name.text = item.name; setNeedsLayout() }
         if inRow {
+            let nextStatus: String?
             switch item {
             // A bot that waits for you says so, ahead of "Working…": its turn is held on your answer, and the row showed
             // nothing of it (a tester, 2026-11-15: "a bot waiting for an action approval sometimes has no attention dot").
             case .bot(let bot):
-                status.text = bot.needsInput?.statusText ?? (bot.isWorking ? (bot.step.flatMap { $0.isEmpty ? nil : $0 } ?? "Working…") : nil)
-            case .room(let room): status.text = room.running ? "Working…" : nil
+                nextStatus = bot.needsInput?.statusText ?? (bot.isWorking ? (bot.step.flatMap { $0.isEmpty ? nil : $0 } ?? "Working…") : nil)
+            case .room(let room): nextStatus = room.running ? "Working…" : nil
             }
-            let working = status.text != nil
-            toolTip = working ? status.text : nil   // the whole step, where the line is still too long for the row
-            stepTip = toolTip
-            setNeedsLayout()   // an idle row's tooltip follows whether its name fits (`layoutSubviews`)
+            let working = nextStatus != nil
+            let nextTip = working ? nextStatus : nil
+            if toolTip != nextTip { toolTip = nextTip }   // the whole step, where the line is still too long for the row
+            stepTip = nextTip
+            let displayedStatus = (MacSidebar.tidy && working && !waits) ? "Working…" : nextStatus
+            if status.text != displayedStatus {
+                status.text = displayedStatus
+                setNeedsLayout()
+            }
             if MacSidebar.tidy {
-                if working, !waits { status.text = "Working…" }   // [sidebar-tidy] the step itself is the tooltip above
-                status.isHidden = !working
+                if status.isHidden == working {
+                    status.isHidden = !working
+                    setNeedsLayout()
+                }
             } else if working == status.isHidden {
                 status.isHidden = !working
                 nameCentre?.constant = working ? -Self.workingLine / 2 : 0
                 rowHeight?.constant = MacBotsRail.sidebarRowHeight + (working ? Self.workingLine - dp(4) : 0)
+                setNeedsLayout()
                 if window != nil, !HQMotion.reduced {
                     UIView.animate(withDuration: HQMotion.fade, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
                         self.superview?.layoutIfNeeded()
@@ -858,9 +882,41 @@ final class MacSidebarChat: UIControl {
         var emphasized = false
     }
 
+    /// Visual-only subset of `Look` that `MacSidebarChatContent` actually renders: avoids rebuilding SwiftUI
+    /// `UIHostingConfiguration` every 250 ms when `step`, `preview`, or `messageCount` changes on a streaming session.
+    private struct ContentLook: Equatable {
+        enum Item: Equatable {
+            case chat(title: String, unread: Bool, running: Bool, needsInput: Bool, time: String, lineStatus: BotChatsLine.NodeStatus)
+            case more(Int)
+        }
+        let item: Item
+        let tint: Color
+        let first: Bool
+        let last: Bool
+        let style: BotChatsStyle
+        let showsPin: Bool
+
+        init(_ look: Look) {
+            switch look.kind {
+            case .chat(let s):
+                item = .chat(title: SessionRowView.title(s), unread: s.unread, running: s.isRunning,
+                             needsInput: s.status == .needsInput, time: ListTime.string(s.lastActive),
+                             lineStatus: BotChatsLine.status(of: s))
+            case .more(let n):
+                item = .more(n)
+            }
+            tint = look.tint
+            first = look.first
+            last = look.last
+            style = look.style
+            showsPin = look.showsPin
+        }
+    }
+
     /// The bot whose chats these are.
     let bot: String
     private(set) var look: Look
+    private var contentLook: ContentLook
     var session: SessionSummary? { if case .chat(let session) = look.kind { session } else { nil } }
     private let content: UIView & UIContentView
     private let highlight = Highlight()
@@ -881,6 +937,7 @@ final class MacSidebarChat: UIControl {
     init(bot: String, look: Look) {
         self.bot = bot
         self.look = look
+        self.contentLook = ContentLook(look)
         content = Self.configuration(look, highlight: highlight).makeContentView()
         super.init(frame: .zero)
         isAccessibilityElement = true
@@ -913,13 +970,17 @@ final class MacSidebarChat: UIControl {
     /// [macpass-sidebar] Pressed through accessibility while scrolled out of view: its own action (`Row.accessibilityActivate`).
     override func accessibilityActivate() -> Bool { sendActions(for: .touchUpInside); return true }
 
-    /// The sessions or the roster changed: drawn again only when this row's look did.
+    /// The sessions or the roster changed: rebuilds SwiftUI hosting only when rendered visuals actually changed.
     @discardableResult
     func update(_ next: Look) -> Bool {
         guard next != look else { return false }
         look = next
+        let nextContent = ContentLook(next)
+        guard nextContent != contentLook else { return false }
+        contentLook = nextContent
         content.configuration = Self.configuration(next, highlight: highlight)
-        height.constant = Self.height(next)
+        let nextHeight = Self.height(next)
+        if height.constant != nextHeight { height.constant = nextHeight }
         describe()
         recolor()
         return true

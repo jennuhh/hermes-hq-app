@@ -244,37 +244,43 @@ nonisolated enum BubbleShape {
     }
 
     nonisolated(unsafe) private static var cache: [Key: CGPath] = [:]
-    /// The corner the cached paths were made with: a new one (Theme › Bubble Corners) empties the cache.
+    /// The corner and look the cached paths were made with: a new one empties the cache.
     nonisolated(unsafe) private static var cachedRadius: CGFloat = -1
+    nonisolated(unsafe) private static var cachedDesktopLook = false
     private static let lock = NSLock()
 
     /// Standard bubbles round outer corners to `ChatMetrics.bubbleRadius` and tighten consecutive grouped inner
     /// speaking-side corners to Sand's `6 pt` (`joinsAbove` / `joinsBelow`) on both iOS and Mac.
     static func path(_ key: Key) -> CGPath {
-        // [desktoplook] The Desktop Look's box: no tail, never joined corners (not cached: the cache holds the standard
-        // look's shapes). [desktop-corners] Its corners are the look's own Corners (the desktop's 4 pt unless another
-        // was picked).
-        if ThemeTable.current.state.desktopLook {
-            let rect = CGRect(x: 0, y: 0, width: key.width, height: key.height).insetBy(dx: 0.5, dy: 0.5)
-            let radius = max(0, min(ChatMetrics.bubbleRadius, rect.height / 2, rect.width / 2))
-            guard radius > 0 else { return CGPath(rect: rect, transform: nil) }
-            return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-        }
+        let desktop = ThemeTable.current.state.desktopLook
         let r = ChatMetrics.bubbleRadius
-        let grouped = r >= 12 && (key.joinsAbove || key.joinsBelow)
+        let grouped = !desktop && r >= 12 && (key.joinsAbove || key.joinsBelow)
         let cacheKey = Key(width: key.width, height: key.height,
                            mine: grouped ? key.mine : false,
                            joinsAbove: grouped ? key.joinsAbove : false,
                            joinsBelow: grouped ? key.joinsBelow : false,
                            tail: false)
         lock.lock()
-        if r != cachedRadius { cache.removeAll(); cachedRadius = r }
+        if r != cachedRadius || desktop != cachedDesktopLook {
+            cache.removeAll()
+            cachedRadius = r
+            cachedDesktopLook = desktop
+        }
         if let p = cache[cacheKey] { lock.unlock(); return p }
         lock.unlock()
-        let p = make(cacheKey, radius: r, grouped: grouped)
+        let p: CGPath
+        if desktop {
+            let rect = CGRect(x: 0, y: 0, width: key.width, height: key.height).insetBy(dx: 0.5, dy: 0.5)
+            let radius = max(0, min(r, rect.height / 2, rect.width / 2))
+            p = radius > 0
+                ? CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+                : CGPath(rect: rect, transform: nil)
+        } else {
+            p = make(cacheKey, radius: r, grouped: grouped)
+        }
         lock.lock()
         if cache.count > 2000 { cache.removeAll() }
-        if r == cachedRadius { cache[cacheKey] = p }
+        if r == cachedRadius && desktop == cachedDesktopLook { cache[cacheKey] = p }
         lock.unlock()
         return p
     }

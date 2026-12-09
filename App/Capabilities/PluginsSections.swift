@@ -44,6 +44,7 @@ struct PluginsSections: View {
                 // [find-plugins] A search none of the bot's plugins answers: only the catalog's matches, as Connectors.
                 PluginFindSection(model: model, router: router)
             } else {
+                updateAllSection
                 Section {
                     if let notice = model.pluginNotice {
                         NoticeRow(text: notice, symbol: "info.circle.fill", tint: Color.hqTint,
@@ -94,6 +95,39 @@ struct PluginsSections: View {
             Section { Text("Waiting for your gateway…").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12)) }
         } else {
             Section { ForEach(0..<3, id: \.self) { _ in SkeletonLine() } }
+        }
+    }
+
+    /// [plugin-updates] Quick one-tap access to update plugins directly from Capabilities › Plugins, matching Settings.
+    @ViewBuilder
+    private var updateAllSection: some View {
+        let reminder = PluginUpdateReminder.shared, update = AddOnUpdate.shared
+        let busy = update.busy && update.pluginRun
+        if !model.readOnly, model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           busy || reminder.badged,
+           let app = (model.services as? AppModel) ?? M2Wiring.model {
+            Section {
+                Button {
+                    PluginUpdateFlow.shared.run(model: app, preferCached: true, from: router.presenter)
+                } label: {
+                    HStack(spacing: dp(12)) {
+                        SettingsRowLabel(title: busy ? update.rowLabel : (reminder.count == 1 ? "Update Plugin" : "Update \(reminder.count) Plugins"),
+                                         systemImage: "arrow.down.circle")
+                        Spacer(minLength: 16)
+                        HStack(spacing: dp(8)) {
+                            if busy { ProgressView().controlSize(.small) } else { CountBadgeView(count: reminder.count) }
+                            SettingsChevron()
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .hqMacFormRowHeight()
+                .hqMacRowHover()
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier("plugins.update-all")
+            } footer: {
+                if let footer = busy ? update.rowStatus : reminder.footer { HQSectionFooter { Text(footer) } }
+            }
         }
     }
 

@@ -87,7 +87,7 @@ struct MessageAlertCardsStressTests {
                 Issue.record("Missing alert layout for \(def.canonical)")
                 continue
             }
-            #expect(cardFrame.width > 200 && cardFrame.height > 80)
+            #expect(cardFrame.width > 200 && cardFrame.height > 50)
             #expect(cardFrame.maxY < layout.height)
             #expect(g.brandFrame != nil)
             #expect(g.accentBar != nil)
@@ -688,7 +688,7 @@ struct MessageAlertCardsStressTests {
                         Issue.record("Missing layout")
                         continue
                     }
-                    #expect(layout.height.isFinite && layout.height > 100)
+                    #expect(layout.height.isFinite && layout.height > 60)
                     #expect(card.width.isFinite && card.height.isFinite && card.maxY < layout.height)
                     // Buttons must stay inside card horizontal bounds and never intersect each other.
                     for (i, (_, rect)) in g.buttons.enumerated() {
@@ -700,10 +700,20 @@ struct MessageAlertCardsStressTests {
                                     "Buttons intersect at w=\(width) cat=\(cat.rawValue)")
                         }
                     }
-                    // Meta pills must stay inside card horizontal bounds.
-                    for pill in g.metaPills {
-                        #expect(pill.width > 0 && pill.height > 0)
-                        #expect(pill.minX >= card.minX && pill.maxX <= card.maxX + 0.5)
+                    // [quiet-card] The drawn words' tap targets (Thread, More) get the same checks as the buttons:
+                    // 44 pt, inside the card, clear of every other target.
+                    let hits = g.buttons.map(\.1) + [g.threadToggle, g.bodyToggle].compactMap { $0 }
+                    for (i, rect) in hits.enumerated() {
+                        #expect(rect.width >= 44 && rect.height >= 44)
+                        #expect(rect.minX >= card.minX && rect.maxX <= card.maxX + 0.5 && rect.maxY <= card.maxY + 0.5,
+                                "Tap target leaves the card at w=\(width) cat=\(cat.rawValue): \(rect) vs \(card)")
+                        for other in hits[(i + 1)...] {
+                            #expect(!rect.intersects(other), "Tap targets intersect at w=\(width) cat=\(cat.rawValue)")
+                        }
+                    }
+                    // [quiet-card] Every drawn line (facts included) must stay inside the card's horizontal bounds.
+                    for placed in p.texts {
+                        #expect(placed.frame.minX >= card.minX && placed.frame.maxX <= card.maxX + 0.5)
                     }
                 }
             }
@@ -762,9 +772,7 @@ struct MessageAlertCardsStressTests {
             gap: 6, width: 375, category: .large
         )
         if case .prompt(let p) = dualLayout.content, let g = p.alert {
-            #expect(g.previewBox != nil)
             #expect(g.accentBar != nil)
-            #expect(g.avatar != nil)
             #expect(!p.accessibility.contains("**"))
             #expect(p.accessibility.contains("3:30pm partner demo"))
             #expect(p.accessibility.contains("do you have that staging webhook token handy"))
@@ -844,9 +852,7 @@ struct MessageAlertCardsStressTests {
             gap: 6, width: 375, category: .large
         )
         if case .prompt(let p) = noteOnlyLayout.content, let g = p.alert {
-            #expect(g.previewBox == nil)
             #expect(g.accentBar == nil)
-            #expect(g.avatar != nil)
             #expect(!p.accessibility.contains("**"))
         } else {
             Issue.record("Expected prompt alert layout")

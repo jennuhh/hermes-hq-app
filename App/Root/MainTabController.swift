@@ -174,27 +174,21 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         }
         // Set before `viewControllers`: assigning them loads this controller's view. A roster change also refreshes
         // the Sessions rows, which show their owner's name and head (`BotsViewController` holds `onBotsChange`).
+        // Coalesce chrome/sidebar/workspace-bar updates to once per run-loop turn so back-to-back bot+session updates
+        // (e.g. pressing Send or a 250 ms step tick) never rebuild Mac chrome twice synchronously.
         botsViewController.onDataChange = { [weak self] in
-            self?.updateBadges()
-            #if targetEnvironment(macCatalyst)
-            if self?.split?.isViewLoaded == true {
-                self?.split?.macSidebar.botsChanged()   // [bots-rail] the rail's heads
-                self?.split?.macWorkspaceBar.sync()
-            }
-            #endif
+            self?.scheduleChromeRefresh(bots: true, sessionsProjects: false)
             self?.sessionsViewController.setNeedsReload(animated: false)
         }
         sessionsViewController.onDataChange = { [weak self] in
-            self?.updateBadges()
-            self?.botsViewController.setNeedsReload(animated: false)   // [chats-under] the chats under the bots
+            guard let self else { return }
+            self.botsViewController.setNeedsReload(animated: false)   // [chats-under] the chats under the bots
             #if targetEnvironment(macCatalyst)
-            // [chats-under] The Mac's are under the sidebar's bot rows.
-            if let self, let split = self.split, split.isViewLoaded {
-                if self.botsViewController.listsChatsUnderBots || split.macSidebar.hasChatRows { split.macSidebar.botsChanged() }
-                split.macSidebar.sessionsProjectsChanged()
-                split.macWorkspaceBar.sync()
-            }
+            let needsBots = self.botsViewController.listsChatsUnderBots || (self.split?.isViewLoaded == true && self.split?.macSidebar.hasChatRows == true)
+            #else
+            let needsBots = false
             #endif
+            self.scheduleChromeRefresh(bots: needsBots, sessionsProjects: true)
         }
         #if targetEnvironment(macCatalyst)
         botsViewController.onRoomsChange = { [weak self] in
@@ -614,6 +608,33 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         #endif
     }
 
+    private var chromeRefreshScheduled = false
+    private var chromeRefreshNeedsBots = false
+    private var chromeRefreshNeedsProjects = false
+
+    private func scheduleChromeRefresh(bots: Bool, sessionsProjects: Bool) {
+        if bots { chromeRefreshNeedsBots = true }
+        if sessionsProjects { chromeRefreshNeedsProjects = true }
+        guard !chromeRefreshScheduled else { return }
+        chromeRefreshScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.chromeRefreshScheduled = false
+            let runBots = self.chromeRefreshNeedsBots
+            let runProjects = self.chromeRefreshNeedsProjects
+            self.chromeRefreshNeedsBots = false
+            self.chromeRefreshNeedsProjects = false
+            self.updateBadges()
+            #if targetEnvironment(macCatalyst)
+            if let split = self.split, split.isViewLoaded {
+                if runBots { split.macSidebar.botsChanged() }
+                if runProjects { split.macSidebar.sessionsProjectsChanged() }
+                split.macWorkspaceBar.sync()
+            }
+            #endif
+        }
+    }
+
     /// Tab badges count unread bots and unread listed sessions (never messages: `message_count` includes tool rows;
     /// hidden background runs excluded, spec 02 §9.3).
     func updateBadges() {
@@ -626,14 +647,16 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
             (bots, sessions, needsYou) = (forced[0], forced[1], 0)
         }
         #endif
-        controller(for: .bots)?.tabBarItem.badgeValue = BadgeMath.backTitle(bots)
+        let botsBadge = BadgeMath.backTitle(bots)
+        if let botsItem = controller(for: .bots)?.tabBarItem, botsItem.badgeValue != botsBadge {
+            botsItem.badgeValue = botsBadge
+        }
         let sessionsItem = controller(for: .sessions)?.tabBarItem
-        if needsYou > 0 {
-            sessionsItem?.badgeValue = BadgeMath.backTitle(needsYou)
-            sessionsItem?.badgeColor = HQPalette.orange
-        } else {
-            sessionsItem?.badgeValue = BadgeMath.backTitle(sessions)
-            sessionsItem?.badgeColor = nil
+        let nextSessionsBadge = needsYou > 0 ? BadgeMath.backTitle(needsYou) : BadgeMath.backTitle(sessions)
+        let nextSessionsColor: UIColor? = needsYou > 0 ? HQPalette.orange : nil
+        if let sessionsItem {
+            if sessionsItem.badgeValue != nextSessionsBadge { sessionsItem.badgeValue = nextSessionsBadge }
+            if sessionsItem.badgeColor != nextSessionsColor { sessionsItem.badgeColor = nextSessionsColor }
         }
         badgeOverlay?.refresh()
         setBackCount(bots + sessions)
@@ -918,9 +941,18 @@ enum TabIcons {
     /// The parts of a running icon (`jobsRunning` or a redrawn still), nil for any other image.
     static func spinner(of image: UIImage?) -> Spinner? { image.flatMap { spinners.object(forKey: $0)?.spinner } }
 
+    private struct JobsSpinnerKey: Hashable {
+        let pointSize: Int
+        let weight: Int
+        let systemBar: Bool
+    }
+    private static var jobsSpinnerCache: [JobsSpinnerKey: Spinner] = [:]
+
     /// The calendar with its clock cut out, and where the ring goes. `systemBar`: drawn to sit where the system tab bar
     /// puts the idle symbol.
     static func jobsSpinner(pointSize: CGFloat, weight: UIImage.SymbolWeight = .regular, systemBar: Bool = false) -> Spinner {
+        let key = JobsSpinnerKey(pointSize: Int((pointSize * 10).rounded()), weight: weight.rawValue, systemBar: systemBar)
+        if let hit = jobsSpinnerCache[key] { return hit }
         let (base, origin, size) = jobsCanvas(pointSize: pointSize, weight: weight, systemBar: systemBar)
         // The clock badge in the symbol's own drawing (measured at 120 pt: centre 77 % across, 68 % down, radius 19 %
         // of the height, cut 23 %).
@@ -934,6 +966,7 @@ enum TabIcons {
         }.withRenderingMode(.alwaysTemplate)
         let spinner = Spinner(still: still, centre: centre, radius: radius, line: max(1.5, radius * 0.42))
         spinners.setObject(SpinnerBox(spinner), forKey: still)
+        jobsSpinnerCache[key] = spinner
         return spinner
     }
 

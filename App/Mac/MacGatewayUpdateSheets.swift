@@ -238,7 +238,8 @@ struct MacAddOnUpdateView: View {
             if update.offersRestartChoice { restartChooser }
             Spacer()
             push("Not Now", id: "addon-update.close") { update.close() }
-            push(update.setUp ? "Set Up" : "Update", id: "addon-update.go", prominent: true) { update.confirm() }
+            let goTitle = update.setUp ? "Set Up" : (update.pluginRun && update.plugins.count > 1 ? "Update All" : "Update")
+            push(goTitle, id: "addon-update.go", prominent: true) { update.confirm() }
         case .working:
             if let started = update.steps.first?.started { MacUpdateElapsed(since: started) }
             Spacer()

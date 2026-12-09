@@ -309,7 +309,7 @@ struct MessageAlertCardsTests {
             (720, .large),
         ] {
             let layout = MessageAlertCardLayout.make(card, gap: 6, width: width, category: category)
-            #expect(layout.height > 120)
+            #expect(layout.height > 100)
             guard case .prompt(let p) = layout.content, let g = p.alert, let cardFrame = p.cardFrame else {
                 Issue.record("Expected prompt alert layout")
                 return
@@ -317,10 +317,11 @@ struct MessageAlertCardsTests {
             #expect(cardFrame.width > 0 && cardFrame.height > 0)
             #expect(cardFrame.maxY < layout.height)
             #expect(g.brandFrame != nil)
-            #expect(g.avatar != nil)
             #expect(g.accentBar != nil)
-            #expect(g.chips.count == 1)
-            #expect(g.reactionPills.count == 2)
+            // [quiet-card] files and reactions are one grey line of words, not chips and pills.
+            #expect(g.foot == MessageAlertCardLayout.footLine(alert))
+            #expect(!g.foot.isEmpty && alert.attachments.allSatisfy { g.foot.contains($0.name) })
+            #expect(alert.reactions.allSatisfy { g.foot.contains($0.label) })
             #expect(g.threadToggle != nil)
             #expect(g.buttons.count == 2)
             #expect(!p.accessibility.isEmpty)
@@ -698,9 +699,8 @@ struct MessageAlertCardsTests {
             Issue.record("Expected sentry layout")
             return
         }
-        #expect(sg.railTone == .critical)
         #expect(sg.badgeSeverity == .critical)
-        #expect(sg.metaPills.count == 2)
+        #expect(sentry.meta.count == 2 && sentry.meta.allSatisfy { sg.foot.contains($0.value) })
         #expect(sg.actionTitle == "Investigate")
         #expect(sg.buttons.count == 2)
 
@@ -737,7 +737,7 @@ struct MessageAlertCardsTests {
             return
         }
         #expect(rg.buttons.isEmpty)
-        #expect(roLayout.height > 80)
+        #expect(roLayout.height > 60)
     }
 
     // MARK: Add-on Handshake
@@ -754,5 +754,72 @@ struct MessageAlertCardsTests {
         #expect(MessageAlertCards.wholeArgsText(name: "calendar_alert", args: slackArgs) != nil)
         #expect(MessageAlertCards.wholeArgsText(name: "incident_alert", args: slackArgs) != nil)
         #expect(MessageAlertCards.wholeArgsText(name: "terminal", args: slackArgs) == nil)
+    }
+
+    /// [quiet-card] The action words with no link (Investigate, Thread, More) stack rather than run past a narrow card,
+    /// and the stack reads in the order VoiceOver walks it: action, thread, more, then the link.
+    @Test func quietCardActionsStayInsideNarrowCards() throws {
+        let long = String(repeating: "Checkout latency is climbing on every region and the queue keeps growing. ", count: 12)
+        var args: [String: JSONValue] = [
+            "app": .string("Sentry"), "badge": .string("Incident"), "title": .string("Checkout latency"),
+            "body": .string(long),
+            "thread": .array((1...12).map { .object(["from": .string("Otto"), "text": .string("Earlier note \($0)")]) }),
+        ]
+        for withLink in [false, true] {
+            if withLink { args["url"] = .string("https://example.com/issues/1") }
+            let alert = try #require(MessageAlertCards.parse(toolCall(args, name: "incident_alert")))
+            for (width, category): (CGFloat, UIContentSizeCategory) in [
+                (280, .extraExtraExtraLarge), (320, .extraExtraExtraLarge), (320, .large), (375, .large),
+                (320, .accessibilityExtraExtraExtraLarge),
+            ] {
+                let layout = MessageAlertCardLayout.make(MessageAlertCardRow(alert: alert, rowId: "q1|alertc1", messageId: "q1"),
+                                                         gap: 6, width: width, category: category)
+                guard case .prompt(let p) = layout.content, let g = p.alert, let card = p.cardFrame else {
+                    Issue.record("Expected prompt alert layout")
+                    return
+                }
+                let reply = g.buttons.first { $0.0 == .reply }?.1
+                let open = g.buttons.first { $0.0 == .openLink }?.1
+                let hits = [reply, g.threadToggle, g.bodyToggle, open].compactMap { $0 }
+                #expect(hits.count == (withLink ? 4 : 3))
+                for (i, rect) in hits.enumerated() {
+                    #expect(rect.minX >= card.minX && rect.maxX <= card.maxX + 0.5 && rect.maxY <= card.maxY + 0.5,
+                            "Tap target leaves the card at w=\(width) cat=\(category.rawValue) link=\(withLink)")
+                    for other in hits[(i + 1)...] { #expect(!rect.intersects(other)) }
+                }
+                if g.stacked {
+                    for (upper, lower) in zip(hits, hits.dropFirst()) { #expect(upper.minY < lower.minY) }
+                }
+                for placed in p.texts { #expect(placed.frame.maxX <= card.maxX + 0.5) }
+            }
+        }
+    }
+
+    /// [quiet-card] A source line too long for one line drops grey details, never the badge word, and keeps each
+    /// part's own style (the shared clamp used to give a cut line the first character's style).
+    @Test func quietCardSourceLineKeepsItsBadgeAndStyles() throws {
+        let alert = try #require(MessageAlertCards.parse(toolCall([
+            "app": .string("Sentry"), "workspace": .string("Production West Coast Cluster"),
+            "where": .string("ios-gateway-background-sync"), "when": .string("3m ago"), "badge": .string("Incident"),
+            "body": .string("Spike started right after the rollout."),
+        ], name: "incident_alert")))
+        let layout = MessageAlertCardLayout.make(MessageAlertCardRow(alert: alert, rowId: "h1|alertc1", messageId: "h1"),
+                                                 gap: 6, width: 375, category: .large)
+        guard case .prompt(let p) = layout.content else { Issue.record("Expected prompt alert layout"); return }
+        let head = try #require(p.texts.first?.text.text)
+        #expect(head.string.contains("Incident"))
+        var fonts = Set<UIFont>()
+        head.enumerateAttribute(.font, in: NSRange(location: 0, length: head.length)) { value, _, _ in
+            if let font = value as? UIFont { fonts.insert(font) }
+        }
+        #expect(fonts.count >= 2)
+
+        // The shared clamp keeps run styles when it cuts.
+        let mixed = NSMutableAttributedString(string: "Bold start ", attributes: [.font: UIFont.boldSystemFont(ofSize: 15)])
+        mixed.append(NSAttributedString(string: String(repeating: "plain words go on and on ", count: 8),
+                                        attributes: [.font: UIFont.systemFont(ofSize: 15)]))
+        let (cut, wasCut) = PromptLayout.clamped(mixed, width: 200, maxLines: 2)
+        #expect(wasCut && cut.text.string.hasSuffix("…") && !cut.text.string.hasSuffix(" …"))
+        #expect(cut.text.attribute(.font, at: cut.text.length - 2, effectiveRange: nil) as? UIFont == UIFont.systemFont(ofSize: 15))
     }
 }

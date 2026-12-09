@@ -289,12 +289,13 @@ final class MacWorkspaceBar: UIView {
     }
 
     func sync() {
-        guard split != nil, tabs != nil else { return }
+        guard split != nil, let tabs else { return }
         loadPersistedTabsIfNeeded()
         syncListToggle()
         seedDemoTabsIfNeeded()
-        recordCurrentDestinationIfNeeded()
-        let rebuilt = rebuildTabStrip()
+        let lookup = buildTabLookup(tabs: tabs)
+        recordCurrentDestinationIfNeeded(lookup: lookup)
+        let rebuilt = rebuildTabStrip(lookup: lookup)
         let activeId = shownItems.first(where: \.isActive)?.id
         if activeId != lastActiveTabId {
             lastActiveTabId = activeId
@@ -302,6 +303,42 @@ final class MacWorkspaceBar: UIView {
         }
         updateHistoryButtons()
         if rebuilt { recolor() }
+    }
+
+    private struct TabLookup {
+        let sessionsById: [String: SessionSummary]
+        let botsById: [String: Bot]
+        let hasBotTabs: Bool
+    }
+
+    private func buildTabLookup(tabs: MainTabController) -> TabLookup {
+        let openTabs = tabList.tabs
+        guard !openTabs.isEmpty else { return TabLookup(sessionsById: [:], botsById: [:], hasBotTabs: false) }
+        var needSessionIds: Set<String> = []
+        var needBotIds: Set<String> = []
+        for t in openTabs {
+            switch t.kind {
+            case .session: needSessionIds.insert(t.id)
+            case .bot: needBotIds.insert(t.id)
+            }
+        }
+        var sessionsById: [String: SessionSummary] = [:]
+        if !needSessionIds.isEmpty {
+            sessionsById.reserveCapacity(needSessionIds.count)
+            for s in tabs.services.sessions where needSessionIds.contains(s.id) && sessionsById[s.id] == nil {
+                sessionsById[s.id] = s
+                if sessionsById.count == needSessionIds.count { break }
+            }
+        }
+        var botsById: [String: Bot] = [:]
+        if !needBotIds.isEmpty {
+            botsById.reserveCapacity(needBotIds.count)
+            for b in tabs.services.bots where needBotIds.contains(b.id) && botsById[b.id] == nil {
+                botsById[b.id] = b
+                if botsById.count == needBotIds.count { break }
+            }
+        }
+        return TabLookup(sessionsById: sessionsById, botsById: botsById, hasBotTabs: !needBotIds.isEmpty)
     }
 
     private func loadPersistedTabsIfNeeded() {
@@ -403,8 +440,9 @@ final class MacWorkspaceBar: UIView {
         return nil
     }
 
-    private func recordCurrentDestinationIfNeeded() {
+    private func recordCurrentDestinationIfNeeded(lookup: TabLookup? = nil) {
         guard let dest = currentDestination(), let tabs else { return }
+        let lookup = lookup ?? buildTabLookup(tabs: tabs)
         var changed = false
 
         // Ensure an opened bot/session stays in the strip (appended on the right, no eviction cap).
@@ -431,31 +469,13 @@ final class MacWorkspaceBar: UIView {
         // Refresh titles for already-open tabs when live session/bot names arrive or are renamed.
         let openTabs = tabList.tabs
         if !openTabs.isEmpty {
-            let needSessionIds = Set(openTabs.compactMap { $0.kind == .session ? $0.id : nil })
-            let needBotIds = Set(openTabs.compactMap { $0.kind == .bot ? $0.id : nil })
-            var sessionsById: [String: SessionSummary] = [:]
-            if !needSessionIds.isEmpty {
-                sessionsById.reserveCapacity(needSessionIds.count)
-                for s in tabs.services.sessions where needSessionIds.contains(s.id) && sessionsById[s.id] == nil {
-                    sessionsById[s.id] = s
-                    if sessionsById.count == needSessionIds.count { break }
-                }
-            }
-            var botsById: [String: Bot] = [:]
-            if !needBotIds.isEmpty {
-                botsById.reserveCapacity(needBotIds.count)
-                for b in tabs.services.bots where needBotIds.contains(b.id) && botsById[b.id] == nil {
-                    botsById[b.id] = b
-                    if botsById.count == needBotIds.count { break }
-                }
-            }
             for record in openTabs {
                 switch record.kind {
                 case .session:
-                    if let s = sessionsById[record.id],
+                    if let s = lookup.sessionsById[record.id],
                        tabList.updateTitle(tabId: record.tabId, title: SessionRowView.title(s)) { changed = true }
                 case .bot:
-                    if let b = botsById[record.id],
+                    if let b = lookup.botsById[record.id],
                        tabList.updateTitle(tabId: record.tabId, title: b.name) { changed = true }
                 }
             }
@@ -474,38 +494,23 @@ final class MacWorkspaceBar: UIView {
     }
 
     @discardableResult
-    private func rebuildTabStrip() -> Bool {
+    private func rebuildTabStrip(lookup: TabLookup? = nil) -> Bool {
         guard let tabs else { return false }
         if dragState != nil || settlingDrag {
             needsRebuildAfterDrag = true
             return false
         }
+        let lookup = lookup ?? buildTabLookup(tabs: tabs)
         let inSettings = split?.isShowingMacSettings == true
         let current = inSettings ? nil : currentDestination()
 
         // Only open chats and sessions appear as tabs on the top bar; the sidebar owns switching sections.
         let openTabs = tabList.tabs
-        let needSessionIds = Set(openTabs.compactMap { $0.kind == .session ? $0.id : nil })
-        let needBotIds = Set(openTabs.compactMap { $0.kind == .bot ? $0.id : nil })
-        var sessionsById: [String: SessionSummary] = [:]
-        if !needSessionIds.isEmpty {
-            sessionsById.reserveCapacity(needSessionIds.count)
-            for s in tabs.services.sessions where needSessionIds.contains(s.id) && sessionsById[s.id] == nil {
-                sessionsById[s.id] = s
-                if sessionsById.count == needSessionIds.count { break }
-            }
-        }
-        var botsById: [String: Bot] = [:]
-        if !needBotIds.isEmpty {
-            botsById.reserveCapacity(needBotIds.count)
-            for b in tabs.services.bots where needBotIds.contains(b.id) && botsById[b.id] == nil {
-                botsById[b.id] = b
-                if botsById.count == needBotIds.count { break }
-            }
-        }
+        let sessionsById = lookup.sessionsById
+        let botsById = lookup.botsById
         var displayItems: [TabItem] = []
         displayItems.reserveCapacity(openTabs.count)
-        let botIcon: UIImage? = needBotIds.isEmpty ? nil : TabIcons.bot(pointSize: (13.5 * MacSidebar.chrome).rounded(), line: 0.08)
+        let botIcon: UIImage? = lookup.hasBotTabs ? TabIcons.bot(pointSize: (13.5 * MacSidebar.chrome).rounded(), line: 0.08) : nil
 
         for record in openTabs {
             let dest = destination(for: record)
@@ -516,14 +521,14 @@ final class MacWorkspaceBar: UIView {
             var customIcon: UIImage?
             switch record.kind {
             case .session:
-                if let s = sessionsById[record.id] {
+                if let s = sessionsById[record.id] ?? tabs.services.sessions.first(where: { $0.id == record.id }) {
                     title = SessionRowView.title(s)
                     working = s.isRunning || s.status == .working
                     unread = s.unread
                 }
                 iconName = working ? nil : "bubble.left"
             case .bot:
-                if let b = botsById[record.id] {
+                if let b = botsById[record.id] ?? tabs.services.bots.first(where: { $0.id == record.id }) {
                     title = b.name
                     working = b.isWorking
                     unread = b.unread
@@ -1100,11 +1105,12 @@ final class MacWorkspaceBar: UIView {
 
     private func startDragAutoScroll() {
         stopDragAutoScroll()
-        let proxy = DisplayLinkProxy { [weak self] link in
-            self?.stepDragAutoScroll(link)
+        let proxy = HQDisplayLinkProxy(owner: self) { bar, link in
+            bar.stepDragAutoScroll(link)
         }
         // motion-ok: edge auto-scroll tracks the pointer while dragging a tab past the visible edge.
-        let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick(_:)))
+        let link = CADisplayLink(target: proxy, selector: #selector(HQDisplayLinkProxy.tick(_:)))
+        link.preferredFrameRateRange = HQMotion.interactiveFrameRate
         link.add(to: .main, forMode: .common)
         autoScrollLink = link
     }

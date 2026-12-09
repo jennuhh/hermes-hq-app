@@ -55,6 +55,7 @@ final class DictationRow: UIView {
         dot.layer.shadowOpacity = 0.9
         dot.layer.shadowRadius = 4
         dot.layer.shadowOffset = .zero
+        dot.layer.shadowPath = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: dp(8), height: dp(8)), transform: nil)
         spinner.hidesWhenStopped = true
         title.textColor = ChatPalette.label
         title.lineBreakMode = .byTruncatingTail

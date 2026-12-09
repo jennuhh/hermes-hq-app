@@ -28,6 +28,7 @@ final class BotChatsPanel: UIViewController, UITableViewDataSource, UITableViewD
         var working = false
         var unread = false
         var current = false
+        var chatIndex: Int = 0
     }
 
     private weak var screen: ChatViewController?
@@ -35,6 +36,9 @@ final class BotChatsPanel: UIViewController, UITableViewDataSource, UITableViewD
     private let table = UITableView(frame: .zero, style: .plain)
     private var rows: [Row] = []
     private var watches: [NSObjectProtocol] = []
+    private var reloadScheduled = false
+    private var pendingForceReload = false
+    private var dirtyWhileHidden = false
     /// [spring-drop] Files dragged in from the Finder: a chat's row held under them opens it in the other's place; let
     /// go there, they go into its tray (the lit row's: into the chat beside the panel).
     private lazy var fileDrop: SessionFileDrop = {
@@ -97,7 +101,7 @@ final class BotChatsPanel: UIViewController, UITableViewDataSource, UITableViewD
         for name in [SessionStrip.listChanged, Theme.didChange] {
             let force = name == Theme.didChange
             watches.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.reload(force: force) }
+                MainActor.assumeIsolated { self?.scheduleReload(force: force) }
             })
         }
         reload(force: true)
@@ -105,7 +109,28 @@ final class BotChatsPanel: UIViewController, UITableViewDataSource, UITableViewD
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        reload(force: false)
+        let force = pendingForceReload
+        pendingForceReload = false
+        dirtyWhileHidden = false
+        reload(force: force)
+    }
+
+    private func scheduleReload(force: Bool) {
+        if force { pendingForceReload = true }
+        guard isViewLoaded, view.window != nil else {
+            dirtyWhileHidden = true
+            return
+        }
+        guard !reloadScheduled else { return }
+        reloadScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.reloadScheduled = false
+            let runForce = self.pendingForceReload
+            self.pendingForceReload = false
+            self.dirtyWhileHidden = false
+            self.reload(force: runForce)
+        }
     }
 
     /// While the list is on show the chats are read at the on-screen pace (`AppModel.setChatList`).
@@ -147,6 +172,7 @@ final class BotChatsPanel: UIViewController, UITableViewDataSource, UITableViewD
         }
         out.append(Row(kind: .newChat, id: "", title: "New Chat"))
         let chats = SessionStripRules.chats(bot: bot, sessions: app.sessionsOutsideKeptProjects(keeping: currentId), profile: profile)
+        var chatIndex = 0
         for group in SessionStripRules.groups(chats) {
             out.append(Row(kind: .header, id: group.title, title: group.title))
             for chat in group.chats {
@@ -158,7 +184,9 @@ final class BotChatsPanel: UIViewController, UITableViewDataSource, UITableViewD
                 let detail = needsInput ? "Needs Your Input" : working ? (chat.step ?? "Working…") : unread ? said : ""
                 let title = SessionRowView.title(chat)
                 out.append(Row(kind: .chat, id: chat.id, title: title, detail: detail, time: working ? "" : ListTime.string(chat.lastActive),
-                               tip: said.isEmpty ? title : title + "\n" + said, needsInput: needsInput, working: working, unread: unread, current: current))
+                               tip: said.isEmpty ? title : title + "\n" + said, needsInput: needsInput, working: working, unread: unread, current: current,
+                               chatIndex: chatIndex))
+                chatIndex += 1
             }
         }
         return out
@@ -176,7 +204,7 @@ final class BotChatsPanel: UIViewController, UITableViewDataSource, UITableViewD
         case .header: cell.accessibilityIdentifier = "mac.inspector.chats.group.\(row.title.lowercased())"
         case .botChat: cell.accessibilityIdentifier = "mac.inspector.chats.bot"
         case .newChat: cell.accessibilityIdentifier = "mac.inspector.chats.new"
-        case .chat: cell.accessibilityIdentifier = "mac.inspector.chats.chat.\(rows[..<indexPath.row].filter { $0.kind == .chat }.count)"
+        case .chat: cell.accessibilityIdentifier = "mac.inspector.chats.chat.\(row.chatIndex)"
         }
         return cell
     }

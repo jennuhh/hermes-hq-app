@@ -456,9 +456,10 @@ final class SessionStore {
     /// gateway's orders instead of sending this empty copy.
     @ObservationIgnored private(set) var syncStartedEmpty = false
     // Internal for the row actions (SessionStore+Actions.swift).
-    @ObservationIgnored var recents: [SidebarSessionRow] = []
+    @ObservationIgnored var recents: [SidebarSessionRow] = [] { didSet { _recentPool = nil } }
     /// All-history unread rows from the optional HQ endpoint, separate from the recent page.
-    @ObservationIgnored var unreadRows: [SidebarSessionRow] = []
+    @ObservationIgnored var unreadRows: [SidebarSessionRow] = [] { didSet { _recentPool = nil } }
+    @ObservationIgnored private var _recentPool: [SidebarSessionRow]?
     @ObservationIgnored var unreadCapability: Bool?
     @ObservationIgnored var unreadCapabilityAt: ContinuousClock.Instant?
     @ObservationIgnored var cron: [SidebarSessionRow] = []
@@ -1259,8 +1260,17 @@ final class SessionStore {
 
     /// Profile-qualified union, shared by badges, filters and read-state actions.
     var recentPool: [SidebarSessionRow] {
-        let known = Set(recents.map { Self.writeKey(id: $0.id, profile: $0.profile) })
-        return recents + unreadRows.filter { !known.contains(Self.writeKey(id: $0.id, profile: $0.profile)) }
+        if let cached = _recentPool { return cached }
+        guard !unreadRows.isEmpty else {
+            _recentPool = recents
+            return recents
+        }
+        var known = Set<String>()
+        known.reserveCapacity(recents.count)
+        for row in recents { known.insert(Self.writeKey(id: row.id, profile: row.profile)) }
+        let merged = recents + unreadRows.filter { !known.contains(Self.writeKey(id: $0.id, profile: $0.profile)) }
+        _recentPool = merged
+        return merged
     }
 
     func listedRow(id: String, profile: String) -> SidebarSessionRow? {
@@ -1372,6 +1382,20 @@ final class SessionStore {
         readTask(probeFirst: false)
     }
 
+    @concurrent nonisolated private static func decodeUnreadStatus(_ data: Data) async throws -> Bool {
+        try JSONValue.parseFast(data)["sessionUnread"]?.bool == true
+    }
+
+    @concurrent nonisolated private static func decodeUnreadPage(_ data: Data) async throws -> (rows: [SidebarSessionRow], count: Int, hasMore: Bool) {
+        let json = try JSONValue.parseFast(data)
+        guard let page = json["sessions"]?.array, let count = json["count"]?.int, count >= 0 else {
+            throw SidebarPayload.DecodeError.notASidebar
+        }
+        let parsed = page.compactMap(SidebarSessionRow.init(json:))
+        guard parsed.count == page.count else { throw SidebarPayload.DecodeError.notASidebar }
+        return (parsed, count, json["has_more"]?.bool == true)
+    }
+
     /// Refresh even when the sidebar's limit-1 probe matches: an old chat's read mark may
     /// change without moving that probe. Missing capability preserves the legacy page-only path.
     func refreshUnreadMembership() async {
@@ -1379,7 +1403,7 @@ final class SessionStore {
         do {
             if unreadCapability == nil || unreadCapabilityAt.map({ began - $0 >= .seconds(600) }) == true {
                 let data = try await client.rest("GET", PushPolicy.route + "/status", query: [], body: nil)
-                unreadCapability = try JSONValue.parse(data)["sessionUnread"]?.bool == true
+                unreadCapability = try await Self.decodeUnreadStatus(data)
                 unreadCapabilityAt = began
             }
             guard unreadCapability == true else {
@@ -1393,19 +1417,14 @@ final class SessionStore {
                     URLQueryItem(name: "profile", value: allBots ? "all" : routingProfile),
                     URLQueryItem(name: "exclude_sources", value: Self.recentsExclude),
                     URLQueryItem(name: "offset", value: String(offset)), URLQueryItem(name: "limit", value: "200")], body: nil)
-                let json = try JSONValue.parse(data)
-                guard let page = json["sessions"]?.array, let count = json["count"]?.int, count >= 0 else {
-                    throw SidebarPayload.DecodeError.notASidebar
-                }
-                let parsed = page.compactMap(SidebarSessionRow.init(json:))
-                guard parsed.count == page.count else { throw SidebarPayload.DecodeError.notASidebar }
-                rows += parsed
-                offset += page.count
-                if json["has_more"]?.bool != true {
-                    guard offset == count else { throw SidebarPayload.DecodeError.notASidebar }
+                let decoded = try await Self.decodeUnreadPage(data)
+                rows += decoded.rows
+                offset += decoded.rows.count
+                if !decoded.hasMore {
+                    guard offset == decoded.count else { throw SidebarPayload.DecodeError.notASidebar }
                     break
                 }
-                guard !page.isEmpty, offset < count, !Task.isCancelled else { throw CancellationError() }
+                guard !decoded.rows.isEmpty, offset < decoded.count, !Task.isCancelled else { throw CancellationError() }
             }
             guard !stopped, !Task.isCancelled else { return }
             var keys = Set<String>()
@@ -1420,18 +1439,26 @@ final class SessionStore {
             }
             let priorUnread = Dictionary((recents + unreadRows).map { (Self.writeKey(id: $0.id, profile: $0.profile), $0) },
                                          uniquingKeysWith: { first, _ in first })
+            var changed = unreadRows != rows
             unreadRows = rows
             // Reconcile loaded rows too when a read elsewhere did not move the newest row.
             for i in recents.indices where recents[i].sharesReads && recents[i].archived != true && !SessionRules.isBotChat(recents[i]) {
                 let key = Self.writeKey(id: recents[i].id, profile: recents[i].profile)
                 if let write = unreadWrites[key], write.ackAt.map({ began < $0 }) ?? true { continue }
-                recents[i].unread = keys.contains(key)
+                let nextUnread = keys.contains(key)
+                if recents[i].unread != nextUnread {
+                    recents[i].unread = nextUnread
+                    changed = true
+                }
             }
-            if device.unread.absorbGatewayReads(rows, previous: priorUnread) { persistState() }
-            rebuild()
+            if device.unread.absorbGatewayReads(rows, previous: priorUnread) {
+                persistState()
+                changed = true
+            }
+            if changed { rebuild() }
         } catch let error as HTTPError where error.status == 404 || error.status == 501 {
             unreadCapability = false; unreadCapabilityAt = began
-            unreadRows = []; rebuild()
+            if !unreadRows.isEmpty { unreadRows = []; rebuild() }
         } catch {
             // An unavailable or partial scan is not an authoritative empty set.
         }

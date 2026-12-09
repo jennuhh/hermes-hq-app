@@ -23,9 +23,21 @@ nonisolated enum MainTrail {
         fileprivate let signpost: OSSignpostIntervalState
     }
 
+    private struct RawSpan: Sendable {
+        var name: StaticString
+        var begun: TimeInterval
+        var ended: TimeInterval?
+
+        func toSpan() -> Span {
+            Span(name: "\(name)", begun: begun, ended: ended)
+        }
+    }
+
     private struct State {
-        var open: [Int: Span] = [:]
-        var done: [Span] = []
+        var open: [Int: RawSpan] = [:]
+        /// Fixed-capacity ring buffer of the last `keep` completed spans (avoids O(N) `removeFirst()` shifts).
+        var done: [RawSpan] = []
+        var doneWrite = 0
         var next = 0
         var facts: [String: (value: String, at: TimeInterval, aged: Bool)] = [:]
     }
@@ -40,7 +52,7 @@ nonisolated enum MainTrail {
         let signpost = poster.beginInterval(name, id: poster.makeSignpostID())
         let id = state.withLock { s in
             s.next &+= 1
-            s.open[s.next] = Span(name: "\(name)", begun: time)
+            s.open[s.next] = RawSpan(name: name, begun: time, ended: nil)
             return s.next
         }
         return Token(id: id, name: name, signpost: signpost)
@@ -51,8 +63,12 @@ nonisolated enum MainTrail {
         state.withLock { s in
             guard var span = s.open.removeValue(forKey: token.id) else { return }
             span.ended = time
-            s.done.append(span)
-            if s.done.count > keep { s.done.removeFirst(s.done.count - keep) }
+            if s.done.count < keep {
+                s.done.append(span)
+            } else {
+                s.done[s.doneWrite] = span
+                s.doneWrite = (s.doneWrite + 1) % keep
+            }
         }
     }
 
@@ -74,7 +90,18 @@ nonisolated enum MainTrail {
     /// The spans that overlapped `from…to` (uptime seconds), the longest overlap first: "chat.apply 1650ms",
     /// "chat.flush×3 40ms", "browser.frame 1700ms open". Spans of one name are summed.
     static func during(from: TimeInterval, to: TimeInterval) -> String {
-        let spans = state.withLock { s in s.done + s.open.values.sorted { $0.begun < $1.begun } }
+        let spans: [Span] = state.withLock { s in
+            var ordered: [Span] = []
+            ordered.reserveCapacity(s.done.count + s.open.count)
+            if s.done.count == keep && s.doneWrite > 0 {
+                for raw in s.done[s.doneWrite...] { ordered.append(raw.toSpan()) }
+                for raw in s.done[..<s.doneWrite] { ordered.append(raw.toSpan()) }
+            } else {
+                for raw in s.done { ordered.append(raw.toSpan()) }
+            }
+            for raw in s.open.values.sorted(by: { $0.begun < $1.begun }) { ordered.append(raw.toSpan()) }
+            return ordered
+        }
         return summary(spans, from: from, to: to)
     }
 

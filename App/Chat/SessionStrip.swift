@@ -618,12 +618,26 @@ extension SessionStripRules {
         }
     }
 
+    private struct FaceMarkKey: Hashable {
+        let faceID: ObjectIdentifier
+        let status: SessionStripLeadingMark.Status?
+        let slotSide: Int
+        let dark: Bool
+        let scale: Int
+        let themeGen: Int
+    }
+    private static var faceMarkCache: [FaceMarkKey: UIImage] = [:]
+
     /// [strip-quiet-chips] The bot's face at `slotSide`, a status dot cut into its lower trailing corner while live.
-    /// Not cached: the face can change any time (a new photo), and there is one Bot Chat tab per strip.
+    /// Keyed by image identity so new photos invalidate automatically while repeated strip reloads avoid re-rendering.
     private static func faceMark(_ face: UIImage, status: SessionStripLeadingMark.Status?, slotSide: CGFloat,
                                  traits: UITraitCollection, format: UIGraphicsImageRendererFormat) -> UIImage {
+        let key = FaceMarkKey(faceID: ObjectIdentifier(face), status: status, slotSide: Int((slotSide * 2).rounded()),
+                              dark: traits.userInterfaceStyle == .dark, scale: Int((format.scale * 2).rounded()),
+                              themeGen: ThemeTable.generation)
+        if let hit = faceMarkCache[key] { return hit }
         let canvas = CGSize(width: slotSide, height: slotSide)
-        return UIGraphicsImageRenderer(size: canvas, format: format).image { ctx in
+        let rendered = UIGraphicsImageRenderer(size: canvas, format: format).image { ctx in
             face.draw(in: CGRect(origin: .zero, size: canvas))
             guard let status else { return }
             let badgeColor = (status == .working ? workingColor : unreadColor).resolvedColor(with: traits)
@@ -636,6 +650,9 @@ extension SessionStripRules {
             badgeColor.setFill()
             UIBezierPath(ovalIn: badgeRect).fill()
         }.withRenderingMode(.alwaysOriginal)
+        if faceMarkCache.count >= 64 { faceMarkCache.removeAll(keepingCapacity: true) }
+        faceMarkCache[key] = rendered
+        return rendered
     }
 }
 
@@ -660,9 +677,11 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     /// (`DesktopFrostView`). In the iOS look it is clear, as the bar is ([soft-chat-bar] 2026-11-28: the rows stop at the foot
     /// of the strip, `ChatViewController.macBarFoot`); `macIOSBand` is kept for `setTopBandShown`, which nothing turns on.
     private let macDesktopFrost = DesktopFrostView()
-    private let macIOSBand = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+    private let macIOSBand = UIVisualEffectView(effect: nil)
     private let macIOSVeil = UIView()
     private var topBandShown = false
+    private var reloadScheduled = false
+    private var reloadDeferredWhileHidden = false
     /// [bot-tabs-seamless] Whether this mobile strip currently has active chats to display, so `ChatViewController`
     /// keeps the unified translucent top banner across the navigation bar and strip in both Native and Hermes looks.
     private(set) var hasBanner = false
@@ -786,6 +805,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         appeared = true
+        reloadDeferredWhileHidden = false
         reload()
     }
 
@@ -1115,7 +1135,7 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
         let center = NotificationCenter.default
         for name in [SessionStrip.listChanged, SessionStripPref.didChange, TileMaker.changed, ArtifactPins.didChange] {
             watches.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.reload() }
+                MainActor.assumeIsolated { self?.scheduleReload() }
             })
         }
         watches.append(center.addObserver(forName: HQAccessibility.didChange, object: nil, queue: .main) { [weak self] _ in
@@ -1218,6 +1238,21 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
     }
 
     @objc private func scrolledByPerson() { personScrolled = true }
+
+    private func scheduleReload() {
+        guard isViewLoaded else { return }
+        if view.window == nil {
+            reloadDeferredWhileHidden = true
+            return
+        }
+        guard !reloadScheduled else { return }
+        reloadScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.reloadScheduled = false
+            self.reload()
+        }
+    }
 
     private func reload(animated: Bool = true) {
         guard let screen else { return }

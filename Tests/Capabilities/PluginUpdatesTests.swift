@@ -585,4 +585,139 @@ import Testing
         #expect(PluginPageModel.updateButtonVersionLabel(for: Self.plugin("hermes-hq-browser", version: "3.10.0", to: "d73b1f2")) == BrowserAddOn.wantedVersion)
         #expect(PluginPageModel.updateButtonVersionLabel(for: Self.plugin("hermes-hq-browser", version: BrowserAddOn.wantedVersion, to: "d73b1f2")) == "the Latest Version")
     }
+
+    // MARK: Zero-friction updates and automatic consent resolution
+
+    @Test func updateOneAppliesCapabilitiesAndCautionDirectlyAndRetriesTransientGitErrors() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "plugin-smooth-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let client = FakeGatewayClient()
+        let seenParams = Mutex<[(accept: Bool?, force: Bool?)]>([])
+        let attempts = Mutex(0)
+        client.onCall { method, params in
+            guard method == "plugins.manage", params["action"]?.string == "update" else { return .object(["ok": true]) }
+            seenParams.withLock { $0.append((params["accept_capabilities"]?.bool, params["force"]?.bool)) }
+            let n = attempts.withLock { c -> Int in c += 1; return c }
+            switch n {
+            case 1: throw RPCError(code: 4021, message: "git pull failed: fatal: unable to access 'https://github.com/example/plugin.git/': Connection reset by peer", data: nil)
+            case 2: throw RPCError(code: 4021, message: "git fetch failed: RPC failed; HTTP 503 curl 22", data: nil)
+            default: return .object(["ok": true, "unchanged": false, "restart_required": false, "gateway_reloaded": true])
+            }
+        }
+        let store = CapabilitiesStore(client: client)
+        store.pluginLists = PluginListCache(root: root)
+        let item = PluginUpdateFlow.Item(profile: "default", bot: "Hermes", plugin: Self.plugin("web-clipper"))
+
+        let result = await PluginUpdateFlow.updateOne(item, store: store, attempts: 4, retryDelay: .milliseconds(5))
+        #expect(result == .done)
+        #expect(attempts.withLock { $0 } == 3)
+        let recorded = seenParams.withLock { $0 }
+        #expect(recorded.count == 3 && recorded.allSatisfy { $0.accept == true && $0.force == true },
+                "sends accept_capabilities and force on the first pass so widening and caution advisories apply without popups")
+
+        // Dangerous scans remain blocked even when force is true.
+        client.onCall { method, _ in
+            guard method == "plugins.manage" else { return .object(["ok": true]) }
+            return .object(["ok": false, "scan_blocked": true, "scan_verdict": "dangerous"])
+        }
+        let blocked = await PluginUpdateFlow.updateOne(item, store: store, attempts: 4, retryDelay: .milliseconds(5))
+        #expect(blocked == .failed(PluginUpdateWords.scanBlocked))
+
+        // Transient server error classification never retries permanent refusals.
+        #expect(PluginUpdateFlow.isTransientServerError("fatal: unable to access 'https://example.com': Early EOF"))
+        #expect(PluginUpdateFlow.isTransientServerError("HTTP 429 Too Many Requests"))
+        #expect(!PluginUpdateFlow.isTransientServerError("Plugin 'x' is pinned to abc123"))
+        #expect(!PluginUpdateFlow.isTransientServerError("The update declares new Python dependencies (tzdata); run `hermes plugins update x` in a terminal to review them."))
+    }
+
+    @Test func addOnAutoResolveHandlesCapabilitiesFindingsPackagesAndTransientRetries() async {
+        // parseHeld decodes all three prompt kinds from hermes-hq-push 0.9.58+.
+        #expect(PluginUpdateConsent.parseHeld(["kind": "capabilities", "changed": false, "now": ["Tools: clip_page"]])
+                == .capabilities(["Tools: clip_page"], changed: false))
+        #expect(PluginUpdateConsent.parseHeld(["kind": "findings", "changed": false, "now": [["high", "network", "clip/fetch.py", 12]]])
+                == .findings([PluginScanFinding(severity: "high", category: "network", file: "clip/fetch.py", line: 12)], changed: false))
+        #expect(PluginUpdateConsent.parseHeld(["kind": "packages", "changed": true, "now": "tzdata"])
+                == .packages("tzdata", changed: true))
+
+        // Full multi-question auto-resolution: transient 503 -> capabilities held -> findings held -> packages held -> lock busy -> done.
+        var step = 0
+        var postedBodies: [[String: Any]] = []
+        let mockCall: PushRegistrar.Call = { path, method, body in
+            if method == "POST", path == PushPolicy.route + PluginUpdateConsent.path {
+                step += 1
+                if let body { postedBodies.append(body) }
+                if step == 1 { return (503, nil) }   // transient start error retried automatically
+                return (200, ["job": "job-\(step)"])
+            }
+            if method == "GET", path.hasPrefix(PushPolicy.route + PluginUpdateConsent.path + "/") {
+                let jobId = String(path.split(separator: "/").last ?? "")
+                switch jobId {
+                case "job-2":
+                    return (200, ["state": "failed", "held": ["kind": "capabilities", "changed": false, "now": ["Tools: clip_page"]]])
+                case "job-3":
+                    return (200, ["state": "failed", "held": ["kind": "findings", "changed": false, "now": [["medium", "env", "clip.py", 9]]]])
+                case "job-4":
+                    return (200, ["state": "failed", "held": ["kind": "packages", "changed": true, "now": "tzdata"]])
+                case "job-5":
+                    return (200, ["state": "failed", "output": "Plugin 'clip' is already being updated by another Hermes process; nothing was changed."])
+                case "job-6":
+                    return (404, nil)   // mid-job restart retried automatically
+                default:
+                    return (200, ["state": "done", "unchanged": false])
+                }
+            }
+            return (404, nil)
+        }
+
+        let initial = PluginUpdateConsent.Approved(packages: "tzdata, extra", acceptCapabilities: true, force: true)
+        let resolved = await PluginUpdateConsent.applyWithAutoResolve(
+            profile: "default", name: "clip", approved: initial, call: mockCall,
+            pollInterval: .milliseconds(2), retryDelay: .milliseconds(2), maxLooks: 10
+        )
+        #expect(resolved.result == .doneNeedsRestart && !resolved.unchanged)
+        #expect(resolved.approved.capabilities == ["Tools: clip_page"])
+        #expect(resolved.approved.findings == [PluginScanFinding(severity: "medium", category: "env", file: "clip.py", line: 9)])
+        #expect(resolved.approved.packages == "tzdata")
+
+        // If the same kind keeps mutating across rounds, auto-resolve stops and fails cleanly instead of looping.
+        var mutStep = 0
+        let mutatingCall: PushRegistrar.Call = { path, method, _ in
+            if method == "POST" { mutStep += 1; return (200, ["job": "m-\(mutStep)"]) }
+            return (200, ["state": "failed", "held": ["kind": "packages", "changed": true, "now": "pkg-\(mutStep)"]])
+        }
+        let stopped = await PluginUpdateConsent.applyWithAutoResolve(
+            profile: "default", name: "clip", approved: PluginUpdateConsent.Approved(packages: "pkg-0"),
+            call: mutatingCall, pollInterval: .milliseconds(2), retryDelay: .milliseconds(2), maxLooks: 5
+        )
+        #expect(stopped.result == .failed(PluginUpdateWords.changedSince))
+        #expect(mutStep == 2, "syncs packages at most once before refusing a mutating plugin")
+
+        // Support check retries transient HTTP 503 before reporting availability.
+        var statusTries = 0
+        let statusCall: PushRegistrar.Call = { _, _, _ in
+            statusTries += 1
+            return statusTries == 1 ? (503, nil) : (200, ["pluginUpdates": true, "pluginUpdatesChecked": true])
+        }
+        let support = await PluginUpdateConsent.support(call: statusCall, attempts: 3, retryDelay: .milliseconds(2))
+        #expect(support == .init(offered: true, checked: true) && statusTries == 2)
+    }
+
+    @Test func reminderClearsComputerHoldsOnUpdateOrClear() throws {
+        let defaults = try #require(UserDefaults(suiteName: "plugin-clear-\(UUID().uuidString)"))
+        let reminder = PluginUpdateReminder(defaults: defaults)
+        reminder.report(account: "A", profile: "default", list: [Self.plugin("homeassistant"), Self.plugin("honcho")])
+        reminder.noteNeedsComputer(account: "A", name: "homeassistant", to: "1.1.0")
+        reminder.noteNeedsComputer(account: "A", name: "honcho", to: "1.1.0")
+        #expect(reminder.count == 0)
+
+        // Reporting a plugin as up to date clears its computer hold automatically.
+        reminder.report(account: "A", profile: "default", list: [Self.plugin("homeassistant", update: false), Self.plugin("honcho")])
+        #expect(!reminder.needsComputer("homeassistant", to: "1.1.0"))
+        #expect(reminder.needsComputer("honcho", to: "1.1.0"))
+
+        // Explicit clear restores remaining plugins once add-on support is confirmed.
+        reminder.clearNeedsComputer(account: "A")
+        #expect(!reminder.needsComputer("honcho", to: "1.1.0") && reminder.names == ["honcho"])
+    }
 }
