@@ -42,7 +42,7 @@ internal static class ModelsDialog
             dialog.Resources["ContentDialogSeparatorBorderBrush"] = LiquidGlass.SoftDividerBrush(dark);
 
             search.CornerRadius = new CornerRadius(14);
-            search.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.Chip, dark);
+            search.Background = LiquidGlass.InnerGlassBrush(dark, accent: false);
             search.BorderBrush = LiquidGlass.BubbleRimBrush(dark, mine: false);
             search.BorderThickness = new Thickness(1);
         }
@@ -183,7 +183,7 @@ internal static class ModelsDialog
                 button.CornerRadius = new CornerRadius(12);
                 if (words.Current)
                 {
-                    button.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.ModelChip, dark);
+                    button.Background = LiquidGlass.InnerGlassBrush(dark, accent: true);
                     button.BorderBrush = LiquidGlass.BubbleRimBrush(dark, mine: true);
                     button.BorderThickness = new Thickness(1);
                 }
@@ -212,7 +212,7 @@ internal static class ModelsDialog
                 CornerRadius = new CornerRadius(glass ? 16 : 12),
                 BorderThickness = new Thickness(1),
                 Background = glass
-                    ? LiquidGlass.BackdropBrush(LiquidGlassKind.Chip, dark)
+                    ? LiquidGlass.InnerGlassBrush(dark, accent: false)
                     : Ui.Res<Brush>("CardBackgroundFillColorDefaultBrush"),
                 BorderBrush = glass
                     ? LiquidGlass.BubbleRimBrush(dark, mine: false)
@@ -395,7 +395,7 @@ internal static class ModelsDialog
                 flyout.FlyoutPresenterStyle = presenterStyle;
 
                 button.CornerRadius = new CornerRadius(12);
-                button.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.ModelChip, dark);
+                button.Background = LiquidGlass.InnerGlassBrush(dark, accent: true);
                 button.BorderBrush = LiquidGlass.BubbleRimBrush(dark, mine: true);
                 button.BorderThickness = new Thickness(1);
             }

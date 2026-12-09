@@ -359,7 +359,7 @@ public sealed class SessionStrip : UserControl
         var pillCorner = new CornerRadius(glass ? 10 : ThemeService.State.DesktopLook ? 5 : 6);
         var restFill = entry.Current
             ? (glass
-                ? LiquidGlass.BackdropBrush(LiquidGlassKind.Chip, dark)
+                ? LiquidGlass.InnerGlassBrush(dark, accent: true)
                 : CurrentTabFill())
             : new SolidColorBrush(Colors.Transparent);
         var pill = new Border
@@ -367,9 +367,9 @@ public sealed class SessionStrip : UserControl
             Child = row,
             CornerRadius = pillCorner,
             Background = restFill,
-            BorderThickness = new Thickness(glass && entry.Current ? 1.1 : 0),
+            BorderThickness = new Thickness(glass && entry.Current ? 1.0 : 0),
             BorderBrush = glass && entry.Current
-                ? LiquidGlass.PrismaticRimBrush(dark, accent: true)
+                ? LiquidGlass.BubbleRimBrush(dark, mine: true)
                 : null,
             Margin = new Thickness(1, 3, 1, 3),
             Padding = new Thickness(glass ? 10 : 8, 3, glass ? 10 : 8, 3),
@@ -572,19 +572,15 @@ public sealed class SessionStrip : UserControl
             _frame.Margin = new Thickness(12, 2, 12, 6);
             _frame.Padding = new Thickness(8, 2, 8, 2);
             _frame.CornerRadius = new CornerRadius(16);
-            _frame.BorderThickness = new Thickness(1.25);
+            _frame.BorderThickness = new Thickness(1.1);
             _frame.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.Pill, dark);
             _frame.BorderBrush = LiquidGlass.PrismaticRimBrush(dark);
             _frame.Shadow = new ThemeShadow();
             _frame.Translation = new System.Numerics.Vector3(0, 0, 16);
-            if (_frame.Child is Panel panel)
-                LiquidGlass.AttachCursorGlint(_frame, panel, dark, new CornerRadius(14), enabled: true);
             _leftRule.Opacity = _rightRule.Opacity = 0.35;
         }
         else
         {
-            if (_frame.Child is Panel panel)
-                LiquidGlass.AttachCursorGlint(_frame, panel, dark, default, enabled: false);
             _frame.MaxWidth = double.PositiveInfinity;
             _frame.Margin = new Thickness(0);
             _frame.Padding = new Thickness(8, 0, 10, 0);

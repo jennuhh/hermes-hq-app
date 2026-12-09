@@ -81,16 +81,15 @@ public sealed partial class ChatPage : Page
 
             ComposerBox.CornerRadius = new CornerRadius(26);
             ComposerBox.Padding = new Thickness(12, 7, 10, 7);
-            ComposerBox.BorderThickness = new Thickness(1.35);
+            ComposerBox.BorderThickness = new Thickness(1.1);
             ComposerBox.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.Composer, dark);
             ComposerBox.BorderBrush = LiquidGlass.PrismaticRimBrush(dark, accent: true);
             ComposerBox.Shadow = new ThemeShadow();
             ComposerBox.Translation = new System.Numerics.Vector3(0, 0, 22);
-            LiquidGlass.AttachCursorGlint(ComposerBox, ComposerRow, dark, new CornerRadius(20), enabled: true);
 
-            ComposerModel.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.ModelChip, dark);
-            ComposerModel.BorderBrush = LiquidGlass.PrismaticRimBrush(dark, accent: true);
-            ComposerModel.BorderThickness = new Thickness(1.2);
+            ComposerModel.Background = LiquidGlass.InnerGlassBrush(dark, accent: true);
+            ComposerModel.BorderBrush = LiquidGlass.BubbleRimBrush(dark, mine: true);
+            ComposerModel.BorderThickness = new Thickness(1.0);
             ComposerModel.CornerRadius = new CornerRadius(16);
             ComposerModel.Padding = new Thickness(12, 5, 12, 5);
             ComposerModel.Shadow = new ThemeShadow();
@@ -98,10 +97,10 @@ public sealed partial class ChatPage : Page
             ComposerModel.Foreground = new SolidColorBrush(Features.Settings.ThemeService.ToColor(
                 dark ? Rgba.Hex(0xEAE2FF) : Rgba.Hex(0x3D2E60)));
             ComposerModel.Resources["ButtonBackgroundPointerOver"] = new SolidColorBrush(Features.Settings.ThemeService.ToColor(
-                dark ? Rgba.Hex(0x5B4792, 0.56) : Rgba.Hex(0xDECFFD, 0.52)));
+                dark ? Rgba.Hex(0x6D56AD, 0.46) : Rgba.Hex(0xDFD0FD, 0.56)));
             ComposerModel.Resources["ButtonBackgroundPressed"] = new SolidColorBrush(Features.Settings.ThemeService.ToColor(
-                dark ? Rgba.Hex(0x4E3C80, 0.64) : Rgba.Hex(0xD3C0FA, 0.58)));
-            ComposerModel.Resources["ButtonBorderBrushPointerOver"] = LiquidGlass.PrismaticRimBrush(dark, accent: true);
+                dark ? Rgba.Hex(0x523E8A, 0.54) : Rgba.Hex(0xCEBAFA, 0.62)));
+            ComposerModel.Resources["ButtonBorderBrushPointerOver"] = LiquidGlass.BubbleRimBrush(dark, mine: true);
             ComposerModel.Resources["ButtonBorderBrushPressed"] = LiquidGlass.BubbleRimBrush(dark, mine: true);
             LiquidGlass.AttachSpring(ComposerModel, 1.035f, 0.95f);
 
@@ -119,7 +118,6 @@ public sealed partial class ChatPage : Page
             HeaderBar.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
             HeaderBar.BorderBrush = ThemeBrushes.Get("CardStrokeColorDefaultBrush");
             TitleText.ClearValue(TextBlock.ForegroundProperty);
-            LiquidGlass.AttachCursorGlint(ComposerBox, ComposerRow, dark, default, enabled: false);
 
             ComposerBox.CornerRadius = new CornerRadius(state.DesktopLook
                 ? state.ShapeRadius(ShapeRole.Field, 18)

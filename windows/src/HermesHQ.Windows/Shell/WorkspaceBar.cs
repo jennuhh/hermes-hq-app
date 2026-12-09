@@ -560,15 +560,13 @@ public sealed partial class WorkspaceBar : Grid
         pill.CloseIcon.Foreground = ThemeBrushes.Get("HQLabel2Brush");
         pill.CloseButton.Opacity = (pill.Hovered || active) ? 0.85 : 0;
 
-        var radius = ThemeService.State.ShapeRadius(ShapeRole.Control, 9);
         var liquid = LiquidGlass.IsActive;
-        LiquidGlass.AttachCursorGlint(pill.Host, pill.GlintHost, dark, new CornerRadius(radius), enabled: liquid);
 
         if (active && liquid)
         {
             pill.Host.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.Chip, dark);
-            pill.Host.BorderBrush = LiquidGlass.PrismaticRimBrush(dark, accent: true);
-            pill.Host.BorderThickness = new Thickness(1.2);
+            pill.Host.BorderBrush = LiquidGlass.BubbleRimBrush(dark, mine: true);
+            pill.Host.BorderThickness = new Thickness(1.0);
             pill.Host.Shadow = new ThemeShadow();
             pill.Host.Translation = new System.Numerics.Vector3(0, 0, 12);
         }
