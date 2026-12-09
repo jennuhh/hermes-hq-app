@@ -22,7 +22,8 @@
 #                   gateway holds: keep them out of the repo.
 #   HQ_OC_EXTRA     more launch arguments for every launch
 #   HQ_OC_FIXTURE_ARGS  more arguments for the stand-in (e.g. "--chat-story --approval" for the chat pictures; pages
-#                   "chat" and "chats" open otto's Main chat and the Chats tab)
+#                   "chat" and "chats" open otto's Main chat and the Chats tab; "side:<session key>" a side chat,
+#                   e.g. side:agent:otto:hq-trip, pictured as side-agent-otto-hq-trip--<variant>.png)
 #   HQ_OC_LOG       keep the stand-in's request log in this file: a "# page--variant" line, then each read that page
 #                   made ("? " in front of one the stand-in has no answer for)
 set -e
@@ -83,7 +84,7 @@ for variant in $VARIANTS; do
   xcrun simctl ui $U appearance $MODE
   for entry in $PAGES; do
     page=${entry%%@*}; tab=""; [[ $entry == *@* ]] && tab=${entry#*@}
-    name=$page; [[ -n $tab ]] && name=$page-$(print -r -- "$tab" | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9' '-' | sed 's/^-//; s/-$//')
+    name=${page//:/-}; [[ -n $tab ]] && name=$page-$(print -r -- "$tab" | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9' '-' | sed 's/^-//; s/-$//')
     file=$OUT/$name--$variant.png
     args=(-HQDebugResetTheme YES -HQDebugThemeSide openclaw $LOOK -HQDebugAppearance $MODE -HQDebugOpenClawPage $page)
     [[ -n $tab ]] && args+=(-HQDebugOpenClawTab "$tab")

@@ -455,17 +455,33 @@ READS["exec.approval.grants.list"] = {"grants": [
      "grantedBy": "Me", "host": "gateway", "cwd": HOME + "/code/hq-app"},
     {"id": "grant-2", "agentId": "wren", "sessionKey": "agent:wren:main", "command": "gh pr view", "pattern": "gh pr *",
      "scope": "agent", "decision": "allow-always", "createdAtMs": NOW - 2 * DAY, "grantedBy": "Me", "host": "gateway"}]}
+# Rows as the gateway sends them: the request's words under `presentation`, who asked under `source`. A real gateway
+# may leave out the source, the reason or the resolver, so the last rows carry none of them (the page must not print
+# "Unknown" for what it was not told).
+def _history_row(i, kind, bot, decision, age, command, reason, resolver):
+    row = {"id": f"hist-{i}", "kind": kind, "decision": decision,
+           "status": "denied" if decision == "deny" else "allowed",
+           "resolvedAtMs": NOW - age, "createdAtMs": NOW - age - 30_000, "requestedAtMs": NOW - age - 30_000,
+           "presentation": {"commandText" if kind == "exec" else "title": command},
+           "request": {"command": command, "cwd": HOME + "/code/hq-app", "host": "gateway"}}
+    if bot:
+        name, _, chat = bot.partition(":")
+        row["source"] = {"agentId": name, "sessionKey": f"agent:{name}:{chat or 'main'}"}
+    if reason:
+        row["reason"] = reason
+    if resolver:
+        row["resolver"] = {"kind": "operator", "label": resolver}
+    return row
+
+
 READS["approval.history"] = {"items": [
-    {"id": f"hist-{i}", "kind": kind, "agentId": bot, "sessionKey": f"agent:{bot}:main", "decision": decision,
-     "status": decision, "resolvedAtMs": NOW - age, "createdAtMs": NOW - age - 30_000, "requestedAtMs": NOW - age - 30_000,
-     "resolvedBy": "Me", "title": command, "summary": command,
-     "request": {"command": command, "cwd": HOME + "/code/hq-app", "host": "gateway"}}
-    for i, (kind, bot, decision, age, command) in enumerate([
-        ("exec", "otto", "allow-once", 14 * MIN, "git push origin feat/release-notes"),
-        ("exec", "wren", "deny", 2 * HOUR, "rm -rf build"),
-        ("plugin", "ivy", "allow-always", 6 * HOUR, "Read the shared calendar"),
-        ("exec", "otto", "allow-always", DAY, "npm test"),
-        ("exec", "juno", "allow-once", 2 * DAY, "python3 report.py --week 49")])],
+    _history_row(i, *entry)
+    for i, entry in enumerate([
+        ("exec", "otto", "allow-once", 14 * MIN, "git push origin feat/release-notes", "user", "Owner"),
+        ("exec", "wren", "deny", 2 * HOUR, "rm -rf build", "user", "Owner"),
+        ("plugin", "ivy:research", "allow-always", 6 * HOUR, "Read the shared calendar", "user", "Owner"),
+        ("exec", None, "allow-always", DAY, "npm test", None, None),
+        ("exec", None, "allow-once", 2 * DAY, "python3 report.py --week 49", None, None)])],
     "nextCursor": None}
 READS["approval.pending"] = {"items": []}
 
@@ -667,6 +683,31 @@ READS["terminal.list"] = {"sessions": [
      "cols": 100, "rows": 30, "createdAtMs": NOW - 3 * HOUR, "lastActivityAtMs": NOW - 2 * HOUR, "attached": False,
      "exited": True, "exitCode": 0, "agentId": "wren", "nodeId": "gateway"}]}
 
+
+# The shell's screen so far, replayed on attach (invented commands, stand-in paths). Live `terminal.data` never comes:
+# the screen stays as attached, which is all a picture needs.
+_TERMINAL_BUFFERS = {
+    "term-1": ("\x1b[32mme@mac\x1b[0m:\x1b[34m~/code/hq-app\x1b[0m$ git status --short\r\n"
+               " M App/Chat/ChatChrome.swift\r\n"
+               "?? notes/release-0.9.90.md\r\n"
+               "\x1b[32mme@mac\x1b[0m:\x1b[34m~/code/hq-app\x1b[0m$ npm test -- --silent\r\n"
+               "\r\n  1,200 passing (11s)\r\n\r\n"
+               "\x1b[32mme@mac\x1b[0m:\x1b[34m~/code/hq-app\x1b[0m$ "),
+    "term-2": ("\x1b[32mme@mac\x1b[0m:\x1b[34m~/code/hq-app\x1b[0m$ npm test\r\n"
+               "\r\n  1,200 passing (12s)\r\n\r\n[process exited with code 0]\r\n"),
+}
+
+
+@read("terminal.attach")
+def terminal_attach(params):
+    sid = params.get("sessionId") or "term-1"
+    row = next((s for s in READS["terminal.list"]["sessions"] if s["sessionId"] == sid), None)
+    buffer = _TERMINAL_BUFFERS.get(sid, "")
+    return {"ok": True, "sessionId": sid, "title": row["title"] if row else sid, "shell": "/bin/zsh",
+            "cwd": row["cwd"] if row else HOME, "seq": len(buffer.encode("utf-16-le")) // 2, "buffer": buffer}
+
+
+WRITES.update({"terminal.input", "terminal.resize", "terminal.close"})
 
 @read("browser.request")
 def browser_request(params):

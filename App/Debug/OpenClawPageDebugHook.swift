@@ -8,7 +8,8 @@
 //                                   (More › Usage), `jobs` (the first job's page; `jobs-list` the Jobs tab),
 //                                   `sessions` (Session Tools for the main chat), `session-groups` (the Session Groups
 //                                   sheet), `agent-files` (= `files`), `chats` (the Chats tab; `chats-end` its foot), `chat` / `chat:<bot>`
-//                                   (a bot's Main chat; otto when none is named)
+//                                   (a bot's Main chat; otto when none is named), `side:<session key>` (a side chat,
+//                                   e.g. `side:agent:otto:hq-trip`, once the Chats list has it)
 // - `-HQDebugOpenClawTab <title>`   …and pick the tab with that name on it ("Devices", "Run history"). Any `OCTabs`
 //                                   bar that has a tab of that name takes it, once. Several names, split by commas,
 //                                   reach tabs inside tabs ("Sources,Wiki")
@@ -102,6 +103,24 @@ enum OpenClawPageDebugHook {
             screen.hidesBottomBarWhenPushed = true
             screen.navigationItem.largeTitleDisplayMode = .never
             ChatViewController.push(screen, on: navigation) {}
+            return
+        }
+        if route.hasPrefix("side:") {
+            let key = String(route.dropFirst("side:".count))
+            root.select(.sessions)
+            guard let navigation = root.sessionsViewController.navigationController else { return }
+            for _ in 0..<40 {   // the Chats list arrives after sign-in
+                if let row = app.sessions.first(where: { $0.id == key }) {
+                    navigation.popToRootViewController(animated: false)
+                    let screen = app.makeChatScreen(app.chat(for: row))
+                    screen.hidesBottomBarWhenPushed = true
+                    screen.navigationItem.largeTitleDisplayMode = .never
+                    ChatViewController.push(screen, on: navigation) {}
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            AppLog.note("debug", "openclaw side chat \(key): not in the list")
             return
         }
         if route == "session-groups" {

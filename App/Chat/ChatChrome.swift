@@ -411,6 +411,27 @@ final class ChatTitleView: UIView {
             onSizeChange?()
         }
     }
+    /// [openclaw-chat] A small dot before the subtitle: the iPhone's "otto" over "• Main" (Main's blue, green while a
+    /// turn runs). Nil draws no dot.
+    var subtitleDot: UIColor? {
+        didSet {
+            guard subtitleDot != oldValue else { return }
+            updateSubtitle()
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+        }
+    }
+    /// [openclaw-chat] The title is the bot over its chat ("otto" over "• Main" or a side chat's name): the tight pair
+    /// the model line uses, with or without the dot.
+    var crumbPair = false {
+        didSet {
+            guard crumbPair != oldValue else { return }
+            updateFont()
+            updateSubtitle()
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+        }
+    }
     /// [openclaw-chat] The breadcrumb is one line: it says the bot itself, and its dot says a turn runs.
     private var hasSubtitle: Bool { crumb == nil && (subtitle != nil || subtitleProject != nil || subtitleModel != nil) }
     /// The rendered subtitle text (tests).
@@ -428,13 +449,26 @@ final class ChatTitleView: UIView {
             subtitleLabel.text = nil
             return
         }
-        guard let font = subtitleLabel.font, subtitleProject != nil || subtitleModel != nil else {
+        guard let font = subtitleLabel.font, subtitleProject != nil || subtitleModel != nil || subtitleDot != nil else {
             subtitleLabel.attributedText = nil
             subtitleLabel.text = subtitle
             return
         }
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ChatPalette.label2]
         let out = NSMutableAttributedString()
+        if let dot = subtitleDot {
+            // The mock-up's 6 pt dot beside 11 pt words: the dot keeps that ratio to the line's size.
+            let side = max(dp(5), (font.pointSize * 6 / 11).rounded())
+            let color = dot.resolvedColor(with: traitCollection)
+            let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
+                color.setFill()
+                UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: side, height: side)).fill()
+            }
+            let attachment = NSTextAttachment(image: image)
+            attachment.bounds = CGRect(x: 0, y: ((font.capHeight - side) / 2).rounded(), width: side, height: side)
+            out.append(NSAttributedString(attachment: attachment))
+            out.append(NSAttributedString(string: "\u{2005}", attributes: attrs))
+        }
         if let project = subtitleProject {
             if let emoji = project.emoji, !emoji.isEmpty {
                 out.append(NSAttributedString(string: emoji + "\u{2009}", attributes: attrs))
@@ -447,7 +481,7 @@ final class ChatTitleView: UIView {
             out.append(NSAttributedString(string: project.name, attributes: attrs))
         }
         if let subtitle, !subtitle.isEmpty {
-            if out.length > 0 { out.append(NSAttributedString(string: " · ", attributes: attrs)) }
+            if out.length > 0, subtitleProject != nil { out.append(NSAttributedString(string: " · ", attributes: attrs)) }
             out.append(NSAttributedString(string: subtitle, attributes: attrs))
         }
         if let model = subtitleModel, !model.name.isEmpty {
@@ -715,7 +749,7 @@ final class ChatTitleView: UIView {
             view.onSizeChange?()
         }
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: ChatTitleView, _) in
-            if view.subtitleProject != nil || view.subtitleModel != nil { view.updateSubtitle() }
+            if view.subtitleProject != nil || view.subtitleModel != nil || view.subtitleDot != nil { view.updateSubtitle() }
         }
     }
 
@@ -778,11 +812,15 @@ final class ChatTitleView: UIView {
         // scaled for UI Scale a second time, and with the name over it the pair outgrew the 44 pt glass from about
         // 125 %: the bot's line hung under the pill. With a subtitle both shrink together until they fit; 17 + 13 at
         // 100 % already does.
-        let subStyle: UIFont.TextStyle = subtitleModel != nil ? .caption1 : .footnote
-        var sub = min(HQFont.preferred(subStyle, compatibleWith: traitCollection).pointSize, (subtitleModel != nil ? 16 : 18) * grow)
-        if subtitleModel != nil, !DeviceWord.isMac {
+        // [openclaw-chat] The iPhone's "otto" over "• Main" takes the model line's tight pair too (the mock-up's 15 + 11).
+        let tight = subtitleModel != nil || crumbPair
+        let subStyle: UIFont.TextStyle = tight ? .caption1 : .footnote
+        var sub = min(HQFont.preferred(subStyle, compatibleWith: traitCollection).pointSize, (tight ? 16 : 18) * grow)
+        if tight, !DeviceWord.isMac {
             size = min(size, 15 * grow)   // tight, airy 2-line hierarchy inside the 44 pt full capsule
         }
+        // [openclaw-chat] The chat's name is a clear step under the bot's, the mock-up's 11 to 15.
+        if crumbPair { sub = min(sub, size * 11 / 15) }
         if hasSubtitle {
             let room: CGFloat = Self.rowHeight - 4, lines = (size + sub) * 1.2
             if lines > room { size *= room / lines; sub *= room / lines }
@@ -790,7 +828,7 @@ final class ChatTitleView: UIView {
         nameLabel.font = HQFont.face(ofSize: size, weight: .medium)
         subtitleLabel.font = HQFont.face(ofSize: sub, weight: .regular)
         if muted || pullRequest != nil || (menu != nil && showsMenuChevron) || crumb != nil { setName() }
-        if subtitleProject != nil || subtitleModel != nil { updateSubtitle() }
+        if subtitleProject != nil || subtitleModel != nil || subtitleDot != nil { updateSubtitle() }
         who.updateFont()
         invalidateIntrinsicContentSize()
     }

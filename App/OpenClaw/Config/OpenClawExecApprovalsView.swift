@@ -375,6 +375,7 @@ final class OpenClawExecApprovalsModel {
                 let pres = row["presentation"]
                 let cmdOrTitle = RosterText.trimmed(pres?["commandText"])
                     ?? RosterText.trimmed(pres?["title"])
+                    ?? RosterText.trimmed(row["request"]?["command"])   // an older gateway: the request's own words
                     ?? RosterText.trimmed(row["kind"])
                     ?? id
                 let detail = RosterText.trimmed(pres?["description"])
@@ -1474,13 +1475,26 @@ private struct ApprovalsHistoryCard: View {
         }
     }
 
-    private func source(_ entry: Entry) -> String {
-        let parts = [entry.agentId, entry.sessionKey].compactMap { $0 }
-        return parts.isEmpty ? "Unknown" : parts.joined(separator: " / ")
+    /// The agent and session that asked, as far as the gateway said (a row may name neither: nil, never "Unknown").
+    /// "otto / main", as the web page writes it: a session key "agent:otto:main" under its agent says its own part.
+    private func source(_ entry: Entry) -> String? {
+        let parts = [entry.agentId, entry.sessionKey.map { Self.sessionWord($0, agent: entry.agentId) }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " / ")
     }
 
-    private func reason(_ entry: Entry) -> String {
-        entry.reason.isEmpty ? "Unknown" : OpenClawExecApprovalsModel.reasonWord(entry.reason)
+    /// A session key's own name: "agent:<agent>:<name>" shortens to "<name>" when that agent is already said (or the
+    /// row names no agent and the key does). Any other key stays whole.
+    static func sessionWord(_ key: String, agent: String?) -> String {
+        let parts = key.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == "agent", !parts[2].isEmpty else { return key }
+        if let agent, agent != String(parts[1]) { return key }
+        return agent == nil ? "\(parts[1]) / \(parts[2])" : String(parts[2])
+    }
+
+    /// Why it ended, when the gateway said.
+    private func reason(_ entry: Entry) -> String? {
+        let word = entry.reason.trimmingCharacters(in: .whitespaces)
+        return word.isEmpty ? nil : OpenClawExecApprovalsModel.reasonWord(word)
     }
 
     private func resolved(_ entry: Entry) -> String {
@@ -1540,10 +1554,11 @@ private struct ApprovalsHistoryCard: View {
                 .lineLimit(1).truncationMode(.tail).textSelection(.enabled).help(entry.detail ?? entry.commandOrTitle)
                 .approvalsCell(nil)
             OCChip(verdict.text, tone: verdict.tone).approvalsCell(116)
-            Text(reason(entry)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(1).approvalsCell(130)
-            Text(source(entry)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel).lineLimit(1).truncationMode(.middle)
+            Text(reason(entry) ?? "—").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(1).approvalsCell(130)
+            Text(source(entry) ?? "—").font(Font.hq(.footnote))
+                .foregroundStyle(source(entry) == nil ? Color.hqLabel2 : Color.hqLabel).lineLimit(1).truncationMode(.middle)
                 .approvalsCell(nil)
-            Text(entry.resolverLabel ?? "N/A").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(1)
+            Text(entry.resolverLabel ?? "—").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(1)
                 .approvalsCell(84)
         }
         .approvalsTableRow()
@@ -1579,8 +1594,10 @@ private struct ApprovalsHistoryCard: View {
             if let detail = entry.detail, !detail.isEmpty {
                 Text(detail).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(2)
             }
-            Text(meta).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
-                .fixedSize(horizontal: false, vertical: true)
+            if !meta.isEmpty {   // a row that names no reason, source or resolver keeps to its command and time
+                Text(meta).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .approvalsTableRow()
         .accessibilityElement(children: .combine)

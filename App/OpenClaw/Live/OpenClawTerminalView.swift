@@ -24,6 +24,12 @@ final class OpenClawTerminalSessionModel {
     var exited = false
     var errorMessage: String?
     var attaching = false
+    /// The screen holds the shell's own output: an attach has answered. Until then (and after a failed attach) the
+    /// screen stays hidden, so SwiftTerm's idle cursor never shows as a stray box at its edge.
+    var attached = false
+    /// The last attach failed: the screen says so in its place, with Try Again (`errorMessage` is for later failures,
+    /// a strip over a working screen).
+    var attachError: String?
     var needsKeyboard = false
     /// A bot opened this shell (the gateway's `owner` starts with "agent:").
     var agentOwned = false
@@ -89,6 +95,7 @@ final class OpenClawTerminalSessionModel {
     func attachAndReplay() async {
         attaching = true
         errorMessage = nil
+        attachError = nil
         detachedByOtherOperator = false
         exited = false
         exitLabel = nil
@@ -110,11 +117,20 @@ final class OpenClawTerminalSessionModel {
                 let bytes = Array(buffer.utf8)
                 terminalView?.feed(byteArray: bytes[...])
             }
+            attached = true
             if lastCols > 0 && lastRows > 0 {
                 await sendResize(cols: lastCols, rows: lastRows)
             }
         } catch {
-            errorMessage = OpenClawErrors.message(for: error)
+            // A screen that was showing keeps its last output under a strip; one that never attached says why in its
+            // place. A gateway without `terminal.attach` gets plain words, not "unknown method".
+            if attached {
+                errorMessage = OpenClawErrors.message(for: error)
+            } else {
+                attachError = OpenClawErrors.isUnknownMethod(error)
+                    ? "This gateway does not let other apps attach to its shells."
+                    : OpenClawErrors.message(for: error)
+            }
         }
     }
 
@@ -303,14 +319,22 @@ struct OpenClawTerminalPane: View {
     @Bindable var model: OpenClawTerminalSessionModel
     /// The key bar under the screen (the page hides it for the sessions behind the one in front).
     var showsKeys = true
+    /// Room either side of the shell's text and the key bar: the page's gutter, so the output lines up with the tabs
+    /// above it (the dark ground still runs edge to edge).
+    var gutter: CGFloat = OCLook.gutter(false)
 
     var body: some View {
         VStack(spacing: 0) {
             strips
             OpenClawSwiftTermRepresentable(model: model)
+                .opacity(model.attached ? 1 : 0)
+                .accessibilityHidden(!model.attached)
+                .padding(.horizontal, gutter)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(TerminalViewController.background))
-            if showsKeys && !DeviceWord.isMac { keyBar }
+                // The terminal's own dark ground only under its output: the words in its place sit on the page's.
+                .background(model.attached ? Color(TerminalViewController.background) : OCColor.page)
+                .overlay { if !model.attached { notAttached } }
+            if showsKeys && model.attached && !DeviceWord.isMac { keyBar }
         }
         .task { await model.startAndAttach() }
         .onDisappear { model.stop() }
@@ -341,37 +365,80 @@ struct OpenClawTerminalPane: View {
         }
     }
 
-    /// Quick keys a phone keyboard lacks (Ctrl+C, Esc, Tab, arrows) and Paste.
-    private var keyBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: dp(6)) {
-                termKey("Ctrl+C", "\u{03}")
-                termKey("Esc", "\u{1b}")
-                termKey("Tab", "\t")
-                termKey("↑", "\u{1b}[A", spoken: "Up")
-                termKey("↓", "\u{1b}[B", spoken: "Down")
-                termKey("←", "\u{1b}[D", spoken: "Left")
-                termKey("→", "\u{1b}[C", spoken: "Right")
-                Button {
-                    if let s = UIPasteboard.general.string, !s.isEmpty {
-                        model.sendInput(s)
-                    }
-                } label: {
-                    Text("Paste").font(Font.hqSystem(.caption, design: .monospaced))
-                }
-                .ocButton()
+    /// The screen's place before an attach has answered: a quiet "Attaching…", or why it could not, with Try Again.
+    @ViewBuilder private var notAttached: some View {
+        if let problem = model.attachError {
+            OCEmpty("Could not open this shell", message: problem, systemImage: "terminal") {
+                Button("Try Again") { Task { await model.attachAndReplay() } }
+                    .ocButton()
+                    .disabled(model.attaching)
+                    .accessibilityIdentifier("openclaw.terminal.retry")
             }
-            .padding(.horizontal, dp(10))
-            .padding(.vertical, dp(6))
+            .frame(maxWidth: dp(420))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            HStack(spacing: dp(8)) {
+                ProgressView().controlSize(.small)
+                Text("Attaching…").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Color(TerminalViewController.background))
     }
 
-    private func termKey(_ label: String, _ seq: String, spoken: String? = nil) -> some View {
-        Button { model.sendInput(seq) } label: {
-            Text(label).font(Font.hqSystem(.caption, design: .monospaced))
+    /// Quick keys a phone keyboard lacks (Ctrl+C, Esc, Tab, arrows) and Paste: one row inside the page's gutter, as
+    /// the mock-up draws it (small mono keys that share the width); a row too wide for the screen (large text) scrolls.
+    private var keyBar: some View {
+        ViewThatFits(in: .horizontal) {
+            keyRow(fill: true).padding(.horizontal, gutter)
+            ScrollView(.horizontal, showsIndicators: false) {
+                keyRow(fill: false).padding(.horizontal, gutter)
+            }
         }
-        .ocButton()
+        .padding(.top, dp(8))
+        .padding(.bottom, dp(10))   // clear of the floating tab bar under the page
+        .frame(maxWidth: .infinity)
+        .background(Color(TerminalViewController.background))
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color.white.opacity(HQAlpha.border)).frame(height: dp(1)).padding(.horizontal, gutter)
+        }
+    }
+
+    private func keyRow(fill: Bool) -> some View {
+        HStack(spacing: dp(6)) {
+            termKey("Ctrl+C", fill: fill) { model.sendInput("\u{03}") }
+            termKey("Esc", fill: fill) { model.sendInput("\u{1b}") }
+            termKey("Tab", fill: fill) { model.sendInput("\t") }
+            termKey("↑", spoken: "Up", fill: fill) { model.sendInput("\u{1b}[A") }
+            termKey("↓", spoken: "Down", fill: fill) { model.sendInput("\u{1b}[B") }
+            termKey("←", spoken: "Left", fill: fill) { model.sendInput("\u{1b}[D") }
+            termKey("→", spoken: "Right", fill: fill) { model.sendInput("\u{1b}[C") }
+            termKey("Paste", fill: fill) {
+                if let s = UIPasteboard.general.string, !s.isEmpty { model.sendInput(s) }
+            }
+        }
+    }
+
+    /// One key: the terminal's own small box on its dark ground in every look (a page button read as a smudge there).
+    private func termKey(_ label: String, spoken: String? = nil, fill: Bool, action: @escaping () -> Void) -> some View {
+        let shape = RoundedRectangle(cornerRadius: dp(8), style: .continuous)
+        let flex = fill && label.count <= 3
+        return Button(action: action) {
+            Text(label)
+                .font(Font.hqSystem(.caption2, design: .monospaced))
+                .foregroundStyle(Color(TerminalViewController.foreground))
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, dp(6))
+                // The short keys share what is left; the worded ones (Ctrl+C, Paste) keep their words' width, or an
+                // even share cut "Ctrl+C" past its box.
+                .frame(minWidth: dp(30), maxWidth: flex ? .infinity : nil, minHeight: dp(32))
+                .fixedSize(horizontal: !flex, vertical: false)
+                .background(Color.white.opacity(HQAlpha.hover), in: shape)
+                .overlay(shape.strokeBorder(Color.white.opacity(HQAlpha.borderStrong), lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .ocTapRoom(drawn: dp(32))
         .accessibilityLabel(spoken ?? label)
     }
 }

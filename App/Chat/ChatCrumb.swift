@@ -35,13 +35,18 @@ struct ChatCrumb: Equatable {
     /// The side of the chat's dot.
     @MainActor static var dotSide: CGFloat { dp(7) }
 
+    /// The chat's dot: Main's blue (the mock-ups' info blue in both looks, not the skin's accent), green while a turn
+    /// runs; a side chat at rest has none.
+    @MainActor var dotColor: UIColor? {
+        working ? ChatPalette.green : (isMain ? UIColor.systemBlue : nil)
+    }
+
     /// Everything before the chat's name: the bot, the slash, and the chat's dot (Main's, or a side chat at work).
     @MainActor func lead(font: UIFont, traits: UITraitCollection) -> NSAttributedString {
         let out = NSMutableAttributedString(string: bot, attributes: [.font: font, .foregroundColor: ChatPalette.label2])
         out.append(NSAttributedString(string: "\u{2002}/\u{2002}", attributes: [.font: font, .foregroundColor: ChatPalette.label3]))
-        guard isMain || working else { return out }
+        guard let color = dotColor?.resolvedColor(with: traits) else { return out }
         let side = Self.dotSide
-        let color = (working ? ChatPalette.green : ChatPalette.tint).resolvedColor(with: traits)
         let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
             color.setFill()
             UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: side, height: side)).fill()

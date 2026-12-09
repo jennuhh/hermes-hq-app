@@ -1918,7 +1918,7 @@ private struct OpenClawLiveTerminalTab: View {
                 Color(TerminalViewController.background)
                 ForEach(model.openTerminals, id: \.sessionId) { session in
                     let front = session.sessionId == model.currentTerminalId
-                    OpenClawTerminalPane(model: session, showsKeys: front)
+                    OpenClawTerminalPane(model: session, showsKeys: front, gutter: OCLook.gutter(wide))
                         .opacity(front ? 1 : 0)
                         .allowsHitTesting(front)
                         .accessibilityHidden(!front)

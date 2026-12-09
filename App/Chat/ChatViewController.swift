@@ -1314,6 +1314,12 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let owner = botName.trimmingCharacters(in: .whitespaces)
         titleView.subtitle = titleOverride != nil || owner.isEmpty || owner == shownTitle.trimmingCharacters(in: .whitespaces) ? nil : owner
         if titleOverride == nil, let line = (session as? LiveChatSession)?.headerSubtitle { titleView.subtitle = line }   // [openclaw-from]
+        if let crumb = phoneCrumb() {   // [openclaw-chat] "otto" over "• Main"
+            titleView.title = crumb.bot
+            titleView.subtitle = crumb.chat
+            titleView.subtitleDot = crumb.dotColor
+            titleView.crumbPair = true
+        }
         titleView.onTap = onTitleTap
         syncTitleMenu()
         syncCrumb()   // [openclaw-chat]
@@ -3594,11 +3600,29 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             modelBadge = nil
         }
         syncCrumb()   // [openclaw-chat]
+        // [openclaw-chat] The iPhone's and iPad's side of the Mac's breadcrumb (the Main chat mock-up, both looks): the
+        // bot's name over the chat's, "otto" over "• Main", or a side chat's own title. The model leaves the bar, as the
+        // mock-up draws it (no model on the iPhone): tapping the title opens the menu whose model card says and changes
+        // it. The Compact bar shows no model chip; the Classic bar's chip shows only while the box is open.
+        var title = shownTitle
+        var projectShown = projectSubtitle
+        var dot: UIColor?
+        if let crumb = phoneCrumb() {
+            title = crumb.bot
+            subtitle = crumb.chat
+            projectShown = nil
+            modelBadge = nil
+            dot = crumb.dotColor
+        }
         titleView.pullRequest = titleOverride == nil ? sessionPR : nil
-        if titleView.title != shownTitle || titleView.subtitle != subtitle || titleView.subtitleProject != projectSubtitle || titleView.subtitleModel != modelBadge {
-            let renamed = titleView.title != shownTitle
-            titleView.title = shownTitle
-            titleView.subtitleProject = projectSubtitle
+        if titleView.title != title || titleView.subtitle != subtitle || titleView.subtitleProject != projectShown
+            || titleView.subtitleModel != modelBadge || titleView.subtitleDot != dot
+            || titleView.crumbPair != (phoneCrumb() != nil) {
+            let renamed = titleView.title != title
+            titleView.title = title
+            titleView.subtitleProject = projectShown
+            titleView.subtitleDot = dot
+            titleView.crumbPair = phoneCrumb() != nil
             titleView.subtitle = subtitle
             titleView.subtitleModel = modelBadge
             sizeTitle()
@@ -3611,19 +3635,30 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// then Main or the side chat's own title, the dot green while a turn runs, and who is in the chat while helpers
     /// work. A Hermes gateway's chat, a group room, a task's page and a title with words or a menu of its own keep the
     /// title as it was (nil), as do the iPhone and iPad.
+    private func openClawCrumb() -> ChatCrumb? {
+        guard let live = session as? LiveChatSession, live.client.account.isOpenClaw, titleOverride == nil, titleMenu == nil,
+              menus?.isTaskChat != true, !(session is ChatRoomSurface) else { return nil }
+        let main = live.isBotChat
+        let bot = live.botName.trimmingCharacters(in: .whitespaces)
+        let chat = main ? ChatCrumb.mainName : shownTitle.trimmingCharacters(in: .whitespaces)
+        guard !bot.isEmpty, !chat.isEmpty, main || bot != chat else { return nil }
+        return ChatCrumb(bot: bot, chat: chat, isMain: main, working: session.isRunning,
+                         helpers: (session as? ChatActivityProviding)?.activity.liveSubagents.count ?? 0)
+    }
+
+    /// [openclaw-chat] The breadcrumb's words for the iPhone's and iPad's two-line title; nil on the Mac (its bar draws
+    /// the breadcrumb itself) and wherever the Mac keeps the title as it was.
+    private func phoneCrumb() -> ChatCrumb? {
+        #if targetEnvironment(macCatalyst)
+        return nil
+        #else
+        return openClawCrumb()
+        #endif
+    }
+
     private func syncCrumb() {
         #if targetEnvironment(macCatalyst)
-        var crumb: ChatCrumb?
-        if let live = session as? LiveChatSession, live.client.account.isOpenClaw, titleOverride == nil, titleMenu == nil,
-           menus?.isTaskChat != true, !(session is ChatRoomSurface) {
-            let main = live.isBotChat
-            let bot = live.botName.trimmingCharacters(in: .whitespaces)
-            let chat = main ? ChatCrumb.mainName : shownTitle.trimmingCharacters(in: .whitespaces)
-            if !bot.isEmpty, !chat.isEmpty, main || bot != chat {
-                crumb = ChatCrumb(bot: bot, chat: chat, isMain: main, working: session.isRunning,
-                                  helpers: (session as? ChatActivityProviding)?.activity.liveSubagents.count ?? 0)
-            }
-        }
+        let crumb = openClawCrumb()
         if let crumb, crumb.helpers > 0, titleView.crumbFace == nil {
             let face = HeadView(side: dp(18))
             face.configure(raw: session.head, profile: session.profile)
