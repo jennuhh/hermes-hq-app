@@ -43,9 +43,6 @@ final class SessionsHeaderModel {
     var pickedProjects: Set<String> = []
     /// [project-pills] A bot picked another way (Filter › All Bots off) keeps All from lighting.
     var botPicked = false
-    /// Show › Bot Names in Bar: label each bot pill (`[face] Name`) in the horizontal Chats strip instead of compact faces-only.
-    var botStripNames = true
-    @ObservationIgnored var onToggleBotStripNames: () -> Void = {}
     /// [mac-top] The Mac shows a project's page: its header carries the counts, so the row under the bar leaves them out.
     var onPage = false
     /// Wide-window reading-column padding computed by `SessionsViewController.layoutHeader()` so Mac header controls
@@ -93,7 +90,7 @@ final class SessionsHeaderModel {
     var hasRail: Bool {
         if DeviceWord.isMac { return !onPage }
         if onPage { return false }
-        return hasPills || !shownStatus.isEmpty || showsSwitch
+        return showsSwitch || !bots.isEmpty || !shownStatus.isEmpty
     }
     /// [projects-switch] Owner 2026-11-15: the project view was three taps into Filter. With projects to show, the rail
     /// starts with a Bots | Projects switch (one tap; Group By follows it).
@@ -471,38 +468,27 @@ struct SessionsHeaderView: View {
         }
     }
 
-    /// iOS header (`C` on Chats, `2A` on Projects) using the app-wide `SessionPill` / `.hqPickGlass` system:
-    /// - Chats (`C`): Row 1 = `[Chats | Projects]` switch (with icons) + compact triage counters (`◆ N`, `◌ N`, `● N`);
-    ///                Row 2 = `[All]` pill + urgency-sorted bot pills (`[face] Name` by default, or ringless silhouettes when Bot Names in Bar is off).
-    /// - Projects (`2A`): Row 1 = `[Chats | Projects]` switch (with icons) + composable `[All Bots ⌄]` glass pill menu;
-    ///                    Row 2 = adaptive triage strip (`◆ N Needs`, `◌ N Work`, `● N New`; collapses to 0pt at Inbox Zero).
+    /// Unified iOS Sessions header shared by both Chats and Projects on the app-wide `SessionPill` / `.hqPickGlass` system:
+    /// - Row 1 (`44pt`, locked across Chats <-> Projects): `[Chats | Projects]` switch (with icons) + composable `[All Bots ⌄]` glass pill menu.
+    /// - Row 2 (adaptive, collapses to `0pt` at Inbox Zero): `[◆ N Needs] [◌ N Work] [● N New]` Liquid Glass triage strip.
     private var pillRail: some View {
-        let isProjects = model.pills == .projects
+        let hasTopRow = model.showsSwitch || !model.bots.isEmpty
         return VStack(spacing: 0) {
-            if isProjects {
-                iosProjectsPrimaryBar(hasTriageRow: !model.shownStatus.isEmpty)
+            if hasTopRow {
+                iosPrimaryBar
                     .zIndex(1)
-                if !model.shownStatus.isEmpty {
-                    iosProjectsTriageBar
-                }
-            } else {
-                let hasTopRow = model.showsSwitch || !model.shownStatus.isEmpty
-                if hasTopRow {
-                    iosChatsPrimaryBar(hasFaceRow: !model.bots.isEmpty)
-                        .zIndex(1)
-                }
-                if !model.bots.isEmpty {
-                    iosBotFaceStrip(underTopRow: hasTopRow)
-                }
+            }
+            if !model.shownStatus.isEmpty {
+                iosTriageBar(underTopRow: hasTopRow)
             }
         }
         .padding(.bottom, Theme.isDesktop ? dp(2) : dp(4))
     }
 
-    private func iosChatsPrimaryBar(hasFaceRow: Bool) -> some View {
+    private var iosPrimaryBar: some View {
         ViewThatFits(in: .horizontal) {
-            iosChatsPrimaryBarContent(phoneIcons: true)
-            iosChatsPrimaryBarContent(phoneIcons: false)
+            iosPrimaryBarContent(phoneIcons: true)
+            iosPrimaryBarContent(phoneIcons: false)
         }
         .frame(height: dp(44))
         .padding(.horizontal, Theme.isDesktop ? DesktopRows.gutter : 16)
@@ -510,60 +496,35 @@ struct SessionsHeaderView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func iosChatsPrimaryBarContent(phoneIcons: Bool) -> some View {
+    private func iosPrimaryBarContent(phoneIcons: Bool) -> some View {
         HStack(spacing: dp(8)) {
             if model.showsSwitch {
                 SessionsPillsSwitch(model: model, phoneIcons: phoneIcons, neutralThumb: true)
-                    .id("sessions.chip.switch")
-                Spacer(minLength: dp(6))
-            }
-            if !model.shownStatus.isEmpty {
-                HStack(spacing: dp(6)) {
-                    ForEach(model.shownStatus, id: \.self) { chip in
-                        iosStatusPill(chip, words: false)
-                    }
-                }
-            }
-        }
-        .hqPickGlassRow()
-    }
-
-    private func iosProjectsPrimaryBar(hasTriageRow: Bool) -> some View {
-        ViewThatFits(in: .horizontal) {
-            iosProjectsPrimaryBarContent(phoneIcons: true)
-            iosProjectsPrimaryBarContent(phoneIcons: false)
-        }
-        .frame(height: dp(44))
-        .padding(.horizontal, Theme.isDesktop ? DesktopRows.gutter : 16)
-        .padding(.top, DesktopRows.underBar)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func iosProjectsPrimaryBarContent(phoneIcons: Bool) -> some View {
-        HStack(spacing: dp(8)) {
-            if model.showsSwitch {
-                SessionsPillsSwitch(model: model, phoneIcons: phoneIcons, neutralThumb: true)
+                    .fixedSize()
+                    .layoutPriority(1)
                     .id("sessions.chip.switch")
                 Spacer(minLength: dp(6))
             }
             if !model.bots.isEmpty {
                 iosBotScopeDropdown
+                    .id("sessions.scope")
             }
         }
         .hqPickGlassRow()
     }
 
-    /// Composable `[All Bots ⌄]` scope dropdown on iPhone Projects (`2A`) styled identically to `SessionPill` / `MorePill`.
+    /// Composable `[All Bots ⌄]` scope dropdown shared by iPhone Chats and Projects, styled identically to `SessionPill` / `MorePill`.
     private var iosBotScopeDropdown: some View {
-        let dark = colorScheme == .dark
+        let _ = BotFaces.shared.version
         let pickedBot = model.picked.flatMap { id in model.bots.first { $0.id == id } }
         let title = pickedBot?.name ?? "All Bots"
         let height = SessionPill<EmptyView>.height
         let side = SessionPill<EmptyView>.faceSize
         let active = pickedBot != nil
         return HStack(spacing: dp(6)) {
-            if let pickedBot, let face = model.face(pickedBot.id, side, dark, displayScale) {
-                Image(uiImage: face).resizable().frame(width: side, height: side)
+            if let pickedBot {
+                HeadImage(head: pickedBot.head, profile: pickedBot.id, size: side,
+                          working: pickedBot.isWorking, phase: HeadView.phase(for: pickedBot.id))
             }
             Text(title)
                 .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
@@ -591,12 +552,13 @@ struct SessionsHeaderView: View {
         .overlay {
             SessionsScopeMenuButton(model: model, title: title, botsOnly: true)
         }
+        .frame(maxWidth: model.showsSwitch ? dp(160) : nil, alignment: .trailing)
     }
 
-    /// Adaptive triage strip on iPhone Projects (`2A`): hides zero counts and collapses completely at Inbox Zero.
+    /// Adaptive triage strip shared by iPhone Chats and Projects: hides zero counts and collapses completely at Inbox Zero.
     /// Extra vertical padding inside the horizontal `ScrollView` (cancelled outside, as `JobEditorView.jobStripRoom`)
     /// gives iOS 26 Liquid Glass shadows full fade room without chopping them on a hard horizontal seam.
-    private var iosProjectsTriageBar: some View {
+    private func iosTriageBar(underTopRow: Bool) -> some View {
         let shadowRoom = dp(16)
         return ScrollView(.horizontal) {
             HStack(spacing: dp(8)) {
@@ -605,190 +567,14 @@ struct SessionsHeaderView: View {
                 }
             }
             .padding(.horizontal, Theme.isDesktop ? DesktopRows.gutter : 16)
-            .padding(.vertical, shadowRoom)
+            .padding(.top, (underTopRow ? 0 : DesktopRows.underBar) + shadowRoom)
+            .padding(.bottom, shadowRoom)
             .hqPickGlassRow()
         }
         .scrollIndicators(.never)
         .hqScrollEdgeFade(width: dp(20), preservesGlass: true, verticalInset: shadowRoom)
         .padding(.vertical, -shadowRoom)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// Option C — iPhone Chats Bot Strip built on the app-wide `SessionPill` / `.hqPickGlass` standard:
-    /// `[All]` pill + bots sorted by urgency (`Needs You -> Working -> New -> Quiet`).
-    /// Shows standard `[face] Name` glass pills by default (`Show › Bot Names in Bar`), or clean ringless silhouettes
-    /// with minimal corner status badges when toggled off.
-    private func iosBotFaceStrip(underTopRow: Bool) -> some View {
-        let sortedBots = Self.urgencySorted(model.bots, counts: model.botCounts)
-        let allPicked = model.picked == nil && model.status == nil
-        let shadowRoom = dp(16)
-        return ScrollViewReader { proxy in
-            ScrollView(.horizontal) {
-                HStack(spacing: model.botStripNames ? dp(8) : dp(10)) {
-                    SessionPill(caption: "All", name: "All Bots", picked: allPicked, identifier: "sessions.chip.all") {
-                        model.onPickAll()
-                    } face: {
-                        EmptyView()
-                    }
-                    .contextMenu {
-                        ForEach(sortedBots) { bot in
-                            let subtitle = SessionsHeaderModel.countWords(model.botCounts[bot.id] ?? [:])
-                            Button {
-                                model.onPick(bot.id)
-                            } label: {
-                                Text(bot.name)
-                                if let subtitle {
-                                    Text(subtitle)
-                                }
-                                if model.picked == bot.id {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                        Divider()
-                        Button {
-                            model.onToggleBotStripNames()
-                        } label: {
-                            Label(model.botStripNames ? "Compact Bot Faces" : "Show Bot Names",
-                                  systemImage: model.botStripNames ? "face.smiling" : "person.text.rectangle")
-                        }
-                    }
-                    .id("sessions.chip.all")
-
-                    ForEach(sortedBots) { bot in
-                        let _ = BotFaces.shared.version
-                        let counts = model.botCounts[bot.id] ?? [:]
-                        let needs = counts[.needsYou] ?? 0
-                        let working = (counts[.working] ?? 0) > 0 || bot.isWorking
-                        let unread = counts[.new] ?? 0
-                        let picked = model.picked == bot.id
-                        botFaceItem(bot, picked: picked, needs: needs, working: working, unread: unread)
-                            .id(bot.id)
-                    }
-                }
-                .padding(.horizontal, Theme.isDesktop ? DesktopRows.gutter : 16)
-                .padding(.top, (underTopRow ? 0 : DesktopRows.underBar) + shadowRoom)
-                .padding(.bottom, shadowRoom)
-                .hqPickGlassRow()
-            }
-            .scrollIndicators(.never)
-            .hqScrollEdgeFade(width: dp(20), preservesGlass: true, verticalInset: shadowRoom)
-            .padding(.vertical, -shadowRoom)
-            .onChange(of: model.picked) { _, picked in
-                guard let picked else { return }
-                if reduceMotion { proxy.scrollTo(picked, anchor: .center) }
-                else { withAnimation(.easeInOut(duration: HQMotion.pane)) { proxy.scrollTo(picked, anchor: .center) } }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Bots")
-        .accessibilityIdentifier("sessions.chips")
-    }
-
-    @ViewBuilder
-    private func botFaceItem(_ bot: SessionChipBot, picked: Bool, needs: Int, working: Bool, unread: Int) -> some View {
-        let statusValue: String = {
-            var parts: [String] = []
-            if needs > 0 { parts.append("\(needs) needs you") }
-            if working { parts.append("working") }
-            if unread > 0 { parts.append("\(unread) new") }
-            return parts.joined(separator: ", ")
-        }()
-        let pillHeight = SessionPill<EmptyView>.height
-        let faceSize = SessionPill<EmptyView>.faceSize
-        Button {
-            model.onPick(picked ? nil : bot.id)
-        } label: {
-            Group {
-                if picked || model.botStripNames {
-                    // App-wide `SessionPill` geometry & Liquid Glass (`34pt` capsule, `24pt` face, `.subheadline` medium).
-                    let hasMark = !picked && (needs > 0 || working || unread > 0)
-                    HStack(spacing: dp(6)) {
-                        HeadImage(head: bot.head, profile: bot.id, size: faceSize,
-                                  working: bot.isWorking, phase: HeadView.phase(for: bot.id))
-                        Text(bot.name)
-                            .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
-                            .foregroundStyle(picked ? Theme.pickedPillInk : Color.hqLabel)
-                            .lineLimit(1)
-                            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                            .fixedSize()
-                        if !picked {
-                            if needs > 0 {
-                                StatusDiamond(size: dp(6.5), color: Color.hqOrange)
-                            } else if working {
-                                StatusWorkingRing(size: dp(10.5), lineWidth: dp(1.4), neutral: true)
-                            } else if unread > 0 {
-                                Circle()
-                                    .fill(Color.hqTint)
-                                    .frame(width: dp(6.5), height: dp(6.5))
-                            }
-                        }
-                    }
-                    .padding(.leading, (pillHeight - faceSize) / 2)
-                    .padding(.trailing, hasMark ? dp(10) : dp(12))
-                    .padding(.vertical, dp(4))
-                    .frame(minHeight: pillHeight)
-                    .background {
-                        if Theme.isDesktop {
-                            RoundedRectangle(cornerRadius: DesktopRows.radius, style: .continuous).fill(picked ? Color.hqTint : Color.hqFill3)
-                        }
-                    }
-                    .hqPickGlass(picked, in: Capsule(), prominent: true)
-                } else {
-                    // Compact Bot Faces mode: clean ringless bot silhouette with minimal corner status badge only.
-                    let face: CGFloat = HQFont.scaled(28)
-                    HeadImage(head: bot.head, profile: bot.id, size: face,
-                              working: bot.isWorking, phase: HeadView.phase(for: bot.id))
-                        .frame(width: pillHeight, height: pillHeight)
-                        .overlay(alignment: .bottomTrailing) {
-                            if needs > 0 {
-                                StatusDiamond(size: dp(7), color: Color.hqOrange)
-                                    .padding(dp(2))
-                                    .background(Circle().fill(Color.hqPage))
-                                    .offset(x: dp(2), y: dp(2))
-                            } else if working {
-                                StatusWorkingRing(size: dp(10), lineWidth: dp(1.5), neutral: true)
-                                    .padding(dp(2))
-                                    .background(Circle().fill(Color.hqPage))
-                                    .offset(x: dp(2), y: dp(2))
-                            } else if unread > 0 {
-                                Circle()
-                                    .fill(Color.hqTint)
-                                    .frame(width: dp(7.5), height: dp(7.5))
-                                    .padding(dp(2))
-                                    .background(Circle().fill(Color.hqPage))
-                                    .offset(x: dp(2), y: dp(2))
-                            }
-                        }
-                }
-            }
-            .frame(minHeight: dp(44))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button {
-                model.onPick(picked ? nil : bot.id)
-            } label: {
-                Text(picked ? "Show All Bots" : "Filter by \(bot.name)")
-                if !statusValue.isEmpty {
-                    Text(statusValue)
-                }
-            }
-            Divider()
-            Button {
-                model.onToggleBotStripNames()
-            } label: {
-                Label(model.botStripNames ? "Compact Bot Faces" : "Show Bot Names",
-                      systemImage: model.botStripNames ? "face.smiling" : "person.text.rectangle")
-            }
-        }
-        .animation(HQMotion.reduced ? nil : .snappy(duration: 0.2), value: picked)
-        .animation(HQMotion.reduced ? nil : .snappy(duration: 0.2), value: model.botStripNames)
-        .accessibilityLabel(bot.name)
-        .accessibilityValue(statusValue)
-        .accessibilityAddTraits(picked ? .isSelected : [])
-        .accessibilityIdentifier("sessions.chip.\(bot.id)")
     }
 
     /// Sorts bots by urgency (`Needs You -> Working -> New -> Quiet`), preserving roster order inside each tier.
@@ -1607,6 +1393,7 @@ struct SessionsScopeMenuButton: UIViewRepresentable {
         }])
         button.accessibilityLabel = title
         button.accessibilityHint = (!botsOnly && model.pills == .projects) ? "Picks a project" : "Picks a bot"
+        button.isSelected = botsOnly ? model.picked != nil : (model.pills == .projects ? !model.pickedProjects.isEmpty : model.picked != nil)
         #if targetEnvironment(macCatalyst)
         button.toolTip = title
         #endif
@@ -1665,7 +1452,8 @@ extension SessionsHeaderModel {
         return botMenuElements(dark: dark, scale: scale)
     }
 
-    /// Always builds the bots scope menu (used by `2A` iPhone Projects `[All Bots ⌄]` and Mac Queue `[All Bots ⌄]`).
+    /// Always builds the bots scope menu (used by iPhone Chats & Projects `[All Bots ⌄]` and Mac Queue `[All Bots ⌄]`),
+    /// sorted by urgency (`Needs You -> Working -> New -> Quiet`) so active bots surface at the top.
     func botMenuElements(dark: Bool, scale: CGFloat) -> [UIMenuElement] {
         let all = UIAction(title: "All Bots", image: UIImage(systemName: "person.2"), state: picked == nil ? .on : .off) { [weak self] _ in
             self?.onPick(nil)
@@ -1673,7 +1461,8 @@ extension SessionsHeaderModel {
         var total: [SessionStatusChip: Int] = [:]
         for counts in botCounts.values { for (chip, count) in counts { total[chip, default: 0] += count } }
         all.subtitle = Self.countWords(total)
-        let rows: [UIMenuElement] = bots.map { bot in
+        let sortedBots = SessionsHeaderView.urgencySorted(bots, counts: botCounts)
+        let rows: [UIMenuElement] = sortedBots.map { bot in
             let image = face(bot.id, 18, dark, scale)?.withRenderingMode(.alwaysOriginal)
             let action = UIAction(title: bot.name, image: image, state: picked == bot.id ? .on : .off) { [weak self] _ in
                 self?.onPick(bot.id)
