@@ -26,11 +26,8 @@ final class ModelChip: UIControl {
 
     private let fill = ComposerGlassDisc()
     private let label = FitLabel()
-    /// [mac] In the one bordered box (`ComposerView.oneBox`) the bubble is a quiet capsule of the look's fill:
+    /// [mac] In the Mac's one bordered box (`ComposerView.oneBox`) the bubble is a quiet capsule of the look's fill:
     /// glass on the box's solid surface drew nothing (owner 2026-11-08: "work in the model selector").
-    /// [refine 2026-12-08] On the Mac the name is plain words on the box's own fill, with no grey plate behind it at
-    /// rest: it read without one, and the reference chat apps show the model that way. The pointer still lights its
-    /// shape (`PointerEffects.surface`) and a click deepens that. The iPhone's Desktop text box keeps the capsule.
     var plain = false { didSet { if plain != oldValue { setNeedsLayout() } } }
     private let plainFill = UIView()
     private static let size: CGFloat = 15
@@ -109,8 +106,8 @@ final class ModelChip: UIControl {
         fill.bounds = CGRect(origin: .zero, size: bounds.size)
         fill.center = CGPoint(x: bounds.midX, y: bounds.midY)
         fill.isHidden = plain
-        plainFill.isHidden = !plain || DeviceWord.isMac
-        if !plainFill.isHidden {
+        plainFill.isHidden = !plain
+        if plain {
             plainFill.frame = bounds
             // [Mac AAA 2026-11-17] Q21, owner: the Desktop Look's 4 pt box, not a pill (`HQShape.radius`), as its hover.
             plainFill.layer.cornerRadius = HQShape.radius(bounds.height / 2, .capsule)

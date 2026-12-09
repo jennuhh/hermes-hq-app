@@ -416,7 +416,7 @@ private final class EdgeHostScrollView: UIScrollView {
     #else
     /// [desktop-hard-edge] Owner 2026-11-15 on 1023: "You missed the background to the pills at the top." In the Desktop
     /// Look the system's hard edge ended at the bar's foot whatever its reach said, leaving Sessions' chips and Tasks'
-    /// pills over sharp rows. In the look the band is ours: a frost from the top down the
+    /// pills over sharp rows. In the look the band is ours, as the Mac chat's `barBlur`: a frost from the top down the
     /// whole header (the bar and the strip under it), cut off straight with a hairline, once rows are under it.
     private let desktopBand = UIVisualEffectView(effect: DesktopFrost.blur())
     /// [tinted-top-band] Owner 2026-11-22 (a recording of Sessions on a dark skin): the band came in as a neutral grey

@@ -1067,17 +1067,16 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// faint line all round, rounder corners and no shadow. This is that recipe in the look's own colours
     /// (`MacMessageBox`). The Desktop Look keeps its own box.
     static var macPlainBox: Bool { DeviceWord.isMac && !Theme.isDesktop }
-    /// [refine 2026-12-08] Where the transcript's rows end behind the Mac's message box, in composer coordinates: just
-    /// inside the box's bottom edge, above its corners' curve, where the box is still its full width. The owner's
-    /// picture: words showing in the gap under the box. The box's bottom is the composer's own plus the 3 pt it
-    /// reaches below the row (`applySurfaces`), so this needs no layout pass of the composer's. Nil: no box.
-    /// A frosted box (`macFrostBox`) shows the rows softened through it, so a cut part-way down it would show as a
-    /// straight line inside the box: there the rows run to the box's bottom edge, and only its corners' curve lets a
-    /// little through, blurred.
-    var macBoxClipLine: CGFloat? {
-        guard DeviceWord.isMac, Self.oneBox, !desktopBox.isHidden, !desktopBox.frame.isEmpty else { return nil }
-        if macFrostBox { return bounds.maxY + dp(3) }
-        return bounds.maxY + dp(3) - min(desktopBox.layer.cornerRadius, desktopBox.frame.height / 2)
+    /// Top of an attachment tray or reply banner above the field, measured in composer coordinates.
+    var macAccessoryTop: CGFloat? {
+        var top: CGFloat?
+        if let tray = topAccessory as? AttachmentTrayView, topAccessoryHeight > 0, !tray.isHidden, !tray.isEmpty {
+            top = tray.frame.minY + tray.panelFrame.minY
+        }
+        if let banner = editBanner, !banner.isHidden, banner.frame.height > 1 {
+            top = min(top ?? banner.frame.minY, banner.frame.minY)
+        }
+        return top
     }
     /// [mac] The iOS look's one box: rounded, not the Desktop Look's square corners.
     static let macBoxRadius: CGFloat = MacMessageBox.radius
@@ -1113,11 +1112,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             glassContainer.effect = container
         }
         desktopBox.isHidden = !desktop
-        // [refine 2026-12-08] Owner: the Mac "should look and feel the same quality" as the reference chat apps. The
-        // Mac's message box draws no drop shadow in either look: the 2026-11-11 recipe above was already "one faint
-        // line all round ... and no shadow", and the box stands off the page by its fill and its line. The iPhone's
-        // Desktop text box keeps its shadow.
-        desktopBoxShadow.isHidden = !desktop || DeviceWord.isMac
+        desktopBoxShadow.isHidden = !desktop
         // ☰ and + never draw glass of their own: they sit on the bar or in the box. [desktoplook3] A leading button that
         // holds its glass inside (the + circle) is flattened too.
         let leadingGlass = leadingViews.flatMap { view -> [UIVisualEffectView] in
@@ -1153,18 +1148,16 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             desktopBox.layer.cornerRadius = cornerR
             desktopBox.layer.cornerCurve = .continuous
             desktopBox.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
-            if !desktopBoxShadow.isHidden {   // [refine 2026-12-08] never on the Mac
-                let dark = traitCollection.userInterfaceStyle == .dark
-                desktopBoxShadow.frame = box
-                desktopBoxShadow.layer.shadowColor = UIColor.black.cgColor
-                desktopBoxShadow.layer.shadowOpacity = dark ? 0.34 : 0.085
-                desktopBoxShadow.layer.shadowRadius = dark ? 10 : 8
-                desktopBoxShadow.layer.shadowOffset = CGSize(width: 0, height: dark ? 3 : 2)
-                if desktopBoxShadow.bounds != lastShadowBounds || abs(cornerR - lastShadowRadius) > 0.1 {
-                    lastShadowBounds = desktopBoxShadow.bounds
-                    lastShadowRadius = cornerR
-                    desktopBoxShadow.layer.shadowPath = CGPath(roundedRect: desktopBoxShadow.bounds, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
-                }
+            let dark = traitCollection.userInterfaceStyle == .dark
+            desktopBoxShadow.frame = box
+            desktopBoxShadow.layer.shadowColor = UIColor.black.cgColor
+            desktopBoxShadow.layer.shadowOpacity = dark ? 0.34 : 0.085
+            desktopBoxShadow.layer.shadowRadius = dark ? 10 : 8
+            desktopBoxShadow.layer.shadowOffset = CGSize(width: 0, height: dark ? 3 : 2)
+            if desktopBoxShadow.bounds != lastShadowBounds || abs(cornerR - lastShadowRadius) > 0.1 {
+                lastShadowBounds = desktopBoxShadow.bounds
+                lastShadowRadius = cornerR
+                desktopBoxShadow.layer.shadowPath = CGPath(roundedRect: desktopBoxShadow.bounds, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
             }
             // The desktop's surface keeps its quiet line (styles.css:1997, stroke-secondary); typing steps it up to the
             // bar's own outline, never the accent (a blue ring read as a web form field, owner 2026-10-15).

@@ -73,9 +73,12 @@ final class MermaidCardView: UIView, UIContextMenuInteractionDelegate {
         #if targetEnvironment(macCatalyst)
         PointerEffects.button(copyButton)
         PointerEffects.button(expandButton)
-        // [refine 2026-12-08] Removed the fill that greyed the whole drawing under the pointer. The header's Expand
-        // button answers the pointer; the scout gives the drawing no fill of its own.
-        MacHover.drawsOwnHover(tapControl)
+        PointerEffects.outline(tapControl) { [weak tapControl] in
+            guard let tapControl else { return nil }
+            let box = tapControl.bounds
+            guard box.width > 0, box.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: box, radius: HQShape.radius(8, .control), strong: false)
+        }
         copyButton.toolTip = "Copy Image"
         expandButton.toolTip = "Expand Diagram"
         #endif

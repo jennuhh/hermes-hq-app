@@ -420,6 +420,7 @@ final class MacRailHead: UIControl {
     /// sidebars do (a place's row always has its tooltip, Mac polish #50). A working row keeps its step there.
     override func layoutSubviews() {
         super.layoutSubviews()
+        if inRow { MacSelection.updateLensShadowPath(self) }
         guard inRow, stepTip == nil else { return }
         let cut = name.bounds.width > 0 && name.intrinsicContentSize.width > name.bounds.width + 0.5
         let tip = cut ? item.name : nil
@@ -505,6 +506,7 @@ final class MacRailHead: UIControl {
             // The places' own mark (`MacSelection`): one kind of selection down the whole sidebar.
             backgroundColor = MacSelection.fill(selected: isMarked, pressed: isHighlighted, in: .sidebar) ?? (hovered ? MacSidebar.rowHover : .clear)
             layer.cornerRadius = MacSelection.radius
+            MacSelection.lens(self, on: isMarked)   // [mac-inside-glass]
             // [type-mac-light] Resting bot names stay regular; selected and unread both step up calmly to medium (matching Sessions).
             name.font = MacSidebar.font(MacBotsRail.nameSize, weight: (unread || isMarked) ? MacSidebar.scheme.markedWeight : .regular)
             status.font = MacSidebar.font(MacSidebar.tidy ? MacSidebar.scheme.status : 13)
@@ -1016,6 +1018,11 @@ final class MacSidebarChat: UIControl {
         recolor()
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        MacSelection.updateLensShadowPath(backing)
+    }
+
     override var isHighlighted: Bool { didSet { recolor() } }
 
     func recolor() {
@@ -1023,6 +1030,7 @@ final class MacSidebarChat: UIControl {
         // The places' own mark (`MacSelection`), as the bot rows take it.
         backing.backgroundColor = MacSelection.fill(selected: isMarked, pressed: isHighlighted, in: .sidebar) ?? (hovered ? MacSidebar.rowHover : .clear)
         backing.layer.cornerRadius = MacSelection.radius
+        MacSelection.lens(backing, on: isMarked)   // [mac-inside-glass]
         let active = isMarked || isHighlighted || hovered
         if highlight.emphasized != active { highlight.emphasized = active }
     }
@@ -1236,14 +1244,15 @@ final class MacSidebarEmptyHint: UIView {
     }
     #endif
 
-    /// The card: a raised panel beside the rail, with one soft shadow for its lift and a hairline edge.
+    /// The card: a raised panel beside the rail. Two shadows (a wide soft one for its lift, a tight one where it meets
+    /// the window), a hairline edge, and a faint light along its top edge in dark so it reads as a surface, not a hole.
     /// The face, the name and the time on one line, the message under it (three lines at most).
-    /// [refine 2026-12-08] Its second, tight shadow and the light along its top edge in dark are deleted: the edge
-    /// and one shadow already set the card off the list and the chat it floats over.
     final class Card: UIView {
         static var maxWidth: CGFloat { (420 * MacSidebar.chrome).rounded() }
         static var minWidth: CGFloat { (250 * MacSidebar.chrome).rounded() }
         private let panel = UIView()
+        private let contact = UIView()
+        private let sheen = CAGradientLayer()
         private let face = UIView()
         private var faceHost: (UIView & UIContentView)?
         private let name = UILabel()
@@ -1265,10 +1274,20 @@ final class MacSidebarEmptyHint: UIView {
             layer.shadowColor = UIColor.black.cgColor
             layer.shadowOffset = CGSize(width: 0, height: dp(10))
             layer.shadowRadius = dp(24)
+            // Where it meets the window: tight.
+            contact.layer.shadowColor = UIColor.black.cgColor
+            contact.layer.shadowOffset = CGSize(width: 0, height: dp(1))
+            contact.layer.shadowRadius = dp(2)
+            contact.layer.cornerCurve = .continuous
+            contact.backgroundColor = .clear
+            addSubview(contact)
             panel.layer.cornerCurve = .continuous
             panel.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
             panel.clipsToBounds = true
             addSubview(panel)
+            sheen.startPoint = CGPoint(x: 0.5, y: 0)
+            sheen.endPoint = CGPoint(x: 0.5, y: 1)
+            panel.layer.addSublayer(sheen)
             name.numberOfLines = 1
             name.lineBreakMode = .byTruncatingTail
             time.numberOfLines = 1
@@ -1308,6 +1327,9 @@ final class MacSidebarEmptyHint: UIView {
             panel.backgroundColor = Self.fill
             panel.layer.borderColor = Self.edge.resolvedColor(with: traitCollection).cgColor
             layer.shadowOpacity = dark ? 0.45 : 0.14
+            contact.layer.shadowOpacity = dark ? 0.5 : 0.1
+            // The top's faint light: dark only (white on white is nothing).
+            sheen.colors = [UIColor(white: 1, alpha: dark ? 0.06 : 0).cgColor, UIColor(white: 1, alpha: 0).cgColor]
             time.textColor = HQPalette.label3
         }
 
@@ -1368,7 +1390,12 @@ final class MacSidebarEmptyHint: UIView {
             super.layoutSubviews()
             panel.frame = bounds
             panel.layer.cornerRadius = radius
-            layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: radius).cgPath
+            contact.frame = bounds
+            contact.layer.cornerRadius = radius
+            let path = UIBezierPath(roundedRect: bounds, cornerRadius: radius).cgPath
+            layer.shadowPath = path
+            contact.layer.shadowPath = path
+            sheen.frame = CGRect(x: 0, y: 0, width: bounds.width, height: min(bounds.height, 28))
             let side = MacRailPeek.faceSize
             face.frame = CGRect(x: inset, y: inset, width: side, height: side)
             faceHost?.frame = face.bounds

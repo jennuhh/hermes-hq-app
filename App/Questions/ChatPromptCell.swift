@@ -418,10 +418,7 @@ final class ChatPromptCell: ChatBaseCell {
             card.layer.borderColor = edge.cgColor
             card.layer.borderWidth = edge.cgColor.alpha > 0 ? (highContrast ? max(hair, 1) : hair) : 0
             // Soft Grok-style ambient elevation in Light Mode (iOS look only); dark & Desktop Look use hairline alone.
-            // [refine 2026-12-08] Not on the Mac: the card has its fill and its hairline, and dark and the Desktop Look
-            // already stand on the hairline alone. The iPhone keeps the light-mode shadow.
             let showShadow = !card.isHidden && traitCollection.userInterfaceStyle != .dark && !Theme.isDesktop && !highContrast && !flatDecisionSurface
-                && !DeviceWord.isMac
             if showShadow, !card.bounds.isEmpty {
                 card.layer.shadowColor = UIColor(hex: 0x1F2328).cgColor
                 card.layer.shadowOpacity = 0.075

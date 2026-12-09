@@ -528,18 +528,6 @@ private final class ModelFallbackPillControl: UIButton {
         let fallbackEdge = ChatPalette.separator.resolvedColor(with: traitCollection).withAlphaComponent(0.32)
         layer.borderColor = (edge.cgColor.alpha > 0 ? edge : fallbackEdge).cgColor
         layer.borderWidth = max(HQShape.pixel(traitCollection.displayScale), 1)
-        // [refine 2026-12-08] Mac: the pill had a fill and a border behind one line of words. One of them at most now.
-        // Over a Chat Background it keeps the fill, which hugs the words and keeps them readable on the picture, and
-        // loses the border. On a plain page the tappable pill is its outline alone (as "Retry" is) and the passive
-        // "restored" line, which is not a control, is plain words beside its dot. The iPhone keeps both layers.
-        if DeviceWord.isMac {
-            if Backdrop.chats.shows {
-                layer.borderWidth = 0
-            } else {
-                backgroundColor = .clear
-                if !interactive { layer.borderWidth = 0 }
-            }
-        }
     }
 
     func configure(_ row: ModelFallbackRow, style: ChatStyle) {

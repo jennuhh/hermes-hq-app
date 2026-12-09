@@ -305,11 +305,23 @@ enum MacGlassShell {
         clearCanvas(traits) ? .clear : canvasBaseColor.resolvedColor(with: traits)
     }
 
-    // [refine 2026-12-08] `canvasBarVeilColor`, a veil for the top of the chat that nothing drew, is deleted: the
-    // chat's bar has no band, and no token waits here to bring one back.
+    /// Frosted header veil matching `canvasBaseColor` when scrolled content passes under the chat bar.
+    nonisolated static let canvasBarVeilColor = UIColor { @Sendable traits in
+        let solid = !isTransparencyEnabled
+        let base: UIColor
+        if solid {
+            let dark = traits.userInterfaceStyle == .dark
+            let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
+            let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+            base = set.tokens(dark: dark, increaseContrast: high).page.uiColor
+        } else {
+            base = canvasBaseColor.resolvedColor(with: traits)
+        }
+        return base.withAlphaComponent(solid ? 1.0 : 0.42)
+    }
 
     /// The backing a titled page's bar takes inside the glass canvas once rows scroll under it (`MacWindow.pageBar`;
-    /// at rest that bar has no background, so the header is the page itself with no strip). At 0.42 a
+    /// at rest that bar has no background, so the header is the page itself with no strip). At the chat band's 0.42 a
     /// row's label showed through under the title; this is near solid, as a bar over rows is. The base alone made a
     /// white strip over a light page (ten steps brighter, the canvas lets a little desktop through and a grouped page
     /// adds its tint), so it is nudged to where such a page lands.

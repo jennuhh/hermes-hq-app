@@ -46,7 +46,7 @@ final class MacWorkspaceBar: UIView {
     /// Holds `scroll` and carries the edge fade: a mask on the scroll view itself would move with its content.
     private let scrollHost = UIView()
     private let scrollFade = CAGradientLayer()
-    private var lastScrollFadeState: (bounds: CGRect, right: Bool)?
+    private var lastScrollFadeState: (bounds: CGRect, left: Bool, right: Bool)?
     private var lastActiveTabId: String?
     private let strip = UIStackView()
     private var tabViews: [WorkspaceTabButton] = []
@@ -238,19 +238,18 @@ final class MacWorkspaceBar: UIView {
         updateScrollFade()
     }
 
-    /// Tabs that run past the trailing edge fade out there instead of being cut mid-word by the + button.
-    /// [refine 2026-12-08] Only there. The leading edge faded too, so a tab scrolled half out left two ghost letters
-    /// ("ct") beside the forward arrow; the strip ends cleanly at that edge now, as a tab row does.
+    /// Tabs that run past an edge fade out there instead of being cut mid-word by the + button.
     private func updateScrollFade() {
         let bounds = scrollHost.bounds
         let width = bounds.width
         guard width > 0 else { return }
+        let hiddenLeft = scroll.contentOffset.x > 0.5
         let hiddenRight = scroll.contentSize.width - scroll.contentOffset.x - width > 0.5
-        if let last = lastScrollFadeState, last.bounds == bounds, last.right == hiddenRight {
+        if let last = lastScrollFadeState, last.bounds == bounds, last.left == hiddenLeft, last.right == hiddenRight {
             return
         }
-        lastScrollFadeState = (bounds, hiddenRight)
-        guard hiddenRight else {
+        lastScrollFadeState = (bounds, hiddenLeft, hiddenRight)
+        guard hiddenLeft || hiddenRight else {
             if scrollHost.layer.mask != nil { scrollHost.layer.mask = nil }
             return
         }
@@ -259,7 +258,7 @@ final class MacWorkspaceBar: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         scrollFade.frame = bounds
-        scrollFade.colors = [solid, solid, solid, clear]
+        scrollFade.colors = [hiddenLeft ? clear : solid, solid, solid, hiddenRight ? clear : solid]
         scrollFade.locations = [0, NSNumber(value: Double(fade)), NSNumber(value: Double(1 - fade)), 1]
         if scrollHost.layer.mask !== scrollFade { scrollHost.layer.mask = scrollFade }
         CATransaction.commit()

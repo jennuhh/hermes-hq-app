@@ -541,7 +541,7 @@ final class ComposerEditBanner: UIView, ComposerFieldWatching {
     var onSave: (() -> Void)?
     private var saveButton: UIButton?
     private let glass: UIVisualEffectView = {
-        let view = UIVisualEffectView(effect: MacFloatSurface.glass())   // [refine 2026-12-08] none on the Mac
+        let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
         view.cornerConfiguration = .capsule()
         return view
     }()
@@ -549,10 +549,8 @@ final class ComposerEditBanner: UIView, ComposerFieldWatching {
     /// The words' wrap width at a given strip width (`systemLayoutSizeFitting` sets it before measuring).
     private var wrapLabels: [UILabel] = []
     private var usedWidth: () -> CGFloat = { 0 }
-    /// [Mac AAA 2026-11-17] On the Mac the page's colour, as the Find bar's: over a reply the words behind the banner
-    /// read through it as words. [refine 2026-12-08] It is the banner's one surface there (`MacFloatSurface`): glass
-    /// over an opaque veil showed nothing through it, and being opaque in its own shape the rows pass under it
-    /// instead of being cut off across the whole chat above it.
+    /// [Mac AAA 2026-11-17] On the Mac the page's colour under the glass, as the Find bar's: over a reply the words
+    /// behind the banner read through it as words.
     private let veil = UIView()
 
     convenience init(removesLater: Bool = false) {
@@ -603,13 +601,14 @@ final class ComposerEditBanner: UIView, ComposerFieldWatching {
         accessibilityIdentifier = identifier
         if DeviceWord.isMac {
             veil.isUserInteractionEnabled = false
+            veil.backgroundColor = ChatPalette.page
+            veil.cornerConfiguration = .capsule()
             veil.translatesAutoresizingMaskIntoConstraints = false
             addSubview(veil)
-            NSLayoutConstraint.activate([veil.topAnchor.constraint(equalTo: topAnchor),
-                                         veil.bottomAnchor.constraint(equalTo: bottomAnchor),
-                                         veil.leadingAnchor.constraint(equalTo: leadingAnchor),
-                                         veil.trailingAnchor.constraint(equalTo: trailingAnchor)])
-            registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: ComposerEditBanner, _) in view.setNeedsLayout() }
+            NSLayoutConstraint.activate([veil.topAnchor.constraint(equalTo: topAnchor, constant: 1),
+                                         veil.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
+                                         veil.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
+                                         veil.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1)])
         }
         addSubview(glass)
         glass.translatesAutoresizingMaskIntoConstraints = false
@@ -742,9 +741,7 @@ final class ComposerEditBanner: UIView, ComposerFieldWatching {
         if isCapsule != capsule {
             capsule = isCapsule
             glass.cornerConfiguration = isCapsule ? .capsule() : .corners(radius: .fixed(dp(22)))
-        }
-        if DeviceWord.isMac {
-            MacFloatSurface.style(veil, radius: isCapsule ? bounds.height / 2 : dp(22), traits: traitCollection)
+            veil.cornerConfiguration = isCapsule ? .capsule() : .corners(radius: .fixed(dp(22)))
         }
     }
 }

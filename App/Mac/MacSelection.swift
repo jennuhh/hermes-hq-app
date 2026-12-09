@@ -73,9 +73,23 @@ import UIKit
         let dark = traits.userInterfaceStyle == .dark
         return dark ? UIColor(white: 245 / 255, alpha: 0.08) : UIColor(white: 28 / 255, alpha: 0.08)
     }
-    // [refine 2026-12-08] The selection "lens" (`lensApplies`, `lens`, `updateLensShadowPath`) is deleted with its
-    // eight callers: it drew nothing (a rim and a halo zeroed on every row), and kept a shadow one line from coming
-    // back. A sidebar row's mark is the flat fill above and nothing else.
+    /// [mac-inside-glass] Retained for callers; Sand uses a calm flat neutral pill with no border box or drop halo.
+    nonisolated static func lensApplies(_ traits: UITraitCollection) -> Bool {
+        false
+    }
+    /// Clears any border or shadow on a sidebar row's backing so selection reads as a clean, whisper-quiet neutral wash.
+    @MainActor static func lens(_ view: UIView, on: Bool) {
+        view.layer.borderWidth = 0
+        view.layer.borderColor = nil
+        view.layer.shadowOpacity = 0
+        view.layer.shadowPath = nil
+    }
+    /// Keeps a lens view's `shadowPath` matched to its live bounds.
+    @MainActor static func updateLensShadowPath(_ view: UIView) {
+        view.layer.shadowPath = view.layer.shadowOpacity > 0 && !view.bounds.isEmpty
+            ? UIBezierPath(roundedRect: view.bounds, cornerRadius: view.layer.cornerRadius).cgPath
+            : nil
+    }
     nonisolated static let sidebarUnfocused = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         return dark ? UIColor(white: 245 / 255, alpha: 0.06) : UIColor(white: 28 / 255, alpha: 0.06)

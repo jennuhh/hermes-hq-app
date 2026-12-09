@@ -232,11 +232,9 @@ final class BlockView: UIView, UIScrollViewDelegate {
         // [Mac AAA 2026-11-16] The transcript is left out of `PointerEffects`' sweep, so a code card's Copy and its
         // Show All toggle and a table's Expand footer looked dead under the pointer: each answers it now, and the two
         // icon buttons name themselves when the pointer rests on them.
-        // [refine 2026-12-08] Removed the footer's hover strip (`PointerEffects.surface(expandButton)`): it ran the
-        // table's full width, which can be the chat column's. The footer answers the pointer with its ink now
-        // (`TableFooterControl`).
         PointerEffects.button(copyButton)
         PointerEffects.button(toggleButton)
+        PointerEffects.surface(expandButton)
         copyButton.toolTip = "Copy Code"
         #endif
         bottomMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
@@ -273,12 +271,6 @@ final class BlockView: UIView, UIScrollViewDelegate {
             outlineForDesktop()
             return
         }
-        #if targetEnvironment(macCatalyst)
-        // [refine 2026-12-08] Mac: removed the accent ring and the pulsing accent glow under a streaming code card. They
-        // said nothing the arriving code and the thinking row do not. The card keeps its one short entrance.
-        guard !HQMotion.decorativeStill, AppVisibility.shared.isVisible else { return }
-        enterOnce(key)
-        #else
         let ring = HQPalette.tint.resolvedColor(with: traitCollection)
         layer.shadowColor = ring.cgColor
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius).cgPath
@@ -288,7 +280,19 @@ final class BlockView: UIView, UIScrollViewDelegate {
         layer.shadowOffset = CGSize(width: 0, height: dp(10))
         layer.shadowRadius = dp(14)
         guard !HQMotion.decorativeStill, AppVisibility.shared.isVisible else { layer.removeAnimation(forKey: "glow"); return }
-        enterOnce(key)
+        if Self.entered.insert(key).inserted {
+            let rise = CABasicAnimation(keyPath: "transform.translation.y")   // HQMotion.reduced checked above
+            rise.fromValue = 6
+            rise.toValue = 0
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.74
+            fade.toValue = 1
+            let enter = CAAnimationGroup()
+            enter.animations = [rise, fade]
+            enter.duration = 0.18
+            enter.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+            layer.add(enter, forKey: "enter")
+        }
         guard layer.animation(forKey: "glow") == nil else { return }
         func step(_ key: String, _ from: Any, _ to: Any) -> CABasicAnimation {
             let a = CABasicAnimation(keyPath: key)   // motion-ok: inside the Reduce Motion guard above
@@ -309,24 +313,6 @@ final class BlockView: UIView, UIScrollViewDelegate {
         glow.beginTime = CACurrentMediaTime() + 0.18
         glow.fillMode = .backwards
         layer.add(glow, forKey: "glow")
-        #endif
-    }
-
-    /// The streaming code card's entrance, once per row and block: up 6 pt from 74 % over 180 ms.
-    private func enterOnce(_ key: String) {
-        if Self.entered.insert(key).inserted {
-            let rise = CABasicAnimation(keyPath: "transform.translation.y")   // motion-ok: callers check `HQMotion.decorativeStill`
-            rise.fromValue = 6
-            rise.toValue = 0
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 0.74
-            fade.toValue = 1
-            let enter = CAAnimationGroup()
-            enter.animations = [rise, fade]
-            enter.duration = 0.18
-            enter.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
-            layer.add(enter, forKey: "enter")
-        }
     }
 
     /// [mac] Stress test 2026-10-31: in the Desktop Look a code, table or link card is the editor colour on a page a
@@ -340,25 +326,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
 
     private func outlineForDesktop() {
         if bubbleOutlined {
-            #if targetEnvironment(macCatalyst)
-            // [refine 2026-12-08] Mac, iOS look: a card inside a reply is its fill alone. Removed the drop shadow
-            // (`HQElevation` `.inline`) and, in light on the default skin with no Chat Background, the 1 px rim too:
-            // fill or rim, not both. In dark the card's fill is the reply bubble's own tone (the code and its Copy
-            // button floated in the bubble with no card), and on a skin or over a picture it may be; there the rim
-            // stays as the card's one edge. Increase Contrast drew no rim here before and draws none now.
-            HQElevation.clear(self)
-            let high = traitCollection.accessibilityContrast == .high || HQAccessibility.overrides.contrast
-            let plainGround = traitCollection.userInterfaceStyle != .dark
-                && ThemeTable.set(generation: traitCollection[ThemeGenerationTrait.self]).isDefaultSkin && !Backdrop.chats.shows
-            if high || plainGround {
-                layer.borderWidth = 0
-            } else {
-                layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
-                layer.borderColor = ChatPalette.strokeSecondary.resolvedColor(with: traitCollection).cgColor
-            }
-            #else
             HQElevation.apply(.inline, to: self, radius: layer.cornerRadius, rim: ChatPalette.strokeSecondary)
-            #endif
         } else {
             HQElevation.clear(self)
         }
@@ -1039,20 +1007,7 @@ final class TableFooterControl: UIButton {
         addSubview(glyph)
         setGlyph()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: TableFooterControl, _) in view.setGlyph() }
-        #if targetEnvironment(macCatalyst)
-        // [refine 2026-12-08] No strip across the table's foot under the pointer: the row count goes from label 2 to
-        // the primary label instead, and a press dims "Expand". The scout gives the footer no fill of its own.
-        MacHover.drawsOwnHover(self)
-        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
-        #endif
     }
-
-    #if targetEnvironment(macCatalyst)
-    @objc private func hovered(_ recognizer: UIHoverGestureRecognizer) {
-        let over = (recognizer.state == .began || recognizer.state == .changed) && isEnabled
-        count.textColor = over ? ChatPalette.label : ChatPalette.label2
-    }
-    #endif
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -1077,9 +1032,7 @@ final class TableFooterControl: UIButton {
     override var isHighlighted: Bool {
         didSet {
             #if targetEnvironment(macCatalyst)
-            // [refine 2026-12-08] The press is ink too (the hover's fill, which used to deepen here, is gone).
-            word.alpha = isHighlighted ? 0.55 : 1
-            glyph.alpha = word.alpha
+            return   // [Mac AAA 2026-11-16] the hover's fill, deeper while pressed (`PointerEffects.surface`), is the press
             #else
             backgroundColor = isHighlighted ? ChatPalette.fill3 : .clear
             #endif
