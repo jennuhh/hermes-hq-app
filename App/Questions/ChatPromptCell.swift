@@ -47,7 +47,7 @@ import UIKit
     /// (false: refused, and the card goes back in the middle).
     func proactiveDeck(_ card: ProactiveDeckRow, start task: ProactiveDeckCards.Task) -> Bool
     func proactiveDeck(_ card: ProactiveDeckRow, hide task: ProactiveDeckCards.Task) -> Bool
-    /// [deck-undo] "Hidden · Undo" tapped while the Hide is still held.
+    /// [deck-undo] Undo tapped on the "Hidden · Fewer like this" pill (shown only when the Hide can be taken back).
     func proactiveDeckUndoHide(_ card: ProactiveDeckRow)
 }
 

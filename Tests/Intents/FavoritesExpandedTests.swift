@@ -271,6 +271,71 @@ import UIKit
         #expect(ordered.map(\.id) == ["task:pt-1234567890", "find:f1", "loop:l1"])
     }
 
+    /// [proactivity-080] One row layout, a named action, the header's color, the usage metric and Check In Now's words.
+    @Test @MainActor func proactivityLiveCardOneRowLayoutMetricAndHeader() throws {
+        typealias Card = FavoriteProactivityCard
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let task = ProactiveDeckCards.Task(id: "pt-1234567890", title: "Draft the review agenda", pitch: "Three items are open.",
+                                           actionPrompt: "Draft it.", icon: "draft", category: "prepared_draft",
+                                           source: "Calendar · Thu 10:00")
+        #expect(Card.look(.task(task), now: now) == Card.RowLook(symbol: "doc.text", tone: .waiting, title: "Draft the review agenda",
+                                                                 detail: "Calendar · Thu 10:00", action: .start))
+        var noSource = task
+        noSource.source = nil
+        #expect(Card.look(.task(noSource), now: now).detail == "Three items are open.")
+
+        func find(tier: Int, deliveredTo: String?, saidAt: Date?, hasDraft: Bool, why: String? = nil) -> ProactivityBeta.Find {
+            .init(id: "f1", title: "Renewal due Friday", summary: "Check the new terms.", why: why, category: "deadline", tier: tier,
+                  deliveredTo: deliveredTo, saidAt: saidAt, hasDraft: hasDraft, createdAt: nil)
+        }
+        let quiet = Card.look(.find(find(tier: 1, deliveredTo: "page", saidAt: nil, hasDraft: false, why: "Due in 2 days")), now: now)
+        #expect(quiet.action == .done && quiet.detail == "Due in 2 days" && quiet.tone == .info)
+        let said = Card.look(.find(find(tier: 1, deliveredTo: "chat", saidAt: now, hasDraft: false)), now: now)
+        #expect(said.action == .helpful && said.detail == "Sent to chat")
+        let urgent = Card.look(.find(find(tier: 2, deliveredTo: "page", saidAt: nil, hasDraft: false)), now: now)
+        #expect(urgent.tone == .waiting && urgent.detail == "Time-sensitive")
+        #expect(Card.look(.find(find(tier: 1, deliveredTo: "page", saidAt: nil, hasDraft: true)), now: now).action == .open)
+        #expect([Card.RowAction.start, .done, .helpful, .open].map(\.title) == ["Start", "Done", "Helpful", "Open"])
+
+        let overdue = ProactivityBeta.OpenLoop(id: "l1", kind: "commitment", title: "Send the revised plan", detail: nil, owner: "user",
+                                               counterparty: nil, priority: 1, dueAt: now.addingTimeInterval(-3600), updatedAt: nil)
+        #expect(Card.look(.loop(overdue), zone: TimeZone(identifier: "UTC")!, now: now)
+                == Card.RowLook(symbol: "exclamationmark.circle", tone: .overdue, title: "Send the revised plan", detail: "Overdue", action: .done))
+        let waitingOn = ProactivityBeta.OpenLoop(id: "l2", kind: "waiting_on", title: "Hardware estimate", detail: nil, owner: "user",
+                                                 counterparty: "Example Co", priority: 2, dueAt: nil, updatedAt: nil)
+        #expect(Card.look(.loop(waitingOn), now: now).detail == "Waiting on Example Co")
+        #expect(Card.look(.loop(waitingOn), now: now).tone == .quiet)
+
+        // Orange only while something waits on you.
+        #expect(Card.headerTone(enabled: true, checking: false, waiting: 0) == .muted)
+        #expect(Card.headerTone(enabled: true, checking: false, waiting: 2) == .waiting)
+        #expect(Card.headerTone(enabled: true, checking: true, waiting: 2) == .busy)
+        #expect(Card.headerTone(enabled: false, checking: false, waiting: 3) == .muted)
+
+        // "Nudges Today" counts against Extra Nudges a Day, from today's keys when the plugin sends them.
+        let today = try JSONValue.parse(Data(#"""
+        {"status": {"enabled": true, "inbox": {"goes_to": "chat", "to_chat": true},
+          "budgets": {"messages_used_today": 1, "messages_limit_today": 2, "messages_used_24h": 0, "messages_limit_24h": 1}}}
+        """#.utf8))
+        let todayStatus = ProactivityBeta.Overview.decode(today).status
+        let metric = Card.usageMetric(todayStatus)
+        #expect(metric.label == "Nudges Today" && metric.value == "1 of 2")
+        // An older plugin: the rolling keys.
+        let older = try JSONValue.parse(Data(#"{"enabled": true, "budgets": {"messages_used_24h": 1, "messages_limit_24h": 3}}"#.utf8))
+        let olderMetric = Card.usageMetric(ProactivityBeta.Status.decode(older))
+        #expect(olderMetric.label == "Nudges Today" && olderMetric.value == "1 of 3")
+        // Finds that stay off the chat count as suggestions.
+        let page = try ProactivityBeta.Status.parse(Data(#"""
+        {"enabled": true, "inbox": {"goes_to": "page", "to_chat": false},
+         "budgets": {"offers_used_24h": 2, "offers_limit_24h": 6, "messages_used_today": 0, "messages_limit_today": 1}}
+        """#.utf8))
+        let pageMetric = Card.usageMetric(page)
+        #expect(pageMetric.label == "Suggestions Today" && pageMetric.value == "2 of 6")
+
+        // The same words as the Settings page (one name per thing).
+        #expect(metric.label == ProactivityBeta.usageTodayLabel(todayStatus) && pageMetric.label == ProactivityBeta.suggestionsTodayLabel)
+    }
+
     @Test @MainActor func proactivityLiveCardRendersAllSizesAndStates() throws {
         let model = FavoritesLiveModel()
         model.debugOnlineOverride = true

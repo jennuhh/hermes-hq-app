@@ -441,6 +441,32 @@ import UIKit
         }
     }
 
+    /// [proactivity-080] A Proactivity Live Card row, or Open Chat after Check In Now: the bot's own chat, brought to
+    /// its newest deck, instead of the Proactivity web page.
+    static func openProactivityChat(profile: String, from page: QuickActionsViewController) {
+        Task {
+            if page.inSheet { await close(page) }
+            guard let root = MainTabController.current,
+                  let bot = root.services.bots.first(where: { $0.id == profile }) else {
+                return openBotChat(profile: profile, from: page)
+            }
+            let opened = await Result.of { try await IntentsRuntime.shared.host?.openBotChat(bot) }
+            guard case .success(.some) = opened else { return }
+            await revealNewestDeck(profile: profile, root: root)
+        }
+    }
+
+    /// Waits (up to 6 s) for the bot's chat to be on show with its history in, then brings its newest deck into view.
+    /// A chat with no deck yet stays at its newest end, where a check-in that just started will appear.
+    private static func revealNewestDeck(profile: String, root: MainTabController) async {
+        for _ in 0..<60 {
+            try? await Task.sleep(for: .milliseconds(100))
+            guard let chat = root.chatOnShow, LiveIntentsChat.botProfile(chat) == profile, chat.viewIfLoaded?.window != nil,
+                  chat.navigationController?.transitionCoordinator == nil else { continue }
+            if chat.revealNewestProactiveDeck() { return }
+        }
+    }
+
     private static func proactivityWebController(profile: String, live: FavoritesLiveModel?) -> UIViewController? {
         if let listed = PluginPagesMore.open(ProactivityBeta.pluginName, profile: profile) {
             return listed

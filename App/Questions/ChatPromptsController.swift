@@ -242,7 +242,7 @@ import UIKit
                 prompting.approvalDisplayed(first.id)
                 // VoiceOver hears a new card in the transcript (the docked one moves focus itself).
                 if chat?.docksLiveApprovals != true, let words = approvalAnnouncement(first) {
-                    UIAccessibility.post(notification: .announcement, argument: words)
+                    HQAnnounce.say(words)
                 }
             }
         } else {
@@ -537,7 +537,7 @@ import UIKit
         // Mid-typing, the keyboard stays up on the same question.
         showQuestionDock(view, animated: false)
         if typing, !gone.draft.minimized { view.focusShownField() }
-        UIAccessibility.post(notification: .announcement, argument: note)
+        HQAnnounce.say(note)
         return true
     }
 

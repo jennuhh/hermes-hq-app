@@ -1173,8 +1173,10 @@ struct SettingsRootView: View {
                         .accessibilityIdentifier("settings.device-access")
                     }
                     // [proactivity-beta] Opt-in Beta proactivity add-on (off by default).
+                    // [proactivity-080] Its value is the last status seen: "On · Next 8:00 AM", "Paused", "Off" (blank before any).
                     if model.configStore != nil {
-                        NavRow(title: ProactivityBetaPage.title, systemImage: ProactivityBeta.symbol, value: "Beta") {
+                        NavRow(title: ProactivityBetaPage.title, systemImage: ProactivityBeta.symbol,
+                               value: ProactivityRowCache.shared.value(services: model.services)) {
                             router.push(ProactivityBetaPage.make(router: router))
                         }
                         .accessibilityIdentifier("settings.proactivity-beta")
@@ -1253,8 +1255,10 @@ struct SettingsRootView: View {
                         .accessibilityIdentifier("settings.device-access")
                     }
                     // [proactivity-beta] Opt-in Beta proactivity add-on (off by default).
+                    // [proactivity-080] Its value is the last status seen: "On · Next 8:00 AM", "Paused", "Off" (blank before any).
                     if model.configStore != nil {
-                        NavRow(title: ProactivityBetaPage.title, systemImage: ProactivityBeta.symbol, value: "Beta") {
+                        NavRow(title: ProactivityBetaPage.title, systemImage: ProactivityBeta.symbol,
+                               value: ProactivityRowCache.shared.value(services: model.services)) {
                             router.push(ProactivityBetaPage.make(router: router))
                         }
                         .accessibilityIdentifier("settings.proactivity-beta")

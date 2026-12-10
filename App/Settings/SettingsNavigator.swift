@@ -50,6 +50,7 @@ enum SettingsNavigator {
         switch id {
         case "theme", "chat-bubbles", "backgrounds", "tab-order", SettingsSearch.kanbanTabTarget, "app-icon": return .appearance
         case "notifications", "device-access", "sound-picker", "proactivity-beta": return .general
+        case let id where ProactivitySubpage.from(rootID: id) != nil: return .general   // [proactivity-080]
         case "tool-calls": return .chat
         case "attachment-limit": return .gateway
         case "vault", "providers", "keys", "billing": return .accounts
@@ -89,6 +90,9 @@ enum SettingsNavigator {
         case "notifications": router.push(NotificationsSettingsController(app: services as? AppModel))
         case "device-access": router.push(DeviceAccessSettingsController())   // [macpass-settings2]
         case "proactivity-beta": router.push(ProactivityBetaPage.make(router: router))   // [proactivity-beta]
+        case let id where ProactivitySubpage.from(rootID: id) != nil:
+            // [proactivity-080] A search hit on one of its subpages: the page, which opens the subpage once loaded.
+            router.push(ProactivityBetaPage.make(router: router, open: ProactivitySubpage.from(rootID: id)))
         case "phone-calls":
             if let client = (services as? AppModel)?.client {
                 let phone = SettingsPageController(title: "Phone Calls (Beta)", PhoneSettingsView(accountID: client.account.id))

@@ -1155,15 +1155,24 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
                     },
                     onCheckIn: { [weak self] profile in
                         guard let self, !self.isEditing else { return }
-                        self.liveModel.checkInProactivity(profile: profile) { [weak self] ok, words in
-                            self?.say(ok ? .done(words) : .failed(words))
-                        }
+                        self.checkInProactivity(profile: profile)
                     },
                     onTurnOn: { [weak self] profile in
                         guard let self, !self.isEditing else { return }
-                        self.liveModel.enableProactivity(profile: profile) { [weak self] ok, words in
-                            self?.say(ok ? .done(words) : .failed(words))
+                        self.confirmTurnOnProactivity(profile: profile)
+                    },
+                    onOpenChat: { [weak self] profile in   // [proactivity-080] a row opens the chat at its newest deck
+                        guard let self, !self.isEditing else { return }
+                        QuickActionsRouter.openProactivityChat(profile: profile, from: self)
+                    },
+                    onNotice: { [weak self] said in   // [proactivity-080] "Hidden · Fewer like this", maybe with Undo
+                        guard let self else { return }
+                        if let action = said.action {
+                            self.notice.show(said.words, seconds: ProactiveDeckCards.undoSeconds, action: (action.title, action.run))
+                        } else {
+                            self.notice.show(said.words)
                         }
+                        HQAnnounce.say(said.words)
                     }
                 )
             default:
@@ -1472,6 +1481,46 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
         if isEditing { return showSetup(editing: id) }
         Haptics.play(.selection)
         QuickActionsRouter.run(tile, from: self, live: liveModel) { [weak self] said in self?.say(said) }
+    }
+
+    // MARK: [proactivity-080] Proactivity from its Live Card
+
+    /// Check In Now: "Check-in started" with Open Chat, so the answer is one tap away.
+    private func checkInProactivity(profile: String) {
+        liveModel.checkInProactivity(profile: profile) { [weak self] ok, words in
+            guard let self else { return }
+            guard ok else { return self.say(.failed(words)) }
+            PagesHaptics.success()
+            self.notice.show(words, action: (ProactivityBeta.openChatTitle, { [weak self] in
+                guard let self else { return }
+                QuickActionsRouter.openProactivityChat(profile: profile, from: self)
+            }))
+            HQAnnounce.say(words)
+        }
+    }
+
+    /// Turn On from the card: first says what it is and what it reads (the same disclosure as Settings and the
+    /// catalog), then "First check-in tomorrow at 8:00 AM." with Check In Now.
+    private func confirmTurnOnProactivity(profile: String) {
+        let name = liveModel.botName(profile)
+        let alert = UIAlertController(title: "Turn On Proactivity for \(name)?",
+                                      message: "\(ProactivityBeta.featureSentence)\n\n\(ProactivityBeta.disclosure)",
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        let turnOn = UIAlertAction(title: "Turn On", style: .default) { [weak self] _ in
+            self?.liveModel.enableProactivity(profile: profile) { [weak self] ok, words in
+                guard let self else { return }
+                guard ok else { return self.say(.failed(words)) }
+                PagesHaptics.success()
+                self.notice.show(words, seconds: 8, action: (ProactivityBeta.checkInNowTitle, { [weak self] in
+                    self?.checkInProactivity(profile: profile)
+                }))
+                HQAnnounce.say(words)
+            }
+        }
+        alert.addAction(turnOn)
+        alert.preferredAction = turnOn
+        present(alert, animated: true)
     }
 
     func say(_ said: QuickActionsRouter.Said) {

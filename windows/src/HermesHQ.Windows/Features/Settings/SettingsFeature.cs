@@ -25,6 +25,7 @@ public static class SettingsFeature
         ChatPrefs.Store = FilePreferences.Shared;
         Hermes.Core.Chat.ChatIntro.Store = FilePreferences.Shared;   // [WIN-CHAT-INTRO] Greeting on Empty Chats
         DefaultProjectFolder.Store = FilePreferences.Shared;
+        ProactivityRowCache.Store = FilePreferences.Shared;   // [proactivity-080] Settings › General's Proactivity row value
         ThemeService.Install();
         AppLog.Noted += ErrorLog.Note;
         // Settings › About › Detailed Logging: request lines go to the app log; the launch line says whether it is whole.

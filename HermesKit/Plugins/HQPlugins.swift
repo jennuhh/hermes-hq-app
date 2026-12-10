@@ -18,16 +18,14 @@ extension PluginCatalogEntry {
 
     static let proactivity = hq(
         name: ProactivityBeta.pluginName, title: "Proactivity", category: .automation, beta: true, requiresHermes: ">=0.22",
+        // [proactivity-080] The truth as of 0.8: what it does, what it reads (the same disclosure every turn-on screen
+        // shows) and the five tools the plugin really adds.
         description: """
-        Your bot speaks up about what you left open. It keeps track of things you said you would do, things you are \
-        waiting on and dates that are coming up. When one is due, past its date or has gone quiet, the bot looks into \
-        it, reading only, and sends you one message in its chat with what it found. It also writes a short brief each \
-        morning. It is off until you turn it on, sends at most a few messages a day and none in quiet hours. \
-        Disclosure — its checks read your bot's recent chats on the computer that runs Hermes and send what they \
-        read to the model your bot already uses, and nowhere else. Nothing is booked, paid, sent or deleted without you.
-        """,
-        tools: ["proactive_loop_track", "proactive_loop_resolve", "proactive_loop_list", "proactive_offer", "proactive_feedback",
-                "proactive_watch_add", "proactive_brief_get"],
+        Your bot keeps an eye on what you’ve left open (replies you owe, deadlines, trips) and tells you in its chat: \
+        a brief check-in each morning, and a heads-up when something can’t wait. It only reads; it never sends, books \
+        or changes anything for you. It is off until you turn it on, and nothing is posted in quiet hours.
+        """ + " Disclosure — " + ProactivityBeta.disclosure,
+        tools: ["proactive_task_deck", "proactive_loop_resolve", "proactive_cli_read", "proactive_radar_alert", "proactive_not_this"],
         addsPage: true, setupNote: "It stays off until you turn it on in Settings › Proactivity (Beta).")
 
     private static func hq(name: String, title: String, category: PluginCatalogCategory, beta: Bool, requiresHermes: String,

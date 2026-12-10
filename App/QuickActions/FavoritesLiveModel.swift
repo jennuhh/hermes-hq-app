@@ -147,6 +147,8 @@ final class FavoritesLiveModel {
     @ObservationIgnored private var lastSpawnAt: Date?
     @ObservationIgnored private var lastProactivityAt: [String: Date] = [:]
     @ObservationIgnored private var proactivityCheckinPollTasks: [String: Task<Void, Never>] = [:]
+    /// [proactivity-080] Tasks taken off the card by Not This, kept for 5 seconds' Undo (by task id).
+    @ObservationIgnored private var proactivityHiddenTasks: [String: ProactiveDeckCards.Task] = [:]
 
     // MARK: Lifecycle
 
@@ -211,6 +213,7 @@ final class FavoritesLiveModel {
         proactivityLoadingProfiles = []
         proactivityBusyProfiles = []
         proactivityActingItems = []
+        proactivityHiddenTasks = [:]
         lastStatusAt = nil
         lastUsageAt = [:]
         lastSpawnAt = nil
@@ -427,7 +430,7 @@ final class FavoritesLiveModel {
         if let accountId = MorePages.context?.account.id, !accountId.isEmpty {
             let scope = "\(accountId)|\(profile)"
             let kept = ProactiveDeckStore.shared.states(scope: scope)
-            let handled = Set(kept.started).union(kept.hidden)
+            let handled = Set(kept.started).union(kept.hidden).union(kept.expired)   // [proactivity-080] expired too
             if !handled.isEmpty {
                 let before = overview.pendingTasks.count
                 overview.pendingTasks.removeAll { handled.contains($0.id) }
@@ -462,6 +465,7 @@ final class FavoritesLiveModel {
             }
             do {
                 let updated = try await ProactivityBetaAPI.patchSettings(context.client, profile: profile, fields: ["enabled": .bool(true)])
+                ProactivityRowCache.shared.note(updated, account: accountId, profile: profile)   // [proactivity-080]
                 guard let self, self.lastAccountId == accountId else { return }
                 if case .ready(var existing) = self.proactivityByProfile[profile] {
                     existing.status = updated
@@ -473,7 +477,8 @@ final class FavoritesLiveModel {
                 }
                 PagesHaptics.success()
                 self.bump()
-                onResult?(true, "Proactivity on for \(name)")
+                // [proactivity-080] "First check-in tomorrow at 8:00 AM." plus the first scan, from the PATCH reply.
+                onResult?(true, ProactivityBeta.turnedOnWords(updated, botName: name))
                 await self.loadProactivity(profile: profile, force: true)
             } catch {
                 guard let self, self.lastAccountId == accountId else { return }
@@ -489,7 +494,6 @@ final class FavoritesLiveModel {
         proactivityBusyProfiles.insert(profile)
         bump()
         let accountId = context.account.id
-        let name = botName(profile)
         Task { [weak self] in
             defer {
                 if let self {
@@ -507,12 +511,14 @@ final class FavoritesLiveModel {
                 }
                 self.syncProactivityCheckinPoll(profile: profile, checkingInNow: true)
                 self.bump()
-                onResult?(true, "Check-in started in \(name)’s chat")
+                // [proactivity-080] The card's notice offers Open Chat beside these words.
+                onResult?(true, ProactivityBeta.checkInStartedWords)
                 await self.loadProactivity(profile: profile, force: true)
             } catch {
                 guard let self, self.lastAccountId == accountId else { return }
                 PagesHaptics.error()
-                onResult?(false, ProactivityBetaAPI.errorWords(error, fallback: "Couldn’t start a check-in."))
+                // [proactivity-080] A manual check-in is never retried, so the words never promise one.
+                onResult?(false, ProactivityBetaAPI.checkInErrorWords(error))
             }
         }
     }
@@ -528,15 +534,50 @@ final class FavoritesLiveModel {
         bump()
     }
 
-    func hideProactiveTask(_ taskId: String, profile: String) {
-        guard let context = MorePages.context else { return }
+    /// Not This on an offered task: hidden here and on the plugin. [proactivity-080] True when the plugin can take
+    /// the Hide back, so the notice may offer Undo.
+    @discardableResult func hideProactiveTask(_ taskId: String, profile: String) -> Bool {
+        guard let context = MorePages.context else { return false }
         let scope = "\(context.account.id)|\(profile)"
+        if case .ready(let overview) = proactivityByProfile[profile], let task = overview.pendingTasks.first(where: { $0.id == taskId }) {
+            proactivityHiddenTasks[taskId] = task
+        }
         ProactiveDeckStore.shared.markHidden(taskId, scope: scope)
         let profileParam = profile == "default" ? nil : profile
         ProactiveDeckStore.shared.notifyAction(client: context.client, profile: profileParam, scope: scope, cardId: taskId, start: false)
         removePendingTaskFromCache(taskId, profile: profile)
         PagesHaptics.selection()
         bump()
+        return ProactiveDeckStore.shared.canUndoHide(scope: scope)
+    }
+
+    /// [proactivity-080] Undo of Not This on a task: back on the card once the Undo is through (one the plugin expired
+    /// meanwhile stays off it); `onResult(false)` if the plugin would not take it back (it stays hidden).
+    func undoHideProactiveTask(_ taskId: String, profile: String, onResult: ((Bool) -> Void)? = nil) {
+        guard let context = MorePages.context else { return }
+        let accountId = context.account.id
+        let scope = "\(accountId)|\(profile)"
+        let profileParam = profile == "default" ? nil : profile
+        PagesHaptics.selection()
+        ProactiveDeckStore.shared.undoHide(taskId, client: context.client, profile: profileParam, scope: scope) { [weak self] restored in
+            guard let self, self.lastAccountId == accountId else { return }
+            if restored, !ProactiveDeckStore.shared.states(scope: scope).expired.contains(taskId) {
+                self.restoreHiddenTaskInCache(taskId, profile: profile)
+            } else {
+                self.removePendingTaskFromCache(taskId, profile: profile)
+                PagesHaptics.error()
+            }
+            self.bump()
+            onResult?(restored)
+        }
+    }
+
+    private func restoreHiddenTaskInCache(_ taskId: String, profile: String) {
+        guard let task = proactivityHiddenTasks.removeValue(forKey: taskId), case .ready(var overview) = proactivityByProfile[profile],
+              !overview.pendingTasks.contains(where: { $0.id == taskId }) else { return }
+        overview.pendingTasks.insert(task, at: 0)
+        overview.status.pendingTasks += 1
+        proactivityByProfile[profile] = .ready(overview)
     }
 
     private func removePendingTaskFromCache(_ taskId: String, profile: String) {
@@ -550,6 +591,16 @@ final class FavoritesLiveModel {
     }
 
     func resolveProactiveLoop(_ loopId: String, profile: String) {
+        closeProactiveLoop(loopId, profile: profile, status: "resolved")
+    }
+
+    /// [proactivity-080] Not This on an open item: it is dropped (no longer tracked), not marked done. `onResult`
+    /// says whether the plugin took it; it is not called when nothing was sent (the item is already being acted on).
+    func dropProactiveLoop(_ loopId: String, profile: String, onResult: ((Bool) -> Void)? = nil) {
+        closeProactiveLoop(loopId, profile: profile, status: "dropped", onResult: onResult)
+    }
+
+    private func closeProactiveLoop(_ loopId: String, profile: String, status: String, onResult: ((Bool) -> Void)? = nil) {
         let key = "loop:\(loopId)"
         guard let context = MorePages.context, !proactivityActingItems.contains(key) else { return }
         PagesHaptics.selection()
@@ -557,10 +608,13 @@ final class FavoritesLiveModel {
         bump()
         let accountId = context.account.id
         Task { [weak self] in
-            let res = await Result.of { try await ProactivityBetaAPI.resolveLoop(context.client, profile: profile, loopId: loopId) }
+            let res = await Result.of {
+                try await ProactivityBetaAPI.resolveLoop(context.client, profile: profile, loopId: loopId, status: status)
+            }
             guard let self, self.lastAccountId == accountId else { return }
             if case .success = res {
                 PagesHaptics.success()
+                onResult?(true)
                 try? await Task.sleep(for: .milliseconds(300))
                 if case .ready(var overview) = self.proactivityByProfile[profile] {
                     let before = overview.openLoops.count
@@ -572,6 +626,7 @@ final class FavoritesLiveModel {
                 }
             } else {
                 PagesHaptics.error()
+                onResult?(false)
             }
             self.proactivityActingItems.remove(key)
             self.bump()
@@ -579,6 +634,16 @@ final class FavoritesLiveModel {
     }
 
     func acceptProactiveFind(_ offerId: String, profile: String) {
+        respondProactiveFind(offerId, profile: profile, action: "accept")
+    }
+
+    /// [proactivity-080] Not This on a find: dismissed, so the plugin learns to raise fewer like it. `onResult` says
+    /// whether the plugin took it; it is not called when nothing was sent (the find is already being acted on).
+    func dismissProactiveFind(_ offerId: String, profile: String, onResult: ((Bool) -> Void)? = nil) {
+        respondProactiveFind(offerId, profile: profile, action: "dismiss", onResult: onResult)
+    }
+
+    private func respondProactiveFind(_ offerId: String, profile: String, action: String, onResult: ((Bool) -> Void)? = nil) {
         let key = "find:\(offerId)"
         guard let context = MorePages.context, !proactivityActingItems.contains(key) else { return }
         PagesHaptics.selection()
@@ -587,11 +652,12 @@ final class FavoritesLiveModel {
         let accountId = context.account.id
         Task { [weak self] in
             let res = await Result.of {
-                try await ProactivityBetaAPI.respondOffer(context.client, profile: profile, offerId: offerId, action: "accept")
+                try await ProactivityBetaAPI.respondOffer(context.client, profile: profile, offerId: offerId, action: action)
             }
             guard let self, self.lastAccountId == accountId else { return }
             if case .success = res {
                 PagesHaptics.success()
+                onResult?(true)
                 try? await Task.sleep(for: .milliseconds(300))
                 if case .ready(var overview) = self.proactivityByProfile[profile] {
                     let before = overview.waitingFinds.count
@@ -603,6 +669,7 @@ final class FavoritesLiveModel {
                 }
             } else {
                 PagesHaptics.error()
+                onResult?(false)
             }
             self.proactivityActingItems.remove(key)
             self.bump()
@@ -1102,14 +1169,25 @@ final class FavoritesLiveModel {
             bump()
         }
         defer { proactivityLoadingProfiles.remove(profile) }
+        let scope = "\(accountId)|\(profile)"
+        // [proactivity-080] Hides this device had fully told the plugin before asking: one of those the plugin lists
+        // as pending again was taken back (Undo) on another device.
+        let settled = ProactiveDeckStore.shared.settledHidden(scope: scope)
         do {
+            // Today's nudge count (`messages_used_today`, else the older 24 h keys) comes in the status itself.
             let overview = try await ProactivityBetaAPI.overview(context.client, profile: profile)
             guard lastAccountId == accountId else { return }
+            // [proactivity-080] The plugin's version decides whether Not This can offer Undo.
+            ProactiveDeckStore.shared.noteVersion(overview.status.version, scope: scope)
+            let takenBack = ProactiveDeckStore.shared.mergeTakenBack(Set(overview.pendingTasks.map(\.id)), settled: settled, scope: scope)
+            // [proactivity-080] The Settings root row ("On · Next 8:00 AM", "Paused", "Off") reads what was seen last,
+            // here as much as on the Proactivity page.
+            ProactivityRowCache.shared.note(overview.status, account: accountId, profile: profile)
             let changed = proactivityByProfile[profile] != .ready(overview)
             proactivityByProfile[profile] = .ready(overview)
             lastProactivityAt[profile] = Date()
             syncProactivityCheckinPoll(profile: profile, checkingInNow: overview.status.checkingInNow)
-            if changed { bump() }
+            if changed || takenBack { bump() }
         } catch {
             guard lastAccountId == accountId else { return }
             if ProactivityBetaAPI.isRouteMissing(error) {

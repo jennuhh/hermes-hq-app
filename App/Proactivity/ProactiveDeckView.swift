@@ -25,7 +25,7 @@ nonisolated struct ProactiveDeckGeometry: @unchecked Sendable {
     var sourceFont: UIFont
     var settledFrame: CGRect?
     var settledFont: UIFont
-    /// [deck-undo] "Hidden · Undo" while a Hide can still be taken back: between the intro and the deck, or in the
+    /// [deck-undo] "Hidden · Fewer like this · Undo" right after a Hide: in the intro's place, or in the
     /// settled pill's place once nothing is left.
     var undoFrame: CGRect? = nil
     var totalHeight: CGFloat
@@ -49,7 +49,7 @@ nonisolated enum ProactiveDeckLayout {
             spoken = "\(row.deck.intro) \(top.title). \(top.pitch)" + (top.source.map { " \($0)." } ?? "")
         } else {
             // The pill's own words.
-            spoken = row.undoId == nil ? settledLabel(for: row) : undoLabel
+            spoken = row.undoId == nil ? settledLabel(for: row) : undoLabel(row)
         }
         let layout = PromptRowLayout(
             cardFrame: nil,
@@ -76,7 +76,7 @@ nonisolated enum ProactiveDeckLayout {
         // All cards handled: compact single-line settled pill.
         let pillH = max(32, ceil(settledFont.lineHeight) + MacIdiom.pt(14))
         if row.pendingTasks.isEmpty {
-            let settledText = row.undoId == nil ? settledLabel(for: row) : undoLabel
+            let settledText = row.undoId == nil ? settledLabel(for: row) : undoLabel(row)
             let measured = TextKitLayout(PromptLayout.text(settledText, settledFont, ChatPalette.label2), width: cardW - 44)
             let pillW = min(cardW, ceil(measured.size.width) + dp(row.undoId == nil ? 42 : 50))
             let settledFrame = CGRect(x: side, y: top, width: pillW, height: pillH)
@@ -119,10 +119,10 @@ nonisolated enum ProactiveDeckLayout {
         }
         let cardH = max(210, maxContentH)
         let peek: CGFloat = row.pendingTasks.count >= 3 ? 12 : (row.pendingTasks.count == 2 ? 7 : 0)
-        // [deck-undo] "Hidden · Undo" takes the intro's place, so the deck stays put when it comes and goes.
+        // [deck-undo] "Hidden · Fewer like this" takes the intro's place, so the deck stays put when it comes and goes.
         var undoFrame: CGRect?
         if row.undoId != nil {
-            let measured = TextKitLayout(PromptLayout.text(undoLabel, settledFont, ChatPalette.label2), width: cardW - 44)
+            let measured = TextKitLayout(PromptLayout.text(undoLabel(row), settledFont, ChatPalette.label2), width: cardW - 44)
             undoFrame = CGRect(x: side, y: top, width: min(cardW, ceil(measured.size.width) + dp(50)), height: pillH)
         }
         let deckFrame = CGRect(x: side, y: top + max(introH, pillH) + dp(10), width: cardW, height: cardH + peek)
@@ -148,10 +148,14 @@ nonisolated enum ProactiveDeckLayout {
     /// One line of the source caption.
     static func sourceHeight(_ font: UIFont) -> CGFloat { ceil(font.lineHeight) }
 
-    /// [deck-undo] The pill offered while the last Hide can still be taken back.
-    static let undoLabel = "Hidden · Undo"
+    /// [deck-undo] The pill shown right after a Hide: "Hidden · Fewer like this · Undo" (ProactivityBeta's words, as on
+    /// the Favorites card), or without Undo when the plugin can't take a Hide back.
+    static func undoLabel(_ row: ProactiveDeckRow) -> String {
+        row.canUndo ? "\(ProactivityBeta.hiddenWords) · \(ProactivityBeta.undoTitle)" : ProactivityBeta.hiddenWords
+    }
 
     /// The settled pill, and what VoiceOver says for it: "Task hidden", "Tasks hidden", "Started: <title> · 2 hidden".
+    /// [proactivity-080] A deck nothing was done to says why it is settled: an older deck, or cards the plugin expired.
     static func settledLabel(for row: ProactiveDeckRow) -> String {
         let started = row.startedTasks
         let hidden = row.hiddenCount
@@ -160,13 +164,23 @@ nonisolated enum ProactiveDeckLayout {
             lead = "Started: \(started[0].title)"
         } else if started.count > 1 {
             lead = "Started \(started.count) tasks"
-        } else if hidden > 0 {
+        } else if hidden > 0, row.settled != .outdated {
             return hidden == 1 ? "Task hidden" : "Tasks hidden"
         } else {
-            // [deck-expired] Nothing done and nothing left: the plugin let them lapse.
-            return row.deck.tasks.count == 1 ? "Task expired" : "Tasks expired"
+            // [proactivity-080] An older deck with untouched cards, or cards the plugin expired: said plainly, never
+            // "hidden".
+            return row.superseded ? "Replaced by newer suggestions" : "No longer current"
         }
         return hidden > 0 ? "\(lead) · \(hidden) hidden" : lead
+    }
+
+    /// [proactivity-080] The settled pill's symbol: a check for started, a crossed eye for hidden, a clock for old.
+    static func settledSymbol(for row: ProactiveDeckRow) -> String {
+        switch row.settled {
+        case .started?: "checkmark.circle.fill"
+        case .outdated?: "clock"
+        default: "eye.slash"
+        }
     }
 }
 
@@ -177,7 +191,7 @@ nonisolated enum ProactiveDeckLayout {
     /// the cell shows by the time the motion ends. True when the action was taken; false puts the card back.
     var onStart: ((ProactiveDeckRow, ProactiveDeckCards.Task) -> Bool)?
     var onHide: ((ProactiveDeckRow, ProactiveDeckCards.Task) -> Bool)?
-    /// [deck-undo] "Hidden · Undo" tapped.
+    /// [deck-undo] Undo on the "Hidden · Fewer like this" pill tapped.
     var onUndoHide: ((ProactiveDeckRow) -> Void)?
 
     /// What a pan does at this moment.
@@ -252,7 +266,7 @@ nonisolated enum ProactiveDeckLayout {
     private let settledIcon = UIImageView()
     private let settledLabel = UILabel()
 
-    // [deck-undo] "Hidden · Undo" for a few seconds after a Hide.
+    // [deck-undo] "Hidden · Fewer like this · Undo" for a few seconds after a Hide.
     private let undoButton = UIButton(type: .system).hqPad()
 
     // Deck container + peeking back cards + interactive front card
@@ -319,7 +333,7 @@ nonisolated enum ProactiveDeckLayout {
         undoButton.accessibilityIdentifier = "proactive.deck.undo"
         undoButton.accessibilityLabel = "Undo Hide"
         undoButton.addAction(UIAction { [weak self] _ in
-            guard let self, let row = self.row, row.undoId != nil else { return }
+            guard let self, let row = self.row, row.undoId != nil, row.canUndo else { return }
             self.focusAfterAction = true
             self.onUndoHide?(row)
         }, for: .primaryActionTriggered)
@@ -404,10 +418,11 @@ nonisolated enum ProactiveDeckLayout {
         rest()
     }
 
-    /// [deck-undo] The chat went away (or this deck left the screen) with a Hide still held: it goes out now, never lost.
+    /// [deck-undo] The chat went away (or this deck left the screen) while the pill showed: it goes (under VoiceOver it
+    /// has no timer). The Hide itself already went to the plugin.
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil, row?.undoId != nil { ProactiveDeckStore.shared.releaseHeldHides() }
+        if window == nil, row?.undoId != nil { ProactiveDeckStore.shared.closeHideOffers() }
     }
 
     /// The deck at rest: nothing in the air, the top card in the middle. A flight under way is dropped first, so its
@@ -446,7 +461,7 @@ nonisolated enum ProactiveDeckLayout {
             settledPill.layer.cornerRadius = Theme.isDesktop ? HQShape.radius(8, .card) : settledRect.height / 2
 
             let hasStarted = !row.startedTasks.isEmpty
-            let symName = hasStarted ? "checkmark.circle.fill" : (row.hiddenCount > 0 ? "eye.slash" : "clock")
+            let symName = ProactiveDeckLayout.settledSymbol(for: row)
             let cfg = UIImage.SymbolConfiguration(pointSize: MacIdiom.half(15), weight: .semibold)
             settledIcon.image = UIImage(systemName: symName, withConfiguration: cfg)
             settledIcon.tintColor = hasStarted ? .systemGreen : ChatPalette.label3
@@ -579,7 +594,8 @@ nonisolated enum ProactiveDeckLayout {
         announceIfActed(titleLabel, sameCard: sameCard)
     }
 
-    /// [deck-undo] The "Hidden · Undo" pill, when the row has a Hide still held.
+    /// [deck-undo] The "Hidden · Fewer like this" pill right after a Hide, with a tinted Undo when the plugin can take
+    /// the Hide back. Without Undo it is only words: not a button VoiceOver offers to press.
     private func configureUndo(_ row: ProactiveDeckRow, _ g: ProactiveDeckGeometry) {
         guard let frame = g.undoFrame, let undoId = row.undoId else {
             undoButton.isHidden = true
@@ -587,6 +603,9 @@ nonisolated enum ProactiveDeckLayout {
         }
         undoButton.isHidden = false
         undoButton.frame = frame
+        undoButton.isUserInteractionEnabled = row.canUndo
+        undoButton.accessibilityLabel = row.canUndo ? "Undo Hide" : ProactivityBeta.hiddenWords
+        undoButton.accessibilityTraits = row.canUndo ? .button : .staticText
         undoButton.accessibilityValue = row.deck.tasks.first { $0.id == undoId }?.title
         var c = UIButton.Configuration.plain()
         c.cornerStyle = Theme.isDesktop ? .fixed : .capsule
@@ -596,9 +615,14 @@ nonisolated enum ProactiveDeckLayout {
         c.image = UIImage(systemName: "eye.slash", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(15), weight: .semibold))
         c.imagePadding = dp(6)
         c.imageColorTransformer = UIConfigurationColorTransformer { _ in ChatPalette.label3 }
-        let hidden = AttributedString("Hidden · ", attributes: AttributeContainer([.font: g.settledFont, .foregroundColor: ChatPalette.label2]))
-        let undo = AttributedString("Undo", attributes: AttributeContainer([.font: g.settledFont, .foregroundColor: ChatPalette.tint]))
-        c.attributedTitle = hidden + undo
+        var title = AttributedString(ProactivityBeta.hiddenWords,
+                                     attributes: AttributeContainer([.font: g.settledFont, .foregroundColor: ChatPalette.label2]))
+        if row.canUndo {
+            title += AttributedString(" · ", attributes: AttributeContainer([.font: g.settledFont, .foregroundColor: ChatPalette.label2]))
+            title += AttributedString(ProactivityBeta.undoTitle,
+                                      attributes: AttributeContainer([.font: g.settledFont, .foregroundColor: ChatPalette.tint]))
+        }
+        c.attributedTitle = title
         c.titleLineBreakMode = .byTruncatingTail
         undoButton.configuration = c
     }
@@ -809,7 +833,7 @@ nonisolated enum ProactiveDeckLayout {
             return
         }
         updateSwipeOverlay(start: start, progress: 1.0)
-        UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseIn]) {
+        UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseIn]) {   // motion-ok: Reduce Motion took the crossfade above
             self.frontCard.transform = CGAffineTransform(translationX: targetX, y: 18).rotated(by: dir * 0.14)
             self.frontCard.alpha = 0
             if !self.backCard1.isHidden {

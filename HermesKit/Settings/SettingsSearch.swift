@@ -235,9 +235,31 @@ nonisolated enum SettingsSearch {
                                                     "morning check-in", "midday check-in", "check-in", "check in", "quiet hours",
                                                     "open items", "daytime looks", "messages a day", "extra messages", "pace",
                                                     "watch for", "leave alone", "what it may read", "where it tells you",
-                                                    "how it speaks up", "connected apps", "hermes-hq-proactive"]),
+                                                    "how it speaks up", "connected apps", "hermes-hq-proactive",
+                                                    // [proactivity-080] The 0.8 words.
+                                                    "speak up", "pause", "pause until tomorrow", "resume", "night-before",
+                                                    "night before", "heads-up", "heads-ups", "heads up", "daytime heads-ups",
+                                                    "extra nudges", "nudges", "active days", "chats scanned", "check in now"]),
     ].map { SettingsSearchEntry(id: "page:\($0.0)", label: $0.1, context: "", keywords: $0.2, target: .root($0.0), isPage: true) }
-        + capabilitiesPages
+        + capabilitiesPages + proactivityPages
+
+    /// [proactivity-080] Proactivity's own subpages, each opened over its page ("proactivity-beta:<subpage>";
+    /// `history` is the plugin's web page). The page's own entry keeps every older word too.
+    static let proactivityPages: [SettingsSearchEntry] = [
+        ("advanced", "Advanced", ["put overdue items first", "overdue", "urgent first", "go one step further", "hourly chat check",
+                                  "hourly check", "small model", "recent 1:1 chats", "initial chat lookback", "lookback",
+                                  "open items per message", "stale nudge", "repeated requests", "read mail and calendar directly",
+                                  "command-line", "cli", "teammate bots", "watch bots"]),
+        ("morning", "Morning Check-In", ["morning check-in", "check-in time", "quiet morning", "all-clear", "daily brief"]),
+        ("quiet-hours", "Quiet Hours", ["quiet hours", "do not disturb", "night"]),
+        ("sources", "What It May Read", ["what it may read", "connected apps", "1:1 chats", "other bots", "sources"]),
+        ("delivery", "Where It Tells You", ["where it tells you", "only on the proactivity page", "ideas", "look into it first",
+                                            "dashboard only"]),
+        ("guidance", "Watch For & Leave Alone", ["watch for", "leave alone", "ignore", "highlight"]),
+        ("history", "Open Items & History", ["open items", "history", "check-in history", "past items", "cards",
+                                             "proactivity dashboard", "dashboard", "proactivity page"]),
+    ].map { SettingsSearchEntry(id: "page:proactivity-beta:\($0.0)", label: $0.1, context: "Proactivity (Beta)", keywords: $0.2,
+                                target: .root("proactivity-beta:\($0.0)"), isPage: true) }
 
     /// [cap-pages] Capabilities' four lists, each a page of its own under it (a result opens it over Capabilities).
     static let capabilitiesPages: [SettingsSearchEntry] = [

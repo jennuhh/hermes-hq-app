@@ -723,8 +723,12 @@ nonisolated enum ChatRowBuilder {
                                             kind: .bubble(bubble), gapAbove: ChatMetrics.turnGap, variant: 0))
                         return
                     }
-                    row.title = DeliveryRows.title(sender: CronDeliveries.jobName(parsed.job, bot: sender.name),
-                                                   text: CronDeliveries.withoutJobLead(parsed.body, job: parsed.job))
+                    if let line = ProactiveDeckCards.checkInLine(job: parsed.job, body: parsed.body) {
+                        row.title = DeliveryRows.title(sender: line.sender, text: line.words)   // [proactivity-080] "Proactivity: Morning check-in"
+                    } else {
+                        row.title = DeliveryRows.title(sender: CronDeliveries.jobName(parsed.job, bot: sender.name),
+                                                       text: CronDeliveries.withoutJobLead(parsed.body, job: parsed.job))
+                    }
                     row.result = BackgroundResults.readable(parsed.body)
                     row.cron = true
                     RowHash.add(row.title, to: &h)
@@ -830,8 +834,10 @@ nonisolated enum ChatRowBuilder {
                 // renders the alert card (or stays [SILENT]), preventing duplicate cards with differing wording.
                 let id = "\(m.id)|cr"
                 let expanded = input.expanded.contains(id)
-                let title = DeliveryRows.title(sender: CronDeliveries.jobName(job, bot: sender.name),
-                                               text: CronDeliveries.withoutJobLead(text, job: job))
+                // [proactivity-080] A Proactivity check-in names itself ("Proactivity: Morning check-in"), job unchanged.
+                let title = ProactiveDeckCards.checkInLine(job: job, body: text).map { DeliveryRows.title(sender: $0.sender, text: $0.words) }
+                    ?? DeliveryRows.title(sender: CronDeliveries.jobName(job, bot: sender.name),
+                                          text: CronDeliveries.withoutJobLead(text, job: job))
                 var h = Hasher()
                 RowHash.add(title, to: &h)
                 RowHash.add(text, to: &h)

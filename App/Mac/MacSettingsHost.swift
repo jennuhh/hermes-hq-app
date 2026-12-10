@@ -197,6 +197,7 @@ enum MacSettingsSection: Hashable, Identifiable {
         case "sounds", "sound-picker": return .sounds
         case "device-access": return .deviceAccess
         case "proactivity-beta": return .proactivity
+        case let id where ProactivitySubpage.from(rootID: id) != nil: return .proactivity   // [proactivity-080]
         case "tile-model", "auxiliary-models": return .config("model")
         case "attachment-limit": return .config("chat")
         case "sessions": return .config("workspace")
@@ -927,6 +928,10 @@ final class MacSettingsController {
         case SettingsSearch.statusTarget:
             select(.gateway)
             if let open = SettingsHooks.commandCenter?() { router.push(open()) }
+            return true
+        case let id where ProactivitySubpage.from(rootID: id) != nil:
+            // [proactivity-080] Proactivity's page as the pane's root, opening the subpage search found once loaded.
+            select(.proactivity, customRoot: ProactivityBetaPage.make(router: router, open: ProactivitySubpage.from(rootID: id)))
             return true
         case "licenses":
             select(.about)
