@@ -14,7 +14,7 @@ extension PluginCatalogEntry {
     static let hqRepo = "https://github.com/mrcharlesiv/hermes-hq-plugins"
 
     /// In the order they are shown.
-    static let fromHermesHQ: [PluginCatalogEntry] = [proactivity]
+    static let fromHermesHQ: [PluginCatalogEntry] = [proactivity, gbrain]
 
     static let proactivity = hq(
         name: ProactivityBeta.pluginName, title: "Proactivity", category: .automation, beta: true, requiresHermes: ">=0.22",
@@ -27,6 +27,19 @@ extension PluginCatalogEntry {
         """ + " Disclosure — " + ProactivityBeta.disclosure,
         tools: ["proactive_task_deck", "proactive_loop_resolve", "proactive_cli_read", "proactive_radar_alert", "proactive_not_this"],
         addsPage: true, setupNote: "It stays off until you turn it on in Settings › Proactivity (Beta).")
+
+    nonisolated static let gbrainPluginName = "hermes-hq-gbrain"
+    nonisolated static let gbrainDisclosure = "Reads your local GBrain knowledge graph when you browse or when a bot queries it; bot writes and automatic 1:1 recall are off until you turn them on. Nothing is sent anywhere except to the model your bot already uses."
+
+    static let gbrain = hq(
+        name: gbrainPluginName, title: "GBrain", category: .memory, beta: true, requiresHermes: ">=0.22",
+        description: """
+        Browse, search and recall from your local GBrain knowledge graph right inside Hermes HQ, and give your bots \
+        read-only (or opt-in read/write) access to your brain pages, timeline, backlinks and saved facts. Also works \
+        as an optional read-only background source during check-ins.
+        """ + " Disclosure — " + gbrainDisclosure,
+        tools: ["gbrain_query", "gbrain_get_page", "gbrain_recall", "gbrain_remember", "gbrain_put_page"],
+        addsPage: true, setupNote: "Open it from More › Plugin Pages › GBrain. Bot writes and auto-recall stay off until you turn them on.")
 
     private static func hq(name: String, title: String, category: PluginCatalogCategory, beta: Bool, requiresHermes: String,
                            description: String, tools: [String], addsPage: Bool, setupNote: String?) -> PluginCatalogEntry {

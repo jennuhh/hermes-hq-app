@@ -55,6 +55,8 @@ nonisolated enum ProactivityBeta {
         /// 0 (off), 2, 3 or 4.
         var liveRadarHours: Int
         var scoutToolsEnabled: Bool
+        var gbrainEnabled: Bool = false
+        var gbrainAvailable: Bool = false
         var morningAllClear: Bool = true
         var scanRecentChats: Bool = true
         var watchAllBots: Bool = true
@@ -227,6 +229,8 @@ nonisolated enum ProactivityBeta {
             status.staleWaitingDays = settings?["stale_waiting_days"]?.int ?? 3
             status.patternDetection = settings?["pattern_detection_enabled"]?.bool ?? false
             status.cliReadEnabled = settings?["cli_read_enabled"]?.bool ?? false
+            status.gbrainEnabled = settings?["gbrain_enabled"]?.bool ?? false
+            status.gbrainAvailable = root["gbrain_available"]?.bool ?? false
             status.watchBots = (settings?["watch_bots"]?.array ?? []).compactMap { RosterText.trimmed($0) }
             return status
         }
@@ -488,6 +492,8 @@ nonisolated enum ProactivityBeta {
     /// "Only on the Proactivity page" posts nothing in chat (no check-in, heads-up or nudge) since 0.8.0. An older
     /// plugin still posted check-ins with it.
     static let pageOnlyVersion = "0.8.0-beta.1"
+    /// Read-only GBrain knowledge base context arrived in 0.8.0-beta.3.
+    static let gbrainVersion = "0.8.0-beta.3"
 
     /// True when the plugin is older than `minimumVersion`. A version string that isn't a version is taken as new
     /// enough, so a development build never locks the page.
@@ -530,7 +536,14 @@ nonisolated enum ProactivityBeta {
     static let updateOpenItemsTitle = "Update Open Items"
     static let updateOpenItemsSubtitle = "Nothing is sent"
     static let readMailCalendarTitle = "Read Mail and Calendar Directly"
+    static let gbrainSourceTitle = "GBrain Knowledge Base"
     static let updateProactivityTitle = "Update Proactivity"
+
+    static func gbrainSourceSubtitle(available: Bool) -> String {
+        available
+            ? "Read-only background on people, companies, and projects from your local GBrain."
+            : "Install GBrain on this host to pull read-only background into check-ins."
+    }
 
     /// Hide on a card: the five-second line and its button.
     static let hiddenWords = "Hidden · Fewer like this"
@@ -1081,10 +1094,12 @@ nonisolated enum ProactivityBeta {
 
     static func sourcesSummary(_ status: Status, isMainBot: Bool) -> String {
         let includeBots = isMainBot
-        let total = includeBots ? 3 : 2
+        let includeGBrain = status.gbrainAvailable || status.gbrainEnabled
+        let total = (includeBots ? 3 : 2) + (includeGBrain ? 1 : 0)
         let active = (status.scanRecentChats ? 1 : 0)
             + (status.scoutToolsEnabled ? 1 : 0)
             + (includeBots && status.watchAllBots ? 1 : 0)
+            + (includeGBrain && status.gbrainEnabled ? 1 : 0)
         if active == 0 { return "Off" }
         if active == total { return "All on" }
         return "\(active) of \(total) on"
@@ -1095,6 +1110,7 @@ nonisolated enum ProactivityBeta {
         if status.scanRecentChats { names.append("Your chats") }
         if status.scoutToolsEnabled { names.append("Connected apps") }
         if isMainBot && status.watchAllBots { names.append("Other bots") }
+        if status.gbrainEnabled { names.append("GBrain") }
         return names.isEmpty ? "Not reading any sources" : names.joined(separator: ", ")
     }
 

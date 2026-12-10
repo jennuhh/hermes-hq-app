@@ -1133,6 +1133,12 @@ internal static class ProactivityBetaPane
                     s.WatchAllBots, on => EnqueueSet("watch_all_bots", on, FeedbackPlace.Sources, x => x with { WatchAllBots = on }),
                     "proactivity.source-bots"));
             }
+            if (ProactivityBeta.Supports(s, ProactivityBeta.GBrainVersion))
+            {
+                rows.Add(Kit.Toggle(GChip, ProactivityBeta.GBrainSourceTitle, ProactivityBeta.GBrainSourceSubtitle(s.GBrainAvailable),
+                    s.GBrainEnabled, on => EnqueueSet("gbrain_enabled", on, FeedbackPlace.Sources, x => x with { GBrainEnabled = on }),
+                    "proactivity.source-gbrain"));
+            }
             return Kit.Page(
                 Kit.Section("Sources", ProactivityBeta.Disclosure, [.. rows]),
                 FeedbackBar(FeedbackPlace.Sources));

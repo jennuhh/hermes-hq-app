@@ -255,7 +255,7 @@ nonisolated enum SettingsSearch {
                                   "command-line", "cli", "teammate bots", "watch bots"]),
         ("morning", "Morning Check-In", ["morning check-in", "check-in time", "quiet morning", "all-clear", "daily brief"]),
         ("quiet-hours", "Quiet Hours", ["quiet hours", "do not disturb", "night"]),
-        ("sources", "What It May Read", ["what it may read", "connected apps", "1:1 chats", "other bots", "sources"]),
+        ("sources", "What It May Read", ["what it may read", "connected apps", "1:1 chats", "other bots", "sources", "gbrain", "knowledge base"]),
         ("delivery", "Where It Tells You", ["where it tells you", "only on the proactivity page", "ideas", "look into it first",
                                             "dashboard only"]),
         ("guidance", "Watch For & Leave Alone", ["watch for", "leave alone", "ignore", "highlight"]),

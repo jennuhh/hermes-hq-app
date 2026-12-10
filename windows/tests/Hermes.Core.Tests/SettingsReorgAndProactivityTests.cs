@@ -958,4 +958,23 @@ public sealed class SettingsReorgAndProactivityTests
         Assert.Null(ProactivityBeta.SubpageFrom("proactivity-beta"));
         Assert.Null(ProactivityBeta.SubpageFrom("proactivity-beta:nope"));
     }
+
+    [Fact]
+    public void ProactivityGBrainSourceDecodesAndSummarizes()
+    {
+        var off = ProactivityStatus.Parse("""{"version":"0.8.0-beta.3","gbrain_available":true,"settings":{"scan_recent_chats":true,"scout_tools_enabled":true,"watch_all_bots":true,"gbrain_enabled":false}}""");
+        Assert.True(ProactivityBeta.Supports(off, ProactivityBeta.GBrainVersion));
+        Assert.True(off.GBrainAvailable);
+        Assert.False(off.GBrainEnabled);
+        Assert.Equal("3 of 4 on", ProactivityBeta.SourcesSummary(off, isMainBot: true));
+        Assert.Equal("Your chats, Connected apps, Other bots", ProactivityBeta.SourcesList(off, isMainBot: true));
+
+        var on = ProactivityStatus.Parse("""{"version":"0.8.0-beta.3","gbrain_available":true,"settings":{"scan_recent_chats":true,"scout_tools_enabled":true,"watch_all_bots":true,"gbrain_enabled":true}}""");
+        Assert.Equal("All on", ProactivityBeta.SourcesSummary(on, isMainBot: true));
+        Assert.Equal("Your chats, Connected apps, Other bots, GBrain", ProactivityBeta.SourcesList(on, isMainBot: true));
+
+        var older = ProactivityStatus.Parse("""{"version":"0.8.0-beta.2","settings":{"scan_recent_chats":true,"scout_tools_enabled":true,"watch_all_bots":true}}""");
+        Assert.False(ProactivityBeta.Supports(older, ProactivityBeta.GBrainVersion));
+        Assert.Equal("All on", ProactivityBeta.SourcesSummary(older, isMainBot: true));
+    }
 }

@@ -160,6 +160,9 @@ public class CapabilitiesAndPluginUpdatesParityTests
         Assert.NotEmpty(AddOnChanges.BuiltInChanges("hermes-hq-push", after: null));
         Assert.NotEmpty(AddOnChanges.BuiltInChanges("hermes-hq-browser", after: null));
         Assert.NotEmpty(AddOnChanges.BuiltInChanges("hermes-hq-proactive", after: null));
+        Assert.NotEmpty(AddOnChanges.BuiltInChanges("hermes-hq-gbrain", after: null));
+        Assert.Equal("GBrain (Beta)", AddOnChanges.DisplayTitle("hermes-hq-gbrain"));
+        Assert.Equal("0.1.0-beta.1", AddOnChanges.DefaultTargetVersion("hermes-hq-gbrain"));
 
         // BestTargetVersion never prefers a raw commit SHA over a real version
         Assert.Equal("0.4.0-beta.2", AddOnChanges.BestTargetVersion(null, "9f2c1ab", "hermes-hq-proactive"));

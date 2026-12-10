@@ -103,7 +103,7 @@ public static class SettingsSearch
         new("page:proactivity-beta:quiet-hours", "Quiet Hours", ProactivityBeta.PageLabel, ["quiet hours", "do not disturb", "night"],
             ProactivityBeta.SubpagePrefix + "quiet-hours", true),
         new("page:proactivity-beta:sources", "What It May Read", ProactivityBeta.PageLabel, ["what it may read", "connected apps", "1:1 chats",
-            "other bots", "sources"], ProactivityBeta.SubpagePrefix + "sources", true),
+            "other bots", "sources", "gbrain", "knowledge base"], ProactivityBeta.SubpagePrefix + "sources", true),
         new("page:proactivity-beta:delivery", "Where It Tells You", ProactivityBeta.PageLabel, ["where it tells you", "only on the proactivity page",
             "ideas", "look into it first", "dashboard only"], ProactivityBeta.SubpagePrefix + "delivery", true),
         new("page:proactivity-beta:guidance", "Watch For & Leave Alone", ProactivityBeta.PageLabel, ["watch for", "leave alone", "ignore", "highlight"],

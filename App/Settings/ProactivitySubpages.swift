@@ -515,6 +515,23 @@ struct ProactivitySourcesPage: View {
                         }
                         .accessibilityIdentifier("proactivity.source-bots")
                     }
+
+                    if ProactivityBeta.supports(status, since: ProactivityBeta.gbrainVersion) {
+                        Toggle(isOn: Binding(
+                            get: { status.gbrainEnabled },
+                            set: { next in
+                                Haptics.play(.selection)
+                                model.set("gbrain_enabled", .bool(next), at: .sources) { $0.gbrainEnabled = next }
+                            }
+                        )) {
+                            SettingsRowLabel(
+                                title: ProactivityBeta.gbrainSourceTitle,
+                                systemImage: "brain",
+                                subtitle: ProactivityBeta.gbrainSourceSubtitle(available: status.gbrainAvailable)
+                            )
+                        }
+                        .accessibilityIdentifier("proactivity.source-gbrain")
+                    }
                 } header: {
                     HQSectionLabel { Text("Sources") }
                 } footer: {

@@ -63,6 +63,8 @@ public static class ProactivityBeta
     /// "Only on the Proactivity page" posts nothing in chat (no check-in, heads-up or nudge) since 0.8.0. An older
     /// plugin still posted check-ins with it.
     public const string PageOnlyVersion = "0.8.0-beta.1";
+    /// Read-only GBrain knowledge base context arrived in 0.8.0-beta.3.
+    public const string GBrainVersion = "0.8.0-beta.3";
 
     /// True when the plugin is older than `MinimumVersion`. A version string that isn't a version is taken as new
     /// enough, so a development build never locks the pane.
@@ -101,7 +103,12 @@ public static class ProactivityBeta
     public const string UpdateOpenItemsTitle = "Update Open Items";
     public const string UpdateOpenItemsSubtitle = "Nothing is sent";
     public const string ReadMailCalendarTitle = "Read Mail and Calendar Directly";
+    public const string GBrainSourceTitle = "GBrain Knowledge Base";
     public const string UpdateProactivityTitle = "Update Proactivity";
+
+    public static string GBrainSourceSubtitle(bool available) => available
+        ? "Read-only background on people, companies, and projects from your local GBrain."
+        : "Install GBrain on this host to pull read-only background into check-ins.";
 
     /// Hide on a card: the five-second line and its button.
     public const string HiddenWords = "Hidden · Fewer like this";
@@ -588,8 +595,12 @@ public static class ProactivityBeta
 
     public static string SourcesSummary(ProactivityStatus s, bool isMainBot)
     {
-        var total = isMainBot ? 3 : 2;
-        var active = (s.ScanRecentChats ? 1 : 0) + (s.ScoutToolsEnabled ? 1 : 0) + (isMainBot && s.WatchAllBots ? 1 : 0);
+        var includeGBrain = s.GBrainAvailable || s.GBrainEnabled;
+        var total = (isMainBot ? 3 : 2) + (includeGBrain ? 1 : 0);
+        var active = (s.ScanRecentChats ? 1 : 0)
+            + (s.ScoutToolsEnabled ? 1 : 0)
+            + (isMainBot && s.WatchAllBots ? 1 : 0)
+            + (includeGBrain && s.GBrainEnabled ? 1 : 0);
         if (active == 0) return "Off";
         if (active == total) return "All on";
         return $"{active} of {total} on";
@@ -601,6 +612,7 @@ public static class ProactivityBeta
         if (s.ScanRecentChats) names.Add("Your chats");
         if (s.ScoutToolsEnabled) names.Add("Connected apps");
         if (isMainBot && s.WatchAllBots) names.Add("Other bots");
+        if (s.GBrainEnabled) names.Add("GBrain");
         return names.Count == 0 ? "Not reading any sources" : string.Join(", ", names);
     }
 
@@ -837,6 +849,8 @@ public sealed record ProactivityStatus(
     public int StaleWaitingDays { get; init; } = 3;
     public bool PatternDetection { get; init; }
     public bool CliReadEnabled { get; init; }
+    public bool GBrainEnabled { get; init; }
+    public bool GBrainAvailable { get; init; }
     /// Teammate bots picked by name; empty means the plugin's own rule (the main bot reads every other bot).
     public IReadOnlyList<string> WatchBots { get; init; } = [];
 
@@ -944,6 +958,8 @@ public sealed record ProactivityStatus(
             StaleWaitingDays = (int)(settings.Int("stale_waiting_days") ?? 3),
             PatternDetection = settings.Bool("pattern_detection_enabled") ?? false,
             CliReadEnabled = settings.Bool("cli_read_enabled") ?? false,
+            GBrainEnabled = settings.Bool("gbrain_enabled") ?? false,
+            GBrainAvailable = root.Bool("gbrain_available") ?? false,
             WatchBots = watchBots,
         };
     }

@@ -17,6 +17,7 @@ public static class AddOnChanges
     public const string PushWantedVersion = "0.9.94";
     public const string BrowserPluginName = "hermes-hq-browser";
     public const string ProactivePluginName = ProactivityBeta.PluginName;
+    public const string GBrainPluginName = "hermes-hq-gbrain";
     public const string DefaultRepo = "mrcharlesiv/hermes-hq-plugins";
 
     public sealed record Change(string Version, string Line);
@@ -36,6 +37,7 @@ public static class AddOnChanges
         PushPluginName => "Hermes HQ Add-on",
         BrowserPluginName => "Browser Add-on",
         ProactivePluginName => ProactivityBeta.PageLabel,
+        GBrainPluginName => "GBrain (Beta)",
         _ => DisplayName.Title(plugin),
     };
 
@@ -43,6 +45,7 @@ public static class AddOnChanges
     public static IReadOnlyList<string> CommitAliases(string plugin) => plugin switch
     {
         ProactivePluginName => [plugin, "Proactivity"],
+        GBrainPluginName => [plugin, "GBrain"],
         _ => [plugin],
     };
 
@@ -52,6 +55,7 @@ public static class AddOnChanges
         PushPluginName => PushWantedVersion,
         BrowserPluginName => BrowserAddOn.WantedVersion,
         ProactivePluginName => BuiltInNotes.TryGetValue(plugin, out var notes) && notes.Count > 0 ? notes[0].Version : null,
+        GBrainPluginName => BuiltInNotes.TryGetValue(plugin, out var gnotes) && gnotes.Count > 0 ? gnotes[0].Version : null,
         _ => null,
     };
 
@@ -320,6 +324,7 @@ public static class AddOnChanges
             PushPluginName => "Upgrades the Hermes HQ Add-on with the latest fixes and features for notifications, interactive cards, tasks, and goals.",
             BrowserPluginName => "Upgrades the Browser Add-on with the latest live browser watching, takeover, and Hermes compatibility fixes.",
             ProactivePluginName => "Upgrades Proactivity (Beta) with the latest improvements to open-loop tracking, suggestions, and chat hand-offs.",
+            GBrainPluginName => "Upgrades GBrain (Beta) with the latest knowledge graph search, page reader, and memory recall improvements.",
             _ => !string.IsNullOrWhiteSpace(description)
                 ? $"Updates {title} to the newest available version. {description.Trim()}"
                 : $"Updates {title} with the latest fixes and improvements.",
@@ -455,6 +460,10 @@ public static class AddOnChanges
                 new("0.2.0-beta.2", "Filters scheduled job sessions out of chat scans for cleaner tracking"),
                 new("0.2.0-beta.1", "Adds the /proactivity command and read-only recent chat scanning"),
                 new("0.1.0-beta.1", "Introduces opt-in Proactivity (Beta) with open-loop tracking, daily briefs, and its own page"),
+            ],
+            [GBrainPluginName] =
+            [
+                new("0.1.0-beta.1", "Adds the GBrain page in Hermes HQ with hybrid search, page reader, backlinks, fact recall, and bot tools"),
             ],
         };
 }

@@ -92,6 +92,11 @@ import Testing
         #expect(PluginCatalogEntry.hermesHQ(matching: "").map(\.name) == ours.map(\.name))
         #expect(PluginCatalogEntry.hermesHQ(matching: "  proactiv ").map(\.name) == ["hermes-hq-proactive"])
         #expect(PluginCatalogEntry.hermesHQ(matching: "morning brief").map(\.name) == ["hermes-hq-proactive"])
+        let gbrain = try #require(ours.first { $0.name == "hermes-hq-gbrain" })
+        #expect(gbrain.title == "GBrain" && gbrain.tierWord == "Beta" && gbrain.category == .memory)
+        #expect(gbrain.addsPage && gbrain.providesTools == ["gbrain_query", "gbrain_get_page", "gbrain_recall", "gbrain_remember", "gbrain_put_page"])
+        #expect(gbrain.disclosure == PluginCatalogEntry.gbrainDisclosure)
+        #expect(PluginCatalogEntry.hermesHQ(matching: "gbrain").map(\.name) == ["hermes-hq-gbrain"])
         #expect(PluginCatalogEntry.hermesHQ(matching: "spotify").isEmpty)
         // A listed plugin's words are untouched by the extra fields.
         let mem0 = try entries()[0]

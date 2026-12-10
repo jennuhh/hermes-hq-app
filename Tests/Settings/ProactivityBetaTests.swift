@@ -977,4 +977,21 @@ struct ProactivityBetaTests {
         let full = try Self.status(Self.fullPayload)
         #expect(ProactivityBeta.deliveryNote(full) == nil)
     }
+
+    @Test func gbrainSourceDecodesAndSummarizes() throws {
+        let off = try Self.status(#"{"version": "0.8.0-beta.3", "gbrain_available": true, "settings": {"scan_recent_chats": true, "scout_tools_enabled": true, "watch_all_bots": true, "gbrain_enabled": false}}"#)
+        #expect(ProactivityBeta.supports(off, since: ProactivityBeta.gbrainVersion))
+        #expect(off.gbrainAvailable && !off.gbrainEnabled)
+        #expect(ProactivityBeta.sourcesSummary(off, isMainBot: true) == "3 of 4 on")
+        #expect(ProactivityBeta.sourcesList(off, isMainBot: true) == "Your chats, Connected apps, Other bots")
+
+        let on = try Self.status(#"{"version": "0.8.0-beta.3", "gbrain_available": true, "settings": {"scan_recent_chats": true, "scout_tools_enabled": true, "watch_all_bots": true, "gbrain_enabled": true}}"#)
+        #expect(ProactivityBeta.sourcesSummary(on, isMainBot: true) == "All on")
+        #expect(ProactivityBeta.sourcesList(on, isMainBot: true) == "Your chats, Connected apps, Other bots, GBrain")
+
+        let older = try Self.status(#"{"version": "0.8.0-beta.2", "settings": {"scan_recent_chats": true, "scout_tools_enabled": true, "watch_all_bots": true}}"#)
+        #expect(!ProactivityBeta.supports(older, since: ProactivityBeta.gbrainVersion))
+        #expect(!older.gbrainAvailable && !older.gbrainEnabled)
+        #expect(ProactivityBeta.sourcesSummary(older, isMainBot: true) == "All on")
+    }
 }
