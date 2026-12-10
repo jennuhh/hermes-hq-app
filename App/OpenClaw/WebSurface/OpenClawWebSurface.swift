@@ -113,7 +113,7 @@ struct OpenClawWidgetSurfaceView: View {
             } else if let err = errorMessage, htmlDocument == nil {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Interactive widget unavailable", systemImage: "exclamationmark.triangle")
-                        .font(Font.hq(.subheadline).weight(.medium))
+                        .font(Font.hq(.subheadline, weight: .medium))
                         .foregroundStyle(Color.hqOrange)
                     Text(err)
                         .font(Font.hq(.caption))
@@ -756,7 +756,7 @@ struct OpenClawAuthenticatedWebSurface: View {
             if let err = loadError {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Couldn't Reach Surface", systemImage: "wifi.exclamationmark")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqOrange)
                     Text(err)
                         .font(Font.hq(.footnote))

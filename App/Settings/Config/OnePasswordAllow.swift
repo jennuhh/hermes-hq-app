@@ -264,7 +264,7 @@ struct OnePasswordAllowView: View {
         } }
         Section {
             Button("Continue", action: sendPassword)
-                .font(Font.hq(.body).weight(.semibold))
+                .font(Font.hq(.body, weight: .semibold))
                 .disabled(password.isEmpty)
                 .accessibilityIdentifier("onepassword.continue")
         }
@@ -284,7 +284,7 @@ struct OnePasswordAllowView: View {
             HStack(spacing: dp(12)) {
                 ProgressView()
                 VStack(alignment: .leading, spacing: dp(4)) {
-                    Text("Click Allow in 1Password").font(Font.hq(.body).weight(.semibold))
+                    Text("Click Allow in 1Password").font(Font.hq(.body, weight: .semibold))
                     Text("1Password is asking on \(HostWord.phrase). Allow it there with a click or Touch ID.")
                         .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 }
@@ -355,7 +355,7 @@ struct OnePasswordAllowView: View {
         } }
         Section {
             Button(OnePasswordAllowWire.giveTitle(moving: model.movePrivate ? model.privateVault?.logins : nil)) { model.give() }
-                .font(Font.hq(.body).weight(.semibold))
+                .font(Font.hq(.body, weight: .semibold))
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!model.canGive)
                 .accessibilityIdentifier("onepassword.give")
@@ -367,7 +367,7 @@ struct OnePasswordAllowView: View {
             Text(title).foregroundStyle(Color.hqLabel).lineLimit(1)
             Spacer(minLength: 8)
             if let detail { Text(detail).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(1) }
-            Image(systemName: "checkmark").font(Font.hq(.body).weight(.semibold)).opacity(on ? 1 : 0).accessibilityHidden(true)
+            Image(systemName: "checkmark").font(Font.hq(.body, weight: .semibold)).opacity(on ? 1 : 0).accessibilityHidden(true)
         }
         .hqMacFormRowHeight()
         .contentShape(Rectangle())

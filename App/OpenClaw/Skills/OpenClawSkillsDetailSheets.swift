@@ -92,7 +92,7 @@ struct OpenClawSkillDetailSheet: View {
                 OCSkillsTile(emoji: current.emoji, side: 44)
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text(current.name)
-                        .font(Font.hq(.body).weight(.semibold))
+                        .font(Font.hq(.body, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     OCHint(sourceLine)
                 }
@@ -359,7 +359,7 @@ struct OpenClawClawHubDetailSheet: View {
                 OCSkillsTile(systemName: "shippingbox", side: 44)
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text(detail.displayName)
-                        .font(Font.hq(.body).weight(.semibold))
+                        .font(Font.hq(.body, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     OCHint(sourceLine)
                 }

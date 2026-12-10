@@ -241,7 +241,7 @@ final class SettingsRootModel {
         // A search never leads to a row a page doesn't show (Kanban Tab, on Tabs, only shows once the board is known).
         let openClaw = isOpenClaw
         let canUpdatePlugins = !openClaw && services.account != nil && !((services as? AppModel)?.settingsHub.capabilitiesStore?.readOnlyGateway ?? false)
-        let index = SettingsSearch.index(schema: configStore?.schema ?? [:]).filter {
+        let index = SettingsSearch.index(schema: configStore?.schema ?? [:], side: openClaw ? .openClaw : .current).filter {
             if openClaw && !SettingsSearch.isAvailableOnOpenClaw($0) { return false }
             return ($0.target != .root(SettingsSearch.kanbanTabTarget) || (!openClaw && kanbanTabShown)) && Self.searchRowShown($0)
                 // [Mac UI check 2026-11-13] ⌘N Project is drawn only once there is a project to pick.
@@ -1776,7 +1776,7 @@ struct SettingsCategoryColumn: View {
                         .foregroundStyle(Color.hqTintText)
                         .frame(width: dp(30))
                     Text(category.title(isOpenClaw: model.isOpenClaw))
-                        .font(Font.hq(.body).weight(on && !DeviceWord.isMac ? .semibold : .regular))
+                        .font(Font.hq(.body, weight: on && !DeviceWord.isMac ? .semibold : .regular))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1)
                     Spacer(minLength: 0)
@@ -1838,7 +1838,7 @@ struct GatewayCardView: View {
             }
             if !DeviceWord.isMac {   // [mac] Stress test 2026-10-28 #51: More and Settings are source lists on the Mac
                 Image(systemName: "chevron.right")
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .foregroundStyle(Color.hqLabel3)
             }
         }
@@ -1872,13 +1872,13 @@ struct GatewayCardView: View {
                 // [mac] Stress test 2026-10-28 (leftover): in a 320 pt list "127.0.0.1:9871" broke after its colon;
                 // an address (one word) keeps one line and gives up its middle.
                 Text(model.gatewayName)
-                    .font(Font.hq(.title3).weight(.semibold))
+                    .font(Font.hq(.title3, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
                     .truncationMode(.middle)
             } else {
                 Text(model.gatewayNameForWrapping)
-                    .font(Font.hq(.title3).weight(.semibold))
+                    .font(Font.hq(.title3, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1899,7 +1899,7 @@ struct GatewayCardView: View {
                 // indented under "Connected", and read as an accident. The state has its own line; the facts sit
                 // under it, smaller and quieter, from the column's left edge.
                 Text(model.stateWords)
-                    .font(Font.hq(.subheadline).weight(.medium))
+                    .font(Font.hq(.subheadline, weight: .medium))
                     .foregroundStyle(Color.hqLabel2)
             }
             // [gateway-card] Owner 2026-11-10 (design pick 19): when the state and the facts fit one line they share
@@ -1926,7 +1926,7 @@ struct GatewayCardView: View {
                     HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                         Circle().fill(model.dotColor).frame(width: dp(7), height: dp(7))
                             .alignmentGuide(.firstTextBaseline) { $0.height / 2 + lift - 0.5 }
-                        Text("\(Text(model.stateWords).fontWeight(.medium).foregroundStyle(Color.hqLabel2))\(Text(facts).foregroundStyle(Color(uiColor: HQPalette.cardNote)))")
+                        Text("\(Text(model.stateWords).hqWeight(.medium, in: .caption).foregroundStyle(Color.hqLabel2))\(Text(facts).foregroundStyle(Color(uiColor: HQPalette.cardNote)))")
                             .font(Font.hq(.caption))
                             .lineLimit(1)
                             .fixedSize()
@@ -2004,7 +2004,7 @@ struct SettingsMenuRowFace<RowLabel: View>: View {
             if !stacked { Spacer(minLength: 16) }
             HStack(spacing: dp(4)) {
                 Text(value)
-                Image(systemName: "chevron.up.chevron.down").font(Font.hq(.footnote).weight(.semibold))
+                Image(systemName: "chevron.up.chevron.down").font(Font.hq(.footnote, weight: .semibold))
             }
             .foregroundStyle(Color.hqLabel2)
         }

@@ -348,7 +348,7 @@ struct WebhooksListView: View {
                     .accessibilityIdentifier("webhooks.receiver-off")
                     if !model.readOnly {
                         Button(model.enabling ? "Turning On…" : "Turn On Webhooks") { model.turnOn() }
-                            .fontWeight(.semibold)
+                            .hqWeight(.semibold)
                             .disabled(!model.canWrite || model.enabling)
                             .accessibilityIdentifier("webhooks.turn-on")
                     }
@@ -481,7 +481,7 @@ struct WebhookDetailView: View {
                 } }
                 Section {
                     let url = Text(route.url.isEmpty ? "Not Known" : route.url)
-                        .font(Font.hq(.footnote).monospaced())
+                        .font(Font.hqMono(.footnote))
                         .foregroundStyle(Color.hqLabel)
                         .textSelection(.enabled)
                         .padding(.vertical, dp(6))
@@ -740,7 +740,7 @@ struct WebhookCreatedView: View {
     /// The value in monospaced type and its Copy: on the Mac a small push button at the value's trailing edge, in its
     /// row ([macpass-settings2]: a blue "Copy" link row under each value read as the iPhone's); a row of its own elsewhere.
     @ViewBuilder private func copyable(_ value: String, what: String) -> some View {
-        let text = Text(value).font(Font.hq(.footnote).monospaced()).foregroundStyle(Color.hqLabel).textSelection(.enabled)
+        let text = Text(value).font(Font.hqMono(.footnote)).foregroundStyle(Color.hqLabel).textSelection(.enabled)
             .padding(.vertical, dp(6))
             .accessibilityIdentifier("webhooks.created.\(what)")
         let button = Button("Copy") { copy(value, what) }

@@ -44,6 +44,12 @@ nonisolated enum DesktopRows {
     }()
     /// [desktop-radius] The Hermes Look's card/box corner radius (4 pt by default).
     static var radius: CGFloat { HQShape.desktopRadius(.card) }
+    /// A grouped page's card: a list section's outline with the rows clipped to it (`DesktopListOutliner`,
+    /// `MacSelection`), and a settings group's box. On the look's scale it is the card step, so every look draws what
+    /// `radius` drew here. [portal] In Portal it is the desktop's settings card, 15 pt (`HQShape.portalRadius(.group)`:
+    /// `--portal-radius-settings-card`, app/redesign/tokens/shape.css:29-30, drawn by `.portal-card`,
+    /// app/redesign/page-section.css:63-70).
+    static var groupRadius: CGFloat { HQShape.desktopRadius(.group) }
     /// The desktop's label (SESSIONS, WORK · 2): 11 pt semibold capitals tracked 0.08 em (phone-ui-desktop.css:74-75).
     static let labelSize: CGFloat = 11
     static let labelTracking: CGFloat = 0.08
@@ -226,7 +232,7 @@ struct DesktopSegmentStrip<Value: Hashable>: View {
                     selection = option.value
                 } label: {
                     Text(option.title)
-                        .font(Font.hq(.footnote).weight(selection == option.value ? .semibold : .regular))   // [mac-polish-1209] chosen semibold on the Mac too, as the UIKit strip
+                        .font(Font.hq(.footnote, weight: selection == option.value ? .semibold : .regular))   // [mac-polish-1209] chosen semibold on the Mac too, as the UIKit strip
                         .foregroundStyle(selection == option.value ? Color.hqLabel : Color.hqLabel2)
                         .lineLimit(1)
                         .minimumScaleFactor(wholeLabels ? 1 : (DeviceWord.isMac ? 0.72 : 1))

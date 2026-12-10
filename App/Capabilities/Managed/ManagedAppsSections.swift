@@ -55,7 +55,7 @@ struct ManagedAppsSection: View {
                 ManagedEmptyRow(title: "Managed Apps Need a Newer Hermes", detail: ConnectorFailure.tooOldWords, id: "managed.too-old")
             case .failed(let reason):
                 VStack(alignment: .leading, spacing: dp(8)) {
-                    Text("Couldn’t reach the managed apps.").font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                    Text("Couldn’t reach the managed apps.").font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqLabel)
                     Text("\(reason) Your other connectors are unaffected; nothing was turned off.").font(Font.hq(.subheadline))
                         .foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
                     Button("Try Again") { managed.load(force: true) }.hqBorderedButtonStyle().padding(.top, dp(2))
@@ -136,7 +136,7 @@ struct ManagedAppRow: View {
                 HStack(spacing: dp(12)) {
                     ManagedLogo(app: app, size: 34)
                     VStack(alignment: .leading, spacing: dp(2)) {
-                        Text(app.name).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                        Text(app.name).font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqLabel)
                         if showDescription, !app.description.isEmpty, app.state == .available {
                             Text(app.description).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(2)
                         } else {
@@ -162,7 +162,7 @@ struct ManagedAppRow: View {
                 } else {
                     Button("Connect", action: connect)
                         .hqRowActionButtonStyle()
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .accessibilityLabel("Connect \(app.name)")
                         .accessibilityIdentifier("managed-connect-\(app.slug)")
                 }

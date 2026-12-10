@@ -669,7 +669,7 @@ struct OpenClawMemoryImportView: View {
                         Text(agentLabel).lineLimit(1)
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.down")
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .foregroundStyle(Color.hqLabel2)
                             .accessibilityHidden(true)
                     }
@@ -906,7 +906,7 @@ struct OpenClawMemoryImportView: View {
 
     private func tile(_ name: String) -> some View {
         Text(initials(name))
-            .font(Font.hq(.caption).weight(.bold))
+            .font(Font.hq(.caption, weight: .bold))
             .foregroundStyle(Color.hqOnTint)
             .frame(width: dp(36), height: dp(36))
             .background(OCColor.accent, in: RoundedRectangle(cornerRadius: OCLook.radius(.small), style: .continuous))
@@ -948,7 +948,7 @@ struct OpenClawMemoryImportView: View {
                 OCChip(filesChip(provider))
                 if provider.found {
                     Image(systemName: "chevron.right")
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .foregroundStyle(Color.hqLabel3)
                         .rotationEffect(.degrees(open ? 90 : 0))
                         .accessibilityHidden(true)
@@ -1034,7 +1034,7 @@ struct OpenClawMemoryImportView: View {
                     rowTitles(collection.label, facts)
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right")
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .foregroundStyle(Color.hqLabel3)
                         .rotationEffect(.degrees(open ? 90 : 0))
                         .accessibilityHidden(true)
@@ -1146,7 +1146,7 @@ struct OpenClawMemoryImportView: View {
                 HStack(spacing: dp(12)) {
                     tile(provider.label)
                     Text("Import from \(provider.label)?")
-                        .font(Font.hq(.title3).weight(.semibold))
+                        .font(Font.hq(.title3, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .accessibilityAddTraits(.isHeader)
                 }

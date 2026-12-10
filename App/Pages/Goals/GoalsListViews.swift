@@ -89,7 +89,7 @@ struct GoalCard: View {
                 GoalRing(fraction: model.fraction, color: model.color, size: ringSize, quiet: model.greyRing)
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text(model.title)
-                        .font(Font.hq(.body).weight(.semibold))
+                        .font(Font.hq(.body, weight: .semibold))
                         .foregroundStyle(model.quiet ? Color.hqLabel2 : Color.hqLabel)
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -115,7 +115,7 @@ struct GoalCard: View {
                 HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                     Button { tick(next.id) } label: {
                         Image(systemName: model.ticking ? "checkmark.circle.fill" : "circle")
-                            .font(Font.hq(.callout).weight(.light))
+                            .font(Font.hq(.callout, weight: .light))
                             .foregroundStyle(model.ticking ? Color.hqTint : Color.hqLabel3)
                             .contentShape(Rectangle().inset(by: -10))
                     }
@@ -135,7 +135,7 @@ struct GoalCard: View {
                 TaskPlainHairline()
                 HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                     Image(systemName: "list.bullet.rectangle")
-                        .font(Font.hq(.callout).weight(.light))
+                        .font(Font.hq(.callout, weight: .light))
                         .foregroundStyle(Color.hqLabel3)
                         .accessibilityHidden(true)
                     Text(GoalShelfNext.planWords)
@@ -205,7 +205,7 @@ private struct GoalCardTickAction: ViewModifier {
 struct GoalNewRow: View {
     var body: some View {
         HStack(spacing: dp(4)) {
-            Image(systemName: "plus").font(Font.hq(.subheadline).weight(.medium)).accessibilityHidden(true)
+            Image(systemName: "plus").font(Font.hq(.subheadline, weight: .medium)).accessibilityHidden(true)
             Text("New Goal")
         }
         .font(Font.hq(.subheadline))

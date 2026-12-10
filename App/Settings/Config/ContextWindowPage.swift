@@ -95,7 +95,7 @@ struct ContextWindowView: View {
                     set(size)
                 } label: {
                     Text(ContextWindow.label(size))
-                        .font(Font.hq(.callout).weight(.semibold))
+                        .font(Font.hq(.callout, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(selected ? Color.hqTintText : Color.hqLabel)
                         .frame(maxWidth: .infinity, minHeight: dp(40))

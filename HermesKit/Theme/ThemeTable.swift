@@ -18,6 +18,10 @@ nonisolated enum ThemeTable {
         var bubbleCorners = ThemeState.defaultBubbleCorners
         /// `current.state.desktopRadius`, for the same reason (read for every Hermes Look shape and card).
         var desktopRadius = ThemeState.defaultDesktopRadius
+        /// [portal] `current.state.appliedComposerCorners`, for the same reason (read as the text box is laid out).
+        var composerCorners = ThemeState.defaultBubbleCorners
+        /// [portal] `current.state.portalOwnShape`, for the same reason (read with `desktopRadius`).
+        var portalOwnShape = false
         /// `current.state.appliedBubbleStyle`, for the same reason (read for every bubble's fill).
         var bubbleStyle = ThemeState().appliedBubbleStyle
     }
@@ -62,6 +66,22 @@ nonisolated enum ThemeTable {
         return lock.withLock { $0.desktopRadius }
     }
 
+    /// [portal] The current set's `state.appliedComposerCorners`, without copying the set.
+    static var composerCorners: Int {
+        #if DEBUG
+        if let testSet { return testSet.state.appliedComposerCorners }
+        #endif
+        return lock.withLock { $0.composerCorners }
+    }
+
+    /// [portal] The current set's `state.portalOwnShape`, without copying the set.
+    static var portalOwnShape: Bool {
+        #if DEBUG
+        if let testSet { return testSet.state.portalOwnShape }
+        #endif
+        return lock.withLock { $0.portalOwnShape }
+    }
+
     /// [glass-bubbles] [tinted-bubbles] The current set's `state.appliedBubbleStyle`, without copying the set.
     static var bubbleStyle: BubbleStyle {
         #if DEBUG
@@ -80,6 +100,8 @@ nonisolated enum ThemeTable {
             storage.desktopLook = set.state.desktopLook
             storage.bubbleCorners = set.state.appliedBubbleCorners
             storage.desktopRadius = set.state.desktopRadius
+            storage.composerCorners = set.state.appliedComposerCorners
+            storage.portalOwnShape = set.state.portalOwnShape
             storage.bubbleStyle = set.state.appliedBubbleStyle
             storage.recent[storage.generation] = set
             for key in storage.recent.keys where key <= storage.generation - keep { storage.recent[key] = nil }

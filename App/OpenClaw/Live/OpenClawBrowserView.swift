@@ -575,7 +575,7 @@ struct OpenClawBrowserPane: View {
                 }
                 Button { Task { await model.openNewTab() } } label: {
                     Image(systemName: "plus")
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .foregroundStyle(Color.hqLabel2)
                         .frame(minWidth: dp(30), minHeight: dp(30))
                         .contentShape(Rectangle())

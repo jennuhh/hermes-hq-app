@@ -456,7 +456,7 @@ struct KanbanCardView: View {
 
         VStack(alignment: .leading, spacing: dp(8)) {
             Text(row.title.isEmpty ? row.id : row.title)
-                .font(Font.hq(.subheadline).weight(.medium))
+                .font(Font.hq(.subheadline, weight: .medium))
                 .foregroundStyle(row.isDone ? Color.hqLabel.opacity(0.8) : Color.hqLabel)
                 .lineSpacing(1.5)
                 .lineLimit(4)
@@ -471,7 +471,7 @@ struct KanbanCardView: View {
                                 .font(Font.hq(.caption2))
                                 .foregroundStyle(Color.hqRed)
                             Text(bit.text)
-                                .font(Font.hq(.caption).weight(.semibold))
+                                .font(Font.hq(.caption, weight: .semibold))
                                 .foregroundStyle(Color.hqRed)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -492,7 +492,7 @@ struct KanbanCardView: View {
                         .fill(Color.hqGreen)
                         .frame(width: dp(6), height: dp(6))
                     Text(running)
-                        .font(Font.hq(.caption).weight(.medium))
+                        .font(Font.hq(.caption, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(Color.hqGreen)
                         .lineLimit(1)
@@ -541,7 +541,7 @@ struct KanbanCardView: View {
                     face
                     if let who = row.assigneeLabel {
                         Text(who)
-                            .font(Font.hq(.caption).weight(row.assignee != nil ? .medium : .regular))
+                            .font(Font.hq(.caption, weight: row.assignee != nil ? .medium : .regular))
                             .foregroundStyle(row.assignee != nil ? Color.hqLabel2 : Color.hqLabel3)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -556,7 +556,7 @@ struct KanbanCardView: View {
                     if let comments = row.commentCount {
                         HStack(spacing: dp(2)) {
                             Image(systemName: "bubble.left")
-                                .font(Font.hq(.caption2).weight(.medium))
+                                .font(Font.hq(.caption2, weight: .medium))
                             Text("\(comments)").monospacedDigit()
                         }
                         .font(Font.hq(.caption))

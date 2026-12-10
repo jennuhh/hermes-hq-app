@@ -109,7 +109,7 @@ struct OpenClawMemoryOverviewCards: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: dp(4)) {
                 Text(hero.title)
-                    .font(Font.hq(.title3).weight(.semibold))
+                    .font(Font.hq(.title3, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                 Text(hero.line)
                     .font(Font.hq(.footnote))

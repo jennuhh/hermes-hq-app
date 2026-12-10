@@ -679,6 +679,9 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         #if targetEnvironment(macCatalyst)
         desktopBox.clipsToBounds = true
         DesktopLayout.keepOwnLook(desktopBox)
+        desktopBox.contentView.addSubview(portalEdge)
+        #else
+        desktopBox.addSubview(portalEdge)
         #endif
         desktopBox.isHidden = true
         addSubview(desktopBox)
@@ -829,9 +832,16 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         #else
         let hover = false
         #endif
+        // [portal] The desktop's card and its edge answer focus alone: neither has a `:hover` rule
+        // (portal-composer.css:831-834, :152-154), so the pointer steps the line up in every look but Portal. The
+        // desktop counts focus anywhere in the composer; here it is the text view's, the one part that takes it.
+        let portal = PortalComposer.showsEdge(ThemeTable.current.state)
+        let stepped = focused || (hover && !portal)
         let line = Self.macPlainBox ? (focused ? MacMessageBox.lineTyping : hover ? MacMessageBox.lineHover : MacMessageBox.line)
-                                    : (focused || hover ? ChatPalette.composerBorder : ChatPalette.strokeSecondary)
+                                    : (stepped ? ChatPalette.composerBorder : ChatPalette.composerRest)
         desktopBox.layer.borderColor = line.resolvedColor(with: traitCollection).cgColor
+        portalEdge.isHidden = !portal
+        if portal { portalEdge.setStrength(PortalComposer.edgeOpacity(focused: focused)) }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -1078,6 +1088,20 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     // desktop's.
 
     private let desktopBoxShadow = UIView()
+    /// [portal] The spectrum edge along the foot of the redesigned desktop app's composer card (`PortalComposer`,
+    /// portal-composer.css:127-158), drawn only as Portal. The desktop lays it over the bottom 2 px of the card's
+    /// padding box, inside the 1 px border, cut by the card's 12 px corners (`overflow: hidden`, :818), and ends the
+    /// card's fill above it so the stage shows under it (:99-101). Here it is a view in the box, placed inside the
+    /// box's line and cut by the box's corners in the same way (`applySurfaces`). Two things differ, both because the
+    /// app's box floats over the transcript where the desktop's card sits on the bare stage: the edge backs itself
+    /// with the page colour (a gap in the fill would show messages scrolling through it), and the 2 pt it takes come
+    /// out of the 3 pt the box already reaches below its row, where the desktop adds 2 px of padding for it.
+    /// A view, not a bare layer, so it rides the box's frame through an animated change of height: both frames are
+    /// set in the same layout pass and animate together. Every change that can show, hide or restyle it reaches
+    /// `restrokeBox`: light or dark and any theme change (look, skin, side, High Contrast, Corners) through the trait
+    /// registration in `init`, which also lays out again; focus through `textViewDidBeginEditing` and
+    /// `textViewDidEndEditing` (a layout, then `applySurfaces`); the bar's style through `composerStyleChanged`.
+    private let portalEdge = PortalSpectrumEdgeView()
     #if targetEnvironment(macCatalyst)
     private let desktopBox = UIVisualEffectView()
     #else
@@ -1203,19 +1227,35 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             desktopBox.backgroundColor = fill
             #endif
             // [mac] The iOS look's box rounder, as a Mac text field in Messages is; Compact uses a full Grok pill.
+            // [portal] The text box's own corner (`ChatMetrics.composerRadius`): the bubbles' in every look but
+            // Portal, where it is the desktop's composer card unless Corners or Chat Bubbles › Corners was moved.
             let cornerR = Theme.isDesktop
-                ? min(ChatMetrics.bubbleRadius, box.height / 2)
+                ? min(ChatMetrics.composerRadius, box.height / 2)
                 : (ComposerStyle.isCompact ? min(box.height / 2, dp(32)) : Self.macBoxRadius)
             desktopBox.layer.cornerRadius = cornerR
             desktopBox.layer.cornerCurve = .continuous
-            desktopBox.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
+            let border = HQShape.pixel(traitCollection.displayScale)
+            desktopBox.layer.borderWidth = border
+            let portal = PortalComposer.showsEdge(ThemeTable.current.state)
+            #if !targetEnvironment(macCatalyst)
+            // [portal] The box's corners cut the edge, as the desktop's card cuts its own. Nothing else is ever in
+            // the box, so no other look clips it (the Mac's box always has).
+            if desktopBox.clipsToBounds != portal { desktopBox.clipsToBounds = portal }
+            #endif
+            if portal {
+                let edge = PortalComposer.edgeFrame(box: box.size, border: border, height: HQShape.line(PortalComposer.edgeHeight))
+                // Its first frame is not a change to animate: only a later one moves with the box.
+                if portalEdge.frame.isEmpty { UIView.performWithoutAnimation { portalEdge.frame = edge } } else { portalEdge.frame = edge }
+            }
             if !desktopBoxShadow.isHidden {   // [refine 2026-12-08] never on the Mac
                 let dark = traitCollection.userInterfaceStyle == .dark
+                // [portal] The desktop's card casts its own faint shadow in light and none in dark.
+                let own = portal ? PortalComposer.shadow(dark: dark) : nil
                 desktopBoxShadow.frame = box
                 desktopBoxShadow.layer.shadowColor = UIColor.black.cgColor
-                desktopBoxShadow.layer.shadowOpacity = dark ? 0.34 : 0.085
-                desktopBoxShadow.layer.shadowRadius = dark ? 10 : 8
-                desktopBoxShadow.layer.shadowOffset = CGSize(width: 0, height: dark ? 3 : 2)
+                desktopBoxShadow.layer.shadowOpacity = own?.opacity ?? (dark ? 0.34 : 0.085)
+                desktopBoxShadow.layer.shadowRadius = own?.radius ?? (dark ? 10 : 8)
+                desktopBoxShadow.layer.shadowOffset = own?.offset ?? CGSize(width: 0, height: dark ? 3 : 2)
                 if desktopBoxShadow.bounds != lastShadowBounds || abs(cornerR - lastShadowRadius) > 0.1 {
                     lastShadowBounds = desktopBoxShadow.bounds
                     lastShadowRadius = cornerR
@@ -1242,11 +1282,12 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// [composer-bar] The bar's corner: half the 44 pt control, plus the two-row inset so the discs stay concentric.
     /// [desktop-corners] In the Desktop Look it follows the look's Corners, so the bar and your messages' boxes round
     /// alike (owner 2026-11-08: "have the radius that the user picks for the chat bubble affect it"): 4 pt above them,
-    /// as the discs sit 8 pt in, up to the iOS look's own corner at the slider's end.
+    /// as the discs sit 8 pt in, up to the iOS look's own corner at the slider's end. [portal] From the text box's own
+    /// corner (`ChatMetrics.composerRadius`), which is the messages' in every look but Portal.
     private var barRadius: CGFloat {
         let round = ChatMetrics.control / 2 + controlPad
         guard Theme.isDesktop else { return round }
-        return min(round, ChatMetrics.bubbleRadius + controlPad)
+        return min(round, ChatMetrics.composerRadius + controlPad)
     }
 
     @objc private func backdropChanged() { setNeedsLayout() }
@@ -2170,6 +2211,54 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         case .disabled:
             break
         }
+    }
+}
+
+/// [portal] The composer's spectrum edge (`ComposerView.portalEdge`, `PortalComposer`): the desktop's gradient over a
+/// backing in the page colour, the opacity for the composer's state on the gradient alone.
+final class PortalSpectrumEdgeView: UIView {
+    private final class Spectrum: UIView {
+        override class var layerClass: AnyClass { CAGradientLayer.self }
+    }
+
+    private let gradient = Spectrum()
+    private(set) var strength = PortalComposer.edgeRest
+
+    init() {
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        isHidden = true
+        // Rides the box's foot and width through any change of the box's bounds.
+        autoresizingMask = [.flexibleWidth, .flexibleTopMargin]
+        backgroundColor = ChatPalette.page
+        gradient.frame = bounds
+        gradient.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        gradient.alpha = CGFloat(strength)
+        if let layer = gradient.layer as? CAGradientLayer {
+            layer.colors = PortalComposer.edgeColours.map { $0.uiColor.cgColor }
+            layer.locations = PortalComposer.edgeStops.map { NSNumber(value: $0) }
+            layer.startPoint = CGPoint(x: 0, y: 0.5)
+            layer.endPoint = CGPoint(x: 1, y: 0.5)
+        }
+        addSubview(gradient)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// The gradient's opacity, eased over the desktop's own time and curve; at once under Reduce Motion, off a
+    /// window, and whatever animation the caller is inside (a change of the bar's height must not stretch it).
+    func setStrength(_ value: Double) {
+        guard value != strength else { return }
+        strength = value
+        guard window != nil, !HQAccessibility.reduceMotion else {
+            UIView.performWithoutAnimation { gradient.alpha = CGFloat(value) }
+            return
+        }
+        let ease = PortalComposer.edgeEase
+        UIViewPropertyAnimator(duration: PortalComposer.edgeFade, controlPoint1: CGPoint(x: ease.x1, y: ease.y1),
+                               controlPoint2: CGPoint(x: ease.x2, y: ease.y2)) { [gradient] in
+            gradient.alpha = CGFloat(value)
+        }.startAnimation()
     }
 }
 

@@ -1294,11 +1294,14 @@ final class MacSidebarEmptyHint: UIView {
 
         /// Skin-derived elevated popover fill and hairline edge (keeps neutral raised grey on default skins and
         /// inherits warm/tinted hues on custom skins such as Rosé Pine or Sepia).
+        /// [portal] In Portal the card is the desktop app's popover, under Nous and Hermes Portal alike: its floating
+        /// surface, line and shadow (`PortalChrome`).
         private nonisolated static let fill = UIColor { @Sendable traits in
             let dark = traits.userInterfaceStyle == .dark
             let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
+            let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+            if set.isPortalDesktop { return set.tokens(dark: dark, increaseContrast: high).elevated.uiColor }
             if !set.isDefaultSkin {
-                let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
                 return set.tokens(dark: dark, increaseContrast: high).lifted.uiColor
             }
             return dark ? UIColor(white: 0.19, alpha: 1) : .white
@@ -1306,8 +1309,9 @@ final class MacSidebarEmptyHint: UIView {
         private nonisolated static let edge = UIColor { @Sendable traits in
             let dark = traits.userInterfaceStyle == .dark
             let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
+            let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+            if set.isPortalDesktop { return PortalChrome.popoverEdge(set.tokens(dark: dark, increaseContrast: high), dark: dark).uiColor }
             if !set.isDefaultSkin {
-                let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
                 return set.tokens(dark: dark, increaseContrast: high).strokeSecondary.uiColor
             }
             return dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 0, alpha: 0.08)
@@ -1317,7 +1321,16 @@ final class MacSidebarEmptyHint: UIView {
             let dark = traitCollection.userInterfaceStyle == .dark
             panel.backgroundColor = Self.fill
             panel.layer.borderColor = Self.edge.resolvedColor(with: traitCollection).cgColor
-            layer.shadowOpacity = dark ? 0.45 : 0.14
+            if ThemeTable.set(generation: traitCollection[ThemeGenerationTrait.self]).isPortalDesktop {
+                let shadow = PortalChrome.popoverShadow(dark: dark)   // [portal] `--portal-shadow-floating`
+                layer.shadowOpacity = shadow.opacity
+                layer.shadowOffset = CGSize(width: shadow.offset.width, height: dp(shadow.offset.height))
+                layer.shadowRadius = dp(shadow.radius)
+            } else {
+                layer.shadowOpacity = dark ? 0.45 : 0.14
+                layer.shadowOffset = CGSize(width: 0, height: dp(10))
+                layer.shadowRadius = dp(24)
+            }
             time.textColor = HQPalette.label3
         }
 

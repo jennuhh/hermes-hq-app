@@ -392,7 +392,7 @@ struct BotRowView: View {
                     HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                         HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                             Text(bot.name)
-                                .font(Font.hq(DesktopRows.titleStyle).weight(nameWeight))
+                                .font(Font.hq(DesktopRows.titleStyle, weight: nameWeight))
                                 .foregroundStyle(Color.hqLabel)
                                 .lineLimit(1)
                             if bot.hidden {
@@ -409,7 +409,7 @@ struct BotRowView: View {
                     }
                     let line = BotList.secondLine(bot)
                     HStack(alignment: .center, spacing: dp(6)) {
-                        previewText(line)
+                        previewText(line, in: DesktopRows.previewStyle)
                             .font(Font.hq(DesktopRows.previewStyle))
                             .foregroundStyle(line.tone == .tint ? Color.hqTintText : line.tone == .attention ? Color.hqOrange : Color.hqLabel2)
                             .lineLimit(bot.step != nil && BotList.rowStatus(bot) == .working ? 1 : DesktopRows.previewLines)
@@ -471,7 +471,7 @@ struct BotRowView: View {
         HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
             HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                 Text(bot.name)
-                    .font(Font.hq(Density.compact ? .callout : .body).weight(nameWeight))
+                    .font(Font.hq(Density.compact ? .callout : .body, weight: nameWeight))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(large ? nil : 1)
                 if bot.hidden {
@@ -495,12 +495,13 @@ struct BotRowView: View {
     }
 
     /// The preview with its lead ("Draft:", "From Inbox:") in the label colour (spec 02 §6.4 item 4; verify round 3).
-    private func previewText(_ line: (text: String, tone: BotList.Tone)) -> Text {
+    /// `style`: the style the line is set in (its lead is that font at a weight, `Text.hqWeight`).
+    private func previewText(_ line: (text: String, tone: BotList.Tone), in style: Font.TextStyle) -> Text {
         guard line.tone == .secondary, !bot.waking, let prefix = bot.previewPrefix, line.text.hasPrefix(prefix + " ") else { return Text(line.text) }
         let rest = String(line.text.dropFirst(prefix.count))
         // [botslist] "Not Delivered:" is red and semibold, as the Sessions row draws it (parity §3 L189).
         if prefix == RosterPreview.notDeliveredPrefix {
-            return Text("\(Text(prefix).fontWeight(.semibold).foregroundStyle(Color.hqRed))\(rest)")
+            return Text("\(Text(prefix).hqWeight(.semibold, in: style).foregroundStyle(Color.hqRed))\(rest)")
         }
         return Text("\(Text(prefix).foregroundStyle(Color.hqLabel))\(rest)")
     }
@@ -512,7 +513,7 @@ struct BotRowView: View {
             if BotList.rowStatus(bot) == .waking {
                 ProgressView().controlSize(.mini).frame(height: previewLine).accessibilityHidden(true)
             }
-            previewText(line)
+            previewText(line, in: Density.compact ? .footnote : .subheadline)
                 .font(Font.hq(Density.compact ? .footnote : .subheadline))
                 .foregroundStyle(line.tone == .tint ? Color.hqTint : line.tone == .attention ? Color.hqOrange : Color.hqLabel2)
                 // [mac] Stress test 2026-10-28: one line in both looks. [toolnow] A step's line too: the row keeps its
@@ -568,7 +569,7 @@ struct PinnedTileView: View {
                                                        size: Theme.isDesktop ? HQFont.scaled(48) : Self.face)))
             HStack(alignment: .top, spacing: dp(4)) {
                 Text(bot.name)
-                    .font(Font.hq(.footnote).weight(.medium))
+                    .font(Font.hq(.footnote, weight: .medium))
                     .foregroundStyle(Color.hqLabel)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
@@ -726,7 +727,8 @@ struct BotSectionHeaderView: View {
         HStack(spacing: dp(8)) {
             HQSectionTitle(title)   // [design-study step 2] the one section header's words
             Spacer(minLength: 0)
-            trailing(font: Font.hqSystem(size: HQFont.legibleLiteral(DesktopRows.labelSize * HQFont.dynamicRatio(nil))))
+            trailing(font: Font.hqSystem(size: HQFont.legibleLiteral(DesktopRows.labelSize * HQFont.dynamicRatio(nil))),
+                     chevron: Font.hqSystem(size: HQFont.legibleLiteral(DesktopRows.labelSize * HQFont.dynamicRatio(nil)), weight: .semibold))
         }
         .padding(.horizontal, DesktopRows.gutter)
         .frame(minHeight: dp(36))
@@ -742,7 +744,7 @@ struct BotSectionHeaderView: View {
         HStack(spacing: dp(8)) {
             HQSectionTitle(title)   // [design-study step 2] the one section header's words
             Spacer(minLength: 0)
-            trailing(font: Font.hq(.subheadline))
+            trailing(font: Font.hq(.subheadline), chevron: Font.hq(.subheadline, weight: .semibold))
         }
         .padding(.leading, ListGutter.side)
         .padding(.trailing, ListGutter.side)
@@ -757,7 +759,8 @@ struct BotSectionHeaderView: View {
 
     /// [botscaret] "4 ›" while folded, "⌄" while open: one chevron that turns, the count fading in beside it.
     /// On Mac, open section chevrons stay quiet at rest (`opacity: 0`) and fade in on hover (Sand progressive disclosure).
-    private func trailing(font: Font) -> some View {
+    /// `chevron`: `font` at semibold, made at that weight ([portal] one chained on would not move Mona Sans's axis).
+    private func trailing(font: Font, chevron: Font) -> some View {
         let restOpacity: Double = (DeviceWord.isMac && !collapsed && !headerHovered) ? 0 : Self.softOpacity
         return HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
             if collapsed {
@@ -768,7 +771,7 @@ struct BotSectionHeaderView: View {
                     .transition(.opacity)
             }
             Image(systemName: "chevron.right")
-                .font(font.weight(.semibold))
+                .font(chevron)
                 .imageScale(.small)
                 .rotationEffect(.degrees(collapsed ? 0 : 90))
         }

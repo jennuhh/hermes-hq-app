@@ -349,7 +349,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
             HQElevation.clear(self)
             let high = traitCollection.accessibilityContrast == .high || HQAccessibility.overrides.contrast
             let plainGround = traitCollection.userInterfaceStyle != .dark
-                && ThemeTable.set(generation: traitCollection[ThemeGenerationTrait.self]).isDefaultSkin && !Backdrop.chats.shows
+                && ThemeTable.set(generation: traitCollection[ThemeGenerationTrait.self]).usesDefaultNeutrals && !Backdrop.chats.shows
             if high || plainGround {
                 layer.borderWidth = 0
             } else {
@@ -393,7 +393,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
                 backgroundColor = HQSemanticTint.fill(tone)
                 layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
                 layer.borderColor = HQSemanticTint.border(tone).resolvedColor(with: traitCollection).cgColor
-                layer.cornerRadius = HQShape.radius(10, .card)
+                layer.cornerRadius = HQShape.radius(10, .surface)
                 showsLabel = true
                 showsAlert = true
                 label.text = alert.title
@@ -436,14 +436,14 @@ final class BlockView: UIView, UIScrollViewDelegate {
         case .linkChip:
             isCard = true
             backgroundColor = ChatPalette.fill4
-            layer.cornerRadius = HQShape.radius(12, .card)   // [mac] 2026-10-31: the look's corners, as the other cards
+            layer.cornerRadius = HQShape.radius(12, .surface)   // [mac] 2026-10-31: the look's corners, as the other cards
             layer.borderWidth = 0
             desktopOutlined = Theme.isDesktop
             bubbleOutlined = !Theme.isDesktop && !mine
         case .pageCard:
             isCard = true
             backgroundColor = ChatPalette.fill4
-            layer.cornerRadius = HQShape.radius(12, .card)
+            layer.cornerRadius = HQShape.radius(12, .surface)
             layer.borderWidth = 0
             desktopOutlined = Theme.isDesktop
             bubbleOutlined = !Theme.isDesktop && !mine

@@ -852,7 +852,7 @@ struct OpenClawAgentFilesView: View {
             HStack(spacing: dp(6)) {
                 OpenClawAgentFace(model: model, agent: agent, size: 20)
                 Text(agent.label)
-                    .font(Font.hq(.footnote).weight(on ? .semibold : .regular))
+                    .font(Font.hq(.footnote, weight: on ? .semibold : .regular))
                     .foregroundStyle(on ? OCColor.accentText : Color.hqLabel)
                     .lineLimit(1)
                 // The default agent (the phone's summary card has no room for the "default" chip).
@@ -1186,7 +1186,7 @@ private struct OpenClawAgentFace: View {
             HeadImage(raw: bot.head, profile: bot.id, size: dp(size), working: bot.isWorking)
         } else {
             Text(agent.emoji ?? String(agent.name.prefix(1)).uppercased())
-                .font(Font.hq(.caption).weight(.semibold))
+                .font(Font.hq(.caption, weight: .semibold))
                 .foregroundStyle(OCColor.accentText)
                 .frame(width: dp(size), height: dp(size))
                 .background(OCColor.accent.opacity(0.18), in: Circle())
@@ -1258,7 +1258,7 @@ private struct OpenClawAgentTeamCard: View {
             HStack(spacing: dp(8)) {
                 OpenClawAgentFace(model: model, agent: agent, size: 28)
                 VStack(alignment: .leading, spacing: dp(1)) {
-                    Text(agent.label).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel).lineLimit(1)
+                    Text(agent.label).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel).lineLimit(1)
                     if let line = model.activityLine(for: agent.id) {
                         Text(line).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
                     }

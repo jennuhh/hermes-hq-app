@@ -191,7 +191,7 @@ struct LinkRow: View {
                 Text(title).foregroundStyle(Color.hqLabel)
                 Spacer()
                 Image(systemName: "arrow.up.forward")
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .foregroundStyle(Color.hqLabel3)
                     .accessibilityHidden(true)
             }
@@ -284,7 +284,7 @@ struct LicenseTextView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: dp(12)) {
                 if !notice.meta.isEmpty {
-                    Text(notice.meta).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                    Text(notice.meta).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                 }
                 Text(text ?? "")
                     .font(Font.hq(.footnote))

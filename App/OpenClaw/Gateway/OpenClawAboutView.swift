@@ -179,7 +179,7 @@ struct OpenClawAboutView: View {
             OpenClawAboutMark()
                 .frame(width: dp(DeviceWord.isMac ? 64 : 56), height: dp(DeviceWord.isMac ? 64 : 56))
             Text("OpenClaw")
-                .font(Font.hq(.title2).weight(.bold))
+                .font(Font.hq(.title2, weight: .bold))
                 .foregroundStyle(Color.hqLabel)
                 .accessibilityAddTraits(.isHeader)
             Text("Your personal AI assistant, running on your own devices.")
@@ -346,7 +346,7 @@ private struct OpenClawAboutLinkBody<Label: View>: View {
         let look = OCLook.on
         label
             .labelStyle(OpenClawAboutLinkLabel())
-            .font(Font.hq(.caption).weight(.semibold))
+            .font(Font.hq(.caption, weight: .semibold))
             .foregroundStyle(look ? Color.hqLabel : OCColor.accentText)
             .lineLimit(1)
             .padding(.horizontal, dp(12))

@@ -94,7 +94,7 @@ struct JobRowView: View {
         case .running: lead = Text(leadWords).foregroundStyle(Color.hqTintText)
         case .failed: lead = Text(leadWords).foregroundStyle(Color.hqRed)
         case .overdue: lead = Text(leadWords).foregroundStyle(Color.hqOrange)
-        case .paused: lead = Text(leadWords).foregroundStyle(Color.hqLabel2).fontWeight(.semibold)
+        case .paused: lead = Text(leadWords).foregroundStyle(Color.hqLabel2).hqWeight(.semibold, in: .footnote)
         case .none: lead = Text("")
         }
         let words = Text("\(lead)\(Text(row.subtitle).foregroundStyle(Color.hqLabel2))")
@@ -202,7 +202,7 @@ struct ShowCompletedRowView: View {
     var body: some View {
         HStack(spacing: dp(6)) {
             Text("Show \(count) Completed").font(Font.hq(.callout))
-            Image(systemName: "chevron.down").font(DeviceWord.isMac ? MacGlyph.accessoryFont() : Font.hq(.footnote).weight(.semibold))
+            Image(systemName: "chevron.down").font(DeviceWord.isMac ? MacGlyph.accessoryFont() : Font.hq(.footnote, weight: .semibold))
             Spacer()
         }
         .foregroundStyle(Color.hqTint)

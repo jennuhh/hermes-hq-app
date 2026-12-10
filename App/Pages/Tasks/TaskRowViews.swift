@@ -125,7 +125,7 @@ struct TodoRowView: View {
                 .frame(minWidth: TodoTable.name, maxWidth: .infinity, alignment: .leading)
             if row.goalMark { goalMark(font: .subheadline) } else if let icon = row.listIcon { listMark(icon, font: .subheadline) }
             Text(row.line.lead ?? "")
-                .font(Font.hq(.subheadline).weight(DeviceWord.isMac ? .regular : .medium)).foregroundStyle(TodoInk.onList(row.line.tone))   // [type] Mac: its colour marks it, as Jobs' status
+                .font(Font.hq(.subheadline, weight: DeviceWord.isMac ? .regular : .medium)).foregroundStyle(TodoInk.onList(row.line.tone))   // [type] Mac: its colour marks it, as Jobs' status
                 .lineLimit(1)
                 .frame(width: TodoTable.status, alignment: .leading)
             Text(row.line.rest.joined(separator: " · "))
@@ -178,7 +178,7 @@ struct TodoRowView: View {
 
     /// The list's and the goal's small marks: the Mac's accessory size (`.caption2` drew under 9 pt on its screen).
     private func markFont(_ weight: Font.Weight) -> Font {
-        DeviceWord.isMac ? MacGlyph.accessoryFont(weight: weight) : Font.hq(.caption2).weight(weight)
+        DeviceWord.isMac ? MacGlyph.accessoryFont(weight: weight) : Font.hq(.caption2, weight: weight)
     }
 
     private var list: some View {
@@ -292,7 +292,7 @@ struct TodoRowView: View {
             .strikethrough(struck, color: Color.hqLabel3)
         guard !struck, let mark = TodoViews.priorityMark(row.words.priority) else { return name }
         let ink = row.words.priority == 1 ? Color.hqLabel : Color.hqLabel2
-        return Text("\(Text(mark).font(Font.hq(.callout).weight(.bold)).foregroundStyle(ink))\u{00A0}\(name)")
+        return Text("\(Text(mark).font(Font.hq(.callout, weight: .bold)).foregroundStyle(ink))\u{00A0}\(name)")
     }
 
     /// [task-lists] The list's icon, small and grey, centred on the words' x-height beside it.
@@ -402,12 +402,12 @@ struct TodoGroupHeaderView: View {
                     } label: {
                         HStack(spacing: dp(4)) {
                             Text("Reschedule")
-                            Image(systemName: "chevron.down").font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2).weight(.semibold)).accessibilityHidden(true)
+                            Image(systemName: "chevron.down").font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2, weight: .semibold)).accessibilityHidden(true)
                         }
                         .padding(.top, dp(16)).padding(.bottom, dp(6)).padding(.leading, dp(12))
                         .contentShape(Rectangle())
                     }
-                    .font(Font.hq(.subheadline).weight(.medium))
+                    .font(Font.hq(.subheadline, weight: .medium))
                     .foregroundStyle(Color.hqTintText)
                     .buttonStyle(.plain)
                     .menuIndicator(.hidden)
@@ -485,7 +485,7 @@ struct TodoWeekStrip: View {
             if !title.isEmpty {
                 HStack(spacing: dp(8)) {
                     Text(title)
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1)
                         .accessibilityIdentifier("tasks.week.month")
@@ -493,7 +493,7 @@ struct TodoWeekStrip: View {
                     if showTodayButton {
                         Button(action: goToday) {
                             Text("Today")
-                                .font(Font.hq(.caption).weight(.semibold))
+                                .font(Font.hq(.caption, weight: .semibold))
                                 .foregroundStyle(Color.hqTintText)
                                 .padding(.horizontal, dp(10)).padding(.vertical, dp(4))
                                 .background(Capsule().fill(Color.hqTint.opacity(0.12)))
@@ -506,7 +506,7 @@ struct TodoWeekStrip: View {
                     HStack(spacing: dp(4)) {
                         Button { stepWeek(-1) } label: {
                             Image(systemName: "chevron.left")
-                                .font(Font.hq(.caption).weight(.semibold))
+                                .font(Font.hq(.caption, weight: .semibold))
                                 .foregroundStyle(Color.hqLabel2)
                                 .frame(width: dp(26), height: dp(26))
                                 .background(Circle().fill(Color.hqFill3))
@@ -517,7 +517,7 @@ struct TodoWeekStrip: View {
                         .accessibilityIdentifier("tasks.week.prev")
                         Button { stepWeek(1) } label: {
                             Image(systemName: "chevron.right")
-                                .font(Font.hq(.caption).weight(.semibold))
+                                .font(Font.hq(.caption, weight: .semibold))
                                 .foregroundStyle(Color.hqLabel2)
                                 .frame(width: dp(26), height: dp(26))
                                 .background(Circle().fill(Color.hqFill3))
@@ -537,12 +537,12 @@ struct TodoWeekStrip: View {
                     Button { pick(day.key) } label: {
                         VStack(spacing: dp(4)) {
                             Text(day.weekday.uppercased())
-                                .font(Font.hq(.caption2).weight(.semibold))
+                                .font(Font.hq(.caption2, weight: .semibold))
                                 .foregroundStyle(targeted ? Color.hqTintText : Color.hqLabel2)
                             // The picked day is the filled circle; today, while it isn't picked, is the accent's number (as
                             // Calendar's week). With no day picked the list holds every coming day.
                             Text(day.number)
-                                .font(Font.hq(.callout).weight(day.today || targeted || (day.picked && !DeviceWord.isMac) ? .semibold : .regular)).monospacedDigit()   // [type] Mac: the circle shows the pick
+                                .font(Font.hq(.callout, weight: day.today || targeted || (day.picked && !DeviceWord.isMac) ? .semibold : .regular)).monospacedDigit()   // [type] Mac: the circle shows the pick
                                 .foregroundStyle(day.picked ? Color.hqOnTint : (day.today || targeted ? Color.hqTintText : (day.busy ? Color.hqLabel : Color.hqLabel2)))
                                 .frame(width: HQFont.scaled(32), height: HQFont.scaled(32))
                                 .background {
@@ -622,9 +622,9 @@ struct TaskActiveFiltersBar: View {
             HStack(spacing: dp(6)) {
                 Image(systemName: symbol).imageScale(.small).accessibilityHidden(true)
                 Text(title).lineLimit(1)
-                Image(systemName: "xmark").font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2).weight(.semibold)).accessibilityHidden(true)
+                Image(systemName: "xmark").font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2, weight: .semibold)).accessibilityHidden(true)
             }
-            .font(Font.hq(.footnote).weight(.medium))
+            .font(Font.hq(.footnote, weight: .medium))
             .foregroundStyle(Color.hqTintText)
             .padding(.horizontal, dp(10)).padding(.vertical, dp(6))
             .background(Capsule().fill(Color.hqTint.opacity(0.12)))

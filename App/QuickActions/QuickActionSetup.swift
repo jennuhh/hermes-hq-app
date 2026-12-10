@@ -281,7 +281,7 @@ struct QuickActionAddView: View {
                                 Text(choice.detail).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                             }
                             Spacer(minLength: 0)
-                            Image(systemName: "chevron.forward").font(Font.hq(.footnote).weight(.semibold))
+                            Image(systemName: "chevron.forward").font(Font.hq(.footnote, weight: .semibold))
                                 .foregroundStyle(Color.hqLabel3)
                                 .accessibilityHidden(true)
                         }
@@ -939,7 +939,7 @@ struct QuickActionSetupView: View {
                                     draft.command = cmd
                                 } label: {
                                     Text(cmd)
-                                        .font(Font.hq(.footnote).weight(.medium))
+                                        .font(Font.hq(.footnote, weight: .medium))
                                         .foregroundStyle(draft.command == cmd ? Color.white : Color.hqLabel)
                                         .padding(.horizontal, dp(10))
                                         .padding(.vertical, dp(6))
@@ -1131,10 +1131,10 @@ struct QuickActionSetupView: View {
         VStack(alignment: .leading, spacing: dp(6)) {
             HStack {
                 Image(systemName: step.knownKind?.symbol ?? "bolt.fill")
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .foregroundStyle(Color.hqTint)
                 Text("\(index + 1). \(step.knownKind?.title ?? "Step")")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                 Spacer()
                 Button(role: .destructive) {

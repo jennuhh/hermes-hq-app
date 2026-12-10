@@ -203,7 +203,7 @@ struct NousAccountBox: View {
                     Text("This gateway is read-only. Sign in on \(HostWord.phrase).").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 } else {
                     Button { nous.start() } label: {
-                        Text("Sign In to Nous").font(Font.hq(.body).weight(.semibold)).frame(maxWidth: .infinity, minHeight: dp(30))
+                        Text("Sign In to Nous").font(Font.hq(.body, weight: .semibold)).frame(maxWidth: .infinity, minHeight: dp(30))
                     }
                     .hqGlassProminentButtonStyle()
                     .padding(.top, dp(4))
@@ -228,7 +228,7 @@ struct NousAccountBox: View {
     }
 
     @ViewBuilder private func words(_ title: String, _ detail: String) -> some View {
-        Text(title).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
+        Text(title).font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
         if !detail.isEmpty {
             Text(detail).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
         }

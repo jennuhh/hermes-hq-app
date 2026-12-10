@@ -3,6 +3,7 @@
 
 import Foundation
 import Testing
+import UIKit
 @testable import HermesHQNative
 
 struct LicenseNoticesTests {
@@ -38,6 +39,21 @@ struct LicenseNoticesTests {
             #expect(notice != nil, "\(identity) is in Package.resolved but not in licenses.json (run scripts/licenses.py)")
             #expect(notice?.version == version, "\(identity): licenses.json has \(notice?.version ?? "nothing"), Package.resolved \(version)")
         }
+    }
+
+    /// [portal] Mona Sans ships under the SIL Open Font License 1.1, which asks that its copyright line and the licence
+    /// go with every copy: the one font the app registers has its notice, with the line from the font's own name table.
+    @Test func theRegisteredFontHasItsOpenFontLicenceNotice() async throws {
+        let fonts = Bundle(for: AppDelegate.self).object(forInfoDictionaryKey: "UIAppFonts") as? [String]
+        #expect(fonts == ["MonaSans.ttf"])
+        let notices = try await bundled()
+        let notice = try #require(notices.first { $0.name == "Mona Sans (Hermes Look's font)" })
+        #expect(notice.license == "OFL-1.1" && notice.version == "2.000")
+        #expect(notice.text.hasPrefix("Copyright 2022 The Mona Sans Project Authors (https://github.com/github/mona-sans), with Reserved Font Name \"Mona\""))
+        #expect(notice.text.contains("SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007"))
+        #expect(notice.text.contains("PERMISSION & CONDITIONS") && notice.text.contains("OTHER DEALINGS IN THE FONT SOFTWARE."))
+        // The file is the one the notice is for: it registered, under the name the notice gives.
+        #expect(UIFont.familyNames.contains(Skin.portalSansFamily))
     }
 
     @Test func theWordsUnderAName() {

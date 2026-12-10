@@ -56,7 +56,7 @@ struct TaskListPillMark: View {
         let ink = picked ? Color.hqOnTint : (inColour ? (color?.ink ?? Color.hqLabel2) : Color.hqLabel2)
         if let icon = icon ?? (inColour ? nil : TodoListIcons.fallback) {
             Image(systemName: icon)
-                .font(Font.hq(Theme.isDesktop ? .caption : .footnote).weight(.medium))
+                .font(Font.hq(Theme.isDesktop ? .caption : .footnote, weight: .medium))
                 .foregroundStyle(ink)
                 .accessibilityHidden(true)
         } else {
@@ -93,7 +93,7 @@ struct TaskMoreRow: View {
     var body: some View {
         HStack(spacing: dp(4)) {
             Text(text)
-            Image(systemName: "chevron.right").font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2).weight(.semibold)).accessibilityHidden(true)
+            Image(systemName: "chevron.right").font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2, weight: .semibold)).accessibilityHidden(true)
         }
         .font(Font.hq(.footnote))
         .foregroundStyle(Color.hqTintText)
@@ -156,12 +156,12 @@ struct TaskOfferCard: View {
                         .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + HQFont.preferred(.subheadline).capHeight / 2 }
                 } else {
                     Image(systemName: "tray.and.arrow.down")
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .foregroundStyle(Color.hqTintText)
                         .accessibilityHidden(true)
                 }
                 Text(model.title)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
@@ -241,7 +241,7 @@ struct TaskCloseOfferCard: View {
         VStack(alignment: .leading, spacing: dp(10)) {
             HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 Image(systemName: "checkmark.circle")
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .foregroundStyle(TodoInk.color(.ready))
                     .accessibilityHidden(true)
                 Text(line)

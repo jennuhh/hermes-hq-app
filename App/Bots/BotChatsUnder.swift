@@ -706,7 +706,7 @@ struct BotChatRowView: View {
             // [Mac AAA rest 2026-11-17] A chat with no title yet was a blank row with only its time: it is named as its
             // Sessions row (and the Mac sidebar) names it, the title, else its first words, else "Untitled Chat".
             Text(SessionRowView.title(session))
-                .font(Font.hq(Density.compact && !Theme.isDesktop ? .subheadline : .callout).weight(session.unread ? .semibold : .regular))
+                .font(Font.hq(Density.compact && !Theme.isDesktop ? .subheadline : .callout, weight: session.unread ? .semibold : .regular))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -768,8 +768,8 @@ struct BotChatsMoreView: View {
 
     var body: some View {
         HStack(spacing: dp(4)) {
-            Text("\(count) more").font(Font.hq(.subheadline).weight(.medium))
-            Image(systemName: "chevron.right").font(Font.hq(.caption).weight(.semibold))
+            Text("\(count) more").font(Font.hq(.subheadline, weight: .medium))
+            Image(systemName: "chevron.right").font(Font.hq(.caption, weight: .semibold))
         }
         .foregroundStyle(Color.hqTintText)
         .padding(.leading, BotChatsMetrics.textX)

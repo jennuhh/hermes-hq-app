@@ -37,7 +37,7 @@ struct TaskBarView: View {
                     .accessibilityIdentifier("task.bar.words")
             }
             Spacer(minLength: 4)
-            Image(systemName: "chevron.down").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel3)
+            Image(systemName: "chevron.down").font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqLabel3)
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, dp(14)).padding(.vertical, dp(10))

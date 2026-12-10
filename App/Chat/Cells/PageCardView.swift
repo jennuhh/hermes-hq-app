@@ -120,7 +120,7 @@ final class PageCardView: UIControl {
     override var isHighlighted: Bool { didSet { alpha = PointerEffects.dim(isHighlighted, to: 0.6) } }
 
     func configure(_ ref: MediaRef, context: MediaContext?, style: ChatStyle, folded: Bool = false, building: Bool = false) {
-        layer.cornerRadius = HQShape.radius(12, .card)
+        layer.cornerRadius = HQShape.radius(12, .surface)
         layer.cornerCurve = .continuous
         nameLabel.font = style.bodyBold
         hintLabel.font = style.time

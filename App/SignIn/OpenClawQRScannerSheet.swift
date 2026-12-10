@@ -153,7 +153,7 @@ struct OpenClawQRScannerSheet: View {
                     .accessibilityHidden(true)
 
                 Text("Point at /pair qr or openclaw qr")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.white)
                     .padding(.horizontal, dp(14))
                     .padding(.vertical, dp(8))
@@ -168,7 +168,7 @@ struct OpenClawQRScannerSheet: View {
                             .foregroundStyle(Color.hqOrange)
                             .accessibilityHidden(true)
                         Text(toastMessage)
-                            .font(Font.hq(.footnote).weight(.medium))
+                            .font(Font.hq(.footnote, weight: .medium))
                             .foregroundStyle(Color.white)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
@@ -194,7 +194,7 @@ struct OpenClawQRScannerSheet: View {
                                 torchEnabled ? "Flash On" : "Flash",
                                 systemImage: torchEnabled ? "flashlight.on.fill" : "flashlight.off.fill"
                             )
-                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .font(Font.hq(.subheadline, weight: .semibold))
                             .foregroundStyle(torchEnabled ? Color.black : Color.white)
                             .padding(.horizontal, dp(14))
                             .padding(.vertical, dp(10))
@@ -213,7 +213,7 @@ struct OpenClawQRScannerSheet: View {
                             }
                             Text("Photos")
                         }
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, dp(14))
                         .padding(.vertical, dp(10))
@@ -228,7 +228,7 @@ struct OpenClawQRScannerSheet: View {
                         onPasteCode()
                     } label: {
                         Label("Paste Code", systemImage: "doc.on.clipboard")
-                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .font(Font.hq(.subheadline, weight: .semibold))
                             .foregroundStyle(Color.white)
                             .padding(.horizontal, dp(14))
                             .padding(.vertical, dp(10))
@@ -256,7 +256,7 @@ struct OpenClawQRScannerSheet: View {
 
                 VStack(spacing: dp(8)) {
                     Text(title)
-                        .font(Font.hq(.title2).weight(.bold))
+                        .font(Font.hq(.title2, weight: .bold))
                         .foregroundStyle(Color.hqLabel)
                         .multilineTextAlignment(.center)
                     Text(message)
@@ -333,7 +333,7 @@ struct OpenClawQRScannerSheet: View {
                         Button("Try Camera Again") {
                             Task { await evaluateAvailability(requestPermissionIfNeeded: true) }
                         }
-                        .font(Font.hq(.subheadline).weight(.medium))
+                        .font(Font.hq(.subheadline, weight: .medium))
                         .foregroundStyle(Color.hqTintText)
                         .padding(.top, dp(4))
                     }

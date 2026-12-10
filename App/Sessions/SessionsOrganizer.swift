@@ -1315,7 +1315,7 @@ struct NewChatSheetView: View {
                     Text(Self.allTitle(projects)).foregroundStyle(Color.hqLabel2)
                     Spacer(minLength: 8)
                     Text("\(projects.count)").foregroundStyle(Color.hqLabel2)
-                    Image(systemName: "chevron.right").font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel3)
+                    Image(systemName: "chevron.right").font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqLabel3)
                 }
                 .frame(height: HQFont.scaled(44))
                 .contentShape(Rectangle())
@@ -1327,7 +1327,7 @@ struct NewChatSheetView: View {
                 if listed.more, shownFolders.isEmpty { allRow }
                 // With no saved project the row that makes one stands in their place.
                 if !hasProjects { newProjectRow }
-            } header: { HQSectionLabel { Text("In a project ") + Text("(optional)").fontWeight(.regular) } }
+            } header: { HQSectionLabel { Text("In a project ") + Text("(optional)").hqWeight(.regular, portal: Font.hqSystem(size: HQFont.legibleLiteral(DesktopRows.labelSize * HQFont.dynamicRatio(nil)))) } }
             .hqSheetRows()
             if !shownFolders.isEmpty {
                 Section {
@@ -1349,7 +1349,7 @@ struct NewChatSheetView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Button { start(bot, nil) } label: {
                 Text("Start Chat")
-                    .font(Font.hq(.body).weight(.semibold))
+                    .font(Font.hq(.body, weight: .semibold))
                     .frame(maxWidth: .infinity)
                     .frame(height: HQFont.scaled(34))
             }
@@ -1385,7 +1385,7 @@ private struct NewChatProjectRow: View {
                 Spacer(minLength: 8)
                 if last {
                     Text("Last Used")
-                        .font(Font.hq(.caption2).weight(.semibold))
+                        .font(Font.hq(.caption2, weight: .semibold))
                         .foregroundStyle(Color.hqTintText)
                         .padding(.horizontal, dp(8)).padding(.vertical, dp(4))
                         .background(Color.hqTint.opacity(0.18), in: RoundedRectangle(cornerRadius: dp(8), style: .continuous))

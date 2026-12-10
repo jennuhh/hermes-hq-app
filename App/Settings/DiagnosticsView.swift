@@ -162,9 +162,9 @@ struct DiagnosticsView: View {
                     ForEach(Array(snapshot.reports.enumerated()), id: \.offset) { _, report in
                         VStack(alignment: .leading, spacing: dp(4)) {
                             Text("\(report.kind) · \(DiagnosticsReport.dateTime(report.at))")
-                                .font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                                .font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                             Text(report.text.components(separatedBy: "\n").dropFirst().joined(separator: "\n"))
-                                .font(Font.hq(.caption).monospaced()).foregroundStyle(Color.hqLabel2)
+                                .font(Font.hqMono(.caption)).foregroundStyle(Color.hqLabel2)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -235,7 +235,7 @@ struct DiagnosticsView: View {
     }
 
     private func subheader(_ title: String) -> some View {
-        Text(title).font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+        Text(title).font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqLabel2)
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -247,7 +247,7 @@ struct DiagnosticsView: View {
         let meta = DiagnosticsReport.errorMeta(group)
         return VStack(alignment: .leading, spacing: dp(4)) {
             Text(group.message)
-                .font(Font.hq(.footnote).monospaced())
+                .font(Font.hqMono(.footnote))
                 .foregroundStyle(Color.hqLabel)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)

@@ -273,7 +273,7 @@ struct SSHSetupView: View {
 
     private func labelled<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: dp(6)) {
-            Text(title).font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
+            Text(title).font(Font.hq(.footnote, weight: .medium)).foregroundStyle(Color.hqLabel2)
                 .accessibilityHidden(true)
             content().accessibilityLabel(title)
         }

@@ -104,7 +104,7 @@ struct OpenClawSetupCodeSheet: View {
             VStack(alignment: .leading, spacing: dp(4)) {
                 HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                     Text(typeTitle(profile))
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .multilineTextAlignment(.leading)
                     if profile == .voiceNode { OCChip("HQ", mono: true) }
@@ -447,7 +447,7 @@ struct OpenClawDeviceDetailsSheet: View {
         return OCCard(spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 Text(token.role)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                 OCChip(token.isRevoked ? "revoked" : "active", tone: token.isRevoked ? .neutral : .ok)
                 if let age = tokenAge(token) {

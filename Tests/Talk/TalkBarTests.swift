@@ -380,7 +380,7 @@ struct TalkBarLayoutTests {
                         #expect(abs((end.minY - box.minY) - inset) < 0.5, "top padding at \(width)")
                     }
                     if desktop {
-                        #expect(boxRadius == HQShape.desktopRadius(.field) && endRadius <= boxRadius, "square-ish corners in the Desktop Look")
+                        #expect(boxRadius == ChatMetrics.talkBarRadius && endRadius <= boxRadius, "square-ish corners in the Desktop Look")
                     } else {
                         #expect(abs(endRadius - (boxRadius - inset)) < 0.5, "concentric: \(endRadius) = \(boxRadius) − \(inset)")
                     }

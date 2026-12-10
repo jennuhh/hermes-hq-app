@@ -2,19 +2,41 @@
 """desktoplook: reads the web app's skin palettes (read only) and writes HermesKit/Theme/SkinSeeds.generated.swift.
 
 Usage: python3 scripts/fixtures/desktop-tokens.py [--ref /Users/me/Projects/hermes-hq-native-ref240] [--check]
-  --check  writes nothing; exits 1 when the committed Swift file differs from what the reference gives (a typo guard).
-Sources: vendor/hermes/apps/shared/src/theme-presets.ts (11 desktop skins), src/ui-kit/ios-theme.ts (iOS System) and
-APP_ONLY below (skins the desktop doesn't have).
+                                                  [--portal-ts <desktop>/apps/desktop/src/themes/portal.ts]
+  --check      writes nothing; exits 1 when the committed Swift file differs from what the reference gives (a typo guard).
+  --portal-ts  the redesigned desktop app's own palette file; exits 1 when PORTAL below is not that file's values.
+Sources: vendor/hermes/apps/shared/src/theme-presets.ts (11 desktop skins), src/ui-kit/ios-theme.ts (iOS System),
+PORTAL below (the redesigned desktop app's skin, which the reference checkout predates) and APP_ONLY below (skins the
+desktop doesn't have).
 """
 import argparse, os, re, sys
 
 KEYS = ["background", "foreground", "card", "muted", "mutedForeground", "popover", "primary", "secondary", "accent",
         "border", "input", "ring", "midground", "composerRing", "destructive", "sidebarBackground", "sidebarBorder",
         "userBubble", "userBubbleBorder"]
-ORDER = ["nous", "paper", "github", "catppuccin", "everforest", "solarized", "rose-pine", "nous-alt",
+ORDER = ["nous", "portal", "paper", "github", "catppuccin", "everforest", "solarized", "rose-pine", "nous-alt",
          "codex", "notion", "vercel", "night-owl",
          "midnight", "ember", "mono", "slate", "cyberpunk", "lobster", "ios"]
 CONSTS = {"NOUS_ALT_BLUE": "#0053FD", "NOUS_ALT_NAVY": "#1540B1", "NOUS_ALT_CREAM": "#FFE6CB"}
+
+# [portal] Hermes Portal, the redesigned Mac Hermes Agent desktop app's skin: apps/desktop/src/themes/portal.ts, copied
+# value for value (light is its `colors`, lines 11-33; dark its `darkColors`, lines 36-58; `--portal-ts` checks the
+# copy). The file names no midground and no composerRing, so both fall back to `ring` as the desktop's do
+# (themes/context.tsx:362, :425). This is the classic shell's palette, and what the skin's seeds are in the Native Look.
+# The Hermes Look does not read it: the redesigned shell re-points every surface, and ThemeResolver.portalDesktop holds
+# those values.
+PORTAL = (
+    {"background": "#f2f2f2", "foreground": "#171719", "card": "#fafafa", "muted": "#e8e8e8",
+     "mutedForeground": "#62626b", "popover": "#fafafa", "primary": "#0000f2", "secondary": "#e5e5e5",
+     "accent": "#e8e8e8", "border": "#d8d8d8", "input": "#c5c5c5", "ring": "#0000f2", "destructive": "#b3293d",
+     "sidebarBackground": "#eeeeee", "sidebarBorder": "#d8d8d8", "userBubble": "#e5e5e5",
+     "userBubbleBorder": "#d8d8d8"},
+    {"background": "#07071a", "foreground": "#f2f2f2", "card": "#131325", "muted": "#1c1c20",
+     "mutedForeground": "#a1a1ab", "popover": "#0d0d1e", "primary": "#8585ff", "secondary": "#202024",
+     "accent": "#242429", "border": "#29292f", "input": "#383840", "ring": "#8585ff", "destructive": "#f0949e",
+     "sidebarBackground": "#0a0a1a", "sidebarBorder": "#171727", "userBubble": "#131325",
+     "userBubbleBorder": "#131325"},
+)
 
 # Skins the desktop doesn't ship, in its slots. Rosé Pine (owner 2026-11-01): Dawn light, Main dark, from
 # rosepinetheme.com/en/palette and its usage notes: base for the page and sidebars, surface for cards, popups and
@@ -166,8 +188,8 @@ def read(ref):
     table = presets[presets.index("THEME_PRESET_PALETTES"):]
     skins = {}
     for name in ORDER[:-1]:
-        if name in APP_ONLY:
-            light, dark = APP_ONLY[name]
+        if name == "portal" or name in APP_ONLY:
+            light, dark = PORTAL if name == "portal" else APP_ONLY[name]
             skins[name] = ({k: hexrgba(v) for k, v in light.items()}, {k: hexrgba(v) for k, v in dark.items()} if dark else None)
             continue
         m = re.search(r"\n  '?%s'?: \{" % re.escape(name), table)
@@ -182,6 +204,20 @@ def read(ref):
     dark, _ = block(ios, ios.index("  darkColors:"))
     skins["ios"] = (colours(light), colours(dark))
     return skins
+
+
+def check_portal(path):
+    """Exits 1 unless PORTAL is the desktop's themes/portal.ts, key for key."""
+    text = open(path).read()
+    light, end = block(text, text.index("colors:"))
+    dark, _ = block(text, text.index("darkColors:"))
+    theirs = (colours(light), colours(dark))
+    ours = tuple({k: hexrgba(v) for k, v in palette.items()} for palette in PORTAL)
+    wrong = ["%s %s" % (mode, key) for mode, mine, their in zip(("light", "dark"), ours, theirs)
+             for key in KEYS if mine.get(key) != their.get(key)]
+    print("PORTAL matches portal.ts" if not wrong else "PORTAL DIFFERS from portal.ts: " + ", ".join(wrong))
+    if wrong:
+        sys.exit(1)
 
 
 def swift(c):
@@ -200,7 +236,8 @@ def fmt(x):
 
 def render(skins):
     lines = ["// GENERATED by scripts/fixtures/desktop-tokens.py from the web app's theme-presets.ts and ios-theme.ts, and the",
-             "// script's own table of skins the desktop doesn't have (Rosé Pine).",
+             "// script's own tables: the redesigned desktop app's Hermes Portal (themes/portal.ts) and the skins the",
+             "// desktop doesn't have (Rosé Pine and the rest of APP_ONLY).",
              "// Do not edit by hand: change the script or the reference and run it again.", "",
              "nonisolated extension SkinCatalog {",
              "    /// (light or only palette, hand-tuned dark palette) by skin id. Channels 0…255, alpha 0…1.",
@@ -219,7 +256,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ref", default="/Users/me/Projects/hermes-hq-native-ref240")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--portal-ts")
     a = ap.parse_args()
+    if a.portal_ts:
+        check_portal(a.portal_ts)
     out = os.path.join(os.path.dirname(__file__), "../../HermesKit/Theme/SkinSeeds.generated.swift")
     text = render(read(a.ref))
     if a.check:

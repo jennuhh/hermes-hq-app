@@ -607,7 +607,7 @@ private struct QuestionAgentFace: View {
 
     var body: some View {
         Text(String((name ?? "?").prefix(1)).uppercased())
-            .font(Font.hq(.caption2).weight(.bold))
+            .font(Font.hq(.caption2, weight: .bold))
             .foregroundStyle(Color.hqOnTint)
             .frame(width: dp(22), height: dp(22))
             .background(fill, in: Circle())
@@ -703,12 +703,12 @@ private struct QuestionFoldedCard: View {
             }
             HStack(alignment: .center, spacing: dp(8)) {
                 Text(record.title)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .foregroundStyle(Color.hqLabel3)
                     .accessibilityHidden(true)
             }
@@ -877,7 +877,7 @@ struct OpenClawQuestionCard: View {
         let count = record.questions.count
         return HStack(alignment: .center, spacing: dp(8)) {
             Text(look ? "WAITING FOR YOUR ANSWER" : "Waiting for your answer")
-                .font(Font.hq(.caption2).weight(.semibold))
+                .font(Font.hq(.caption2, weight: .semibold))
                 .tracking(look ? 0.9 : 0)
                 .foregroundStyle(OCColor.accentText)
                 .lineLimit(1)
@@ -900,7 +900,7 @@ struct OpenClawQuestionCard: View {
             }
             Button { model.fold() } label: {
                 Image(systemName: "chevron.down")
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .foregroundStyle(Color.hqLabel2)
                     .frame(width: dp(28), height: dp(28))
                     .contentShape(Rectangle())
@@ -928,7 +928,7 @@ struct OpenClawQuestionCard: View {
                 }
             }
             Text(question.question)
-                .font(Font.hq(wide ? .title3 : .headline).weight(.semibold))
+                .font(Font.hq(wide ? .title3 : .headline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
@@ -1086,7 +1086,7 @@ private struct QuestionOptionRow: View {
                     .foregroundStyle(chosen ? OCColor.accentText : Color.hqLabel3)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: dp(2)) {
-                    Text(option.label).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                    Text(option.label).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                     if let note = option.description, !note.isEmpty {
                         Text(note).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
                             .fixedSize(horizontal: false, vertical: true)

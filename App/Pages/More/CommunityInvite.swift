@@ -75,7 +75,7 @@ struct DiscordInviteCard: View {
                     HQCommunity.closeCard()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .foregroundStyle(Color.hqLabel3)
                         .frame(width: dp(28), height: dp(28))
                         .background(Circle().fill(Color.hqLabel3.opacity(0.18)))
@@ -90,7 +90,7 @@ struct DiscordInviteCard: View {
                 HQCommunity.openInvite(from: "more card join")
             } label: {
                 Text("Join the Discord")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .frame(maxWidth: .infinity)
             }
             .hqBorderedButtonStyle(prominent: true)

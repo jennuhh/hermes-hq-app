@@ -1368,7 +1368,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // UX study #248: muting the bot (here, in Bot Info, on the Bots list) or its mute running out: the title's bell.
         muteWatch = BotMuteCenter.shared.observe { [weak self] in self?.updateTitleMute() }
         updateTitleMute()
-        // [desktoplook] A theme change that moves text (the look, UI Scale, the skin's typeface, High Contrast's reply
+        // [desktoplook] A theme change that moves text (the look, UI Scale, the typeface, High Contrast's reply
         // boxes) lays the chat out again, as a Dynamic Type change does. A skin change is colours only: a redraw.
         themeWatch = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] note in
             let layout = (note.userInfo?["layout"] as? Bool) ?? true

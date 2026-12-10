@@ -231,7 +231,7 @@ struct SkillsSections: View {
                             HStack(spacing: dp(12)) {
                                 VStack(alignment: .leading, spacing: SkillRowMetrics.lineGap) {
                                     Text(DisplayName.title(update.name))
-                                        .font(Font.hq(.body).weight(SkillRowMetrics.titleWeight))
+                                        .font(Font.hq(.body, weight: SkillRowMetrics.titleWeight))
                                         .foregroundStyle(Color.hqLabel)
                                     if !update.source.isEmpty {
                                         Text(update.source)
@@ -254,7 +254,7 @@ struct SkillsSections: View {
                             .padding(.vertical, dp(4))
                         } else {
                             Button("Update All") { model.updateAllSkills() }
-                                .font(Font.hq(.body).weight(.semibold))
+                                .font(Font.hq(.body, weight: .semibold))
                                 .accessibilityIdentifier("skills.update-all")
                         }
                     } header: { HQSectionLabel {
@@ -365,7 +365,7 @@ struct SkillRow: View {
         HStack(alignment: .center, spacing: dp(16)) {
             Button(action: open) {
                 VStack(alignment: .leading, spacing: SkillRowMetrics.lineGap) {
-                    Text(DisplayName.title(skill.name)).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)
+                    Text(DisplayName.title(skill.name)).font(Font.hq(.body, weight: SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)
                     if DeviceWord.isMac {
                         // [mac] Stress test 2026-10-28 #59, round 2: one subtitle line (category and use, then what it
                         // does), not three lines in two sizes; the whole description is the row's tooltip.
@@ -406,7 +406,7 @@ struct OfficialSkillRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: dp(16)) {
             VStack(alignment: .leading, spacing: SkillRowMetrics.lineGap) {
-                Text(DisplayName.title(skill.name)).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)
+                Text(DisplayName.title(skill.name)).font(Font.hq(.body, weight: SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)
                 if DeviceWord.isMac {
                     // [mac] Stress test 2026-10-28 round 6: one subtitle line as an installed skill's (category, then
                     // what it does), not the description with the category on a line of its own under it.
@@ -432,7 +432,7 @@ struct OfficialSkillRow: View {
             } else {
                 Button("Get", action: install)
                     .hqRowActionButtonStyle()
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .accessibilityLabel("Get \(skill.name)")
                     .accessibilityIdentifier("skill-get-\(skill.name)")
             }
@@ -484,11 +484,11 @@ struct NoticeRow: View {
             Image(systemName: symbol).foregroundStyle(tint).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: dp(8)) {
                 Text(text).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
-                if let action, let run { Button(action, action: run).hqBorderedButtonStyle().font(Font.hq(.subheadline).weight(.semibold)) }
+                if let action, let run { Button(action, action: run).hqBorderedButtonStyle().font(Font.hq(.subheadline, weight: .semibold)) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let close {
-                Button(action: close) { Image(systemName: "xmark").font(Font.hq(.footnote).weight(.semibold)) }
+                Button(action: close) { Image(systemName: "xmark").font(Font.hq(.footnote, weight: .semibold)) }
                     .buttonStyle(.plain).foregroundStyle(Color.hqLabel2).frame(minWidth: dp(44), minHeight: dp(44))
                     .hqIconLabel("Close")   // [Mac AAA 2026-11-16] its name as the pointer's tip too
             }
@@ -503,7 +503,7 @@ struct InstallNoticeRow: View {
     var body: some View {
         HStack(spacing: dp(16)) {
             VStack(alignment: .leading, spacing: dp(4)) {
-                Text(notice.title).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                Text(notice.title).font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqLabel)
                 Text(notice.message).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

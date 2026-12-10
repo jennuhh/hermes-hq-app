@@ -20,7 +20,7 @@ private struct WorkboardPickField: View {
                 .lineLimit(1)
             Spacer(minLength: 0)
             Image(systemName: "chevron.up.chevron.down")
-                .font(Font.hq(.caption2).weight(.semibold))
+                .font(Font.hq(.caption2, weight: .semibold))
                 .foregroundStyle(Color.hqLabel3)
                 .accessibilityHidden(true)
         }
@@ -608,7 +608,7 @@ struct OpenClawWorkboardCardDetailView: View {
     private var panelBar: some View {
         HStack(spacing: dp(12)) {
             Text("Card details")
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
@@ -697,7 +697,7 @@ struct OpenClawWorkboardCardDetailView: View {
             }
             TextField("Title", text: $title)
                 .textFieldStyle(.plain)
-                .font(Font.hq(.title3).weight(.semibold))
+                .font(Font.hq(.title3, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .focused($focus, equals: .title)
                 .submitLabel(.done)
@@ -889,7 +889,7 @@ struct OpenClawWorkboardCardDetailView: View {
             OCDot(state.tone).padding(.top, dp(6))
             VStack(alignment: .leading, spacing: dp(2)) {
                 Text(state.title)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                 Text(extras.staleReason ?? state.detail)
                     .font(Font.hq(.footnote))
@@ -942,7 +942,7 @@ struct OpenClawWorkboardCardDetailView: View {
                     HStack(spacing: dp(6)) {
                         Text("Other ways to start")
                         Image(systemName: showOtherWays ? "chevron.up" : "chevron.down")
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .accessibilityHidden(true)
                     }
                 }

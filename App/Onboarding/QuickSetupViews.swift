@@ -51,7 +51,7 @@ struct QuickSetupRunView: View {
                 VStack(alignment: .leading, spacing: dp(14)) {
                     ForEach(Array(copy.trouble.enumerated()), id: \.offset) { index, item in
                         VStack(alignment: .leading, spacing: dp(4)) {
-                            Text(item.problem).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                            Text(item.problem).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("\(id).trouble.\(index)")
                             GuideParagraph(item.fix, font: .subheadline) { links.open($0) }

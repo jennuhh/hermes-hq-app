@@ -130,7 +130,7 @@ struct OpenClawPluginDetailView: View {
             OCPluginsTile(side: 56)
             VStack(alignment: .leading, spacing: dp(4)) {
                 Text(subject.name)
-                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2).weight(.semibold))
+                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .accessibilityAddTraits(.isHeader)
                 if !summary.isEmpty {
@@ -458,7 +458,7 @@ struct OpenClawPluginDetailView: View {
         switch configObject[key] ?? .null {
         case .bool:
             Toggle(isOn: Binding(get: { configObject[key]?.bool ?? false }, set: { setConfig(key, .bool($0)) })) {
-                Text(label).font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel)
+                Text(label).font(Font.hq(.footnote, weight: .medium)).foregroundStyle(Color.hqLabel)
             }
             .ocSwitch()
         case .string:

@@ -261,7 +261,7 @@ struct MessagingCatalogRow: View {
                         .foregroundStyle(Color.hqLabel)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(item.badgeWord)
-                        .font(Font.hq(.caption2).weight(.semibold))
+                        .font(Font.hq(.caption2, weight: .semibold))
                         .foregroundStyle(Color.hqLabel2)
                         .padding(.horizontal, dp(6))
                         .padding(.vertical, dp(2))
@@ -403,7 +403,7 @@ struct MessagingPlatformView: View {
                         .macBareRow()
                     } else {
                     Button("Set Up with Telegram") { MessagingPages.openTelegram(model: model) }
-                        .fontWeight(.semibold)
+                        .hqWeight(.semibold)
                         .disabled(!model.canWrite)
                         .accessibilityIdentifier("messaging.telegram.setup")
                     }

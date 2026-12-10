@@ -537,7 +537,7 @@ struct ProactivityBetaView: View {
             } label: {
                 HStack(spacing: dp(8)) {
                     if installing { ProgressView() }
-                    Text(installing ? "Installing…" : "Install for \(model.botName)").font(Font.hq(.body).weight(.semibold))
+                    Text(installing ? "Installing…" : "Install for \(model.botName)").font(Font.hq(.body, weight: .semibold))
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, dp(4))
@@ -1080,7 +1080,7 @@ private struct ProactivityHeaderRow: View {
 
     private var titleRow: some View {
         HStack(spacing: dp(6)) {
-            Text("Proactivity").font(Font.hq(.title3).weight(.hqBold)).foregroundStyle(Color.hqLabel)
+            Text("Proactivity").font(Font.hq(.title3, weight: .hqBold)).foregroundStyle(Color.hqLabel)
                 .lineLimit(1)
             ConnectorStateBadge(words: "Beta", tone: .quiet)
         }
@@ -1107,9 +1107,9 @@ private struct ProactivityHeaderRow: View {
                 } label: {
                     HStack(spacing: dp(4)) {
                         Text(model.botName).lineLimit(1).truncationMode(.tail)
-                        Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption2).weight(.semibold))
+                        Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption2, weight: .semibold))
                     }
-                    .font(Font.hq(.subheadline).weight(.medium))
+                    .font(Font.hq(.subheadline, weight: .medium))
                     .foregroundStyle(Color.hqLabel)
                     .frame(maxWidth: dp(160), minHeight: dp(32))
                     .padding(.horizontal, dp(10))
@@ -1218,7 +1218,7 @@ private struct ProactivityMetricsStrip: View {
                               leading: CGFloat, trailing: CGFloat, id: String) -> some View {
         VStack(alignment: .leading, spacing: dp(2)) {
             Text(value)
-                .font(Font.hq(.title3).weight(.semibold))
+                .font(Font.hq(.title3, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(valueColor)
                 .lineLimit(1)
@@ -1258,11 +1258,11 @@ private struct ProactivityPitchRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
-            Image(systemName: symbol).font(Font.hq(.body).weight(.medium)).foregroundStyle(tint)
+            Image(systemName: symbol).font(Font.hq(.body, weight: .medium)).foregroundStyle(tint)
                 .frame(width: column)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: dp(2)) {
-                Text(title).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                Text(title).font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqLabel)
                 Text(detail).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                     .fixedSize(horizontal: false, vertical: true)
             }

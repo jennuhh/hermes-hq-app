@@ -123,7 +123,7 @@ private struct ArrivalBackButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "chevron.left")
-                .font(Font.hq(.body).weight(.semibold))
+                .font(Font.hq(.body, weight: .semibold))
                 .frame(width: dp(30), height: dp(30))
         }
         .buttonBorderShape(.circle)
@@ -196,7 +196,7 @@ private struct ArrivalQuietButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(Font.hq(.body).weight(.medium))
+                .font(Font.hq(.body, weight: .medium))
                 .foregroundStyle(Color.hqTint)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, minHeight: dp(44))
@@ -620,7 +620,7 @@ struct ArrivalNoteView: View {
             ForEach(Array(OnboardingCopy.Arrival.next.enumerated()), id: \.offset) { index, line in
                 HStack(spacing: dp(14)) {
                     Text("\(index + 1)")
-                        .font(Font.hq(.subheadline).weight(.bold))
+                        .font(Font.hq(.subheadline, weight: .bold))
                         .foregroundStyle(Color.hqLabel2)
                         .frame(width: dp(30), height: dp(30))
                         .background(Circle().fill(Color(uiColor: HQPalette.fill3)))

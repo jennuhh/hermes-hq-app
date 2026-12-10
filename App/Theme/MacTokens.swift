@@ -41,11 +41,11 @@ import UIKit
     }
 
     // SwiftUI twins.
-    static var sectionHeaderFont: Font { Font.hq(.subheadline).weight(.medium) }
+    static var sectionHeaderFont: Font { Font.hq(.subheadline, weight: .medium) }
     static var rowFont: Font { Font.hq(.body) }
     static var valueFont: Font { Font.hq(.subheadline) }
     static var footnoteFont: Font { Font.hq(.footnote) }
-    static var emptyTitleFont: Font { Font.hq(.title3).weight(.medium) }
+    static var emptyTitleFont: Font { Font.hq(.title3, weight: .medium) }
     static var emptyBodyFont: Font { Font.hq(.subheadline) }
     static var emptySymbolFont: Font { Font.system(size: HQFont.scaled(34), weight: .regular) }
 }
@@ -161,7 +161,7 @@ nonisolated enum MacRadius {
         Font.system(size: closeSize, weight: weight)
     }
     static func inlineFont(_ style: Font.TextStyle, weight: Font.Weight = .regular) -> Font {
-        Font.hq(style).weight(weight)
+        Font.hq(style, weight: weight)
     }
 }
 

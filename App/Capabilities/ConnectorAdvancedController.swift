@@ -31,7 +31,7 @@ struct ConnectorAdvancedView: View {
                     VStack(alignment: .leading, spacing: dp(8)) { SkeletonLine(); SkeletonLine() }
                 case .shown(let text):
                     ScrollView(.horizontal) {
-                        Text(text).font(Font.hq(.footnote).monospaced()).foregroundStyle(Color.hqLabel).textSelection(.enabled)
+                        Text(text).font(Font.hqMono(.footnote)).foregroundStyle(Color.hqLabel).textSelection(.enabled)
                             .fixedSize(horizontal: true, vertical: true)
                             .padding(.top, dp(6))
                             .padding(.bottom, configScrolls ? max(dp(6), ScrollBarLane.height) : dp(6))
@@ -270,7 +270,7 @@ struct ConnectorLogsView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: dp(2)) {
                             ForEach(Array(logs.lines.enumerated()), id: \.offset) { _, line in
-                                Text(line).font(Font.hq(.caption).monospaced()).foregroundStyle(Color.hqLabel).textSelection(.enabled)
+                                Text(line).font(Font.hqMono(.caption)).foregroundStyle(Color.hqLabel).textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             if logs.stale {

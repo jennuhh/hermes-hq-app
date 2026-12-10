@@ -250,7 +250,7 @@ struct OpenClawRunInspectorPanel: View {
             VStack(alignment: .leading, spacing: dp(14)) {
                 HStack(spacing: dp(6)) {
                     Text("Run inspector")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 0)
@@ -356,7 +356,7 @@ struct OpenClawRunInspectorBody: View {
         OCNotice("Best-effort audit warning: for operational diagnostics, not a lossless compliance record.", tone: .warn)
         OCCard(spacing: 4) {
             Text(coverageLabel)
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(coverageTone == .neutral ? Color.hqLabel : coverageTone.color)
             Text(model.identityState.isEmpty
                  ? "Inspection coverage."
@@ -420,7 +420,7 @@ struct OpenClawRunInspectorBody: View {
                                 .truncationMode(.middle)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Image(systemName: "chevron.right")
-                                .font(Font.hq(.footnote).weight(.semibold))
+                                .font(Font.hq(.footnote, weight: .semibold))
                                 .foregroundStyle(Color.hqLabel3)
                                 .accessibilityHidden(true)
                         }
@@ -478,7 +478,7 @@ private struct OpenClawRunInspectorReceipt: View {
                     OCChip(OpenClawActivityWords.status(decision.outcome), tone: OpenClawActivityWords.tone(decision.outcome))
                 }
                 Text(decision.title)
-                    .font(Font.hq(.subheadline).weight(.medium))
+                    .font(Font.hq(.subheadline, weight: .medium))
                     .foregroundStyle(Color.hqLabel)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

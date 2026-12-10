@@ -40,11 +40,12 @@ nonisolated enum ChatPalette {
     static let label = ThemedColor.make(\.label)
     /// [type-mac-light] Bot reply prose ink: softens near-pure white halation on dark bubbles and heavy inkiness on
     /// light ones (default skins at normal contrast), keeping >= 14:1 contrast across iOS, iPad, and Mac. Custom skins
-    /// and High Contrast keep `label`.
+    /// and High Contrast keep `label`. [portal] So does Portal: the desktop app's reply prose sets no colour of its
+    /// own (redesign.css:745-756), so it is its primary ink (`--portal-text-primary`, tokens/color.css:48).
     static let replyText: UIColor = UIColor { @Sendable traits in
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
-        guard !high, set.isDefaultSkin, !set.state.highContrast else {
+        guard !high, set.usesDefaultNeutrals, !set.state.highContrast else {
             return label.resolvedColor(with: traits)
         }
         return traits.userInterfaceStyle == .dark ? UIColor(hex: 0xE3E3E3) : UIColor(hex: 0x262626)
@@ -61,10 +62,11 @@ nonisolated enum ChatPalette {
     static let botBubble = ThemedColor.make(\.botBubble)
     /// [type-mac-light] Whisper-light neutral reply bubble fill on default skins at normal contrast (`#1B1B1B` dark
     /// over `#161616`, `#F7F7F7` light over `#FFFFFF`), matching Mac's lightened bot bubbles without heavy grey slabs.
+    /// [portal] Portal keeps its own `botBubble`, as a skin does.
     static let whisperBotBubble: UIColor = UIColor { @Sendable traits in
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
-        guard !high, set.isDefaultSkin, !set.state.highContrast else {
+        guard !high, set.usesDefaultNeutrals, !set.state.highContrast else {
             return botBubble.resolvedColor(with: traits)
         }
         return traits.userInterfaceStyle == .dark ? UIColor(hex: 0x1B1B1B) : UIColor(hex: 0xF7F7F7)
@@ -122,6 +124,8 @@ nonisolated enum ChatPalette {
     static let strokeTertiary = ThemedColor.make(\.strokeTertiary)
     static let meBorder = ThemedColor.make(\.meBorder)
     static let composerBorder = ThemedColor.make(\.composerBorder)
+    /// [portal] The message bar's line at rest: `strokeSecondary` unless the look names its own (Portal's card border).
+    static let composerRest = ThemedColor.make(\.composerRestLine)
     static let composerGlyph = ThemedColor.make(\.composerGlyph)
     static let caret = ThemedColor.make(\.caret)
     static let tabSelected = ThemedColor.make(\.tabSelected)
@@ -136,6 +140,12 @@ nonisolated enum ChatMetrics {
     /// Sand 18 pt pill bubbles by default on iOS and Mac (respecting any explicit Theme › Bubble Corners pick);
     /// Desktop Look keeps its sharp 4 pt radius.
     static var bubbleRadius: CGFloat { dp(CGFloat(ThemeTable.bubbleCorners)) }
+    /// The text box's corner: the bubbles', [portal] except the desktop app's own composer card
+    /// (`ThemeState.appliedComposerCorners`).
+    static var composerRadius: CGFloat { dp(CGFloat(ThemeTable.composerCorners)) }
+    /// Talk's bar where it stands in for the text box in the Desktop Look: the look's field corner, [portal] or the
+    /// text box's own where the desktop app's corners are drawn.
+    static var talkBarRadius: CGFloat { ThemeTable.portalOwnShape ? composerRadius : HQShape.desktopRadius(.field) }
     /// Sand prose bubble padding (7×12 pt on Mac, 8×14 pt on iOS for sleek pill proportions).
     static let bubblePadV: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 7 : 9) : 8
     /// Sand horizontal bubble padding (12 pt on Mac, 14 pt on iOS).
@@ -190,7 +200,7 @@ nonisolated enum ChatMetrics {
     static func timeShift(mine: Bool, joinsBelow: Bool, tail: Bool) -> CGFloat {
         timeShift(corner: timeCorner(mine: mine, joinsBelow: joinsBelow, tail: tail))
     }
-    static var codeRadius: CGFloat { HQShape.radius(10, .card) }   // [desktoplook]
+    static var codeRadius: CGFloat { HQShape.radius(10, .surface) }   // [desktoplook] [portal] a code card is a chat surface
     static let codeStrip: CGFloat = MacIdiom.pt(40)
     static let codePadH: CGFloat = MacIdiom.pt(12)
     static let codePadV: CGFloat = MacIdiom.pt(10)
@@ -224,7 +234,7 @@ nonisolated enum ChatMetrics {
     static let toolRowPadV: CGFloat = MacIdiom.pt(8)
     static let toolRowPadH: CGFloat = MacIdiom.half(2)
     static let toolGap: CGFloat = MacIdiom.pt(8)
-    static var insetCardRadius: CGFloat { HQShape.radius(14, .card) }   // [desktoplook]
+    static var insetCardRadius: CGFloat { HQShape.radius(14, .surface) }   // [desktoplook] [portal] as a card in the transcript
     static let stepMinHeight: CGFloat = MacIdiom.pt(44)
     static let stepPadV: CGFloat = MacIdiom.pt(10)
     // Composer (spec 06 §4.3)

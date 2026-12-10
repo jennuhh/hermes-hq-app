@@ -626,7 +626,7 @@ struct MaintenanceMark: View {
 
     var body: some View {
         Image(systemName: symbol)
-            .font(Font.hq(.subheadline).weight(.medium))
+            .font(Font.hq(.subheadline, weight: .medium))
             .foregroundStyle(tint ? Color.hqTint : Color.hqLabel2)
             .frame(width: HQFont.scaled(28), height: HQFont.scaled(28))
             .background(RoundedRectangle(cornerRadius: dp(8), style: .continuous).fill(Color.hqFill3))

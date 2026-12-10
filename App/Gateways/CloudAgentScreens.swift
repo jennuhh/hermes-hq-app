@@ -67,7 +67,7 @@ struct CloudAgentMenu: View {
             CloudAgentActions(model: model, agent: agent)
         } label: {
             Image(systemName: "ellipsis")
-                .font(Font.hq(.body).weight(.semibold))
+                .font(Font.hq(.body, weight: .semibold))
                 .foregroundStyle(Color.hqLabel2)
                 .frame(width: min(side, 44), height: min(side, 44))
                 // [ui-sizing] A 44 pt touch around the drawn ⋯ (it was 30 pt at the default size).
@@ -218,7 +218,7 @@ private struct CloudAgentDetail: View {
                 }
 
                 Link(CloudCopy.manage, destination: Portal.agentsPage)
-                    .font(Font.hq(.footnote).weight(.medium))
+                    .font(Font.hq(.footnote, weight: .medium))
                     .foregroundStyle(Color.hqTintText)
                     .padding(.horizontal, dp(16))
                     .padding(.top, dp(14))
@@ -318,7 +318,7 @@ private struct CloudAgentHeader: View {
                 .padding(.bottom, dp(14))
                 .accessibilityHidden(true)
             Text(agent.name)
-                .font(Font.hq(.title2).weight(.hqBold))
+                .font(Font.hq(.title2, weight: .hqBold))
                 .foregroundStyle(Color.hqLabel)
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
@@ -382,7 +382,7 @@ private struct CloudCostCard: View {
             if let size {
                 // One run of text, so the words wrap under the price at large sizes instead of in a column beside it.
                 let price = Text(CloudPrices.dollars(up ? size.perDay : size.stoppedPerDay))
-                    .font(Font.hq(.title2).weight(.semibold))
+                    .font(Font.hq(.title2, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .monospacedDigit()
                 Text("\(price) \(up ? "a day while it runs" : "a day while stopped")")
@@ -464,9 +464,9 @@ private struct CloudValueLabel: View {
             }
             if stacked { Spacer(minLength: 0) }
             if chevron {
-                Image(systemName: "chevron.right").font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel3).accessibilityHidden(true)
+                Image(systemName: "chevron.right").font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqLabel3).accessibilityHidden(true)
             } else if menu {
-                Image(systemName: "chevron.up.chevron.down").font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel3).accessibilityHidden(true)
+                Image(systemName: "chevron.up.chevron.down").font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqLabel3).accessibilityHidden(true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -629,7 +629,7 @@ struct CloudVariablesPage: View {
                     ForEach(Array(names.enumerated()), id: \.element) { index, key in
                         if index > 0 { SettingsHairline().padding(.leading, dp(16)) }
                         HStack(spacing: dp(10)) {
-                            Text(key).font(Font.hq(.body).monospaced()).foregroundStyle(Color.hqLabel).lineLimit(1).truncationMode(.middle)
+                            Text(key).font(Font.hqMono(.body)).foregroundStyle(Color.hqLabel).lineLimit(1).truncationMode(.middle)
                             Spacer(minLength: 8)
                             Button { model.askRemoveVariable(agent, name: key) } label: {
                                 Image(systemName: "minus.circle.fill")
@@ -658,7 +658,7 @@ struct CloudVariablesPage: View {
                 CloudLabel(text: CloudCopy.addVariable).padding(.top, dp(24))
                 VStack(spacing: 0) {
                     TextField(CloudCopy.variableName, text: $name, prompt: Text(CloudCopy.variableNamePlaceholder))
-                        .font(Font.hq(.body).monospaced())
+                        .font(Font.hqMono(.body))
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
                         .submitLabel(.next)
@@ -669,7 +669,7 @@ struct CloudVariablesPage: View {
                         .accessibilityIdentifier("cloud-variable-name")
                     SettingsHairline().padding(.leading, dp(16))
                     TextField(CloudCopy.variableValue, text: $value, prompt: Text(CloudCopy.variableValuePlaceholder))
-                        .font(Font.hq(.body).monospaced())
+                        .font(Font.hqMono(.body))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .privacySensitive()
@@ -739,7 +739,7 @@ struct CloudDeletePage: View {
             .frame(width: min(badge, 110), height: min(badge, 110))
             .accessibilityHidden(true)
             Text(CloudCopy.deleteHeading(agent.name))
-                .font(Font.hq(.title2).weight(.hqBold))
+                .font(Font.hq(.title2, weight: .hqBold))
                 .foregroundStyle(Color.hqLabel)
                 .multilineTextAlignment(.center)
                 .padding(.top, dp(20))

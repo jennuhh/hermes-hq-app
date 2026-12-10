@@ -234,7 +234,7 @@ struct UsageSections: View {
         layout {
             ForEach(items, id: \.0) { title, value, key in
                 VStack(alignment: .leading, spacing: dp(4)) {
-                    Text(value).font(Font.hq(.title2).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                    Text(value).font(Font.hq(.title2, weight: .semibold)).foregroundStyle(Color.hqLabel)
                         .lineLimit(1).minimumScaleFactor(0.7).monospacedDigit()
                     Text(title).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                 }

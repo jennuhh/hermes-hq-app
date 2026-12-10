@@ -135,7 +135,8 @@ struct OpenClawSeparationTests {
     @Test("Settings search excludes all Hermes-only entries on OpenClaw (connected or disconnected)")
     func settingsSearchFiltersHermesEntriesOnOpenClaw() {
         let all = SettingsSearch.index()
-        let openClawIndex = all.filter(SettingsSearch.isAvailableOnOpenClaw)
+        // The index a search on an OpenClaw gateway is run on (`SettingsRootModel.searchResults`): that side's own rows.
+        let openClawIndex = SettingsSearch.index(side: .openClaw).filter(SettingsSearch.isAvailableOnOpenClaw)
 
         let forbiddenQueries = [
             "capabilities",

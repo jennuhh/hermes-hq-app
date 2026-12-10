@@ -507,7 +507,7 @@ struct JobDetailView: View {
         VStack(alignment: .leading, spacing: dp(6)) {
             HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                 Text(title)
-                    .font(DeviceWord.isMac ? Font.hq(.title3).weight(.semibold) : Font.hqSystem(.title, design: .default, weight: .bold))
+                    .font(DeviceWord.isMac ? Font.hq(.title3, weight: .semibold) : Font.hqSystem(.title, design: .default, weight: .bold))
                     .foregroundStyle(Color.hqLabel)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -534,7 +534,7 @@ struct JobDetailView: View {
                 }
                 if JobWords.jobIsScriptOnly(job) {
                     Text("Script")
-                        .font(Font.hq(.caption).weight(.semibold))
+                        .font(Font.hq(.caption, weight: .semibold))
                         .foregroundStyle(Color.hqLabel2)
                         .padding(.horizontal, dp(8)).padding(.vertical, dp(2))
                         .background(Capsule().fill(Color.hqFill3))
@@ -608,7 +608,7 @@ struct JobDetailView: View {
                     else { Image(systemName: symbol).hqSymbolFont(18, weight: .semibold, cap: 28) }
                 }
                 .frame(minHeight: dp(20))
-            Text(title).font(Font.hq(.footnote).weight(.semibold))
+            Text(title).font(Font.hq(.footnote, weight: .semibold))
         }
         .frame(maxWidth: .infinity, minHeight: dp(48))
     }
@@ -625,7 +625,7 @@ struct JobDetailView: View {
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "chevron.down")
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .rotationEffect(.degrees(model.errorOpen ? 180 : 0))
                 }
                 .font(Font.hq(.subheadline))
@@ -644,12 +644,12 @@ struct JobDetailView: View {
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: dp(10))) : AnyLayout(HStackLayout(spacing: dp(10)))
             layout {
                 Button { model.edit() } label: {
-                    Text("Edit Job").font(Font.hq(.subheadline).weight(.semibold)).frame(maxWidth: .infinity, minHeight: dp(28))
+                    Text("Edit Job").font(Font.hq(.subheadline, weight: .semibold)).frame(maxWidth: .infinity, minHeight: dp(28))
                 }
                 .hqBorderedButtonStyle()
                 .accessibilityIdentifier("job.error.edit")
                 Button { model.run() } label: {
-                    Text("Run Again").font(Font.hq(.subheadline).weight(.semibold)).frame(maxWidth: .infinity, minHeight: dp(28))
+                    Text("Run Again").font(Font.hq(.subheadline, weight: .semibold)).frame(maxWidth: .infinity, minHeight: dp(28))
                 }
                 .hqProminentButtonStyle()
                 .accessibilityIdentifier("job.error.run")
@@ -737,7 +737,7 @@ private struct PromptBlock: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             if !open && AttributedTextView.exceeds(attributed, lines: 6, width: width) {
                 Button("Show All") { Haptics.play(.selection); HQMotion.withAnimation(.snappy) { open = true } }
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.hqTint)
             }

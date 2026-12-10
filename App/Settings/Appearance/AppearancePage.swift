@@ -143,7 +143,7 @@ struct AppearanceSections: View {
         let parts = [
             AppearanceSetting.forcedBySkin.map { "\(state.skin.label) has only a \($0 == .dark ? "dark" : "light") look." },
             state.desktopLook ? ThemeContrast.switchNote(state, increaseContrast: increaseContrast) ?? ThemeSettingsView.contrastNote : nil,
-            state.desktopLook ? "Corners sets the border radius across \(state.side.lookName) (4 pt is the default)." : nil,
+            state.desktopLook ? ThemeSettingsView.cornersNote(state) : nil,
             macTransparencyNote,
         ].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
@@ -513,12 +513,12 @@ private struct LookModePicker: View {
 
                 HStack(spacing: dp(4)) {
                     Text(title)
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     Spacer(minLength: 0)
                     if selected {
                         Image(systemName: "checkmark")
-                            .font(Font.hq(.caption).weight(.bold))
+                            .font(Font.hq(.caption, weight: .bold))
                             .foregroundStyle(desktop ? Color.hqTintText : Color.hqTint)
                             .accessibilityHidden(true)
                     }
@@ -692,7 +692,7 @@ struct HermesCornersRow: View {
                         draft = nil
                         commit(ThemeState.defaultDesktopRadius)
                     }
-                    .font(Font.hq(.footnote).weight(.medium))
+                    .font(Font.hq(.footnote, weight: .medium))
                     .foregroundStyle(Color.hqTintText)
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("theme.desktopRadiusReset")
@@ -702,7 +702,7 @@ struct HermesCornersRow: View {
             // Live miniature showing a Hermes card, primary + outlined button, pill chip, and bubble morphing together.
             HStack(spacing: dp(8)) {
                 Text("Primary")
-                    .font(Font.hq(.caption).weight(.semibold))
+                    .font(Font.hq(.caption, weight: .semibold))
                     .foregroundStyle(Color.hqOnTint)
                     .padding(.horizontal, dp(10))
                     .padding(.vertical, dp(6))
@@ -716,7 +716,7 @@ struct HermesCornersRow: View {
                     .overlay(RoundedRectangle(cornerRadius: min(controlR, 13), style: .continuous)
                         .strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
                 Text("Tag")
-                    .font(Font.hq(.caption2).weight(.medium))
+                    .font(Font.hq(.caption2, weight: .medium))
                     .foregroundStyle(Color.hqLabel2)
                     .padding(.horizontal, dp(8))
                     .padding(.vertical, dp(4))
@@ -766,7 +766,7 @@ struct HermesCornersRow: View {
                             commit(tick)
                         } label: {
                             Text("\(tick)")
-                                .font(Font.hq(.caption2).weight(tick == points ? .semibold : .regular))
+                                .font(Font.hq(.caption2, weight: tick == points ? .semibold : .regular))
                                 .monospacedDigit()
                                 .foregroundStyle(tick == points ? Color.hqLabel : Color.hqLabel3)
                                 .padding(.vertical, dp(2))

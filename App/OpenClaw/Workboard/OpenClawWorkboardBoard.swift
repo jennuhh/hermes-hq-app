@@ -79,7 +79,7 @@ struct WorkboardAgentFace: View {
                 .accessibilityHidden(true)
         } else {
             Text(String(agentId.prefix(1)).uppercased())
-                .font(Font.hq(.caption2).weight(.semibold))
+                .font(Font.hq(.caption2, weight: .semibold))
                 .foregroundStyle(Color.hqLabel2)
                 .frame(width: dp(size), height: dp(size))
                 .background(OCColor.inset, in: Circle())
@@ -130,7 +130,7 @@ struct WorkboardPriority: View {
         let look = OCLook.on
         let word = OpenClawWorkboardModel.sentenceCase(priority)
         Text(look ? word.uppercased() : word)
-            .font(Font.hq(.caption2).weight(urgent ? .semibold : .regular))
+            .font(Font.hq(.caption2, weight: urgent ? .semibold : .regular))
             .tracking(look ? 0.8 : 0)
             .foregroundStyle(urgent ? Color.hqOrange : Color.hqLabel2)
             .lineLimit(1)
@@ -175,7 +175,7 @@ struct WorkboardColumn<Content: View>: View {
         VStack(alignment: .leading, spacing: dp(8)) {
             HStack(spacing: dp(6)) {
                 Text(title)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
                 Text(count.formatted())
@@ -392,7 +392,7 @@ struct WorkboardBulkBar: View {
         let count = model.selectedBulkCardIds.count
         OCCard {
             Text(count == 0 ? "Tap cards to select them." : (count == 1 ? "1 selected" : "\(count) selected"))
-                .font(Font.hq(.subheadline).weight(.medium))
+                .font(Font.hq(.subheadline, weight: .medium))
                 .foregroundStyle(Color.hqLabel)
             OCFlowLayout(spacing: dp(8)) {
                 Menu {
@@ -477,7 +477,7 @@ struct WorkboardCardView: View {
     @ViewBuilder private var inside: some View {
         VStack(alignment: .leading, spacing: dp(6)) {
             Text(card.title)
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(form == .column ? 3 : 2)
                 .multilineTextAlignment(.leading)
@@ -722,7 +722,7 @@ struct WorkboardSessionTileView: View {
             VStack(alignment: .leading, spacing: dp(6)) {
                 HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                     Text(tile.title)
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
@@ -843,7 +843,7 @@ struct WorkboardFiltersView: View {
                 if !wide {
                     Button("Done") { dismiss() }
                         .buttonStyle(.plain)
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .foregroundStyle(OCColor.accentText)
                 }
             }

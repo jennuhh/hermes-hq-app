@@ -133,7 +133,7 @@ struct ProjectFolderPickerView: View {
                 if let path = browser.path { choose(path) }
             } label: {
                 Text(browser.path.map { "Use “\(name($0))”" } ?? "Use This Folder")
-                    .font(Font.hq(.body).weight(.semibold))
+                    .font(Font.hq(.body, weight: .semibold))
                     .lineLimit(1).truncationMode(.middle)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: HQFont.scaled(30))
@@ -159,7 +159,7 @@ struct ProjectFolderPickerView: View {
                 Text(title).foregroundStyle(tint).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
                 if chevron {
-                    Image(systemName: "chevron.right").font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel3)
+                    Image(systemName: "chevron.right").font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqLabel3)
                 }
             }
             .frame(height: HQFont.scaled(44))

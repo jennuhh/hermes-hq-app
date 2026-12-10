@@ -489,7 +489,7 @@ struct OpenClawLiveTabChip: View {
             if let onClose {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
-                        .font(Font.hq(.caption2).weight(.semibold))
+                        .font(Font.hq(.caption2, weight: .semibold))
                         .foregroundStyle(Color.hqLabel2)
                         .frame(minWidth: dp(DeviceWord.isMac ? 20 : 32), minHeight: hit)
                         .contentShape(Rectangle())
@@ -516,7 +516,7 @@ struct OpenClawLiveIconFace: View {
 
     var body: some View {
         Image(systemName: systemName)
-            .font(Font.hq(.subheadline).weight(.medium))
+            .font(Font.hq(.subheadline, weight: .medium))
             .foregroundStyle(on ? OCColor.accentText : Color.hqLabel)
             .frame(width: dp(34), height: dp(34))
             .ocCardBack(.control, fill: OCColor.inset)

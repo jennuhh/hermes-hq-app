@@ -335,7 +335,7 @@ struct GroupInfoView: View {
                 VStack(spacing: dp(10)) {
                     GroupAvatar(image: room.image, faces: model.faces, size: dp(80))
                     Text(room.name)
-                        .font(Font.hq(.title2).weight(.semibold))
+                        .font(Font.hq(.title2, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .multilineTextAlignment(.center)
                         .accessibilityIdentifier("group-info.name")

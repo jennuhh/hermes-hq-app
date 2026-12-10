@@ -117,7 +117,7 @@ struct ProjectLookPreview: View {
             HStack(spacing: dp(6)) {
                 ProjectLookMark(look: look, size: 15, defaultFilled: false)
                 Text(displayName)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -234,7 +234,7 @@ struct ProjectLookPickerView: View {
                         HStack {
                             Spacer(minLength: 0)
                             Text("Reset to Default Folder")
-                                .font(Font.hq(.body).weight(.medium))
+                                .font(Font.hq(.body, weight: .medium))
                                 .foregroundStyle(Color.hqTintText)
                             Spacer(minLength: 0)
                         }
@@ -359,7 +359,7 @@ struct ProjectLookPickerView: View {
                     }
                 } label: {
                     Image(systemName: item.name)
-                        .font(Font.hq(.title3).weight(.medium))
+                        .font(Font.hq(.title3, weight: .medium))
                         .foregroundStyle(glyphColor)
                         .frame(width: HQFont.scaled(44), height: HQFont.scaled(44))
                         .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous)

@@ -52,9 +52,9 @@ enum HQButtonSize: Equatable {
 
     @MainActor var font: Font {
         switch self {
-        case .small: Font.hq(.footnote).weight(.semibold)
-        case .regular: Font.hq(.subheadline).weight(.semibold)
-        case .large: Font.hq(.body).weight(.semibold)
+        case .small: Font.hq(.footnote, weight: .semibold)
+        case .regular: Font.hq(.subheadline, weight: .semibold)
+        case .large: Font.hq(.body, weight: .semibold)
         }
     }
     @MainActor var uiFont: UIFont { HQFont.preferred(textStyle).pagesWeight(.semibold) }

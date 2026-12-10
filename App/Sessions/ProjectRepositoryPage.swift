@@ -37,7 +37,7 @@ struct ProjectRepositoryPage: View {
                             .foregroundStyle(Color.hqLabel2)
                         Spacer(minLength: 8)
                         Button("Retry") { reloadRepos() }
-                            .font(Font.hq(.footnote).weight(.semibold))
+                            .font(Font.hq(.footnote, weight: .semibold))
                             .foregroundStyle(Color.hqTintText)
                             .disabled(busy)
                             .accessibilityIdentifier("project.repository.retry")

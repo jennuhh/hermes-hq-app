@@ -100,7 +100,7 @@ private struct TaskViewsBand: View {
             actions.newList()
         } face: {
             Image(systemName: "plus")
-                .font(Font.hq(Theme.isDesktop ? .caption : .footnote).weight(.semibold))
+                .font(Font.hq(Theme.isDesktop ? .caption : .footnote, weight: .semibold))
                 .foregroundStyle(Color.hqLabel2)
                 .padding(.trailing, -dp(8))
         }
@@ -186,7 +186,7 @@ private struct TaskViewsBand: View {
             onPick(pill.view)
         } face: {
             Image(systemName: Self.symbol(pill))
-                .font(Font.hq(Theme.isDesktop ? .caption : .footnote).weight(.medium))
+                .font(Font.hq(Theme.isDesktop ? .caption : .footnote, weight: .medium))
                 .foregroundStyle(Color.hqLabel2)
                 .frame(minWidth: dp(14))
                 .padding(.trailing, -dp(8))
@@ -226,11 +226,11 @@ private struct TaskViewsBand: View {
             // the bar's own actions button; "3 More ⌄" says views are hidden, how many, and that it opens a menu.
             HStack(spacing: dp(4)) {
                 Text(rest.isEmpty ? "9 More" : "\(rest.count) More")
-                    .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
+                    .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(Color.hqLabel)
                 Image(systemName: "chevron.down")
-                    .font(Font.hq(.caption2).weight(.semibold))
+                    .font(Font.hq(.caption2, weight: .semibold))
                     .foregroundStyle(Color.hqLabel2)
             }
             .padding(.horizontal, dp(12))

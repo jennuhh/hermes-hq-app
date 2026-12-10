@@ -899,7 +899,7 @@ private struct OpenClawSessionDiffTab: View {
                 }
                 if let pr = model.prUrl, let url = URL(string: pr) {
                     Link("Open Pull Request", destination: url)
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .foregroundStyle(OCColor.accentText)
                 }
             }
@@ -1057,7 +1057,7 @@ private struct OpenClawSessionCompanionTab: View {
         OCCard(spacing: 12) {
             HStack(spacing: dp(8)) {
                 Text("Session Companion")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if !companion.turns.isEmpty {
@@ -1174,7 +1174,7 @@ private struct OpenClawSessionBranchesTab: View {
         if let restored = model.restoredEditorText, !restored.isEmpty {
             OCCard(spacing: 10) {
                 Text("Restored draft from fork / rewind")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                 OCCode(restored)
                 if model.restoredAttachmentCount > 0 {
@@ -1233,7 +1233,7 @@ private struct OpenClawSessionStorageTab: View {
     var body: some View {
         OCCard(spacing: 10) {
             Text("Transcript Storage")
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
             line("Hot Transcripts", "\(model.hotTranscripts)")
             line("Archived Transcripts", "\(model.coldTranscripts)")

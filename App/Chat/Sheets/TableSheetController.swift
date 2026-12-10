@@ -429,7 +429,9 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
         out.enumerateAttribute(.font, in: full) { value, range, _ in
             let old = value as? UIFont ?? base
             var font = old.withSize((old.pointSize * ratio).rounded())
-            if !header, !font.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) {
+            if !header, let fixed = HQFont.portalTabular(font) {   // [portal] Mona Sans, its weight and slant kept
+                font = fixed
+            } else if !header, !font.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) {
                 let d = font.fontDescriptor.addingAttributes([.featureSettings: [[
                     UIFontDescriptor.FeatureKey.type: kNumberSpacingType,
                     UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector,

@@ -176,7 +176,7 @@ private struct OCPortalPreview: View {
     private var head: some View {
         HStack(alignment: .top, spacing: dp(12)) {
             VStack(alignment: .leading, spacing: dp(2)) {
-                Text(portal.title).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                Text(portal.title).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                 OCHint(facts)
             }
             Spacer(minLength: 0)

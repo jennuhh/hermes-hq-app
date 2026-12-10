@@ -670,7 +670,7 @@ private struct CustodianHead: View {
                 CustodianMascot(size: 38)
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text("OpenClaw")
-                        .font(Font.hq(.title3).weight(.semibold))
+                        .font(Font.hq(.title3, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .accessibilityAddTraits(.isHeader)
                     Text("System setup and care.")
@@ -725,7 +725,7 @@ private struct CustodianHead: View {
                     .lineLimit(1)
                 if fill { Spacer(minLength: 0) }
                 Image(systemName: "chevron.down")
-                    .font(Font.hq(.caption2).weight(.semibold))
+                    .font(Font.hq(.caption2, weight: .semibold))
                     .foregroundStyle(Color.hqLabel3)
                     .accessibilityHidden(true)
             }
@@ -936,7 +936,7 @@ private struct CustodianQuestionCard: View {
                         Task { await model.skipQuestion() }
                     } label: {
                         Text("Skip for now")
-                            .font(Font.hq(.footnote).weight(.semibold))
+                            .font(Font.hq(.footnote, weight: .semibold))
                             .foregroundStyle(OCLook.on ? Color.hqLabel : OCColor.accentText)
                             .lineLimit(1)
                             .fixedSize()
@@ -978,7 +978,7 @@ private struct CustodianOptionTile: View {
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: dp(2)) {
-                Text(title).font(Font.hq(.subheadline).weight(.medium)).foregroundStyle(Color.hqLabel)
+                Text(title).font(Font.hq(.subheadline, weight: .medium)).foregroundStyle(Color.hqLabel)
                 if let note, !note.isEmpty {
                     Text(note).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1153,7 +1153,7 @@ private struct CustodianApprovalCard: View {
                 OCHint("system-agent")
             }
             Text(approval.title)
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .fixedSize(horizontal: false, vertical: true)
             if !approval.description.isEmpty { OCHint(approval.description) }
@@ -1199,7 +1199,7 @@ private struct CustodianComposer: View {
                 Task { await model.send() }
             } label: {
                 Image(systemName: "arrow.up")
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .foregroundStyle(canSend ? Color.hqOnTint : Color.hqLabel2)
                     .frame(width: dp(30), height: dp(30))
                     .background(canSend ? OCColor.accent : OCColor.inset, in: Circle())
@@ -1300,7 +1300,7 @@ private struct CustodianChangeBlock: View {
                 }
             }
             Text(change.summary)
-                .font(Font.hq(.footnote).weight(.medium))
+                .font(Font.hq(.footnote, weight: .medium))
                 .foregroundStyle(Color.hqLabel)
                 .fixedSize(horizontal: false, vertical: true)
             if change.invalid {
@@ -2125,7 +2125,7 @@ private struct MeetingsLibrary: View {
             } label: {
                 HStack(spacing: dp(6)) {
                     Image(systemName: model.filtersOpen ? "chevron.down" : "chevron.right")
-                        .font(Font.hq(.caption2).weight(.semibold))
+                        .font(Font.hq(.caption2, weight: .semibold))
                         .accessibilityHidden(true)
                     Text("Filters")
                 }
@@ -2187,7 +2187,7 @@ private struct MeetingsLibrary: View {
                 VStack(alignment: .leading, spacing: dp(8)) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(day.title)
-                            .font(Font.hq(.footnote).weight(.semibold))
+                            .font(Font.hq(.footnote, weight: .semibold))
                             .foregroundStyle(Color.hqLabel)
                             .accessibilityAddTraits(.isHeader)
                         Spacer(minLength: 0)
@@ -2255,7 +2255,7 @@ private struct MeetingRowView: View {
         VStack(alignment: .leading, spacing: dp(4)) {
             HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 Text(row.title)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
@@ -2378,7 +2378,7 @@ private struct MeetingReaderContent: View {
         VStack(alignment: .leading, spacing: dp(4)) {
             HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 Text(row.title)
-                    .font(Font.hq(.title3).weight(.semibold))
+                    .font(Font.hq(.title3, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
@@ -2431,7 +2431,7 @@ private struct MeetingSummaryTab: View {
     private func bullets(_ title: String, _ items: [String]) -> some View {
         VStack(alignment: .leading, spacing: dp(4)) {
             Text(title)
-                .font(Font.hq(.footnote).weight(.semibold))
+                .font(Font.hq(.footnote, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
             ForEach(items, id: \.self) { item in
                 Text("• \(item)")
@@ -2503,7 +2503,7 @@ private struct MeetingTranscriptTab: View {
         VStack(alignment: .leading, spacing: dp(4)) {
             HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                 Text(utterance.speaker)
-                    .font(Font.hq(.caption).weight(.semibold))
+                    .font(Font.hq(.caption, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                 if let started = utterance.startedAt {
                     Text(MeetingsText.clock(started))
@@ -2633,7 +2633,7 @@ private struct LogbookSetupCard: View {
                     Image(systemName: symbol).foregroundStyle(tone.color).accessibilityHidden(true)
                 }
                 Text(title)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -2834,7 +2834,7 @@ private struct LogbookTimelineCardView: View {
             .frame(width: dp(58), alignment: .leading)
             VStack(alignment: .leading, spacing: dp(2)) {
                 Text(card.title)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .multilineTextAlignment(.leading)
                 if !card.summary.isEmpty {
@@ -2937,7 +2937,7 @@ private struct LogbookGlanceCard: View {
             let focus = max(0, stats.trackedMs - stats.distractionMs) / stats.trackedMs
             OCCard {
                 Text("Day at a glance")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                 LogbookBar(fraction: focus, color: Color.hqGreen)
                 HStack {
@@ -2997,7 +2997,7 @@ private struct LogbookStandupCard: View {
         OCCard {
             HStack(alignment: .center, spacing: dp(8)) {
                 Text("Daily standup")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                 Spacer(minLength: 0)
                 if model.canWrite {
@@ -3032,7 +3032,7 @@ private struct LogbookAskCard: View {
     var body: some View {
         OCCard {
             Text("Ask your day")
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
             HStack(spacing: dp(8)) {
                 TextField("When did I review the gateway PR?", text: $model.askDraft)

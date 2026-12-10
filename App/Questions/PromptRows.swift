@@ -404,6 +404,7 @@ nonisolated enum PromptFonts {
 
     static func italic(_ style: UIFont.TextStyle, _ category: UIContentSizeCategory) -> UIFont {
         let f = font(style, category)
+        if let slanted = HQFont.portalItalic(f) { return slanted }   // [portal] Mona Sans has no italic face
         guard let d = f.fontDescriptor.withSymbolicTraits(.traitItalic) else { return f }
         return UIFont(descriptor: d, size: f.pointSize)
     }

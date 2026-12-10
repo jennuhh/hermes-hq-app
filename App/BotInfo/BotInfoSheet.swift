@@ -682,7 +682,7 @@ struct BotInfoView: View {
                     // [compact] 80 pt (was 96): the header filled half the sheet (owner 2026-10-17).
                     BotInfoFace(model: model, size: Theme.isDesktop ? 96 : 80)
                     Text(bot.name)
-                        .font(Font.hq(.title2).weight(.semibold))
+                        .font(Font.hq(.title2, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .multilineTextAlignment(.center)
                         .accessibilityIdentifier("bot-info.name")
@@ -1007,7 +1007,7 @@ struct BotInfoStatusLine: View {
                         // A 44 pt target (UX study #169) that doesn't make the line taller when Watch comes and goes.
                         Text("Watch").padding(.vertical, dp(14)).contentShape(Rectangle())
                     }
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .buttonStyle(.borderless)
                         .padding(.vertical, -dp(14))
                         .accessibilityIdentifier("bot-info.watch")
@@ -1056,7 +1056,7 @@ struct BotInfoAbout: View {
                 HStack {
                     Spacer(minLength: 0)
                     Button(expanded ? "Less" : "More") { Haptics.play(.selection); expanded.toggle() }
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .buttonStyle(.borderless)
                         .frame(minHeight: dp(44))
                         .contentShape(Rectangle())

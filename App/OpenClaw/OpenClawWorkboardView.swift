@@ -1246,11 +1246,11 @@ struct OpenClawWorkboardView: View {
         } label: {
             HStack(spacing: dp(6)) {
                 Text(model.selectedStatus == "all" ? "All work" : OpenClawWorkboardModel.statusLabel(model.selectedStatus))
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(Font.hq(.caption2).weight(.semibold))
+                    .font(Font.hq(.caption2, weight: .semibold))
                     .foregroundStyle(Color.hqLabel3)
                     .accessibilityHidden(true)
             }
@@ -1282,7 +1282,7 @@ struct OpenClawWorkboardView: View {
                 Image(systemName: "line.3.horizontal.decrease").accessibilityHidden(true)
                 Text(model.filterCount > 0 ? "Filters · \(model.filterCount)" : "Filters").lineLimit(1)
             }
-            .font(Font.hq(.footnote).weight(.medium))
+            .font(Font.hq(.footnote, weight: .medium))
             // The accent with the look off (iOS's tint on a control); grey in the look until a filter is on.
             .foregroundStyle(model.filterCount > 0 || !OCLook.on ? OCColor.accentText : Color.hqLabel2)
             .frame(minHeight: dp(32))
@@ -1360,7 +1360,7 @@ private struct WorkboardHead: View {
 
     private var title: some View {
         Text("Workboard")
-            .font(Font.hq(DeviceWord.isMac ? .title3 : .title2).weight(.semibold))
+            .font(Font.hq(DeviceWord.isMac ? .title3 : .title2, weight: .semibold))
             .foregroundStyle(Color.hqLabel)
             .lineLimit(1)
             .fixedSize()

@@ -1,7 +1,8 @@
 // desktoplook: the one place fonts are made (spec 3x-desktoplook §3.4, §5.1, §7). With the Desktop Look off every
 // call returns exactly the system font it replaced. With it on: the desktop's sizes × the Dynamic Type ratio × UI Scale,
-// in the skin's typeface.
+// in the typeface the state draws in (`ThemeState.effectiveSansFamily`: the skin's own, [portal] or Mona Sans in Portal).
 
+import CoreText
 import os
 import SwiftUI
 import UIKit
@@ -9,11 +10,13 @@ import UIKit
 nonisolated enum HQFont {
     private struct PreferredKey: Hashable {
         var generation: Int
+        var bold: Bool    // [portal] `portalBoldText`: Mona Sans is a step heavier under Bold Text
         var style: String
         var category: String
     }
     private struct SizedKey: Hashable {
         var generation: Int
+        var bold: Bool    // [portal] as `PreferredKey.bold`
         var kind: UInt8   // 0=system, 1=mono, 2=monoDigit, 3=face, 4=monoFace, 5=monoDigitFace
         var sizeQ: Int    // size * 100 rounded
         var weightQ: Int  // weight.rawValue * 1000 rounded
@@ -35,7 +38,7 @@ nonisolated enum HQFont {
     private static func cachedSized(kind: UInt8, size: CGFloat, weight: UIFont.Weight, build: () -> UIFont) -> UIFont {
         guard canUseFontCache else { return build() }
         let gen = ThemeTable.generation
-        let key = SizedKey(generation: gen, kind: kind, sizeQ: Int((size * 100).rounded()), weightQ: Int((weight.rawValue * 1000).rounded()))
+        let key = SizedKey(generation: gen, bold: sansStepsItself && portalBoldText, kind: kind, sizeQ: Int((size * 100).rounded()), weightQ: Int((weight.rawValue * 1000).rounded()))
         if let hit = fontCache.withLock({ s -> UIFont? in
             if s.generation != gen { s.generation = gen; s.preferred.removeAll(keepingCapacity: true); s.sized.removeAll(keepingCapacity: true); return nil }
             return s.sized[key]
@@ -157,9 +160,153 @@ nonisolated enum HQFont {
     /// [mac] The tab bar's labels (`MacWindow.tabLabels`): the Mac has no text size setting for bars.
     static let macTabLabel = UIFont.systemFont(ofSize: macSmallest, weight: .medium)
 
-    static func face(size: CGFloat, weight: UIFont.Weight, family: String?) -> UIFont {
+    // MARK: [portal] Mona Sans, the redesigned desktop app's UI face
+    //
+    // Paths are under the desktop's `apps/desktop/src`. The face is one variable file (`fonts/MonaSans.ttf`, bundled
+    // here byte for byte) with a weight axis and no italic; the desktop names it for every line of UI that is not a
+    // display title or code (`--portal-font-body`, app/redesign/tokens/type.css:27; app/redesign/portal-typography.css:2-18).
+
+    /// The variable font's weight axis, 'wght'.
+    private static let weightAxis = 0x7767_6874
+
+    #if DEBUG
+    /// Tests only: Bold Text for Mona Sans in the current task (`HQFont.$testBoldText.withValue(true) { … }`).
+    @TaskLocal static var testBoldText: Bool?
+    #endif
+
+    /// Bold Text is on, as Mona Sans reads it (`portalWeight`).
+    static var portalBoldText: Bool {
+        #if DEBUG
+        if let testBoldText { return testBoldText }
+        #endif
+        return HQAccessibility.boldText
+    }
+
+    /// Text is set in Mona Sans, which takes Bold Text's step on its own axis (`portalWeight`): the weights of text
+    /// the app draws itself are not stepped a second time for it (`drawnSans`, `ChatStyle`).
+    static var sansStepsItself: Bool { ThemeTable.current.state.effectiveSansFamily == Skin.portalSansFamily }
+
+    /// The font `HQAccessibility` asks whether the system has already made its fonts heavier: the app's 17 pt text.
+    /// In Portal the system's own font, never the look's: Mona Sans's regular (axis 500) reads as heavier than regular
+    /// by its trait with Bold Text off, which read as "already bold" and left Bold Text with no effect; and iOS never
+    /// makes a bundled face heavier, the app does (`portalWeight`).
+    static var boldProbe: UIFont {
+        guard sansStepsItself else { return system(ofSize: 17) }
+        return UIFont.systemFont(ofSize: 17)   // a11y-font-ok: the system's own font, asked about Bold Text
+    }
+
+    /// The weight the desktop draws Mona Sans at, one step up from the name (app/redesign/tokens/type.css:81-89):
+    /// light 300 (:84), regular 500 (:85, :88), medium and semibold 600 (:86-87, :89), bold 700 ("600/700 unchanged",
+    /// :81-82).
+    /// `bold`: Bold Text. iOS makes its own fonts heavier and leaves a bundled face as it is, so Mona Sans is stepped
+    /// here, for UIKit and SwiftUI text alike. The desktop has no Bold Text. Derived: the next step up its own ladder
+    /// (300 to 500, 500 to 600, 600 to 700), and past the ladder's top the same 100 again (700 to 800; the file's
+    /// axis runs to 900).
+    static func portalWeight(_ weight: UIFont.Weight, bold: Bool = portalBoldText) -> CGFloat {
+        let step: CGFloat = weight.rawValue >= UIFont.Weight.bold.rawValue ? 700
+            : weight.rawValue >= UIFont.Weight.medium.rawValue ? 600
+            : weight.rawValue >= UIFont.Weight.regular.rawValue ? 500 : 300
+        guard bold else { return step }
+        return step == 300 ? 500 : step + 100
+    }
+
+    /// The slant of an italic in a face that has none. The desktop sets no value: it declares only upright faces and
+    /// no `font-synthesis` (app/redesign/tokens/type.css:4-19), so its italics are the browser's synthesized oblique,
+    /// 14° by CSS Fonts 4's default for `oblique`. A skew of tan 14°, one part in four.
+    static let portalObliqueSkew = CGFloat(tan(14.0 * Double.pi / 180))
+
+    /// Mona Sans at the desktop's weight for `weight`, built by axis value so every step is the one the desktop
+    /// draws (the file's instances named Regular and Medium are 400 and 500, a step under it). `tabular`: figures of
+    /// one width, the desktop's `tabular-nums` (components/assistant-ui/thread/redesign.css:967,
+    /// portal-composer.css:1418, portal-shell.css:528); the face's own figures are proportional.
+    /// `italic`: slanted by `portalObliqueSkew`. Scripts the file lacks (Cyrillic, Greek) fall to the system font at
+    /// the same weight, as the desktop's stack ends in `system-ui` (themes/portal.ts:61). The width axis stays at its
+    /// 100: nothing on the desktop sets `font-stretch`. The system font if the file did not register.
+    static func portalSans(size: CGFloat, weight: UIFont.Weight, tabular: Bool = false, italic: Bool = false) -> UIFont {
+        let system = UIFont.systemFont(ofSize: size, weight: weight)
+        var attributes: [UIFontDescriptor.AttributeName: Any] = [
+            .family: Skin.portalSansFamily,
+            UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): [weightAxis: portalWeight(weight)],
+            .cascadeList: [system.fontDescriptor],
+        ]
+        if tabular {
+            attributes[.featureSettings] = [[
+                UIFontDescriptor.FeatureKey.type: kNumberSpacingType,
+                UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector,
+            ]]
+        }
+        // Through CoreText: it takes the variation and the slant on every platform (`UIFontDescriptor.withMatrix` is
+        // not on the Mac).
+        let descriptor = UIFontDescriptor(fontAttributes: attributes) as CTFontDescriptor
+        var skew = CGAffineTransform(a: 1, b: 0, c: portalObliqueSkew, d: 1, tx: 0, ty: 0)
+        let font = (italic ? CTFontCreateWithFontDescriptor(descriptor, size, &skew)
+                           : CTFontCreateWithFontDescriptor(descriptor, size, nil)) as UIFont
+        guard font.familyName == Skin.portalSansFamily else {
+            let fallback = tabular ? UIFont.monospacedDigitSystemFont(ofSize: size, weight: weight) : system
+            guard italic, let slanted = fallback.fontDescriptor.withSymbolicTraits(fallback.fontDescriptor.symbolicTraits.union(.traitItalic)) else { return fallback }
+            return UIFont(descriptor: slanted, size: size)
+        }
+        return font
+    }
+
+    /// `font` slanted, where it is Mona Sans (its weight, figures and fallbacks kept); nil for any other face, whose
+    /// italic is its own (`withSymbolicTraits(.traitItalic)` at the call site, as ever).
+    static func portalItalic(_ font: UIFont) -> UIFont? {
+        guard font.familyName == Skin.portalSansFamily else { return nil }
+        if isItalic(font) { return font }
+        var skew = CGAffineTransform(a: 1, b: 0, c: portalObliqueSkew, d: 1, tx: 0, ty: 0)
+        return CTFontCreateCopyWithAttributes(font as CTFont, font.pointSize, &skew, nil) as UIFont
+    }
+
+    /// `font` at another weight, where it is Mona Sans: the desktop's step for `weight`, its slant and fixed-width
+    /// figures kept. Nil for any other face, which is weighted by its own descriptor at the call site, as ever. (A
+    /// weight or bold trait added to a Mona Sans descriptor does not move its axis, and nor do SwiftUI's `.weight`,
+    /// `.bold()` and `.fontWeight` on a `Font` made from one: `Font.hq(_:weight:)`, `hqWeight`.)
+    static func portalWeighted(_ font: UIFont, _ weight: UIFont.Weight) -> UIFont? {
+        guard font.familyName == Skin.portalSansFamily else { return nil }
+        return portalSans(size: font.pointSize, weight: weight, tabular: hasFixedFigures(font), italic: isItalic(font))
+    }
+
+    /// `font` with figures of one width, where it is Mona Sans (weight, slant and fallbacks kept); nil for any other
+    /// face, which takes the number-spacing feature on its own descriptor at the call site.
+    static func portalTabular(_ font: UIFont) -> UIFont? {
+        guard font.familyName == Skin.portalSansFamily else { return nil }
+        let figures = UIFontDescriptor(fontAttributes: [.featureSettings: [[
+            UIFontDescriptor.FeatureKey.type: kNumberSpacingType,
+            UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector,
+        ]]]) as CTFontDescriptor
+        return CTFontCreateCopyWithAttributes(font as CTFont, font.pointSize, nil, figures) as UIFont
+    }
+
+    /// The font was made with figures of one width (`portalSans(tabular:)`, `portalTabular`).
+    static func hasFixedFigures(_ font: UIFont) -> Bool {
+        let settings = CTFontCopyFeatureSettings(font as CTFont) as? [[String: Any]] ?? []
+        return settings.contains { setting in
+            (setting[kCTFontFeatureTypeIdentifierKey as String] as? Int) == kNumberSpacingType
+                && (setting[kCTFontFeatureSelectorIdentifierKey as String] as? Int) == kMonospacedNumbersSelector
+        }
+    }
+
+    /// The font is italic: by its trait, or by a slant of its own (`portalItalic`, which no trait reports).
+    static func isItalic(_ font: UIFont) -> Bool {
+        font.fontDescriptor.symbolicTraits.contains(.traitItalic) || CTFontGetMatrix(font as CTFont).c != 0
+    }
+
+    /// The Mona Sans weight a font was built at (`portalSans`), nil for any other font.
+    static func portalWeight(of font: UIFont) -> CGFloat? {
+        guard font.familyName == Skin.portalSansFamily,
+              let variation = CTFontCopyVariation(font as CTFont) as? [NSNumber: NSNumber],
+              let value = variation[NSNumber(value: weightAxis)] else { return nil }
+        return CGFloat(value.doubleValue)
+    }
+
+    /// A typeface by family: nil is the system font, `Skin.monospacedFamily` the system monospace, [portal]
+    /// `Skin.portalSansFamily` Mona Sans at the desktop's weights (`tabular` is its alone: a family iOS ships is asked
+    /// for by name and takes what it gives).
+    static func face(size: CGFloat, weight: UIFont.Weight, family: String?, tabular: Bool = false) -> UIFont {
         guard let family else { return UIFont.systemFont(ofSize: size, weight: weight) }
         if family == Skin.monospacedFamily { return UIFont.monospacedSystemFont(ofSize: size, weight: weight) }
+        if family == Skin.portalSansFamily { return portalSans(size: size, weight: weight, tabular: tabular) }
         let bold = weight.rawValue >= UIFont.Weight.semibold.rawValue
         var descriptor = UIFontDescriptor(fontAttributes: [.family: family])
         if bold, let heavier = descriptor.withSymbolicTraits(.traitBold) { descriptor = heavier }
@@ -173,7 +320,7 @@ nonisolated enum HQFont {
         let gen = useCache ? ThemeTable.generation : -1
         let category = traits?.preferredContentSizeCategory.rawValue ?? ""
         if useCache {
-            let key = PreferredKey(generation: gen, style: style.rawValue, category: category)
+            let key = PreferredKey(generation: gen, bold: sansStepsItself && portalBoldText, style: style.rawValue, category: category)
             if let hit = fontCache.withLock({ s -> UIFont? in
                 if s.generation != gen { s.generation = gen; s.preferred.removeAll(keepingCapacity: true); s.sized.removeAll(keepingCapacity: true); return nil }
                 return s.preferred[key]
@@ -205,14 +352,14 @@ nonisolated enum HQFont {
         }
         let spec = desktopSpec(style)
         let size = MacTypeSteps.style(style, size: legible((spec.size * factor(traits, state: state) * 2).rounded() / 2), state: state)
-        return face(size: size, weight: spec.weight, family: state.skin.sansFamily)
+        return face(size: size, weight: spec.weight, family: state.effectiveSansFamily)
     }
 
     /// [page-tabs] What a UISegmentedControl draws its titles in when none is set: 13 pt, the chosen one semibold (the
     /// widest). Neither UI Scale nor the text size changes it, so segments are measured in it as drawn.
     static let segmentedDefault = UIFont.systemFont(ofSize: dp(13), weight: .semibold)   // a11y-font-ok: measures iOS's own segments
 
-    /// `UIFont.systemFont(ofSize:weight:)` when the look is off; × UI Scale in the skin's typeface when it is on.
+    /// `UIFont.systemFont(ofSize:weight:)` when the look is off; × UI Scale in the look's typeface when it is on.
     static func system(ofSize size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
         cachedSized(kind: 0, size: size, weight: weight) {
             let state = ThemeTable.current.state
@@ -222,7 +369,7 @@ nonisolated enum HQFont {
                 return UIFont.systemFont(ofSize: size, weight: weight)
             }
             let capped = weight.rawValue > UIFont.Weight.semibold.rawValue ? UIFont.Weight.semibold : weight
-            return face(size: size, weight: capped, family: state.skin.sansFamily)
+            return face(size: size, weight: capped, family: state.effectiveSansFamily)
         }
     }
 
@@ -237,15 +384,16 @@ nonisolated enum HQFont {
         cachedSized(kind: 2, size: size, weight: weight) {
             let state = ThemeTable.current.state
             let size = MacTypeSteps.whole(size * CGFloat(state.scale))
-            guard (state.desktopLook && state.skin.sansFamily != nil) || state.skin.usesMonospacedUI else {
+            let family = state.effectiveSansFamily
+            guard (state.desktopLook && family != nil) || state.skin.usesMonospacedUI else {
                 return UIFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
             }
-            return face(size: size, weight: weight, family: state.skin.sansFamily)
+            return face(size: size, weight: weight, family: family, tabular: true)   // [portal] Mona Sans's figures, fixed
         }
     }
 
     // Sizes read back from a font this file already made (`HQFont.preferred(...).pointSize` and anything derived
-    // from it) carry Dynamic Type and UI Scale already: these three apply the skin's typeface and nothing else.
+    // from it) carry Dynamic Type and UI Scale already: these three apply the look's typeface and nothing else.
     // `system` / `mono` / `monoDigit` are for literal sizes only.
     static func face(ofSize size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
         cachedSized(kind: 3, size: size, weight: weight) {
@@ -256,7 +404,7 @@ nonisolated enum HQFont {
                 return UIFont.systemFont(ofSize: size, weight: weight)
             }
             let capped = weight.rawValue > UIFont.Weight.semibold.rawValue ? UIFont.Weight.semibold : weight
-            return face(size: size, weight: capped, family: state.skin.sansFamily)
+            return face(size: size, weight: capped, family: state.effectiveSansFamily)
         }
     }
 
@@ -270,10 +418,11 @@ nonisolated enum HQFont {
         cachedSized(kind: 5, size: size, weight: weight) {
             let state = ThemeTable.current.state
             let size = MacTypeSteps.whole(size)
-            guard (state.desktopLook && state.skin.sansFamily != nil) || state.skin.usesMonospacedUI else {
+            let family = state.effectiveSansFamily
+            guard (state.desktopLook && family != nil) || state.skin.usesMonospacedUI else {
                 return UIFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
             }
-            return face(size: size, weight: weight, family: state.skin.sansFamily)
+            return face(size: size, weight: weight, family: family, tabular: true)   // [portal] as `monoDigit`
         }
     }
 
@@ -325,7 +474,7 @@ extension Font {
         }
     }
 
-    /// `.font(.body)` when the Desktop Look is off (the very same font); the desktop's size, the skin's typeface and
+    /// `.font(.body)` when the Desktop Look is off (the very same font); the desktop's size, the look's typeface and
     /// UI Scale when it is on.
     static func hq(_ style: Font.TextStyle) -> Font {
         Theme.touch()
@@ -343,8 +492,63 @@ extension Font {
         let size = MacTypeSteps.style(uiStyle(style), size: HQFont.legible((spec.size * HQFont.factor(nil, state: state) * 2).rounded() / 2), state: state)
         let weight: Font.Weight = spec.weight == .semibold ? .semibold : .regular
         if state.skin.usesMonospacedUI { return Font.system(size: size, weight: weight, design: .monospaced) }
+        // [portal] The very face UIKit text gets: `Font.custom` can carry neither the desktop's weights nor the
+        // fallback to the system font for the scripts Mona Sans lacks.
+        if state.effectiveSansFamily == Skin.portalSansFamily { return Font(HQFont.portalSans(size: size, weight: spec.weight) as CTFont) }
         if let family = state.skin.sansFamily { return Font.custom(family, fixedSize: size).weight(weight) }
         return Font.system(size: size, weight: weight)
+    }
+
+    /// [portal] SwiftUI text is set in Mona Sans (`hq`'s own test for it).
+    static var hqPortalSans: Bool {
+        let state = ThemeTable.current.state
+        return state.desktopLook && !state.skin.usesMonospacedUI && state.effectiveSansFamily == Skin.portalSansFamily
+    }
+
+    /// A style at a weight: `Font.hq(style).weight(weight)`, and that very font in every state but Portal.
+    /// [portal] In Portal it is Mona Sans made at the desktop's step for `weight` (`HQFont.portalWeight`). The face's
+    /// axis is set when the font is made, and `.weight`, `.bold()` and `.fontWeight` on the finished font do not move
+    /// it, so a weight is asked for here and never chained on.
+    static func hq(_ style: Font.TextStyle, weight: Font.Weight) -> Font {
+        guard hqPortalSans else { return hq(style).weight(weight) }
+        Theme.touch()
+        let state = ThemeTable.current.state
+        let spec = HQFont.desktopSpec(uiStyle(style))
+        let size = MacTypeSteps.style(uiStyle(style), size: HQFont.legible((spec.size * HQFont.factor(nil, state: state) * 2).rounded() / 2), state: state)
+        return Font(HQFont.portalSans(size: size, weight: uiWeight(weight)) as CTFont)
+    }
+
+    /// Keys, commands and ids: `Font.hq(style).monospaced()` at `weight`, and that very font in every state but
+    /// Portal. [portal] In Portal `.monospaced()` cannot start from Mona Sans (it has no monospace, and SwiftUI falls
+    /// out of the family to Menlo, in bold), so it is the system monospace at the look's size, as UIKit's code is
+    /// (`HQFont.mono`).
+    static func hqMono(_ style: Font.TextStyle, weight: Font.Weight? = nil) -> Font {
+        if hqPortalSans { return hqSystem(style, design: .monospaced, weight: weight) }
+        guard let weight else { return hq(style).monospaced() }
+        return hq(style).monospaced().weight(weight)
+    }
+
+    /// A font the app made (`HQFont`) at a weight: `Font(font).weight(weight)`, [portal] and Mona Sans at the
+    /// desktop's step for it (`HQFont.portalWeighted`).
+    static func hqWeighted(_ font: UIFont, _ weight: Font.Weight) -> Font {
+        Theme.touch()
+        guard let made = HQFont.portalWeighted(font, uiWeight(weight)) else { return Font(font as CTFont).weight(weight) }
+        return Font(made as CTFont)
+    }
+
+    /// [portal] `UIFont.Weight` for a SwiftUI weight, so SwiftUI text in Portal takes the desktop's step for it.
+    fileprivate static func uiWeight(_ weight: Font.Weight) -> UIFont.Weight {
+        switch weight {
+        case .ultraLight: .ultraLight
+        case .thin: .thin
+        case .light: .light
+        case .medium: .medium
+        case .semibold: .semibold
+        case .bold: .bold
+        case .heavy: .heavy
+        case .black: .black
+        default: .regular
+        }
     }
 
     /// `.font(.system(size:weight:design:))` when the look is off; × UI Scale when it is on.
@@ -354,6 +558,9 @@ extension Font {
         let size = MacTypeSteps.whole(size * CGFloat(state.scale))
         let effectiveDesign: Font.Design = design == .default && state.skin.usesMonospacedUI ? .monospaced : design
         guard state.desktopLook else { return Font.system(size: size, weight: weight, design: effectiveDesign) }
+        if design == .default, !state.skin.usesMonospacedUI, state.effectiveSansFamily == Skin.portalSansFamily {
+            return Font(HQFont.portalSans(size: size, weight: uiWeight(weight)) as CTFont)   // [portal] as `hq`
+        }
         if design == .default, !state.skin.usesMonospacedUI, let family = state.skin.sansFamily {
             return Font.custom(family, fixedSize: size).weight(weight)
         }
@@ -372,7 +579,58 @@ extension Font {
         }
         let spec = HQFont.desktopSpec(uiStyle(style))
         let size = MacTypeSteps.style(uiStyle(style), size: HQFont.legible((spec.size * HQFont.factor(nil, state: state) * 2).rounded() / 2), state: state)
+        // [portal] A style asked for with no design of its own is the look's text: Mona Sans beside `hq`'s.
+        if design == nil, !state.skin.usesMonospacedUI, state.effectiveSansFamily == Skin.portalSansFamily {
+            return Font(HQFont.portalSans(size: size, weight: weight.map(uiWeight) ?? spec.weight) as CTFont)
+        }
         return Font.system(size: size, weight: weight ?? (spec.weight == .semibold ? .semibold : .regular), design: effectiveDesign)
+    }
+}
+
+extension Text {
+    /// Words at a weight inside a line set in `style`: `.fontWeight(weight)`, and exactly that in every state but
+    /// Portal. [portal] In Portal the words take the line's font made at that weight (`Font.hq(_:weight:)`):
+    /// `.fontWeight` does not move Mona Sans's axis.
+    func hqWeight(_ weight: Font.Weight, in style: Font.TextStyle) -> Text {
+        hqWeight(weight, portal: .hq(style, weight: weight))
+    }
+
+    /// As `hqWeight(_:in:)` for a line whose font is not a text style: `font` is that font made at `weight`.
+    func hqWeight(_ weight: Font.Weight, portal font: @autoclosure () -> Font) -> Text {
+        Theme.touch()
+        return Font.hqPortalSans ? self.font(font()) : fontWeight(weight)
+    }
+
+    /// Italic words. [portal] `.italic()` leaves Mona Sans upright (it has no italic face), so in Portal the words take
+    /// their font slanted: `base` where the text is set in a font of its own, else the look's body.
+    func hqItalic(_ base: UIFont? = nil) -> Text {
+        Theme.touch()
+        guard ThemeTable.current.state.effectiveSansFamily == Skin.portalSansFamily,
+              let slanted = HQFont.portalItalic(base ?? HQFont.preferred(.body)) else { return italic() }
+        return font(Font(slanted as CTFont))
+    }
+}
+
+extension View {
+    /// `.fontWeight(weight)` for a view that takes its font from the views around it, and exactly that in every state
+    /// but Portal. [portal] In Portal the font it was given, made again at the desktop's step for `weight`
+    /// (`.fontWeight` does not move Mona Sans's axis). Goes where `.fontWeight` went: inside the `.font` it re-weights.
+    func hqWeight(_ weight: Font.Weight) -> some View { modifier(HQWeight(weight: weight)) }
+}
+
+private struct HQWeight: ViewModifier {
+    @Environment(\.font) private var font
+    @Environment(\.fontResolutionContext) private var context
+    let weight: Font.Weight
+
+    func body(content: Content) -> some View {
+        let _ = Theme.touch()
+        if Font.hqPortalSans, let font,
+           let made = HQFont.portalWeighted(font.resolve(in: context).ctFont as UIFont, Font.uiWeight(weight)) {
+            content.font(Font(made as CTFont))
+        } else {
+            content.fontWeight(weight)
+        }
     }
 }
 

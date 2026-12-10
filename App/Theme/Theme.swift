@@ -17,6 +17,8 @@ final class Theme {
     private(set) var textSizeTick = 0
     @ObservationIgnored private let store: ThemeStore
     @ObservationIgnored private var textSizeWatch: NSObjectProtocol?
+    @ObservationIgnored private var boldTextWatch: NSObjectProtocol?
+    @ObservationIgnored private var boldTextDrawn = HQFont.portalBoldText
     @ObservationIgnored private var watchedWindows = Set<ObjectIdentifier>()
 
     init(store: ThemeStore = ThemeStore(lookAllowed: ThemeFeature.desktopLook)) {
@@ -34,6 +36,30 @@ final class Theme {
                 guard let self, self.state.desktopLook || self.state.scale != 1 else { return }
                 self.textSizeTick &+= 1
             }
+        }
+        boldTextWatch = NotificationCenter.default.addObserver(forName: HQAccessibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.boldTextChanged() }
+        }
+    }
+
+    /// [portal] Bold Text went on or off while text is set in Mona Sans. iOS does not make a bundled face heavier, so
+    /// the app makes its fonts again a step up (`HQFont.portalWeight`) and lays the screens out as for any change of
+    /// typeface. Every other state: nothing, the system's fonts are iOS's to change.
+    private func boldTextChanged() {
+        let bold = HQFont.portalBoldText
+        guard bold != boldTextDrawn else { return }
+        boldTextDrawn = bold
+        guard HQFont.sansStepsItself else { return }
+        textSizeTick &+= 1
+        generation = ThemeTable.install(ThemeResolver.resolve(state))
+        UIView.performWithoutAnimation {
+            for window in windows {
+                adopt(window)
+                window.updateTraitsIfNeeded()
+                ThemeChrome.restyle(window, layoutChanged: true)
+            }
+            NotificationCenter.default.post(name: Theme.didChange, object: self, userInfo: ["layout": true, "look": false])
+            for window in windows { window.layoutIfNeeded() }
         }
     }
 
@@ -213,7 +239,7 @@ final class Theme {
     /// Theme › Bubble Corners: set once the slider is let go, so a drag doesn't lay every chat out again.
     /// [desktop-corners] The look in use's own corner: each look keeps the one picked in it.
     func setBubbleCorners(_ points: Int) {
-        store.setBubbleCorners(points, desktop: state.desktopLook)
+        store.setBubbleCorners(points, desktop: state.desktopLook, desktopStandard: state.desktopCornersStandard)
         reload()
     }
 

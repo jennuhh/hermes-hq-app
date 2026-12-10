@@ -1,0 +1,69 @@
+// [portal] The redesigned Mac Hermes Agent desktop app's chrome, where the app's Mac shell copies it: the fills and
+// inks of its rail buttons, its pane tabs and a chosen row, and a popover's surface. Values are the desktop's own
+// (paths under its `app/redesign`); only `ThemeState.isPortalDesktop` states draw them, under Nous and Hermes Portal
+// alike. Each is a share of the one ink (`ThemeTokens.label`, the desktop's `--ui-base`).
+
+import CoreGraphics
+import Foundation
+
+nonisolated enum PortalChrome {
+    // MARK: A button on the window's bar: the global rail's (tokens/color.css:230-236; light :391-395)
+    //
+    // The desktop has a second rule, for the buttons on its own top band (`.portal-chrome-button`,
+    // portal-shell.css:202-245): a tile at rest mixed from white, black and the brand blue for its navy band
+    // (`--portal-surface-chrome`, tokens/color.css:209-223; white 20 % in light, :400-402) under a glyph at ink 40 %
+    // (48 % in light; :224, :403), and the brand fill with a ring when chosen (portal-shell.css:240-245). The app's bar
+    // buttons take the rail's rule instead (portal-shell.css:664-707): they stand on the window's canvas with nothing
+    // drawn at rest and mark the chosen one neutrally, which is what the rail's does and the band's does not. Under
+    // the pointer and held, both rules set the same ink (`railInkHover`, and the full ink).
+
+    /// Its glyph at rest (`--portal-rail-ink`, tokens/color.css:235, :395); selected it is the full ink (:236).
+    static let railInk: CGFloat = 0.60
+    /// Its glyph under the pointer: the secondary ink (`--ui-text-secondary`, portal-shell.css:694-699, the band's
+    /// :230-233; it is `--portal-text-secondary`, tokens/bridge.css:15, tokens/color.css:49, light :369).
+    static func railInkHover(dark: Bool) -> CGFloat { dark ? 0.70 : 0.80 }
+    /// The glyph's share of the ink in each state: full when selected (`--portal-rail-ink-selected`,
+    /// portal-shell.css:706) or held (`--ui-text-primary`, portal-shell.css:237; tokens/bridge.css:14), the secondary
+    /// ink under the pointer, `railInk` at rest.
+    static func railGlyph(hovered: Bool, selected: Bool, pressed: Bool, dark: Bool) -> CGFloat {
+        selected || pressed ? 1 : hovered ? railInkHover(dark: dark) : railInk
+    }
+    /// Under the pointer (`--portal-rail-fill-hover`, tokens/color.css:233, :393).
+    static let railHover: CGFloat = 0.07
+    /// Selected (`--portal-rail-fill-selected`, tokens/color.css:234, :394).
+    static let railSelected: CGFloat = 0.10
+    /// Held down. Derived: the rail has no pressed step, so it is a button's (`--portal-surface-control-pressed`,
+    /// tokens/color.css:244; light :425).
+    static func pressed(dark: Bool) -> CGFloat { dark ? 0.10 : 0.08 }
+
+    // MARK: A tab of the window: a pane tab (portal-shell.css:1054-1110)
+
+    /// Its words and icon at rest (`--portal-nav-ink`, tokens/color.css:354; portal-shell.css:1062).
+    static let tabInk: CGFloat = 0.72
+    /// Under the pointer or open (`--portal-nav-ink-active`, tokens/color.css:355; portal-shell.css:1098, :1104).
+    static let tabInkActive: CGFloat = 0.90
+    /// Under the pointer (`--portal-nav-fill-hover`, tokens/color.css:357; portal-shell.css:1096).
+    static let tabHover: CGFloat = 0.05
+    /// Open (`--portal-nav-fill-selected`, tokens/color.css:358; portal-shell.css:1102). No line round it and no
+    /// shadow (`border: 0; box-shadow: none`, portal-shell.css:1058-1061, :1103).
+    static let tabSelected: CGFloat = 0.10
+
+    // MARK: A chosen row (tokens/color.css:200-201)
+
+    /// The desktop's selection is neutral, never the accent (`--portal-surface-selected`, tokens/color.css:201).
+    static let rowSelected: CGFloat = 0.10
+
+    // MARK: A popover (portal-floating.css:78-102; tokens/shape.css:52, :63)
+
+    /// A popover's fill is the `elevated` token (`--portal-surface-floating`). Its line: `--portal-stroke-floating-menu`
+    /// in dark, ink 14 % (tokens/color.css:279; portal-floating.css:98), which is `strokeSecondary`; in light
+    /// `--portal-stroke-floating`, ink 10 % (tokens/color.css:277), which is `strokeTertiary`.
+    static func popoverEdge(_ tokens: ThemeTokens, dark: Bool) -> RGBA { dark ? tokens.strokeSecondary : tokens.strokeTertiary }
+    /// `--portal-shadow-floating`: black at 50 %, 8 px down, 24 px of blur in dark (tokens/shape.css:52;
+    /// tokens/raw.css:101). Light is two shadows (tokens/shape.css:63); a layer casts one, so it is the wide one,
+    /// black at 8 % (tokens/raw.css:99), and the 1 px contact shadow at 4 % is left out. `radius` is a layer's
+    /// `shadowRadius`, half the CSS blur.
+    static func popoverShadow(dark: Bool) -> (opacity: Float, offset: CGSize, radius: CGFloat) {
+        (dark ? 0.5 : 0.08, CGSize(width: 0, height: 8), 12)
+    }
+}

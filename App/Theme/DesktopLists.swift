@@ -1,5 +1,6 @@
 // desktoplook2: grouped lists in the Desktop Look (phone-ui-desktop.css:139-155): a group of rows is a flat 4 pt
-// outlined box on the page, not a filled iOS card. One mechanism for the app's own UIKit lists and SwiftUI's List /
+// outlined box on the page ([portal] 15 pt in Portal, the desktop's settings card: `DesktopRows.groupRadius`), not a
+// filled iOS card. One mechanism for the app's own UIKit lists and SwiftUI's List /
 // Form (whose sections cannot be reshaped from outside): the rows draw no card (clear background, the press as the
 // desktop's inset box) and one stroke per section is laid over the list, following its items' frames as it scrolls.
 // Public API only (layout attributes, cell background configurations, KVO on the scroll view). Nothing here is
@@ -114,7 +115,7 @@ import UIKit
             lastStrokeContentSize = contentSize
             let path = UIBezierPath()
             for box in strokeBoxes {
-                path.append(UIBezierPath(roundedRect: box, cornerRadius: DesktopRows.radius))
+                path.append(UIBezierPath(roundedRect: box, cornerRadius: DesktopRows.groupRadius))
             }
             stroke.frame = CGRect(origin: .zero, size: contentSize)
             stroke.path = path.cgPath
@@ -219,7 +220,7 @@ import UIKit
     static func fit(_ cell: UIView, bare: Bool) {
         let corners: [UIRectCorner] = [.topLeft, .topRight, .bottomLeft, .bottomRight]
         let now = corners.map { cell.effectiveRadius(corner: $0) }
-        let target = DesktopRows.radius
+        let target = DesktopRows.groupRadius
         let want: [CGFloat]
         if bare {
             want = [0, 0, 0, 0]
@@ -493,7 +494,7 @@ struct DesktopBareRowMarker: UIViewRepresentable {
             lastStrokeContentSize = contentSize
             let path = UIBezierPath()
             for box in strokeBoxes {
-                path.append(UIBezierPath(roundedRect: box, cornerRadius: DesktopRows.radius))
+                path.append(UIBezierPath(roundedRect: box, cornerRadius: DesktopRows.groupRadius))
             }
             stroke.frame = CGRect(origin: .zero, size: contentSize)
             stroke.path = path.cgPath

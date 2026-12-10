@@ -108,7 +108,7 @@ final class ChatReactionsCell: ChatBaseCell {
             pair.capsule.backgroundColor = chip.mine ? ChatPalette.meBubble : ChatPalette.botBubble
             // Desktop Look: the bubbles are outlined boxes on the page, so the badge is one too (filled with the
             // bubble colour it was a chip the page's own colour, invisible in dark).
-            pair.capsule.layer.cornerRadius = desktop ? min(HQShape.desktopRadius(.capsule), chip.frame.height / 2) : chip.frame.height / 2
+            pair.capsule.layer.cornerRadius = desktop ? min(HQShape.desktopRadius(.tag), chip.frame.height / 2) : chip.frame.height / 2   // [portal] a badge
             pair.capsule.layer.borderWidth = borderWidth
             pair.capsule.layer.borderColor = borderColor
             pair.label.frame = pair.capsule.bounds

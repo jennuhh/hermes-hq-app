@@ -183,7 +183,7 @@ struct NewTaskView: View {
             }
             Section {
                 TextField("What needs doing?", text: $model.title)
-                    .font(Font.hq(.body).weight(.medium))
+                    .font(Font.hq(.body, weight: .medium))
                     .focused($focus, equals: .title)
                     .submitLabel(.next)
                     .onSubmit { focus = .details }
@@ -218,7 +218,7 @@ struct NewTaskView: View {
                                     .frame(width: HQFont.scaled(44), height: HQFont.scaled(44))
                                     .padding(dp(4))
                                     Text(name.isEmpty ? "No One Yet" : model.botName(name))
-                                        .font(Font.hq(.caption).weight(selected ? .semibold : .regular))
+                                        .font(Font.hq(.caption, weight: selected ? .semibold : .regular))
                                         .foregroundStyle(selected ? Color.hqTintText : Color.hqLabel2)
                                         .lineLimit(2)
                                         .multilineTextAlignment(.center)

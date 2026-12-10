@@ -144,7 +144,7 @@ struct PluginCatalogRow: View {
                 let edged = !typeSize.isAccessibilitySize
                 VStack(alignment: .leading, spacing: dp(2)) {
                     HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
-                        Text(entry.title).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)   // [mac] regular on the Mac, as Skills' names (Mac polish #95)
+                        Text(entry.title).font(Font.hq(.body, weight: SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)   // [mac] regular on the Mac, as Skills' names (Mac polish #95)
                             .lineLimit(edged ? 1 : nil).layoutPriority(2)
                         if let tier = entry.tierWord { PluginTierBadge(words: tier).layoutPriority(1) }
                         if edged {
@@ -213,7 +213,7 @@ struct PluginTierBadge: View {
             if certified { Image(systemName: "checkmark.seal.fill").accessibilityHidden(true) }
             Text(words)
         }
-        .font(Font.hq(.caption2).weight(.semibold)).foregroundStyle(color)
+        .font(Font.hq(.caption2, weight: .semibold)).foregroundStyle(color)
         .padding(.horizontal, dp(6)).padding(.vertical, 1)
         .background(color.opacity(0.12), in: Capsule())
         .fixedSize()
@@ -487,7 +487,7 @@ struct PluginCatalogEntryView: View {
                 HStack(alignment: .center, spacing: dp(14)) {
                     ConnectorSymbolTile(name: entry.name, symbol: entry.category.symbol, size: 56)
                     VStack(alignment: .leading, spacing: dp(6)) {
-                        Text(entry.title).font(Font.hq(.title3).weight(.hqBold)).foregroundStyle(Color.hqLabel)
+                        Text(entry.title).font(Font.hq(.title3, weight: .hqBold)).foregroundStyle(Color.hqLabel)
                             .fixedSize(horizontal: false, vertical: true)
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: dp(6)) { badge; kindText }
@@ -505,7 +505,7 @@ struct PluginCatalogEntryView: View {
                         .textSelection(.enabled)
                     if long {
                         Button(page.expanded ? "Less" : "More") { HQMotion.withAnimation(.snappy) { page.expanded.toggle() } }
-                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .font(Font.hq(.subheadline, weight: .semibold))
                             .buttonStyle(.borderless)
                             .foregroundStyle(Color.hqTint)
                             .accessibilityIdentifier("plugin-catalog.more")
@@ -537,25 +537,25 @@ struct PluginCatalogEntryView: View {
             VStack(spacing: dp(10)) {
                 if let installed = page.installed {
                     Label("Installed for \(page.parent.botName)", systemImage: "checkmark.circle.fill")
-                        .font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqGreen)
+                        .font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqGreen)
                         .accessibilityIdentifier("plugin-catalog.installed")
                     if let shown = page.parent.dashboardPage(for: installed) {
                         // [plugin-pages] A plugin that adds a page opens it first; Plugins is still a tap away.
                         Button { PluginPagesSection.open(shown, model: page.parent, router: router) } label: {
-                            Text("Open \(shown.label)").font(Font.hq(.body).weight(.semibold))
+                            Text("Open \(shown.label)").font(Font.hq(.body, weight: .semibold))
                                 .frame(maxWidth: .infinity, minHeight: dp(34))
                         }
                         .hqGlassProminentButtonStyle()
                         .accessibilityIdentifier("plugin-catalog.open-page")
                         Button { page.openInstalled(router: router) } label: {
-                            Text("Open in Plugins").font(Font.hq(.subheadline).weight(.semibold))
+                            Text("Open in Plugins").font(Font.hq(.subheadline, weight: .semibold))
                         }
                         .buttonStyle(.borderless)
                         .foregroundStyle(Color.hqTint)
                         .accessibilityIdentifier("plugin-catalog.open")
                     } else {
                         Button { page.openInstalled(router: router) } label: {
-                            Text("Open in Plugins").font(Font.hq(.body).weight(.semibold)).frame(maxWidth: .infinity, minHeight: dp(34))
+                            Text("Open in Plugins").font(Font.hq(.body, weight: .semibold)).frame(maxWidth: .infinity, minHeight: dp(34))
                         }
                         .hqBorderedButtonStyle()
                         .accessibilityIdentifier("plugin-catalog.open")
@@ -565,7 +565,7 @@ struct PluginCatalogEntryView: View {
                         HStack(spacing: dp(8)) {
                             if page.installing { ProgressView().tint(Color.hqOnTint) }
                             Text(page.installing ? "Installing…" : "Install for \(page.parent.botName)")
-                                .font(Font.hq(.body).weight(.semibold))
+                                .font(Font.hq(.body, weight: .semibold))
                         }
                         .frame(maxWidth: .infinity, minHeight: dp(34))
                     }
@@ -658,7 +658,7 @@ struct PluginCatalogEntryView: View {
             HStack {
                 Text(title).foregroundStyle(Color.hqTint)
                 Spacer()
-                Image(systemName: "arrow.up.right").font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel3)
+                Image(systemName: "arrow.up.right").font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqLabel3)
             }
             .contentShape(Rectangle())
         }

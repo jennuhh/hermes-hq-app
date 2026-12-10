@@ -38,7 +38,7 @@ struct MacDashCard<Trailing: View, Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: dp(12)) {
             HStack(spacing: dp(10)) {
-                Text(title.uppercased()).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+                Text(title.uppercased()).font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqLabel2)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 trailing()
@@ -72,7 +72,7 @@ struct MacDashTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: dp(6)) {
-            Text(title.uppercased()).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+            Text(title.uppercased()).font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqLabel2)
             HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 if let dot {
                     // [Mac AAA 2026-11-16] Centred on the number's capitals: on the baseline it read as a full stop (". Running").
@@ -80,7 +80,7 @@ struct MacDashTile: View {
                         .alignmentGuide(.firstTextBaseline) { $0.height / 2 + HQFont.preferred(.title1).capHeight / 2 }
                         .accessibilityHidden(true)
                 }
-                Text(value).font(Font.hq(.title).weight(.semibold)).foregroundStyle(Color.hqLabel).lineLimit(1).minimumScaleFactor(0.6)
+                Text(value).font(Font.hq(.title, weight: .semibold)).foregroundStyle(Color.hqLabel).lineLimit(1).minimumScaleFactor(0.6)
             }
             Text(note ?? " ").font(Font.hq(.footnote)).foregroundStyle(noteColor).lineLimit(1)
         }
@@ -101,7 +101,7 @@ struct MacDashPop: View {
         HStack(spacing: dp(6)) {
             if let lead { Text(lead).foregroundStyle(Color.hqLabel2) }
             Text(value).foregroundStyle(Color.hqLabel).lineLimit(1)
-            Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption2).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+            Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption2, weight: .semibold)).foregroundStyle(Color.hqLabel2)
                 .padding(.leading, MacPopUpInsets.chevronGap - dp(6))
         }
         .font(Font.hq(.subheadline))
@@ -191,7 +191,7 @@ struct StatusDashboard: View {
         return HStack(alignment: .center, spacing: dp(14)) {
             Image(systemName: summary.symbol).font(Font.hq(.largeTitle)).foregroundStyle(summary.color).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: dp(2)) {
-                Text(summary.words).font(Font.hq(.title2).weight(.hqBold)).foregroundStyle(Color.hqLabel)
+                Text(summary.words).font(Font.hq(.title2, weight: .hqBold)).foregroundStyle(Color.hqLabel)
                     .accessibilityAddTraits(.isHeader)
                 if !summary.detail.isEmpty {
                     Text(summary.detail).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(2)

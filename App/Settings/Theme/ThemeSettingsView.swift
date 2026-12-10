@@ -149,12 +149,42 @@ struct ThemeSettingsView: View {
         .onAppear { installer.refresh() }
     }
 
+    /// Appearance › Look's note on Corners. [portal] As Portal the default is not one radius everywhere: it keeps the
+    /// desktop app's own corners (`ThemeState.portalOwnShape`), and any other value is the look's scale again.
+    static func cornersNote(_ state: ThemeState) -> String {
+        let look = state.side.lookName   // [openclaw-themes]
+        let standard = ThemeState.defaultDesktopRadius
+        guard state.isPortalDesktop else { return "Corners sets the border radius across \(look) (\(standard) pt is the default)." }
+        return "Corners sets the border radius across \(look). At \(standard) pt, the default, each part keeps the Hermes desktop app’s own corner; "
+            + "any other value rounds everything in step with it."
+    }
+
     static func desktopChatsNote(_ state: ThemeState) -> String {
         let look = state.side.lookName   // [openclaw-themes]
-        let base = "How round your messages and the text box are. Follows \(look)’s Corners (\(state.desktopRadius) pt) unless changed here."
+        // [portal] With Corners left alone, messages and the text box keep the desktop app's own two corners. Keyed
+        // as the text box is drawn (`ThemeState.portalOwnCorners`, `appliedComposerCorners`): a corner picked here,
+        // the desktop's own 6 pt included, rounds both alike until Reset.
+        let own = "the Hermes desktop app’s own \(ThemeState.portalSurfaceRadius) pt for messages and \(ThemeState.portalComposerRadius) pt for the text box"
+        let follows = state.portalOwnCorners ? "Uses \(own) unless changed here."
+            : state.portalOwnShape ? "Set here to \(state.appliedDesktopCorners) pt for messages and the text box alike. Reset goes back to \(own)."
+            : "Follows \(look)’s Corners (\(state.desktopRadius) pt) unless changed here."
+        let base = "How round your messages and the text box are. \(follows)"
         let flat = state.side == .openClaw ? "OpenClaw is the Control UI’s flat box" : "Hermes is the desktop app’s flat box"
         return ThemeState.textBoxIsFixed ? base
             : "\(base) Liquid Glass is the \(DeviceWord.name)’s own text box, rounded to match; \(flat)."
+    }
+
+    /// [portal] What Chat Bubbles › Corners shows in the Hermes Look with its slider at `points`: the text box's corner
+    /// in the preview, and whether Reset is offered. The same test the text box is drawn by
+    /// (`ThemeState.appliedComposerCorners`): the desktop app's own 12 pt only while no corner is picked here. A stored
+    /// pick that equals the desktop's own 6 pt (kept from before Portal, or synced from an older build) is still a
+    /// pick: the text box is 6 pt in the chat and in the preview, and Reset is offered so it can be cleared. A drag
+    /// that lands on 6 pt from another pick is let go as "nothing picked", so it previews the 12 pt it will draw.
+    static func chatCorners(_ state: ThemeState, points: Int) -> (composer: Int, reset: Bool) {
+        let standard = state.desktopCornersStandard
+        let pickedAtStandard = state.portalOwnShape && state.cornersChosen && state.appliedDesktopCorners == standard
+        let own = state.portalOwnShape && points == standard && !pickedAtStandard
+        return (own ? ThemeState.portalComposerRadius : points, points != standard || pickedAtStandard)
     }
 
     /// [a11y] iOS Increase Contrast (the debug override too) turns High Contrast on: the switch shows it, and is held.
@@ -249,9 +279,9 @@ struct ChatBubblesSettingsView: View {
     /// (when High Contrast is on), and its Text Box style.
     @ViewBuilder private func desktopSection(_ state: ThemeState) -> some View {
         Section {
-            BubbleCornersRow(stored: state.appliedDesktopCorners, standard: state.desktopRadius,
+            BubbleCornersRow(stored: state.appliedDesktopCorners, standard: state.desktopCornersStandard,
                              style: .solid, composer: state.boxComposer ? .box : .glass,
-                             plainReply: state.appliedPlainReplies) { points in
+                             look: state, plainReply: state.appliedPlainReplies) { points in
                 theme.setBubbleCorners(points)
             }
             .hqRowPadding(4)
@@ -426,11 +456,11 @@ struct ChatBubblesSettingsView: View {
                 } label: {
                     HStack(spacing: dp(8)) {
                         Text("Add a Chat Background for \(style.title)")
-                            .font(Font.hq(.footnote).weight(.medium))
+                            .font(Font.hq(.footnote, weight: .medium))
                             .foregroundStyle(Color.hqTintText)
                         Spacer(minLength: 4)
                         Image(systemName: "chevron.right")
-                            .font(Font.hq(.caption).weight(.semibold))
+                            .font(Font.hq(.caption, weight: .semibold))
                             .foregroundStyle(Color.hqTintText)
                     }
                     .padding(.horizontal, dp(12))
@@ -454,6 +484,9 @@ private struct BubbleCornersRow: View {
     var style: BubbleStyle
     /// [desktop-corners] Set in the Desktop Look: its preview, with the text box this look draws.
     var composer: DesktopComposer?
+    /// [portal] Set in the Desktop Look, with `composer`: the state the preview's text box and Reset are worked out
+    /// from (`ThemeSettingsView.chatCorners`).
+    var look: ThemeState?
     /// [plain-replies] Reply Bubbles off: the preview's reply has no bubble, as in the chat.
     var plainReply = false
     /// Active message color pick (for live Bot's Face preview).
@@ -467,10 +500,13 @@ private struct BubbleCornersRow: View {
 
     var body: some View {
         let points = Int((draft ?? Double(stored)).rounded())
+        let shown = look.map { ThemeSettingsView.chatCorners($0, points: points) }
         VStack(alignment: .leading, spacing: dp(10)) {
             // [tinted-bubbles] On the Chat Background where there is one: the styles are told apart on it.
             if let composer {
-                DesktopCornersPreview(radius: CGFloat(points), composer: composer, boxedReply: !plainReply)
+                DesktopCornersPreview(radius: CGFloat(points), composer: composer,
+                                      composerRadius: CGFloat(shown?.composer ?? points),
+                                      boxedReply: !plainReply)
             } else {
                 ChatGroundPanel { ground in
                     BubbleCornersPreview(radius: CGFloat(points), style: style, ground: ground,
@@ -481,13 +517,13 @@ private struct BubbleCornersRow: View {
                 Text("Corners").foregroundStyle(Color.hqLabel)
                 Spacer(minLength: 8)
                 Text("\(points) pt").monospacedDigit().foregroundStyle(Color.hqLabel2)
-                if points != standard {
+                if shown?.reset ?? (points != standard) {
                     Button("Reset") {
                         Haptics.play(.selection)
                         draft = nil
                         commit(standard)
                     }
-                    .font(Font.hq(.footnote).weight(.medium))
+                    .font(Font.hq(.footnote, weight: .medium))
                     .foregroundStyle(Color.hqTintText)
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("theme.bubbleCornersReset")
@@ -745,6 +781,8 @@ extension BubbleCornersPreview {
 private struct DesktopCornersPreview: View {
     var radius: CGFloat
     var composer: DesktopComposer
+    /// The text box's corner: `radius`, [portal] or the desktop app's own (`ThemeState.appliedComposerCorners`).
+    var composerRadius: CGFloat
     /// High Contrast boxes replies unless Reply Bubbles is off (`ChatCells.swift`).
     var boxedReply = false
 
@@ -782,13 +820,15 @@ private struct DesktopCornersPreview: View {
         }
     }
 
-    private func box(height: CGFloat) -> RoundedRectangle { RoundedRectangle(cornerRadius: min(radius, height / 2)) }
+    private func box(height: CGFloat, radius: CGFloat? = nil) -> RoundedRectangle {
+        RoundedRectangle(cornerRadius: min(radius ?? self.radius, height / 2))
+    }
 
     @ViewBuilder private var textBox: some View {
         switch composer {
         case .glass:
             // Two rows, as the iOS look's bar: the words across the top, + and the circle below.
-            let shape = RoundedRectangle(cornerRadius: min(26, radius + 4))
+            let shape = RoundedRectangle(cornerRadius: min(26, composerRadius + 4))
             VStack(alignment: .leading, spacing: dp(4)) {
                 Text("Message").font(Font.hq(.body)).foregroundStyle(Color.hqLabel2).padding(.horizontal, dp(16)).padding(.top, dp(12))
                 HStack {
@@ -811,8 +851,8 @@ private struct DesktopCornersPreview: View {
             }
             .padding(.horizontal, dp(12))
             .frame(height: dp(46))
-            .background(Color(uiColor: ChatPalette.editor), in: box(height: dp(46)))
-            .overlay(box(height: dp(46)).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
+            .background(Color(uiColor: ChatPalette.editor), in: box(height: dp(46), radius: composerRadius))
+            .overlay(box(height: dp(46), radius: composerRadius).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
         }
     }
 }
@@ -845,7 +885,8 @@ struct DesktopLabel: View {
     }
 }
 
-/// One group of the Desktop Look: rows on the page inside a 4 pt outlined box, its note under it.
+/// One group of the Desktop Look: rows on the page inside an outlined box (`DesktopRows.groupRadius`: 4 pt, [portal]
+/// the desktop's 15 pt settings card in Portal), its note under it.
 private struct DesktopGroup<Content: View>: View {
     var footer: String?
     @ViewBuilder var content: Content
@@ -858,8 +899,8 @@ private struct DesktopGroup<Content: View>: View {
                 .padding(.horizontal, DeviceWord.isMac ? MacInset.side : 14)
                 .padding(.vertical, dp(12))
                 .frame(maxWidth: .infinity, minHeight: DeviceWord.isMac ? MacForm.settingsRowHeight : nil, alignment: .leading)
-                .background(Color.hqPage, in: RoundedRectangle(cornerRadius: DesktopRows.radius))
-                .overlay(RoundedRectangle(cornerRadius: DesktopRows.radius).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
+                .background(Color.hqPage, in: RoundedRectangle(cornerRadius: DesktopRows.groupRadius))
+                .overlay(RoundedRectangle(cornerRadius: DesktopRows.groupRadius).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
             if let footer {
                 Text(footer).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -902,7 +943,7 @@ struct SkinGrid: View {
     private func group(title: String, skins: [Skin], count: Int) -> some View {
         VStack(alignment: .leading, spacing: dp(10)) {
             Text(title.uppercased())
-                .font(Font.hq(.caption).weight(.semibold))
+                .font(Font.hq(.caption, weight: .semibold))
                 .tracking(0.6)
                 .foregroundStyle(Color.hqLabel2)
                 .padding(.horizontal, dp(4))
@@ -931,7 +972,9 @@ private struct SkinCard: View {
     var isSelected: Bool
     var action: () -> Void
 
-    private var spokenLabel: String { [skin.label, skin.onlyModeTag, skin.description].compactMap { $0 }.joined(separator: ", ") }
+    /// [portal] What the card says under the name: the skin's own line, as it draws in the look that is on.
+    private var summary: String { skin.description(in: Theme.shared.state) }
+    private var spokenLabel: String { [skin.label, skin.onlyModeTag, summary].compactMap { $0 }.joined(separator: ", ") }
 
     private var name: some View { Text(skin.label).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel) }
 
@@ -985,7 +1028,7 @@ private struct SkinCard: View {
                             .accessibilityHidden(true)
                     }
                 }
-                Text(skin.description).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                Text(summary).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                     .lineLimit(3).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             }
             .padding(dp(12))
@@ -1025,7 +1068,7 @@ private struct SkinModeTag: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(text)
-        .font(Font.hq(.caption).weight(.semibold))
+        .font(Font.hq(.caption, weight: .semibold))
         .foregroundStyle(Color.hqLabel)
         .lineLimit(1)
         .fixedSize()
@@ -1188,7 +1231,7 @@ struct DesktopThemeRows: View {
         Group {
             VStack(alignment: .leading, spacing: dp(8)) {
                 titled {
-                    Text("HQ Themes for Desktop").font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                    Text("HQ Themes for Desktop").font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqLabel)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("theme.desktop.title")
                 } trailing: {

@@ -51,7 +51,7 @@ struct TileModelView: View {
                 Section {
                     VStack(alignment: .leading, spacing: dp(4)) {
                         Text(activity.headline)
-                            .font(Font.hq(.body).weight(.medium))
+                            .font(Font.hq(.body, weight: .medium))
                             .foregroundStyle(Color.hqLabel)
                         if let detail = activity.detail {
                             Text(detail)

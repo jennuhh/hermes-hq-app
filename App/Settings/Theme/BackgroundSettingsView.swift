@@ -310,7 +310,7 @@ struct BackgroundPage: View {
             // Compact Wash slider + Blur pill in one row.
             HStack(spacing: dp(10)) {
                 Text("Wash")
-                    .font(Font.hq(.subheadline).weight(.medium))
+                    .font(Font.hq(.subheadline, weight: .medium))
                     .foregroundStyle(Color.hqLabel)
                 Slider(value: Binding(get: { draftDim ?? Double(backdrop.dim) }, set: { value in
                     if Int(value.rounded()) / 10 != dim / 10 { Haptics.play(.selection) }
@@ -340,7 +340,7 @@ struct BackgroundPage: View {
                         backdrop.setBlur(!backdrop.blur)
                     } label: {
                         Text("Blur")
-                            .font(Font.hq(.footnote).weight(.semibold))
+                            .font(Font.hq(.footnote, weight: .semibold))
                             .foregroundStyle(backdrop.blur ? Color.hqOnTint : Color.hqLabel)
                             .padding(.horizontal, dp(12))
                             .padding(.vertical, dp(6))
@@ -359,7 +359,7 @@ struct BackgroundPage: View {
                 VStack(alignment: .leading, spacing: dp(6)) {
                     HStack(alignment: .firstTextBaseline) {
                         Text("Cards")
-                            .font(Font.hq(.subheadline).weight(.medium))
+                            .font(Font.hq(.subheadline, weight: .medium))
                             .foregroundStyle(Color.hqLabel)
                         Spacer(minLength: 8)
                         Text(choice.caption)
@@ -406,7 +406,7 @@ struct BackgroundPage: View {
                         selectedGroup = group
                     } label: {
                         Text(group.shortTitle)
-                            .font(Font.hq(.footnote).weight(.semibold))
+                            .font(Font.hq(.footnote, weight: .semibold))
                             .foregroundStyle(on ? Color.hqOnTint : Color.hqLabel2)
                             .padding(.horizontal, dp(12))
                             .padding(.vertical, dp(6))
@@ -558,7 +558,7 @@ private struct BackdropGrid: View {
                                 .frame(width: dp(28), height: dp(28))
                                 .overlay {
                                     Image(systemName: "plus")
-                                        .font(Font.hq(.callout).weight(.semibold))
+                                        .font(Font.hq(.callout, weight: .semibold))
                                         .foregroundStyle(Color.white)
                                 }
                         }

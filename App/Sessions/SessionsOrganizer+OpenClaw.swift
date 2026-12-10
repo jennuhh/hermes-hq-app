@@ -392,7 +392,7 @@ private struct OpenClawGroupRowLabel: View {
                 OCChip("Auto-worktree", tone: .accent)
             }
             Image(systemName: "chevron.right")
-                .font(Font.hq(.footnote).weight(.semibold))
+                .font(Font.hq(.footnote, weight: .semibold))
                 .foregroundStyle(Color.hqLabel3)
                 .accessibilityHidden(true)
         }

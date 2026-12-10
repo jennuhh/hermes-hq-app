@@ -91,7 +91,7 @@ struct MacUpdateHeader<Icon: View, Lines: View>: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: dp(4)) {
                 Text(headline)
-                    .font(Font.hq(.title3).weight(.hqBold))
+                    .font(Font.hq(.title3, weight: .hqBold))
                     .foregroundStyle(Color.hqLabel)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
@@ -111,7 +111,7 @@ struct MacUpdateVersions: View {
 
     var body: some View {
         Text(text)
-            .font(Font.hq(.subheadline).weight(.medium).monospacedDigit())
+            .font(Font.hq(.subheadline, weight: .medium).monospacedDigit())
             .foregroundStyle(Color.hqLabel)
             .accessibilityLabel(text.replacingOccurrences(of: "→", with: "to"))
             .accessibilityIdentifier(id)
@@ -258,7 +258,7 @@ struct MacUpdateStepRow: View {
 
     private var titleText: some View {
         Text(title)
-            .font(Font.hq(.body).weight(mark == .active ? .semibold : .regular))
+            .font(Font.hq(.body, weight: mark == .active ? .semibold : .regular))
             .foregroundStyle(mark == .waiting || mark == .skipped ? Color.hqLabel2 : Color.hqLabel)
             .lineLimit(1)
             .fixedSize()
@@ -283,7 +283,7 @@ struct MacUpdateNotes: View {
     var body: some View {
         VStack(alignment: .leading, spacing: dp(8)) {
             Text(title)
-                .font(Font.hq(.footnote).weight(.semibold))
+                .font(Font.hq(.footnote, weight: .semibold))
                 .foregroundStyle(Color.hqLabel2)
             let list = VStack(alignment: .leading, spacing: dp(8)) {
                 if let intro {

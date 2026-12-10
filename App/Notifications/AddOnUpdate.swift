@@ -965,7 +965,7 @@ struct AddOnUpdateView: View {
             .frame(height: symbolSize + 4)
             .accessibilityHidden(true)
             Text(update.headline)
-                .font(Font.hq(.title2).weight(.hqBold))
+                .font(Font.hq(.title2, weight: .hqBold))
                 .foregroundStyle(Color.hqLabel)
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
@@ -1202,7 +1202,7 @@ private struct AddOnChangesSection: View {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: dp(2)) {
                         Text(item.title)
-                            .font(Font.hq(.body).weight(.semibold))
+                            .font(Font.hq(.body, weight: .semibold))
                             .foregroundStyle(Color.hqLabel)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
@@ -1228,7 +1228,7 @@ private struct AddOnChangesSection: View {
                 }
                 VStack(alignment: .leading, spacing: dp(4)) {
                     Text(item.title)
-                        .font(Font.hq(.body).weight(.semibold))
+                        .font(Font.hq(.body, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .fixedSize(horizontal: false, vertical: true)
                     if let versions = AddOnUpdate.versions(from: item.from, to: item.to, setUp: setUp) {
@@ -1269,7 +1269,7 @@ private struct AddOnChangesSection: View {
                 ForEach(shownLines, id: \.version) { change in
                     HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                         Text(change.version)
-                            .font(Font.hq(.caption).weight(.semibold))
+                            .font(Font.hq(.caption, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(Color(uiColor: HQPalette.glassInk2))
                             .lineLimit(1)
@@ -1290,7 +1290,7 @@ private struct AddOnChangesSection: View {
                         withAnimation(HQMotion.swiftUI(.smooth(duration: HQMotion.move))) { expanded.toggle() }
                     } label: {
                         Text(expanded ? "Show Fewer" : "Show \(hiddenCount) Earlier \(hiddenCount == 1 ? "Update" : "Updates")")
-                            .font(Font.hq(.subheadline).weight(.medium))
+                            .font(Font.hq(.subheadline, weight: .medium))
                             .foregroundStyle(Color.hqTint)
                     }
                     .accessibilityIdentifier("addon-update.more-changes")

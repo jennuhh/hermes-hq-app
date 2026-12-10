@@ -1170,7 +1170,7 @@ private struct OpenClawUsageDailyCard: View {
             HStack(alignment: .top, spacing: dp(10)) {
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text(model.showsCost ? "Daily cost" : "Daily token usage")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .accessibilityAddTraits(.isHeader)
                     if let span { Text(span).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2) }
@@ -1285,7 +1285,7 @@ private struct OpenClawUsageDailyCard: View {
                 }
             }
             Text("Total: \(UsageFormat.compact(model.totalTokens))")
-                .font(Font.hq(.footnote).weight(.semibold).monospacedDigit())
+                .font(Font.hq(.footnote, weight: .semibold).monospacedDigit())
                 .foregroundStyle(Color.hqLabel)
         }
     }
@@ -1309,7 +1309,7 @@ private struct OpenClawUsageQuotas: View {
             ForEach(model.quotas) { prov in
                 OCCard(spacing: 8) {
                     HStack(spacing: dp(8)) {
-                        Text(prov.displayName).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                        Text(prov.displayName).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                         Spacer(minLength: 0)
                         if let plan = prov.plan { OCChip(plan) }
                     }
@@ -1447,7 +1447,7 @@ private struct OpenClawUsageTopCard: View {
         let shown = showsAll ? rows : Array(rows.prefix(5))
         let top = max(1, rows.map(\.tokens).max() ?? 1)
         OCCard(spacing: 8) {
-            Text(title).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+            Text(title).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
             ForEach(shown) { row in
                 VStack(alignment: .leading, spacing: dp(4)) {
                     HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
@@ -1504,12 +1504,12 @@ private struct OpenClawUsageActivityCard: View {
         if activity.hours.contains(where: { $0 > 0 }) {
             if activity.errorHours.contains(where: { $0 > 0 }) {
                 OCCard(spacing: 8) {
-                    Text("Peak Error Hours").font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                    Text("Peak Error Hours").font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                     hourStrip(activity.errorHours, color: Color.hqRed, unit: "errors")
                 }
             }
             OCCard(spacing: 10) {
-                Text("Activity by Time").font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                Text("Activity by Time").font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                 weekdays(activity.weekdays)
                 hourStrip(activity.hours, color: Color.hqTint, unit: "tokens")
                 OCHint("Estimated from session spans (first/last activity). Time zone: \(model.utc ? "UTC" : "Local").")
@@ -1667,7 +1667,7 @@ private struct OpenClawUsageSessionRowView: View {
     private var label: some View {
         HStack(spacing: dp(10)) {
             Text(String((session.agentId ?? session.label).prefix(1)).uppercased())
-                .font(Font.hq(.caption).weight(.semibold))
+                .font(Font.hq(.caption, weight: .semibold))
                 .foregroundStyle(OCColor.accentText)
                 .frame(width: dp(28), height: dp(28))
                 .background(OCColor.accent.opacity(0.18), in: Circle())
@@ -1788,7 +1788,7 @@ private struct OpenClawSessionUsageDrilldownSheet: View {
     private func logRow(_ log: LogEntry) -> some View {
         VStack(alignment: .leading, spacing: dp(4)) {
             HStack(spacing: dp(8)) {
-                Text(log.role.capitalized).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(OCColor.accentText)
+                Text(log.role.capitalized).font(Font.hq(.caption, weight: .semibold)).foregroundStyle(OCColor.accentText)
                 Spacer(minLength: 0)
                 if let t = log.tokens {
                     Text("\(UsageFormat.compact(t)) tok").font(Font.hq(.caption2).monospacedDigit()).foregroundStyle(Color.hqLabel2)

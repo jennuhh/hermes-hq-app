@@ -78,7 +78,7 @@ struct PinCardView: View {
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(pin.name)
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1).truncationMode(.middle)
                     Text(subtitle)
@@ -224,7 +224,7 @@ struct PinTileView: View {
                                 .foregroundStyle(failed ? Color.hqLabel3 : Color.hqTint)
                             if !showsName && (failed || !pin.isPage && pin.kind != .image) {
                                 Text(pin.name)
-                                    .font(Font(Self.nameFont as CTFont).weight(.medium))
+                                    .font(Font.hqWeighted(Self.nameFont, .medium))
                                     .foregroundStyle(Color.hqLabel)
                                     .multilineTextAlignment(.center)
                                     .lineLimit(3).truncationMode(.middle)

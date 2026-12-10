@@ -21,7 +21,7 @@ struct FavoriteSectionHeaderView: View {
             HQSectionTitle(title.isEmpty ? "Section" : title, count: collapsed && itemCount > 0 ? itemCount : nil)
             Spacer(minLength: 8)
             Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                .font(Font.hq(.caption).weight(.semibold))
+                .font(Font.hq(.caption, weight: .semibold))
                 .foregroundStyle(Color.hqLabel3)
                 .accessibilityHidden(true)
         }
@@ -60,7 +60,7 @@ struct QuickTileMiniFace: View {
                         .offset(x: dp(6), y: -4)
                 } else if let feedback {
                     Image(systemName: feedback.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                        .font(Font.hq(.caption2).weight(.bold))
+                        .font(Font.hq(.caption2, weight: .bold))
                         .foregroundStyle(feedback.ok ? Color.hqGreen : Color.hqRed)
                         .background(Circle().fill(Color(uiColor: HQPalette.card)))
                         .offset(x: dp(5), y: -4)
@@ -70,7 +70,7 @@ struct QuickTileMiniFace: View {
                 }
             }
             Text(name.isEmpty ? " " : name)
-                .font(Font.hq(.caption).weight(.semibold))
+                .font(Font.hq(.caption, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
@@ -103,7 +103,7 @@ struct TileBadgePill: View {
                 .background(Circle().fill(Color.hqFill3))
         } else if let text = badge.text, !text.isEmpty {
             Text(text)
-                .font(Font.hq(.caption2).weight(.bold))
+                .font(Font.hq(.caption2, weight: .bold))
                 .monospacedDigit()
                 .foregroundStyle(.white)
                 .padding(.horizontal, dp(6))
@@ -127,11 +127,11 @@ private struct LiveCardHeader<Trailing: View>: View {
     var body: some View {
         HStack(spacing: dp(8)) {
             Image(systemName: symbol)
-                .font(Font.hq(.footnote).weight(.semibold))
+                .font(Font.hq(.footnote, weight: .semibold))
                 .foregroundStyle(tint)
                 .accessibilityHidden(true)
             Text(title)
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(1)
             if let detail, !detail.isEmpty {
@@ -213,7 +213,7 @@ struct FavoriteTasksCard: View {
                     HStack(spacing: dp(6)) {
                         if !model.isGatewayOnline {
                             Text("Cached")
-                                .font(Font.hq(.caption2).weight(.medium))
+                                .font(Font.hq(.caption2, weight: .medium))
                                 .foregroundStyle(Color.hqLabel2)
                                 .padding(.horizontal, dp(6))
                                 .padding(.vertical, dp(2))
@@ -221,7 +221,7 @@ struct FavoriteTasksCard: View {
                         }
                         if frame.total > 0 {
                             Text("\(frame.total)")
-                                .font(Font.hq(.caption).weight(.semibold))
+                                .font(Font.hq(.caption, weight: .semibold))
                                 .monospacedDigit()
                                 .foregroundStyle(frame.waiting > 0 ? Color.hqOrange : Color.hqLabel2)
                                 .padding(.horizontal, dp(8))
@@ -263,7 +263,7 @@ struct FavoriteTasksCard: View {
                     let headline = TasksWidgetLayout.headline(frame, view: title)
                     HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                         Text("\(headline.number)")
-                            .font(Font.hq(.title2).weight(.bold))
+                            .font(Font.hq(.title2, weight: .bold))
                             .monospacedDigit()
                             .foregroundStyle(headline.waiting ? Color.hqOrange : Color.hqLabel)
                         Text(headline.waiting ? "waiting" : "open")
@@ -332,7 +332,7 @@ struct FavoriteTasksCard: View {
                 HStack(spacing: dp(6)) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(row.title)
-                            .font(Font.hq(compact ? .caption : .footnote).weight(.semibold))
+                            .font(Font.hq(compact ? .caption : .footnote, weight: .semibold))
                             .foregroundStyle(row.done ? Color.hqLabel2 : Color.hqLabel)
                             .strikethrough(row.done, color: Color.hqLabel3)
                             .lineLimit(1)
@@ -375,7 +375,7 @@ struct FavoriteGoalCard: View {
                     GoalRing(fraction: goal.fraction, color: goal.color, size: HQFont.scaled(size == .small ? 32 : 38), quiet: goal.greyRing)
                     VStack(alignment: .leading, spacing: dp(2)) {
                         Text(tile.name.isEmpty ? goal.title : tile.name)
-                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .font(Font.hq(.subheadline, weight: .semibold))
                             .foregroundStyle(goal.quiet ? Color.hqLabel2 : Color.hqLabel)
                             .lineLimit(size == .small ? 2 : 1)
                         HStack(spacing: dp(4)) {
@@ -385,7 +385,7 @@ struct FavoriteGoalCard: View {
                                 .lineLimit(1)
                             if let pace = goal.pace {
                                 Text("· \(pace.words)")
-                                    .font(Font.hq(.caption).weight(.medium))
+                                    .font(Font.hq(.caption, weight: .medium))
                                     .foregroundStyle(pace.tone.ink)
                                     .lineLimit(1)
                             }
@@ -481,7 +481,7 @@ struct FavoriteNeedsYouCard: View {
             ) {
                 if !items.isEmpty {
                     Text("\(items.count)")
-                        .font(Font.hq(.caption).weight(.semibold))
+                        .font(Font.hq(.caption, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(urgentCount > 0 ? Color.hqOrange : Color.hqLabel2)
                         .padding(.horizontal, dp(8))
@@ -489,7 +489,7 @@ struct FavoriteNeedsYouCard: View {
                         .background(Capsule().fill(urgentCount > 0 ? Color.hqOrange.opacity(0.12) : Color.hqFill3))
                 } else if let subs = model.activeSubagents, subs > 0 {
                     Text("\(subs) active")
-                        .font(Font.hq(.caption2).weight(.semibold))
+                        .font(Font.hq(.caption2, weight: .semibold))
                         .foregroundStyle(Color.hqTintText)
                 }
             }
@@ -525,7 +525,7 @@ struct FavoriteNeedsYouCard: View {
                                     .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
                             } else {
                                 Image(systemName: item.symbol)
-                                    .font(Font.hq(.footnote).weight(.semibold))
+                                    .font(Font.hq(.footnote, weight: .semibold))
                                     .foregroundStyle(item.urgent ? Color.hqRed : Color.hqTint)
                                     .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
                             }
@@ -533,7 +533,7 @@ struct FavoriteNeedsYouCard: View {
                                 HStack(spacing: dp(4)) {
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(item.title)
-                                            .font(Font.hq(.footnote).weight(.semibold))
+                                            .font(Font.hq(.footnote, weight: .semibold))
                                             .foregroundStyle(Color.hqLabel)
                                             .lineLimit(1)
                                         Text(item.detail)
@@ -550,7 +550,7 @@ struct FavoriteNeedsYouCard: View {
                             if case .jobAttention(let key) = item.kind, let onRetryJob, size != .small {
                                 Button { onRetryJob(key, item.title) } label: {
                                     Text("Retry")
-                                        .font(Font.hq(.caption2).weight(.semibold))
+                                        .font(Font.hq(.caption2, weight: .semibold))
                                         .foregroundStyle(Color.hqTintText)
                                         .padding(.horizontal, dp(8))
                                         .padding(.vertical, dp(4))
@@ -559,7 +559,7 @@ struct FavoriteNeedsYouCard: View {
                                 .buttonStyle(.plain)
                             } else {
                                 Image(systemName: "chevron.right")
-                                    .font(Font.hq(.caption2).weight(.semibold))
+                                    .font(Font.hq(.caption2, weight: .semibold))
                                     .foregroundStyle(Color.hqLabel3)
                                     .accessibilityHidden(true)
                             }
@@ -663,10 +663,10 @@ struct FavoriteBotCard: View {
         Button(action: action) {
             HStack(spacing: dp(4)) {
                 Image(systemName: symbol)
-                    .font(Font.hq(.caption2).weight(.semibold))
+                    .font(Font.hq(.caption2, weight: .semibold))
                     .foregroundStyle(tint)
                 Text(title)
-                    .font(Font.hq(.caption).weight(.semibold))
+                    .font(Font.hq(.caption, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
             }
@@ -769,7 +769,7 @@ struct FavoriteChatSessionCard: View {
                     .frame(width: HQFont.scaled(28), height: HQFont.scaled(28))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(botLabel)
-                        .font(Font.hq(.caption).weight(.semibold))
+                        .font(Font.hq(.caption, weight: .semibold))
                         .foregroundStyle(Color.hqLabel2)
                         .lineLimit(1)
                     if let branch = session?.branch, !branch.isEmpty {
@@ -846,7 +846,7 @@ struct FavoriteJobCard: View {
             }
             let compactLines = (size.isWideSpan && size.rowSpan == 1) ? 1 : 2
             Text(statusText)
-                .font(Font.hq(.footnote).weight(.medium))
+                .font(Font.hq(.footnote, weight: .medium))
                 .foregroundStyle(failed ? Color.hqRed : Color.hqLabel)
                 .lineLimit(compactLines)
             Text(scheduleLine)
@@ -857,7 +857,7 @@ struct FavoriteJobCard: View {
             if !dimmed {
                 Button { onRunNow(jobKey, title) } label: {
                     Label(running ? "Running…" : "Run Now", systemImage: "play.fill")
-                        .font(Font.hq(.caption).weight(.semibold))
+                        .font(Font.hq(.caption, weight: .semibold))
                         .foregroundStyle(Color.hqTintText)
                         .padding(.horizontal, dp(10))
                         .padding(.vertical, dp(6))
@@ -907,7 +907,7 @@ struct FavoriteJobCard: View {
                                 .frame(width: dp(7), height: dp(7))
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(entry.title)
-                                    .font(Font.hq(.footnote).weight(.semibold))
+                                    .font(Font.hq(.footnote, weight: .semibold))
                                     .foregroundStyle(Color.hqLabel)
                                     .lineLimit(1)
                                 Text(subtitle)
@@ -919,7 +919,7 @@ struct FavoriteJobCard: View {
                             if (entry.failed || entry.overdue) && !entry.running && size != .small && !dimmed {
                                 Button { onRunNow(entry.job.key, entry.title) } label: {
                                     Text("Retry")
-                                        .font(Font.hq(.caption2).weight(.semibold))
+                                        .font(Font.hq(.caption2, weight: .semibold))
                                         .foregroundStyle(Color.hqTintText)
                                         .padding(.horizontal, dp(8))
                                         .padding(.vertical, dp(4))
@@ -968,7 +968,7 @@ struct FavoriteKanbanCard: View {
                             let count = snap.counts[col] ?? 0
                             if count > 0 {
                                 Text("\(KanbanModel.label(col)) \(count)")
-                                    .font(Font.hq(.caption2).weight(.semibold))
+                                    .font(Font.hq(.caption2, weight: .semibold))
                                     .monospacedDigit()
                                     .foregroundStyle(col == "blocked" ? Color.hqOrange : Color.hqLabel2)
                                     .padding(.horizontal, dp(8))
@@ -1043,11 +1043,11 @@ struct FavoriteGatewayStatusCard: View {
                 HStack(spacing: dp(6)) {
                     if degraded && size != .small {
                         Text("\(downCount) down")
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .foregroundStyle(Color.hqOrange)
                     } else if !online && status != nil {
                         Text("Offline")
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .foregroundStyle(Color.hqRed)
                     }
                     Circle().fill(statusDot).frame(width: dp(9), height: dp(9))
@@ -1057,7 +1057,7 @@ struct FavoriteGatewayStatusCard: View {
             if let status {
                 HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                     Text(degraded ? "Degraded" : status.gatewayWords)
-                        .font(Font.hq(.title3).weight(.semibold))
+                        .font(Font.hq(.title3, weight: .semibold))
                         .foregroundStyle(degraded ? Color.hqOrange : Color.hqLabel)
                         .lineLimit(1)
                     if size != .small {
@@ -1122,7 +1122,7 @@ struct FavoriteGatewayStatusCard: View {
     private func statChip(label: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(value)
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(Color.hqLabel)
             Text(label)
@@ -1149,7 +1149,7 @@ struct FavoriteUsageCard: View {
         VStack(alignment: .leading, spacing: dp(8)) {
             LiveCardHeader(symbol: "chart.bar.fill", tint: Color.hqTint, title: title) {
                 Text("\(days)d")
-                    .font(Font.hq(.caption2).weight(.semibold))
+                    .font(Font.hq(.caption2, weight: .semibold))
                     .foregroundStyle(Color.hqLabel2)
                     .padding(.horizontal, dp(6))
                     .padding(.vertical, dp(2))
@@ -1161,7 +1161,7 @@ struct FavoriteUsageCard: View {
                 HStack(alignment: .firstTextBaseline, spacing: size == .small ? dp(10) : dp(14)) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(UsageFormat.compact(report.tokens))
-                            .font(Font.hq(.title3).weight(.bold))
+                            .font(Font.hq(.title3, weight: .bold))
                             .monospacedDigit()
                             .foregroundStyle(Color.hqLabel)
                             .lineLimit(1)
@@ -1173,7 +1173,7 @@ struct FavoriteUsageCard: View {
                     if hasCost, let cost = report.cost {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(UsageFormat.cost(cost))
-                                .font(Font.hq(.subheadline).weight(.semibold))
+                                .font(Font.hq(.subheadline, weight: .semibold))
                                 .monospacedDigit()
                                 .foregroundStyle(Color.hqLabel)
                                 .lineLimit(1)
@@ -1186,7 +1186,7 @@ struct FavoriteUsageCard: View {
                     if (!hasCost || size != .small), let sessions = report.sessions, sessions > 0 {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(UsageFormat.compact(sessions))
-                                .font(Font.hq(.subheadline).weight(.semibold))
+                                .font(Font.hq(.subheadline, weight: .semibold))
                                 .monospacedDigit()
                                 .foregroundStyle(Color.hqLabel)
                                 .lineLimit(1)
@@ -1250,7 +1250,7 @@ struct FavoriteApprovalsCard: View {
             ) {
                 if !items.isEmpty {
                     Text("\(items.count)")
-                        .font(Font.hq(.caption).weight(.bold))
+                        .font(Font.hq(.caption, weight: .bold))
                         .monospacedDigit()
                         .foregroundStyle(Color.hqOrange)
                         .padding(.horizontal, dp(8))
@@ -1268,7 +1268,7 @@ struct FavoriteApprovalsCard: View {
                         }
                         VStack(alignment: .leading, spacing: 1) {
                             Text(first.title)
-                                .font(Font.hq(.footnote).weight(.semibold))
+                                .font(Font.hq(.footnote, weight: .semibold))
                                 .foregroundStyle(Color.hqLabel)
                                 .lineLimit(size == .small ? 2 : 1)
                             Text(first.detail)
@@ -1284,7 +1284,7 @@ struct FavoriteApprovalsCard: View {
                         HStack(spacing: dp(8)) {
                             Button { model.answerApproval(first.id, choice: .once) } label: {
                                 Label("Allow", systemImage: "checkmark")
-                                    .font(Font.hq(.caption).weight(.semibold))
+                                    .font(Font.hq(.caption, weight: .semibold))
                                     .foregroundStyle(Color.hqOnTint)
                                     .padding(.horizontal, dp(10))
                                     .padding(.vertical, dp(6))
@@ -1296,7 +1296,7 @@ struct FavoriteApprovalsCard: View {
 
                             Button { model.answerApproval(first.id, choice: .deny) } label: {
                                 Text("Deny")
-                                    .font(Font.hq(.caption).weight(.semibold))
+                                    .font(Font.hq(.caption, weight: .semibold))
                                     .foregroundStyle(Color.hqRed)
                                     .padding(.horizontal, dp(10))
                                     .padding(.vertical, dp(6))
@@ -1309,7 +1309,7 @@ struct FavoriteApprovalsCard: View {
                     } else if let profile = first.profile {
                         Button { onOpenBot(profile) } label: {
                             Label("Answer Question", systemImage: "bubble.left.fill")
-                                .font(Font.hq(.caption).weight(.semibold))
+                                .font(Font.hq(.caption, weight: .semibold))
                                 .foregroundStyle(Color.hqTintText)
                                 .padding(.horizontal, dp(10))
                                 .padding(.vertical, dp(6))
@@ -1323,7 +1323,7 @@ struct FavoriteApprovalsCard: View {
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: dp(4)) {
                     Text("No Approvals Waiting")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     Text("Tool permissions and bot questions show here for one-tap answers.")
                         .font(Font.hq(.caption))
@@ -1367,7 +1367,7 @@ struct FavoriteActiveRunsCard: View {
                     HStack(spacing: dp(6)) {
                         ProgressView().controlSize(.mini)
                         Text("\(runs.count)")
-                            .font(Font.hq(.caption).weight(.semibold))
+                            .font(Font.hq(.caption, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(Color.hqTintText)
                     }
@@ -1378,7 +1378,7 @@ struct FavoriteActiveRunsCard: View {
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: dp(4)) {
                     Text("All Quiet")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     Text("Running bots and background helpers stream live here.")
                         .font(Font.hq(.caption))
@@ -1395,7 +1395,7 @@ struct FavoriteActiveRunsCard: View {
                                     .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(run.title)
-                                        .font(Font.hq(.footnote).weight(.semibold))
+                                        .font(Font.hq(.footnote, weight: .semibold))
                                         .foregroundStyle(Color.hqLabel)
                                         .lineLimit(1)
                                     Text(run.detail)
@@ -1406,7 +1406,7 @@ struct FavoriteActiveRunsCard: View {
                                 Spacer(minLength: 2)
                                 if run.isSubagent && size != .small {
                                     Text("Helper")
-                                        .font(Font.hq(.caption2).weight(.medium))
+                                        .font(Font.hq(.caption2, weight: .medium))
                                         .foregroundStyle(Color.hqLabel2)
                                         .padding(.horizontal, dp(6))
                                         .padding(.vertical, dp(2))
@@ -1449,7 +1449,7 @@ struct FavoriteInlineAskCard: View {
                 HeadImage(raw: bot?.head, profile: profile, size: HQFont.scaled(24))
                     .frame(width: HQFont.scaled(24), height: HQFont.scaled(24))
                 Text(title)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
                 if state == nil && size != .small {
@@ -1496,7 +1496,7 @@ struct FavoriteInlineAskCard: View {
                 HStack(spacing: dp(8)) {
                     Button { onOpenChat(profile) } label: {
                         Label("Open Chat", systemImage: "arrow.up.forward")
-                            .font(Font.hq(.caption).weight(.semibold))
+                            .font(Font.hq(.caption, weight: .semibold))
                             .foregroundStyle(Color.hqTintText)
                             .padding(.horizontal, dp(10))
                             .padding(.vertical, dp(6))
@@ -1561,7 +1561,7 @@ struct FavoriteLivePeekCard: View {
             LiveCardHeader(symbol: "display", tint: active.isEmpty ? Color.hqLabel2 : tealTint, title: title) {
                 if !active.isEmpty {
                     Text("Live")
-                        .font(Font.hq(.caption2).weight(.bold))
+                        .font(Font.hq(.caption2, weight: .bold))
                         .foregroundStyle(tealTint)
                         .padding(.horizontal, dp(8))
                         .padding(.vertical, dp(2))
@@ -1580,7 +1580,7 @@ struct FavoriteLivePeekCard: View {
                         .frame(width: HQFont.scaled(24), height: HQFont.scaled(24))
                     VStack(alignment: .leading, spacing: 1) {
                         Text(first.botName)
-                            .font(Font.hq(.footnote).weight(.semibold))
+                            .font(Font.hq(.footnote, weight: .semibold))
                             .foregroundStyle(Color.hqLabel)
                             .lineLimit(1)
                         Text(first.browserLine ?? "Using its screen")
@@ -1593,7 +1593,7 @@ struct FavoriteLivePeekCard: View {
                         if first.usingComputer { onOpenScreen(first.profile) } else { onOpenBrowser(first.profile) }
                     } label: {
                         Text("Watch")
-                            .font(Font.hq(.caption).weight(.semibold))
+                            .font(Font.hq(.caption, weight: .semibold))
                             .foregroundStyle(Color.hqOnTint)
                             .padding(.horizontal, dp(10))
                             .padding(.vertical, dp(6))
@@ -1608,7 +1608,7 @@ struct FavoriteLivePeekCard: View {
                     HStack(spacing: dp(8)) {
                         Button { onOpenBrowser(lead.id) } label: {
                             Label("Watch Browser", systemImage: "safari.fill")
-                                .font(Font.hq(.caption).weight(.semibold))
+                                .font(Font.hq(.caption, weight: .semibold))
                                 .foregroundStyle(Color.hqLabel)
                                 .padding(.horizontal, dp(10))
                                 .padding(.vertical, dp(6))
@@ -1618,7 +1618,7 @@ struct FavoriteLivePeekCard: View {
                         .buttonStyle(.plain)
                         Button { onOpenScreen(lead.id) } label: {
                             Label("Bot Screen", systemImage: "display")
-                                .font(Font.hq(.caption).weight(.semibold))
+                                .font(Font.hq(.caption, weight: .semibold))
                                 .foregroundStyle(Color.hqLabel)
                                 .padding(.horizontal, dp(10))
                                 .padding(.vertical, dp(6))
@@ -1717,7 +1717,7 @@ struct FavoriteProactivityCard: View {
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: dp(4)) {
                     Text("Not Installed")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     Text("Install Proactivity in Settings for morning check-ins and open items.")
                         .font(Font.hq(.caption))
@@ -1728,7 +1728,7 @@ struct FavoriteProactivityCard: View {
                 if size != .small && !dimmed {
                     Button { onOpenSettings(profile) } label: {
                         Label("Set Up Proactivity", systemImage: ProactivityBeta.symbol)
-                            .font(Font.hq(.caption).weight(.semibold))
+                            .font(Font.hq(.caption, weight: .semibold))
                             .foregroundStyle(Color.hqTintText)
                             .padding(.horizontal, dp(10))
                             .padding(.vertical, dp(6))
@@ -1742,7 +1742,7 @@ struct FavoriteProactivityCard: View {
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: dp(4)) {
                     Text(model.isGatewayOnline ? "Couldn’t load" : "Offline")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     Text(model.isGatewayOnline ? message : "Connect to check Proactivity status.")
                         .font(Font.hq(.caption))
@@ -1783,7 +1783,7 @@ struct FavoriteProactivityCard: View {
                 HStack(spacing: dp(6)) {
                     if !model.isGatewayOnline {
                         Text("Cached")
-                            .font(Font.hq(.caption2).weight(.medium))
+                            .font(Font.hq(.caption2, weight: .medium))
                             .foregroundStyle(Color.hqLabel2)
                             .padding(.horizontal, dp(6))
                             .padding(.vertical, dp(2))
@@ -1793,14 +1793,14 @@ struct FavoriteProactivityCard: View {
                         ProgressView().controlSize(.mini)
                     } else if !status.enabled {
                         Text("Off")
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .foregroundStyle(Color.hqLabel2)
                             .padding(.horizontal, dp(8))
                             .padding(.vertical, dp(2))
                             .background(Capsule().fill(Color.hqFill3))
                     } else if waiting > 0 && size != .small {
                         Text("\(waiting)")
-                            .font(Font.hq(.caption).weight(.semibold))
+                            .font(Font.hq(.caption, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(Color.hqOrange)
                             .padding(.horizontal, dp(8))
@@ -1808,7 +1808,7 @@ struct FavoriteProactivityCard: View {
                             .background(Capsule().fill(Color.hqOrange.opacity(0.12)))
                     } else if status.openLoops > 0 && size != .small {
                         Text(isNarrow ? "\(status.openLoops)" : "\(status.openLoops) open")
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(Color.hqLabel2)
                             .padding(.horizontal, dp(8))
@@ -1830,7 +1830,7 @@ struct FavoriteProactivityCard: View {
         Spacer(minLength: 0)
         VStack(alignment: .leading, spacing: dp(4)) {
             Text("Proactivity Is Off")
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
             Text("Nothing is read, noted, or sent for \(botName).")
                 .font(Font.hq(.caption))
@@ -1841,7 +1841,7 @@ struct FavoriteProactivityCard: View {
         if size != .small && !dimmed {
             Button { onTurnOn(profile) } label: {
                 Label(busy ? "Turning On…" : "Turn On", systemImage: ProactivityBeta.symbol)
-                    .font(Font.hq(.caption).weight(.semibold))
+                    .font(Font.hq(.caption, weight: .semibold))
                     .foregroundStyle(Color.hqOnTint)
                     .padding(.horizontal, dp(10))
                     .padding(.vertical, dp(6))
@@ -1863,7 +1863,7 @@ struct FavoriteProactivityCard: View {
         if waiting > 0 {
             HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                 Text("\(waiting)")
-                    .font(Font.hq(.title2).weight(.bold))
+                    .font(Font.hq(.title2, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(Color.hqOrange)
                 Text("waiting")
@@ -1873,7 +1873,7 @@ struct FavoriteProactivityCard: View {
         } else if status.openLoops > 0 {
             HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                 Text("\(status.openLoops)")
-                    .font(Font.hq(.title2).weight(.bold))
+                    .font(Font.hq(.title2, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(Color.hqLabel)
                 Text("open")
@@ -1887,7 +1887,7 @@ struct FavoriteProactivityCard: View {
                     .foregroundStyle(status.checkingInNow || busy ? Color.hqTint : Color.hqGreen)
                     .accessibilityHidden(true)
                 Text(status.checkingInNow || busy ? "Checking in…" : "All Caught Up")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
             }
@@ -1895,7 +1895,7 @@ struct FavoriteProactivityCard: View {
 
         if let first = items.first {
             Text(entryTitle(first))
-                .font(Font.hq(.caption).weight(.medium))
+                .font(Font.hq(.caption, weight: .medium))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(2)
         }
@@ -1937,7 +1937,7 @@ struct FavoriteProactivityCard: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text(checking ? "Checking in right now" : "All Caught Up")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     Text(emptyDetail(status: status, checking: checking))
                         .font(Font.hq(.caption))
@@ -1978,9 +1978,9 @@ struct FavoriteProactivityCard: View {
                 Button { onCheckIn(profile) } label: {
                     HStack(spacing: dp(4)) {
                         Image(systemName: ProactivityBeta.symbol)
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                         Text(checking ? "Checking…" : (isNarrow ? "Check In" : "Check In Now"))
-                            .font(Font.hq(.caption).weight(.semibold))
+                            .font(Font.hq(.caption, weight: .semibold))
                             .lineLimit(1)
                     }
                     .foregroundStyle(checking ? Color.hqLabel2 : Color.hqTintText)
@@ -2010,7 +2010,7 @@ struct FavoriteProactivityCard: View {
 
     private func statPill(_ text: String, highlighted: Bool) -> some View {
         Text(text)
-            .font(Font.hq(.caption2).weight(.semibold))
+            .font(Font.hq(.caption2, weight: .semibold))
             .monospacedDigit()
             .foregroundStyle(highlighted ? Color.hqOrange : Color.hqLabel2)
             .padding(.horizontal, dp(8))
@@ -2029,7 +2029,7 @@ struct FavoriteProactivityCard: View {
                     .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
                     .overlay {
                         Image(systemName: ProactiveDeckCards.glyph(for: task.icon))
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .foregroundStyle(Color.hqOrange)
                     }
                     .accessibilityHidden(true)
@@ -2037,7 +2037,7 @@ struct FavoriteProactivityCard: View {
                 Button { onOpenProactivity(profile) } label: {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(task.title)
-                            .font(Font.hq(.footnote).weight(.semibold))
+                            .font(Font.hq(.footnote, weight: .semibold))
                             .foregroundStyle(Color.hqLabel)
                             .lineLimit(1)
                         Text(task.source ?? task.pitch)
@@ -2054,7 +2054,7 @@ struct FavoriteProactivityCard: View {
                     if !isNarrow {
                         Button { model.hideProactiveTask(task.id, profile: profile) } label: {
                             Image(systemName: "xmark")
-                                .font(Font.hq(.caption2).weight(.semibold))
+                                .font(Font.hq(.caption2, weight: .semibold))
                                 .foregroundStyle(Color.hqLabel3)
                                 .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
                                 .contentShape(Rectangle().inset(by: -4))
@@ -2064,7 +2064,7 @@ struct FavoriteProactivityCard: View {
                     }
                     Button { onStartTask(profile, task) } label: {
                         Text("Start")
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .foregroundStyle(Color.hqOnTint)
                             .padding(.horizontal, dp(10))
                             .padding(.vertical, dp(4))
@@ -2079,7 +2079,7 @@ struct FavoriteProactivityCard: View {
             let acting = model.proactivityActingItems.contains("find:\(find.id)")
             HStack(spacing: dp(8)) {
                 Image(systemName: find.symbol)
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .foregroundStyle(find.urgent ? Color.hqOrange : Color.hqTint)
                     .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
                     .accessibilityHidden(true)
@@ -2087,7 +2087,7 @@ struct FavoriteProactivityCard: View {
                 Button { onOpenProactivity(profile) } label: {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(find.title)
-                            .font(Font.hq(.footnote).weight(.semibold))
+                            .font(Font.hq(.footnote, weight: .semibold))
                             .foregroundStyle(acting ? Color.hqLabel2 : Color.hqLabel)
                             .strikethrough(acting, color: Color.hqLabel3)
                             .lineLimit(1)
@@ -2114,7 +2114,7 @@ struct FavoriteProactivityCard: View {
                     .accessibilityLabel(find.isSaidInChat ? "Mark \(find.title) Helpful" : "Mark \(find.title) Done")
                 } else {
                     Image(systemName: "chevron.right")
-                        .font(Font.hq(.caption2).weight(.semibold))
+                        .font(Font.hq(.caption2, weight: .semibold))
                         .foregroundStyle(Color.hqLabel3)
                         .accessibilityHidden(true)
                 }
@@ -2138,7 +2138,7 @@ struct FavoriteProactivityCard: View {
                 Button { onOpenProactivity(profile) } label: {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(loop.title)
-                            .font(Font.hq(.footnote).weight(.semibold))
+                            .font(Font.hq(.footnote, weight: .semibold))
                             .foregroundStyle(acting ? Color.hqLabel2 : Color.hqLabel)
                             .strikethrough(acting, color: Color.hqLabel3)
                             .lineLimit(1)

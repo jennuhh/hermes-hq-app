@@ -296,8 +296,11 @@ nonisolated enum SettingsSearch {
         return out
     }
 
-    static func index(schema: [String: ConfigFieldSchema] = [:]) -> [SettingsSearchEntry] {
-        rootPages + configEntries(schema: schema) + appRows(for: .current).filter { (hasHaptics || $0.id != "app:haptics") && (liveActivities || ($0.id != "app:live-activities" && $0.id != "app:live-activities-group")) && (!hasHaptics || !$0.id.hasPrefix("app:new-chat-")) && (hasHaptics || $0.id != "app:shortcut-default-bot") } + actions
+    /// `side`: whose words the side's own rows carry (`appRows(for:)`). The saved side unless the caller knows the
+    /// gateway: [portal] a search on an OpenClaw gateway asks for OpenClaw's, so the Theme row never brings the Hermes
+    /// side's theme names ("nous", "hermes portal") to it while the saved side lags behind the account.
+    static func index(schema: [String: ConfigFieldSchema] = [:], side: ThemeSide = .current) -> [SettingsSearchEntry] {
+        rootPages + configEntries(schema: schema) + appRows(for: side).filter { (hasHaptics || $0.id != "app:haptics") && (liveActivities || ($0.id != "app:live-activities" && $0.id != "app:live-activities-group")) && (!hasHaptics || !$0.id.hasPrefix("app:new-chat-")) && (hasHaptics || $0.id != "app:shortcut-default-bot") } + actions
     }
 
     /// Root targets that apply to a stock OpenClaw gateway. Allowlist so Hermes-only features

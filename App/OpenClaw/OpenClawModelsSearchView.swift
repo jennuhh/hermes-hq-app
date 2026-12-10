@@ -798,7 +798,7 @@ private struct OpenClawProviderTile: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: OCLook.radius(.small), style: .continuous)
         Text(String(name.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased())
-            .font(Font.hq(.footnote).weight(.semibold))
+            .font(Font.hq(.footnote, weight: .semibold))
             .foregroundStyle(OCColor.accentText)
             .frame(width: dp(size), height: dp(size))
             .background(OCColor.inset, in: shape)
@@ -831,7 +831,7 @@ struct OpenClawLinkedPageHead<Actions: View>: View {
         HStack(alignment: .top, spacing: dp(12)) {
             VStack(alignment: .leading, spacing: dp(4)) {
                 Text(title)
-                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2).weight(.semibold))
+                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .accessibilityAddTraits(.isHeader)
                 Text(line)
@@ -857,7 +857,7 @@ private struct OpenClawWideMenuLabel: View {
             Text(text).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
             Image(systemName: OCLook.on ? "chevron.down" : "chevron.up.chevron.down")
-                .font(Font.hq(.caption2).weight(.semibold))
+                .font(Font.hq(.caption2, weight: .semibold))
                 .foregroundStyle(Color.hqLabel3)
                 .accessibilityHidden(true)
         }
@@ -993,7 +993,7 @@ struct OpenClawModelsView: View {
 
     private var setupWords: some View {
         VStack(alignment: .leading, spacing: dp(2)) {
-            Text("Connect a verified AI model").font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+            Text("Connect a verified AI model").font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
             Text("Choose a provider and verify the model OpenClaw will use.").font(OCLook.rowNote)
                 .foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
         }
@@ -1437,7 +1437,7 @@ private struct OpenClawProviderCard: View {
         HStack(alignment: .center, spacing: dp(10)) {
             OpenClawProviderTile(name: provider.displayName)
             VStack(alignment: .leading, spacing: dp(1)) {
-                Text(provider.displayName).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                Text(provider.displayName).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                 Text(subline).font(OCLook.rowNote).foregroundStyle(Color.hqLabel2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1485,7 +1485,7 @@ private struct OpenClawProviderCard: View {
         HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
             Text("Credentials for \(model.agentLabel)").font(OCLook.rowNote).foregroundStyle(Color.hqLabel2)
             Spacer(minLength: 0)
-            Text(credentialWords).font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel)
+            Text(credentialWords).font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqLabel)
                 .multilineTextAlignment(.trailing)
         }
         .accessibilityElement(children: .combine)
@@ -1504,7 +1504,7 @@ private struct OpenClawProviderCard: View {
         VStack(alignment: .leading, spacing: dp(10)) {
             HStack(alignment: .top, spacing: dp(8)) {
                 VStack(alignment: .leading, spacing: dp(2)) {
-                    Text("Provider profiles").font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                    Text("Provider profiles").font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqLabel)
                     Text(profilesNote).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1605,13 +1605,13 @@ private struct OpenClawProviderCard: View {
                     .background(OCColor.inset, in: RoundedRectangle(cornerRadius: OCLook.radius(.small), style: .continuous))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: dp(1)) {
-                    Text(name(profile)).font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                    Text(name(profile)).font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqLabel)
                         .lineLimit(1).truncationMode(.middle)
                     Text("\(typeWords(profile)) · \(sourceWords(profile))").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
                         .lineLimit(1)
                     Button { toggleDetails(profile.id) } label: {
                         HStack(spacing: dp(4)) {
-                            Image(systemName: "chevron.right").font(Font.hq(.caption2).weight(.semibold))
+                            Image(systemName: "chevron.right").font(Font.hq(.caption2, weight: .semibold))
                                 .rotationEffect(.degrees(open ? 90 : 0))
                             Text("Details").font(Font.hq(.caption))
                         }
@@ -1741,7 +1741,7 @@ private struct OpenClawProviderCard: View {
             HStack {
                 Text(window.label).font(OCLook.rowNote).foregroundStyle(Color.hqLabel2)
                 Spacer(minLength: 0)
-                Text("\(Int(left.rounded()))% left").font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                Text("\(Int(left.rounded()))% left").font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqLabel)
             }
             Capsule().fill(OCColor.inset).frame(height: dp(4))
                 .overlay(alignment: .leading) {
@@ -2069,14 +2069,14 @@ private struct OpenClawModelsConnectSheet: View {
         return HStack(spacing: dp(12)) {
             OpenClawProviderTile(name: name)
             VStack(alignment: .leading, spacing: dp(1)) {
-                Text(name).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                Text(name).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                 Text(line.isEmpty ? "No account connection methods are available." : line)
                     .font(OCLook.rowNote).foregroundStyle(Color.hqLabel2)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "chevron.right").font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel3)
+            Image(systemName: "chevron.right").font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqLabel3)
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, dp(14))
@@ -2909,7 +2909,7 @@ private struct OpenClawSearchHealthCard: View {
     private func source(_ hit: OpenClawWebSearchModel.SearchHit) -> some View {
         Button { model.openExternalURL(hit.url) } label: {
             VStack(alignment: .leading, spacing: dp(2)) {
-                Text(hit.title).font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(OCColor.accentText)
+                Text(hit.title).font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(OCColor.accentText)
                     .multilineTextAlignment(.leading)
                 Text(hit.url).font(OCLook.mono).foregroundStyle(Color.hqLabel2).lineLimit(1).truncationMode(.middle)
                 if !hit.snippet.isEmpty {

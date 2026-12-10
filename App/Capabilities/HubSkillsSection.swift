@@ -67,13 +67,13 @@ struct HubSkillRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: dp(16)) {
             VStack(alignment: .leading, spacing: Theme.isDesktop ? dp(4) : dp(1)) {
-                Text(DisplayName.title(skill.name)).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)
+                Text(DisplayName.title(skill.name)).font(Font.hq(.body, weight: SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)
                 if !skill.description.isEmpty {
                     Text(skill.description).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                         .lineLimit(typeSize.isAccessibilitySize ? nil : Density.compact ? 1 : 2)   // [ui-sizing] Compact: one line
                 }
                 HStack(spacing: dp(6)) {
-                    Text(skill.trustWord).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(trustTint)
+                    Text(skill.trustWord).font(Font.hq(.caption, weight: .semibold)).foregroundStyle(trustTint)
                         .padding(.horizontal, dp(8)).padding(.vertical, 1)
                         .background(trustTint.opacity(0.12), in: Capsule())
                     Text(([skill.sourceWord] + (skill.repo.map { [$0] } ?? [])).joined(separator: " · "))
@@ -92,7 +92,7 @@ struct HubSkillRow: View {
             } else if !readOnly {
                 Button("Get", action: install)
                     .hqRowActionButtonStyle()
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .accessibilityLabel("Get \(skill.name)")
                     .accessibilityIdentifier("skill-hub-get-\(skill.name)")
             }

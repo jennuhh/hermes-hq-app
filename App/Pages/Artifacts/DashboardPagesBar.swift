@@ -74,7 +74,7 @@ struct DashboardPagesBand: View {
             } face: {
                 if let symbol = page.symbol, !symbol.isEmpty {
                     Image(systemName: UIImage(systemName: symbol) != nil ? symbol : "rectangle.3.group")
-                        .font(Font.hq(Theme.isDesktop ? .caption : .footnote).weight(.semibold))
+                        .font(Font.hq(Theme.isDesktop ? .caption : .footnote, weight: .semibold))
                         .foregroundStyle(picked && !quiet ? Theme.pickedPillInk : Color.hqLabel2)
                 }
             }
@@ -140,7 +140,7 @@ struct DashboardPagesBand: View {
     /// ＋'s and ⋯'s mark, in the secondary label colour (Tasks' New List).
     static func mark(_ symbol: String) -> some View {
         Image(systemName: symbol)
-            .font(Font.hq(Theme.isDesktop ? .caption : .footnote).weight(.semibold))
+            .font(Font.hq(Theme.isDesktop ? .caption : .footnote, weight: .semibold))
             .foregroundStyle(Color.hqLabel2)
             .padding(.trailing, -dp(8))
     }
@@ -235,7 +235,7 @@ private struct MorePill: View {
         let height = SessionPill<EmptyView>.height
         HStack(spacing: dp(6)) {
             DashboardPagesBand.mark("ellipsis")
-            Text("").font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
+            Text("").font(Font.hq(Theme.isDesktop ? .footnote : .subheadline, weight: .medium))
         }
         .padding(.leading, dp(10))
         .padding(.trailing, dp(12))

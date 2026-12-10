@@ -780,7 +780,7 @@ private struct OCMCPServerFacts: View {
     var body: some View {
         VStack(alignment: .leading, spacing: dp(2)) {
             Text(server.id)
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(1)
             // A stdio server shows its whole command, arguments and all; a long one loses its middle.

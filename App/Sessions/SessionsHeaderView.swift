@@ -273,7 +273,7 @@ struct SessionsHeaderView: View {
                 Image(uiImage: face).resizable().frame(width: side, height: side)
             }
             Text(title)
-                .font(Font.hq(.footnote).weight(.medium))
+                .font(Font.hq(.footnote, weight: .medium))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -358,7 +358,7 @@ struct SessionsHeaderView: View {
                     .monospacedDigit()
                     .lineLimit(1)
             }
-            .font(Font.hq(.footnote).weight(picked || chip == .needsYou ? .medium : .regular))
+            .font(Font.hq(.footnote, weight: picked || chip == .needsYou ? .medium : .regular))
             .foregroundStyle(ink)
             .padding(.horizontal, dp(8))
             .frame(height: SessionsMacControl.height)
@@ -550,13 +550,13 @@ struct SessionsHeaderView: View {
                           working: pickedBot.isWorking, phase: HeadView.phase(for: pickedBot.id))
             }
             Text(title)
-                .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
+                .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline, weight: .medium))
                 .foregroundStyle(active && !oc ? Theme.pickedPillInk : Color.hqLabel)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             Image(systemName: "chevron.down")
-                .font(Font.hq(.caption2).weight(.semibold))
+                .font(Font.hq(.caption2, weight: .semibold))
                 .foregroundStyle(active && !oc ? Theme.pickedPillInk.opacity(0.68) : Color.hqLabel2)
         }
         .padding(.leading, pickedBot != nil ? (height - side) / 2 : dp(oc ? 13 : 12))
@@ -640,7 +640,7 @@ struct SessionsHeaderView: View {
             HStack(spacing: words ? dp(6) : dp(4)) {
                 StatusChipMark(chip: chip, picked: picked && !oc)   // [openclaw-look] on the wash, its own colour
                 Text(words ? "\(count) \(shortWord)" : "\(count)")
-                    .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
+                    .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(picked && !oc ? Theme.pickedPillInk : Color.hqLabel)
                     .lineLimit(1)
@@ -793,7 +793,7 @@ struct SessionsHeaderView: View {
             if reduceMotion { position.scrollTo(x: target) } else { withAnimation(.easeInOut(duration: HQMotion.pane)) { position.scrollTo(x: target) } }
         } label: {
             Image(systemName: forward ? "chevron.forward" : "chevron.backward")
-                .font(Font.hq(.footnote).weight(.semibold))
+                .font(Font.hq(.footnote, weight: .semibold))
                 .foregroundStyle(Color.hqLabel2)
                 .frame(width: dp(24), height: dp(24))
                 .background(Circle().fill(Color.hqPage))
@@ -873,7 +873,7 @@ private struct SessionChip<Face: View>: View {
                         }
                     }
                 Text(caption)
-                    .font(Font.hq(.caption2).weight(picked && !DeviceWord.isMac ? .semibold : .regular))   // [type] Mac: the ring shows the pick
+                    .font(Font.hq(.caption2, weight: picked && !DeviceWord.isMac ? .semibold : .regular))   // [type] Mac: the ring shows the pick
                     .foregroundStyle(picked ? Color.hqLabel : Color.hqLabel2)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -923,7 +923,7 @@ struct SessionPill<Face: View>: View {
             HStack(spacing: dp(6)) {
                 if hasFace { face() }
                 Text(caption)
-                    .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
+                    .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline, weight: .medium))
                     .foregroundStyle(picked ? Theme.pickedPillInk : Color.hqLabel)
                     .lineLimit(1)
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -1530,7 +1530,7 @@ extension SessionsHeaderModel {
     /// Uses `MacForm.controlHeight` so the Sessions controls stay one height across Native and Desktop looks (no 13% drift).
     static var height: CGFloat { MacForm.controlHeight }
     static let radius: CGFloat = MacRadius.chip
-    static var font: Font { Font.hq(.subheadline).weight(.medium) }
+    static var font: Font { Font.hq(.subheadline, weight: .medium) }
 }
 
 struct SessionsPillsSwitch: View {
@@ -1688,11 +1688,11 @@ struct SessionsPillsSwitch: View {
         HStack(spacing: dp(6)) {
             if phoneIcons {
                 Image(systemName: model.switchSymbol(view))
-                    .font(Font.hq(Theme.isDesktop ? .caption : .footnote).weight(.semibold))
+                    .font(Font.hq(Theme.isDesktop ? .caption : .footnote, weight: .semibold))
                     .foregroundStyle(here ? (quietPick ? Color.hqLabel : Theme.pickedPillInk) : Color.hqLabel2)
             }
             Text(model.switchWord(view))
-                .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(quietPick && here ? .semibold : .medium))
+                .font(Font.hq(Theme.isDesktop ? .footnote : .subheadline, weight: quietPick && here ? .semibold : .medium))
                 .foregroundStyle(here ? (quietPick ? Color.hqLabel : Theme.pickedPillInk) : (quietPick ? Color.hqLabel2 : Color.hqLabel))
                 .lineLimit(1)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)

@@ -229,7 +229,7 @@ struct OpenClawGatewayStatusTab: View {
     private func hostIdentity(_ host: OpenClawGatewayControlModel.GatewayHost) -> some View {
         VStack(alignment: .leading, spacing: dp(2)) {
             Text(host.machineName ?? host.hostname ?? hostName)
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
             if let line = [host.osLabel, host.arch].compactMap({ $0 }).joined(separator: " · ").nilIfEmpty {
                 Text(line).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)

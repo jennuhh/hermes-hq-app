@@ -1472,7 +1472,7 @@ struct OCSystemsPageLead: View {
         VStack(alignment: .leading, spacing: dp(4)) {
             if sizeClass == .regular || titled {
                 Text(title)
-                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2).weight(.bold))
+                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2, weight: .bold))
                     .foregroundStyle(Color.hqLabel)
                     .accessibilityAddTraits(.isHeader)
             }

@@ -657,9 +657,10 @@ final class BubbleShapeView: UIView {
         #if targetEnvironment(macCatalyst)
         // [mac-inside-glass] [type-mac-light] On Mac default/glass canvases, bot replies take a whisper-light fill with
         // no heavy box outline (Increase Contrast falls through below to keep its accessibility edge).
+        // [portal] Not in Portal, under Nous or Hermes Portal alike: a boxed reply there is its `botBubble` token.
         let macDefaultBot = isBot && !highContrast && !themeSet.state.highContrast && (
             (traitCollection[MacGlassCanvasTrait.self] && MacGlassShell.clearCanvas(traitCollection))
-            || themeSet.isDefaultSkin
+            || themeSet.usesDefaultNeutrals
         )
         if macDefaultBot {
             shapeLayer.fillColor = MacGlassShell.replyFrostColor.resolvedColor(with: traitCollection).cgColor
@@ -672,7 +673,8 @@ final class BubbleShapeView: UIView {
         #else
         // [type-mac-light] On iOS/iPad default skins at normal contrast, bot replies use the same whisper-light
         // borderless fill as Mac (Increase Contrast falls through below to keep its accessibility edge).
-        if isBot && !highContrast && !themeSet.state.highContrast && themeSet.isDefaultSkin {
+        // [portal] Not in Portal: a boxed reply there is its `botBubble` token.
+        if isBot && !highContrast && !themeSet.state.highContrast && themeSet.usesDefaultNeutrals {
             shapeLayer.fillColor = ChatPalette.whisperBotBubble.resolvedColor(with: traitCollection).cgColor
             shapeLayer.lineWidth = 0
             shapeLayer.strokeColor = nil
@@ -2602,7 +2604,7 @@ final class ChatErrorCell: ChatBaseCell, UIContextMenuInteractionDelegate {
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
-        styleChatCard(card, radius: HQShape.radius(14, .card))
+        styleChatCard(card, radius: HQShape.radius(14, .surface))
         contentView.addSubview(card)
         glyph.fillColor = nil
         glyph.lineWidth = 1.8
@@ -2652,7 +2654,7 @@ final class ChatErrorCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         card.addInteraction(UIContextMenuInteraction(delegate: self))
         card.isAccessibilityElement = false
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (cell: ChatErrorCell, _) in
-            cell.styleChatCard(cell.card, radius: HQShape.radius(14, .card))
+            cell.styleChatCard(cell.card, radius: HQShape.radius(14, .surface))
             cell.glyph.strokeColor = ChatPalette.alertRed.resolvedColor(with: cell.traitCollection).cgColor
         }
     }
@@ -2663,7 +2665,7 @@ final class ChatErrorCell: ChatBaseCell, UIContextMenuInteractionDelegate {
         super.configure(row, layout: layout)
         guard case .error(let e) = layout.content else { return }
         card.frame = e.cardFrame
-        styleChatCard(card, radius: HQShape.radius(14, .card))
+        styleChatCard(card, radius: HQShape.radius(14, .surface))
         CATransaction.begin(); CATransaction.setDisableActions(true)
         glyph.frame = e.glyphFrame
         glyph.strokeColor = ChatPalette.alertRed.resolvedColor(with: traitCollection).cgColor

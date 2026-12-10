@@ -92,7 +92,8 @@ final class ScreenSetupCard: UIView {
             let words = UILabel()
             style(words, .subheadline, HQPalette.label2, "screen.setup.point.\(index)")
             let font = HQFont.preferred(.subheadline)
-            let bold = UIFont(descriptor: font.fontDescriptor.withSymbolicTraits(.traitBold) ?? font.fontDescriptor, size: font.pointSize)
+            let bold = HQFont.portalWeighted(font, .bold)   // [portal] Mona Sans, by its axis
+                ?? UIFont(descriptor: font.fontDescriptor.withSymbolicTraits(.traitBold) ?? font.fontDescriptor, size: font.pointSize)
             let text = NSMutableAttributedString(string: point.lead, attributes: [.font: bold, .foregroundColor: HQPalette.label])
             text.append(NSAttributedString(string: point.rest, attributes: [.font: font, .foregroundColor: HQPalette.label2]))
             words.attributedText = text

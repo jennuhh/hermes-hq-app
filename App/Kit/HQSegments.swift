@@ -122,7 +122,7 @@ struct HQSegmentedTabs<Tab: Hashable>: View {
             }
         } label: {
             HStack {
-                Text(title(selection)).font(Font.hq(.body).weight(.semibold))
+                Text(title(selection)).font(Font.hq(.body, weight: .semibold))
                 Image(systemName: "chevron.up.chevron.down").font(Font.hq(.footnote))
             }
             // [page-tabs] The whole row opens it, not only its words (a tap beside them did nothing).

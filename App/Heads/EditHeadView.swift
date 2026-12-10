@@ -372,7 +372,7 @@ struct EditHeadView: View {
                 Button("Shuffle") { model.shuffle() }.accessibilityIdentifier("edit-head.shuffle")
                 Button("Undo") { model.undoLast() }.disabled(model.undo == nil).accessibilityIdentifier("edit-head.undo")
             }
-            .font(Font.hq(.body).weight(.medium))
+            .font(Font.hq(.body, weight: .medium))
             .disabled(model.saving)
         }
         .frame(maxWidth: .infinity)
@@ -411,7 +411,7 @@ struct EditHeadView: View {
 
     private func heading(_ title: String, _ value: String? = nil) -> some View {
         HStack {
-            Text(title).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+            Text(title).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel2)
             Spacer()
             if let value { Text(value).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2) }
         }
@@ -456,7 +456,7 @@ struct EditHeadView: View {
                         VStack(spacing: dp(6)) {
                             StripHeadImage(head: (selected ? model.draft : EditHeadModel.themed(model.draft, theme)).head, size: dp(60))
                             Text(HeadLabels.themes[theme] ?? theme)
-                                .font(Font.hq(.footnote).weight(.medium))
+                                .font(Font.hq(.footnote, weight: .medium))
                                 .foregroundStyle(selected ? Color.hqTint : Color.hqLabel)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)

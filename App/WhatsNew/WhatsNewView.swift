@@ -71,7 +71,7 @@ struct WhatsNewView: View {
             }
 
             Text("Version \(release.versionLabel)")
-                .font(Font.hq(.caption).weight(.semibold))
+                .font(Font.hq(.caption, weight: .semibold))
                 .foregroundStyle(Color.hqTintText)
                 .padding(.horizontal, dp(12))
                 .padding(.vertical, dp(4))
@@ -79,7 +79,7 @@ struct WhatsNewView: View {
                 .accessibilityIdentifier("whats-new.version")
 
             Text(release.title)
-                .font(Font.hq(.largeTitle).weight(.hqBold))
+                .font(Font.hq(.largeTitle, weight: .hqBold))
                 .foregroundStyle(Color.hqLabel)
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)

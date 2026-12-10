@@ -47,7 +47,7 @@ final class LinkChipView: UIControl {
             guard let self else { return nil }
             let box = self.bounds
             guard box.width > 0, box.height > 0 else { return nil }
-            return PointerEffects.Outline(rect: box, radius: HQShape.radius(12, .card), strong: false)
+            return PointerEffects.Outline(rect: box, radius: HQShape.radius(12, .surface), strong: false)
         }
     }
 

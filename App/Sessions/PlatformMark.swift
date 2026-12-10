@@ -65,7 +65,7 @@ struct OtherAppsRowView: View {
                 HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                     Text("Other Apps")
                         // [mac-polish-1209] Mac Desktop Look: regular, medium while a chat waits for input; the iPhone keeps semibold.
-                        .font(desk ? Font.hq(DesktopRows.titleStyle).weight(DeviceWord.isMac ? (waiting ? .medium : .regular) : .semibold)
+                        .font(desk ? Font.hq(DesktopRows.titleStyle, weight: DeviceWord.isMac ? (waiting ? .medium : .regular) : .semibold)
                                    : Font.hq(Density.compact ? .callout : .body))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(large ? 3 : 1)

@@ -109,7 +109,7 @@ enum HQSectionHeaderStyle {
     static var top: CGFloat { dp(HQSpace.s20) }
     static var bottom: CGFloat { dp(HQSpace.s6) }
     /// The Native look's name: Subheadline semibold (the Mac's section header token there).
-    static var titleFont: Font { DeviceWord.isMac ? MacType.sectionHeaderFont : Font.hq(.subheadline).weight(.semibold) }
+    static var titleFont: Font { DeviceWord.isMac ? MacType.sectionHeaderFont : Font.hq(.subheadline, weight: .semibold) }
     static var countFont: Font { Font.hq(.subheadline) }
 
     // MARK: UIKit

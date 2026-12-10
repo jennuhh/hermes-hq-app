@@ -981,7 +981,7 @@ struct TodoSheetView: View {
         var out = AttributedString(text)
         if let colon = text.firstIndex(of: ":"), text.distance(from: text.startIndex, to: colon) <= 12,
            let range = out.range(of: String(text[...colon])) {
-            out[range].font = Font.hq(.subheadline).weight(.semibold)
+            out[range].font = Font.hq(.subheadline, weight: .semibold)
             out[range].foregroundColor = Color.hqLabel
         }
         return out
@@ -1125,7 +1125,7 @@ struct TodoNoteView: View {
 
     private func noteLabel(_ words: String, symbol: String) -> some View {
         HStack(spacing: dp(6)) { Image(systemName: symbol).accessibilityHidden(true); Text(words) }
-            .font(Font.hq(.subheadline).weight(.semibold))
+            .font(Font.hq(.subheadline, weight: .semibold))
             .frame(maxWidth: .infinity, minHeight: dp(40))
     }
 }

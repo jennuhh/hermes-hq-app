@@ -226,7 +226,7 @@ struct OpenClawUpdatesView: View {
                     HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                         OCDot(tone(run.status))
                         Text(headline(run))
-                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .font(Font.hq(.subheadline, weight: .semibold))
                             .foregroundStyle(Color.hqLabel)
                         Spacer(minLength: 0)
                     }
@@ -339,7 +339,7 @@ struct OpenClawUpdatesView: View {
         HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
             Text(name).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
             Text(value)
-                .font(Font.hq(.caption).weight(.medium))
+                .font(Font.hq(.caption, weight: .medium))
                 .foregroundStyle(Color.hqLabel)
                 .fixedSize(horizontal: false, vertical: true)
         }

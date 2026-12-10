@@ -54,7 +54,7 @@ struct OCSystemsPage: View {
                     Text(machine.kindWord).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(1)
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.down")
-                        .font(Font.hq(.caption).weight(.semibold))
+                        .font(Font.hq(.caption, weight: .semibold))
                         .foregroundStyle(Color.hqLabel3)
                         .accessibilityHidden(true)
                 }
@@ -219,7 +219,7 @@ struct OCSystemsMachineBody: View {
         } else if machine.hasDesktop && machine.online {
             OCCard {
                 HStack(spacing: dp(8)) {
-                    Text("Desktop").font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                    Text("Desktop").font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                     Spacer(minLength: 0)
                     OCChip("A desktop is available", tone: .ok, dot: true)
                 }
@@ -291,7 +291,7 @@ private struct OCSystemsVital: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(value)
-                .font(look ? Font.hqSystem(.title3, design: .monospaced) : Font.hq(.title3).weight(.semibold))
+                .font(look ? Font.hqSystem(.title3, design: .monospaced) : Font.hq(.title3, weight: .semibold))
                 .foregroundStyle(stale ? Color.hqLabel2 : Color.hqLabel)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
@@ -392,11 +392,11 @@ private struct OCSystemsBackups: View {
     @ViewBuilder
     private func status(_ backup: OpenClawSystemsSupport.BackupTarget) -> some View {
         if backup.pushFailed {
-            Text("Push failed").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqOrange)
+            Text("Push failed").font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqOrange)
         } else if backup.status == "ok" {
-            Text("OK").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqGreen)
+            Text("OK").font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqGreen)
         } else {
-            Text(backup.status.capitalized).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqRed)
+            Text(backup.status.capitalized).font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqRed)
         }
     }
 
@@ -478,7 +478,7 @@ private struct OCSystemsHeading: View {
 
     var body: some View {
         Text(text)
-            .font(Font.hq(.subheadline).weight(.semibold))
+            .font(Font.hq(.subheadline, weight: .semibold))
             .foregroundStyle(Color.hqLabel)
             .padding(.top, dp(4))
             .accessibilityAddTraits(.isHeader)
@@ -503,7 +503,7 @@ private struct OCSystemsHostDesktop: View {
         let state = chip
         OCCard {
             HStack(spacing: dp(8)) {
-                Text("Desktop").font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                Text("Desktop").font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                 Spacer(minLength: 0)
                 OCChip(state.text, tone: state.tone, dot: true)
             }
@@ -534,7 +534,7 @@ struct OCSystemsMachineDetails: View {
     var body: some View {
         VStack(alignment: .leading, spacing: dp(14)) {
             if titled {
-                Text("Machine details").font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                Text("Machine details").font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                     .accessibilityAddTraits(.isHeader)
             }
             facts

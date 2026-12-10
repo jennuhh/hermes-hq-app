@@ -58,7 +58,8 @@ nonisolated struct ThemeTokens: Sendable, Hashable {
     var strokeTertiary: RGBA
     /// Outline of your message box.
     var meBorder: RGBA
-    /// Outline of the message bar (the Desktop Look's, while you type; at rest it takes strokeSecondary).
+    /// Outline of the message bar (the Desktop Look's, while you type; at rest it takes strokeSecondary, or
+    /// `composerRest` where a look names its own resting line).
     var composerBorder: RGBA
     /// The message bar's ☰, + and mic glyphs: label-2, the desktop's tertiary text in the Desktop Look.
     var composerGlyph: RGBA
@@ -81,9 +82,15 @@ nonisolated struct ThemeTokens: Sendable, Hashable {
     /// [message-colour] What the Mac's chosen row is tinted with (`MacSelection.accent`).
     var chosenRow: RGBA { rowAccent ?? tint }
 
+    /// [portal] The message bar's outline at rest where the look gives it a line of its own (Portal: the desktop's
+    /// card border, `portalDesktop`); nil: `strokeSecondary`, as ever.
+    var composerRest: RGBA? = nil
+
     /// A table card: Fill 4, with its header row Fill 4 again over it, unless a skin or High Contrast shades the header alone.
     var desktopTableHead: RGBA? = nil
-    var tableBody: RGBA { ownLook == nil ? fill4 : RGBA(unit: 0, 0, 0, 0) }
+    /// [portal] A table's own fill where the look draws a table as lines alone (Portal); nil: Fill 4.
+    var desktopTableBody: RGBA? = nil
+    var tableBody: RGBA { ownLook == nil ? (desktopTableBody ?? fill4) : RGBA(unit: 0, 0, 0, 0) }
     var tableHead: RGBA { ownLook?.tableHead ?? desktopTableHead ?? fill4 }
     /// The line round a reply's bubble in the iOS look: none unless a skin draws one.
     var replyEdge: RGBA { ownLook?.replyEdge ?? RGBA(unit: 0, 0, 0, 0) }
@@ -120,10 +127,21 @@ nonisolated struct ThemeSet: Sendable, Hashable {
     }
 
     /// True when the user is on the default system/Nous skin (regardless of Native vs. Hermes Look) so
-    /// MacGlassShell keeps consistent outer-shell vibrancy and canvas tones across both looks.
+    /// MacGlassShell keeps consistent outer-shell vibrancy and canvas tones across both looks. [portal] A call site
+    /// that paints literals for it asks `usesDefaultNeutrals`: in Portal the default skin has tokens of its own.
     var isDefaultSkin: Bool {
         state.skinID == SkinCatalog.defaultID || state.skinID == SkinCatalog.iosID
     }
+
+    /// [portal] The app is drawn as the redesigned Mac Hermes Agent desktop app ("Portal"): the Hermes Look is on, the
+    /// account is on the Hermes side, and the skin is Nous (the look's default) or Hermes Portal. Both skins paint the
+    /// same tokens there (`ThemeResolver.portalDesktop`). False in the Native Look, where Hermes Portal is a skin like
+    /// any other (`SkinCatalog.ownLooks`), on the OpenClaw side, and for every other skin.
+    var isPortalDesktop: Bool { ThemeResolver.paintsPortal(skinID: state.skinID, desktopLook: state.desktopLook, side: state.side) }
+
+    /// The default skin's own literals are drawn (the neutral greys and whites kept at the call sites that have them):
+    /// `isDefaultSkin`, [portal] except in Portal, where Nous takes Portal's tokens exactly as Hermes Portal does.
+    var usesDefaultNeutrals: Bool { isDefaultSkin && !isPortalDesktop }
 }
 
 nonisolated enum ThemeResolver {
@@ -145,7 +163,7 @@ nonisolated enum ThemeResolver {
             // A palette is painted in the mode its own background says (`renderedModeFor`): a dark-only skin stays
             // dark when Light is asked for.
             let dark = skin.id == SkinCatalog.defaultID && !state.desktopLook ? wantsDark : seeds.rendersDark
-            var t = state.desktopLook ? desktop(seeds, dark: dark, contrast: contrast, skinID: skin.id) : ios(skin, seeds, dark: dark)
+            var t = state.desktopLook ? desktop(seeds, dark: dark, contrast: contrast, skinID: skin.id, side: state.side) : ios(skin, seeds, dark: dark)
             paintMessage(&t, state.appliedMessageColour, dark: dark)
             if let own = skin.syntax?.pick(dark) { t.syntax = syntax(own, on: t.codeFillOnBubble.over(t.botBubble.over(t.page.over(.white))), dark: dark) }
             return t
@@ -548,9 +566,18 @@ nonisolated enum ThemeResolver {
 
     // MARK: The Desktop Look
 
+    /// [portal] The one rule for "this state is drawn as Portal" (`ThemeSet.isPortalDesktop`, `desktop`).
+    static func paintsPortal(skinID: String, desktopLook: Bool, side: ThemeSide) -> Bool {
+        desktopLook && side == .hermes && (skinID == SkinCatalog.defaultID || skinID == SkinCatalog.portalID)
+    }
+
     /// The desktop's own mixes (styles.css:297-399) mapped to the app's tokens (phone-ui-desktop.css:16-58), then
-    /// High Contrast on top (phone-ui-contrast.css:10-49).
-    static func desktop(_ seeds: SkinSeeds, dark: Bool, contrast: Bool, skinID: String = "") -> ThemeTokens {
+    /// High Contrast on top (phone-ui-contrast.css:10-49). [portal] Nous and Hermes Portal on the Hermes side are the
+    /// redesigned desktop app instead, whose shell no longer reads those mixes (`portalDesktop`).
+    static func desktop(_ seeds: SkinSeeds, dark: Bool, contrast: Bool, skinID: String = "", side: ThemeSide = .hermes) -> ThemeTokens {
+        if paintsPortal(skinID: skinID, desktopLook: true, side: side) {
+            return portalDesktop(dark: dark, contrast: contrast)
+        }
         var t = base(dark: dark)
         let ink = seeds.foreground, accent = seeds.brand
         let neutralCard = dark ? RGBA(hex: 0x161618) : RGBA(hex: 0xFCFCFC)
@@ -717,6 +744,151 @@ nonisolated enum ThemeResolver {
         t.orange = ThemeMath.readable(t.orange, text: anchor, on: statusGrounds, ratio: 4.5)
         t.green = ThemeMath.readable(t.green, text: anchor, on: statusGrounds, ratio: 4.5)
         return t
+    }
+
+    /// [portal] The redesigned Mac Hermes Agent desktop app ("Portal") as its shell paints it with no artwork and the
+    /// blue accent, its out-of-the-box state. Every value is the desktop's own: a literal, an ink step, or one of its
+    /// `color-mix(in srgb, …)` chains evaluated here with the same maths (`RGBA.mix`), so nothing is rounded before it
+    /// is painted. Paths are under the desktop's `apps/desktop/src`: `color.css`, `raw.css` and `bridge.css` are in
+    /// `app/redesign/tokens`, `portal-composer.css` and `portal-artwork.css` in `app/redesign`, `redesign.css` in
+    /// `components/assistant-ui/thread`. `themes/portal.ts` is the classic shell's palette; the redesigned shell
+    /// re-points every surface, so only its ink and its dark primary pair are read here.
+    ///
+    /// The desktop has no High Contrast. The app's is built from ink steps the desktop already has, each a step or
+    /// more stronger than at rest: the inks, the lines and the edges. The stage, the panels, the cards and the brand
+    /// colours do not move. Three fills do: your message's box, a code card and a table's head take the selected-row
+    /// step (color.css:201), and the pressed control fill takes ink 14 (raw.css:117).
+    static func portalDesktop(dark: Bool, contrast: Bool) -> ThemeTokens {
+        let white = RGBA.white, black = RGBA.black, clear = RGBA(unit: 0, 0, 0, 0)
+        let blue = RGBA(hex: 0x0000F2)                             // raw.css:6, the tint of every panel (color.css:10)
+        let ink = dark ? RGBA(hex: 0xF2F2F2) : RGBA(hex: 0x171719)   // --ui-base: themes/portal.ts:37, :12
+        /// `--portal-raw-ink-N` (raw.css:110-127) and the role tokens that spell the same mix out.
+        func step(_ light: Double, _ darkShare: Double, strong: Double? = nil) -> RGBA {
+            ink.faded(contrast ? (strong ?? (dark ? darkShare : light)) : (dark ? darkShare : light))
+        }
+
+        // Surfaces: veils the desktop flattens onto its window canvas.
+        let canvas = portalCanvas(dark: dark)
+        // --portal-surface-stage, a conversation's ground (bridge.css:26): #0D0D23 (color.css:114-122), #F9F9F9 (:383-387).
+        let stage = dark ? white.mix(5, black.mix(85, blue.mix(60, canvas))) : black.mix(2, white.mix(96, canvas))
+        // --portal-sidebar-background: #06061F (color.css:125-133), #FFFFFF (:388).
+        let sidebar = dark ? white.mix(2, black.mix(85, blue.mix(70, canvas))) : white.mix(98, canvas)
+        // --portal-page-background, a page's body (bridge.css:54-58): #0E0E22 (color.css:137-145), #FCFCFC (:389).
+        let pageBody = dark ? white.mix(5, black.mix(80, blue.mix(40, canvas))) : white.mix(80, canvas)
+        // --portal-surface-card, see-through on the desktop (color.css:160-164, :406); the app's cards are opaque, so
+        // it is laid on the stage: #0A0A1B, #EDEDED.
+        let card = (dark ? white.mix(2, black.mix(60, blue.faded(10))) : black.faded(5)).over(stage)
+        // --portal-settings-card on a page's body (color.css:167-171, :407): #090918, #F0F0F0.
+        let settingsCard = (dark ? white.mix(2, black.mix(65, blue.faded(10))) : black.faded(5)).over(pageBody)
+        // --portal-composer-fill, opaque: #171730 (color.css:24-32), #FFFFFF (:419).
+        let composer = dark ? white.mix(8, blue.mix(10, black.mix(80, stage))) : white.mix(98, stage)
+        // --portal-surface-floating, menus and popovers: raw.css:48 (color.css:158), raw.css:46 (color.css:432-433).
+        // The app has one floating token; the desktop's dialogs are #0D0D1E (color.css:156).
+        let floating = dark ? RGBA(hex: 0x202033) : RGBA(hex: 0xFFFFFF)
+        // --portal-conversation-fill, your message's box and a code card: ink 5 % / 2 % (redesign.css:23, :49).
+        let conversationFill = step(2, 5, strong: 10)   // High Contrast: --portal-surface-selected (color.css:201)
+
+        // Text (color.css:48-51, :369-371). High Contrast borrows --portal-tab-ink-active (color.css:348),
+        // --portal-settings-section-ink (:197) and --portal-page-description-ink (:57).
+        let secondary = step(80, 70, strong: 90)
+        let tertiary = step(72, 64, strong: 80)
+        let quaternary = step(64, 60, strong: 72)
+        // --portal-text-brand: raw.css:37 (color.css:366), raw.css:8 (color.css:19).
+        let brandInk = dark ? RGBA(hex: 0x8585FF) : blue
+
+        // Lines. --ui-stroke-primary is --portal-stroke-strong (bridge.css:19, color.css:275), --ui-stroke-secondary
+        // ink 14 (bridge.css:21), --ui-stroke-tertiary the hairline (bridge.css:22, color.css:266, :431). High
+        // Contrast: raw.css:121, :120, :118.
+        let strokePrimary = step(28, 28, strong: 40)
+        let strokeSecondary = step(14, 14, strong: 28)
+        let hairline = step(10, 10, strong: 20)
+
+        var t = ThemeTokens(
+            page: stage,
+            label: ink,                                           // --portal-text-primary (color.css:48)
+            label2: secondary, label3: tertiary,
+            // The app draws glyphs and words in `tint` as well as fills, and the brand fill (#0000F2) is 2.07:1 on the
+            // dark stage, so dark takes the brand ink with the classic palette's own ink for it (themes/portal.ts:44-45).
+            // Light is --portal-surface-brand with --portal-text-on-brand (color.css:15-16; raw.css:36, :40).
+            tint: brandInk, tintText: brandInk,
+            onTint: dark ? RGBA(hex: 0x0E0E10) : RGBA(hex: 0xF2F2F2),
+            separator: hairline,                                  // --portal-stroke-divider (color.css:269, :430)
+            // The desktop has no four-step fill set: its control steps, strongest first. Pressed (color.css:244, :425;
+            // High Contrast raw.css:117), hover (:243, :424), rest (:242, :423) and the field (:246, :426).
+            fill1: step(8, 10, strong: 14),
+            fill2: step(5, 8),
+            fill2OnPage: step(5, 8).over(stage),
+            fill3: step(3, 5),
+            fill4: step(2, 4),
+            cellPressed: ink.faded(10).over(stage),              // --portal-surface-selected (color.css:201)
+            groupedCard: settingsCard,
+            lifted: card,
+            searchFill: step(2, 4),                               // --portal-surface-field (color.css:246, :426)
+            // --portal-status-pending: raw.css:82 (color.css:285); orange 70 % into black, #A95500 (color.css:437).
+            orange: dark ? RGBA(hex: 0xF27900) : RGBA(hex: 0xF27900).mix(70, black),
+            // --portal-text-danger: raw.css:87 (color.css:263), raw.css:84 (color.css:367).
+            red: dark ? RGBA(hex: 0xFF7373) : RGBA(hex: 0xA22A20),
+            // Derived: the desktop draws no recording dot, so it is the same danger pair.
+            alertRed: dark ? RGBA(hex: 0xFF7373) : RGBA(hex: 0xA22A20),
+            // --portal-status-online: green at 60 %, see-through as the desktop's (raw.css:51-52, color.css:284);
+            // raw.css:54 (color.css:436).
+            green: dark ? RGBA(hex: 0x00F279).faded(60) : RGBA(hex: 0x0F6D4A),
+            muted: quaternary.over(stage),                        // the floor of the text ladder, opaque on the stage
+            // Derived: a reply has no surface on the desktop (redesign.css:745-756). The app boxes one where Reply
+            // Bubbles or High Contrast asks, and draws its chips in this colour, so it is the desktop's inline card
+            // in a transcript, --portal-surface-card-inline (color.css:327, :456): #19192D, #F5F5F5.
+            botBubble: ink.mix(dark ? 5 : 2, stage),
+            promptCard: card,                                     // the pending-action card (redesign.css:431-437)
+            promptEdge: contrast ? strokeSecondary : hairline,    // --portal-stroke-hairline (color.css:266, :431)
+            decisionCard: card,                                   // derived: the desktop has no ask card; the same card
+            decisionEdge: contrast ? strokeSecondary : hairline,
+            // --portal-surface-brand-selected (color.css:40, :368; raw.css:135-136) under the brand ink.
+            decisionTagBg: blue.faded(dark ? 25 : 12),
+            decisionTagFg: brandInk,
+            // Laid on the stage, as --portal-surface-card-inline is: the app reads this colour for more than the box.
+            meBubble: conversationFill.over(stage),               // redesign.css:668-672
+            meText: ink,                                          // --ui-text-primary (redesign.css:673)
+            meTime: tertiary,                                     // --ui-text-tertiary (redesign.css:716-721)
+            codeFill: conversationFill,                           // redesign.css:843-847
+            codeFillOnBubble: conversationFill.over(stage),
+            // The code themes' own foreground (components/chat/shiki-config.ts:9): github-light-default's #1F2328, and
+            // github-dark-dimmed's #ADBAC7 through the dark filter (styles.css:2567-2569), #A1ABB5.
+            codeText: dark ? RGBA(hex: 0xA1ABB5) : RGBA(hex: 0x1F2328),
+            grouped: pageBody,
+            statusWorking: brandInk,                              // the "working" chip (redesign.css:301-304)
+            editor: composer, elevated: floating, sidebar: sidebar,
+            strokePrimary: strokePrimary, strokeSecondary: strokeSecondary, strokeTertiary: hairline,
+            // No rim at rest (redesign.css:659-665; on hover it is ink 28 %, :677-679). High Contrast: raw.css:122.
+            meBorder: contrast ? ink.faded(50) : clear,
+            // --portal-stroke-field while you type (portal-composer.css:831-834; color.css:273, :435). High Contrast
+            // is the desktop's own boundary ink for the light card, raw.css:123 (portal-composer.css:116-120).
+            composerBorder: step(32, 24, strong: 60),
+            composerGlyph: tertiary,                              // the voice chevron's ink (portal-composer.css:1117-1123)
+            caret: ink,                                           // the shell sets no caret-color: the text's own
+            // The global rail's pair (color.css:235-236, :395). High Contrast idles on --portal-tab-ink (color.css:347).
+            tabSelected: ink,
+            tabIdle: step(60, 60, strong: 72))
+        // The card's border at rest: --portal-stroke-control in light, the hairline in dark (portal-composer.css:821,
+        // :826-829; color.css:434, :266). High Contrast: raw.css:122, always under the typing line's 60 %.
+        t.composerRest = step(26, 10, strong: 50)
+        // A table is lines alone, its head too (redesign.css:849-863). High Contrast shades the head (color.css:201).
+        t.desktopTableBody = clear
+        t.desktopTableHead = contrast ? ink.faded(10) : clear
+        return t
+    }
+
+    /// [portal] The desktop's window canvas, which its rails and title band show: the ground of "no artwork"
+    /// (portal-artwork.css:98-100, :227-229), #0D0D1B in dark (white 5 % over black 94 % over the brand blue,
+    /// color.css:74-78) and #F2F2F2 in light (raw.css:40, color.css:94). The Mac's frame is drawn in it (`MacGlassShell`).
+    static func portalCanvas(dark: Bool) -> RGBA {
+        dark ? RGBA.white.mix(5, RGBA.black.mix(94, RGBA(hex: 0x0000F2))) : RGBA(hex: 0xF2F2F2)
+    }
+
+    /// [portal] The veil a conversation's stage is before the desktop flattens it onto the canvas
+    /// (--portal-surface-stage-veil-conversation): #0E0E23 at 94.3 % in dark (color.css:107-111), #FAFAFA at 96.1 % in
+    /// light (:378-382). Over `portalCanvas` it is the `page` token exactly; the Mac's see-through card is drawn in it.
+    static func portalStageVeil(dark: Bool) -> RGBA {
+        dark ? RGBA.white.mix(5, RGBA.black.mix(85, RGBA(hex: 0x0000F2).faded(60))) : RGBA.black.mix(2, RGBA.white.faded(96))
     }
 
     /// [theme-refine] Deepens a dark grouped canvas away from `page` when the seed sidebar equals or sits within

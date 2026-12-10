@@ -81,7 +81,7 @@ nonisolated enum MessageAlertCardLayout {
 
     private static func font(_ style: UIFont.TextStyle, _ category: UIContentSizeCategory,
                              weight: UIFont.Weight = .regular, cap: CGFloat? = nil) -> UIFont {
-        let stepped = HQFont.drawn(weight, bold: HQAccessibility.stepsDrawnWeights)
+        let stepped = HQFont.drawnSans(weight)
         return PromptFonts.font(style, category, weight: stepped, cap: cap)
     }
 

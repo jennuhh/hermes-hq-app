@@ -209,7 +209,7 @@ struct StarMapStyle {
 
     static func current() -> StarMapStyle {
         StarMapStyle(label: .hqLabel, secondary: .hqLabel2, page: .hqGroupedPage,
-                     clusterFont: Font.hq(.caption).weight(.semibold), starFont: Font.hq(.caption2),
+                     clusterFont: Font.hq(.caption, weight: .semibold), starFont: Font.hq(.caption2),
                      hairline: HQShape.pixel(UITraitCollection.current.displayScale))
     }
 }

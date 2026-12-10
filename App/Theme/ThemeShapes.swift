@@ -5,18 +5,46 @@ import SwiftUI
 import UIKit
 
 nonisolated enum HQShape {
-    enum Role { case inline, control, card, bubble, field, capsule, tile, group, sheet }
+    /// [portal] `surface` and `toolCard` are the redesigned desktop app's own steps (`portalRadius`); in any other look
+    /// both are `card`, so a call that names one draws what it drew as a card. `pill` and `tag` are the two pills the
+    /// desktop gives a corner of its own (the model pill, a badge); in any other look both are `capsule`.
+    nonisolated enum Role: CaseIterable { case inline, control, card, bubble, field, capsule, pill, tag, tile, group, sheet, surface, toolCard }
 
     /// The desktop's corners scaled proportionally from `base` (default `ThemeTable.desktopRadius`, 4 pt by default,
     /// matching phone-ui-desktop.css:59-66 at 4 pt: inline 2, control/tile 3, card/bubble/field/capsule/group 4, sheet 8).
-    static func desktopRadius(_ role: Role, base: CGFloat = CGFloat(ThemeTable.desktopRadius)) -> CGFloat {
-        let r = max(0, base)
+    /// [portal] With no `base` given, the redesigned desktop app's own corner for the role where they are drawn
+    /// (`ThemeState.portalOwnShape`: Portal with Appearance › Corners left alone). A `base` given is always the scale.
+    static func desktopRadius(_ role: Role, base: CGFloat? = nil) -> CGFloat {
+        if base == nil, ThemeTable.portalOwnShape { return dp(portalRadius(role)) }
+        let r = max(0, base ?? CGFloat(ThemeTable.desktopRadius))
         // [mac-idiom] In design points: the corners were tuned on the iPad idiom's 77 %.
         switch role {
         case .inline: return dp((r * 0.5).rounded())
         case .control, .tile: return dp((r * 0.75).rounded())
-        case .card, .bubble, .field, .capsule, .group: return dp(r)
+        case .card, .bubble, .field, .capsule, .pill, .tag, .group, .surface, .toolCard: return dp(r)
         case .sheet: return dp(r == 0 ? 0 : (r <= 4 ? r * 2 : min(28, r + 4)))
+        }
+    }
+
+    /// [portal] The redesigned desktop app's corner for a role, in its own pixels (app/redesign/tokens/shape.css; the
+    /// rem values at the 16px root, styles.css:494). Chip, control, card and floating are what the look's scale gives
+    /// at its 4 pt default; the rest are steps that scale has no place for.
+    static func portalRadius(_ role: Role) -> CGFloat {
+        switch role {
+        case .inline, .tag: 2          // --portal-radius-chip, shape.css:6 (a badge: portal-controls.css:638-640)
+        // --portal-radius-control, shape.css:8: "Buttons, inputs, selects" (:7). A form field is an input. `capsule`
+        // is derived: the desktop has no one pill (a badge is 2 px, the model pill 8, an avatar fully round), and
+        // what the app still draws with this role are its small buttons and status pills, the desktop's controls.
+        case .control, .field, .capsule: 3
+        case .card: 4                  // --portal-radius-card, shape.css:10
+        case .bubble, .surface: 6      // --portal-radius-surface, shape.css:17 (redesign.css:666, :845, :1433, :1482)
+        // --portal-radius-floating, shape.css:19; the composer's model and effort pills take it too
+        // (portal-composer.css:1127-1131).
+        case .sheet, .pill: 8
+        case .tile, .toolCard: 12      // --portal-radius-tile, shape.css:13 (redesign.css:892, :1295, :1424)
+        // --portal-radius-settings-card = --portal-radius-frame, shape.css:29-30: a grouped page's card
+        // (`DesktopRows.groupRadius`).
+        case .group: 15
         }
     }
 

@@ -165,7 +165,7 @@ struct OCMemoryCallout<Buttons: View>: View {
                 }
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text(title)
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     if let text, !text.isEmpty {
                         Text(text)
@@ -376,7 +376,7 @@ struct OpenClawWikiTabSections: View {
     private func bullets(_ name: String, mark: String, lines: [String], tone: OCTone = .neutral) -> some View {
         VStack(alignment: .leading, spacing: dp(4)) {
             Text(name)
-                .font(Font.hq(.caption).weight(.semibold))
+                .font(Font.hq(.caption, weight: .semibold))
                 .foregroundStyle(tone == .neutral ? Color.hqLabel2 : tone.color)
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 Text("\(mark) \(line)")
@@ -389,7 +389,7 @@ struct OpenClawWikiTabSections: View {
 
     private func foldMark(_ open: Bool) -> some View {
         Image(systemName: "chevron.right")
-            .font(Font.hq(.footnote).weight(.semibold))
+            .font(Font.hq(.footnote, weight: .semibold))
             .foregroundStyle(Color.hqLabel3)
             .rotationEffect(.degrees(open ? 90 : 0))
             .accessibilityHidden(true)
@@ -635,7 +635,7 @@ struct OpenClawWikiTabSections: View {
                 bullets("Corrections or revisions", mark: "↺", lines: corrections.isEmpty ? ["None found."] : corrections)
                 if item.firstUserLine != nil || item.lastUserLine != nil {
                     VStack(alignment: .leading, spacing: dp(4)) {
-                        Text("Import details").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+                        Text("Import details").font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqLabel2)
                         if let first = item.firstUserLine {
                             Text("Started with: “\(first)”").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel)
                                 .fixedSize(horizontal: false, vertical: true)

@@ -25,7 +25,7 @@ struct RosterNoticeCard: View {
             } else {
                 Button(RosterStateCopy.tryAgain, action: retry)
                     .buttonStyle(.plain)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqTint)
                     .frame(minHeight: dp(22))
                     // [ui-sizing] A 44 pt touch, 11 pt over and under the line, the card's height as it was.

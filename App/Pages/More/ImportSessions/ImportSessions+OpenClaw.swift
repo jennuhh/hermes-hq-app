@@ -22,7 +22,7 @@ struct OpenClawImportPreviewActions: View {
         if let handle, (handle.canContinue == true || handle.canArchive == true || handle.canOpenTerminal == true) {
             VStack(alignment: .leading, spacing: dp(8)) {
                 Text("OPENCLAW ACTIONS")
-                    .font(Font.hq(.caption).weight(.semibold))
+                    .font(Font.hq(.caption, weight: .semibold))
                     .foregroundStyle(Color.hqLabel2)
 
                 HStack(spacing: dp(8)) {

@@ -78,7 +78,7 @@ private struct OCCloudRow<Chips: View, Buttons: View>: View {
 
     private var name: some View {
         Text(title)
-            .font(mono ? OCLook.mono : Font.hq(.subheadline).weight(.semibold))
+            .font(mono ? OCLook.mono : Font.hq(.subheadline, weight: .semibold))
             .foregroundStyle(Color.hqLabel)
             .lineLimit(1)
             .truncationMode(.middle)
@@ -209,7 +209,7 @@ private struct OCCloudProfilesView: View {
 
     private var poolWords: some View {
         VStack(alignment: .leading, spacing: dp(4)) {
-            Text("Prepared pool").font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+            Text("Prepared pool").font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
             OCHint("Maximum unassigned workers across projects and profiles. Leave empty for the default of 4; zero drains unused reserves and stops refill. Reserves incur running-machine charges.")
         }
     }

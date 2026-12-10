@@ -1476,7 +1476,19 @@ private final class BarIconButton: UIControl {
         if refreshSymbol { applySymbol() }
         pill.layer.cornerRadius = HQShape.radius(MacRadius.control, .control)
         let dark = traitCollection.userInterfaceStyle == .dark
-        let customSkin = !ThemeTable.set(generation: traitCollection[ThemeGenerationTrait.self]).isDefaultSkin
+        let set = ThemeTable.set(generation: traitCollection[ThemeGenerationTrait.self])
+        if set.isPortalDesktop {
+            // [portal] The desktop app's rail button, under Nous and Hermes Portal alike: no fill at rest and a share
+            // of the ink under the pointer, selected and held; the glyph in the secondary ink under the pointer and
+            // the full ink selected or held (`PortalChrome`).
+            iconView.tintColor = HQPalette.label.withAlphaComponent(
+                PortalChrome.railGlyph(hovered: hovered, selected: isSelectedState, pressed: isHighlighted, dark: dark))
+            let share: CGFloat = isHighlighted ? PortalChrome.pressed(dark: dark)
+                : isSelectedState ? PortalChrome.railSelected : hovered ? PortalChrome.railHover : 0
+            pill.backgroundColor = share == 0 ? .clear : HQPalette.label.withAlphaComponent(share)
+            return
+        }
+        let customSkin = !set.usesDefaultNeutrals
         iconView.tintColor = (hovered || isSelectedState) ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.68 : 0.58)
         if isHighlighted {
             pill.backgroundColor = customSkin
@@ -1779,7 +1791,25 @@ private final class WorkspaceTabButton: UIControl {
         closeButton.alpha = (item.closable && hovered && !isDragging) ? 0.85 : 0
         updateCloseRoom()
 
-        let customSkin = !ThemeTable.set(generation: traitCollection[ThemeGenerationTrait.self]).isDefaultSkin
+        let set = ThemeTable.set(generation: traitCollection[ThemeGenerationTrait.self])
+        if set.isPortalDesktop {
+            // [portal] The desktop app's pane tab, under Nous and Hermes Portal alike: words and icon in one ink,
+            // stronger when open or under the pointer, on a flat share of the ink with no line (`PortalChrome`).
+            let ink = HQPalette.label.withAlphaComponent(elevated || hovered ? PortalChrome.tabInkActive : PortalChrome.tabInk)
+            titleLabel.textColor = ink
+            iconView.tintColor = ink
+            if !isDragging {
+                let share: CGFloat = active ? PortalChrome.tabSelected
+                    : isHighlighted ? PortalChrome.pressed(dark: dark) : hovered ? PortalChrome.tabHover : 0
+                bg.backgroundColor = share == 0 ? .clear : HQPalette.label.withAlphaComponent(share)
+                bg.layer.borderWidth = 0
+                bg.layer.shadowOpacity = 0
+                bg.layer.shadowPath = nil
+                return
+            }
+            // A tab being dragged is the app's own state: the card a skin draws for it, below.
+        }
+        let customSkin = !set.usesDefaultNeutrals
         if isDragging {
             bg.backgroundColor = customSkin
                 ? HQPalette.card.withAlphaComponent(dark ? 0.94 : 0.96)

@@ -76,8 +76,9 @@ final class ModelChip: UIControl {
         addInteraction(UILargeContentViewerInteraction())
         addTarget(self, action: #selector(tapped), for: .touchUpInside)
         // [mac] Feel list B: the bubble is wider than the app's hover reaches (72 pt); its own capsule, lit.
-        // [Mac AAA 2026-11-17] Q21: a pill, so the Desktop Look's 4 pt box (`MacHover.Shape.pill`).
-        PointerEffects.surface(self, pill: true, above: fill)
+        // [Mac AAA 2026-11-17] Q21: a pill, so the Desktop Look's pill corner, [portal] and the desktop's 8 pt model
+        // pill in Portal (`MacHover.Shape.modelPill`).
+        PointerEffects.surface(self, modelPill: true, above: fill)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (chip: ModelChip, _) in
             chip.relabel()
             chip.setNeedsLayout()   // Q21: the fill's corners follow the look
@@ -112,8 +113,9 @@ final class ModelChip: UIControl {
         plainFill.isHidden = !plain || DeviceWord.isMac
         if !plainFill.isHidden {
             plainFill.frame = bounds
-            // [Mac AAA 2026-11-17] Q21, owner: the Desktop Look's 4 pt box, not a pill (`HQShape.radius`), as its hover.
-            plainFill.layer.cornerRadius = HQShape.radius(bounds.height / 2, .capsule)
+            // [Mac AAA 2026-11-17] Q21, owner: the Desktop Look's box corner, not a round pill (`HQShape.radius`), as
+            // its hover; [portal] the desktop's 8 pt model pill in Portal.
+            plainFill.layer.cornerRadius = HQShape.radius(bounds.height / 2, .pill)
             plainFill.layer.cornerCurve = .continuous
             plainFill.backgroundColor = ChatPalette.fill3
         }

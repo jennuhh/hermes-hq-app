@@ -248,7 +248,7 @@ struct TileVersionsView: View {
             } else if let problem = model.problem {
                 Section {
                     VStack(alignment: .leading, spacing: dp(8)) {
-                        Text("Couldn’t Read This Tile’s Versions").font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                        Text("Couldn’t Read This Tile’s Versions").font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                         Text(problem).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                         Button("Try Again") { model.load() }
                             .font(Font.hq(.subheadline))
@@ -316,11 +316,11 @@ private struct TileVersionRow: View {
                     VStack(alignment: .leading, spacing: dp(2)) {
                         HStack(spacing: dp(6)) {
                             Text(version.title)
-                                .font(Font.hq(.subheadline).weight(.semibold))
+                                .font(Font.hq(.subheadline, weight: .semibold))
                                 .foregroundStyle(Color.hqLabel)
                             if current {
                                 Text("Current")
-                                    .font(Font.hq(.caption2).weight(.semibold))
+                                    .font(Font.hq(.caption2, weight: .semibold))
                                     .foregroundStyle(Color.hqTintText)
                                     .padding(.horizontal, dp(6))
                                     .padding(.vertical, dp(2))
@@ -354,7 +354,7 @@ private struct TileVersionRow: View {
                         .hqBorderedButtonStyle(prominent: false)
                         .buttonBorderShape(.capsule)
                         .controlSize(.small)
-                        .font(Font.hq(.footnote).weight(.medium))
+                        .font(Font.hq(.footnote, weight: .medium))
                         .disabled(model.rolling != nil)
                         .accessibilityLabel("\(model.verb(version)) to \(version.title)")
                         .accessibilityIdentifier("tile.version.rollback.\(version.number)")

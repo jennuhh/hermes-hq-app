@@ -147,7 +147,7 @@ struct QuickTileFace: View {
             ProgressView().controlSize(.small)
         } else if let feedback {
             Image(systemName: feedback.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(feedback.ok ? Color.hqGreen : Color.hqRed)
                 .accessibilityHidden(true)
         } else if let badge {

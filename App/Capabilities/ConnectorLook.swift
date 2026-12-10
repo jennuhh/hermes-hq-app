@@ -80,7 +80,7 @@ struct ConnectorStateBadge: View {
 
     var body: some View {
         let tint = tone == .quiet || tone == .busy ? Color.hqLabel2 : tone.dot
-        Text(words).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(tint)
+        Text(words).font(Font.hq(.caption, weight: .semibold)).foregroundStyle(tint)
             .padding(.horizontal, dp(8)).padding(.vertical, dp(2))
             .background(tint.opacity(0.12), in: Capsule())
     }
@@ -105,7 +105,7 @@ struct ConnectorHeader<Logo: View>: View {
                 HStack(alignment: .center, spacing: dp(14)) {
                     logo()
                     VStack(alignment: .leading, spacing: dp(6)) {
-                        Text(title).font(Font.hq(.title3).weight(.hqBold)).foregroundStyle(Color.hqLabel)
+                        Text(title).font(Font.hq(.title3, weight: .hqBold)).foregroundStyle(Color.hqLabel)
                             .fixedSize(horizontal: false, vertical: true)
                         if state != nil || kind != nil {
                             // A long kind goes under the badge rather than squeezing it.

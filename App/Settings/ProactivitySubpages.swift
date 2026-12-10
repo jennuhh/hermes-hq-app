@@ -728,9 +728,9 @@ struct ProactivityGuidancePage: View {
                 } label: {
                     HStack(spacing: dp(4)) {
                         Image(systemName: added ? "checkmark" : "plus")
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                         Text(starter)
-                            .font(Font.hq(.footnote).weight(.medium))
+                            .font(Font.hq(.footnote, weight: .medium))
                     }
                     .foregroundStyle(added ? Color.hqLabel2 : Color.hqTintText)
                     .padding(.horizontal, dp(10))

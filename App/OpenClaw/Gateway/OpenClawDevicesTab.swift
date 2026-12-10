@@ -322,7 +322,7 @@ private struct OpenClawDeviceTile: View {
 private struct OpenClawDeviceMenuMark: View {
     var body: some View {
         Image(systemName: "ellipsis")
-            .font(Font.hq(.subheadline).weight(.semibold))
+            .font(Font.hq(.subheadline, weight: .semibold))
             .foregroundStyle(Color.hqLabel2)
             .frame(width: dp(32), height: dp(32))
             .contentShape(Rectangle())
@@ -354,7 +354,7 @@ private struct OpenClawPendingDeviceRow: View {
             VStack(alignment: .leading, spacing: dp(4)) {
                 OCChipFlow {
                     Text(request.displayName)
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     OCChip("Pending approval", tone: .warn, dot: true)
                 }
@@ -412,7 +412,7 @@ private struct OpenClawGatewayDeviceRow: View {
                 // The actions sit on the name's line only, so the facts line and the bars take the row's full width.
                 HStack(alignment: .top, spacing: dp(8)) {
                     OCChipFlow {
-                        Text(name).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                        Text(name).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                         OCChip("gateway", tone: .accent, dot: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -533,7 +533,7 @@ private struct OpenClawDeviceRow: View {
     private var heading: some View {
         OCChipFlow {
             Text(entry.name)
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
             if entry.connected {
                 OCChip("connected", tone: .ok, dot: true)

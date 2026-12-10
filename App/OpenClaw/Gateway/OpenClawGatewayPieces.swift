@@ -101,7 +101,7 @@ struct OpenClawGatewayHead<Actions: View>: View {
         HStack(alignment: .top, spacing: dp(12)) {
             VStack(alignment: .leading, spacing: dp(2)) {
                 Text(title)
-                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2).weight(.semibold))
+                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .accessibilityAddTraits(.isHeader)
                 if let line {

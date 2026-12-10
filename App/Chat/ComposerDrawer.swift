@@ -810,7 +810,7 @@ final class ComposerDrawerCell: UITableViewCell {
         let titleFont: UIFont
         switch face {
         case .command: titleFont = HQFont.face(size: body.pointSize, weight: .semibold, family: ThemeTable.current.state.desktopLook
-                                                   ? ThemeTable.current.state.skin.sansFamily : nil)
+                                                   ? ThemeTable.current.state.effectiveSansFamily : nil)
         case .ref: titleFont = HQFont.monoFace(ofSize: body.pointSize)
         case .plain: titleFont = body
         }

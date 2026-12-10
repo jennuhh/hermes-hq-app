@@ -386,7 +386,7 @@ struct OpenClawConfigNodeEditor: View {
             HStack(alignment: .center, spacing: dp(12)) {
                 OpenClawConfigRowNames(title: field.title, help: field.help, strong: true)
                 Image(systemName: "chevron.right")
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .foregroundStyle(Color.hqLabel3)
                     .rotationEffect(.degrees(open ? 90 : 0))
                     .accessibilityHidden(true)

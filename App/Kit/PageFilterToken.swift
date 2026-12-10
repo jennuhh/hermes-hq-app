@@ -16,7 +16,7 @@ struct PageFilterToken: View {
             Button(action: clear) {
                 HStack(spacing: dp(6)) {
                     // [sessions-m9] At the largest text sizes a long token ("Needs Input") shrinks a little before it is cut.
-                    Text(text).font(Font.hq(.subheadline).weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+                    Text(text).font(Font.hq(.subheadline, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
                     Image(systemName: "xmark.circle.fill").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 }
             }

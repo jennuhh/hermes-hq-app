@@ -173,7 +173,7 @@ private struct OCWorktreesCreateRows: View {
 
     private var suggestionsMark: some View {
         Image(systemName: "chevron.up.chevron.down")
-            .font(Font.hq(.caption).weight(.semibold))
+            .font(Font.hq(.caption, weight: .semibold))
             .foregroundStyle(Color.hqLabel2)
             .frame(width: dp(30), height: dp(30))
             .contentShape(Rectangle())
@@ -238,7 +238,7 @@ private struct OCWorktreeRow: View {
 
     private var name: some View {
         Text(record.name)
-            .font(Font.hq(.subheadline).weight(.semibold))
+            .font(Font.hq(.subheadline, weight: .semibold))
             .foregroundStyle(record.isRemoved ? Color.hqLabel2 : Color.hqLabel)
             .lineLimit(1)
     }
@@ -365,7 +365,7 @@ private struct OCWorktreesProjects: View {
         HStack(alignment: .center, spacing: dp(10)) {
             VStack(alignment: .leading, spacing: dp(2)) {
                 Text(title)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
                 Text(subtitle)

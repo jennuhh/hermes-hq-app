@@ -718,7 +718,7 @@ struct OpenClawInitialFace: View {
                 .accessibilityHidden(true)
         } else {
             Text(String(trimmed.prefix(1)).uppercased())
-                .font(Font.hq(.caption2).weight(.semibold))
+                .font(Font.hq(.caption2, weight: .semibold))
                 .foregroundStyle(OCColor.accentText)
                 .frame(width: dp(diameter), height: dp(diameter))
                 .background(OCColor.accent.opacity(0.18), in: Circle())
@@ -981,7 +981,7 @@ private struct OpenClawActivitySessionsTab: View {
                     .foregroundStyle(Color.hqLabel)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right")
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .foregroundStyle(Color.hqLabel3)
                     .rotationEffect(.degrees(open ? 90 : 0))
                     .accessibilityHidden(true)
@@ -1036,7 +1036,7 @@ private struct OpenClawActivityPulseCard: View {
                     .foregroundStyle(Color.hqLabel2)
                     .accessibilityHidden(true)
                 Text(model.feedRange.long)
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                 Spacer(minLength: 0)
                 if wide { stats }
@@ -1146,7 +1146,7 @@ private struct OpenClawActivitySessionCard: View {
     private var titleLine: some View {
         HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
             Text(row.title)
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
@@ -1272,7 +1272,7 @@ private struct OpenClawActivityEntryRow<Footer: View>: View {
     private var failed: Bool { OpenClawActivityWords.tone(status) == .bad }
 
     private var titleFont: Font {
-        monoTitle ? Font.hqSystem(.subheadline, design: .monospaced).weight(.semibold) : Font.hq(.subheadline).weight(.semibold)
+        monoTitle ? Font.hqSystem(.subheadline, design: .monospaced).weight(.semibold) : Font.hq(.subheadline, weight: .semibold)
     }
 
     var body: some View {
@@ -1692,7 +1692,7 @@ private struct OpenClawActivityTasksTab: View {
                 OpenClawInitialFace(name: suggestion.agentId ?? suggestion.title, bot: suggestion.agentId != nil)
                 VStack(alignment: .leading, spacing: dp(4)) {
                     Text(suggestion.title)
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .fixedSize(horizontal: false, vertical: true)
                     if !suggestion.tldr.isEmpty {
@@ -1866,7 +1866,7 @@ private struct OpenClawActivityArtifactCard: View {
                 .background(OCColor.inset, in: RoundedRectangle(cornerRadius: dp(8), style: .continuous))
                 .accessibilityHidden(true)
             Text(artifact.filename ?? artifact.title)
-                .font(Font.hq(.footnote).weight(.semibold))
+                .font(Font.hq(.footnote, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -2157,7 +2157,7 @@ private struct OpenClawLabsFeatureRow: View {
         HStack(alignment: .top, spacing: dp(12)) {
             VStack(alignment: .leading, spacing: dp(4)) {
                 Text(title)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                 // "Documentation" runs on at the end of the explanation, as on the web page.
                 Text(explanation)
@@ -2202,7 +2202,7 @@ private struct OpenClawLabsExecutorRow: View {
     private var words: some View {
         VStack(alignment: .leading, spacing: dp(4)) {
             Text("Code Mode executor")
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
             Text(Self.explanation)
                 .font(Font.hq(.footnote))
@@ -2230,7 +2230,7 @@ private struct OpenClawLabsExecutorRow: View {
                     Text(pick).lineLimit(1)
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.down")
-                        .font(Font.hq(.caption).weight(.semibold))
+                        .font(Font.hq(.caption, weight: .semibold))
                         .foregroundStyle(Color.hqLabel2)
                         .accessibilityHidden(true)
                 }

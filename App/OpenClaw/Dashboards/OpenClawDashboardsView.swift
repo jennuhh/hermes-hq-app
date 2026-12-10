@@ -705,7 +705,7 @@ struct OpenClawDashboardsView: View {
     private var countBadge: some View {
         HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
             Text(model.sessions.count.formatted())
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(Color.hqLabel)
             OCLabel(model.sessions.count == 1 ? "dashboard" : "dashboards")
@@ -851,7 +851,7 @@ private struct OpenClawDashboardGalleryCard: View {
             VStack(alignment: .leading, spacing: dp(6)) {
                 HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                     Text(session.title)
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -881,7 +881,7 @@ private struct OpenClawDashboardGalleryCard: View {
                     .foregroundStyle(Color.hqLabel2)
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.up.right")
-                    .font(Font.hq(.caption).weight(.semibold))
+                    .font(Font.hq(.caption, weight: .semibold))
                     .foregroundStyle(Color.hqLabel3)
                     .accessibilityHidden(true)
             }
@@ -898,7 +898,7 @@ private struct OpenClawDashboardGalleryCard: View {
         if let preview {
             VStack(alignment: .leading, spacing: dp(6)) {
                 Text(preview.title.isEmpty ? session.title : preview.title)
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
                 if !preview.text.isEmpty {
@@ -946,7 +946,7 @@ extension OpenClawDashboardGalleryCard {
                 .foregroundStyle(Color.hqLabel2)
                 .lineLimit(1)
             Text(value)
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(1)
@@ -984,7 +984,7 @@ private struct OpenClawFillMenuLabel: View {
             Text(text).lineLimit(1)
             Spacer(minLength: 0)
             Image(systemName: "chevron.up.chevron.down")
-                .font(Font.hq(.caption2).weight(.semibold))
+                .font(Font.hq(.caption2, weight: .semibold))
                 .foregroundStyle(Color.hqLabel3)
                 .accessibilityHidden(true)
         }
@@ -1244,7 +1244,7 @@ private struct OpenClawDashboardIcon: View {
 
     var body: some View {
         Image(systemName: systemName)
-            .font(Font.hq(.subheadline).weight(.semibold))
+            .font(Font.hq(.subheadline, weight: .semibold))
             .foregroundStyle(Color.hqLabel)
             .frame(width: dp(DeviceWord.isMac ? 28 : 34), height: dp(DeviceWord.isMac ? 28 : 34))
             .contentShape(Rectangle())
@@ -1267,7 +1267,7 @@ private struct OpenClawDashboardTabStrip: View {
                     if model.canWriteBoard {
                         Button { model.showNewTabSheet = true } label: {
                             Image(systemName: "plus")
-                                .font(Font.hq(.subheadline).weight(.semibold))
+                                .font(Font.hq(.subheadline, weight: .semibold))
                                 .foregroundStyle(Color.hqLabel2)
                                 .frame(width: dp(32), height: dp(32))
                                 .contentShape(Rectangle())
@@ -1323,7 +1323,7 @@ private struct OpenClawDashboardTabStrip: View {
     }
 
     @ViewBuilder private func tabLabel(_ title: String, chosen: Bool, look: Bool) -> some View {
-        let words = Text(title).font(Font.hq(.subheadline).weight(chosen ? .semibold : .regular)).lineLimit(1)
+        let words = Text(title).font(Font.hq(.subheadline, weight: chosen ? .semibold : .regular)).lineLimit(1)
         if look {
             words
                 .foregroundStyle(chosen ? Color.hqLabel : Color.hqLabel2)
@@ -1436,7 +1436,7 @@ private struct OpenClawDashboardWidgetCard: View {
         return OCCard {
             HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 Text(widget.title)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if widget.grantState == "rejected" {
@@ -1508,7 +1508,7 @@ private struct OpenClawDashboardWidgetCard: View {
                     .foregroundStyle(Color.hqOrange)
                     .accessibilityHidden(true)
                 Text("\(widget.title) wants access")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 OCChip("Waiting", tone: .warn)
@@ -1548,7 +1548,7 @@ private struct OpenClawDashboardWidgetCard: View {
         if hasMenuItems {
             Menu { menuItems } label: {
                 Image(systemName: "ellipsis")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel2)
                     .frame(width: dp(28), height: dp(24))
                     .contentShape(Rectangle())
@@ -1601,7 +1601,7 @@ private struct OpenClawDashboardProgressCard: View {
         OCCard {
             HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 Text("Session progress")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
@@ -1660,7 +1660,7 @@ private struct OpenClawDashboardProgressCard: View {
                 .foregroundStyle(done ? Color.hqGreen : (now ? Color.hqTintText : Color.hqLabel3))
                 .accessibilityHidden(true)
             Text(step.step)
-                .font(Font.hq(.footnote).weight(now ? .semibold : .regular))
+                .font(Font.hq(.footnote, weight: now ? .semibold : .regular))
                 .foregroundStyle(done || now ? Color.hqLabel : Color.hqLabel2)
                 .fixedSize(horizontal: false, vertical: true)
         }

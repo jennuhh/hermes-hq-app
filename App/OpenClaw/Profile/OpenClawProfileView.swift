@@ -973,7 +973,7 @@ struct OpenClawProfileActivityView: View {
             VStack(spacing: dp(8)) {
                 ProfileAvatar(image: model.avatarImage, name: shownName, side: 64, ring: true)
                 Text(shownName)
-                    .font(Font.hq(.title3).weight(.semibold))
+                    .font(Font.hq(.title3, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .multilineTextAlignment(.center)
                 roleBadge
@@ -989,7 +989,7 @@ struct OpenClawProfileActivityView: View {
         let role = model.effectiveRole.isEmpty ? "OpenClaw" : model.effectiveRole
         if OCLook.on {
             Text(role.uppercased())
-                .font(Font.hq(.caption2).weight(.semibold))
+                .font(Font.hq(.caption2, weight: .semibold))
                 .tracking(0.9)
                 .lineLimit(1)
                 .foregroundStyle(OCColor.accentText)
@@ -1479,7 +1479,7 @@ struct OpenClawProfileActivityView: View {
         Button { Task { await model.downloadArtifact(artifact) } } label: {
             OCRow(artifact.title, subtitle: artifactFacts(artifact), trailing: {
                 Label("Download", systemImage: "arrow.down.to.line")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(OCColor.accentText)
                     .labelStyle(.titleAndIcon)
             })
@@ -1747,7 +1747,7 @@ private struct OpenClawAdminUsersSheet: View {
             } trailing: {
                 if picked {
                     Image(systemName: "checkmark")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(OCColor.accentText)
                         .accessibilityHidden(true)
                 }
@@ -1918,7 +1918,7 @@ private struct ProfileAvatar: View {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Text(String(Self.initials(name).prefix(1)))
-                    .font(Font.hq(side > 48 ? .title2 : .footnote).weight(.semibold))
+                    .font(Font.hq(side > 48 ? .title2 : .footnote, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(OCColor.accent.opacity(0.12))
@@ -1996,7 +1996,7 @@ private struct ProfileFoldHead: View {
         } label: {
             HStack(spacing: dp(8)) {
                 Image(systemName: "chevron.right")
-                    .font(Font.hq(.caption).weight(.semibold))
+                    .font(Font.hq(.caption, weight: .semibold))
                     .foregroundStyle(Color.hqLabel3)
                     .rotationEffect(.degrees(isOpen ? 90 : 0))
                     .accessibilityHidden(true)

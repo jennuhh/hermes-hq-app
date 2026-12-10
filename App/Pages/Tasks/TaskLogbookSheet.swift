@@ -88,7 +88,7 @@ struct TaskLogbookView: View {
                 Task { if await !store.setDone(task.id, false) { PagesHaptics.error() } }
             } label: {
                 Image(systemName: "checkmark.circle.fill")
-                    .font(Font.hq(.title3).weight(.light))
+                    .font(Font.hq(.title3, weight: .light))
                     .foregroundStyle(Color.hqTint)
                     .contentShape(Rectangle().inset(by: -8))
             }

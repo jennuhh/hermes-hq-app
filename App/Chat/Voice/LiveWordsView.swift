@@ -155,8 +155,9 @@ final class LiveWordsView: UIView, UITextViewDelegate {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// Italics of `font` (the face itself where it has none).
+    /// Italics of `font` (the face itself where it has none; [portal] Mona Sans slanted, which has none).
     private static func italic(_ font: UIFont) -> UIFont {
+        if let slanted = HQFont.portalItalic(font) { return slanted }
         let traits = font.fontDescriptor.symbolicTraits.union(.traitItalic)
         guard let descriptor = font.fontDescriptor.withSymbolicTraits(traits) else { return font }
         return UIFont(descriptor: descriptor, size: font.pointSize)

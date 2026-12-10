@@ -1048,14 +1048,14 @@ struct HermesUpdateView: View {
             .frame(height: symbolSize + 4)
             .accessibilityHidden(true)
             Text(update.headline)
-                .font(Font.hq(.title2).weight(.hqBold))
+                .font(Font.hq(.title2, weight: .hqBold))
                 .foregroundStyle(Color.hqLabel)
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("hermes-update.headline")
             // Which machine this is, so a gateway is never taken for a Nous agent (or the other way round).
             Label(update.place, systemImage: update.kind == .cloud ? "cloud" : "server.rack")
-                .font(Font.hq(.footnote).weight(.medium))
+                .font(Font.hq(.footnote, weight: .medium))
                 .foregroundStyle(Color(uiColor: HQPalette.glassInk2))
                 .multilineTextAlignment(.center)
                 .accessibilityIdentifier("hermes-update.place")
@@ -1098,7 +1098,7 @@ struct HermesUpdateView: View {
             // one line left under Update at larger text sizes.
             let more = update.commits.count > shown.count
             Text(more && UpdateSheetFit.on ? "What’s New · \(shown.count) of \(update.commits.count)" : "What’s New")
-                .font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color(uiColor: HQPalette.glassInk2))
+                .font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color(uiColor: HQPalette.glassInk2))
         } footer: {
             if update.commits.count > shown.count && !UpdateSheetFit.on {
                 Text("And \(update.commits.count - shown.count) more.").font(Font.hq(.footnote)).foregroundStyle(Color(uiColor: HQPalette.glassInk2))

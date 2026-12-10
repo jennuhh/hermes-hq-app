@@ -474,7 +474,7 @@ struct OpenClawSecretsView: View {
         return HStack(alignment: .center, spacing: dp(6)) {
             OCLabel("Secrets")
             Text(count.formatted())
-                .font(Font.hq(.caption2).weight(.semibold))
+                .font(Font.hq(.caption2, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(Color.hqLabel2)
                 .padding(.horizontal, dp(6))
@@ -594,7 +594,7 @@ struct OpenClawSecretsView: View {
             Image(systemName: OpenClawSecretsModel.accessSymbol(entry.kind)).accessibilityHidden(true)
             Text(name).lineLimit(1)
             Image(systemName: look ? "chevron.down" : "chevron.up.chevron.down")
-                .font(Font.hq(.caption2).weight(.semibold))
+                .font(Font.hq(.caption2, weight: .semibold))
                 .foregroundStyle(warn ? ink.opacity(0.68) : Color.hqLabel3)
                 .accessibilityHidden(true)
         }
@@ -767,7 +767,7 @@ private struct OpenClawSecretAccessNote: View {
                     .foregroundStyle(Color.hqLabel)
                     .accessibilityHidden(true)
                 Text(OpenClawSecretsModel.accessName(kind))
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                 if kind == "env" { OCChip("High risk", tone: .warn) }
             }
@@ -831,7 +831,7 @@ struct OpenClawSecretEditorSheet: View {
 
     private var accessModes: some View {
         VStack(alignment: .leading, spacing: dp(8)) {
-            Text("Access mode").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel)
+            Text("Access mode").font(Font.hq(.footnote, weight: .medium)).foregroundStyle(Color.hqLabel)
             modeCard("secret", hint: "Hidden after save and inert unless referenced by a SecretRef or used through destination-bound Gateway egress. Never directly readable.")
             modeCard("env", hint: "Visible to admins and plaintext to Gateway-hosted agent commands. Applies from the next run.")
         }
@@ -852,7 +852,7 @@ struct OpenClawSecretEditorSheet: View {
                 VStack(alignment: .leading, spacing: dp(4)) {
                     HStack(spacing: dp(8)) {
                         Text(OpenClawSecretsModel.accessName(kind))
-                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .font(Font.hq(.subheadline, weight: .semibold))
                             .foregroundStyle(Color.hqLabel)
                         if kind == "env" { OCChip("High risk", tone: .warn) }
                     }
@@ -1037,7 +1037,7 @@ struct OpenClawSecretsBulkSheet: View {
         return VStack(alignment: .leading, spacing: dp(10)) {
             HStack(alignment: .center, spacing: dp(8)) {
                 Text(entries.count == 1 ? "1 entry" : "\(entries.count) entries")
-                    .font(Font.hq(.footnote).weight(.medium))
+                    .font(Font.hq(.footnote, weight: .medium))
                     .foregroundStyle(Color.hqLabel)
                 Spacer(minLength: 0)
                 if protected > 0 {

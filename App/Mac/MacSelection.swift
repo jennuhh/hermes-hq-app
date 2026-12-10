@@ -87,10 +87,15 @@ import UIKit
 
     /// Quiet list selection pill: calm neutral active wash on default skins (matching Sand's 8–9% ink), or a
     /// restrained low-chroma tint when the user picked an explicit bot/message colour or custom skin.
+    /// [portal] Portal's is the desktop app's neutral selection, a tenth of its ink under Nous and Hermes Portal alike
+    /// (`PortalChrome.rowSelected`); a colour the person picked still tints the row.
     nonisolated static let accent = UIColor { @Sendable traits in
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
         let dark = traits.userInterfaceStyle == .dark
         let tokens = set.tokens(dark: dark)
+        if set.isPortalDesktop, tokens.rowAccent == nil {
+            return HQPalette.label.resolvedColor(with: traits).withAlphaComponent(PortalChrome.rowSelected)
+        }
         if set.isDefaultSkin, tokens.rowAccent == nil {
             return HQPalette.label.resolvedColor(with: traits).withAlphaComponent(dark ? 0.095 : 0.08)
         }
@@ -154,14 +159,14 @@ import UIKit
             guard let fill else { return background }
             let mark = MarkView()
             mark.box.backgroundColor = fill
-            mark.box.layer.cornerRadius = DesktopRows.radius
+            mark.box.layer.cornerRadius = DesktopRows.groupRadius
             mark.box.layer.maskedCorners = cardCorners(of: cell)
             mark.inset = .zero
             background.customView = mark
             // [mac] Stress test 2026-10-28 round 7: the inset-grouped list clipped the mark to its own card radius (a
             // ~14 pt capsule on the one-row Settings card) inside the look's 4 pt outline, leaving slivers at every
             // corner. The background takes the outline's radius, so the list's clip and the mark's corners match it.
-            background.cornerRadius = DesktopRows.radius
+            background.cornerRadius = DesktopRows.groupRadius
             return background
         }
         var background = cell.defaultBackgroundConfiguration()
@@ -221,7 +226,7 @@ import UIKit
     /// turn (`MacCardRounder.fit()`), avoiding N separate `DispatchQueue.main.async` blocks per scroll frame.
     static func fitCardCornersNow(_ cell: UICollectionViewCell, bare: Bool = false, at path: IndexPath? = nil, iosLook: Bool = false) {
         guard Theme.isDesktop != iosLook, cell.window != nil else { return }
-        let cardRadius = iosLook ? MacCardRounder.radius : DesktopRows.radius
+        let cardRadius = iosLook ? MacCardRounder.radius : DesktopRows.groupRadius
         let isBare = bare || (iosLook && (cell as? UICollectionViewListCell).map(SkinListCards.isBareRow) ?? false)
         let corners: CACornerMask
         if isBare { corners = [] } else if let found = cardCornersIfKnown(of: cell, at: path) { corners = found } else { return }
@@ -246,7 +251,7 @@ import UIKit
                                             bottomLeftRadius: radius(.layerMinXMaxYCorner), bottomRightRadius: radius(.layerMaxXMaxYCorner))
     }
 
-    static func fitCardCorners(_ cell: UICollectionViewCell, bare: Bool = false, at path: IndexPath? = nil, cardRadius: CGFloat = DesktopRows.radius) {
+    static func fitCardCorners(_ cell: UICollectionViewCell, bare: Bool = false, at path: IndexPath? = nil, cardRadius: CGFloat = DesktopRows.groupRadius) {
         let corners: CACornerMask
         if bare { corners = [] } else if let found = cardCornersIfKnown(of: cell, at: path) { corners = found } else { return }
         func want(_ corner: CACornerMask) -> CGFloat { corners.contains(corner) ? cardRadius : 0 }

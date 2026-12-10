@@ -619,6 +619,7 @@ extension HQToast: UIGestureRecognizerDelegate {
 
 private extension UIFont {
     func withWeight(_ weight: UIFont.Weight) -> UIFont {
+        if let made = HQFont.portalWeighted(self, weight) { return made }   // [portal] Mona Sans, by its axis
         let descriptor = fontDescriptor.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: weight]])
         return UIFont(descriptor: descriptor, size: pointSize)
     }

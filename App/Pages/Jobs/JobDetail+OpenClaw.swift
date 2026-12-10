@@ -181,7 +181,7 @@ struct OpenClawJobPage: View {
             HStack(alignment: .center, spacing: dp(10)) {
                 HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                     Text(store.title(job))
-                        .font(Font.hq(DeviceWord.isMac ? .title3 : .title2).weight(.semibold))
+                        .font(Font.hq(DeviceWord.isMac ? .title3 : .title2, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
@@ -789,7 +789,7 @@ struct OpenClawCronRunTranscriptSheet: View {
                 ForEach(model.messages) { msg in
                     VStack(alignment: .leading, spacing: dp(4)) {
                         Text(msg.role.capitalized)
-                            .font(Font.hq(.caption).weight(.semibold))
+                            .font(Font.hq(.caption, weight: .semibold))
                             .foregroundStyle(msg.role == "user" ? OCColor.accentText : Color.hqLabel2)
                         Text(msg.text)
                             .font(Font.hq(.subheadline))

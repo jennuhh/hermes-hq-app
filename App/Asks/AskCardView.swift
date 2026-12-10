@@ -90,7 +90,7 @@ nonisolated enum AskCardLayout {
     /// Bold-Text-aware font helper (steps drawn weights only when UIKit has not already bolded them).
     private static func font(_ style: UIFont.TextStyle, _ category: UIContentSizeCategory,
                              weight: UIFont.Weight = .regular, cap: CGFloat? = nil) -> UIFont {
-        let stepped = HQFont.drawn(weight, bold: HQAccessibility.stepsDrawnWeights)
+        let stepped = HQFont.drawnSans(weight)
         return PromptFonts.font(style, category, weight: stepped, cap: cap)
     }
 

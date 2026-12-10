@@ -204,7 +204,7 @@ private struct ChangeTileHeader: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: dp(4)) {
                 Text(model.name)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(2)
                 HStack(spacing: dp(6)) {
@@ -249,7 +249,7 @@ private struct ChangeTileChip: View {
                     .hqSymbolFont(11, weight: .semibold, cap: 18)
                 Text(label).lineLimit(2).multilineTextAlignment(.leading)
             }
-            .font(Font.hq(.footnote).weight(on && !DeviceWord.isMac ? .semibold : .medium))   // [type] Mac: the tick and tint show it
+            .font(Font.hq(.footnote, weight: on && !DeviceWord.isMac ? .semibold : .medium))   // [type] Mac: the tick and tint show it
             .foregroundStyle(on ? Color.hqTintText : Color.hqLabel)
             .padding(.horizontal, dp(10))
             .padding(.vertical, dp(6))
@@ -278,7 +278,7 @@ struct TileChangingVeil: View {
             HStack(spacing: dp(6)) {
                 ProgressView().controlSize(.mini)
                 Text(words)
-                    .font(Font.hq(.caption).weight(.semibold))
+                    .font(Font.hq(.caption, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
             }

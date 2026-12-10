@@ -199,7 +199,7 @@ struct ProfileDetailView: View {
                     HeadImage(raw: model.bot(row)?.head, profile: row.name, size: dp(56))
                         .accessibilityHidden(true)
                     Text(model.title(row))
-                        .font(Font.hq(.title3).weight(.semibold))
+                        .font(Font.hq(.title3, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -362,7 +362,7 @@ struct ProfileDetailView: View {
         VStack(alignment: .leading, spacing: dp(4)) {
             Text("Folder").foregroundStyle(Color.hqLabel)
             Text(path)
-                .font(Font.hq(.footnote).monospaced())
+                .font(Font.hqMono(.footnote))
                 .foregroundStyle(Color.hqLabel2)
                 .lineLimit(4)
                 .truncationMode(.middle)

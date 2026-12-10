@@ -682,9 +682,11 @@ nonisolated private struct BlockBuilder {
             joined.append(piece)
         }
         if alert == nil {
-            // Quotes read secondary and italic.
+            // Quotes read secondary and italic. [portal] Upright in Portal: the redesigned desktop app sets its quotes
+            // `font-style: normal` behind their bar (components/assistant-ui/thread/redesign.css:820-826).
+            let upright = ThemeTable.current.state.isPortalDesktop
             joined.enumerateAttribute(.font, in: NSRange(location: 0, length: joined.length)) { value, range, _ in
-                guard let f = value as? UIFont, !f.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) else { return }
+                guard !upright, let f = value as? UIFont, !f.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) else { return }
                 if let d = f.fontDescriptor.withSymbolicTraits(f.fontDescriptor.symbolicTraits.union(.traitItalic)) {
                     joined.addAttribute(.font, value: UIFont(descriptor: d, size: f.pointSize), range: range)
                 }
@@ -1085,10 +1087,14 @@ nonisolated private struct BlockBuilder {
             let weight = (font.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any])?[.weight] as? CGFloat ?? 0
             // [type] Calm emphasis: matches `ChatStyle.bodyBold` (medium on Mac, semibold on iOS).
             let targetWeight: UIFont.Weight = DeviceWord.isMac ? .medium : .semibold
-            if ctx.bold && weight < targetWeight.rawValue { font = ChatStyle.weighted(font, targetWeight) }
+            // [portal] Mona Sans is compared on its own axis: its regular is 500, which reads as medium by its trait.
+            let lighter = HQFont.portalWeight(of: font).map { $0 < HQFont.portalWeight(targetWeight) } ?? (weight < targetWeight.rawValue)
+            if ctx.bold && lighter { font = ChatStyle.weighted(font, targetWeight) }
             var traits = font.fontDescriptor.symbolicTraits
             if ctx.italic { traits.insert(.traitItalic) }
-            if traits != font.fontDescriptor.symbolicTraits, let d = font.fontDescriptor.withSymbolicTraits(traits) {
+            if ctx.italic, let slanted = HQFont.portalItalic(font) {
+                font = slanted   // [portal] Mona Sans has no italic face
+            } else if traits != font.fontDescriptor.symbolicTraits, let d = font.fontDescriptor.withSymbolicTraits(traits) {
                 font = UIFont(descriptor: d, size: font.pointSize)
             }
         }

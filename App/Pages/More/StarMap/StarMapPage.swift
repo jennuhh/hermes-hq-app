@@ -248,7 +248,7 @@ struct StarMapNodeSheet: View {
             VStack(alignment: .leading, spacing: dp(16)) {
                 HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                     Text(node.label)
-                        .font(Font.hq(.title3).weight(.semibold))
+                        .font(Font.hq(.title3, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -259,7 +259,7 @@ struct StarMapNodeSheet: View {
                     if DeviceWord.isMac {
                         Button { dismiss() } label: {
                             Text("Done")
-                                .font(Font.hq(.body).weight(.semibold))
+                                .font(Font.hq(.body, weight: .semibold))
                                 .foregroundStyle(Color.accentColor)
                                 .padding(.horizontal, dp(8)).padding(.vertical, dp(4))
                                 .contentShape(Rectangle())
@@ -289,7 +289,7 @@ struct StarMapNodeSheet: View {
                         PagesFlowLayout(spacing: dp(6), lineSpacing: 6) {
                             ForEach(tags, id: \.self) { tag in
                                 Text(tag)
-                                    .font(Font.hq(.footnote).weight(.medium))
+                                    .font(Font.hq(.footnote, weight: .medium))
                                     .foregroundStyle(Color.hqLabel)
                                     .padding(.horizontal, dp(10)).padding(.vertical, dp(4))
                                     .background(Capsule().fill(glass ? Color(uiColor: HQPalette.sheetCard) : Color.hqFill3))

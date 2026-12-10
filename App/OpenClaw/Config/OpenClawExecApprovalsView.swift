@@ -750,7 +750,7 @@ private struct ApprovalsHead: View {
         HStack(alignment: .top, spacing: dp(12)) {
             VStack(alignment: .leading, spacing: dp(4)) {
                 Text("Approvals")
-                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2).weight(.semibold))
+                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .accessibilityAddTraits(.isHeader)
                 Text(line)
@@ -814,7 +814,7 @@ private struct ApprovalsColumnName: View {
     var body: some View {
         let look = OCLook.on
         Text(look ? text.uppercased() : text)
-            .font(Font.hq(.caption2).weight(.semibold))
+            .font(Font.hq(.caption2, weight: .semibold))
             .tracking(look ? 0.8 : 0)
             .foregroundStyle(Color.hqLabel2)
             .lineLimit(1)
@@ -896,7 +896,7 @@ private struct ApprovalsPendingCard: View {
         VStack(alignment: .leading, spacing: dp(10)) {
             HStack(alignment: .center, spacing: dp(8)) {
                 Text(OCLook.on ? eyebrow.uppercased() : eyebrow)
-                    .font(Font.hq(.caption2).weight(.semibold))
+                    .font(Font.hq(.caption2, weight: .semibold))
                     .tracking(OCLook.on ? 0.9 : 0)
                     .foregroundStyle(Color.hqOrange)
                     .accessibilityAddTraits(.isHeader)
@@ -1420,7 +1420,7 @@ private struct ApprovalsGrantsCard: View {
                     let now = state(grant, nowMs: nowMs)
                     VStack(alignment: .leading, spacing: dp(4)) {
                         HStack(alignment: .center, spacing: dp(8)) {
-                            Text(grant.automation ?? "Standing grant").font(Font.hq(.subheadline).weight(.semibold))
+                            Text(grant.automation ?? "Standing grant").font(Font.hq(.subheadline, weight: .semibold))
                                 .foregroundStyle(Color.hqLabel).lineLimit(2)
                             Spacer(minLength: 0)
                             OCChip(now.text, tone: now.tone)

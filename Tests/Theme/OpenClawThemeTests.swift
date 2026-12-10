@@ -109,4 +109,21 @@ private func defaults() -> UserDefaults {
         #expect(hermes.first { $0.id == "app:theme" }?.keywords == SettingsSearch.themeKeywords)
         #expect(openClaw.allSatisfy { !$0.keywords.contains("hermes look") })
     }
+
+    /// [portal] A search on an OpenClaw gateway is run on that side's rows whatever side was saved last, so the Hermes
+    /// side's theme names never find Theme there: "nous portal" matched it once Hermes Portal joined Nous in the list.
+    @Test func aSearchIndexBuiltForOpenClawCarriesNoHermesThemeNames() throws {
+        let index = SettingsSearch.index(side: .openClaw).filter(SettingsSearch.isAvailableOnOpenClaw)
+        let theme = try #require(index.first { $0.id == "app:theme" })
+        #expect(theme.keywords == SettingsSearch.openClawThemeKeywords)
+        #expect(!theme.keywords.contains("nous") && !theme.keywords.contains("hermes portal"))
+        for query in ["nous portal", "hermes portal", "nous"] {
+            #expect(SettingsSearch.results(query, in: [theme]).isEmpty, "\(query)")
+        }
+        #expect(SettingsSearch.results("nous portal", in: index).isEmpty)
+        #expect(SettingsSearch.results("theme", in: index).contains { $0.id == "app:theme" })
+        // The Hermes side still finds its themes by name.
+        let hermes = SettingsSearch.index(side: .hermes)
+        #expect(SettingsSearch.results("hermes portal", in: hermes).contains { $0.id == "app:theme" })
+    }
 }

@@ -263,7 +263,7 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
         // turning Kanban on is what it's for). [mac] Nor Thinking Bar where the Desktop Look hides it (Mac polish #37).
         let isOpenClaw = context.account.isOpenClaw
         let kanbanTabShown = !isOpenClaw && TabOrderPage.kanbanChoice(context.services.account) != nil
-        let settings = SettingsSearch.index().filter {
+        let settings = SettingsSearch.index(side: isOpenClaw ? .openClaw : .current).filter {
             if case .action = $0.target { return false }
             if isOpenClaw && !SettingsSearch.isAvailableOnOpenClaw($0) { return false }
             return ($0.target != .root(SettingsSearch.kanbanTabTarget) || kanbanTabShown) && SettingsRootModel.searchRowShown($0)

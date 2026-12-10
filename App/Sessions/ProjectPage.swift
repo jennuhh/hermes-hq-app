@@ -226,7 +226,7 @@ struct ProjectPageHeader: View {
                         .accessibilityIdentifier("sessions.projectPage.look")
                 }
                 Text(name)
-                    .font(Font.hq(.title3).weight(.bold))
+                    .font(Font.hq(.title3, weight: .bold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
@@ -294,7 +294,7 @@ struct ProjectPageHeader: View {
         } label: {
             HStack(spacing: dp(4)) {
                 Text("Switch")
-                    .font(Font.hq(.caption).weight(.medium))
+                    .font(Font.hq(.caption, weight: .medium))
                 Image(systemName: "chevron.down")
                     .font(.system(size: dp(9), weight: .semibold))   // a11y-font-ok: compact chevron
             }
@@ -381,7 +381,7 @@ struct ProjectPageHeader: View {
                         .resizable().frame(width: dp(14), height: dp(14))
                         .foregroundStyle(Color(uiColor: SessionPRGlyph.color(state)))
                     Text(picked ? "\(count) \(Self.prWord(state))" : "\(count)")
-                        .font(Font.hq(.caption).weight(.medium)).monospacedDigit()
+                        .font(Font.hq(.caption, weight: .medium)).monospacedDigit()
                         .lineLimit(1).fixedSize()
                 }
                 .padding(.horizontal, picked ? dp(8) : dp(4)).frame(minHeight: dp(32))
@@ -426,12 +426,12 @@ struct ProjectPageHeader: View {
                             .accessibilityHidden(true)
                     }
                     Text("\(count)")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(dim ? Color.hqLabel3 : (bucket == .shipped && !picked ? Color.hqLabel2 : Color.hqLabel))
                 }
                 Text(bucket.label)
-                    .font(Font.hq(.caption2).weight(picked ? .semibold : .regular))
+                    .font(Font.hq(.caption2, weight: picked ? .semibold : .regular))
                     .foregroundStyle(picked ? Color.hqLabel : Color.hqLabel2)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
@@ -477,7 +477,7 @@ struct ProjectPageHeader: View {
             Spacer(minLength: 4)
             if let title = health.actionTitle, let onHealthAction {
                 Button(title, action: onHealthAction)
-                    .font(Font.hq(.caption).weight(.semibold))
+                    .font(Font.hq(.caption, weight: .semibold))
                     .foregroundStyle(Color.hqTintText)
                     .buttonStyle(.plain)
                     .fixedSize()
@@ -541,7 +541,7 @@ struct ProjectPageHeader: View {
             HStack(spacing: dp(6)) {
                 mark()
                 Text(words ? "\(count) \(word)" : "\(count)")
-                    .font(Font.hq(.caption).weight(litNow ? .semibold : .medium)).monospacedDigit()
+                    .font(Font.hq(.caption, weight: litNow ? .semibold : .medium)).monospacedDigit()
                     .foregroundStyle(id == "needs" && (count > 0 || litNow) ? Color.hqOrange : Color.hqLabel)
                     .lineLimit(1)
             }

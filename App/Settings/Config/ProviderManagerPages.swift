@@ -697,7 +697,7 @@ private struct ProviderSelectBar: View {
         VStack(spacing: dp(10)) {
             HStack(alignment: .firstTextBaseline) {
                 Text(chosen.isEmpty ? "Select Providers" : "\(chosen.count) Selected")
-                    .font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel).monospacedDigit()
+                    .font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel).monospacedDigit()
                     .accessibilityIdentifier("providers.select-count")
                 Spacer(minLength: 8)
                 Button(all ? "Deselect All" : "Select All") {
@@ -735,7 +735,7 @@ private struct ProviderSelectBar: View {
     }
 
     private func label(_ text: String) -> some View {
-        Text(text).font(Font.hq(.subheadline).weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+        Text(text).font(Font.hq(.subheadline, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity).frame(height: HQFont.scaled(30))
     }
 }

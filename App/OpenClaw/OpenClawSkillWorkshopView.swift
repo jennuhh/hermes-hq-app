@@ -679,7 +679,7 @@ private struct OCWorkshopLearningCard: View {
     var body: some View {
         OCCard {
             Text("Turn on self-learning")
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
             OCHint("OpenClaw learns from completed work and improves reusable skills in the background. Reviews use your configured model.")
             OCFlowLayout(spacing: dp(8)) {
@@ -1043,7 +1043,7 @@ private struct OCWorkshopSkillsPanel: View {
                             Spacer(minLength: 0)
                             if !wide {
                                 Image(systemName: "chevron.right")
-                                    .font(Font.hq(.footnote).weight(.semibold))
+                                    .font(Font.hq(.footnote, weight: .semibold))
                                     .foregroundStyle(Color.hqLabel3)
                                     .accessibilityHidden(true)
                             }
@@ -1435,7 +1435,7 @@ private struct OCWorkshopSuggestionActions: View {
             } label: { Label("Quarantine", systemImage: "shield.slash") }
         } label: {
             Image(systemName: "ellipsis")
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .frame(width: dp(DeviceWord.isMac ? 28 : 36), height: dp(DeviceWord.isMac ? 28 : 36))
                 .ocCardBack(.control, fill: OCColor.inset)
@@ -1549,7 +1549,7 @@ private struct OCWorkshopSuggestionDetail: View {
             OCCard(spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                     Text("Evaluation")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     OCChip((outcome.decision ?? outcome.status).capitalized, tone: OCWorkshopWords.tone(decision: outcome.decision))
                     Spacer(minLength: 0)

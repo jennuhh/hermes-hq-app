@@ -132,7 +132,7 @@ struct TelegramSetupView: View {
     private func connected(_ bot: String?) -> some View {
         VStack(spacing: dp(10)) {
             Image(systemName: "checkmark.circle.fill").font(Font.hq(.largeTitle)).imageScale(.large).foregroundStyle(Color.hqGreen).accessibilityHidden(true)
-            Text(Self.connectedText(bot)).font(Font.hq(.title3).weight(.semibold)).foregroundStyle(Color.hqLabel)
+            Text(Self.connectedText(bot)).font(Font.hq(.title3, weight: .semibold)).foregroundStyle(Color.hqLabel)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("telegram.connected")
@@ -185,7 +185,7 @@ struct TelegramSetupView: View {
     private func message(symbol: String, title: String, text: String, button: String) -> some View {
         VStack(spacing: dp(14)) {
             Image(systemName: symbol).font(Font.hq(.largeTitle)).imageScale(.large).foregroundStyle(Color.hqLabel3).accessibilityHidden(true)
-            Text(title).font(Font.hq(.title3).weight(.semibold)).foregroundStyle(Color.hqLabel).multilineTextAlignment(.center)
+            Text(title).font(Font.hq(.title3, weight: .semibold)).foregroundStyle(Color.hqLabel).multilineTextAlignment(.center)
             Text(text).foregroundStyle(Color.hqLabel2).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             Button { setup.start() } label: { Text(button).frame(maxWidth: .infinity).padding(.vertical, dp(6)) }
                 .hqGlassProminentButtonStyle()

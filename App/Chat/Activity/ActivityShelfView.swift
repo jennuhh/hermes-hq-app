@@ -304,7 +304,7 @@ final class ActivityShelfView: UIView {
         summaryHeader.frame = CGRect(x: x, y: 0, width: actualW, height: headerH)
         if direct {
             callNotice.frame = summaryHeader.frame
-            let radius = HQShape.radius(18, .card)
+            let radius = HQShape.radius(18, .toolCard)
             callNotice.layer.cornerRadius = radius
             callNotice.layer.shadowPath = UIBezierPath(roundedRect: callNotice.bounds, cornerRadius: radius).cgPath
         }

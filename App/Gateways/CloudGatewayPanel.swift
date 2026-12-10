@@ -112,7 +112,7 @@ private struct CloudPowerLabel: View {
 
     var body: some View {
         Label(title, systemImage: symbol)
-            .font(Font.hq(.body).weight(.semibold))
+            .font(Font.hq(.body, weight: .semibold))
             .foregroundStyle(enabled ? tint : Color.hqLabel3)
             .frame(maxWidth: .infinity, minHeight: dp(34))
     }
@@ -163,7 +163,7 @@ struct CloudGatewayPanel: View {
             Button { model.signIn() } label: {
                 HStack(spacing: dp(8)) {
                     if model.phase == .signingIn { ProgressView().controlSize(.small) }
-                    Text(CloudCopy.panelSignIn).font(Font.hq(.body).weight(.semibold))
+                    Text(CloudCopy.panelSignIn).font(Font.hq(.body, weight: .semibold))
                 }
                 .frame(maxWidth: .infinity, minHeight: dp(34))
             }
@@ -225,7 +225,7 @@ private struct CloudPanelAgent: View {
                 HeadImage(head: Head.defaultHead(profile: agent.name), size: min(face, 84), working: busy != nil)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: dp(4)) {
-                    Text(agent.name).font(Font.hq(.title3).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                    Text(agent.name).font(Font.hq(.title3, weight: .semibold)).foregroundStyle(Color.hqLabel)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                         CloudStatusMark(color: CloudCopy.statusColor(agent), busy: busy != nil, diameter: 7)

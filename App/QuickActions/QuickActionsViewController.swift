@@ -1400,7 +1400,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
     private func configureAdd(_ cell: QuickTileCell) {
         cell.contentConfiguration = UIHostingConfiguration {
             VStack(spacing: dp(6)) {
-                Image(systemName: "plus").font(Font.hq(.title3).weight(.semibold)).foregroundStyle(Color.hqTint)
+                Image(systemName: "plus").font(Font.hq(.title3, weight: .semibold)).foregroundStyle(Color.hqTint)
                 Text("Add Action").font(Font.hq(.headline)).foregroundStyle(Color.hqTintText)
             }
             .frame(maxWidth: .infinity, minHeight: HQFont.scaled(104))
@@ -1876,7 +1876,7 @@ private struct FavoriteTopBannerView: View {
                         ProgressView().controlSize(.small)
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Building “\(maker.what)”")
-                                .font(Font.hq(.footnote).weight(.semibold))
+                                .font(Font.hq(.footnote, weight: .semibold))
                                 .foregroundStyle(Color.hqLabel)
                                 .lineLimit(1)
                             Text("\(maker.bot.name) · \(maker.stepWords)")
@@ -1886,7 +1886,7 @@ private struct FavoriteTopBannerView: View {
                         }
                         Spacer(minLength: 4)
                         Image(systemName: "chevron.right")
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .foregroundStyle(Color.hqLabel3)
                     }
                     .padding(.horizontal, dp(12))
@@ -1906,11 +1906,11 @@ private struct FavoriteTopBannerView: View {
             } else if model.showExplore {
                 HStack(spacing: dp(10)) {
                     Image(systemName: "sparkles")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqTint)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Make Favorites yours")
-                            .font(Font.hq(.footnote).weight(.semibold))
+                            .font(Font.hq(.footnote, weight: .semibold))
                             .foregroundStyle(Color.hqLabel)
                             .lineLimit(1)
                         Text("Live cards, layouts & custom tiles")
@@ -1921,7 +1921,7 @@ private struct FavoriteTopBannerView: View {
                     Spacer(minLength: 4)
                     Button { onExplore() } label: {
                         Text("Explore")
-                            .font(Font.hq(.caption).weight(.semibold))
+                            .font(Font.hq(.caption, weight: .semibold))
                             .foregroundStyle(Color.hqOnTint)
                             .padding(.horizontal, dp(10))
                             .padding(.vertical, dp(6))
@@ -1931,7 +1931,7 @@ private struct FavoriteTopBannerView: View {
                     .accessibilityIdentifier("favorites.banner.explore")
                     Button { onDismissExplore() } label: {
                         Image(systemName: "xmark")
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .foregroundStyle(Color.hqLabel3)
                             .padding(dp(6))
                             .contentShape(Rectangle())

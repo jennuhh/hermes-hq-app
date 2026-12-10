@@ -1242,7 +1242,7 @@ private struct OCPluginsCardShell<Source: View, Trailing: View, Foot: View>: Vie
                 OCPluginsTile(systemName: symbol)
                 VStack(alignment: .leading, spacing: dp(1)) {
                     Text(name)
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1)
                     source

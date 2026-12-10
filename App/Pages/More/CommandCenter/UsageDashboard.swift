@@ -72,7 +72,7 @@ struct UsageDashboard: View {
     private var headline: some View {
         HStack(alignment: .center, spacing: dp(14)) {
             VStack(alignment: .leading, spacing: dp(2)) {
-                Text("Last \(model.shownDays) Days").font(Font.hq(.title2).weight(.hqBold)).foregroundStyle(Color.hqLabel)
+                Text("Last \(model.shownDays) Days").font(Font.hq(.title2, weight: .hqBold)).foregroundStyle(Color.hqLabel)
                     .accessibilityAddTraits(.isHeader)
                 Text("Every bot on this gateway, together.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 if model.refreshFailed {
@@ -200,7 +200,7 @@ struct UsageDashboard: View {
                 VStack(alignment: .leading, spacing: dp(12)) {
                     ForEach(extra.quotas) { prov in
                         VStack(alignment: .leading, spacing: dp(6)) {
-                            Text(prov.displayName).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                            Text(prov.displayName).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                             ForEach(prov.windows) { w in
                                 share(
                                     name: w.label,

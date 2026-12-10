@@ -83,7 +83,7 @@ struct FailureDetailsView: View {
         List {
             Section {
                 Text(text)
-                    .font(Font.hq(.body).monospaced())
+                    .font(Font.hqMono(.body))
                     .textSelection(.enabled)
                     .padding(.vertical, dp(12))
             } header: { HQSectionLabel {

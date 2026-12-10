@@ -639,7 +639,7 @@ private struct SidebarUsagePanelView: View {
                         SidebarUsageStore.shared.refresh(reason: .manual)
                     } label: {
                         Image(systemName: "arrow.clockwise")
-                            .font(Font.hq(.footnote).weight(.medium))
+                            .font(Font.hq(.footnote, weight: .medium))
                             .foregroundStyle(Color.hqLabel2)
                             .opacity(refreshing ? 0.45 : 1)
                     }
@@ -661,7 +661,7 @@ private struct SidebarUsagePanelView: View {
                         .joined(separator: " · ")
                     VStack(alignment: .leading, spacing: dp(10)) {
                         Text(heading)
-                            .font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                            .font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                         ForEach(block.gauges) { gauge in
                             let label = SidebarUsage.shortTitle(gauge)
                             VStack(alignment: .leading, spacing: dp(2)) {

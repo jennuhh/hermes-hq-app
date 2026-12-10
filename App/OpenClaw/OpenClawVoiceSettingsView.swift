@@ -886,7 +886,7 @@ struct OpenClawVoiceSettingsView: View {
                  stacked: !wide) {
             HStack(spacing: dp(10)) {
                 if let voice = model.liveSessionVoice {
-                    Text(voice).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                    Text(voice).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                 }
                 if model.canApplyLiveVoice {
                     Button("Apply voice to active Talk session") {
@@ -948,7 +948,7 @@ struct OpenClawVoiceSettingsView: View {
         } label: {
             OCRow(group.title, subtitle: wide ? group.wideNote : group.note, trailing: {
                 Image(systemName: "chevron.right")
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .foregroundStyle(Color.hqLabel3)
                     .rotationEffect(.degrees(wide && isOpen.wrappedValue ? 90 : 0))
                     .accessibilityHidden(true)

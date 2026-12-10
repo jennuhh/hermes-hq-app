@@ -461,7 +461,7 @@ struct GatewayPageView: View {
                         Button(model.editing ? "Done" : "Edit") {
                             HQMotion.withAnimation { model.editing.toggle() }
                         }
-                        .font(Font.hq(.subheadline).weight(model.editing ? .semibold : .regular))
+                        .font(Font.hq(.subheadline, weight: model.editing ? .semibold : .regular))
                         .textCase(nil)
                         .accessibilityIdentifier("gateway.edit")
                     }
@@ -489,7 +489,7 @@ struct GatewayPageView: View {
                                     .foregroundStyle(current.label == nil ? Color.hqTintText : Color.hqLabel2)
                                 if !DeviceWord.isMac {
                                     Image(systemName: "chevron.forward")
-                                        .font(Font.hq(.footnote).weight(.semibold))
+                                        .font(Font.hq(.footnote, weight: .semibold))
                                         .foregroundStyle(Color.hqLabel3)
                                         .accessibilityHidden(true)
                                 }
@@ -650,7 +650,7 @@ struct GatewayRowView: View {
                         .accessibilityLabel(row.title)
                     if row.account.isOpenClaw {
                         Text(GatewayEngine.openclaw.displayName)
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .foregroundStyle(Color.hqTintText)
                             .padding(.horizontal, dp(6))
                             .padding(.vertical, dp(2))
@@ -684,7 +684,7 @@ struct GatewayRowView: View {
             } else if row.isCurrent {
                 if !DeviceWord.isMac {
                     Image(systemName: "checkmark")
-                        .font(Font.hq(.body).weight(.semibold))
+                        .font(Font.hq(.body, weight: .semibold))
                         .foregroundStyle(Color.hqTint)
                         .accessibilityHidden(true)
                 }

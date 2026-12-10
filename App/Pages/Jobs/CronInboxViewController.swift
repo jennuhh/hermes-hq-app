@@ -136,12 +136,12 @@ private struct CronInboxRow: View {
             VStack(alignment: .leading, spacing: dp(4)) {
                 HStack(spacing: dp(6)) {
                     Text(item.jobName)
-                        .font(Font.hq(.body).weight(item.unread ? .semibold : .regular))
+                        .font(Font.hq(.body, weight: item.unread ? .semibold : .regular))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1)
                     if item.running {
                         Text("Running")
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .foregroundStyle(Color.hqTint)
                             .padding(.horizontal, dp(6))
                             .padding(.vertical, dp(2))

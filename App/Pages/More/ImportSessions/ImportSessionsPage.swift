@@ -494,7 +494,7 @@ struct ImportPreviewView: View {
     @ViewBuilder private func header(_ preview: ForeignPreview) -> some View {
         VStack(alignment: .leading, spacing: dp(6)) {
             Text(ForeignSessions.title(model.session))
-                .font(Font.hq(.title3).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                .font(Font.hq(.title3, weight: .semibold)).foregroundStyle(Color.hqLabel)
                 .accessibilityAddTraits(.isHeader)
             Text("\(model.session.label) · \(ForeignSessions.messages(max(preview.total, model.session.turnCount)))")
                 .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
@@ -559,7 +559,7 @@ struct ImportTurnBubble: View {
         let mine = turn.isUser
         VStack(alignment: mine ? .trailing : .leading, spacing: dp(4)) {
             Text(ForeignSessions.speaker(turn, label: label))
-                .font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+                .font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqLabel2)
                 .padding(.horizontal, dp(6))
             Text(Self.styled(turn))
                 .font(Font.hq(.body)).foregroundStyle(Color.hqLabel)

@@ -364,7 +364,7 @@ final class DelegateCardCell: ChatBaseCell {
             v.frame = r.frame
             CATransaction.begin(); CATransaction.setDisableActions(true)
             let inset = max(HQShape.pixel(traitCollection.displayScale), 1) / 2
-            v.border.path = UIBezierPath(roundedRect: v.bounds.insetBy(dx: inset, dy: inset), cornerRadius: HQShape.radius(18, .card)).cgPath
+            v.border.path = UIBezierPath(roundedRect: v.bounds.insetBy(dx: inset, dy: inset), cornerRadius: HQShape.radius(18, .toolCard)).cgPath
             v.paintCard()
             CATransaction.commit()
             let live = r.status.isLive
@@ -447,7 +447,7 @@ final class ImageCardCell: ChatBaseCell {
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
-        frameView.layer.cornerRadius = HQShape.radius(18, .card)
+        frameView.layer.cornerRadius = HQShape.radius(18, .toolCard)
         frameView.layer.cornerCurve = .continuous
         frameView.clipsToBounds = true
         frameView.backgroundColor = ChatPalette.fill4

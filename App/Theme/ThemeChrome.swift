@@ -379,7 +379,7 @@ enum ThemeChrome {
             view.layer.borderColor = ChatPalette.strokeSecondary.resolvedColor(with: view.traitCollection).cgColor
             // [desktop-corners] [desktop-radius] The cards docked on the text box round as your messages and the text
             // box do; all other flattened panels follow the Hermes Look's card corner radius.
-            let radius = insideCornersDock(view) ? ChatMetrics.bubbleRadius : HQShape.desktopRadius(.card)
+            let radius = insideCornersDock(view) ? ChatMetrics.composerRadius : HQShape.desktopRadius(.card)
             let effective = saved.radius > 0 ? min(saved.radius, radius) : radius
             view.layer.cornerRadius = effective
             view.layer.masksToBounds = true

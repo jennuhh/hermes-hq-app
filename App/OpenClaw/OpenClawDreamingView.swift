@@ -1172,7 +1172,7 @@ private struct DreamStatePill: View {
                 .tracking(look ? 0.9 : 0)
                 .lineLimit(1)
         }
-        .font(Font.hq(look ? .caption : .subheadline).weight(.semibold))
+        .font(Font.hq(look ? .caption : .subheadline, weight: .semibold))
         .foregroundStyle(ink(look))
         .padding(.horizontal, dp(14))
         .frame(minHeight: dp(DeviceWord.isMac ? 28 : 34))
@@ -1198,7 +1198,7 @@ private struct DreamEyebrow: View {
     var body: some View {
         let look = OCLook.on
         Text(look ? text.uppercased() : text)
-            .font(Font.hq(look ? .caption2 : .footnote).weight(.semibold))
+            .font(Font.hq(look ? .caption2 : .footnote, weight: .semibold))
             .tracking(look ? 0.9 : 0)
             .foregroundStyle(OCColor.accentText)
     }
@@ -1313,7 +1313,7 @@ private struct DreamSceneView: View {
             .overlay(alignment: .topTrailing) {
                 if active {
                     Text("z  Z")
-                        .font(Font.hq(.subheadline).weight(.bold))
+                        .font(Font.hq(.subheadline, weight: .bold))
                         .foregroundStyle(sceneInk)
                         .fixedSize()
                         .offset(x: dp(30), y: -dp(12))
@@ -1425,7 +1425,7 @@ private struct DreamAgentPickerLabel: View {
             Text(name).lineLimit(1)
             if fills { Spacer(minLength: 0) }
             Image(systemName: "chevron.down")
-                .font(Font.hq(.caption2).weight(.semibold))
+                .font(Font.hq(.caption2, weight: .semibold))
                 .foregroundStyle(Color.hqLabel2)
                 .accessibilityHidden(true)
         }
@@ -1447,7 +1447,7 @@ private struct DreamPhasePill: View {
         HStack(spacing: dp(8)) {
             OCDot(phase.on ? (phase.scheduled ? .ok : .warn) : .neutral)
             Text(look ? phase.title.uppercased() : phase.title)
-                .font(Font.hq(.caption).weight(.semibold))
+                .font(Font.hq(.caption, weight: .semibold))
                 .tracking(look ? 0.9 : 0)
                 .foregroundStyle(Color.hqLabel)
             Text(phase.value)
@@ -1475,7 +1475,7 @@ private struct DreamDiaryDayRow: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: OCLook.radius(.control), style: .continuous)
         Text(title)
-            .font(Font.hq(.subheadline).weight(chosen ? .semibold : .regular))
+            .font(Font.hq(.subheadline, weight: chosen ? .semibold : .regular))
             .foregroundStyle(chosen ? Color.hqLabel : Color.hqLabel2)
             .lineLimit(2)
             .padding(.horizontal, dp(12))

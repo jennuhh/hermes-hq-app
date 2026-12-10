@@ -880,7 +880,7 @@ struct MacAddRemoveButtons: View {
     private func cell(_ symbol: String, enabled: Bool, side: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(Font.hq(.footnote).weight(.medium))
+                .font(Font.hq(.footnote, weight: .medium))
                 .foregroundStyle(enabled && sectionEnabled ? Color.hqLabel : Color.hqLabel3)
                 .frame(width: side, height: side)
                 .contentShape(Rectangle())
@@ -973,9 +973,13 @@ extension View {
 /// [mac] #7 (review): the Mac's field and pop-up box, one look for both.
 @MainActor enum MacField {
     /// 5 pt in Native look (and at the Hermes Look's 4 pt default), scaling cleanly with Hermes Look's Corners.
+    /// [portal] 3 pt as Portal with Corners left alone, the desktop's input.
     static var radius: CGFloat {
         guard Theme.isDesktop else { return 5 }
         let base = HQShape.desktopRadius(.field)
+        // [portal] The desktop's own input corner as it is (3 pt, `HQShape.portalRadius(.field)`); the 1 pt more
+        // belongs to the look's scale.
+        if ThemeTable.portalOwnShape { return base }
         return base == 0 ? 0 : min(14, base + 1)
     }
     static var fill: Color { Theme.isDesktop ? Color.hqFill3 : Color.hqGroupedCard }
@@ -1036,7 +1040,7 @@ struct MacPopUpFace: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Image(systemName: "chevron.up.chevron.down")
-                .font(Font.hq(.caption2).weight(.semibold))
+                .font(Font.hq(.caption2, weight: .semibold))
                 .foregroundStyle(enabled ? Color.hqLabel2 : MacField.dimmed)
                 .fixedSize()
                 .accessibilityHidden(true)
@@ -1105,7 +1109,7 @@ struct SettingsChevron: View {
             MacChevron()
         } else {
             Image(systemName: "chevron.right")
-                .font(Font.hq(.footnote).weight(.semibold))
+                .font(Font.hq(.footnote, weight: .semibold))
                 .foregroundStyle(Color.hqLabel3)
                 .accessibilityHidden(true)
         }
@@ -1117,7 +1121,7 @@ struct MacChevron: View {
     var body: some View {
         let _ = Theme.touch()
         Image(systemName: "chevron.right")
-            .font(Font.hq(.caption2).weight(.semibold))
+            .font(Font.hq(.caption2, weight: .semibold))
             .imageScale(.small)
             .foregroundStyle(Color.hqLabel3)
             .accessibilityHidden(true)

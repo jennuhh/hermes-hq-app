@@ -833,7 +833,7 @@ struct SubagentsView: View {
 
     private func statusPill(_ title: String, foreground: Color, fill: Color) -> some View {
         Text(title)
-            .font(Font.hq(.caption2).weight(.semibold))
+            .font(Font.hq(.caption2, weight: .semibold))
             .foregroundStyle(foreground)
             .padding(.horizontal, dp(8))
             .padding(.vertical, dp(2))
@@ -843,7 +843,7 @@ struct SubagentsView: View {
     private func blockedNoticeRow(_ reason: String, in state: DelegationRoutingState) -> some View {
         VStack(alignment: .leading, spacing: dp(8)) {
             Label("Active Backend Unavailable", systemImage: "exclamationmark.triangle.fill")
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqOrange)
             Text("\(reason) Subagents are blocked until this backend is available or you switch back to Default.")
                 .font(Font.hq(.footnote))
@@ -1122,7 +1122,7 @@ struct SubagentsView: View {
                 VStack(alignment: .leading, spacing: dp(4)) {
                     HStack(spacing: dp(6)) {
                         Text(route.name)
-                            .font(Font.hq(.body).monospaced().weight(.medium))
+                            .font(Font.hqMono(.body, weight: .medium))
                             .foregroundStyle(Color.hqLabel)
                         if isDefault {
                             statusPill("Default", foreground: Color.hqTintText, fill: Color.hqTint.opacity(0.12))
@@ -1281,7 +1281,7 @@ struct SubagentsView: View {
                     } label: {
                         HStack(spacing: dp(8)) {
                             Text(name)
-                                .font(Font.hq(.body).monospaced())
+                                .font(Font.hqMono(.body))
                                 .foregroundStyle(Color.hqLabel)
                             if isActive {
                                 statusPill("Active", foreground: Color.hqGreen, fill: Color.hqGreen.opacity(0.12))
@@ -1291,7 +1291,7 @@ struct SubagentsView: View {
                                 ProgressView().controlSize(.small)
                             } else if isActive {
                                 Image(systemName: "checkmark")
-                                    .font(Font.hq(.footnote).weight(.semibold))
+                                    .font(Font.hq(.footnote, weight: .semibold))
                                     .foregroundStyle(Color.hqTint)
                             }
                         }
@@ -1450,7 +1450,7 @@ struct SubagentsView: View {
         Section {
             VStack(alignment: .leading, spacing: dp(8)) {
                 Label("Subagent Model & Provider Inactive", systemImage: "info.circle")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                 Text(state.inactiveSubagentModelSummary)
                     .font(Font.hq(.footnote))
@@ -1500,7 +1500,7 @@ private struct ProfileRouteRow: View {
                         .foregroundStyle(missing ? Color.hqLabel2 : Color.hqLabel)
                     if isDefault {
                         Text("Default")
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .foregroundStyle(Color.hqTintText)
                             .padding(.horizontal, dp(8))
                             .padding(.vertical, dp(2))
@@ -1933,7 +1933,7 @@ struct ModelRouteEditorView: View {
         if DeviceWord.isMac {
             MacFormRow(label: label) {
                 TextField(placeholder, text: text)
-                    .font(monospaced ? Font.hq(.body).monospaced() : Font.hq(.body))
+                    .font(monospaced ? Font.hqMono(.body) : Font.hq(.body))
                     .textInputAutocapitalization(capitalize ? .sentences : .never)
                     .autocorrectionDisabled(!capitalize)
                     .keyboardType(keyboard)
@@ -1947,7 +1947,7 @@ struct ModelRouteEditorView: View {
                     .font(Font.hq(.caption))
                     .foregroundStyle(Color.hqLabel2)
                 TextField(placeholder, text: text)
-                    .font(monospaced ? Font.hq(.body).monospaced() : Font.hq(.body))
+                    .font(monospaced ? Font.hqMono(.body) : Font.hq(.body))
                     .textInputAutocapitalization(capitalize ? .sentences : .never)
                     .autocorrectionDisabled(!capitalize)
                     .keyboardType(keyboard)

@@ -28,7 +28,7 @@ struct ToolsetsSections: View {
                 Section {
                     if model.query.trimmingCharacters(in: .whitespaces).isEmpty, !model.readOnly {
                         Toggle(isOn: Binding(get: { model.allToolsOn }, set: { model.setAllTools($0) })) {
-                            Text("All Tools").font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                            Text("All Tools").font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqLabel)
                         }
                         .disabled(!model.toolToggling.isEmpty)
                         .accessibilityHint("Turn every tool on or off")
@@ -365,7 +365,7 @@ struct ToolsetPageView: View {
                         Text(toolset.description.isEmpty ? "No description." : toolset.description)
                             .foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
                         if !toolset.configured {
-                            Text("Needs Keys").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqOrange)
+                            Text("Needs Keys").font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqOrange)
                                 .padding(.horizontal, dp(10)).padding(.vertical, dp(4))
                                 .background(Color.hqOrange.opacity(0.18), in: Capsule())
                                 .accessibilityIdentifier("toolset-needs-keys")
@@ -410,7 +410,7 @@ struct ToolsetPageView: View {
             Section {
                 ForEach(page.showAll ? sorted : Array(sorted.prefix(30)), id: \.self) { tool in
                     HStack {
-                        Text(tool).font(Font.hq(.caption).monospaced()).foregroundStyle(Color.hqLabel)
+                        Text(tool).font(Font.hqMono(.caption)).foregroundStyle(Color.hqLabel)
                         Spacer(minLength: 12)
                         if let count = page.parent.toolUsage?[tool], count > 0 {
                             Text("×\(Toolset.compact(count))").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)

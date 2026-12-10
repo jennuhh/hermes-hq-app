@@ -60,9 +60,9 @@ struct OpenClawSideChatView: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text("Side Chat")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                     Text("BTW")
-                        .font(Font.hq(.caption2).weight(.bold))
+                        .font(Font.hq(.caption2, weight: .bold))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
                         .background(Color.hqTint.opacity(0.18), in: Capsule())
@@ -93,7 +93,7 @@ struct OpenClawSideChatView: View {
                 onClose()
             } label: {
                 Image(systemName: "xmark")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel2)
                     .frame(width: 28, height: 28)
             }
@@ -151,7 +151,7 @@ struct OpenClawSideChatView: View {
                 .font(Font.hq(.title2))
                 .foregroundStyle(Color.hqLabel2)
             Text("Ask a quick side question")
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
             Text("Side chat reads this session and workspace without interrupting the active run or adding to the transcript.")
                 .font(Font.hq(.caption))
                 .foregroundStyle(Color.hqLabel2)
@@ -178,7 +178,7 @@ struct OpenClawSideChatView: View {
             }
 
             Text(turn.question)
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
 
             if turn.isPending {
@@ -199,7 +199,7 @@ struct OpenClawSideChatView: View {
                         Task { await model.retry(turnId: turn.id) }
                     } label: {
                         Label("Retry", systemImage: "arrow.clockwise")
-                            .font(Font.hq(.caption).weight(.semibold))
+                            .font(Font.hq(.caption, weight: .semibold))
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)

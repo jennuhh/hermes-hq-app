@@ -50,7 +50,7 @@ struct AddToHomeScreenView: View {
                             .frame(height: symbolSize + 4)
                             .accessibilityHidden(true)
                         Text("“\(name)” on Your Home Screen")
-                            .font(Font.hq(.title2).weight(.hqBold))
+                            .font(Font.hq(.title2, weight: .hqBold))
                             .foregroundStyle(Color.hqLabel)
                             .multilineTextAlignment(.center)
                             .accessibilityAddTraits(.isHeader)
@@ -71,7 +71,7 @@ struct AddToHomeScreenView: View {
                     ForEach(Array(AddToHomeScreenSheet.steps(name: name).enumerated()), id: \.offset) { index, step in
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
                             Text("\(index + 1)")
-                                .font(Font.hq(.body).weight(.semibold))
+                                .font(Font.hq(.body, weight: .semibold))
                                 .monospacedDigit()
                                 .foregroundStyle(Color.hqTintText)
                                 .frame(minWidth: 18, alignment: .leading)

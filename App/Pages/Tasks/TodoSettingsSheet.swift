@@ -479,7 +479,7 @@ struct TodoIdeasBotsView: View {
                             Spacer(minLength: 8)
                             if on {
                                 Image(systemName: "checkmark")
-                                    .font(Font.hq(.footnote).weight(.semibold))
+                                    .font(Font.hq(.footnote, weight: .semibold))
                                     .foregroundStyle(Color.hqTintText)
                             }
                         }
@@ -517,7 +517,7 @@ struct TodoIdeasChatBotsView: View {
                             Spacer(minLength: 8)
                             if on {
                                 Image(systemName: "checkmark")
-                                    .font(Font.hq(.footnote).weight(.semibold))
+                                    .font(Font.hq(.footnote, weight: .semibold))
                                     .foregroundStyle(Color.hqTintText)
                             }
                         }

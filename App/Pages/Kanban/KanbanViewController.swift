@@ -1367,7 +1367,7 @@ struct KanbanAboutView: View {
                         VStack(alignment: .leading, spacing: dp(4)) {
                             HStack(spacing: dp(6)) {
                                 Text(KanbanModel.label(status))
-                                    .font(Font.hq(.body).weight(.semibold))
+                                    .font(Font.hq(.body, weight: .semibold))
                                     .foregroundStyle(Color.hqLabel)
                                 if KanbanModel.isLocked(status) {
                                     Image(systemName: "lock.fill")

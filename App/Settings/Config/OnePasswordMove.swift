@@ -180,7 +180,7 @@ struct OnePasswordMoveView: View {
         } }
         Section {
             Button("Find My Login", action: send)
-                .font(Font.hq(.body).weight(.semibold))
+                .font(Font.hq(.body, weight: .semibold))
                 .disabled(password.isEmpty)
                 .accessibilityIdentifier("onepassword.move.find")
             Button("Type It Instead", action: typeInstead)
@@ -212,7 +212,7 @@ struct OnePasswordMoveView: View {
                         }
                         Spacer(minLength: 8)
                         Text(match.vault).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(1)
-                        Image(systemName: "checkmark").font(Font.hq(.body).weight(.semibold))
+                        Image(systemName: "checkmark").font(Font.hq(.body, weight: .semibold))
                             .opacity(model.picked == match.id ? 1 : 0).accessibilityHidden(true)
                     }
                     .contentShape(Rectangle())
@@ -231,7 +231,7 @@ struct OnePasswordMoveView: View {
         } }
         Section {
             Button("Move to \(model.vault)") { model.move() }
-                .font(Font.hq(.body).weight(.semibold))
+                .font(Font.hq(.body, weight: .semibold))
                 .disabled(model.picked == nil)
                 .accessibilityIdentifier("onepassword.move.approve")
             Button("Type It Instead", action: typeInstead)

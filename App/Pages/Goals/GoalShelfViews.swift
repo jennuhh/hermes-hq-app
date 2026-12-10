@@ -111,7 +111,7 @@ struct GoalShelfView: View {
         Button(action: all) {
             HStack(spacing: dp(4)) {
                 Text(GoalShelf.allWords(cards.count))
-                Image(systemName: "chevron.right").font(Font.hq(.caption).weight(.semibold)).accessibilityHidden(true)
+                Image(systemName: "chevron.right").font(Font.hq(.caption, weight: .semibold)).accessibilityHidden(true)
             }
             .font(Font.hq(.footnote))   // board 1: smaller than the heading, as a group's date is
             .monospacedDigit()
@@ -152,7 +152,7 @@ struct GoalShelfCardView: View {
                     GoalRing(fraction: card.fraction, color: card.color, size: ringSize)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(card.title)
-                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .font(Font.hq(.subheadline, weight: .semibold))
                             .foregroundStyle(Color.hqLabel)
                             .lineLimit(wraps ? nil : 1)
                             .fixedSize(horizontal: false, vertical: wraps)

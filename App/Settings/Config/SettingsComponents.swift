@@ -95,7 +95,7 @@ struct SaveFailureSection: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if showDetail, let detail {
                     Text(detail)
-                        .font(Font.hq(.footnote).monospaced())
+                        .font(Font.hqMono(.footnote))
                         .foregroundStyle(Color.hqLabel2)
                         .textSelection(.enabled)
                 }
@@ -113,7 +113,7 @@ struct SaveFailureSection: View {
                     Button("Dismiss", action: dismiss).foregroundStyle(Color.hqLabel2)
                     if let retry {
                         Button("Try Again", action: retry)
-                            .fontWeight(.semibold)
+                            .hqWeight(.semibold)
                             .accessibilityIdentifier("\(anchor).retry")
                     }
                 }
@@ -189,7 +189,7 @@ struct LoadFailureSection: View {
                 Text(text).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
                 Button("Try Again", action: retry)
                     .buttonStyle(.borderless)
-                    .fontWeight(.semibold)
+                    .hqWeight(.semibold)
                     .accessibilityIdentifier("settings.load-retry")
             }
             .padding(.vertical, dp(8))

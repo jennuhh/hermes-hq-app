@@ -1050,7 +1050,7 @@ struct OCHubHead<Actions: View>: View {
         HStack(alignment: .top, spacing: dp(12)) {
             VStack(alignment: .leading, spacing: dp(4)) {
                 Text(title)
-                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2).weight(.semibold))
+                    .font(Font.hq(DeviceWord.isMac ? .title3 : .title2, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .accessibilityAddTraits(.isHeader)
                 Text(line)
@@ -1101,7 +1101,7 @@ struct OCHubFilterChip: View {
                     Text(count.formatted()).monospacedDigit().foregroundStyle(countInk(look))
                 }
             }
-            .font(Font.hq(.caption).weight(chosen ? .semibold : .regular))
+            .font(Font.hq(.caption, weight: chosen ? .semibold : .regular))
             .foregroundStyle(ink(look))
             .padding(.horizontal, dp(10))
             .frame(minHeight: dp(DeviceWord.isMac ? 24 : 30))
@@ -1383,7 +1383,7 @@ private struct OCSkillsInstalledCard: View {
                     OCSkillsTile(emoji: skill.emoji)
                     VStack(alignment: .leading, spacing: dp(1)) {
                         Text(skill.name)
-                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .font(Font.hq(.subheadline, weight: .semibold))
                             .foregroundStyle(Color.hqLabel)
                             .lineLimit(1)
                         Text(skill.source)
@@ -1491,7 +1491,7 @@ private struct OCSkillsHubCard: View {
                 OCSkillsTile(systemName: "shippingbox")
                 VStack(alignment: .leading, spacing: dp(1)) {
                     Text(item.displayName)
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1)
                     Text(source)
@@ -1653,7 +1653,7 @@ private struct OCSkillsLibraryCard: View {
                 OCSkillsTile(systemName: "book", side: 30)
                 VStack(alignment: .leading, spacing: dp(1)) {
                     Text(entry.slug)
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1)
                     Text(source).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
@@ -1830,7 +1830,7 @@ private struct OCSkillsToolCard: View {
             VStack(alignment: .leading, spacing: dp(6)) {
                 HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                     Text(tool.label)
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1)
                     Spacer(minLength: 0)

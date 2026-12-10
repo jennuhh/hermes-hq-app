@@ -89,11 +89,11 @@ private struct FlightDetailView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: dp(4)) {
                     Text(flight.airline + (flight.flightNumber.isEmpty ? "" : " · \(flight.flightNumber)"))
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel2)
                     if !times.isEmpty {
                         Text(times)
-                            .font(Font.hq(.title3).weight(.semibold))
+                            .font(Font.hq(.title3, weight: .semibold))
                             .foregroundStyle(Color.hqLabel)
                     }
                     Text([flight.duration, flight.stopsLabel, flight.cabin, flight.fareTier].filter { !$0.isEmpty }.joined(separator: " · "))
@@ -103,7 +103,7 @@ private struct FlightDetailView: View {
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: dp(2)) {
                     Text(ShoppingCards.price(flight.price, currency: flight.currency))
-                        .font(Font.hq(.title3).weight(.bold))
+                        .font(Font.hq(.title3, weight: .bold))
                         .foregroundStyle(Color.hqLabel)
                     if let was = flight.was {
                         Text(ShoppingCards.price(was, currency: flight.currency))
@@ -113,7 +113,7 @@ private struct FlightDetailView: View {
                     }
                     if !flight.badge.isEmpty {
                         Text(flight.badge)
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .foregroundStyle(Color.hqTint)
                             .padding(.horizontal, dp(8)).padding(.vertical, dp(4))
                             .background(Color.hqTint.opacity(0.12), in: .capsule)
@@ -128,14 +128,14 @@ private struct FlightDetailView: View {
     private var segmentsCard: some View {
         VStack(alignment: .leading, spacing: dp(10)) {
             Text("ITINERARY")
-                .font(Font.hq(.caption).weight(.semibold))
+                .font(Font.hq(.caption, weight: .semibold))
                 .foregroundStyle(Color.hqLabel2)
             ForEach(Array(flight.segments.enumerated()), id: \.offset) { idx, seg in
                 if idx > 0 { Divider() }
                 VStack(alignment: .leading, spacing: dp(4)) {
                     HStack {
                         Text("\(seg.origin) → \(seg.destination)")
-                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .font(Font.hq(.subheadline, weight: .semibold))
                             .foregroundStyle(Color.hqLabel)
                         Spacer()
                         Text(seg.duration)
@@ -152,7 +152,7 @@ private struct FlightDetailView: View {
                     }
                     if !seg.layover.isEmpty {
                         Text(seg.layover)
-                            .font(Font.hq(.caption).weight(.medium))
+                            .font(Font.hq(.caption, weight: .medium))
                             .foregroundStyle(Color.hqOrange)
                     }
                 }
@@ -170,11 +170,11 @@ private struct FlightDetailView: View {
             } label: {
                 HStack {
                     Text("BAGS, CHANGES & REFUNDS")
-                        .font(Font.hq(.caption).weight(.semibold))
+                        .font(Font.hq(.caption, weight: .semibold))
                         .foregroundStyle(Color.hqLabel2)
                     Spacer()
                     Image(systemName: rulesExpanded ? "chevron.up" : "chevron.down")
-                        .font(Font.hq(.caption).weight(.semibold))
+                        .font(Font.hq(.caption, weight: .semibold))
                         .foregroundStyle(Color.hqLabel2)
                 }
                 .padding(.horizontal, dp(8))
@@ -207,7 +207,7 @@ private struct FlightDetailView: View {
                 .foregroundStyle(Color.hqTint)
                 .frame(width: dp(18))
             VStack(alignment: .leading, spacing: dp(2)) {
-                Text(title).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+                Text(title).font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqLabel2)
                 Text(value).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -216,7 +216,7 @@ private struct FlightDetailView: View {
     private var notesCard: some View {
         VStack(alignment: .leading, spacing: dp(8)) {
             if !flight.why.isEmpty {
-                Text("WHY IT FITS").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+                Text("WHY IT FITS").font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqLabel2)
                 ForEach(Array(flight.why.enumerated()), id: \.offset) { _, line in
                     Label(line, systemImage: "checkmark.circle.fill")
                         .font(Font.hq(.subheadline))
@@ -224,7 +224,7 @@ private struct FlightDetailView: View {
                 }
             }
             if !flight.caution.isEmpty {
-                Text("THINGS TO NOTE").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqOrange)
+                Text("THINGS TO NOTE").font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqOrange)
                 ForEach(Array(flight.caution.enumerated()), id: \.offset) { _, line in
                     Label(line, systemImage: "exclamationmark.triangle.fill")
                         .font(Font.hq(.subheadline))
@@ -241,7 +241,7 @@ private struct FlightDetailView: View {
         VStack(spacing: dp(10)) {
             if asks.contains(.book) {
                 Label("Booking Requested", systemImage: "checkmark.circle.fill")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel2)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, dp(12))
@@ -257,7 +257,7 @@ private struct FlightDetailView: View {
                         confirmingSwitch = true
                     } label: {
                         Text("Book This Flight Instead")
-                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .font(Font.hq(.subheadline, weight: .semibold))
                             .frame(maxWidth: .infinity)
                     }
                     .hqBorderedButtonStyle()
@@ -269,7 +269,7 @@ private struct FlightDetailView: View {
                     submit(.book)
                 } label: {
                     Text("Book Flight · \(ShoppingCards.price(flight.price, currency: flight.currency))")
-                        .font(Font.hq(.body).weight(.semibold))
+                        .font(Font.hq(.body, weight: .semibold))
                         .frame(maxWidth: .infinity)
                 }
                 .hqProminentButtonStyle()
@@ -279,7 +279,7 @@ private struct FlightDetailView: View {
             HStack(spacing: dp(10)) {
                 if asks.contains(.watchPrice) {
                     Label("Watching Fare", systemImage: "bell.fill")
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .foregroundStyle(Color.hqLabel2)
                         .frame(maxWidth: .infinity, minHeight: dp(40))
                         .background(Color(uiColor: HQPalette.sheetCard), in: .capsule)
@@ -288,7 +288,7 @@ private struct FlightDetailView: View {
                         submit(.watchPrice)
                     } label: {
                         Label("Watch Fare", systemImage: "bell")
-                            .font(Font.hq(.subheadline).weight(.medium))
+                            .font(Font.hq(.subheadline, weight: .medium))
                             .frame(maxWidth: .infinity)
                     }
                     .hqBorderedButtonStyle()
@@ -299,7 +299,7 @@ private struct FlightDetailView: View {
                     onOpenSite()
                 } label: {
                     Label("Open Site", systemImage: "safari")
-                        .font(Font.hq(.subheadline).weight(.medium))
+                        .font(Font.hq(.subheadline, weight: .medium))
                         .frame(maxWidth: .infinity)
                 }
                 .hqBorderedButtonStyle()

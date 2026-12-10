@@ -999,9 +999,9 @@ struct ProjectCardHeader: View {
     static var quietColumn: CGFloat { (ProjectCard.face * 0.8).rounded() }
     // [ui-sizing] Compact's callout, as the chat rows under it.
     private var nameFont: Font {
-        if grokTwoLine { return Font.hq(.callout).weight(.semibold) }
-        if grokRow { return Font.hq(.callout).weight(.medium) }
-        return desk || Density.compact ? Font.hq(.callout).weight(.semibold) : Font.hq(.body).weight(.semibold)
+        if grokTwoLine { return Font.hq(.callout, weight: .semibold) }
+        if grokRow { return Font.hq(.callout, weight: .medium) }
+        return desk || Density.compact ? Font.hq(.callout, weight: .semibold) : Font.hq(.body, weight: .semibold)
     }
     /// The header sits on its card: open, or closed with a dragged chat held over it.
     private var carded: Bool { open || dropTarget }
@@ -1167,7 +1167,7 @@ struct ProjectCardHeader: View {
                     HStack(spacing: dp(4)) {
                         StatusDiamond(size: dp(5.5), color: Color.hqOrange)
                         Text(BadgeMath.badge(summary.needs))
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(Color.hqOrange)
                     }
@@ -1180,7 +1180,7 @@ struct ProjectCardHeader: View {
                     HStack(spacing: dp(4)) {
                         StatusWorkingRing(size: dp(9.5), lineWidth: dp(1.5), neutral: true)
                         Text(BadgeMath.badge(summary.busy))
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(Color.hqLabel2)
                     }
@@ -1191,7 +1191,7 @@ struct ProjectCardHeader: View {
                 }
                 if summary.ready > 0 {
                     Text(BadgeMath.badge(summary.ready))
-                        .font(Font.hq(.caption2).weight(.semibold))
+                        .font(Font.hq(.caption2, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(Color.hqTintText)
                         .padding(.horizontal, dp(6))
@@ -1249,7 +1249,7 @@ struct ProjectCardHeader: View {
                     .foregroundStyle(Color.hqLabel3)
             } else if summary.digestState == .needsYou {
                 let lead = latest.isEmpty ? "Needs Your Input" : latest
-                Text("\(Text(lead).fontWeight(.medium).foregroundStyle(Color.hqOrange))\(Text(botSuffix).foregroundStyle(Color.hqLabel3))")
+                Text("\(Text(lead).hqWeight(.medium, in: .footnote).foregroundStyle(Color.hqOrange))\(Text(botSuffix).foregroundStyle(Color.hqLabel3))")
             } else if summary.digestState == .working {
                 let lead = latest.isEmpty ? "Working…" : latest
                 Text("\(Text(lead).foregroundStyle(Color.hqLabel2))\(Text(botSuffix).foregroundStyle(Color.hqLabel3))")
@@ -1315,7 +1315,7 @@ struct ProjectCardHeader: View {
             .layoutPriority(1)
             if folds && !quiet && !grokRow {
                 Image(systemName: "chevron.down")
-                    .font(Font.hq(.caption).weight(.semibold))
+                    .font(Font.hq(.caption, weight: .semibold))
                     .foregroundStyle(Color.hqLabel3)
                     // [openclaw-chats] One of the gateway's own groups folds as the web's does (chats.png, both looks'
                     // mockups): ⌄ while closed, ⌃ while open. A project's row keeps › closed, ⌄ open.
@@ -1530,7 +1530,7 @@ struct ProjectCountBadge: View {
     var count: Int
     var body: some View {
         Text(BadgeMath.badge(count))
-            .font(Font.hq(.caption).weight(.semibold))
+            .font(Font.hq(.caption, weight: .semibold))
             .monospacedDigit()
             .foregroundStyle(Color.hqOnTint)
             .padding(.horizontal, dp(8))
@@ -1628,7 +1628,7 @@ struct ProjectNewChatRow: View {
                 Text(picked.name)
                     .lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(Font.hq(.caption2).weight(.semibold))
+                    .font(Font.hq(.caption2, weight: .semibold))
             }
             .font(Font.hq(desk ? .footnote : .subheadline))
             .foregroundStyle(Color.hqLabel2)
@@ -1665,7 +1665,7 @@ struct ProjectShowMoreRow: View {
                 .frame(width: dp(10), height: dp(10))
                 .frame(width: ProjectCard.column)
             Text(more > 0 ? "Show \(more) More" : "Show Less")   // Owner 2026-11-17 (Mac calls Q12): was "Show More (X)"
-                .font(Font.hq(desk ? .footnote : .subheadline).weight(.medium))
+                .font(Font.hq(desk ? .footnote : .subheadline, weight: .medium))
                 .foregroundStyle(Color.hqTintText)
             Spacer(minLength: 0)
         }

@@ -8,6 +8,8 @@ nonisolated struct ChatStyle: @unchecked Sendable {
     /// [a11y] Bold Text: the transcript is drawn by the app, so its weights step up here (HQFont.drawn), but only
     /// when the system has not already handed out heavier fonts (`HQAccessibility.stepsDrawnWeights`): on a real
     /// phone with Bold Text on, `systemFont` and `preferredFont` are already heavier and a second step would double up.
+    /// [portal] Nor is text set in Mona Sans stepped here: the face takes Bold Text's step on its own axis
+    /// (`HQFont.portalWeight`). Code, the system monospace, keeps this step.
     let bold: Bool
 
     /// The message text: your and the bot's bubbles and the Markdown inside replies, and the message box's words.
@@ -50,8 +52,10 @@ nonisolated struct ChatStyle: @unchecked Sendable {
     let toolChevron: CGFloat
 
     /// [type] The same face at another weight: the system font by weight (a system descriptor's name pins its weight),
-    /// a skin's family by its weight trait; italic kept.
+    /// a skin's family by its weight trait; italic kept. [portal] Mona Sans by the desktop's step for the weight
+    /// (`HQFont.portalWeighted`), its slant and a table's fixed-width figures kept.
     static func weighted(_ f: UIFont, _ weight: UIFont.Weight) -> UIFont {
+        if let made = HQFont.portalWeighted(f, weight) { return made }
         let italic = f.fontDescriptor.symbolicTraits.contains(.traitItalic)
         var made: UIFont
         if f.familyName.hasPrefix(".") {   // a system face: monospaced in a mono skin, else SF
@@ -74,19 +78,27 @@ nonisolated struct ChatStyle: @unchecked Sendable {
     private init(category: UIContentSizeCategory, bold: Bool) {
         self.category = category
         self.bold = bold
+        // [portal] Mona Sans is the face in Portal alone (`ThemeState.effectiveSansFamily`).
+        let portal = HQFont.sansStepsItself
+        // The look's own text: Bold Text's step by weight, [portal] but not for Mona Sans, which steps itself.
+        let sansBold = bold && !portal
+        // `w`: code (the system monospace in every look). `ws`: the look's own text.
         func w(_ weight: UIFont.Weight) -> UIFont.Weight { HQFont.drawn(weight, bold: bold) }
+        func ws(_ weight: UIFont.Weight) -> UIFont.Weight { HQFont.drawn(weight, bold: sansBold) }
         isAccessibilitySize = category.isAccessibilityCategory
         let traits = UITraitCollection(preferredContentSizeCategory: category)
         func font(_ style: UIFont.TextStyle) -> UIFont {
             let preferred = HQFont.preferred(style, compatibleWith: traits)
-            guard bold else { return preferred }
+            guard sansBold else { return preferred }
             let heavy = style == .headline ? UIFont.Weight.bold : .semibold
             return HQFont.face(ofSize: preferred.pointSize, weight: heavy)
         }
         func capped(_ style: UIFont.TextStyle, _ cap: CGFloat, weight: UIFont.Weight = .regular, tabular: Bool = false) -> UIFont {
             let size = min(font(style).pointSize, cap)
-            var f = HQFont.face(ofSize: size, weight: w(weight))
-            if tabular {
+            var f = HQFont.face(ofSize: size, weight: ws(weight))
+            if tabular, let fixed = HQFont.portalTabular(f) {   // [portal] Mona Sans, by CoreText so its weight stays
+                f = fixed
+            } else if tabular {
                 let d = f.fontDescriptor.addingAttributes([.featureSettings: [[
                     UIFontDescriptor.FeatureKey.type: kNumberSpacingType,
                     UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector,
@@ -96,10 +108,10 @@ nonisolated struct ChatStyle: @unchecked Sendable {
             return f
         }
         func withTraits(_ f: UIFont, _ t: UIFontDescriptor.SymbolicTraits) -> UIFont {
+            if t == .traitItalic, let slanted = HQFont.portalItalic(f) { return slanted }   // [portal] no italic face
             guard let d = f.fontDescriptor.withSymbolicTraits(f.fontDescriptor.symbolicTraits.union(t)) else { return f }
             return UIFont(descriptor: d, size: f.pointSize)
         }
-
         // [type-body] The chat's one factor (`ThemeState.chatText`, 15 / 13 on the Mac, 1 elsewhere): the message
         // text and everything in the reply that keeps its relation to it (bold, italic, inline code, code blocks and
         // their label, tables, headings, line heights, paragraph gaps, list indents). Times, the day line, tool
@@ -113,12 +125,14 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         // [type] Emphasis is semibold everywhere; Bold Text (`bold`) keeps heavy. [mac-polish-1209] The Mac drew it medium,
         // only about a fifth more ink than prose, so bold words were hard to spot; now as the iPhone.
         let emphasisWeight: UIFont.Weight = .semibold
-        bodyBold = bold ? HQFont.face(ofSize: body.pointSize, weight: .heavy) : Self.weighted(body, emphasisWeight)
+        bodyBold = sansBold ? HQFont.face(ofSize: body.pointSize, weight: .heavy) : Self.weighted(body, emphasisWeight)
         bodyItalic = withTraits(body, .traitItalic)
-        bodyBoldItalic = bold ? withTraits(bodyBold, .traitItalic) : Self.weighted(bodyItalic, emphasisWeight)
+        bodyBoldItalic = sansBold ? withTraits(bodyBold, .traitItalic) : Self.weighted(bodyItalic, emphasisWeight)
         // [mac] Grok Bot's 22 pt lines for 15 pt text: the Mac reads at arm's length, with room to spare.
         // [calm-chat] Slightly roomier 1.36× pitch on iOS/iPad so long structured briefings breathe cleanly.
-        bodyLineHeight = (body.pointSize * (DeviceWord.isMac ? 1.45 : 1.36)).rounded(.up)
+        // [portal] The desktop's transcript leading, 1.6 (components/assistant-ui/thread/redesign.css:19, :86, :564):
+        // Mona Sans stands 1.41 em tall, over the iPhone's 1.36 pitch.
+        bodyLineHeight = (body.pointSize * (portal ? 1.6 : DeviceWord.isMac ? 1.45 : 1.36)).rounded(.up)
         inlineCode = HQFont.monoFace(ofSize: (body.pointSize * 0.9).rounded(), weight: w(.regular))
         let footnote = font(.footnote)
         let chatFootnote = chatFont(footnote)
@@ -127,21 +141,22 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         codeLabel = chatFont(capped(.caption1, 20, weight: .medium))
         // [tables] Figures of one width (owner 2026-12-07, "it just needs to be better"): a column of numbers lines up
         // digit under digit.
-        table = HQFont.monoDigitFace(ofSize: chatFootnote.pointSize, weight: w(.regular))
+        table = HQFont.monoDigitFace(ofSize: chatFootnote.pointSize, weight: ws(.regular))
         // [mac-polish-1209] Header cells semibold on the Mac too (medium barely stood out from the cells under them).
-        tableBold = HQFont.monoDigitFace(ofSize: chatFootnote.pointSize, weight: w(.semibold))
-        tableLineHeight = (chatFootnote.pointSize * 1.4).rounded(.up)
+        tableBold = HQFont.monoDigitFace(ofSize: chatFootnote.pointSize, weight: ws(.semibold))
+        // [portal] Never under the face's own line: Mona Sans is taller than the pitches tuned on the system font.
+        tableLineHeight = max((chatFootnote.pointSize * 1.4).rounded(.up), portal ? table.lineHeight.rounded(.up) : 0)
         // [type] Flatter headings across iOS, iPad, and Mac (1.18× / 1.08× / 1.0×): semibold anchors headings cleanly
         // without dominating prose.
-        headings = [1.18, 1.08, 1.0].map { HQFont.face(ofSize: (body.pointSize * $0).rounded(), weight: w(.semibold)) }
+        headings = [1.18, 1.08, 1.0].map { HQFont.face(ofSize: (body.pointSize * $0).rounded(), weight: ws(.semibold)) }
         time = capped(.caption2, 20, tabular: true)
         timeBold = capped(.caption2, 20, weight: .semibold)
-        timeLineHeight = (time.pointSize * 1.15).rounded(.up)
+        timeLineHeight = max((time.pointSize * 1.15).rounded(.up), portal ? time.lineHeight.rounded(.up) : 0)   // [portal] as the table's
         day = capped(.caption1, 22, tabular: true)
         tool = font(.subheadline)
         toolGlyph = max(18, min(36, (tool.pointSize * 1.2).rounded()))
         toolChevron = max(14, min(26, (tool.pointSize * 0.93).rounded()))
-        toolMeta = HQFont.monoDigitFace(ofSize: footnote.pointSize, weight: w(.regular))
+        toolMeta = HQFont.monoDigitFace(ofSize: footnote.pointSize, weight: ws(.regular))
         notice = font(.footnote)
         stoppedLine = font(.footnote)
         caption = capped(.caption1, 22)
@@ -158,17 +173,23 @@ nonisolated struct ChatStyle: @unchecked Sendable {
     /// italic, inline code, headings and lists stay at the row's Footnote size instead of jumping to bubble body size.
     func forSlashMarkdown() -> ChatStyle {
         let base = notice
+        let sansBold = bold && base.familyName != Skin.portalSansFamily   // [portal] as in `init`
         func w(_ weight: UIFont.Weight) -> UIFont.Weight { HQFont.drawn(weight, bold: bold) }
         func withTraits(_ f: UIFont, _ t: UIFontDescriptor.SymbolicTraits) -> UIFont {
+            // [portal] Mona Sans has no italic face, and its bold is a step of its axis (`HQFont.portalWeighted`).
+            if t == .traitItalic, let slanted = HQFont.portalItalic(f) { return slanted }
+            if t == .traitBold, let heavier = HQFont.portalWeighted(f, .bold) { return heavier }
             guard let d = f.fontDescriptor.withSymbolicTraits(f.fontDescriptor.symbolicTraits.union(t)) else { return f }
             return UIFont(descriptor: d, size: f.pointSize)
         }
-        let boldFont = bold ? HQFont.face(ofSize: base.pointSize, weight: .heavy) : withTraits(base, .traitBold)
+        let boldFont = sansBold ? HQFont.face(ofSize: base.pointSize, weight: .heavy) : withTraits(base, .traitBold)
         let italicFont = withTraits(base, .traitItalic)
         let boldItalicFont = withTraits(boldFont, .traitItalic)
-        let lineHeight = (base.pointSize * (DeviceWord.isMac ? 1.4 : 1.35)).rounded(.up)
+        // [portal] Never under Mona Sans's own line (see `bodyLineHeight`).
+        let lineHeight = max((base.pointSize * (DeviceWord.isMac ? 1.4 : 1.35)).rounded(.up),
+                             base.familyName == Skin.portalSansFamily ? base.lineHeight.rounded(.up) : 0)
         let monoInline = HQFont.monoFace(ofSize: (base.pointSize * 0.92).rounded(), weight: w(.regular))
-        let headingFonts = [1.15, 1.08, 1.0].map { HQFont.face(ofSize: (base.pointSize * $0).rounded(), weight: w(.semibold)) }
+        let headingFonts = [1.15, 1.08, 1.0].map { HQFont.face(ofSize: (base.pointSize * $0).rounded(), weight: HQFont.drawn(.semibold, bold: sansBold)) }
         let gap = (7 * base.pointSize / 13).rounded()
         let indent = min((1.5 * base.pointSize).rounded(), (24 * base.pointSize / 13).rounded())
         return ChatStyle(category: category, isAccessibilitySize: isAccessibilitySize, bold: bold,
@@ -209,11 +230,13 @@ nonisolated final class ChatStyleCache: @unchecked Sendable {
 
     func style(for category: UIContentSizeCategory) -> ChatStyle {
         lock.lock(); defer { lock.unlock() }
-        // [desktoplook] One style per size and theme layout (the look, UI Scale, the skin's typeface).
+        // [desktoplook] One style per size and theme layout (the look, UI Scale, the typeface drawn: `layoutSignature`
+        // hashes `effectiveSansFamily`, so Portal's face never outlives a switch of look, skin or account side).
         // [a11y] Bold Text is part of the key: bold text is wider, so it is a different style. The system's own
-        // bolding changes every font too, so it is part of the key as well.
+        // bolding changes every font too, so it is part of the key as well. [portal] And Mona Sans's own step for it.
         let bold = HQAccessibility.stepsDrawnWeights
         let key = category.rawValue + ThemeTable.layoutTag + (bold ? "|bold" : "") + (HQAccessibility.systemBoldsFonts ? "|system-bold" : "")
+            + (HQFont.sansStepsItself && HQFont.portalBoldText ? "|portal-bold" : "")
         if let s = styles[key] { return s }
         let s = ChatStyle.make(category: category, bold: bold)
         styles[key] = s

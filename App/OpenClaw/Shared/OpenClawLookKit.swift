@@ -168,7 +168,7 @@ struct OCPageHead<Actions: View>: View {
             VStack(alignment: .leading, spacing: dp(4)) {
                 if let title {
                     Text(title)
-                        .font(Font.hq(DeviceWord.isMac ? .title3 : .title2).weight(.semibold))
+                        .font(Font.hq(DeviceWord.isMac ? .title3 : .title2, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .accessibilityAddTraits(.isHeader)
                 }
@@ -201,7 +201,7 @@ struct OCLabel: View {
         let look = OCLook.on
         HStack(spacing: dp(6)) {
             Text(look ? text.uppercased() : text)
-                .font(Font.hq(look ? .caption2 : .footnote).weight(look ? .semibold : .regular))
+                .font(Font.hq(look ? .caption2 : .footnote, weight: look ? .semibold : .regular))
                 .tracking(look ? 0.9 : 0)
                 .foregroundStyle(Color.hqLabel2)
             if let count {
@@ -400,7 +400,7 @@ struct OCRow<Leading: View, Trailing: View>: View {
             trailing
             if chevron {
                 Image(systemName: "chevron.right")
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .foregroundStyle(Color.hqLabel3)
                     .accessibilityHidden(true)
             }
@@ -696,7 +696,7 @@ struct OCSeg<Value: Hashable>: View {
                     else { withAnimation(.easeOut(duration: HQMotion.quick)) { selection = option.value } }
                 } label: {
                     Text(option.title)
-                        .font(Font.hq(.footnote).weight(chosen ? .semibold : .regular))
+                        .font(Font.hq(.footnote, weight: chosen ? .semibold : .regular))
                         .foregroundStyle(chosen ? Color.hqLabel : Color.hqLabel2)
                         .lineLimit(1)
                         // Never cut ("Me…" for Medium): a spread track gives each label its own width first.
@@ -756,7 +756,7 @@ struct OCStat: View {
                 .foregroundStyle(Color.hqLabel2)
                 .lineLimit(1)
             Text(value)
-                .font(look ? Font.hqSystem(.title3, design: .monospaced) : Font.hq(.title3).weight(.semibold))
+                .font(look ? Font.hqSystem(.title3, design: .monospaced) : Font.hq(.title3, weight: .semibold))
                 .foregroundStyle(tone == .neutral ? Color.hqLabel : tone.color)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -913,7 +913,7 @@ private struct OCButtonBody<Label: View>: View {
         // A switched-off main action is a grey box with grey words: the accent faded to 40 % read as a smudge.
         let greyed = !enabled && kind == .primary
         label
-            .font(Font.hq(.subheadline).weight(.semibold))
+            .font(Font.hq(.subheadline, weight: .semibold))
             .lineLimit(1)
             .foregroundStyle(greyed ? Color.hqLabel3 : ink(look))
             .padding(.horizontal, iconOnly ? 0 : dp(13))
@@ -1046,7 +1046,7 @@ struct OCFieldGroup<Field: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: dp(6)) {
-            Text(label).font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel)
+            Text(label).font(Font.hq(.footnote, weight: .medium)).foregroundStyle(Color.hqLabel)
             field
             if let hint { OCHint(hint) }
         }
@@ -1065,7 +1065,7 @@ struct OCMenuLabel: View {
             if let systemImage { Image(systemName: systemImage).accessibilityHidden(true) }
             Text(text).lineLimit(1)
             Image(systemName: OCLook.on ? "chevron.down" : "chevron.up.chevron.down")
-                .font(Font.hq(.caption2).weight(.semibold)).foregroundStyle(Color.hqLabel3)
+                .font(Font.hq(.caption2, weight: .semibold)).foregroundStyle(Color.hqLabel3)
                 .accessibilityHidden(true)
         }
         .font(Font.hq(.subheadline))
@@ -1172,7 +1172,7 @@ struct OCEmpty<Action: View>: View {
                 Image(systemName: systemImage).font(Font.hq(.title2)).foregroundStyle(Color.hqLabel3).padding(.bottom, dp(4))
                     .accessibilityHidden(true)
             }
-            Text(title).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+            Text(title).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
             if let message {
                 Text(message).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1233,7 +1233,7 @@ struct OCFold<Content: View>: View {
             if let systemImage { OCRowIcon(systemName: systemImage, tone: .accent) }
         } trailing: {
             Image(systemName: "chevron.right")
-                .font(Font.hq(.footnote).weight(.semibold))
+                .font(Font.hq(.footnote, weight: .semibold))
                 .foregroundStyle(Color.hqLabel3)
                 .rotationEffect(.degrees(isOpen ? 90 : 0))
                 .accessibilityHidden(true)

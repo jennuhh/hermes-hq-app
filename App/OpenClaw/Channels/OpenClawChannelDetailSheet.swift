@@ -124,7 +124,7 @@ struct OpenClawChannelDetailSheet: View {
             OpenClawChannelTile(id: channel.id, label: channel.label, size: 40)
             VStack(alignment: .leading, spacing: dp(2)) {
                 Text(channel.label)
-                    .font(Font.hq(.title3).weight(.semibold))
+                    .font(Font.hq(.title3, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .accessibilityAddTraits(.isHeader)
                 Text(subtitle)
@@ -287,7 +287,7 @@ struct OpenClawChannelDetailSheet: View {
         return VStack(alignment: .leading, spacing: dp(4)) {
             HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 Text(acct.name)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 OpenClawChannelStateWord(word: state.word, tone: state.tone)

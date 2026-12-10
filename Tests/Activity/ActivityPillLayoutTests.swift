@@ -65,7 +65,7 @@ struct ActivityPillLayoutTests {
         layout(shelf)
         let call = try #require(PointerEffects.drawnOutline(of: header))
         #expect(call.rect == header.bounds && call.rect.height >= 48)
-        #expect(call.radius == HQShape.radius(18, .card))
+        #expect(call.radius == HQShape.radius(18, .toolCard))
         shelf.pieces.values.forEach { $0.setPresent(false, animated: false) }
         layout(shelf)
         #expect(PointerEffects.drawnOutline(of: header) == nil)

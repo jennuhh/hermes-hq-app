@@ -20,7 +20,8 @@ nonisolated struct ThemeState: Sendable, Hashable {
     /// True when Chat Bubbles › Corners was explicitly overridden for the Desktop Look instead of following `desktopRadius`.
     var desktopCornersOverridden = false
     /// [desktop-radius] Base corner radius (points) for all surfaces in the Hermes Look (cards, lists, buttons, pills,
-    /// sheets, and chats unless Chat Bubbles overrides them). 4 pt is the Hermes desktop app's default.
+    /// sheets, and chats unless Chat Bubbles overrides them). 4 pt is the default, the desktop app's card corner; [portal] left
+    /// there, Portal draws the redesigned desktop app's own corners (`portalOwnShape`).
     var desktopRadius = ThemeState.defaultDesktopRadius
     /// [desktop-composer] The Desktop Look's text box: the desktop's flat bordered box by default for chrome cohesion,
     /// with an option in Chat Bubbles › Text Box to switch to the iOS look's Liquid Glass bar.
@@ -65,6 +66,12 @@ nonisolated struct ThemeState: Sendable, Hashable {
     /// [desktop-radius] The Hermes Look's default base border radius and slider range (points).
     static let defaultDesktopRadius = 4
     static let desktopRadiusRange = 0...20
+    /// [portal] The redesigned desktop app's chat surface: your message's box, a code card, a card in the transcript
+    /// (`--portal-radius-surface`, app/redesign/tokens/shape.css:17; redesign.css:666, :845).
+    static let portalSurfaceRadius = 6
+    /// [portal] The redesigned desktop app's composer card, 0.75rem at its 16px root (`--portal-radius-composer`,
+    /// app/redesign/tokens/shape.css:23; portal-composer.css:822).
+    static let portalComposerRadius = 12
 
     var skin: Skin { SkinCatalog.resolved(skinID, side: side) }
     var contrastApplies: Bool { desktopLook && highContrast }
@@ -129,10 +136,34 @@ nonisolated struct ThemeState: Sendable, Hashable {
     var scale: Double { Double(uiScalePercent) / 100 * Self.macBase(desktopLook: desktopLook) }
     /// [desktop-radius] The Hermes Look's base border radius in effect (4 pt while the look is off).
     var appliedDesktopRadius: Int { desktopLook ? desktopRadius : Self.defaultDesktopRadius }
-    /// [desktop-corners] Chat bubble & text-box corner in the Hermes Look: follows `desktopRadius` unless overridden.
-    var appliedDesktopCorners: Int { (desktopCornersOverridden || desktopCorners != Self.defaultDesktopCorners) ? desktopCorners : desktopRadius }
+    /// [portal] The state is drawn as the redesigned Mac Hermes Agent desktop app (`ThemeResolver.paintsPortal`, the
+    /// one rule; `ThemeSet.isPortalDesktop` reads the same).
+    var isPortalDesktop: Bool { ThemeResolver.paintsPortal(skinID: skinID, desktopLook: desktopLook, side: side) }
+    /// The typeface text is drawn in (`HQFont`, `Font.hq`): [portal] the desktop app's Mona Sans in Portal, under Nous
+    /// and Hermes Portal alike, else the skin's own (nil is the system font). The desktop's redesigned shell draws
+    /// every one of its themes in Mona Sans (app/redesign/portal-typography.css:2-18); the app's other Hermes Look
+    /// skins are its classic shell's, where none does, so they keep the fonts they had.
+    var effectiveSansFamily: String? { isPortalDesktop ? Skin.portalSansFamily : skin.sansFamily }
+    /// [portal] Appearance › Corners was moved off its default. A value is stored only then (`setDesktopRadius` removes
+    /// the key at the default), so the default and "never chosen" are one state.
+    var radiusChosen: Bool { desktopRadius != Self.defaultDesktopRadius }
+    /// [portal] Chat Bubbles › Corners was set for the look (its key is stored, or a state was built with a value).
+    var cornersChosen: Bool { desktopCornersOverridden || desktopCorners != Self.defaultDesktopCorners }
+    /// [portal] The desktop app's own corners are drawn (`HQShape.desktopRadius`): Portal, with Corners left alone.
+    /// Moving Corners puts every surface back on the look's proportional scale at the value picked.
+    var portalOwnShape: Bool { isPortalDesktop && !radiusChosen }
+    /// [portal] The desktop app's own text-box corner is drawn: as above, with Chat Bubbles › Corners left alone too.
+    var portalOwnCorners: Bool { portalOwnShape && !cornersChosen }
+    /// [desktop-corners] What Chat Bubbles › Corners follows while nothing is stored for it: the look's `desktopRadius`,
+    /// [portal] or the desktop app's own chat surface where its corners are drawn.
+    var desktopCornersStandard: Int { portalOwnShape ? Self.portalSurfaceRadius : desktopRadius }
+    /// [desktop-corners] Chat bubble & text-box corner in the Hermes Look: follows `desktopCornersStandard` unless overridden.
+    var appliedDesktopCorners: Int { cornersChosen ? desktopCorners : desktopCornersStandard }
     /// The corner bubbles are drawn with: the look in use's own (`bubbleCorners`, `appliedDesktopCorners`).
     var appliedBubbleCorners: Int { desktopLook ? appliedDesktopCorners : bubbleCorners }
+    /// The text box's corner: the bubbles', [portal] except the desktop app's own composer card where its corners are
+    /// drawn and Chat Bubbles › Corners was left alone.
+    var appliedComposerCorners: Int { portalOwnCorners ? Self.portalComposerRadius : appliedBubbleCorners }
     /// [desktop-composer] The desktop's one flat box draws the text box (and Talk's bar in its place); otherwise the
     /// iOS look's glass bar does, in both looks. [mac] The Mac's Desktop Look always has the box (its own message box
     /// in either look, owner 2026-11-08), so Text Box isn't offered there.
@@ -180,10 +211,14 @@ nonisolated struct ThemeState: Sendable, Hashable {
         hasher.combine(uiScalePercent)
         hasher.combine(compact)
         hasher.combine(desktopRoomy)
-        hasher.combine(skin.sansFamily)
+        // [portal] The face drawn, not the skin's own: Portal's comes and goes with the look and the account's side.
+        hasher.combine(effectiveSansFamily)
         hasher.combine(skin.accentReadsAsText)   // [paper-links] its replies' links are underlined
         // Photo albums and voice memos inside a bubble keep its corner in their layouts.
         hasher.combine(appliedBubbleCorners)
+        // [portal] The text box's own corner, and the desktop app's corners in place of the look's scale.
+        hasher.combine(appliedComposerCorners)
+        hasher.combine(portalOwnShape)
         // [desktop-radius] Hermes Look cards, buttons, lists, segments and sheets follow this radius.
         hasher.combine(appliedDesktopRadius)
         // [plain-replies] A plain reply keeps no bubble padding.
@@ -474,12 +509,14 @@ nonisolated struct ThemeStore: @unchecked Sendable {
     }
 
     /// Stored only when it is not the standard 12 pt. [desktop-corners] `desktop`: the Desktop Look's own corner,
-    /// stored only when it differs from the Hermes Look's base radius (`desktopRadius`).
-    func setBubbleCorners(_ points: Int, desktop: Bool = false) {
+    /// stored only when it differs from the Hermes Look's base radius (`desktopRadius`). [portal] `desktopStandard`:
+    /// what the look's corner follows where that is not the stored radius (`ThemeState.desktopCornersStandard`: the
+    /// desktop app's 6 pt, so a pick of 4 pt there is kept and not read as "follow").
+    func setBubbleCorners(_ points: Int, desktop: Bool = false, desktopStandard: Int? = nil) {
         let points = min(max(points, ThemeState.bubbleCornerRange.lowerBound), ThemeState.bubbleCornerRange.upperBound)
         let key = desktop ? Key.desktopCorners : Key.bubbleCorners
         let standard = desktop
-            ? ThemeStore.clampedDesktopRadius(defaults.object(forKey: Key.desktopRadius))
+            ? desktopStandard ?? ThemeStore.clampedDesktopRadius(defaults.object(forKey: Key.desktopRadius))
             : ThemeState.defaultBubbleCorners
         if points == standard { defaults.removeObject(forKey: key) } else { defaults.set(points, forKey: key) }
     }

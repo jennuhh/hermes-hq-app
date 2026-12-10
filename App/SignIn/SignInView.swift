@@ -830,7 +830,7 @@ struct SignInView: View {
         VStack(spacing: dp(10)) {
             WornAppIcon(side: dp(72))
             Text(model.heading ?? "HQ")
-                .font(Font.hq(.largeTitle).weight(.hqBold))
+                .font(Font.hq(.largeTitle, weight: .hqBold))
                 .foregroundStyle(Color.hqLabel)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -864,7 +864,7 @@ struct SignInView: View {
         let label = isOpenClaw ? SignInCopy.OpenClaw.addressLabel : "Hermes Address"
         let placeholder = isOpenClaw ? SignInCopy.OpenClaw.addressPlaceholder : "my-mac.tail1234.ts.net"
         return VStack(alignment: .leading, spacing: dp(6)) {
-            Text(label).font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
+            Text(label).font(Font.hq(.footnote, weight: .medium)).foregroundStyle(Color.hqLabel2)
             HStack(spacing: dp(8)) {
                 TextField(placeholder, text: $model.address)
                     .keyboardType(.URL)
@@ -906,7 +906,7 @@ struct SignInView: View {
     private var accessFields: some View {
         VStack(alignment: .leading, spacing: dp(12)) {
             VStack(alignment: .leading, spacing: dp(6)) {
-                Text("\(SignInCopy.Access.title) \(SignInCopy.Access.clientId)").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
+                Text("\(SignInCopy.Access.title) \(SignInCopy.Access.clientId)").font(Font.hq(.footnote, weight: .medium)).foregroundStyle(Color.hqLabel2)
                 TextField(SignInCopy.Access.clientId, text: $model.accessId)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -917,7 +917,7 @@ struct SignInView: View {
                     .accessibilityIdentifier("sign-in-access-id")
             }
             VStack(alignment: .leading, spacing: dp(6)) {
-                Text(SignInCopy.Access.clientSecret).font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
+                Text(SignInCopy.Access.clientSecret).font(Font.hq(.footnote, weight: .medium)).foregroundStyle(Color.hqLabel2)
                 SecureField(SignInCopy.Access.clientSecret, text: $model.accessSecret)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -1005,7 +1005,7 @@ struct SignInView: View {
     @ViewBuilder private var passwordFields: some View {
         if let webOrigin = model.webFieldsOrigin() {
             VStack(alignment: .leading, spacing: dp(6)) {
-                Text("Username & Password").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
+                Text("Username & Password").font(Font.hq(.footnote, weight: .medium)).foregroundStyle(Color.hqLabel2)
                 SignInWebFieldsRepresentable(
                     origin: webOrigin,
                     username: model.username,
@@ -1035,7 +1035,7 @@ struct SignInView: View {
         } else {
             VStack(alignment: .leading, spacing: dp(12)) {
                 VStack(alignment: .leading, spacing: dp(6)) {
-                    Text("Username").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
+                    Text("Username").font(Font.hq(.footnote, weight: .medium)).foregroundStyle(Color.hqLabel2)
                     TextField("Username", text: $model.username)
                         .textContentType(.username)
                         .textInputAutocapitalization(.never)
@@ -1047,7 +1047,7 @@ struct SignInView: View {
                         .accessibilityIdentifier("sign-in-username")
                 }
                 VStack(alignment: .leading, spacing: dp(6)) {
-                    Text("Password").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
+                    Text("Password").font(Font.hq(.footnote, weight: .medium)).foregroundStyle(Color.hqLabel2)
                     SecureField("Password", text: $model.password)
                         .textContentType(.password)
                         .submitLabel(.go)
@@ -1069,7 +1069,7 @@ struct SignInView: View {
     /// [onboarding] The optional Name (§5.13; `W:src/main.ts:187`): under Password, or under the address for Nous only.
     private var nameField: some View {
         VStack(alignment: .leading, spacing: dp(6)) {
-            Text(OnboardingCopy.nameLabel).font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
+            Text(OnboardingCopy.nameLabel).font(Font.hq(.footnote, weight: .medium)).foregroundStyle(Color.hqLabel2)
             // The field keeps its own text: a binding that shortens what was just typed leaves the extra characters on
             // show, so the cap is applied here, a turn later, and the model gets the capped text.
             TextField(OnboardingCopy.namePlaceholder, text: $nameText)
@@ -1105,11 +1105,11 @@ struct SignInView: View {
                         ProgressView().controlSize(.regular)
                         VStack(alignment: .leading, spacing: dp(2)) {
                             Text(SignInCopy.OpenClaw.connecting)
-                                .font(Font.hq(.subheadline).weight(.semibold))
+                                .font(Font.hq(.subheadline, weight: .semibold))
                                 .foregroundStyle(Color.hqLabel)
                             if !model.address.isEmpty {
                                 Text(model.address)
-                                    .font(Font.hq(.footnote).monospaced())
+                                    .font(Font.hqMono(.footnote))
                                     .foregroundStyle(Color.hqLabel2)
                                     .lineLimit(1)
                             }
@@ -1151,7 +1151,7 @@ struct SignInView: View {
                             showOpenClawQRScanner = true
                         } label: {
                             Label(SignInCopy.OpenClaw.chooseQRImageButton, systemImage: "photo.on.rectangle")
-                                .font(Font.hq(.subheadline).weight(.semibold))
+                                .font(Font.hq(.subheadline, weight: .semibold))
                                 .frame(maxWidth: .infinity, minHeight: dp(32))
                         }
                         .hqGlassButtonStyle()
@@ -1164,7 +1164,7 @@ struct SignInView: View {
                             if model.openClawManualExpanded { focus = .address }
                         } label: {
                             Label(SignInCopy.OpenClaw.manualSetupButton, systemImage: "slider.horizontal.3")
-                                .font(Font.hq(.subheadline).weight(.semibold))
+                                .font(Font.hq(.subheadline, weight: .semibold))
                                 .frame(maxWidth: .infinity, minHeight: dp(32))
                         }
                         .hqGlassButtonStyle()
@@ -1193,7 +1193,7 @@ struct SignInView: View {
                             if model.openClawShowPasteCode { focus = .openClawSetupCode }
                         } label: {
                             Label(SignInCopy.OpenClaw.pasteCodeButton, systemImage: "doc.on.clipboard")
-                                .font(Font.hq(.subheadline).weight(.semibold))
+                                .font(Font.hq(.subheadline, weight: .semibold))
                                 .frame(maxWidth: .infinity, minHeight: dp(32))
                         }
                         .hqGlassButtonStyle()
@@ -1206,7 +1206,7 @@ struct SignInView: View {
                             if model.openClawManualExpanded { focus = .address }
                         } label: {
                             Label(SignInCopy.OpenClaw.manualSetupButton, systemImage: "slider.horizontal.3")
-                                .font(Font.hq(.subheadline).weight(.semibold))
+                                .font(Font.hq(.subheadline, weight: .semibold))
                                 .frame(maxWidth: .infinity, minHeight: dp(32))
                         }
                         .hqGlassButtonStyle()
@@ -1274,7 +1274,7 @@ struct SignInView: View {
                     }
                 } label: {
                     Label(SignInCopy.OpenClaw.pasteFromClipboard, systemImage: "doc.on.clipboard")
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                 }
                 .hqGlassButtonStyle()
                 .controlSize(.small)
@@ -1327,7 +1327,7 @@ struct SignInView: View {
     private var openClawNearbyCard: some View {
         VStack(alignment: .leading, spacing: dp(10)) {
             Text(SignInCopy.OpenClaw.nearbyTitle)
-                .font(Font.hq(.footnote).weight(.semibold))
+                .font(Font.hq(.footnote, weight: .semibold))
                 .foregroundStyle(Color.hqLabel2)
             ForEach(openClawDiscovery.gateways) { gateway in
                 HStack(spacing: dp(10)) {
@@ -1337,10 +1337,10 @@ struct SignInView: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: dp(2)) {
                         Text(gateway.name)
-                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .font(Font.hq(.subheadline, weight: .semibold))
                             .foregroundStyle(Color.hqLabel)
                         Text(gateway.detail)
-                            .font(Font.hq(.caption).monospaced())
+                            .font(Font.hqMono(.caption))
                             .foregroundStyle(Color.hqLabel2)
                             .lineLimit(1)
                     }
@@ -1349,7 +1349,7 @@ struct SignInView: View {
                         focus = nil
                         model.connectDiscoveredOpenClaw(gateway)
                     }
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .hqGlassButtonStyle()
                     .controlSize(.small)
                     .disabled(model.busy != nil)
@@ -1395,7 +1395,7 @@ struct SignInView: View {
                 let isToken = model.openClawAuthMode == .token
                 let label = isToken ? SignInCopy.OpenClaw.tokenLabel : SignInCopy.OpenClaw.passwordLabel
                 let placeholder = isToken ? SignInCopy.OpenClaw.tokenPlaceholder : SignInCopy.OpenClaw.passwordPlaceholder
-                Text(label).font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
+                Text(label).font(Font.hq(.footnote, weight: .medium)).foregroundStyle(Color.hqLabel2)
                 HStack(spacing: dp(8)) {
                     Group {
                         if showOpenClawSecret {
@@ -1461,7 +1461,7 @@ struct SignInView: View {
         let copied = copiedCommandText == command
         return HStack(spacing: dp(8)) {
             Text(command)
-                .font(Font.hq(.footnote).monospaced().weight(.semibold))
+                .font(Font.hqMono(.footnote, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1475,7 +1475,7 @@ struct SignInView: View {
                 }
             } label: {
                 Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                    .font(Font.hq(.caption).weight(.semibold))
+                    .font(Font.hq(.caption, weight: .semibold))
             }
             .hqGlassButtonStyle()
             .controlSize(.small)
@@ -1515,7 +1515,7 @@ struct SignInView: View {
                         .foregroundStyle(Color.hqLabel2)
                     Spacer()
                     Text(requestId)
-                        .font(Font.hq(.caption).monospaced())
+                        .font(Font.hqMono(.caption))
                         .foregroundStyle(Color.hqLabel)
                         .textSelection(.enabled)
                 }

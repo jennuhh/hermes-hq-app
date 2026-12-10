@@ -161,7 +161,7 @@ struct JobEditorView: View {
         Section {
             VStack(alignment: .leading, spacing: dp(4)) {
                 Label("Couldn’t save the job", systemImage: "exclamationmark.triangle.fill")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                 Text(failure)
                     .font(Font.hq(.subheadline))
                     .fixedSize(horizontal: false, vertical: true)
@@ -193,7 +193,7 @@ struct JobEditorView: View {
                         .padding(dp(4))
                     // The largest sizes: one line that shrinks, never a name broken mid-word.
                     Text(bot.name)
-                        .font(Font.hq(.caption).weight(chosen && !DeviceWord.isMac ? .semibold : .regular))   // [type] Mac: the tile's ring shows the choice
+                        .font(Font.hq(.caption, weight: chosen && !DeviceWord.isMac ? .semibold : .regular))   // [type] Mac: the tile's ring shows the choice
                         // On the glass the names are in full ink, the chosen one too (the grey read 3:1 over
                         // the blur, the tint on the chosen tile's tinted glass 2.2:1 in the dark).
                         .foregroundStyle(Theme.isDesktop ? (chosen ? Color.hqTintText : Color.hqLabel2) : Color.hqLabel)
@@ -697,7 +697,7 @@ struct JobEditorView: View {
             if optional {
                 Spacer(minLength: 8)
                 // On the glass in full ink, regular against the semibold title (label 3 read under 2:1 over the blur).
-                Text("Optional").textCase(nil).fontWeight(.regular)
+                Text("Optional").textCase(nil).hqWeight(.regular)
                     .foregroundStyle(onGlass ? Color(uiColor: HQPalette.glassInk2) : Color.hqLabel3)
             }
         }
@@ -845,7 +845,7 @@ struct JobChip: View {
         let shape = RoundedRectangle(cornerRadius: desk ? DesktopRows.radius : chipH / 2, style: .continuous)
         Button(action: action) {
             Text(title)
-                .font(Font.hq(.subheadline).weight(selected && !DeviceWord.isMac ? .semibold : .medium))   // [type] Mac: the fill shows the choice
+                .font(Font.hq(.subheadline, weight: selected && !DeviceWord.isMac ? .semibold : .medium))   // [type] Mac: the fill shows the choice
                 .foregroundStyle(selected && !desk ? Color.hqOnTint : Color.hqLabel)
                 .lineLimit(1)
                 .fixedSize()
@@ -894,7 +894,7 @@ struct JobTemplateCard: View {
                     .background(RoundedRectangle(cornerRadius: desk ? DesktopRows.radius : tile * 0.27, style: .continuous)
                         .fill(selected ? Color.hqTint : Color.hqTint.opacity(0.12)))
                 Text(title)
-                    .font(Font.hq(.subheadline).weight(.medium))
+                    .font(Font.hq(.subheadline, weight: .medium))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(stacked ? 3 : 2)
                     .multilineTextAlignment(.leading)
@@ -969,7 +969,7 @@ struct JobWeekdayPicker: View {
                                 .padding(.horizontal, wide ? dp(4) : 0)
                         }
                     }
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(on && !desk ? Color.hqOnTint : (on ? Color.hqLabel : Color.hqLabel2))
                     .frame(width: wide ? nil : side, height: side)
                     .frame(minWidth: side)

@@ -876,7 +876,7 @@ struct OpenClawConfigView: View {
             } label: {
                 HStack(spacing: dp(6)) {
                     Image(systemName: "chevron.right")
-                        .font(Font.hq(.caption2).weight(.semibold))
+                        .font(Font.hq(.caption2, weight: .semibold))
                         .foregroundStyle(Color.hqLabel3)
                         .rotationEffect(.degrees(pendingOpen ? 90 : 0))
                         .accessibilityHidden(true)

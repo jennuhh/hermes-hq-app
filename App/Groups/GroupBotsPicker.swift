@@ -373,7 +373,7 @@ struct GroupBotsPickerView: View {
                 HeadImage(raw: bot.head, profile: bot.id, size: dp(22))
                 Text(bot.name).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel).lineLimit(1)
                 if !locked {
-                    Image(systemName: "xmark").font(Font.hq(.caption2).weight(.bold)).foregroundStyle(Color.hqLabel2)
+                    Image(systemName: "xmark").font(Font.hq(.caption2, weight: .bold)).foregroundStyle(Color.hqLabel2)
                 }
             }
             .padding(.leading, dp(6))

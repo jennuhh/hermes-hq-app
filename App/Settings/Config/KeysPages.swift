@@ -430,7 +430,7 @@ struct EnvSwitchRow: View {
                 unknownMenu(word: word) {
                     HStack(spacing: dp(4)) {
                         Text(word)
-                        Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption).weight(.semibold))
+                        Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption, weight: .semibold))
                             .accessibilityHidden(true)
                     }
                     .foregroundStyle(Color.hqLabel2)
@@ -504,7 +504,7 @@ struct EnvKeyEditor: View {
                 if info.isSet {
                     if let value = model.revealed[key] {
                         Text(value)
-                            .font(Font.hq(.footnote).monospaced())
+                            .font(Font.hqMono(.footnote))
                             .foregroundStyle(Color.hqLabel)
                             .textSelection(.enabled)
                             .accessibilityIdentifier("env-editor.value")
@@ -525,7 +525,7 @@ struct EnvKeyEditor: View {
                     }
                 }
             } header: { HQSectionLabel {
-                Text(key).textCase(nil).font(Font.hq(.footnote).monospaced())
+                Text(key).textCase(nil).font(Font.hqMono(.footnote))
             } } footer: { HQSectionFooter {
                 if info.isSet, model.revealed[key] == nil, model.canReveal {   // [morepages]
                     Text("Show a saved key a few times a minute at most; each look is logged.")

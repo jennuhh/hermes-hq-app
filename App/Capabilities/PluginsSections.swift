@@ -217,7 +217,7 @@ struct PluginRow: View {
             }
             if let page {
                 Button("Open") { openPage(page) }
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .hqRowActionButtonStyle()
                     .accessibilityLabel("Open \(page.label)")
                     .accessibilityIdentifier("plugin-open-\(plugin.name)")
@@ -483,7 +483,7 @@ struct PluginPageView: View {
                 if let shown = page.parent.dashboardPage(for: plugin), let router = page.router {
                     Section {
                         Button { PluginPagesSection.open(shown, model: page.parent, router: router) } label: {
-                            Text("Open \(shown.label)").font(Font.hq(.body).weight(.semibold))
+                            Text("Open \(shown.label)").font(Font.hq(.body, weight: .semibold))
                                 .frame(maxWidth: .infinity, minHeight: dp(34))
                         }
                         .hqGlassProminentButtonStyle()
@@ -574,7 +574,7 @@ struct PluginPageView: View {
             case "json":
                 label(field)
                 TextEditor(text: Binding(get: { page.texts[field.key] ?? "" }, set: { page.texts[field.key] = $0 }))
-                    .font(Font.hq(.footnote).monospaced()).frame(minHeight: dp(80), maxHeight: dp(220))
+                    .font(Font.hqMono(.footnote)).frame(minHeight: dp(80), maxHeight: dp(220))
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .disabled(!editable).accessibilityIdentifier(id)
             case "string", "number":
@@ -749,7 +749,7 @@ struct PluginInstallView: View {
                 Toggle("Turn On After Installing", isOn: $state.enable).accessibilityIdentifier("plugins.install.enable")
                 Toggle("Replace If Already Installed", isOn: $state.force).accessibilityIdentifier("plugins.install.force")
                 TextField("Full 40-character commit SHA", text: $state.ref)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled().font(Font.hq(.body).monospaced())
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().font(Font.hqMono(.body))
                     .accessibilityLabel("Pin to Commit (Optional)")
                     .accessibilityIdentifier("plugins.install.ref")
             } header: { HQSectionLabel {
