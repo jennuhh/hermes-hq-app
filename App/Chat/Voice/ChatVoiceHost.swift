@@ -361,8 +361,8 @@ import UIKit
     }
 
     /// The seam for the + menu, Bots "hold › Memo", the Action Button and Siri (spec §2.4): the locked recorder in this
-    /// chat (`startMemoIn` → `memoDown(…, {a11y:true})`). Set-aside (typed text going back into the field after the memo
-    /// sends on its own) isn't reachable yet: the mic only shows on an empty composer.
+    /// chat (`startMemoIn` → `memoDown(…, {a11y:true})`). Typed words stay in the composer until Send,
+    /// then travel with the memo and attachments; cancelling the take leaves the draft unchanged.
     func beginMemo(handsFree: Bool) {
         micDown(a11y: handsFree)
     }
@@ -411,7 +411,9 @@ import UIKit
         // A held memo sent with the keyboard down: nothing raises it by itself (spec §3.8). Only programmatic focus
         // waits (`ChatViewController.focusComposer`); a tap on the field always focuses it.
         if !keyboardWasUp { composer.focusSuppressedUntil = CACurrentMediaTime() + 1.5 }
-        screen?.sendMemo(file, text: "", liftSource: liftSource)
+        let text = composer.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        composer.text = ""
+        screen?.sendMemo(file, text: text, liftSource: liftSource)
     }
 
     // MARK: Recorder state

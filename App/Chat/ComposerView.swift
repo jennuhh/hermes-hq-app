@@ -273,7 +273,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     /// What the primary does while a memo is on screen: the composer's own rule, hidden (holding), or Send.
     enum MemoPrimary: Equatable { case normal, hidden, send(enabled: Bool) }
-    /// The 44 pt mic at the field's trailing end (only on an empty composer).
+    /// The 44 pt mic at the field's trailing end (also beside Send in the desk layout).
     let mic = MemoMicControl()
     /// Voice is wired for this chat (a live chat with an account).
     var micAvailable = false { didSet { if micAvailable != oldValue { updateMic(); setNeedsLayout() } } }
@@ -673,12 +673,19 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         if mic.isTracking || mic.pressed || memoActive || dictating { return mic.placement }
         return barMode ? .disc : .field
     }
-    /// In Voice Memo mode, shown only on an empty composer with an empty tray (spec 1x-voice V5). In Dictate mode,
-    /// also stays in the bar while typing or attaching so hold-to-dictate works everywhere.
+    /// The desk's one-box layout keeps voice beside Send, including with words or a photo (#772).
+    /// The phone bar keeps its existing memo / dictation policy.
+    nonisolated static func offersMic(hasText: Bool, attachments: Int, mode: MicButtonMode,
+                                     desk: Bool, barAcceptsDictate: Bool) -> Bool {
+        desk || (!hasText && attachments == 0) || (mode == .dictate && barAcceptsDictate)
+    }
+
     private var micShown: Bool {
-        let roomForMode = (textView.text.isEmpty && attachmentCount == 0) || (micMode == .dictate && barAcceptsDictate)
+        let roomForMode = Self.offersMic(hasText: !textView.text.isEmpty, attachments: attachmentCount,
+                                        mode: micMode, desk: Self.oneBox, barAcceptsDictate: barAcceptsDictate)
         return micAvailable && !memoActive && !dictating && memoChip == nil && roomForMode
             && !editingQueued   // [composer] a memo or hold-to-dictate isn't a queued message's new words
+            && viewOnlyReason == nil
     }
 
     /// The mic stays in place under a finger still holding it (hiding a tracking control would drop its touch); its
@@ -2142,7 +2149,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         onTextChange?(textView.text)
         (editBanner as? ComposerFieldWatching)?.composerTextChanged(textView.text)   // [composer] Save off while blank
         onDrawerInput?()
-        updateMic()   // VOICE: typing hides the mic; Send takes over
+        updateMic()   // VOICE: the desk keeps its mic beside Send; the phone follows its voice-mode rule
         refitForRows()   // [composer-expand] a draft set from outside (restored, cleared on send)
     }
 

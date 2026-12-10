@@ -72,6 +72,34 @@ struct MemoUploaderTests {
         #expect(!FileManager.default.fileExists(atPath: memo.path))
     }
 
+    @Test func recordingFromANonemptyComposerSendsTheTypedWordsToo() async throws {
+        let (client, memo) = try setUp()
+        let s = await session(client)
+        let screen = ChatViewController(session: s)
+        screen.loadViewIfNeeded()
+        client.onCall { method, params, attempt in
+            if method == "image.attach" {
+                return ["attached": true, "path": "/demo/photo.png", "ref_text": "@image:/demo/photo.png"]
+            }
+            return try VoiceFakeClient.defaultCall(method, params, attempt)
+        }
+        let attachments = try #require(screen.attachments)
+        let photo = DraftAttachment(id: "demo-photo", kind: .image, name: "photo.png", localFile: "demo/photo.png",
+                                    byteSize: 3, pixelWidth: 30, pixelHeight: 40, typeIdentifier: "public.png",
+                                    upload: .uploaded(path: "/staging/photo.png", folder: "/staging"))
+        attachments.center.add(photo, scope: attachments.scope, profile: s.profile)
+        screen.composer.text = "Compare the colours"
+        screen.voice.memoSend(memo, keyboardWasUp: false)
+        #expect(screen.composer.text.isEmpty)
+        #expect(attachments.center.draft(attachments.scope).attachments.isEmpty)
+        #expect(await waitUntil(timeout: .seconds(5)) { client.entries("rpc prompt.submit").count == 1 })
+        let text = try #require(client.entries("rpc prompt.submit").first?.params?["text"]?.string)
+        #expect(text.contains("MEDIA:"))
+        #expect(text.contains("Compare the colours"))
+        #expect(client.entries("rpc image.attach").count == 1)
+        s.stopObserving()
+    }
+
     @Test func multipartBodyIsByteExact() async throws {
         let file = FileManager.default.temporaryDirectory.appending(path: "voice-memo-\(UUID().uuidString).m4a")
         try Data([0x00, 0x01, 0xFF]).write(to: file)

@@ -1323,6 +1323,12 @@ The row is one status element for VoiceOver ("Dictating, 0:07"); it is not a liv
 3. Stop / Done / limit: the row shows Transcribing; `POST /api/audio/transcribe` (§3.2).
 4. Words back: trimmed and inserted into the field at the cursor (a space is added when the text before it does not
    end in white space). The field becomes first responder with the keyboard up. Success haptic.
+   **#772:** the desk's one-box composer keeps its configured mic (Dictate or Voice Memo) beside Send with typed
+   words or attachments. Dictation uses this same insertion path, never replacing the whole draft. A newly recorded
+   Voice Memo sends the draft's typed words and attachments together through the existing rich-send pipeline;
+   cancelling the recording leaves the draft in place. The native phone bar retains its existing availability rules
+   (Dictate while typing; Voice Memo on an empty draft). A phone using the Desktop Look's one-box composer shares
+   the desk rule.
 5. Empty words: card **No Speech Detected** / "Try recording again." (warning, Try Again starts a new dictation; no Copy Details, there is nothing to copy), field unchanged.
 6. Failure: card **Voice Transcription Failed** / the gateway's reason (error, Try Again starts a new dictation).
    A recording that could not start: **Voice Recording Failed** / the reason.
