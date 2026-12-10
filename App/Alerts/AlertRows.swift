@@ -50,28 +50,24 @@ nonisolated struct MessageAlertCardRow: Sendable, Hashable {
     )
 
     /// [alerts] A relative `when` ("5m ago", "in 10 min") is stale once the message is over an hour old, so the card
-    /// shows the message's own time instead ("Tue 9:14 AM"). A clock time or a date stays as the bot wrote it.
+    /// shows the message's own time instead: "Tue 9:14 AM" within the week, "Nov 18, 9:14 AM" before it (a weekday
+    /// alone would read as this week's). A clock time or a date stays as the bot wrote it.
     static func shownWhen(_ when: String, sent: Date, now: Date = Date()) -> String {
         guard now.timeIntervalSince(sent) > 3600, relativeWhenRx.test(when) else { return when }
-        return sentFormatter.string(from: sent)
+        return (now.timeIntervalSince(sent) > 6 * 86_400 ? sentDateFormatter : sentFormatter).string(from: sent)
     }
 
-    private static let sentFormatter: DateFormatter = {
+    private static let sentFormatter = formatter("EEEjmm"), sentDateFormatter = formatter("MMMdjmm")
+
+    private static func formatter(_ template: String) -> DateFormatter {
         let f = DateFormatter()
         f.locale = .autoupdatingCurrent
-        f.setLocalizedDateFormatFromTemplate("EEEjmm")
+        f.setLocalizedDateFormatFromTemplate(template)
         return f
-    }()
+    }
 }
 
 nonisolated extension PromptRows {
-    /// Builds a rich alert row for a `notify_message` / `slack_notification` tool call.
-    static func alertRow(_ call: ToolCall, message: ChatMessage, input: ChatRowBuilder.Input) -> ChatRow? {
-        guard let alert = MessageAlertCards.parse(call) else { return nil }
-        return alertRow(alert, rowId: MessageAlertCards.rowId(messageId: message.id, suffix: call.id),
-                        messageId: message.id, sent: message.timestamp, input: input)
-    }
-
     /// Builds a rich alert row for any parsed `MessageAlertCards.Alert` (tool call, plain-text extraction, cron, or plugin card).
     /// `sent` is the message's own time, for a relative `when` that has gone stale.
     static func alertRow(_ alert: MessageAlertCards.Alert, rowId: String, messageId: String, sent: Date? = nil,

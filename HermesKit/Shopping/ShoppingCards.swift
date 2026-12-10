@@ -567,6 +567,18 @@ nonisolated enum ShoppingCards {
         return (id, answer)
     }
 
+    /// [shopping] Whether `messages[index]` answers (Pay / Cancel) an order card in the reply right above it: the
+    /// card's foot ("You approved $140.39") is the receipt, so the chat draws no bubble for it.
+    static func isAdjacentAnswerEcho(_ messages: [ChatMessage], at index: Int, orderId: String) -> Bool {
+        var scan = index - 1
+        while scan >= 0, messages[scan].role == .system { scan -= 1 }
+        guard scan >= 0, messages[scan].role == .assistant else { return false }
+        return messages[scan].parts.contains { part in
+            guard case .tool(let c) = part, c.name == orderTool, let o = order(c) else { return false }
+            return o.id == orderId
+        }
+    }
+
     /// Your bubble's words for an answer (the card above shows the rest): "Buy: Trail Runner 2", "Pay $140.39".
     static func bubbleWords(_ text: String) -> String? {
         if let found = orderAnswer(in: text) {
@@ -620,13 +632,22 @@ nonisolated enum ShoppingCards {
     /// Every answer of the chat's messages; `queued`: answers still waiting behind a running reply (they count too:
     /// they are newer). Each order answer applies to the most recent matching `order_card` emitted before it so a
     /// re-issued order with the same total/items starts in `.waiting` instead of inheriting an earlier cancel/pay.
-    /// [rich-cards] A buy counts as asked only while it is in flight: once a finished reply follows it (an order card
-    /// you cancelled, a "sold out"), Buy is offered again. A watch stays asked. An order card left waiting longer than
-    /// `lapse` before `now` is `.expired`.
+    /// [rich-cards] A buy counts as asked only while it is in flight: once a finished reply follows it (a "sold out",
+    /// an order card you cancelled or that lapsed), Buy is offered again; while that reply's order card still waits
+    /// for Pay it is not (a second Buy would start a second checkout). A watch stays asked. An order card left waiting
+    /// longer than `lapse` before `now` is `.expired`.
     static func answers(_ messages: [ChatMessage], queued: [String] = [], now: Date = Date()) -> Answers {
         var out = Answers()
         var orderCalls: [(callId: String, orderId: String, answer: OrderAnswer?, at: Date?)] = []
         var buying: Set<String> = []
+        /// Buys a reply answered with an order card (its index in `orderCalls`): settled once that card is.
+        var held: [(call: Int, ids: Set<String>)] = []
+        func settle(_ ids: Set<String>) {
+            for id in ids {
+                out.asked[id]?.remove(.buy)
+                if out.asked[id]?.isEmpty == true { out.asked[id] = nil }
+            }
+        }
         func read(_ text: String) {
             if let found = productAnswer(in: text) {
                 out.asked[found.id, default: []].insert(found.ask)
@@ -641,13 +662,7 @@ nonisolated enum ShoppingCards {
         }
         for message in messages {
             if message.role == .user { out.yourMessages += 1 }
-            if message.role == .assistant, !message.isStreaming, !buying.isEmpty {
-                for id in buying {
-                    out.asked[id]?.remove(.buy)
-                    if out.asked[id]?.isEmpty == true { out.asked[id] = nil }
-                }
-                buying = []
-            }
+            let callsBefore = orderCalls.count
             for part in message.parts {
                 switch part {
                 case .text(let text) where message.role == .user: read(text)
@@ -655,6 +670,10 @@ nonisolated enum ShoppingCards {
                     if let order = order(call) { orderCalls.append((call.id, order.id, nil, message.timestamp)) }
                 default: break
                 }
+            }
+            if message.role == .assistant, !message.isStreaming, !buying.isEmpty {
+                if orderCalls.count > callsBefore { held.append((orderCalls.count - 1, buying)) } else { settle(buying) }
+                buying = []
             }
         }
         queued.forEach(read)
@@ -672,6 +691,10 @@ nonisolated enum ShoppingCards {
                 }
             }
         }
+        // A Buy whose order card is settled is offered again, unless a newer Buy of it is in flight or still held.
+        let live = held.filter { out.orderStates[orderCalls[$0.call].callId] == .waiting }
+        let keep = live.reduce(buying) { $0.union($1.ids) }
+        for entry in held where out.orderStates[orderCalls[entry.call].callId] != .waiting { settle(entry.ids.subtracting(keep)) }
         if !orderCalls.isEmpty {
             out.catalogProducts = catalogProducts(in: messages)
         }

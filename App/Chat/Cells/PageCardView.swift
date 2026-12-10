@@ -170,7 +170,7 @@ final class PageCardView: UIControl {
             hintLabel.text = "Opening…"
         } else if pictureFailed && !folded && !building {
             // [page-fail] With no chat to open it from (a group room), nothing to tap for.
-            hintLabel.text = context == nil ? "Preview unavailable" : "Preview unavailable · tap to open"
+            hintLabel.text = context == nil ? "Preview unavailable" : "Preview unavailable · \(DeviceWord.tap) to open"
         } else {
             hintLabel.text = named && !folded ? "\(kind) · \(file)" : kind
         }

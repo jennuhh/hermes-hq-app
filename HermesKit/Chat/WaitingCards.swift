@@ -6,9 +6,6 @@ import Foundation
 // centre folds it into the chat's needs-input (`ServerRequestCenter.noteWaitingCard`).
 
 nonisolated enum WaitingCards {
-    /// An order card older than this no longer counts as waiting (a basket that old is not still held for you).
-    static let orderWindow: TimeInterval = 24 * 60 * 60
-
     /// "Draft waiting for you", "Question waiting for you" or "Order waiting for you" when the newest reply holds such a
     /// card and nothing answered it since; nil once you answered it, wrote to the bot yourself, or nothing waits.
     static func detail(in messages: [ChatMessage], now: Date = Date()) -> String? {
@@ -33,7 +30,8 @@ nonisolated enum WaitingCards {
                 if asks?[ask.id] == nil { return "Question waiting for you" }
             case ShoppingCards.orderTool:
                 guard let order = ShoppingCards.order(call) else { continue }
-                if let when = reply.timestamp, now.timeIntervalSince(when) >= orderWindow { continue }
+                // Past the add-on's lapse the card reads Expired: nothing waits.
+                if let when = reply.timestamp, now.timeIntervalSince(when) > ShoppingCards.lapse { continue }
                 if orders == nil { orders = ShoppingCards.answers(later).orders }
                 if orders?[order.id] == nil { return "Order waiting for you" }
             default:

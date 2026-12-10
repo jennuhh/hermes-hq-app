@@ -448,6 +448,20 @@ import UIKit
         let hotels = try #require(TravelCards.hotels(sampleHotelsCall()))
         let stay = TravelCards.message(.book, hotel: hotels.hotels[1], instead: hotels.hotels[0])
         #expect(stay.contains("The Harbor House I asked for before: drop that one."))
+
+        // After a switch the live pick is the newest booking, not the one listed last on the card.
+        let (x, z) = (parsed.flights[0], parsed.flights[1])
+        let call = sampleFlightsCall()
+        let chat = [
+            ChatMessage(id: "m1", role: .assistant, parts: [.tool(call)], timestamp: Date()),
+            ChatMessage(id: "u1", role: .user, parts: [.text(TravelCards.message(.book, flight: z))], timestamp: Date()),
+            ChatMessage(id: "u2", role: .user, parts: [.text(TravelCards.message(.book, flight: x, instead: z))], timestamp: Date()),
+        ]
+        #expect(TravelCards.lastBooked(among: [x.id, z.id], in: chat) == x.id)
+        #expect(TravelCards.lastBooked(among: [z.id], in: chat) == z.id)
+        // A Book still queued behind a running reply is the newest of all.
+        #expect(TravelCards.lastBooked(among: [x.id, z.id], in: chat, queued: [TravelCards.message(.book, flight: z)]) == z.id)
+        #expect(TravelCards.lastBooked(among: [x.id], in: Array(chat.prefix(2))) == nil)
     }
 
     /// An ask is credited to every card showing that option before it, so the card tapped updates and can't resend.

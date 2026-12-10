@@ -51,7 +51,7 @@ struct CardWireTests {
         #expect(ChatMenus.copyText(typed) == "Thanks, wren")
     }
 
-    @Test func findSearchesWhatTheBubbleSays() {
+    @Test func findSearchesWhatTheBubbleSays() throws {
         let messages = [
             ChatMessage(id: "a1", role: .assistant, parts: [.text("Here is the order from Example Store.")], timestamp: nil, rowId: 1),
             ChatMessage(id: "u1", role: .user, parts: [.text(pay)], timestamp: nil, rowId: 2),
@@ -63,6 +63,18 @@ struct CardWireTests {
         #expect(ChatFind.matches("Hermes HQ", in: messages).isEmpty)
         #expect(ChatFind.matches("exactly", in: messages).isEmpty)
         #expect(ChatFind.matches("$140.39", in: messages).map(\.rowId) == ["u1|b0"])
+
+        // Right under its order card the Pay draws no bubble (the card's foot is the receipt): nothing to find.
+        let args: JSONValue = ["store": "Example Store", "total": 140.39, "currency": "USD",
+                               "items": [["title": "Trail Runner 2", "qty": 1, "price": 140.39]]]
+        let card = ToolCall(id: "c1", name: ShoppingCards.orderTool, title: "Order", argsText: ChatJSON.stringify(args),
+                            summary: nil, state: .done, durationSeconds: nil)
+        let order = try #require(ShoppingCards.order(card))
+        let echoed = [
+            ChatMessage(id: "a1", role: .assistant, parts: [.tool(card)], timestamp: nil, rowId: 1),
+            ChatMessage(id: "u1", role: .user, parts: [.text(ShoppingCards.payMessage(order))], timestamp: nil, rowId: 2),
+        ]
+        #expect(ChatFind.matches("140.39", in: echoed).isEmpty)
     }
 }
 

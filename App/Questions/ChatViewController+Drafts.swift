@@ -6,7 +6,7 @@ import UIKit
 // card's words, here only: nothing goes to the bot until Send.
 
 /// Your unsent changes to draft cards. [drafts] Kept on this device across launches (UserDefaults), so an edit made
-/// before iOS ended the app is still what the card shows and what Send sends; dropped once the draft is answered.
+/// before iOS ended the app is still what the card shows and what Send sends; dropped once the draft is sent.
 @MainActor final class DraftEdits {
     static let shared = DraftEdits()
     static let defaultsKey = "hq.draftEdits.v1"
@@ -108,7 +108,10 @@ extension ChatViewController {
                 return
             }
             Haptics.play(.selection)
+            // [drafts] Only Send settles your edit: a Don't Send keeps it, so the fold reopens with your words.
+            DraftEdits.shared.set(nil, scope: scope, draft: card.draft)
             answerDraft(card, DraftCards.sendMessage(card.draft, body: card.body))
+            if card.expanded, card.state != .waiting { chatCellToggle(rowId: card.rowId) }   // the short receipt, not the open fold
         case .skip:
             guard answered == nil else {
                 if answered == .skip, card.expanded { chatCellToggle(rowId: card.rowId) } else { rebuildMessage(card.messageId) }
@@ -125,7 +128,6 @@ extension ChatViewController {
     /// Your answer goes into the chat as a message of yours (its bubble reads "Send it"); the card then shows it.
     private func answerDraft(_ card: DraftCardRow, _ text: String) {
         AppLog.trace("drafts", "draft \(AppLog.tag(card.draft.id)) answered \(logTag)")
-        DraftEdits.shared.set(nil, scope: scope, draft: card.draft)
         // `display` given: the words go out as they are (a task's chat wraps typed words; the mark must lead).
         sendFromCard(text, display: text)
         rebuildMessage(card.messageId)
@@ -134,12 +136,8 @@ extension ChatViewController {
     static let draftEditIdentifier = "composer.editingDraft"
 
     private func beginDraftEdit(_ card: DraftCardRow) {
-        // One strip at a time: a message edit, a queued edit or a reply in progress gives way first. [drafts] The
-        // busy-thread banner isn't one: its Cancel is "Use Main" (beginQueueEdit skips it too).
-        if let active = composer.editBanner as? ComposerEditBanner,
-           active.accessibilityIdentifier != ComposerEditBanner.busyThreadIdentifier {
-            active.onCancel?()
-        }
+        // One strip at a time: a message edit, a queued edit or a reply in progress gives way first.
+        endEditStrip()
         let typed = composer.text
         let banner = ComposerEditBanner(title: "Editing Draft", symbol: "pencil", note: nil, cancelLabel: "Cancel",
                                         identifier: Self.draftEditIdentifier, saves: true)

@@ -988,6 +988,9 @@ struct MessageAlertCardsHonestyTests {
             #expect(alert.category == .general)
         }
         #expect(MessageAlertCards.service(named: "Acme Slack")?.canonical == "Slack")
+        // The same in a bot's own words: "on TeamSnap" names no service, "on Microsoft Teams" does.
+        #expect(MessageAlertCards.extractPlainText("Wren messaged you on TeamSnap: practice moved to 6.")?.alert.app != "Microsoft Teams")
+        #expect(MessageAlertCards.extractPlainText("Juno messaged you on Bloomberg: rates are up.")?.alert.app != "Loom")
 
         var notice = ChatMessage(id: "pc-ctx", role: .system, parts: [.text("Compressed 40 messages")], timestamp: nil, rowId: 1)
         notice.pluginCard = PluginCard(pluginId: "context-saver", cardId: "c1", directiveName: "summary", directiveAttrs: ["count": "40"])
@@ -1059,7 +1062,7 @@ struct MessageAlertCardsHonestyTests {
         #expect(MessageAlertCards.ActionKind.reply.receiptLead == "Sent")
         #expect(MessageAlertCards.ActionKind.respond.receiptLead == "Sent")
         #expect(MessageAlertCards.ActionKind.investigate.receiptLead == "Asked to investigate")
-        #expect(MessageAlertCards.ActionKind.custom("Refund").receiptLead == "Refund")
+        #expect(MessageAlertCards.ActionKind.custom("Refund").receiptLead == "Sent")
 
         var alert = try #require(MessageAlertCards.parse(toolCall([
             "app": "Sentry", "title": "Error spike", "body": "TypeError in sync worker",

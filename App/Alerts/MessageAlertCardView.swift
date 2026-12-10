@@ -55,6 +55,8 @@ nonisolated enum MessageAlertCardLayout {
     static var padH: CGFloat { dp(14) }
     static var padV: CGFloat { dp(12) }
     static let bodyClampLines = 4
+    /// A folded card's subject: two lines, so it never outweighs the words under it.
+    static let titleClampLines = 2
     /// How far a text action's hit area reaches past its words on each side.
     static let hitPad: CGFloat = 10
 
@@ -242,6 +244,7 @@ nonisolated enum MessageAlertCardLayout {
         var wordsCut = false
         var wordsLong = false
         let clamp = card.bodyExpanded ? 0 : bodyClampLines
+        let titleClamp = card.bodyExpanded ? 0 : titleClampLines
         let titleFont = font(.subheadline, category, weight: .semibold)
 
         if !a.body.isEmpty {
@@ -264,11 +267,11 @@ nonisolated enum MessageAlertCardLayout {
             let contentX = x + dp(12)
             let contentW = max(60, innerW - dp(12))
             if !a.title.isEmpty {
-                // [alerts] A long subject is clamped like the words under it, and More shows all of it.
+                // [alerts] A long subject keeps to two lines, and More shows all of it.
                 let titleAttr = PromptLayout.text(a.title, titleFont, ChatPalette.label)
-                let (titleLayout, titleCut) = PromptLayout.clamped(titleAttr, width: contentW, maxLines: clamp)
+                let (titleLayout, titleCut) = PromptLayout.clamped(titleAttr, width: contentW, maxLines: titleClamp)
                 wordsCut = wordsCut || titleCut
-                wordsLong = wordsLong || (card.bodyExpanded && PromptLayout.clamped(titleAttr, width: contentW, maxLines: bodyClampLines).1)
+                wordsLong = wordsLong || (card.bodyExpanded && PromptLayout.clamped(titleAttr, width: contentW, maxLines: titleClampLines).1)
                 texts.append(PromptPlacedText(text: titleLayout,
                                               frame: CGRect(x: contentX, y: y, width: contentW, height: titleLayout.size.height)))
                 spoken.append(a.title)
@@ -288,9 +291,9 @@ nonisolated enum MessageAlertCardLayout {
             y += dp(8)
             if !a.title.isEmpty {
                 let titleAttr = PromptLayout.text(a.title, titleFont, ChatPalette.label)
-                let (titleLayout, titleCut) = PromptLayout.clamped(titleAttr, width: innerW, maxLines: clamp)
+                let (titleLayout, titleCut) = PromptLayout.clamped(titleAttr, width: innerW, maxLines: titleClamp)
                 wordsCut = wordsCut || titleCut
-                wordsLong = wordsLong || (card.bodyExpanded && PromptLayout.clamped(titleAttr, width: innerW, maxLines: bodyClampLines).1)
+                wordsLong = wordsLong || (card.bodyExpanded && PromptLayout.clamped(titleAttr, width: innerW, maxLines: titleClampLines).1)
                 texts.append(PromptPlacedText(text: titleLayout,
                                               frame: CGRect(x: x, y: y, width: innerW, height: titleLayout.size.height)))
                 spoken.append(a.title)

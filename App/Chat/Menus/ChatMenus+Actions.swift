@@ -415,10 +415,7 @@ extension ChatMenus {
         guard let screen, let message = session.messages.first(where: { $0.id == messageId }) else { return }
         // [composer] Any strip in progress gives way first (its draft comes back): a queued message's edit, a draft's
         // edit, an ask's answer, whose Cancel clears what its card shows. [drafts] Not the busy-thread banner ("Use Main").
-        if let active = screen.composer.editBanner as? ComposerEditBanner,
-           active.accessibilityIdentifier != ComposerEditBanner.busyThreadIdentifier {
-            active.onCancel?()
-        }
+        screen.endEditStrip()
         screen.replyQuote = nil   // Edit takes the banner from a reply
         let rawOriginal = ChatTranscript.messageText(message)
         let original = RosterPreview.cardBubbleWords(rawOriginal) ?? rawOriginal

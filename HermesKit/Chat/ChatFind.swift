@@ -82,6 +82,9 @@ nonisolated enum ChatFind {
         if let found = ClarifyLate.answer(in: text), ClarifyLate.isAdjacentAnswerEcho(messages, at: index, key: found.key) {
             return true
         }
+        if let found = ShoppingCards.orderAnswer(in: text), ShoppingCards.isAdjacentAnswerEcho(messages, at: index, orderId: found.id) {
+            return true
+        }
         return false
     }
 

@@ -1312,6 +1312,7 @@ nonisolated extension PromptLayout {
         if !d.draft.to.isEmpty { spoken.append("To: \(d.draft.to)") }
         if d.expanded { spoken.append(d.body) }
         if let status { spoken.append(status) }
+        if d.state == .stale { spoken.append("Not sent") }   // [drafts] drawn quietly, but VoiceOver hears it went nowhere
         let accessibility = spoken.joined(separator: ". ")
 
         guard d.expanded else {

@@ -41,12 +41,9 @@ extension LiveChatSession: ChatPrompting {
         }
     }
 
-    /// Header words while a request waits (§3.6), after the link states and before "Working…"; else, while nothing
-    /// runs, a card of the newest reply that waits on you ("Order waiting for you").
-    var promptStatusText: String? { promptLink?.prompts.needsInput?.statusText ?? waitingCardText }
-
-    /// [waiting-cards] The newest reply's card that waits on you, as `refreshWaitingCard` last read it.
-    var waitingCardText: String? { promptLink?.waitingCard }
+    /// Header words while a request waits (§3.6), after the link states and before "Working…". [waiting-cards] Not a
+    /// card that waits on you: it is on screen right under the header, so only the Bots row and Needs You say it.
+    var promptStatusText: String? { promptLink?.prompts.needsInput?.statusText }
 
     /// [waiting-cards] Reads whether the newest reply holds a card that waits on you and tells the centre when that
     /// changed (the Bots row and Needs You show it once the chat is left). Nothing waits while a turn runs: an answer

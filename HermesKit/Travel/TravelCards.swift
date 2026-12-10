@@ -447,6 +447,18 @@ nonisolated enum TravelCards {
         return out
     }
 
+    /// [rich-cards] Which of `ids` you asked to book last (queued answers are the newest): what a "Book … Instead"
+    /// drops. By time, not by the card's order: after two switches only the newest pick is still live.
+    static func lastBooked(among ids: Set<String>, in messages: [ChatMessage], queued: [String] = []) -> String? {
+        let texts = messages.filter { $0.role == .user }.flatMap { m in
+            m.parts.compactMap { part -> String? in if case .text(let t) = part { t } else { nil } }
+        } + queued
+        for text in texts.reversed() {
+            if let found = answer(in: text), found.ask == .book, ids.contains(found.id) { return found.id }
+        }
+        return nil
+    }
+
     /// Clean short bubble label for travel card actions.
     static func bubbleWords(_ text: String) -> String? {
         guard let found = answer(in: text) else { return nil }

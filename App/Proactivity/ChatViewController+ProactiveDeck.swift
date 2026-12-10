@@ -17,7 +17,8 @@ import UIKit
         return store
     }()
 
-    /// [deck-undo] How long a Hide can be taken back before the plugin hears of it.
+    /// [deck-undo] How long a Hide can be taken back before the plugin hears of it. Under VoiceOver, focus moves on
+    /// to the next card, so the Hide is held until the next Hide or the chat closing instead.
     static let undoWindow: Duration = .seconds(5)
 
     private let defaults: UserDefaults
@@ -99,7 +100,9 @@ import UIKit
                   closed: @escaping @MainActor () -> Void) {
         releaseHeldHide(scope: scope, redraw: false)
         markHidden(id, scope: scope)
+        let timed = !UIAccessibility.isVoiceOverRunning
         let timer = Task { [weak self] in
+            guard timed else { return }
             try? await Task.sleep(for: ProactiveDeckStore.undoWindow)
             guard !Task.isCancelled, let self, self.heldHides[scope]?.id == id else { return }
             self.releaseHeldHide(scope: scope)

@@ -116,13 +116,13 @@ nonisolated enum MessageAlertCards {
             }
         }
 
-        /// [alerts] `.sent` only knows the words reached the bot, so the receipt never claims "Replied".
+        /// [alerts] `.sent` only knows the words reached the bot, so the receipt never claims "Replied". A bot-named
+        /// action reads "Sent" too: its own label ("Refund") would look like a button still waiting (your bubble names it).
         var receiptLead: String {
             switch self {
-            case .reply, .respond, .none: "Sent"
+            case .reply, .respond, .custom, .none: "Sent"
             case .investigate: "Asked to investigate"
             case .followUp: "Asked to follow up"
-            case .custom(let label): label
             }
         }
 
@@ -437,17 +437,19 @@ nonisolated enum MessageAlertCards {
         (def, def.aliases.map { ($0, wordTokens($0)) })
     }
 
+    /// Whether `run` appears in `words`, in order and side by side.
+    private static func containsRun(_ words: [String], _ run: [String]) -> Bool {
+        guard !run.isEmpty, run.count <= words.count else { return false }
+        return (0...(words.count - run.count)).contains { Array(words[$0..<($0 + run.count)]) == run }
+    }
+
     /// The first registered service (registry order) one of whose aliases appears in `text` as whole words.
     private static func serviceByWords(in text: String, minAliasLength: Int, hostedOnly: Bool = false) -> ServiceDef? {
         let words = wordTokens(text)
         guard !words.isEmpty else { return nil }
         for entry in aliasTokens where !hostedOnly || !entry.def.hosts.isEmpty {
-            for alias in entry.aliases where alias.alias.count >= minAliasLength && !alias.words.isEmpty
-                && alias.words.count <= words.count {
-                for start in 0...(words.count - alias.words.count)
-                    where Array(words[start..<(start + alias.words.count)]) == alias.words {
-                    return entry.def
-                }
+            for alias in entry.aliases where alias.alias.count >= minAliasLength && containsRun(words, alias.words) {
+                return entry.def
             }
         }
         return nil
@@ -1298,19 +1300,21 @@ nonisolated enum MessageAlertCards {
     }
 
     private static func firstMentionedService(in text: String) -> ServiceDef? {
-        // Prefer explicit preposition phrases like "on Slack", "in Gmail", "via Discord".
-        let lower = text.lowercased()
-        let prepositions = ["on ", "in ", "via ", "from "]
-        for prep in prepositions {
-            for def in services {
-                for alias in def.aliases where alias.count >= 4 && alias != "text" && alias != "mail" && alias != "front" && alias != "monday" && alias != "signal" && alias != "phone" {
-                    if lower.contains(prep + alias) { return def }
+        // Prefer explicit preposition phrases like "on Slack", "in Gmail", "via Discord". [alerts] Whole words, as
+        // `serviceByWords`: "on TeamSnap" is not Teams.
+        let words = wordTokens(text)
+        let prepSkip: Set<String> = ["text", "mail", "front", "monday", "signal", "phone"]
+        for prep in ["on", "in", "via", "from"] {
+            for entry in aliasTokens {
+                for alias in entry.aliases where alias.alias.count >= 4 && !prepSkip.contains(alias.alias) && !alias.words.isEmpty {
+                    if containsRun(words, [prep] + alias.words) { return entry.def }
                 }
             }
         }
-        for def in services {
-            for alias in def.aliases where alias.count >= 5 && alias != "email" && alias != "messages" && alias != "calendar" && alias != "signal" && alias != "phone" && alias != "front" && alias != "monday" && alias != "spark" {
-                if lower.contains(alias) { return def }
+        let skip: Set<String> = ["email", "messages", "calendar", "signal", "phone", "front", "monday", "spark"]
+        for entry in aliasTokens {
+            for alias in entry.aliases where alias.alias.count >= 5 && !skip.contains(alias.alias) && !alias.words.isEmpty {
+                if containsRun(words, alias.words) { return entry.def }
             }
         }
         return nil
@@ -1319,7 +1323,7 @@ nonisolated enum MessageAlertCards {
     private static func extractTrailingActionLink(
         from lines: [String],
         allowBareServiceURL: Bool
-    ) -> (bodyLines: [String], link: Link, isExplicitCTA: Bool)? {
+    ) -> (bodyLines: [String], link: Link)? {
         guard let lastIdx = lines.lastIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else { return nil }
         var lastTrimmed = lines[lastIdx].trimmingCharacters(in: .whitespaces)
         if lastTrimmed.hasSuffix(").") { lastTrimmed.removeLast() }
@@ -1335,7 +1339,7 @@ nonisolated enum MessageAlertCards {
                 var remaining = Array(lines[..<lastIdx])
                 while remaining.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { remaining.removeLast() }
                 if !remaining.isEmpty {
-                    return (remaining, Link(title: trimmedLabel, url: url), isCTA)
+                    return (remaining, Link(title: trimmedLabel, url: url))
                 }
             }
         }
@@ -1345,7 +1349,7 @@ nonisolated enum MessageAlertCards {
             var remaining = Array(lines[..<lastIdx])
             while remaining.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { remaining.removeLast() }
             if !remaining.isEmpty {
-                return (remaining, bare, false)
+                return (remaining, bare)
             }
         }
 
@@ -1364,7 +1368,7 @@ nonisolated enum MessageAlertCards {
                 var remaining = Array(lines[..<lastIdx])
                 if !prefix.isEmpty { remaining.append(prefix) }
                 if !remaining.isEmpty {
-                    return (remaining, Link(title: trimmedLabel, url: url), isCTA)
+                    return (remaining, Link(title: trimmedLabel, url: url))
                 }
             }
         }
@@ -1432,7 +1436,7 @@ nonisolated enum MessageAlertCards {
                     while remaining.first?.trimmingCharacters(in: .whitespaces).isEmpty == true { remaining.removeFirst() }
                     while remaining.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { remaining.removeLast() }
                     if !remaining.isEmpty {
-                        return (remaining, matched.link, true)
+                        return (remaining, matched.link)
                     }
                 }
             }

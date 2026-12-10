@@ -910,7 +910,7 @@ nonisolated enum ChatRowBuilder {
                     // [shopping] Pay / Cancel right under its order card: the card's foot ("You approved $140.39") is
                     // the receipt. A product's "Buy: …" keeps its bubble (it names which product), as does an alert reply.
                     if let found = ShoppingCards.orderAnswer(in: text),
-                       isAdjacentOrderEcho(input.messages, at: index, orderId: found.id) {
+                       ShoppingCards.isAdjacentAnswerEcho(input.messages, at: index, orderId: found.id) {
                         return
                     }
                 }
@@ -1006,17 +1006,6 @@ nonisolated enum ChatRowBuilder {
         guard index > 0, index - 1 < input.messages.count else { return true }
         let before = input.messages[index - 1]
         return !(before.role == .user && before.sender == nil)
-    }
-
-    /// [shopping] Whether `messages[index]` answers (Pay / Cancel) an order card in the reply right above it.
-    static func isAdjacentOrderEcho(_ messages: [ChatMessage], at index: Int, orderId: String) -> Bool {
-        var scan = index - 1
-        while scan >= 0, messages[scan].role == .system { scan -= 1 }
-        guard scan >= 0, messages[scan].role == .assistant else { return false }
-        return messages[scan].parts.contains { part in
-            guard case .tool(let c) = part, c.name == ShoppingCards.orderTool, let o = ShoppingCards.order(c) else { return false }
-            return o.id == orderId
-        }
     }
 
     /// A bubble's content: its text, side and speaker (the speaker only feeds VoiceOver, but a renamed bot must

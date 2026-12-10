@@ -119,15 +119,13 @@ nonisolated enum ProactiveDeckLayout {
         }
         let cardH = max(210, maxContentH)
         let peek: CGFloat = row.pendingTasks.count >= 3 ? 12 : (row.pendingTasks.count == 2 ? 7 : 0)
-        var deckY = introFrame.maxY + dp(10)
+        // [deck-undo] "Hidden · Undo" takes the intro's place, so the deck stays put when it comes and goes.
         var undoFrame: CGRect?
         if row.undoId != nil {
             let measured = TextKitLayout(PromptLayout.text(undoLabel, settledFont, ChatPalette.label2), width: cardW - 44)
-            let frame = CGRect(x: side, y: deckY, width: min(cardW, ceil(measured.size.width) + dp(50)), height: pillH)
-            undoFrame = frame
-            deckY = frame.maxY + dp(10)
+            undoFrame = CGRect(x: side, y: top, width: min(cardW, ceil(measured.size.width) + dp(50)), height: pillH)
         }
-        let deckFrame = CGRect(x: side, y: deckY, width: cardW, height: cardH + peek)
+        let deckFrame = CGRect(x: side, y: top + max(introH, pillH) + dp(10), width: cardW, height: cardH + peek)
 
         return ProactiveDeckGeometry(
             introFrame: introFrame,
@@ -238,10 +236,10 @@ nonisolated enum ProactiveDeckLayout {
     private var animatingOut = false
     /// The card in the air, if any.
     private(set) var flight: Flight?
-    /// When the current top card came up after another left: a tap landing within `settleDelay` was meant for the
-    /// card before it (a "did it take?" re-tap, a VoiceOver double-tap repeated) and is ignored.
+    /// When the current top card came up after another left: a tap landing within `ApprovalTapGuard.settle` (the
+    /// approval stack's wait, so every card waits the same) was meant for the card before it (a "did it take?" re-tap,
+    /// a VoiceOver double-tap repeated) and is ignored.
     private var surfacedAt: CFTimeInterval = 0
-    nonisolated static let settleDelay: CFTimeInterval = 0.4
     /// An action was just taken here: VoiceOver moves to whatever comes up next.
     private var focusAfterAction = false
 
@@ -468,7 +466,7 @@ nonisolated enum ProactiveDeckLayout {
         }
 
         settledPill.isHidden = true
-        introPill.isHidden = false
+        introPill.isHidden = g.undoFrame != nil   // [deck-undo] the Undo pill stands in its place
         deckHost.isHidden = false
 
         // Intro bubble
@@ -779,7 +777,7 @@ nonisolated enum ProactiveDeckLayout {
     /// Start or Hide the top card, as its buttons do. Not on a card that came up a moment ago (the tap was for the one
     /// before it).
     func triggerAction(start: Bool) {
-        guard CACurrentMediaTime() - surfacedAt >= Self.settleDelay else { return }
+        guard CACurrentMediaTime() - surfacedAt >= ApprovalTapGuard.settle else { return }
         commitFlyOut(start: start)
     }
 

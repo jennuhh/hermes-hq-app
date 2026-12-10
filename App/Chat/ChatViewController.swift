@@ -2397,12 +2397,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         if unseen > 0 { AppLog.note("chat", "left with \(unseen) new message(s) below the screen") }   // [diagnostics]
         AppLog.trace("chatui", "close \(logTag): \(rows.count) rows, \(unseen) unseen, following=\(following)")
         // [composer] Leaving the chat ends a strip: a queued message's edit is Cancel (spec §15.5), as is an ask's answer
-        // (its card would stay held otherwise); [drafts] a draft's edit keeps its words (`onLeave`). The busy-thread
-        // banner isn't a strip of yours: its Cancel is "Use Main".
-        if let active = composer.editBanner as? ComposerEditBanner,
-           active.accessibilityIdentifier != ComposerEditBanner.busyThreadIdentifier {
-            if let leave = active.onLeave { leave() } else { active.onCancel?() }
-        }
+        // (its card would stay held otherwise); [drafts] a draft's edit keeps its words (`onLeave`).
+        endEditStrip(leaving: true)
         session.stopObserving()
         activity.setAttached(false)      // [activity]
         TileMaker.screenClosed(session)  // [dashboard] a New Tile still being made keeps watching

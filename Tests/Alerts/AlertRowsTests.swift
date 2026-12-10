@@ -12,10 +12,10 @@ import UIKit
 struct AlertRowsTests {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    func sentLabel(_ date: Date) -> String {
+    func sentLabel(_ date: Date, template: String = "EEEjmm") -> String {
         let f = DateFormatter()
         f.locale = .autoupdatingCurrent
-        f.setLocalizedDateFormatFromTemplate("EEEjmm")
+        f.setLocalizedDateFormatFromTemplate(template)
         return f.string(from: date)
     }
 
@@ -57,6 +57,9 @@ struct AlertRowsTests {
         #expect(MessageAlertCardRow.shownWhen("in 10 min", sent: now.addingTimeInterval(-600), now: now) == "in 10 min")
         // "ago" only as a word.
         #expect(MessageAlertCardRow.shownWhen("Archipelago notes", sent: sent, now: now) == "Archipelago notes")
+        // Older than a week: the date, not a weekday that would read as this week's.
+        let old = now.addingTimeInterval(-21 * 86_400)
+        #expect(MessageAlertCardRow.shownWhen("5m ago", sent: old, now: now) == sentLabel(old, template: "MMMdjmm"))
     }
 
     @Test func aToolCardsStaleTimeIsTheMessagesOwn() {

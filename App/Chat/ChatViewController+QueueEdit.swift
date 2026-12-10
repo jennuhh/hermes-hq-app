@@ -7,13 +7,18 @@ import UIKit
 // nothing. Delete throws the row away; a voice memo asks first, as deleting a memo does everywhere else.
 
 extension ChatViewController {
+    /// [composer] The strip in progress gives way: its Cancel, or its `onLeave` when the chat is being left (a draft's
+    /// edit keeps its words). The busy-thread banner isn't a strip of yours: its Cancel is "Use Main".
+    func endEditStrip(leaving: Bool = false) {
+        guard let active = composer.editBanner as? ComposerEditBanner,
+              active.accessibilityIdentifier != ComposerEditBanner.busyThreadIdentifier else { return }
+        if leaving, let leave = active.onLeave { leave() } else { active.onCancel?() }
+    }
+
     func beginQueueEdit(_ id: String) {
         guard let queue = session as? ChatQueueing else { return }
         // One strip at a time: a message edit or a reply in progress gives way first (its draft comes back).
-        if let active = composer.editBanner as? ComposerEditBanner,
-           active.accessibilityIdentifier != ComposerEditBanner.busyThreadIdentifier {
-            active.onCancel?()
-        }
+        endEditStrip()
         guard let words = queue.beginQueuedEdit(id) else { return }
         AppLog.trace("composer", "queued \(AppLog.tag(id)) edit began \(logTag)")
         let draft = composer.text

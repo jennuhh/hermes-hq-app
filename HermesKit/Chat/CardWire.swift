@@ -6,7 +6,7 @@
 import Foundation
 
 nonisolated enum CardWire {
-    /// Every card's lead: the same list `DraftCards.isNormalHumanTurn` leaves out of the human turns.
+    /// Every card's lead (`DraftCards.isNormalHumanTurn` leaves these out of the human turns too).
     private static let leads = [DraftCards.markLead, AskCards.markLead, ClarifyLate.markLead, ShoppingCards.orderLead,
                                 ShoppingCards.productLead, TravelCards.lead, ProactiveDeckCards.markLead,
                                 MessageAlertCards.markLead]
@@ -24,7 +24,7 @@ nonisolated enum CardWire {
         if TurnErrors.owned.test(reason) { why = "Hermes has this chat open somewhere else." }
         else if TurnErrors.ownerBusy.test(reason) { why = "Hermes is still replying here." }
         else { why = SendFailure.oneSentence(reason) }
-        return why.isEmpty ? "Your answer wasn’t sent. Tap it again on the card."
-            : "Your answer wasn’t sent. \(why) Tap it again on the card."
+        return why.isEmpty ? "Your answer wasn’t sent. \(DeviceWord.Tap) it again on the card."
+            : "Your answer wasn’t sent. \(why) \(DeviceWord.Tap) it again on the card."
     }
 }

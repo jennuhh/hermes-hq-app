@@ -34,14 +34,14 @@ nonisolated enum OrderCardLayout {
 
     static func title(_ o: ShoppingCards.Order) -> String { "Order at \(o.store)" }
     static func payTitle(_ o: ShoppingCards.Order) -> String {
-        let total = ShoppingCards.totalText(o, display: true)
+        let total = ShoppingCards.totalText(o)
         return o.isShopPay ? "Shop Pay \(total)" : "Pay \(total)"
     }
 
     /// "−$5.00" for a discount, "$10.40" for a charge, "Free" for nothing.
     static func amount(_ value: Double, _ currency: String) -> String {
         if value == 0 { return "Free" }
-        let text = ShoppingCards.price(abs(value), currency: currency, display: true)
+        let text = ShoppingCards.price(abs(value), currency: currency)
         return value < 0 ? "−" + text : text
     }
 
@@ -110,7 +110,7 @@ nonisolated enum OrderCardLayout {
             // [rich-cards] A settled card's lines open nothing: its order is done, so a page with a fresh Buy would mislead.
             let openable = !settled && card.openableItems.contains(index)
             let reserve: CGFloat = openable ? (chevronSide + dp(6)) : 0
-            let price = item.price.map { ShoppingCards.price($0, currency: o.currency, display: true) }
+            let price = item.price.map { ShoppingCards.price($0, currency: o.currency) }
             line("\(item.qty) × \(item.title)", body, openable ? ChatPalette.tintText : ink,
                  amount: price, amountFont: amountFont, amountColor: ink, trailingReserve: reserve)
             if !item.detail.isEmpty {
@@ -143,7 +143,7 @@ nonisolated enum OrderCardLayout {
         y += 6
         rules.append(CGRect(x: x, y: y, width: innerW, height: 0))
         y += 8
-        let total = ShoppingCards.totalText(o, display: true)
+        let total = ShoppingCards.totalText(o)
         let strong = PromptFonts.font(.body, category, weight: .semibold)
         line("Total", strong, ink, amount: total, amountFont: HQFont.monoDigitFace(ofSize: strong.pointSize, weight: .semibold), amountColor: ink)
         spoken.append("Total \(total)")
@@ -176,7 +176,7 @@ nonisolated enum OrderCardLayout {
         let font = PromptFonts.button(category)
         var stacked = false
         let pay = payTitle(o)
-        if let status = ShoppingCards.status(card.state, o, display: true) {
+        if let status = ShoppingCards.status(card.state, o) {
             let statusFont = PromptFonts.font(.footnote, category, weight: .semibold, cap: 24)
             let mark = ceil(min(24, max(15, statusFont.pointSize * 1.15)))
             let lineH = ceil(statusFont.lineHeight), first = max(lineH, mark)

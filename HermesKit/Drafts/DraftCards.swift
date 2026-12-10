@@ -276,11 +276,7 @@ nonisolated enum DraftCards {
         guard message.role == .user, message.sender == nil, message.job == nil else { return false }
         let text = message.parts.compactMap { if case .text(let t) = $0 { return t } else { return nil } }
             .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.hasPrefix(markLead) || text.hasPrefix(AskCards.markLead) || text.hasPrefix(ClarifyLate.markLead)
-            || text.hasPrefix(ShoppingCards.orderLead) || text.hasPrefix(ShoppingCards.productLead)
-            || text.hasPrefix(TravelCards.lead) || text.hasPrefix(ProactiveDeckCards.markLead)
-            || text.hasPrefix(MessageAlertCards.markLead) { return false }
-        return true
+        return !CardWire.isAnswer(text)
     }
 
     /// [calm-chat] Lookback for `ChatRowModel.rebuildNewest`: when `messages[from...]` adds a draft, a draft answer,

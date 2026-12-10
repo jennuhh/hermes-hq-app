@@ -619,7 +619,7 @@ struct ProactiveDeckCardsTests {
         held.undoId = t1.id
         let g = ProactiveDeckLayout.geometry(held, gap: 8, width: 390, category: .large)
         #expect(g.undoFrame != nil && g.undoFrame == g.settledFrame)
-        // With cards left, the Undo sits between the intro and the deck.
+        // With cards left, the Undo takes the intro's place: the deck doesn't move when it comes or goes.
         var active = ProactiveDeckRow(deck: three, rowId: "r", messageId: "m", startedIds: [], hiddenIds: [t1.id])
         let plain = ProactiveDeckLayout.geometry(active, gap: 8, width: 390, category: .large)
         #expect(plain.undoFrame == nil)
@@ -627,8 +627,10 @@ struct ProactiveDeckCardsTests {
         let withUndo = ProactiveDeckLayout.geometry(active, gap: 8, width: 390, category: .large)
         let undo = withUndo.undoFrame
         #expect(undo != nil)
-        #expect((undo?.minY ?? 0) >= withUndo.introFrame.maxY)
+        #expect(undo?.minY == withUndo.introFrame.minY)
+        #expect(withUndo.deckFrame == plain.deckFrame)
         #expect(withUndo.deckFrame.minY >= (undo?.maxY ?? .infinity))
+        #expect(withUndo.totalHeight == plain.totalHeight)
     }
 
     private func deckRows(_ messages: [ChatMessage], input states: ProactiveDeckRowsInput = .init(), running: Bool = false) -> [ProactiveDeckRow] {

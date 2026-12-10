@@ -613,6 +613,15 @@ struct ShoppingCardsTests {
         #expect(ShoppingCards.answers([card, buy, watch, reply]).asked[p.id] == [.watchPrice])
         // Asked again after the reply: in flight again.
         #expect(ShoppingCards.answers([card, buy, reply], queued: [ShoppingCards.buyMessage(p)]).asked[p.id] == [.buy])
+
+        // Answered with an order card: Buy stays asked while that card waits for Pay, and comes back once it settles.
+        let o = try order()
+        let checkout = bot([orderCall()], id: "m3")
+        #expect(ShoppingCards.answers([card, buy, checkout]).asked[p.id] == [.buy])
+        let cancel = you(ShoppingCards.cancelMessage(o), id: "u3")
+        #expect(ShoppingCards.answers([card, buy, checkout, cancel]).asked[p.id] == nil)
+        // A second Buy after that cancel is in flight, whatever the first card says.
+        #expect(ShoppingCards.answers([card, buy, checkout, cancel], queued: [ShoppingCards.buyMessage(p)]).asked[p.id] == [.buy])
     }
 
     /// The order's `site` is its checkout: a line with no link of its own and no shown product opens nothing.
