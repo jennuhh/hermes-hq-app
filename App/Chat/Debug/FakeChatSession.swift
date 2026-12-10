@@ -58,6 +58,7 @@ class FakeChatSession: ChatSessionModel, ChatSessionDetails {
         if ChatDemo.flag("-HQDemoTravel") { messages += FakeChatSession.travelMessages }       // [travel]
         if ChatDemo.flag("-HQDemoAskCard") { messages += FakeChatSession.askMessages }         // [asks]
         if ChatDemo.flag("-HQDemoSlackAlert") || ChatDemo.flag("-HQDemoAlerts") { messages += FakeChatSession.alertMessages }   // [alerts]
+        if ChatDemo.flag("-HQDemoDeck") { messages += FakeChatSession.deckMessages }           // [proactive-deck]
     }
 
     /// `-HQDemoSkippedQuestion` [questions]: a question that went unanswered while you were away (its card offers Answer

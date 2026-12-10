@@ -3,8 +3,8 @@ import Foundation
 
 // [shopping] `-HQDemoShopping`: a chat that holds, in order, replies with 1, 2, 5 and 12 product cards (one product
 // out of stock, one with a struck list price, one without a photo), then an order card. `-HQDemoOrderState
-// approved|cancelled|replaced` adds your answer, or a newer order, after it (waiting by default). Made-up stores and
-// example.com links only.
+// approved|cancelled|replaced` adds your answer, or a newer order, after it (waiting by default); `-HQDemoLinkApprove`
+// gives the order an `approve_url` (its Pay reads Approve in Link). Made-up stores and example.com links only.
 
 extension FakeChatSession {
     static var shoppingMessages: [ChatMessage] {
@@ -62,7 +62,7 @@ extension FakeChatSession {
                     seed: i == 4 ? nil : "kit\(i)", was: i == 1 ? 24 : nil, rating: 4 + Double(i % 9) / 10, reviews: 20 + i * 37,
                     badge: i == 0 ? "Cheapest" : nil, stock: i == 2 ? "out" : nil)
         }
-        let order: [String: JSONValue] = [
+        var order: [String: JSONValue] = [
             "store": .string("Example Outfitters"), "site": .string("https://example.com/checkout"),
             "items": .array([.object(["title": .string("Trail Runner 2"), "detail": .string("Navy, 10"), "qty": .number(1), "price": .number(129.99)]),
                              .object(["title": .string("Wool Socks"), "detail": .string("Grey, M · in the bundle"), "qty": .number(2)])]),
@@ -72,6 +72,10 @@ extension FakeChatSession {
             "pay_with": .string(ChatDemo.flag("-HQDemoShopPay") ? "Shop Pay · Visa ending 4242" : "Visa ending 4242"),
             "arrives": .string("Fri, Nov 20"), "note": .string(ChatDemo.flag("-HQDemoShopPay") ? "Promo code SAVE25 applied (−$15.00)." : "Free returns for 30 days."),
         ]
+        if ChatDemo.flag("-HQDemoLinkApprove") {   // the order's Pay is Approve in Link (approve_url)
+            order["pay_with"] = .string("Link · Visa ending 4242")
+            order["approve_url"] = .string("https://app.link.com/activity/approve/demo-spend-request")
+        }
         let t = Date().addingTimeInterval(-900)
         var out: [ChatMessage] = [
             ChatMessage(id: "shop-u1", role: .user, parts: [.text("Find me a trail running shoe with a wide toe box under $150.")], timestamp: t, rowId: 9201),
