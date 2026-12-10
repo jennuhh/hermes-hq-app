@@ -14,6 +14,8 @@ enum LaunchChatWatch {
     case awaiting(RememberedChat, until: Date)
     /// Reopened from cached lists: confirm against the first fresh answer.
     case verifying(RememberedChat, screen: WeakBox<UIViewController>, until: Date)
+    /// [start-page] The Mac's start page waits for the roster's first answer (no bot is known yet).
+    case starting(until: Date)
 }
 
 extension MainTabController {
@@ -30,14 +32,19 @@ extension MainTabController {
         guard Self.launchRestorePending else { return }
         Self.launchRestorePending = false
         guard let model = services as? AppModel, let account = model.account?.id else { return }
+        // [start-page] The Mac opens on a new chat (Settings › Chat › Open on a New Chat), not the last one.
+        if LaunchStartPage.isOn {
+            AppLog.note("restore", "skipped: the Mac opens on a new chat")
+            return startLaunchPage(model, always: true)
+        }
         let memory = LaunchChatMemory.shared
         guard let chat = memory.recall(account: account) else {
             if memory.crashed(account: account) { AppLog.note("restore", "skipped: \(LaunchChatDecision.Reason.crashed.rawValue)") }
-            return
+            return startLaunchPage(model)
         }
         guard memory.resume(account: account) else {
             AppLog.note("restore", "skipped: \(LaunchChatDecision.Reason.resumeOff.rawValue)")
-            return
+            return startLaunchPage(model)
         }
         // Nothing to check it against yet (a first launch after an update, caches cleared): the lists' first answer.
         guard chat.botChat ? !model.bots.isEmpty : model.launchSessionsCached else {
@@ -49,8 +56,9 @@ extension MainTabController {
         switch decideLaunchChat(chat, model: model) {
         case .skip(let reason):
             AppLog.note("restore", "skipped: \(reason.rawValue)")
+            startLaunchPage(model)
         case .reopen(let chat):
-            guard let screen = placeLaunchChat(chat, model: model) else { return }
+            guard let screen = placeLaunchChat(chat, model: model) else { return startLaunchPage(model) }
             AppLog.note("restore", "reopened the last chat (\(chat.origin.rawValue))")
             watchLaunchLists(model)
             launchChatWatch = .verifying(chat, screen: WeakBox(screen), until: Date().addingTimeInterval(30))
@@ -61,6 +69,10 @@ extension MainTabController {
     /// written again as the app leaves the foreground (SceneDelegate).
     func noteLaunchScreen() {
         guard launchChatSettled, let account = services.account?.id else { return }
+        if let start = launchStartScreen {   // [start-page]
+            if start.isUntouchedStartPage, paneChatOnShow?.chat === start { return }
+            launchStartScreen = nil
+        }
         if let live = paneChatOnShow?.chat.session as? LiveChatSession { MoreChatFolder.note(live, account: account) }   // [morepages] Files' "last chat" folder
         LaunchChatMemory.shared.remember(rememberedChatOnShow(), account: account,
                                          foreground: UIApplication.shared.applicationState != .background)
@@ -71,6 +83,7 @@ extension MainTabController {
         // [m9/ipad] In two panes the chat is in the right pane; its origin is the list it was opened from.
         guard let (screen, navigation, tab) = paneChatOnShow,
               let live = screen.session as? LiveChatSession else { return nil }
+        if screen.isUntouchedStartPage { return nil }   // [start-page] nothing to reopen: no chat was made
         let origin: RememberedChat.Origin = tab == .bots ? .bots : tab == .sessions ? .sessions : .page
         let kind = navigation.tabBarItem.accessibilityIdentifier
         if origin == .page && kind == nil { return nil }
@@ -152,11 +165,21 @@ extension MainTabController {
             switch decideLaunchChat(chat, model: model) {
             case .skip(let reason):
                 AppLog.note("restore", "skipped: \(reason.rawValue)")
+                startLaunchPage(model)
             case .reopen(let chat):
                 if placeLaunchChat(chat, model: model) != nil {
                     AppLog.note("restore", "reopened the last chat (\(chat.origin.rawValue)) after the lists loaded")
                     noteLaunchScreen()
                 }
+            }
+        case .starting(let until):
+            guard Date() < until else { return done() }
+            guard !model.bots.isEmpty else { return }
+            done()
+            guard presentedViewController == nil, nothingOpen else { return }
+            if let screen = placeStartPage(selectsBots: true) {
+                launchStartScreen = screen
+                AppLog.note("restore", "start page after the roster loaded")
             }
         case .verifying(let chat, let screen, let until):
             guard Date() < until, let shown = screen.value, let navigation = shown.navigationController,
@@ -271,5 +294,97 @@ extension AppModel {
         guard let data = try? await client.configData([]),   // [load-cache] shared with the launch's other readers
               let json = try? JSONValue.parse(data) else { return nil }
         return LaunchChatMemory.resume(config: json)
+    }
+}
+
+// MARK: [start-page] The Mac opens on a new chat
+
+extension MainTabController {
+    /// The launch has no chat to put back (or the Mac is set to open on a new one): the start page, in the Bots place,
+    /// whose list is the sidebar, so the page has the whole card. `always`: whatever place the last run left on show;
+    /// otherwise only over Bots or Sessions (a launch that lands on Jobs or Kanban keeps that page).
+    fileprivate func startLaunchPage(_ model: AppModel, always: Bool = false) {
+        guard DeviceWord.isMac else { return }
+        guard always || shownTab == .bots || shownTab == .sessions else { return }
+        guard !model.bots.isEmpty else {
+            AppLog.note("restore", "start page waits for the roster")
+            model.onLaunchListsChange = { [weak self, weak model] in
+                guard let self, let model else { return }
+                self.startPageListsChanged(model)
+            }
+            launchChatWatch = .starting(until: Date().addingTimeInterval(8))
+            return
+        }
+        if let screen = placeStartPage(selectsBots: true) {
+            launchStartScreen = screen
+            AppLog.note("restore", "start page")
+        }
+    }
+
+    private func startPageListsChanged(_ model: AppModel) {
+        guard case .starting(let until)? = launchChatWatch else { model.onLaunchListsChange = nil; return }
+        guard Date() < until else { launchChatWatch = nil; model.onLaunchListsChange = nil; return }
+        guard !model.bots.isEmpty else { return }
+        launchChatWatch = nil
+        model.onLaunchListsChange = nil
+        guard presentedViewController == nil, nothingOpen else { return }
+        if let screen = placeStartPage(selectsBots: true) {
+            launchStartScreen = screen
+            AppLog.note("restore", "start page after the roster loaded")
+        }
+    }
+
+    /// The bot a start page begins with: `profile`, else ⌘N's (Settings › Chat › New Chat), else Hermes.
+    private func startBot(_ model: AppModel, profile: String?) -> Bot? {
+        let shown = model.bots.filter { !$0.hidden }
+        let id = profile ?? NewChatKeyBot.profile(among: shown.map(\.id)) ?? "default"
+        return shown.first { $0.id == id } ?? shown.first { $0.id == "default" } ?? shown.first ?? model.bots.first
+    }
+
+    /// A start page for `profile` (nil: the usual bot), not yet on any stack. Nil off the Mac, signed out, or with no bot.
+    func makeStartPage(profile: String? = nil) -> ChatViewController? {
+        guard DeviceWord.isMac, let model = services as? AppModel, let bot = startBot(model, profile: profile),
+              let session = model.startChat(for: bot), let screen = makeChat(session) as? ChatViewController else { return nil }
+        screen.hidesBottomBarWhenPushed = true
+        screen.navigationItem.largeTitleDisplayMode = .never
+        screen.startPage = true
+        let current = bot.id
+        screen.startBotMenu = { [weak self] in
+            guard let self, let model = self.services as? AppModel else { return nil }
+            let bots = model.bots.filter { !$0.hidden || $0.id == current }
+            guard bots.count > 1 else { return nil }
+            return UIMenu(children: bots.map { other in
+                UIAction(title: other.name, state: other.id == current ? .on : .off) { [weak self] _ in
+                    guard other.id != current else { return }
+                    AppLog.note("mac", "start page: another bot")
+                    self?.placeStartPage(profile: other.id, selectsBots: false)
+                }
+            })
+        }
+        return screen
+    }
+
+    /// Puts a start page over the Bots list (the right pane in two panes), in place of what is there.
+    /// `selectsBots`: Bots becomes the place on show (the launch); otherwise the place on show stays.
+    @discardableResult
+    func placeStartPage(profile: String? = nil, selectsBots: Bool) -> ChatViewController? {
+        guard let navigation = listStack(.bots), let root = navigation.viewControllers.first,
+              let screen = makeStartPage(profile: profile) else { return nil }
+        if selectsBots, selectedViewController !== navigation {
+            #if targetEnvironment(macCatalyst)
+            if let split {
+                split.switchPlace(to: navigation) { pick(navigation) }
+            } else if let tab = viewControllers?.firstIndex(where: { $0 === navigation }) {
+                selectedIndex = tab   // the launch, before the window has its panes
+            }
+            #else
+            if let tab = viewControllers?.firstIndex(where: { $0 === navigation }) { selectedIndex = tab }
+            #endif
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        UIView.performWithoutAnimation { navigation.setViewControllers([root, screen], animated: false) }
+        CATransaction.commit()
+        return screen
     }
 }

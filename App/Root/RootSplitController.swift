@@ -736,10 +736,22 @@ final class RootSplitController: UIViewController {
     }
 
     /// Empties the right pane (the placeholder shows).
+    /// [start-page] On the Mac, with the bots in the sidebar, the Bots place has no list of its own: closing its chat left
+    /// the whole card saying "No Chat Open". A new start page takes the pane instead (closing a start page itself, still
+    /// untouched, does leave the pane empty).
     func closeDetail(animated: Bool) {
         guard !detailIsEmpty else { return }
         settleMoves()
-        let swap = { self.detail.setViewControllers([DetailPlaceholderViewController()], animated: false) }
+        var empty: UIViewController = DetailPlaceholderViewController()
+        #if targetEnvironment(macCatalyst)
+        let closing = detail.viewControllers.first as? ChatViewController
+        if isDouble, tabs.shownTab == .bots, MacSidebar.botsInSidebar, closing?.isUntouchedStartPage != true,
+           let bots = tabs.listStack(.bots), origin == nil || origin === bots, let start = tabs.makeStartPage() {
+            empty = start
+            origin = bots
+        }
+        #endif
+        let swap = { self.detail.setViewControllers([empty], animated: false) }
         if animated, isDouble, detail.viewIfLoaded?.window != nil, !HQMotion.reduced {
             UIView.transition(with: detail.view, duration: HQMotion.quick, options: [.transitionCrossDissolve, .allowUserInteraction]) {
                 UIView.performWithoutAnimation(swap)

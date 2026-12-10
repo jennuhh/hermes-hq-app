@@ -21,6 +21,9 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     /// (MainTabController+LaunchChat.swift). What it still waits for, if anything.
     var launchChatSettled = false
     var launchChatWatch: LaunchChatWatch?
+    /// [start-page] The start page the launch put up, while nothing else has been on show since: it is not written
+    /// over the chat remembered for the next launch (opening the app and quitting forgets nothing).
+    weak var launchStartScreen: ChatViewController?
     /// [desktoplook] The docked tab bar of the Desktop Look (App/Theme/DesktopTabBar.swift); not in the view tree with
     /// the look off. [mac] On the Mac it stands in for the system bar in the iOS look too, as a glass capsule.
     private(set) lazy var desktopTabBar = DesktopTabBar(host: self)

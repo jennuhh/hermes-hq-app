@@ -411,6 +411,7 @@ final class MacWorkspaceBar: UIView {
         guard let split, let tabs else { return nil }
         if !split.detailIsEmpty, let first = split.detail.viewControllers.first {
             if let chat = first as? ChatViewController {
+                if chat.isUntouchedStartPage { return nil }   // [start-page] no tab until it is a chat (its first message)
                 if let live = chat.session as? LiveChatSession {
                     if live.menus.isBotChat { return .bot(id: live.profile) }
                     if let sid = live.storedSessionId ?? live.resolvedStoredId, !sid.isEmpty {

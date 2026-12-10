@@ -395,6 +395,16 @@ final class AppModel: AppServices {
         freshChat(for: bot, folder: folder, shownTitle: "New Chat", extra: [:], created: nil)
     }
 
+    /// [start-page] The Mac's start page: a new chat with the bot that is made on the gateway by its first message, not
+    /// by being on show (`LiveChatSession.opensOnFirstSend`, as a task's), so a launch leaves no empty chat behind.
+    /// Nil when no live chat can be made (signed out).
+    func startChat(for bot: Bot) -> ChatSessionModel? {
+        guard let live = newChat(for: bot, folder: nil) as? LiveChatSession else { return nil }
+        live.opensOnFirstSend = true
+        botStore?.noteChatOpening(false)
+        return live
+    }
+
     /// [project-new-chat-model] A project's New Chat: `start` is what its settings add to `session.create` (`model` and
     /// `provider`, `reasoning_effort`); empty, the call is the one above exactly.
     func newChat(for bot: Bot, folder: String?, start: [String: JSONValue]) -> ChatSessionModel {

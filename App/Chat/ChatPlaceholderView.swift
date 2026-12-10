@@ -25,6 +25,9 @@ final class ChatPlaceholderView: UIView {
         var info = false
         /// Name Chat under the capsules: the chat can be renamed and is still "New Chat".
         var name = false
+        /// [start-page] The Mac's start page: the intro sits just above the message box in the middle of the pane,
+        /// says nothing where the bot has no description, and its face and name open the bots' menu (`botMenu`).
+        var start = false
 
         /// The role shows only when it differs from the name; the description only when it differs from the role
         /// (`W:src/ui-bots/bot-intro.tsx`).
@@ -43,6 +46,11 @@ final class ChatPlaceholderView: UIView {
     var onInfo: (() -> Void)?
     /// Name Chat: the Rename Chat prompt, its field empty.
     var onName: (() -> Void)?
+    /// [start-page] The bots the start page can change to (nil: the name is plain words). Asked for as the menu opens.
+    var botMenu: (() -> UIMenu?)? { didSet { if case .empty = mode { apply() } } }
+    private let botButton = UIButton(type: .custom)
+    /// [start-page] The gap between the intro and the message box under it.
+    static let startGap: CGFloat = 28
     /// Room kept above the intro while the status pill shows over it ("Waking up…" on a new chat): squeezed by the keys,
     /// the intro's name sat 12 pt under the pill and read as part of it (owner 2026-11-22).
     var topClearance: CGFloat = 0 { didSet { if topClearance != oldValue { setNeedsLayout() } } }
@@ -157,6 +165,16 @@ final class ChatPlaceholderView: UIView {
         nameButton.addAction(UIAction { [weak self] _ in self?.onName?() }, for: .touchUpInside)
         nameButton.isHidden = true
         for view in [head, titleLabel, roleLabel, bodyLabel, capsules, nameButton, retryButton] as [UIView] { stack.addArrangedSubview(view) }
+        // [start-page] Over the face and the name: a click opens the bots' menu.
+        botButton.showsMenuAsPrimaryAction = true
+        botButton.isHidden = true
+        botButton.accessibilityIdentifier = "chat.start.bot"
+        botButton.accessibilityHint = "Chooses another bot"
+        botButton.layer.cornerRadius = dp(14)
+        botButton.layer.cornerCurve = .continuous
+        botButton.addInteraction(UIPointerInteraction())
+        botButton.addAction(UIAction { [weak self] _ in self?.botButton.backgroundColor = nil }, for: .menuActionTriggered)
+        addSubview(botButton)
         stack.setCustomSpacing(dp(16), after: head)
         stack.setCustomSpacing(dp(4), after: titleLabel)
         stack.setCustomSpacing(dp(16), after: bodyLabel)
@@ -211,16 +229,39 @@ final class ChatPlaceholderView: UIView {
             capsules.isHidden = true
             nameButton.isHidden = true
             stack.setCustomSpacing(dp(10), after: titleLabel)
+            bodyLabel.isHidden = false
+            botButton.isHidden = true
         case .empty(let name, let raw, let profile, let intro):
             head.isHidden = false
             head.configure(raw: raw, profile: profile)
-            titleLabel.text = name
+            // [start-page] The name with a small chevron while it opens the bots' menu.
+            let switches = intro.start && botMenu != nil
+            if switches {
+                let words = NSMutableAttributedString(string: name + " ")
+                if let mark = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)) {
+                    let attachment = NSTextAttachment(image: mark.withRenderingMode(.alwaysTemplate))
+                    attachment.bounds = CGRect(x: 0, y: 1, width: 12, height: 7)
+                    let chevron = NSMutableAttributedString(attachment: attachment)
+                    chevron.addAttribute(.foregroundColor, value: ChatPalette.label3, range: NSRange(location: 0, length: chevron.length))
+                    words.append(chevron)
+                }
+                titleLabel.attributedText = words
+            } else {
+                titleLabel.attributedText = nil
+                titleLabel.text = name
+            }
+            botButton.isHidden = !switches
+            botButton.accessibilityLabel = name
+            botButton.menu = switches ? UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+                done(self?.botMenu?()?.children ?? [])
+            }]) : nil
             retryButton.isHidden = true
             // [talk] Who the bot is, then the two ways to start (§5.6).
             let lines = Intro.lines(name: name, role: intro.role, about: intro.about)
             roleLabel.text = lines.role
             roleLabel.isHidden = lines.role == nil
             bodyLabel.text = lines.about ?? "No messages yet. Say hello."
+            bodyLabel.isHidden = intro.start && lines.about == nil
             bodyLabel.font = HQFont.preferred(lines.about == nil ? .subheadline : .footnote)
             bodyLabel.numberOfLines = lines.about == nil ? 0 : 4
             stack.setCustomSpacing(lines.role == nil ? 10 : 4, after: titleLabel)
@@ -301,8 +342,17 @@ final class ChatPlaceholderView: UIView {
             view.isHidden = true
         }
         squeezed = drop
-        stack.frame = CGRect(x: side, y: max(topInset, ((bounds.height - fit.height) / 2 - 20).rounded()), width: column, height: fit.height.rounded(.up))
+        var starts = false
+        if case .empty(_, _, _, let intro) = mode { starts = intro.start }
+        // [start-page] On the start page the intro rests on the message box under it, not in the middle of its room.
+        let top = starts ? bounds.height - fit.height - dp(Self.startGap) : (bounds.height - fit.height) / 2 - 20
+        stack.frame = CGRect(x: side, y: max(topInset, top.rounded()), width: column, height: fit.height.rounded(.up))
         placeCard()
+        if !botButton.isHidden {
+            stack.layoutIfNeeded()
+            let shown = [head, titleLabel].filter { !$0.isHidden }.map { $0.convert($0.bounds, to: self) }
+            botButton.frame = shown.dropFirst().reduce(shown.first ?? .zero) { $0.union($1) }.insetBy(dx: -dp(18), dy: -dp(10))
+        }
     }
 
     private func unsqueeze() {
@@ -335,6 +385,6 @@ final class ChatPlaceholderView: UIView {
         // dismissal) work underneath.
         let hit = super.hitTest(point, with: event)
         guard let hit else { return nil }
-        return [retryButton, talkButton, infoButton, nameButton].contains { hit.isDescendant(of: $0) } ? hit : nil
+        return [retryButton, talkButton, infoButton, nameButton, botButton].contains { hit.isDescendant(of: $0) } ? hit : nil
     }
 }

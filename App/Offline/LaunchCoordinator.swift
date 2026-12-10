@@ -243,6 +243,7 @@ import UIKit
 
     private func recallLaunchChat(for account: GatewayAccount) -> RememberedChat? {
         guard MainTabController.launchRestorePending else { return nil }
+        guard !LaunchStartPage.isOn else { return nil }   // [start-page] the Mac opens on a new chat: nothing to open ahead
         let memory = LaunchChatMemory.shared
         guard memory.resume(account: account.id) else { return nil }
         return memory.recall(account: account.id)

@@ -9,6 +9,8 @@
 //   - its bot is gone, or its session is no longer listed (deleted, archived), or its page tab is gone.
 // A launch draft never moves here: native drafts belong to their own chat (AttachmentCenter keys), so the restored
 // chat's draft comes back with it, and there is no blank launch composer for one to be typed into.
+// [start-page] On the Mac the launch opens on a new chat instead (App: `LaunchStartPage`, on by default); what is
+// remembered here is kept for when that is turned off, and an untouched start page is never written over it.
 
 import Foundation
 

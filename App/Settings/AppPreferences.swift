@@ -171,6 +171,23 @@ enum NewChatLast {
     }
 }
 
+/// [start-page] Owner 2026-12-09: the Mac opens on a new chat, its message box ready, instead of the last chat (or an
+/// empty pane). On unless Settings › Chat › Open on a New Chat is turned off; never on the iPhone or iPad.
+enum LaunchStartPage {
+    static let key = "hqn.launchStartPage"
+
+    static var chosen: Bool {
+        get { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+        set {
+            guard newValue != chosen else { return }
+            UserDefaults.standard.set(newValue, forKey: key)
+            AppLog.note("settings", "Open on a New Chat \(newValue ? "on" : "off")")
+        }
+    }
+
+    static var isOn: Bool { DeviceWord.isMac && chosen }
+}
+
 /// [cmd-n] Tester 2026-11-02 (Mac): ⌘N asked for a bot (and a project) every time. It now starts a chat with one bot at
 /// once, Hermes (the default profile) unless Settings › Chat › New Chat (⌘N) names another; ⇧⌘N (New Chat With…) keeps
 /// the chooser. `ask` puts the chooser back on ⌘N.

@@ -40,6 +40,49 @@ import Testing
         }
     }
 
+    /// [start-page] The Mac's start page: only the face and the name (no "No messages yet", no capsules), resting on the
+    /// message box under it, and a button over them that opens the bots' menu.
+    @Test func startPageIntroRestsOnTheBoxAndSaysOnlyWhoItIs() throws {
+        let backdrop = Backdrop.chats
+        let oldSource = backdrop.source
+        let oldSame = backdrop.sameAsApp
+        if case .photo = oldSource { Issue.record("Requires a simulator without a saved photo"); return }
+        defer {
+            if case .preset(let preset) = oldSource { backdrop.setPreset(preset) } else { backdrop.clear() }
+            backdrop.setSameAsApp(oldSame)
+        }
+        backdrop.clear()
+        func find(_ id: String, in root: UIView) -> UIView? {
+            if root.accessibilityIdentifier == id { return root }
+            return root.subviews.lazy.compactMap { find(id, in: $0) }.first
+        }
+        let view = ChatPlaceholderView(frame: CGRect(x: 0, y: 0, width: 900, height: 400))
+        view.botMenu = { UIMenu(children: [UIAction(title: "Scout") { _ in }, UIAction(title: "Otto") { _ in }]) }
+        view.mode = .empty(name: "Scout", head: nil, profile: "scout", intro: .init(start: true))
+        view.layoutIfNeeded()
+        let stack = try #require(view.subviews.first { $0 is UIStackView } as? UIStackView)
+        #expect(stack.arrangedSubviews.filter { !$0.isHidden }.count == 2, "the face and the name")
+        #expect(abs(view.bounds.height - stack.frame.maxY - dp(ChatPlaceholderView.startGap)) < 1.5, "rests on the box")
+        let button = try #require(find("chat.start.bot", in: view))
+        #expect(!button.isHidden)
+        let face = try #require(stack.arrangedSubviews.first)
+        #expect(button.frame.contains(stack.convert(face.frame, to: view)))
+        #expect(view.hitTest(CGPoint(x: button.frame.midX, y: button.frame.midY), with: nil) === button)
+
+        // With no other bot to change to, the name is plain words; a bot's description still shows.
+        view.botMenu = nil
+        view.mode = .empty(name: "Scout", head: nil, profile: "scout", intro: .init(about: "Keeps the details in order.", start: true))
+        view.layoutIfNeeded()
+        #expect(button.isHidden)
+        #expect(stack.arrangedSubviews.filter { !$0.isHidden }.count == 3, "the face, the name and the description")
+
+        // Any other empty chat is as it was: in the middle of its room, with its words.
+        view.mode = .empty(name: "Scout", head: nil, profile: "scout")
+        view.layoutIfNeeded()
+        #expect(stack.arrangedSubviews.filter { !$0.isHidden }.count == 3, "the face, the name and No messages yet")
+        #expect(view.bounds.height - stack.frame.maxY > 60)
+    }
+
     @Test func introRestoresFaceWhenRoomReturnsWithoutABackground() throws {
         let backdrop = Backdrop.chats
         let oldSource = backdrop.source

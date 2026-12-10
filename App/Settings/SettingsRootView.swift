@@ -139,6 +139,7 @@ final class SettingsRootModel {
     var linkBrowsers = LinkOpener.browsers()
     var linkChoice = LinkOpener.choice
     var newChatKeyBot = NewChatKeyBot.chosen   // [cmd-n]
+    var launchStartPage = LaunchStartPage.chosen   // [start-page] the Mac opens on a new chat
     var newChatKeyMode = NewChatKeyBot.mode     // [cmd-n] a tester: New Session or Bot Chat
     var newChatKeyProject = NewChatKeyBot.project ?? ""   // [cmd-n] "" is No Project
     var shortcutDefaultBot = ShortcutDefaultBot.profile() ?? ShortcutDefaultBot.ask   // [#559] "" is Ask Every Time

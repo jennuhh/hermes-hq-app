@@ -389,10 +389,23 @@ struct ChatSections: View {
     private var startupAndModelsSection: some View {
         Section {
             if includeAppStartup {
+                // [start-page] The Mac opens on a new chat; off, the last chat reopens as the switch under it says.
+                if DeviceWord.isMac {
+                    Toggle(isOn: Binding(get: { model.launchStartPage }, set: { on in
+                        Haptics.play(.selection)
+                        model.launchStartPage = on
+                        LaunchStartPage.chosen = on
+                    })) {
+                        SettingsRowLabel(title: "Open on a New Chat", systemImage: "square.and.pencil",
+                                         subtitle: "The app opens ready for a message. Off, it reopens the last chat if the switch below is on.")
+                    }
+                    .accessibilityIdentifier("settings.launch-start-page")
+                }
                 if model.configStore != nil {
                     Toggle(isOn: Binding(get: { model.resumeLastSession }, set: { model.setResumeLastSession($0) })) {
                         SettingsRowLabel(title: "Reopen Last Chat on Launch", systemImage: "arrow.counterclockwise", subtitle: notes ? ChatRowNotes.resumeLastChat : nil)
                     }
+                    .disabled(DeviceWord.isMac && model.launchStartPage)
                     .accessibilityIdentifier("settings.resume-last-chat")
                     .revealRow(ChatSettingsRows.resumeLastChat, revealed)
                 }

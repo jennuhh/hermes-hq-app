@@ -33,6 +33,19 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     var onWorkingDirectoryChanged: (() -> Void)?
     let session: any ChatSessionModel
 
+    /// [start-page] The Mac's start page (owner 2026-12-09: "loads on a page where a user can just start a task"): a new
+    /// chat not made on the gateway yet, its message box in the middle of the pane under the bot's face and name until
+    /// the first message, then at the foot as in any chat. Set before the view loads.
+    var startPage = false
+    /// [start-page] The bots the face and name change the start page to (nil: no menu).
+    var startBotMenu: (() -> UIMenu?)? { didSet { if isViewLoaded { placeholder.botMenu = startPage ? startBotMenu : nil } } }
+    /// [start-page] The message box's own distance from the view's foot with the keys down (`restingBottomConstraints`).
+    private var composerRest: NSLayoutConstraint?
+    /// [start-page] The message box is in the middle of the pane (the chat is still empty).
+    private(set) var startLifted = false
+    /// [start-page] True until the start page has its first row: the pane still counts as a place to begin, not a chat.
+    var isUntouchedStartPage: Bool { startPage && rows.isEmpty && session.messages.isEmpty }
+
     /// A view drawn left of the name in the title (the bot's head, added at integration). 34 pt.
     var titleAccessoryView: UIView? { didSet { titleView.accessory = titleHidesFace ? nil : titleAccessoryView; sizeTitle(); noteTitleHead() } }
     /// [tasks-first] The bar's title stands without the bot's face (a task's view: the title is the task's list).
@@ -1104,6 +1117,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
         placeholder.isHidden = true
         placeholder.onRetry = { [weak self] in self?.retryOpen() }
+        if startPage { placeholder.botMenu = startBotMenu }   // [start-page]
         // [talk] the intro's capsules (§5.6); Talk with the composer's light tap
         placeholder.onTalk = { [weak self] in Haptics.play(.light); self?.beginTalk() }
         placeholder.onInfo = { [weak self] in self?.voice.talkShowBotInfo() }   // [talk]
@@ -1247,6 +1261,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // these swap cleanly to `keyboardLayoutGuide.topAnchor`.
         let followResting = composer.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -ChatMetrics.composerBottomDown)
         followResting.priority = .defaultHigh
+        composerRest = followResting
         restingBottomConstraints = [
             edgeHost.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             followResting,
@@ -1530,6 +1545,13 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private func emptyIntro() -> ChatPlaceholderView.Intro {
         var intro = voice.talkIntro()
         intro.name = menus?.canName ?? false
+        // [start-page] Only who it is: the box under it is the way to start, and Talk is the box's own button.
+        if startPage, DeviceWord.isMac {
+            intro.start = true
+            intro.talk = false
+            intro.info = false
+            intro.name = false
+        }
         return intro
     }
 
@@ -1564,6 +1586,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             }
         }
         roomChrome?.setEmpty(rows.isEmpty)   // [groups] an empty room draws its own centre
+        if startPage {
+            var lifted = false
+            if let mode { switch mode { case .empty, .blank: lifted = true; default: break } }
+            setStartLift(lifted, animated: animated)
+        }
         guard mode != placeholder.mode else { return }
         let wasSkeleton = placeholder.mode == .loading && !placeholder.isHidden
         let fade = animated && view.window != nil && !HQMotion.reduced && UIView.areAnimationsEnabled
@@ -1604,6 +1631,37 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             placeholder.mode = nil
             tableView.alpha = 1
         }
+    }
+
+    /// [start-page] Lifts the message box to the middle of the pane, or lets it down to the foot (the first message).
+    private func setStartLift(_ lifted: Bool, animated: Bool) {
+        guard startPage, DeviceWord.isMac, lifted != startLifted else { return }
+        startLifted = lifted
+        // The first message: the pane is a chat now (the inspector may follow it, the lists mark it).
+        if !lifted {
+            DispatchQueue.main.async {
+                MainTabController.current?.paneSelectionChanged()
+                #if targetEnvironment(macCatalyst)
+                MainTabController.current?.split?.macWorkspaceBar.sync()   // its tab joins the strip
+                #endif
+            }
+        }
+        guard animated, view.window != nil, !HQMotion.reduced, UIView.areAnimationsEnabled else { return placeStartLift() }
+        view.layoutIfNeeded()
+        UIView.animate(withDuration: 0.34, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction]) {   // motion-ok: the box settles to its place once
+            self.placeStartLift()
+            self.view.layoutIfNeeded()
+        }
+    }
+
+    /// [start-page] The box's foot: a little above the pane's middle while lifted (the intro rests on it), else the
+    /// chat's own gap. A pane too short for both keeps the box at the foot.
+    private func placeStartLift() {
+        guard let composerRest else { return }
+        let room = view.bounds.height
+        // The face, the name and the box read as one group a little above the pane's middle.
+        let down = startLifted && room > 480 ? max(ChatMetrics.composerBottomDown, (room * 0.52).rounded() - dp(84)) : ChatMetrics.composerBottomDown
+        if composerRest.constant != -down { composerRest.constant = -down }
     }
 
     /// The queue card's and the memo notice's side constraints (constant = the dock's side inset).
@@ -2054,8 +2112,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         if tableView.center != center { tableView.center = center }
         // [m9/ipad] Rows are laid out for the readable column (the pane's width up to 760 pt), centred in the pane.
         let column = ReadableColumn.fit(pane: tableView.bounds.width)
-        if composer.columnMargin != column.margin {
-            composer.columnMargin = column.margin
+        // [start-page] In the middle of the pane the box is a narrower one (at most 680 pt), as a search field is.
+        let boxMargin = startLifted
+            ? max(column.margin, ((tableView.bounds.width - 680) / 2).rounded() - ChatMetrics.composerSideDown) : column.margin
+        if composer.columnMargin != boxMargin {
+            composer.columnMargin = boxMargin
             // The composer and the cards on its edges (the Talk tip, the docks) take the new column in this same pass:
             // they were placed above with the old margin, and nothing laid the screen out again, so after Hide Sidebar
             // the Talk tip stuck out past the composer on both sides (stress test 2026-10-31).
@@ -2215,6 +2276,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
         if !firstContentLogged { ChatPerf.mark("chat.viewWillLayoutSubviews") }
+        if startPage { placeStartLift() }   // [start-page] the lifted box follows the pane's height
     }
 
     /// [keys-return] Every pop-up the chat opens passes here: one opened over the keys gets them back when it closes.
@@ -2230,6 +2292,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         #endif
         ChatPerf.mark("chat.viewDidAppear")
         chatAppeared = true
+        if isUntouchedStartPage, DeviceWord.isMac { focusComposer() }   // [start-page] ready for a message as it shows
         syncProactiveDeckIfConnected()   // [proactive-deck] announce card support + sync hidden/started states
         DroppedFilesHandOff.claim(self)   // [spring-drop] files let go on this chat's row in a list
         edgeStandIn.handOver()

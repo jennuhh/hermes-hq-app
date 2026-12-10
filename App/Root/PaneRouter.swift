@@ -302,7 +302,9 @@ extension MainTabController {
             split?.macSidebar.markOpen(bot: double ? bot : nil, room: double ? room : nil, chat: double ? session : nil)
             split?.macWorkspaceBar.sync()
         }
-        split?.inspector.follow(double ? root as? ChatViewController : nil)   // [mac-layout] the inspector shows the chat beside it
+        // [start-page] A start page not yet written on has nothing for the inspector: it stays put away until then.
+        let startPage = (root as? ChatViewController)?.isUntouchedStartPage == true
+        split?.inspector.follow(double && !startPage ? root as? ChatViewController : nil)   // [mac-layout] the inspector shows the chat beside it
         // [tasks-first] Step 5: beside a task's page the pane is the bot's conversation.
         let taskModel = double ? (root as? TodoSheetHost)?.model : nil
         let goalModel = double ? (root as? GoalPageHost)?.model : nil   // [goals step 5] beside a goal: its lead's chat

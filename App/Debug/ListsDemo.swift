@@ -137,6 +137,21 @@ enum ListsDemo {
                 root.select(.bots); bots.open(id)
                 if keepSessions { root.select(.sessions) }
             }   // as a click on its sidebar head
+            // [start-page] `-HQDemoStartPage YES`: the Mac's start page over the Bots place, as a launch shows it
+            // (`-HQDemoStartSend <text>`: its first message 2 s later, so the box is seen at the foot).
+            if defaults.bool(forKey: "HQDemoStartPage"), let bot = services.bots.first(where: { $0.id == "default" }) ?? services.bots.first {
+                root.select(.bots)
+                let session = FakeChatSession(count: 0, title: bot.name)
+                session.openedHead = bot.head
+                let chat = ChatViewController(session: session)
+                chat.startPage = true
+                chat.startBotMenu = { UIMenu(children: services.bots.prefix(5).map { UIAction(title: $0.name) { _ in } }) }
+                ChatMenus.install(on: chat, account: nil) {}
+                bots.navigationController?.pushViewController(chat, animated: false)
+                if let text = defaults.string(forKey: "HQDemoStartSend") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { session.send(text) }
+                }
+            }
             if defaults.bool(forKey: "HQDemoAccount") { bots.showAccount() }
             if defaults.bool(forKey: "HQDemoScrollEnd") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
