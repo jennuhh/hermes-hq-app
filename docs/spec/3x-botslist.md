@@ -825,6 +825,13 @@ whose models it changes ("Hermes’s Default Model", footer "Applies to Hermes o
 `testG10_BotInfoChangesThatBotsOwnDefaultModel` (a failed catalog read, Try Again, then the picks) and
 `testS32_ReadOnlyRefusesEveryWrite` (scripts/e2e-settings.sh).
 
+**Settings bot picker (issue #870).** Models and Advanced, including every per-bot subpage, now start with the
+same Bot picker as Capabilities. The initial selection is the gateway’s own bot. Config, schema, model, environment
+and delegation calls use the selected bot’s `?profile=`; switching rebuilds page-local catalogs and stores, while
+pending saves keep their original profile. Tile Model remains an account-wide HQ preference, explicitly labeled
+“All bots on this gateway”; Terminal Backend is profile config (`terminal.*`), not the app’s Terminal access switch.
+Bot Info › Brain keeps its existing locked-bot pages. This supersedes the older Settings-only-default scope lines below.
+
 **Scope lines ([model-scope], owner 2026-11-03, menu review #2 "A bot's model").** Wherever a model is picked, a short
 line says what the pick applies to (`SettingsWords` "Model scope", `ModelPanelModel.switchScope`, `JobWords.modelScope`):
 - Bot Info › Brain's model group footer (`bot-info.model-scope`) and More › Bot Profiles' detail footer

@@ -45,8 +45,8 @@ nonisolated struct GatewaySettingsAPI: Sendable {
     func folderExists(_ path: String) async throws -> Bool {
         DefaultProjectFolder.isFolder(try await json("GET", "/api/fs/list", query: [URLQueryItem(name: "path", value: path)]))
     }
-    func schema() async throws -> [String: ConfigFieldSchema] { ConfigFieldSchema.fields(try await json("GET", "/api/config/schema")) }
-    func defaults() async throws -> JSONValue { try await json("GET", "/api/config/defaults") }
+    func schema() async throws -> [String: ConfigFieldSchema] { ConfigFieldSchema.fields(try await json("GET", "/api/config/schema", query: profileQuery)) }
+    func defaults() async throws -> JSONValue { try await json("GET", "/api/config/defaults", query: profileQuery) }
 
     /// `PUT /api/config` with `{config: patch}`. A gateway answer without `ok: true` is a refusal.
     func saveConfig(_ patch: JSONValue) async throws {
@@ -58,23 +58,23 @@ nonisolated struct GatewaySettingsAPI: Sendable {
 
     // MARK: Keys
 
-    func env() async throws -> [EnvVarInfo] { EnvVarInfo.list(try await json("GET", "/api/env")) }
+    func env() async throws -> [EnvVarInfo] { EnvVarInfo.list(try await json("GET", "/api/env", query: profileQuery)) }
 
     func setEnv(_ key: String, value: String, providerSetup: Bool = false) async throws {
         var body: [String: JSONValue] = ["key": .string(key), "value": .string(value)]
         if providerSetup { body["provider_setup"] = true }
-        let answer = try await json("PUT", "/api/env", body: .object(body))
+        let answer = try await json("PUT", "/api/env", query: profileQuery, body: .object(body))
         if answer["ok"]?.bool == false { throw SettingsSaveError.refused }
     }
 
     func deleteEnv(_ key: String) async throws {
-        let answer = try await json("DELETE", "/api/env", body: ["key": .string(key)])
+        let answer = try await json("DELETE", "/api/env", query: profileQuery, body: ["key": .string(key)])
         if answer["ok"]?.bool == false { throw SettingsSaveError.refused }
     }
 
     /// The real value: shown, never stored or logged.
     func revealEnv(_ key: String) async throws -> String {
-        try await json("POST", "/api/env/reveal", body: ["key": .string(key)])["value"]?.string ?? ""
+        try await json("POST", "/api/env/reveal", query: profileQuery, body: ["key": .string(key)])["value"]?.string ?? ""
     }
 
     // MARK: Models

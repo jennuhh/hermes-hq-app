@@ -62,7 +62,7 @@ extension SettingsRouter {
         }
     }
 
-    var gatewaySettings: (any GatewaySettingsServices)? { services as? GatewaySettingsServices }
+    var gatewaySettings: (any GatewaySettingsServices)? { botSettingsOverride ?? (services as? GatewaySettingsServices) }
 
     /// Several pages at once (a search result: its page, then the field's editor on top).
     func push(_ controllers: [UIViewController]) {

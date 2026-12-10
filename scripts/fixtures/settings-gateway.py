@@ -383,6 +383,23 @@ def aux_of(name):
     return S['auxes'].setdefault(name, cfg.auxiliary())
 
 
+def moa_of(name):
+    if name == 'default':
+        return S['moa']
+    return S.setdefault('moas', {}).setdefault(name, copy.deepcopy(S['moa']))
+
+
+def routing_of(name):
+    delegation = config_of(name).get('delegation', {})
+    backends = delegation.get('backends', {})
+    return {'configured': delegation.get('backend', 'default'), 'blocked_reason': None,
+            'backends': [{'name': key, 'label': label, 'available': True, 'builtin': key == 'default'}
+                         for key, label in [('default', 'Default'), ('model_map', 'Model routes'), ('profile_routes', 'Profile routes')]],
+            'model_map': backends.get('model_map', {'options': [], 'default': ''}),
+            'profile_routes': backends.get('profile_routes', {'profiles': [], 'default': ''}),
+            'profiles': list(S['profiles'])}
+
+
 def profile_row(name, include_sessions):
     p = S['profiles'][name]
     m = model_of(name)
@@ -1069,14 +1086,16 @@ def handler(gateway):
                     return self.reply(200, {**model_of(profile), 'auto_context_length': 1000000, 'config_context_length': pinned,
                                             'effective_context_length': pinned or 1000000})
                 if path == '/api/model/options':
-                    options = cfg.model_options(S['env'], S['moa'], S.get('pool_usage'))
+                    options = cfg.model_options(S['env'], moa_of(profile), S.get('pool_usage'))
                     options['providers'] += [{'slug': 'custom:' + e['id'], 'name': e['name'], 'models': list(e['models']),
                                               'authenticated': True, 'is_user_defined': True} for e in S['custom']]
                     return self.reply(200, {**options, **model_of(profile)})
                 if path == '/api/model/auxiliary':
                     return self.reply(200, {'main': model_of(profile), 'tasks': list(aux_of(profile).values())})
                 if path == '/api/model/moa':
-                    return self.reply(200, S['moa'])
+                    return self.reply(200, moa_of(profile))
+                if path == '/api/delegation/routing':
+                    return self.reply(200, routing_of(profile))
                 if path == '/api/providers/oauth':
                     return self.reply(200, copy.deepcopy(S['oauth']))
                 if path == '/api/credentials/pool':
@@ -1277,6 +1296,15 @@ def handler(gateway):
             if self.rest_failure('PUT', path):
                 return
             with LOCK:
+                if path.startswith('/api/delegation/'):
+                    delegation = config_of(profile).setdefault('delegation', {})
+                    if path == '/api/delegation/backend':
+                        delegation['backend'] = body.get('backend', 'default')
+                    elif path.startswith('/api/delegation/backends/'):
+                        delegation.setdefault('backends', {})[path.rsplit('/', 1)[-1]] = copy.deepcopy(body)
+                    else:
+                        return self.reply(404, {'detail': 'not in this fixture'})
+                    return self.reply(200, {**routing_of(profile), 'ok': True})
                 if path == '/api/config':
                     patch = body.get('config')
                     if not isinstance(patch, dict):
@@ -1305,9 +1333,13 @@ def handler(gateway):
                         return self.reply(422, {'detail': 'Invalid MoA config: needs at least one preset'})
                     # [moa-setup] As Hermes saves it: the presets sent are the presets kept (one left out is deleted),
                     # and the default one is served again on the top level.
-                    S['moa'] = cfg.moa_record(copy.deepcopy(presets), str(body.get('default_preset') or ''),
+                    saved_moa = cfg.moa_record(copy.deepcopy(presets), str(body.get('default_preset') or ''),
                                               str(body.get('active_preset') or ''))
-                    return self.reply(200, {**S['moa'], 'ok': True})
+                    if profile == 'default':
+                        S['moa'] = saved_moa
+                    else:
+                        S.setdefault('moas', {})[profile] = saved_moa
+                    return self.reply(200, {**saved_moa, 'ok': True})
                 if path == '/api/skills/toggle':
                     skill = next((s for s in S['skills'].get(profile, {}).get('installed', []) if s['name'] == body.get('name')), None)
                     if skill:

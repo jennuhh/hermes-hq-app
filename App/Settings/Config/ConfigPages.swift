@@ -48,6 +48,11 @@ enum ConfigScreens {
     @MainActor static func makePage(_ page: ConfigPage, router: SettingsRouter) -> UIViewController? {
         if let voice = VoiceSettingsScreens.makePage(page, router: router) { return voice }   // [talk]
         guard let store = router.gatewaySettings?.configStore else { return nil }
+        if ["model", "advanced"].contains(page.section) {
+            return SettingsPageController(title: page.title, SettingsBotPage(router: router) { scoped, selectedStore in
+                ConfigBotPageContent(page: page, router: scoped, store: selectedStore)
+            })
+        }
         func make<V: View>(_ view: V, flush: Bool = true) -> UIViewController {
             let controller = SettingsPageController(title: page.title, view)
             if flush { controller.onDisappear = { store.flush() } }
@@ -90,6 +95,16 @@ struct ConfigSectionView: View {
     @State private var tileModelSummary: String?
 
     var body: some View {
+        if ["model", "advanced"].contains(section.id), router.botSettingsOverride == nil {
+            SettingsBotPage(router: router) { scoped, selectedStore in
+                AnyView(ConfigSectionView(section: section, store: selectedStore, router: scoped, reveal: reveal))
+            }
+        } else {
+            sectionBody
+        }
+    }
+
+    private var sectionBody: some View {
         ScrollViewReader { proxy in
             Group {
                 if ConfigScreens.flattensOnMac(section) {
@@ -200,7 +215,7 @@ struct ConfigSectionView: View {
                 if section.id == "model", let account = router.services.account {
                     ValueRow(title: "Tile Model", value: tileModelSummary ?? TileModels.defaultValue(TileModelSettings(accountId: account.id).defaultModel),
                              systemImage: "rectangle.3.group") {
-                        router.push("Tile Model", TileModelView(router: router, accountId: account.id))
+                        router.push("Tile Model", TileModelView(router: router.copy(botSettingsOverride: nil), accountId: account.id))
                     }
                     .accessibilityIdentifier("settings.tile-model")
                 }
@@ -230,7 +245,7 @@ struct ConfigSectionView: View {
     static func footer(_ id: String, defaultBot: String? = nil, otherBots: Bool = false) -> String {
         let saved = "Saved on \(HostWord.phrase)."
         return switch id {
-        case "model": SettingsWords.modelSectionFooter(defaultBot: defaultBot, otherBots: otherBots)
+        case "model": "Models for the selected bot. Tile Model applies to all bots on this gateway."
         case "chat": "How Hermes talks and what it does with attachments. Saved on \(HostWord.phrase), except Largest Attachment, which is set on this \(DeviceWord.name)."
         case "workspace": "Where Hermes works on \(HostWord.phrase). Saved there too."
         case "safety": "What Hermes asks before it acts, and what it keeps private. \(saved)"

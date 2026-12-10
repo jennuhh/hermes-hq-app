@@ -543,8 +543,8 @@ final class BotDefaultModel {
 extension SettingsRouter {
     /// [model-scope] Settings' own model pages are the gateway's default profile's: its bot's name, and whether the
     /// roster has others (each with its own models in Bot Info › Brain).
-    var defaultBotName: String? { services.bots.first { $0.id == "default" }?.name }
-    var hasOtherBots: Bool { ((services as? SettingsServices)?.rosterCount ?? 0) > 1 }
+    var defaultBotName: String? { services.bots.first { $0.id == (botSettingsOverride?.profile ?? "default") }?.name }
+    var hasOtherBots: Bool { botSettingsOverride == nil && ((services as? SettingsServices)?.rosterCount ?? 0) > 1 }
 
     /// A model chooser's scope line: `bot`'s own page (opened from its Bot Info), else Settings' own (the default bot's).
     func modelScope(bot: String?) -> String {

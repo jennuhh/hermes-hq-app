@@ -32,6 +32,7 @@ struct TileModelView: View {
 
     var body: some View {
         List { Group {
+            Section { Text("All bots on this gateway").foregroundStyle(Color.hqLabel2) }
             Section {
                 choiceRow(TileModels.eachBotsModel, subtitle: nil, selected: chosen == nil, id: "tile-model.default.bots") { setDefault(nil) }
                 choiceRow(chosen.map(TileModels.name) ?? "Choose a Model…", subtitle: chosen.map { catalog.providerName($0.provider) },
