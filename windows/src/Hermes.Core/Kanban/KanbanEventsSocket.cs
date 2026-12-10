@@ -32,7 +32,8 @@ public sealed class ClientKanbanEventsSocket : IKanbanEventsSocket
     public static async Task<IKanbanEventsSocket> ConnectAsync(Uri url, string? cookie, CancellationToken ct)
     {
         var ws = new ClientWebSocket();
-        ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(25);
+        ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+        ws.Options.KeepAliveTimeout = TimeSpan.FromSeconds(45);
         ws.Options.CollectHttpResponseDetails = true;
         if (cookie != null) ws.Options.SetRequestHeader("Cookie", cookie);
         using var t = CancellationTokenSource.CreateLinkedTokenSource(ct);

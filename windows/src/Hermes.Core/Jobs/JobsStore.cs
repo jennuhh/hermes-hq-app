@@ -402,8 +402,10 @@ public sealed class JobsStore : IDisposable
             var askWorking = !_botWorkingMissing &&
                 (changed ? sinceAsk >= TimeSpan.FromSeconds(60) : sinceAsk >= BotWorkingKeep);
             var (answerOk, answerMap) = askWorking ? await BotWorkingAnswer().ConfigureAwait(false) : (true, _botWorking);
+            var workingChanged = false;
             lock (_lock)
             {
+                var prevWorking = new Dictionary<string, string>(_botWorking, StringComparer.Ordinal);
                 if (_botWorkingMissing) { _botWorking = []; }
                 else if (askWorking && answerOk && answerMap == null) { _botWorkingMissing = true; _botWorking = []; _botWorkingAt = null; }
                 else if (askWorking && answerOk) { _botWorking = answerMap!; _botWorkingFailed = false; _botWorkingAt = DateTimeOffset.UtcNow; }
@@ -413,6 +415,7 @@ public sealed class JobsStore : IDisposable
                     _botWorkingFailed = true;
                     _botWorkingAt = null;
                 }
+                workingChanged = askWorking && DictionariesDiffer(prevWorking, _botWorking);
                 SetJobs(list);
             }
             var hadError = LoadError != null;
@@ -429,7 +432,7 @@ public sealed class JobsStore : IDisposable
                 if (FittingJobs(list, DateTimeOffset.Now.ToUnixTimeMilliseconds(), CacheLimit) is { } text) _cache.Write(CacheName(scope), text);
                 else _cache.Delete(CacheName(scope));
             }
-            if (hadError || askWorking) changed = true;
+            if (hadError || workingChanged) changed = true;
         }
         catch (GatewayException e)
         {
@@ -447,14 +450,20 @@ public sealed class JobsStore : IDisposable
     }
 
     /// Whether the freshly read list differs from what shows, in any rendered job field.
+    /// `Jobs` is stored sorted by title while the server returns list order, so match by `Key`.
     private bool Differs(List<CronJob> list)
     {
         var old = Jobs;
         if (old.Count != list.Count) return true;
-        for (var i = 0; i < list.Count; i++)
+        var byKey = new Dictionary<string, CronJob>(old.Count, StringComparer.Ordinal);
+        foreach (var j in old)
         {
-            var a = old[i];
-            var b = list[i];
+            if (!byKey.TryAdd(j.Key, j)) return true;
+        }
+        var seen = new HashSet<string>(list.Count, StringComparer.Ordinal);
+        foreach (var b in list)
+        {
+            if (!seen.Add(b.Key) || !byKey.TryGetValue(b.Key, out var a)) return true;
             if (a.Id != b.Id || a.Name != b.Name || a.Prompt != b.Prompt || a.Script != b.Script
                 || a.NoAgent != b.NoAgent || a.Schedule != b.Schedule || a.ScheduleDisplay != b.ScheduleDisplay
                 || a.Enabled != b.Enabled || a.State != b.State || a.NextRunAt != b.NextRunAt
@@ -462,6 +471,16 @@ public sealed class JobsStore : IDisposable
                 || a.Deliver != b.Deliver || a.Origin != b.Origin || a.Model != b.Model || a.Provider != b.Provider
                 || a.Profile != b.Profile || a.ProfileName != b.ProfileName
                 || a.LatestRunStatus != b.LatestRunStatus || a.LatestRunClaimedAt != b.LatestRunClaimedAt) return true;
+        }
+        return false;
+    }
+
+    private static bool DictionariesDiffer(Dictionary<string, string> a, Dictionary<string, string> b)
+    {
+        if (a.Count != b.Count) return true;
+        foreach (var (k, v) in a)
+        {
+            if (!b.TryGetValue(k, out var bv) || !string.Equals(v, bv, StringComparison.Ordinal)) return true;
         }
         return false;
     }
