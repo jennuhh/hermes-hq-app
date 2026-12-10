@@ -63,19 +63,27 @@ extension ChatViewController {
     }
 
     func alertCardThread(_ card: MessageAlertCardRow) {
-        let thread = card.alert.thread
-        guard !thread.isEmpty else { return }
-        let blocks = thread.map {
+        let a = card.alert
+        guard !a.thread.isEmpty else { return }
+        var blocks = a.thread.map {
             ChatBlocksViewController.Block(
                 label: [$0.from, $0.when].filter { !$0.isEmpty }.joined(separator: " · "),
                 text: $0.text,
                 mono: false
             )
         }
+        // [alerts] The message the card is about ends the sheet, so the thread reads through to it.
+        if !a.body.isEmpty {
+            blocks.append(ChatBlocksViewController.Block(
+                label: [a.from.isEmpty ? a.app : a.from, a.when].filter { !$0.isEmpty }.joined(separator: " · "),
+                text: a.title.isEmpty ? a.body : "\(a.title)\n\(a.body)",
+                mono: false
+            ))
+        }
         let page = ChatBlocksViewController(heading: nil, blocks: blocks)
         page.view.accessibilityIdentifier = "alert.thread.sheet"
-        present(ChatSheet.wrap(page, title: thread.count == 1 ? "Earlier Message" : "Thread"), animated: true)
-        guard thread.count > 1 else { return }
+        present(ChatSheet.wrap(page, title: blocks.count == 1 ? "Earlier Message" : "Thread"), animated: true)
+        guard blocks.count > 1 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak page] in
             guard let scroll = page?.view.subviews.compactMap({ $0 as? UIScrollView }).first else { return }
             scroll.layoutIfNeeded()
@@ -86,11 +94,20 @@ extension ChatViewController {
 
     func alertCardReply(_ card: MessageAlertCardRow) {
         guard card.alert.action != .none else { return }
+        let action = card.alert.action
+        // [alerts] Investigate and Follow Up need no words: the first tap is the ask, so it goes at once (a second tap
+        // opens the strip, so a stray double tap never asks twice). Reply and a bot-named action (a "Refund") keep the
+        // strip, where you say what to send.
+        if (action == .investigate || action == .followUp) && !card.hasReplied {
+            AppLog.trace("alerts", "alert \(AppLog.tag(card.alert.id)) action \(logTag)")
+            Haptics.play(.selection)
+            alertCardSend(card, words: "")
+            return
+        }
         (composer.editBanner as? ComposerEditBanner)?.onCancel?()
         let typed = composer.text
         let dest = card.alert.replyDestination
         let appSuffix = dest.lowercased().contains(card.alert.app.lowercased()) || card.alert.app.isEmpty ? "" : " · \(card.alert.app)"
-        let action = card.alert.action
         let lead = action.bannerLead.isEmpty ? "Replying to" : action.bannerLead
         let title = "\(lead) \(dest)\(appSuffix)"
         let symbol = action.symbolName.isEmpty ? "arrowshape.turn.up.left" : action.symbolName
@@ -114,7 +131,12 @@ extension ChatViewController {
             close(self, typed)
         }
         composer.editBanner = banner
-        composer.text = card.alert.suggestedReply
+        // [alerts] After "Not sent — tap Reply to try again", the words that failed come back, not the suggestion.
+        if let failed = card.reply, failed.delivery == .failed, !failed.text.isEmpty {
+            composer.text = failed.text
+        } else {
+            composer.text = card.alert.suggestedReply
+        }
         sendOverride = { [weak self] text in
             guard let self else { return true }
             let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -122,15 +144,20 @@ extension ChatViewController {
             AppLog.trace("alerts", "alert \(AppLog.tag(card.alert.id)) reply \(self.logTag)")
             Haptics.play(.selection)
             close(self, typed)
-            let wire = MessageAlertCards.replyMessage(card.alert, text: words)
-            let shouldHold = !self.isScrolledToBottom
-            if shouldHold { self.holdRowIfNeeded(card.rowId) }
-            self.sendFromCard(wire, display: wire, scrollToBottom: !shouldHold)
-            self.rebuildMessage(card.messageId)
+            self.alertCardSend(card, words: words)
             return true
         }
         AlertReplying.shared.set(card.rowId, scope: scope)
         rebuildMessage(card.messageId)
         focusComposer()
+    }
+
+    /// Sends the card's structured answer, holding the card in place when you act on it above the fold.
+    private func alertCardSend(_ card: MessageAlertCardRow, words: String) {
+        let wire = MessageAlertCards.replyMessage(card.alert, text: words)
+        let shouldHold = !isScrolledToBottom
+        if shouldHold { holdRowIfNeeded(card.rowId) }
+        sendFromCard(wire, display: wire, scrollToBottom: !shouldHold)
+        rebuildMessage(card.messageId)
     }
 }

@@ -758,7 +758,7 @@ nonisolated enum ChatRowBuilder {
             if let pluginCard = m.pluginCard {
                 if let alert = MessageAlertCards.parsePluginCard(pluginCard, text: text) {
                     rows.append(PromptRows.alertRow(alert, rowId: MessageAlertCards.rowId(messageId: m.id, suffix: "pcard"),
-                                                    messageId: m.id, input: input))
+                                                    messageId: m.id, sent: m.timestamp, input: input))
                     return
                 }
                 if !text.isEmpty {
@@ -907,6 +907,12 @@ nonisolated enum ChatRowBuilder {
                        ClarifyLate.isAdjacentAnswerEcho(input.messages, at: index, key: found.key) {
                         return
                     }
+                    // [shopping] Pay / Cancel right under its order card: the card's foot ("You approved $140.39") is
+                    // the receipt. A product's "Buy: …" keeps its bubble (it names which product), as does an alert reply.
+                    if let found = ShoppingCards.orderAnswer(in: text),
+                       isAdjacentOrderEcho(input.messages, at: index, orderId: found.id) {
+                        return
+                    }
                 }
                 // [drafts] Your answer to a draft card reads "Send it": the card above shows the words that went.
                 // [questions] A skipped question answered later reads as the answer: the card above shows the question.
@@ -1000,6 +1006,17 @@ nonisolated enum ChatRowBuilder {
         guard index > 0, index - 1 < input.messages.count else { return true }
         let before = input.messages[index - 1]
         return !(before.role == .user && before.sender == nil)
+    }
+
+    /// [shopping] Whether `messages[index]` answers (Pay / Cancel) an order card in the reply right above it.
+    static func isAdjacentOrderEcho(_ messages: [ChatMessage], at index: Int, orderId: String) -> Bool {
+        var scan = index - 1
+        while scan >= 0, messages[scan].role == .system { scan -= 1 }
+        guard scan >= 0, messages[scan].role == .assistant else { return false }
+        return messages[scan].parts.contains { part in
+            guard case .tool(let c) = part, c.name == ShoppingCards.orderTool, let o = ShoppingCards.order(c) else { return false }
+            return o.id == orderId
+        }
     }
 
     /// A bubble's content: its text, side and speaker (the speaker only feeds VoiceOver, but a renamed bot must
@@ -1114,6 +1131,8 @@ nonisolated enum ChatRowBuilder {
             guard case .tool(let c) = part else { return false }
             return c.name == ProactiveDeckCards.tool || ShoppingCards.tools.contains(c.name) || TravelCards.tools.contains(c.name)
         }
+        // [alerts] A bot that sends the same notify_message twice in one reply gets one card (as `alerts(in:)` counts).
+        var drawnAlertIds = Set<String>()
 
         for (i, part) in m.parts.enumerated() {
             switch part {
@@ -1126,8 +1145,9 @@ nonisolated enum ChatRowBuilder {
                 if hasAskCard && AskCards.isReadyBoilerplate(text) { continue }
                 if hasAlertToolCard && MessageAlertCards.isReadyBoilerplate(text) { continue }
                 // [alerts] Settled plain-text external notifications (single or digest batch) render as rich alert cards,
-                // preserving any genuine bot prose before/after.
+                // preserving any genuine bot prose before/after. "Show Original" on the card draws the bubble again.
                 if !m.isStreaming, !hasAnyRichToolCard, !notes.contains(i),
+                   !input.expanded.contains(MessageAlertRowsInput.originalKey(messageId: m.id, partIndex: i)),
                    let batch = MessageAlertCards.extractPlainTextBatch(text) {
                     flushRun(endingAt: i - 1)
                     if !batch.before.isEmpty {
@@ -1150,12 +1170,12 @@ nonisolated enum ChatRowBuilder {
                     if batch.alerts.count == 1 {
                         rows.append(PromptRows.alertRow(batch.alerts[0],
                                                         rowId: MessageAlertCards.rowId(messageId: m.id, suffix: "t\(i)"),
-                                                        messageId: m.id, input: input))
+                                                        messageId: m.id, sent: m.timestamp, input: input))
                     } else {
                         for (j, alert) in batch.alerts.enumerated() {
                             rows.append(PromptRows.alertRow(alert,
                                                             rowId: MessageAlertCards.rowId(messageId: m.id, suffix: "t\(i)_\(j)"),
-                                                            messageId: m.id, input: input))
+                                                            messageId: m.id, sent: m.timestamp, input: input))
                         }
                     }
                     spoke = true
@@ -1289,9 +1309,11 @@ nonisolated enum ChatRowBuilder {
                     continue
                 }
                 // [alerts] Rich incoming Slack / channel notification card, the same way.
-                if MessageAlertCards.tools.contains(call.name), let card = PromptRows.alertRow(call, message: m, input: input) {
+                if MessageAlertCards.tools.contains(call.name), let alert = MessageAlertCards.parse(call) {
+                    guard drawnAlertIds.insert(alert.id).inserted else { continue }
                     flushRun(endingAt: i - 1)
-                    rows.append(card)
+                    rows.append(PromptRows.alertRow(alert, rowId: MessageAlertCards.rowId(messageId: m.id, suffix: call.id),
+                                                    messageId: m.id, sent: m.timestamp, input: input))
                     continue
                 }
                 // [proactive-deck] Swipeable "Tasks I could help with:" card deck.

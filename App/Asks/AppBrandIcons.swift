@@ -232,13 +232,28 @@ nonisolated enum AppBrandResolver {
         var slugs: [String] = []
         if !underscored.isEmpty { slugs.append(underscored) }
         if !compact.isEmpty, compact != underscored { slugs.append(compact) }
+        // [alerts] The link's host is asked for an icon only when it is the app's own site ("Acme Pay" at
+        // acmepay.example), never any host a bot names, and its icon is kept under that host so it can't stand in
+        // for every card with the same app name.
         let origin: URL? = linkURL.flatMap { url in
-            guard PublicHostPolicy.publicHTTPS(url), let host = url.host else { return nil }
+            guard PublicHostPolicy.publicHTTPS(url), let host = url.host?.lowercased(),
+                  siteNames(host, app: compact) else { return nil }
             let candidate = URL(string: "https://\(host)")
             return PublicHostPolicy.publicHTTPS(candidate) ? candidate : nil
         }
-        return .remote(key: "brand:\(compact.isEmpty ? lookup : compact)", slugs: slugs, site: origin,
+        let name = compact.isEmpty ? lookup : compact
+        return .remote(key: origin?.host.map { "brand:\(name)|\($0)" } ?? "brand:\(name)", slugs: slugs, site: origin,
                        fallbackSymbol: ConnectorSymbol.of(stripped))
+    }
+
+    /// Whether `host`'s registrable part (its last two labels, dots removed) holds the compacted app name.
+    static func siteNames(_ host: String, app compact: String) -> Bool {
+        guard !compact.isEmpty else { return false }
+        let labels = host.split(separator: ".")
+        let registrable = labels.suffix(2)
+        // A one- or two-letter name must be the whole label ("x.com"), or it would match almost any host.
+        if compact.count < 3 { return registrable.first.map { String($0) == compact } ?? false }
+        return registrable.joined().contains(compact)
     }
 
     static func resolve(ask: AskCards.Ask) -> Spec? {
@@ -251,7 +266,8 @@ nonisolated enum AppBrandResolver {
     }
 
     static func resolve(draft: DraftCards.Draft) -> Spec? {
-        let hints = [draft.from, draft.to].filter { !$0.isEmpty }
+        // [drafts] Only the sender says which app sends it: a gmail.com recipient doesn't make it a Gmail draft.
+        let hints = [draft.from].filter { !$0.isEmpty }
         return resolve(app: DraftCards.name(draft), linkURL: nil, addressHints: hints)
     }
 

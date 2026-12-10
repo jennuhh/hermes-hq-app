@@ -252,7 +252,8 @@ struct ShoppingCardsTests {
         // The queue shows the same short words, and a chat bubble too.
         let waiting = ShoppingCards.payMessage(try order())
         #expect(ChatQueueCard.rowText(QueuedMessage(id: "q1", text: waiting, display: waiting)).text == "Pay $140.39")
-        let rows = ChatRowBuilder.build(input([bot([orderCall()]), you(waiting)]))
+        // Right under its card the card's foot is the receipt (AlertRowsTests); further down the bubble draws.
+        let rows = ChatRowBuilder.build(input([bot([orderCall()]), you("One question first", id: "u0"), you(waiting)]))
         #expect(rows.contains { if case .bubble(let b) = $0.kind { return b.mine && b.text == "Pay $140.39" } else { return false } })
     }
 

@@ -50,9 +50,10 @@ nonisolated struct MessageAlertCardGeometry: @unchecked Sendable {
 // MARK: - Layout
 
 nonisolated enum MessageAlertCardLayout {
-    static let side: CGFloat = 16
-    static let padH: CGFloat = 14
-    static let padV: CGFloat = 12
+    // [alerts] The same edge as the approval and travel cards above it, at the Mac idiom's scale too.
+    static var side: CGFloat { PromptLayout.cardSide }
+    static var padH: CGFloat { dp(14) }
+    static var padV: CGFloat { dp(12) }
     static let bodyClampLines = 4
     /// How far a text action's hit area reaches past its words on each side.
     static let hitPad: CGFloat = 10
@@ -263,8 +264,11 @@ nonisolated enum MessageAlertCardLayout {
             let contentX = x + dp(12)
             let contentW = max(60, innerW - dp(12))
             if !a.title.isEmpty {
-                let (titleLayout, _) = PromptLayout.clamped(PromptLayout.text(a.title, titleFont, ChatPalette.label),
-                                                            width: contentW, maxLines: 2)
+                // [alerts] A long subject is clamped like the words under it, and More shows all of it.
+                let titleAttr = PromptLayout.text(a.title, titleFont, ChatPalette.label)
+                let (titleLayout, titleCut) = PromptLayout.clamped(titleAttr, width: contentW, maxLines: clamp)
+                wordsCut = wordsCut || titleCut
+                wordsLong = wordsLong || (card.bodyExpanded && PromptLayout.clamped(titleAttr, width: contentW, maxLines: bodyClampLines).1)
                 texts.append(PromptPlacedText(text: titleLayout,
                                               frame: CGRect(x: contentX, y: y, width: contentW, height: titleLayout.size.height)))
                 spoken.append(a.title)
@@ -283,8 +287,10 @@ nonisolated enum MessageAlertCardLayout {
             // Note-only alert (the bot's words, nothing quoted): plain lines, no rail.
             y += dp(8)
             if !a.title.isEmpty {
-                let (titleLayout, _) = PromptLayout.clamped(PromptLayout.text(a.title, titleFont, ChatPalette.label),
-                                                            width: innerW, maxLines: 2)
+                let titleAttr = PromptLayout.text(a.title, titleFont, ChatPalette.label)
+                let (titleLayout, titleCut) = PromptLayout.clamped(titleAttr, width: innerW, maxLines: clamp)
+                wordsCut = wordsCut || titleCut
+                wordsLong = wordsLong || (card.bodyExpanded && PromptLayout.clamped(titleAttr, width: innerW, maxLines: bodyClampLines).1)
                 texts.append(PromptPlacedText(text: titleLayout,
                                               frame: CGRect(x: x, y: y, width: innerW, height: titleLayout.size.height)))
                 spoken.append(a.title)
@@ -293,8 +299,8 @@ nonisolated enum MessageAlertCardLayout {
             if !a.note.isEmpty {
                 let noteAttr = bodyAttributed(a.note, category, color: ChatPalette.label)
                 let (noteLayout, cut) = PromptLayout.clamped(noteAttr, width: innerW, maxLines: clamp)
-                wordsCut = cut
-                wordsLong = card.bodyExpanded && PromptLayout.clamped(noteAttr, width: innerW, maxLines: bodyClampLines).1
+                wordsCut = wordsCut || cut
+                wordsLong = wordsLong || (card.bodyExpanded && PromptLayout.clamped(noteAttr, width: innerW, maxLines: bodyClampLines).1)
                 texts.append(PromptPlacedText(text: noteLayout,
                                               frame: CGRect(x: x, y: y, width: innerW, height: noteLayout.size.height)))
                 spoken.append(noteAttr.string)
@@ -329,7 +335,8 @@ nonisolated enum MessageAlertCardLayout {
             let retryHint = a.action == .none ? "Not sent" : "Not sent — tap \(a.action.buttonTitle) to try again"
             let statusMeta: (icon: String, style: PromptSymbol.Style, color: UIColor, lead: String) = {
                 switch reply.delivery {
-                case .sent: ("checkmark.circle.fill", .success, ChatPalette.label2, a.action.receiptLead)
+                // [alerts] Sent to the bot, not yet done by it: a plain arrow, never a green check.
+                case .sent: ("arrow.up.circle", .quiet, ChatPalette.label2, a.action.receiptLead)
                 case .sending: ("clock", .quiet, ChatPalette.label2, a.action.sendingLead)
                 case .queued: ("clock", .quiet, ChatPalette.label2, a.action.queuedLead)
                 case .failed: ("exclamationmark.circle", .dim, ChatPalette.red, retryHint)

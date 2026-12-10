@@ -62,6 +62,12 @@ extension ChatPromptCell {
                 Haptics.play(.light)
             })
         }
+        // [alerts] A card read from the bot's plain text can be wrong; this puts the bot's own words back.
+        if let key = MessageAlertRowsInput.originalKey(rowId: row.rowId, messageId: row.messageId) {
+            actions.append(UIAction(title: "Show Original", image: UIImage(systemName: "text.alignleft")) { [weak self] _ in
+                self?.handler?.alertCardToggle(rowId: row.rowId, key: key)
+            })
+        }
         return UIMenu(children: actions)
     }
 
