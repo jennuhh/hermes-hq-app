@@ -508,7 +508,8 @@ nonisolated enum ProactiveDeckLayout {
     // MARK: [deck-spring] The card moves like a thing you can push
 
     /// Remembered once the first deck's flick has played (In-App Tips off: never plays).
-    nonisolated static let swipeHintKey = "hqn.tip.deckSwipe"
+    /// (`deckSpring`, not 1648's `deckSwipe`: the flick replaced that nudge, so it plays once even after the nudge.)
+    nonisolated static let swipeHintKey = "hqn.tip.deckSpring"
 
     static var swipeHintDue: Bool {
         InAppTips.isOn && !UserDefaults.standard.bool(forKey: swipeHintKey)
