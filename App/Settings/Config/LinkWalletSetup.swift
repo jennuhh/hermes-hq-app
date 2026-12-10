@@ -194,7 +194,7 @@ struct LinkWalletSetupView: View {
                     .foregroundStyle(Color.hqLabel2)
                 HStack(spacing: dp(12)) {
                     Text(phrase)
-                        .font(.system(.title3, design: .monospaced, weight: .semibold))
+                        .font(Font.hqMono(.title3, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .textSelection(.enabled)
                         .accessibilityIdentifier("link-wallet.phrase")
@@ -248,7 +248,7 @@ struct LinkWalletSetupView: View {
             HStack(spacing: dp(12)) {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(Color.hqGreen)
-                    .font(.title2)
+                    .font(Font.hq(.title2))
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text("Stripe Link Connected").font(Font.hq(.body, weight: .semibold))
                     if let first = cards.first(where: \.isDefault) ?? cards.first {
