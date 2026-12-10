@@ -100,6 +100,36 @@ extension ComposerUITests {
         }
     }
 
+    /// [compact-composer] The inline Thinking slider sits under the model info row inside the + sheet's Model card
+    /// and drags cleanly without dismissing the sheet.
+    @MainActor func testPlusSheetThinkingSlider() throws {
+        let (account, app) = try start(arguments: ["-HQDebugModelPanelSample", "YES", "-HQDebugComposerStyle", "compact"])
+        app.buttons["composer.plus"].tap()
+        XCTAssertTrue(app.staticTexts["Add"].waitForExistence(timeout: 8), "the Compact + sheet opens")
+        let privacyOK = app.buttons["OK"]
+        if privacyOK.waitForExistence(timeout: 3) { privacyOK.tap() }
+
+        let model = app.buttons["composer.plus.model"]
+        let bar = app.descendants(matching: .any)["composer.plus.thinking"]
+        XCTAssertTrue(model.waitForExistence(timeout: 8), "the model info row shows")
+        XCTAssertTrue(bar.waitForExistence(timeout: 8), "the thinking slider sits under the model info")
+        XCTAssertGreaterThan(bar.frame.minY, model.frame.maxY - 2, "thinking slider is placed below the model info")
+        XCTAssertTrue(IPad.waitUntil(timeout: 3) { (bar.value as? String ?? "").hasPrefix("High") },
+                      "slider opens at High (\(bar.value ?? "nil"))")
+        IPad.shot(app, "plus-sheet-thinking-initial", in: self)
+
+        // Drag right along the bar to the top level; the sheet stays put and sends config.set reasoning.
+        let middle = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1)).withOffset(CGVector(dx: 0, dy: -17))
+        middle.press(forDuration: 0.1, thenDragTo: middle.withOffset(CGVector(dx: 200, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertTrue(IPad.waitUntil(timeout: 8) {
+            self.calls(account, "config.set").filter { $0["key"] as? String == "reasoning" }.compactMap { $0["value"] as? String }.last == "ultra"
+        }, "a drag right settles on the top level")
+        XCTAssertTrue(app.staticTexts["Add"].exists, "the + sheet stays open while dragging the thinking slider")
+        XCTAssertTrue(IPad.waitUntil(timeout: 3) { (bar.value as? String ?? "").hasPrefix("Ultra") },
+                      "slider reflects Ultra (\(bar.value ?? "nil"))")
+        IPad.shot(app, "plus-sheet-thinking-ultra", in: self)
+    }
+
     /// A strip of the sheet right of its ✕, left of every title: the sheet's own surface.
     private static func besideClose(_ close: CGRect) -> CGRect {
         CGRect(x: close.maxX + 8, y: close.midY - 5, width: 20, height: 10)

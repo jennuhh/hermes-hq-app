@@ -354,7 +354,8 @@ final class ChatMenus: NSObject, ModelSwitchUI {
                                  fastOn: state.fastSupported && state.fastOn, yoloOn: state.yolo,
                                  contextSummary: contextSummary, weeklySummary: weeklySummary,
                                  headRaw: screen.session.head, profile: screen.session.profile, offline: state.offline,
-                                 favorites: ComposerModelCard.makeFavorites(from: state.favorites))
+                                 favorites: ComposerModelCard.makeFavorites(from: state.favorites),
+                                 efforts: state.efforts, effort: state.effort)
     }
 
     /// [compact-composer] Summary and opener for "Chats with <Bot>" in a bot's own chat on iPhone/iPad (available even
@@ -425,6 +426,17 @@ final class ChatMenus: NSObject, ModelSwitchUI {
             screen?.composer.refreshModelChip()
             screen?.refreshModelChrome()
         }
+    }
+
+    /// [compact-composer] Sets this chat's thinking effort directly from the + sheet's Thinking slider.
+    func setEffort(_ level: String) async {
+        guard let switcher, let screen else { return }
+        #if DEBUG
+        Self.debugSampleEffort = level
+        #endif
+        _ = await switcher.setReasoning(level)
+        screen.composer.refreshModelChip()
+        screen.refreshModelChrome()
     }
 
     /// [compact-composer] Pushes the full Model controls sheet inside the + sheet's navigation container on iPhone.

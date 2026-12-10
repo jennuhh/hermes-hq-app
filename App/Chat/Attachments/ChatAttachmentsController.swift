@@ -78,6 +78,9 @@ private extension AttachmentPrepareError {
             self.importSources([.library(provider, movie: movie)])
         }
         sheet.bridge.modelCardProvider = { [weak screen] in screen?.menus?.composerModelCard() }
+        sheet.bridge.onSetEffort = { [weak screen] level in
+            await screen?.menus?.setEffort(level)
+        }
         if compact {
             screen.menus?.warmUpModels { [weak sheet] in sheet?.bridge.refreshModelCard() }
         }

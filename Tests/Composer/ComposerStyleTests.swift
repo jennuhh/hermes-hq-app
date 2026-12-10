@@ -568,4 +568,77 @@ import UIKit
         #expect(longChat.intrinsicContentSize.width > shortBot.intrinsicContentSize.width,
                 "Long session titles are still allowed to grow past the model-subtitle cap")
     }
+
+    @Test func plusSheetShowsThinkingSliderUnderModelInfoAndCommitsEffort() async throws {
+        let prior = resetStyle()
+        defer { restoreStyle(prior) }
+
+        func findThinkingBar(in view: UIView) -> ThinkingBar? {
+            if let bar = view as? ThinkingBar { return bar }
+            for sub in view.subviews {
+                if let found = findThinkingBar(in: sub) { return found }
+            }
+            return nil
+        }
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+
+        let withoutEfforts = ComposerModelCard(name: "GPT 6.2 Sol", provider: "ChatGPT or Codex Subscription",
+                                               providerSlug: "openai-codex", modelId: "gpt-6.2-sol",
+                                               thinkingLabel: nil, fastOn: false, yoloOn: false,
+                                               contextSummary: nil, weeklySummary: nil, headRaw: nil,
+                                               profile: "default", offline: false, efforts: [], effort: "")
+        #expect(!withoutEfforts.showsThinkingSlider)
+
+        let sheetNoSlider = ComposerContextSheet(tiles: [], rows: [], canAttach: false, compact: true, modelCard: withoutEfforts) { _ in }
+        window.rootViewController = sheetNoSlider
+        window.makeKeyAndVisible()
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(findThinkingBar(in: sheetNoSlider.view) == nil)
+        let heightWithoutSlider = sheetNoSlider.bridge.fittedHeight
+
+        var cardWithEfforts = withoutEfforts
+        cardWithEfforts.thinkingLabel = "Medium"
+        cardWithEfforts.efforts = ["none", "low", "medium", "high", "xhigh"]
+        cardWithEfforts.effort = "medium"
+        #expect(cardWithEfforts.showsThinkingSlider)
+
+        var committed: [String] = []
+        let sheet = ComposerContextSheet(tiles: [], rows: [], canAttach: false, compact: true, modelCard: cardWithEfforts) { _ in }
+        sheet.bridge.onSetEffort = { level in committed.append(level) }
+        window.rootViewController = sheet
+        try await Task.sleep(for: .milliseconds(250))
+
+        let bar = try #require(findThinkingBar(in: sheet.view))
+        #expect(bar.accessibilityIdentifier == "composer.plus.thinking")
+        #expect(bar.stops == ["none", "low", "medium", "high", "xhigh"])
+        #expect(bar.level == "medium")
+        #expect(bar.isEnabled)
+        #expect(sheet.bridge.fittedHeight > heightWithoutSlider + 40,
+                "Adding the thinking slider expands the fitted sheet height")
+
+        // Stepping up updates both the live badge on the model card and commits the new effort.
+        bar.accessibilityIncrement()
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(bar.level == "high")
+        #expect(sheet.bridge.modelCard?.effort == "high")
+        #expect(sheet.bridge.modelCard?.thinkingLabel == "High")
+        #expect(committed == ["high"])
+
+        // Previewing "none" clears the thinking badge; committing the same level again does not duplicate calls.
+        sheet.bridge.previewEffort("none")
+        #expect(sheet.bridge.modelCard?.thinkingLabel == nil)
+        sheet.bridge.commitEffort("high")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(committed == ["high"])
+
+        // Offline disables the inline thinking bar.
+        var offlineCard = cardWithEfforts
+        offlineCard.offline = true
+        sheet.bridge.modelCard = offlineCard
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(!bar.isEnabled)
+    }
 }
