@@ -1,6 +1,7 @@
 using Hermes.Core;
 using Hermes.Core.Briefs;
 using Hermes.Core.Model;
+using HermesHQ.Features.Notifications;
 using HermesHQ.Features.Transcript;
 using HermesHQ.Services;
 using HermesHQ.Shell;
@@ -100,9 +101,19 @@ public static class BriefsFeature
         AutomationProperties.SetAutomationId(toggle, "chat.more.presence-mode");
         toggle.Click += (_, _) => PresenceMode.IsEnabled = toggle.IsChecked;
 
+        var atDeskToggle = new ToggleMenuFlyoutItem
+        {
+            Text = "At Desk",
+            IsChecked = NotificationsFeature.AtDesk,
+            Icon = new FontIcon { Glyph = "\uE7F4" },
+        };
+        AutomationProperties.SetAutomationId(atDeskToggle, "chat.more.at-desk");
+        atDeskToggle.Click += (_, _) => NotificationsFeature.SetAtDesk(atDeskToggle.IsChecked);
+
         if (ctx.MoreMenu.Items.Count > 0)
             ctx.MoreMenu.Items.Add(new MenuFlyoutSeparator());
         ctx.MoreMenu.Items.Add(toggle);
+        ctx.MoreMenu.Items.Add(atDeskToggle);
 
         var closed = false;
         void Sync()
@@ -110,14 +121,20 @@ public static class BriefsFeature
             if (closed || AppShutdown.Stopping) return;
             ui.TryEnqueue(() =>
             {
-                if (!closed && !AppShutdown.Stopping) toggle.IsChecked = PresenceMode.IsEnabled;
+                if (!closed && !AppShutdown.Stopping)
+                {
+                    toggle.IsChecked = PresenceMode.IsEnabled;
+                    atDeskToggle.IsChecked = NotificationsFeature.AtDesk;
+                }
             });
         }
         PresenceMode.Changed += Sync;
+        NotificationsFeature.AtDeskChanged += Sync;
         ctx.Closed += () =>
         {
             closed = true;
             PresenceMode.Changed -= Sync;
+            NotificationsFeature.AtDeskChanged -= Sync;
         };
     }
 

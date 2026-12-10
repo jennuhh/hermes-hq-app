@@ -19,11 +19,16 @@ internal sealed class DesktopPresence
     private readonly Func<HermesClient?> _client;
     private readonly Func<bool> _inFront;
     private readonly Func<ViewingChat?> _openChat;
+    private readonly Func<bool> _appOpen;
     private readonly string _deviceId;
 
     private DispatcherQueue? _ui;
     private DispatcherQueueTimer? _timer;
+    private DispatcherQueueTimer? _pokeTimer;
     private ViewingChat? _reported;
+    private ViewingChat? _lastOpenChat;
+    private DateTimeOffset _lastReportedAt = DateTimeOffset.MinValue;
+    private DateTimeOffset? _inactiveSince;
     private bool _sending;
     private bool _again;
     private int _generation;
@@ -35,11 +40,16 @@ internal sealed class DesktopPresence
     private ClientWebSocket? _ws;
     private Uri? _wsUri;
 
-    public DesktopPresence(Func<HermesClient?> client, Func<bool> inFront, Func<ViewingChat?> openChat)
+    public DesktopPresence(
+        Func<HermesClient?> client,
+        Func<bool> inFront,
+        Func<ViewingChat?> openChat,
+        Func<bool>? appOpen = null)
     {
         _client = client;
         _inFront = inFront;
         _openChat = openChat;
+        _appOpen = appOpen ?? (() => !AppShutdown.Stopping);
         _deviceId = DesktopPresencePrefs.DeviceId(FilePreferences.Shared);
     }
 
@@ -55,17 +65,30 @@ internal sealed class DesktopPresence
             _timer = _ui.CreateTimer();
             _timer.Interval = TimeSpan.FromSeconds(ViewingRules.BeatSeconds);
             _timer.IsRepeating = true;
-            _timer.Tick += (_, _) => Tick();
+            _timer.Tick += (_, _) => Tick(isHeartbeat: true);
         }
         if (!_timer.IsRunning) _timer.Start();
-        Tick();
+
+        if (_pokeTimer == null)
+        {
+            _pokeTimer = _ui.CreateTimer();
+            _pokeTimer.Interval = TimeSpan.FromMilliseconds(300);
+            _pokeTimer.IsRepeating = false;
+            _pokeTimer.Tick += (_, _) => Tick(isHeartbeat: false);
+        }
+        _pokeTimer.Stop();
+        _pokeTimer.Start();
     }
 
     public void Reset()
     {
         Interlocked.Increment(ref _generation);
         _timer?.Stop();
+        _pokeTimer?.Stop();
         _reported = null;
+        _lastOpenChat = null;
+        _lastReportedAt = DateTimeOffset.MinValue;
+        _inactiveSince = null;
         _httpAbsentUntil = DateTimeOffset.MinValue;
         _wsAbsentUntil = DateTimeOffset.MinValue;
         _allUnsupportedUntil = DateTimeOffset.MinValue;
@@ -77,40 +100,63 @@ internal sealed class DesktopPresence
         Interlocked.Increment(ref _generation);
         _timer?.Stop();
         _timer = null;
+        _pokeTimer?.Stop();
+        _pokeTimer = null;
         var hadReport = _reported != null;
         _reported = null;
+        _lastOpenChat = null;
+        _lastReportedAt = DateTimeOffset.MinValue;
+        _inactiveSince = null;
         if (hadReport && _client() is { } client)
             _ = ClearQuietlyAsync(client);
         _ = CloseSocketAsync();
     }
 
-    private void Tick()
+    private void Tick(bool isHeartbeat)
     {
         if (AppShutdown.Stopping) return;
         if (_sending) { _again = true; return; }
         var client = _client();
         if (client == null) { _timer?.Stop(); return; }
 
+        var now = DateTimeOffset.UtcNow;
         var mode = DesktopPresencePrefs.Load(FilePreferences.Shared);
+        var atDesk = DesktopPresencePrefs.LoadAtDesk(FilePreferences.Shared);
         var openChat = _openChat();
+        if (openChat != null) _lastOpenChat = openChat;
         var active = _inFront();
+        var appOpen = _appOpen();
+        if (active) _inactiveSince = null;
+        else _inactiveSince ??= now;
+        var inactiveSeconds = _inactiveSince is { } since ? (now - since).TotalSeconds : (double?)null;
+
         var idle = IdleSeconds();
-        var effectiveMode = mode == DesktopPresenceMode.AllChats && DateTimeOffset.UtcNow < _allUnsupportedUntil
+        var wildcardSupported = now >= _allUnsupportedUntil;
+        var effectiveAtDesk = atDesk && wildcardSupported;
+        var effectiveMode = (mode == DesktopPresenceMode.AllChats || (atDesk && !wildcardSupported)) && !wildcardSupported
             ? DesktopPresenceMode.CurrentChat
             : mode;
-        var shown = ViewingRules.Shown(active, openChat, effectiveMode, idle);
+        var fallbackChat = openChat ?? (atDesk || mode == DesktopPresenceMode.AllChats ? _lastOpenChat : null);
+        var shown = ViewingRules.Shown(active, fallbackChat, effectiveMode, idle, appOpen, effectiveAtDesk, inactiveSeconds);
         var step = ViewingRules.Step(shown, _reported);
 
         if (step.Kind == ViewingStepKind.Nothing)
         {
-            if (!active || mode == DesktopPresenceMode.Off || (mode == DesktopPresenceMode.CurrentChat && openChat == null))
+            if (!appOpen || (!atDesk && mode == DesktopPresenceMode.Off)
+                || (!atDesk && mode == DesktopPresenceMode.CurrentChat && (!active || openChat == null) && _reported == null))
                 _timer?.Stop();
+            return;
+        }
+
+        if (step.Kind == ViewingStepKind.Report && step.Chat is { } nextChat
+            && !ViewingRules.ShouldSendReport(nextChat, _reported, _lastReportedAt, now, isHeartbeat))
+        {
             return;
         }
 
         _sending = true;
         var gen = Volatile.Read(ref _generation);
-        _ = RunStepAsync(client, step, openChat, gen);
+        _ = RunStepAsync(client, step, fallbackChat, gen);
     }
 
     private async Task RunStepAsync(HermesClient client, ViewingStep step, ViewingChat? fallbackChat, int gen)
@@ -127,13 +173,19 @@ internal sealed class DesktopPresence
                     ok = await SendReportAsync(client, chat, gen).ConfigureAwait(false);
                 }
                 if (Volatile.Read(ref _generation) == gen)
+                {
                     _reported = ok ? chat : null;
+                    if (ok) _lastReportedAt = DateTimeOffset.UtcNow;
+                }
             }
             else if (step.Kind == ViewingStepKind.Clear)
             {
                 await SendClearAsync(client, gen).ConfigureAwait(false);
                 if (Volatile.Read(ref _generation) == gen)
+                {
                     _reported = null;
+                    _lastReportedAt = DateTimeOffset.MinValue;
+                }
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -145,7 +197,7 @@ internal sealed class DesktopPresence
             _ui?.TryEnqueue(() =>
             {
                 _sending = false;
-                if (_again && !AppShutdown.Stopping) { _again = false; Tick(); }
+                if (_again && !AppShutdown.Stopping) { _again = false; Tick(isHeartbeat: false); }
             });
         }
     }
@@ -269,7 +321,7 @@ internal sealed class DesktopPresence
                 {
                     ws.Dispose();
                     if (Volatile.Read(ref _generation) == gen)
-                        _wsAbsentUntil = DateTimeOffset.UtcNow.AddHours(1);
+                        _wsAbsentUntil = DateTimeOffset.UtcNow.AddSeconds(60);
                     return WsResult.Unavailable;
                 }
                 catch (Exception)

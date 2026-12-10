@@ -25,6 +25,11 @@ public static class DesktopPresencePrefs
 {
     public const string ModeKey = "hqn.notifications.desktopPresence";
     public const string DeviceIdKey = "hqn.notifications.deviceId";
+    public const string AtDeskKey = "hqn.notifications.atDesk";
+
+    public static bool LoadAtDesk(IPreferences prefs) => prefs.Get(AtDeskKey) == "true";
+
+    public static void SaveAtDesk(IPreferences prefs, bool on) => prefs.Set(AtDeskKey, on ? "true" : null);
 
     public static DesktopPresenceMode Load(IPreferences prefs) => prefs.Get(ModeKey) switch
     {
@@ -76,18 +81,44 @@ public static class ViewingRules
     public const double WsTtlSeconds = 60.0;
     public const double BeatSeconds = 20.0;
     public const double DesktopIdleSeconds = 120.0;
+    public const double AtDeskIdleSeconds = 300.0;
+    public const double FocusGraceSeconds = 45.0;
 
     public static readonly ViewingChat AllChatsTarget = new("*", "*");
 
     /// Returns what to report right now, or null if this PC should not suppress phone alerts.
-    public static ViewingChat? Shown(bool active, ViewingChat? chat, DesktopPresenceMode mode, double? idleSeconds)
+    public static ViewingChat? Shown(bool active, ViewingChat? chat, DesktopPresenceMode mode, double? idleSeconds) =>
+        Shown(active, chat, mode, idleSeconds, appOpen: active, atDesk: false, inactiveSeconds: null);
+
+    /// Extended desktop presence rule: supports opt-in At Desk mode, background active PC in AllChats mode,
+    /// and a short focus-loss grace window in CurrentChat mode.
+    public static ViewingChat? Shown(
+        bool active,
+        ViewingChat? chat,
+        DesktopPresenceMode mode,
+        double? idleSeconds,
+        bool appOpen,
+        bool atDesk = false,
+        double? inactiveSeconds = null)
     {
-        if (mode == DesktopPresenceMode.Off || !active) return null;
+        if (!appOpen) return null;
+        if (atDesk) return idleSeconds is > AtDeskIdleSeconds ? null : AllChatsTarget;
+        if (mode == DesktopPresenceMode.Off) return null;
         if (idleSeconds is > DesktopIdleSeconds) return null;
         if (mode == DesktopPresenceMode.AllChats) return AllChatsTarget;
-        if (chat is { Session.Length: > 0, Profile.Length: > 0 }) return chat;
+        var inGrace = active || (inactiveSeconds is >= 0 and <= FocusGraceSeconds);
+        if (inGrace && chat is { Session.Length: > 0, Profile.Length: > 0 }) return chat;
         return null;
     }
+
+    /// Suppresses duplicate non-heartbeat PUT/WS reports fired in rapid succession by window-change bursts.
+    public static bool ShouldSendReport(
+        ViewingChat shown,
+        ViewingChat? reported,
+        DateTimeOffset lastReportedAt,
+        DateTimeOffset now,
+        bool isHeartbeat) =>
+        isHeartbeat || reported != shown || (now - lastReportedAt).TotalSeconds >= BeatSeconds - 2.0;
 
     /// What to send on this tick: report every beat while active, or clear once when no longer active.
     public static ViewingStep Step(ViewingChat? shown, ViewingChat? reported)
