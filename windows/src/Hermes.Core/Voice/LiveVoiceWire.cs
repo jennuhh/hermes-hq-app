@@ -84,7 +84,15 @@ public static class LiveVoiceWire
         return string.Join("\n", lines);
     }
 
-    public static string SessionUpdate(string voice, string instructions, bool offerTools = true)
+    private static JsonObject ServerVadConfig() => new()
+    {
+        ["type"] = "server_vad",
+        ["threshold"] = 0.5,
+        ["prefix_padding_ms"] = 300,
+        ["silence_duration_ms"] = 700,
+    };
+
+    public static string SessionUpdate(string voice, string instructions, bool offerTools = true, bool pushToTalk = false)
     {
         var session = new JsonObject
         {
@@ -94,13 +102,7 @@ public static class LiveVoiceWire
             ["input_audio_format"] = "pcm16",
             ["output_audio_format"] = "pcm16",
             ["input_audio_transcription"] = new JsonObject { ["model"] = "whisper-1" },
-            ["turn_detection"] = new JsonObject
-            {
-                ["type"] = "server_vad",
-                ["threshold"] = 0.5,
-                ["prefix_padding_ms"] = 300,
-                ["silence_duration_ms"] = 700,
-            },
+            ["turn_detection"] = pushToTalk ? null : ServerVadConfig(),
         };
         if (offerTools)
         {
@@ -143,6 +145,16 @@ public static class LiveVoiceWire
         {
             ["type"] = "input_audio_buffer.append",
             ["audio"] = Convert.ToBase64String(pcm24kBytes),
+        }.ToJsonString();
+
+    public static string TurnDetectionUpdate(bool pushToTalk) =>
+        new JsonObject
+        {
+            ["type"] = "session.update",
+            ["session"] = new JsonObject
+            {
+                ["turn_detection"] = pushToTalk ? null : ServerVadConfig(),
+            },
         }.ToJsonString();
 
     public static string AudioCommit() => new JsonObject { ["type"] = "input_audio_buffer.commit" }.ToJsonString();
@@ -214,7 +226,9 @@ public static class LiveVoiceWire
                 var errObj = node.Obj("error");
                 var msg = errObj?.Str("message") ?? node.Str("message") ?? "Live voice error.";
                 var errType = errObj?.Str("type") ?? "";
-                var fatal = errType is "invalid_request_error" or "authentication_error" or "server_error";
+                var errCode = errObj?.Str("code") ?? "";
+                var fatal = errType is "invalid_request_error" or "authentication_error" or "server_error"
+                    && errCode is not ("input_audio_buffer_commit_empty" or "response_cancel_not_active");
                 return new LiveServerEvent.Error(VoiceReport.Scrub(msg), fatal);
             default:
                 return null;
@@ -290,8 +304,8 @@ public static class GrokLiveCalls
 
 public static class GrokLiveWire
 {
-    public static string SessionUpdate(string voice, string instructions) =>
-        LiveVoiceWire.SessionUpdate(string.IsNullOrWhiteSpace(voice) ? LiveVoices.DefaultGrokVoice : voice, instructions, offerTools: true);
+    public static string SessionUpdate(string voice, string instructions, bool pushToTalk = false) =>
+        LiveVoiceWire.SessionUpdate(string.IsNullOrWhiteSpace(voice) ? LiveVoices.DefaultGrokVoice : voice, instructions, offerTools: true, pushToTalk: pushToTalk);
 
     public static string AudioAppend(ReadOnlySpan<byte> pcm24kBytes) => LiveVoiceWire.AudioAppend(pcm24kBytes);
     public static string AudioCommit() => LiveVoiceWire.AudioCommit();

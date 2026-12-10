@@ -1,11 +1,14 @@
 using Hermes.Core.Voice;
 using HermesHQ.Shell;
+using Microsoft.UI.Input;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.System;
 
 namespace HermesHQ.Features.Voice;
 
@@ -32,6 +35,7 @@ public sealed class TalkDockView : UserControl
     private readonly Button _muteBtn;
     private readonly FontIcon _muteIcon;
     private readonly Button _centerBtn;
+    private readonly Button _pttBtn;
     private readonly Button _endBtn;
 
     // Notice dock controls (paused / stopped)
@@ -166,6 +170,25 @@ public sealed class TalkDockView : UserControl
         AutomationProperties.SetAutomationId(_centerBtn, "talk.dock.center");
         _centerBtn.Click += (_, _) => OnCenterAction();
 
+        _pttBtn = new Button
+        {
+            Content = "Hold to Talk",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Padding = new Thickness(12, 5, 12, 5),
+            CornerRadius = new CornerRadius(16),
+            Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetAutomationId(_pttBtn, "talk.dock.ptt");
+        AutomationProperties.SetName(_pttBtn, "Hold to Talk");
+        _pttBtn.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnPttPointerPressed), handledEventsToo: true);
+        _pttBtn.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnPttPointerReleased), handledEventsToo: true);
+        _pttBtn.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnPttKeyDown), handledEventsToo: true);
+        _pttBtn.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler(OnPttKeyUp), handledEventsToo: true);
+        _pttBtn.PointerCanceled += (_, _) => _controller.EndPushToTalk();
+        _pttBtn.PointerCaptureLost += (_, _) => _controller.EndPushToTalk();
+        _pttBtn.LostFocus += (_, _) => _controller.EndPushToTalk();
+
         _endBtn = new Button
         {
             Content = "End",
@@ -184,6 +207,7 @@ public sealed class TalkDockView : UserControl
         controlsRow.Children.Add(_routeBtn);
         controlsRow.Children.Add(_muteBtn);
         controlsRow.Children.Add(_centerBtn);
+        controlsRow.Children.Add(_pttBtn);
         controlsRow.Children.Add(_endBtn);
 
         var mainBar = new Grid { ColumnSpacing = 12, MinHeight = 42 };
@@ -344,6 +368,56 @@ public sealed class TalkDockView : UserControl
         _centerBtn.Content = ctrl.CenterLabel;
         _centerBtn.Visibility = ctrl.Center != TalkDockCenter.None ? Visibility.Visible : Visibility.Collapsed;
         _centerBtn.IsEnabled = ctrl.CenterEnabled;
+
+        var ptt = _controller.IsPushToTalk;
+        _pttBtn.Visibility = ptt ? Visibility.Visible : Visibility.Collapsed;
+        if (ptt)
+        {
+            _muteBtn.Visibility = Visibility.Collapsed;
+            if (ctrl.Center is TalkDockCenter.Unmute or TalkDockCenter.SendNow)
+                _centerBtn.Visibility = Visibility.Collapsed;
+            _pttBtn.IsEnabled = state.Status is not (TalkStatus.Idle or TalkStatus.Starting or TalkStatus.Paused or TalkStatus.Stopped);
+            var held = _controller.IsPttHeld;
+            _pttBtn.Content = held ? "Listening… Release to Send" : "Hold to Talk";
+            _pttBtn.Background = ThemeBrushes.Get(held ? "AccentFillColorDefaultBrush" : "SubtleFillColorSecondaryBrush");
+            _pttBtn.Foreground = ThemeBrushes.Get(held ? "TextOnAccentFillColorPrimaryBrush" : "TextFillColorPrimaryBrush");
+        }
+    }
+
+    private void OnPttPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_pttBtn.IsEnabled) return;
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse
+            && !e.GetCurrentPoint(_pttBtn).Properties.IsLeftButtonPressed)
+            return;
+        _pttBtn.CapturePointer(e.Pointer);
+        _controller.BeginPushToTalk();
+        e.Handled = true;
+    }
+
+    private void OnPttPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        _pttBtn.ReleasePointerCapture(e.Pointer);
+        _controller.EndPushToTalk();
+        e.Handled = true;
+    }
+
+    private void OnPttKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key is VirtualKey.Space or VirtualKey.Enter && !e.KeyStatus.WasKeyDown && _pttBtn.IsEnabled)
+        {
+            _controller.BeginPushToTalk();
+            e.Handled = true;
+        }
+    }
+
+    private void OnPttKeyUp(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key is VirtualKey.Space or VirtualKey.Enter && _controller.IsPttHeld)
+        {
+            _controller.EndPushToTalk();
+            e.Handled = true;
+        }
     }
 
     public void SetLevel(double level) => _visual.SetLevel(level);

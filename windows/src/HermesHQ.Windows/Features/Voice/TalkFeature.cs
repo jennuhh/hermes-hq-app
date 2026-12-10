@@ -272,7 +272,7 @@ public static class TalkFeature
             };
             AutomationProperties.SetAutomationId(_talkBtn, "composer.talk");
             AutomationProperties.SetName(_talkBtn, "Start Voice Conversation");
-            ToolTipService.SetToolTip(_talkBtn, "Start voice conversation (right-click for Voice options)");
+            ToolTipService.SetToolTip(_talkBtn, "Start voice conversation (right-click for Voice options & Push-to-Talk)");
             _talkBtn.Click += (_, _) => StartTalk(_ctx);
             _talkBtn.ContextRequested += (_, e) =>
             {

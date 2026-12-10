@@ -254,6 +254,7 @@ public static class TalkPrefs
     public const string LiveVoiceKey = "hq.voice.liveVoice";
     public const string GrokVoiceKey = "hq.voice.grokVoice";
     public const string SpeakRepliesKey = "hq.voice.talkSpeakReplies";
+    public const string PushToTalkKey = "hq.voice.talkPushToTalk";
 
     public static bool IntroSeen(IPreferences prefs) => prefs.Get(IntroSeenKey) == "true";
     public static void MarkIntroSeen(IPreferences prefs) => prefs.Set(IntroSeenKey, "true");
@@ -263,6 +264,9 @@ public static class TalkPrefs
 
     public static bool SpeakReplies(IPreferences prefs) => prefs.Get(SpeakRepliesKey) != "false";
     public static void SetSpeakReplies(IPreferences prefs, bool on) => prefs.Set(SpeakRepliesKey, on ? "true" : "false");
+
+    public static bool PushToTalk(IPreferences prefs) => prefs.Get(PushToTalkKey) == "true";
+    public static void SetPushToTalk(IPreferences prefs, bool on) => prefs.Set(PushToTalkKey, on ? "true" : null);
 
     public static string LiveVoice(IPreferences prefs, TalkEngine engine) => engine switch
     {
