@@ -277,8 +277,6 @@ nonisolated struct StressRNG: RandomNumberGenerator {
                     #expect(messages.allSatisfy { people.contains($0.from) && people.contains($0.to) }, "\(source.debugDescription)")
                 case .pie(_, _, let slices):
                     #expect(slices.allSatisfy { $0.value > 0 && $0.value.isFinite })
-                case .generic(_, let lines):
-                    #expect(!lines.isEmpty)
                 }
                 // Every one that parses must also measure without trouble.
                 let size = MermaidRenderer.naturalSize(for: diagram)
@@ -326,7 +324,6 @@ nonisolated struct StressRNG: RandomNumberGenerator {
             "sequenceDiagram\nA->>B: " + String(repeating: "long words ", count: 40) + "\nB-->>A: ok\nA->>A: self",
             "stateDiagram-v2\n[*] --> A\nA --> B: go\nB --> A: back\nB --> [*]",
             "pie showData title Parts\n\"One\" : 1\n\"Two\" : 999999999999999\n\"Three\" : 0.000000001",
-            "gantt\ntitle Plan\nsection One\nTask :a1, 2026-01-01, 30d",
         ]
         for source in sources {
             guard let diagram = MermaidParser.parse(source) else { Issue.record("did not parse: \(source.prefix(40))"); continue }
@@ -394,8 +391,6 @@ nonisolated struct StressRNG: RandomNumberGenerator {
             .sequence(participants: [], messages: [.init(from: "A", to: "B", text: "nobody declared", dashed: false, openArrow: false)]),
             .sequence(participants: ["A"], messages: []),
             .state(nodes: [], edges: []),
-            .generic(title: "", lines: []),
-            .generic(title: "T", lines: (0..<500).map { "line \($0) " + String(repeating: "w", count: 300) }),
         ]
         for (index, kind) in kinds.enumerated() {
             let diagram = MermaidDiagram(source: "hand-built \(index)", kind: kind)

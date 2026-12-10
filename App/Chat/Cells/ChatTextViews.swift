@@ -178,8 +178,11 @@ final class BlockView: UIView, UIScrollViewDelegate {
         if let mermaidCard, !mermaidCard.isHidden { views.append(mermaidCard) }
         return views
     }
-    /// Whether this block is a page card: the card is its own element, not part of the bubble's words.
-    var showsStandaloneCard: Bool { pageCard?.isHidden == false || phoneCard?.isHidden == false || mermaidCard?.isHidden == false }
+    /// Whether this block is a card (a page, a call, a diagram, a link chip): the card is its own element, not part of
+    /// the bubble's words.
+    var showsStandaloneCard: Bool {
+        pageCard?.isHidden == false || phoneCard?.isHidden == false || mermaidCard?.isHidden == false || chip?.isHidden == false
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)

@@ -513,7 +513,7 @@ struct PhoneStoredResultView: View {
                 VStack(spacing: dp(10)) {
                     VStack(spacing: dp(8)) {
                         PhoneMarkView(mark: result.mark, size: dp(54))
-                        Text(result.title).font(Font.hq(.title2, weight: .bold))
+                        Text(result.outcomeTitle).font(Font.hq(.title2, weight: .bold))   // [phone-card] who is just below
                         Text(who).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                     }
                     .multilineTextAlignment(.center)

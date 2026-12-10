@@ -15,6 +15,8 @@ final class MermaidCardView: UIView, UIContextMenuInteractionDelegate {
     private let scrollView = UIScrollView()
     private let imageView = UIImageView()
     private let tapControl = UIControl()
+    /// Puts the copy glyph back after its checkmark.
+    private var copyReset: Task<Void, Never>?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -26,6 +28,8 @@ final class MermaidCardView: UIView, UIContextMenuInteractionDelegate {
         titleLabel.font = HQFont.scaled(12, weight: .semibold, like: .caption1, cap: 20)
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = ChatPalette.label2
+        // [mermaid-a11y] The reply's words already say "Flowchart diagram"; Copy and Expand are the card's stops.
+        titleLabel.isAccessibilityElement = false
         header.addSubview(titleLabel)
 
         var copyCfg = UIButton.Configuration.plain()
@@ -63,8 +67,8 @@ final class MermaidCardView: UIView, UIContextMenuInteractionDelegate {
         imageView.isUserInteractionEnabled = false
         scrollView.addSubview(imageView)
 
-        tapControl.isAccessibilityElement = true
-        tapControl.accessibilityTraits = .button
+        // [mermaid-a11y] Not a stop of its own: it does what Expand does.
+        tapControl.isAccessibilityElement = false
         tapControl.accessibilityIdentifier = "mermaid.card"
         tapControl.addTarget(self, action: #selector(cardTapped), for: .touchUpInside)
         tapControl.addInteraction(UIContextMenuInteraction(delegate: self))
@@ -90,8 +94,7 @@ final class MermaidCardView: UIView, UIContextMenuInteractionDelegate {
     func configure(_ diagram: MermaidDiagram, size: CGSize) {
         let sameDiagram = self.diagram?.source == diagram.source
         self.diagram = diagram
-        titleLabel.text = "Mermaid · \(diagram.kindLabel)"
-        tapControl.accessibilityLabel = "Open \(diagram.kindLabel)"
+        titleLabel.text = diagram.kindLabel   // "Flowchart": the syntax's name means nothing to most readers
         let w = size.width
         let h = size.height
         header.frame = CGRect(x: 0, y: 0, width: w, height: Self.headerHeight)
@@ -114,6 +117,26 @@ final class MermaidCardView: UIView, UIContextMenuInteractionDelegate {
         diagram = nil
         imageView.image = nil
         scrollView.contentOffset = .zero
+        copyReset?.cancel()
+        copyReset = nil
+        setCopyGlyph(copied: false)
+    }
+
+    /// [mermaid-5] Copy answers a 44 pt square around its glyph (the header is 34 pt tall), without taking Expand's.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let f = copyButton.frame
+        let area = f.insetBy(dx: min(0, (f.width - dp(44)) / 2), dy: min(0, (f.height - dp(44)) / 2))
+        if !copyButton.isHidden, area.contains(point), !expandButton.frame.contains(point), self.point(inside: point, with: event) {
+            return copyButton
+        }
+        return super.hitTest(point, with: event)
+    }
+
+    private func setCopyGlyph(copied: Bool) {
+        var cfg = copyButton.configuration
+        cfg?.image = UIImage(systemName: copied ? "checkmark" : "doc.on.doc",
+                             withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(12), weight: copied ? .semibold : .regular))
+        copyButton.configuration = cfg
     }
 
     private func redraw() {
@@ -138,14 +161,12 @@ final class MermaidCardView: UIView, UIContextMenuInteractionDelegate {
         UIPasteboard.general.setData(png, forPasteboardType: "public.png")
         Haptics.play(.success)
         HQAnnounce.say("Diagram image copied")
-        var cfg = copyButton.configuration
-        cfg?.image = UIImage(systemName: "checkmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(12), weight: .semibold))
-        copyButton.configuration = cfg
-        Task { [weak self] in
+        setCopyGlyph(copied: true)
+        copyReset?.cancel()
+        copyReset = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.5))
-            var reset = self?.copyButton.configuration
-            reset?.image = UIImage(systemName: "doc.on.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(12), weight: .regular))
-            self?.copyButton.configuration = reset
+            guard !Task.isCancelled else { return }
+            self?.setCopyGlyph(copied: false)
         }
     }
 

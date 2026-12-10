@@ -851,7 +851,7 @@ final class TableSheetController: UIViewController, UIScrollViewDelegate, UISear
     // MARK: Copy as Text
 
     @objc private func copyTapped() {
-        guard let text = TableText.copyable(rows) else {
+        guard let text = TableText.copyable(shownRows) else {
             failure.isHidden = false
             Haptics.play(.error)
             HQAnnounce.say(TableText.failure, priority: .high)

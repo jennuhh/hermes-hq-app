@@ -58,11 +58,14 @@ import AVFoundation
         if downloads[key] != nil {
             // Share… while it downloads to open (or the reverse) changes what it does when it lands (review: it cancelled).
             if sharing[key] != share { sharing[key] = share; return }
+            // [page-open] A card has no row to show "Cancelled": a repeat tap from it is the same open, still coming.
+            guard row != nil else { return }
             // A second tap while it downloads cancels it.
             downloads[key]?.cancel()
             downloads[key] = nil
             tokens[key] = nil
             sharing[key] = nil
+            TransferProgressCenter.shared.set(key, nil)
             MediaLoader.shared.cancelFile(path: path, context: context)
             Self.showing(row, path)?.showCancelled()
             AppLog.trace("chatui", "file \(share) cancelled (second tap)")
@@ -77,6 +80,8 @@ import AVFoundation
             return
         }
         row?.showDownload(0)
+        // [page-open] Under way from the first moment (before any byte): a page card reads "Opening…" until it lands.
+        TransferProgressCenter.shared.set(key, 0)
         sharing[key] = share
         let started = ContinuousClock.now
         AppLog.trace("chatui", "file \(share) downloading")
@@ -86,6 +91,7 @@ import AVFoundation
         downloads[key] = Task { [weak self, weak vc, weak row] in
             do {
                 let url = try await MediaLoader.shared.file(path: path, name: name, context: context, progressKey: key, fresh: page)
+                TransferProgressCenter.shared.set(key, nil)
                 guard let self else { return }
                 self.downloads[key] = nil
                 self.tokens[key] = nil
@@ -94,7 +100,9 @@ import AVFoundation
                 AppLog.trace("chatui", "file downloaded: \(Self.byteSize(url)) bytes in \(AppLog.ms(since: started)) ms")
                 if let vc { self.deliver(url, from: vc, anchor: Self.showing(row, path), share: share, gateway: (path, context)) }
             } catch is CancellationError {
+                TransferProgressCenter.shared.set(key, nil)
             } catch {
+                TransferProgressCenter.shared.set(key, nil)
                 guard let self else { return }
                 self.downloads[key] = nil
                 self.tokens[key] = nil

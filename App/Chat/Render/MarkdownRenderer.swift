@@ -1307,7 +1307,8 @@ nonisolated enum UserMarkdown {
 
     /// Your message's words for VoiceOver, as drawn: inline markup gone, the line markers you typed kept.
     static func spoken(_ text: String) -> String {
-        let escaped = SpokenMarkdown.plain(escapeBlocks(text)).replacingOccurrences(of: "\u{00A0}", with: " ")
+        let escaped = SpokenMarkdown.plain(escapeBlocks(text), keepsLoneLinks: true)   // [link-chip] yours draw no chip
+            .replacingOccurrences(of: "\u{00A0}", with: " ")
         return escaped.replacingOccurrences(of: #"\\([#>|:<\-+*=_.)\[])"#, with: "$1", options: .regularExpression)
     }
 
