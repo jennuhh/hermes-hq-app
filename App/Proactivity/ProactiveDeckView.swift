@@ -598,12 +598,8 @@ nonisolated enum ProactiveDeckLayout {
         c.image = UIImage(systemName: "eye.slash", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(15), weight: .semibold))
         c.imagePadding = dp(6)
         c.imageColorTransformer = UIConfigurationColorTransformer { _ in ChatPalette.label3 }
-        var hidden = AttributedString("Hidden · ")
-        hidden.font = g.settledFont
-        hidden.foregroundColor = ChatPalette.label2
-        var undo = AttributedString("Undo")
-        undo.font = g.settledFont
-        undo.foregroundColor = ChatPalette.tint
+        let hidden = AttributedString("Hidden · ", attributes: AttributeContainer([.font: g.settledFont, .foregroundColor: ChatPalette.label2]))
+        let undo = AttributedString("Undo", attributes: AttributeContainer([.font: g.settledFont, .foregroundColor: ChatPalette.tint]))
         c.attributedTitle = hidden + undo
         c.titleLineBreakMode = .byTruncatingTail
         undoButton.configuration = c
