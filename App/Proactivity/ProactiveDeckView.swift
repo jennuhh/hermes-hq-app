@@ -9,9 +9,14 @@ import UIKit
 //   on a row by itself, no half-width buttons and no drop shadow (owner, 2026-12-10: "This card isn't optimized").
 //   - [deck-swipe] Swipe as a shortcut for the buttons, the way Mail's rows swipe: the card slides aside (no tilt) and
 //     uncovers a labeled lane behind it (Start with a play icon on the left, Hide with an eye on the right), never
-//     drawn over the card. The lane firms up with a tick once the swipe is far enough to count. The first deck ever
-//     shown nudges once each way so the swipe is discoverable (owner, 2026-12-10: "nothing indicates you should
-//     swipe", "swiping to the left doesn't indicate what it's going to do", the Start overlay "is not legible").
+//     drawn over the card. The lane firms up with a tick once the swipe is far enough to count (owner, 2026-12-10:
+//     "nothing indicates you should swipe", "swiping to the left doesn't indicate what it's going to do", the Start
+//     overlay "is not legible").
+//   - [deck-spring] The card behaves like a thing on a spring, so it reads as movable without instructions: the first
+//     deck ever shown gets one flick (out toward Start, back past the middle to a sliver of Hide, settled) once it
+//     sits whole on screen and the chat is still; a tap on the card bumps it; Start and Hide leave the way a swipe
+//     would, their lane readable (owner: "you can do a much better job of more naturally showing that you can
+//     swipe").
 //   - Once every card is handled, collapses cleanly into a compact settled pill.
 
 // MARK: - Layout
@@ -478,6 +483,10 @@ nonisolated enum ProactiveDeckLayout {
 
         pan.delegate = self
         frontCard.addGestureRecognizer(pan)
+        // [deck-spring] A tap on the card (not a button) bumps it, so it always feels movable.
+        tap.delegate = self
+        tap.require(toFail: pan)
+        frontCard.addGestureRecognizer(tap)
 
         applyColors()
     }
@@ -496,57 +505,163 @@ nonisolated enum ProactiveDeckLayout {
         if window != nil { nudgeIfFirstDeck() }
     }
 
-    // MARK: [deck-swipe] One nudge, the first time a deck shows
+    // MARK: [deck-spring] The card moves like a thing you can push
 
-    /// Remembered once the nudge has run (In-App Tips off: never runs).
+    /// Remembered once the first deck's flick has played (In-App Tips off: never plays).
     nonisolated static let swipeHintKey = "hqn.tip.deckSwipe"
-    /// How far the nudge slides the card: short of `swipeDistance`, so the lane stays faint ("keep going").
-    nonisolated static let nudgeDistance: CGFloat = MacIdiom.pt(72)
 
     static var swipeHintDue: Bool {
         InAppTips.isOn && !UserDefaults.standard.bool(forKey: swipeHintKey)
             && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
     }
 
-    /// The first deck ever shown slides its top card a little right (Start shows behind it), back, a little left
-    /// (Hide), and back: once, so the swipe is found without a line of instructions. Not with Reduce Motion or
-    /// VoiceOver (they use the buttons), and it stops the moment the card is touched or the row changes.
+    /// [deck-spring] The card on a spring: pushed sideways (a starting speed, points a second), it swings out, comes
+    /// back a little past the middle and settles, the way a held thing does. Firm and well damped: one swing out, a
+    /// small one back.
+    nonisolated static let springStiffness: CGFloat = 190
+    nonisolated static let springDamping: CGFloat = 0.5   // of critical
+    /// The first deck's flick (toward Start) and a tap's smaller bump.
+    nonisolated static let flickSpeed: CGFloat = 1720
+    nonisolated static let tapSpeed: CGFloat = 800
+
+    /// One step of the spring: where the card is and how fast it moves after `dt` seconds.
+    nonisolated static func springStep(x: CGFloat, v: CGFloat, dt: CGFloat) -> (x: CGFloat, v: CGFloat) {
+        let k = springStiffness, c = 2 * springDamping * sqrt(springStiffness)
+        var x = x, v = v
+        let steps = max(1, Int((dt / 0.004).rounded(.up)))
+        let h = dt / CGFloat(steps)
+        for _ in 0..<steps {
+            v += (-k * x - c * v) * h
+            x += v * h
+        }
+        return (x, v)
+    }
+
+    /// How far a push of `speed` swings the card out, and how far past the middle it comes back.
+    nonisolated static func springReach(speed: CGFloat) -> (out: CGFloat, back: CGFloat) {
+        var x: CGFloat = 0, v = speed, out: CGFloat = 0, back: CGFloat = 0
+        for _ in 0..<600 {
+            (x, v) = springStep(x: x, v: v, dt: 1.0 / 120)
+            out = max(out, x); back = min(back, x)
+        }
+        return (out, back)
+    }
+
+    private var springLink: CADisplayLink?
+    private var springX: CGFloat = 0
+    private var springV: CGFloat = 0
+    private var springLast: CFTimeInterval = 0
+    private var waitingToFlick = false
+    private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+
+    /// Push the top card sideways and let the spring bring it home, the lane showing what that way would do as it
+    /// passes. Nothing is started or hidden: it only moves.
+    private func push(speed: CGFloat) {
+        guard !HQMotion.reduced, flight == nil, !animatingOut, pan.state == .possible || pan.state == .failed,
+              row?.pendingTasks.isEmpty == false else { return }
+        springX = frontCard.transform.tx
+        springV = speed
+        springLast = CACurrentMediaTime()
+        revealArmed = true   // a push never reaches the distance that counts: no tick
+        if springLink == nil {
+            let link = CADisplayLink(target: self, selector: #selector(springTick(_:)))   // motion-ok: push() returns under Reduce Motion
+            link.add(to: .main, forMode: .common)
+            springLink = link
+        }
+    }
+
+    @objc private func springTick(_ link: CADisplayLink) {
+        let now = link.timestamp
+        let dt = CGFloat(min(1.0 / 30, max(0, now - springLast)))
+        springLast = now
+        (springX, springV) = Self.springStep(x: springX, v: springV, dt: dt)
+        if abs(springX) < 0.3 && abs(springV) < 6 {
+            stopSpring()
+            return
+        }
+        frontCard.transform = CGAffineTransform(translationX: springX, y: 0)
+        updateReveal(dx: springX)
+    }
+
+    /// The spring let go of: the card back in the middle (unless a finger or a flight has it now).
+    private func stopSpring(settle: Bool = true) {
+        springLink?.invalidate()
+        springLink = nil
+        springV = 0
+        guard settle, flight == nil, !animatingOut else { return }
+        frontCard.transform = .identity
+        revealLane.alpha = 0
+        revealArmed = false
+    }
+
+    /// A tap on the card itself (not a button): it gives a little, toward Start, and comes back.
+    @objc private func handleTap(_ g: UITapGestureRecognizer) {
+        guard g.state == .ended else { return }
+        push(speed: Self.tapSpeed)
+    }
+
+    /// [deck-spring] The first deck ever shown, once it sits whole on screen and the chat has stopped moving, gets one
+    /// push toward Start: it swings out showing Start, back past the middle showing a sliver of Hide, and settles.
+    /// That is the whole lesson: it moves, both ways, and each way says what it does. Not with Reduce Motion or
+    /// VoiceOver (they use the buttons), and never while scrolling.
     private func nudgeIfFirstDeck() {
         #if DEBUG
         if UserDefaults.standard.string(forKey: "HQDemoDeckPeek") != nil { return }   // a held peek for screenshots
         #endif
-        guard Self.swipeHintDue, window != nil, !HQMotion.reduced, !HQAccessibility.voiceOver,
-              flight == nil, !animatingOut, !deckHost.isHidden, let deckId = row?.deck.id,
-              row?.pendingTasks.isEmpty == false else { return }
-        UserDefaults.standard.set(true, forKey: Self.swipeHintKey)
-        let still = { [weak self] () -> Bool in
-            guard let self else { return false }
-            return self.row?.deck.id == deckId && self.flight == nil && !self.animatingOut && self.pan.state == .possible
-        }
-        let d = Self.nudgeDistance
-        func peek(_ dx: CGFloat, delay: TimeInterval, then: @escaping () -> Void) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                guard let self, still() else { return }
-                self.updateReveal(dx: dx)
-                UIView.animate(withDuration: 0.34, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0,   // motion-ok: skipped under Reduce Motion
-                               options: [.allowUserInteraction]) {
-                    self.frontCard.transform = CGAffineTransform(translationX: dx, y: 0)
-                } completion: { _ in
-                    UIView.animate(withDuration: 0.3, delay: 0.45, options: [.allowUserInteraction, .curveEaseInOut]) {   // motion-ok
-                        if still() { self.frontCard.transform = .identity }
-                    } completion: { _ in
-                        if still() { self.revealLane.alpha = 0 }
-                        then()
-                    }
-                }
+        guard Self.swipeHintDue, window != nil, !HQMotion.reduced, !HQAccessibility.voiceOver, let deckId = row?.deck.id,
+              row?.pendingTasks.isEmpty == false, !waitingToFlick else { return }
+        waitingToFlick = true
+        waitThenFlick(deckId: deckId, tries: 0)
+    }
+
+    private func waitThenFlick(deckId: String, tries: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (tries == 0 ? 0.9 : 0.4)) { [weak self] in
+            guard let self else { return }
+            guard tries < 150, self.window != nil, self.row?.deck.id == deckId, Self.swipeHintDue,
+                  self.row?.pendingTasks.isEmpty == false else { self.waitingToFlick = false; return }
+            guard self.wholeOnScreenAndStill(), self.flight == nil, !self.animatingOut, self.pan.state == .possible else {
+                self.waitThenFlick(deckId: deckId, tries: tries + 1)
+                return
             }
+            self.waitingToFlick = false
+            UserDefaults.standard.set(true, forKey: Self.swipeHintKey)
+            self.push(speed: Self.flickSpeed)
         }
-        peek(d, delay: 0.8) { peek(-d, delay: 0.15) {} }
+    }
+
+    /// The top card is all on screen (clear of the top bar and the message bar: the chat's own insets say where they
+    /// are) and no scroll view around it moves.
+    private func wholeOnScreenAndStill() -> Bool {
+        guard window != nil, !deckHost.isHidden else { return false }
+        var view: UIView? = superview
+        var chat: UIScrollView?
+        while let v = view {
+            if let scroll = v as? UIScrollView {
+                if scroll.isDragging || scroll.isDecelerating || scroll.isTracking { return false }
+                if chat == nil { chat = scroll }
+            }
+            view = v.superview
+        }
+        guard let chat else { return false }
+        let visible = chat.bounds.inset(by: chat.adjustedContentInset)
+        return visible.contains(frontCard.convert(frontCard.bounds, to: chat))
+    }
+
+    /// The tap leaves the buttons their own taps.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer === tap else { return true }
+        var view = touch.view
+        while let v = view, v !== frontCard {
+            if v is UIControl { return false }
+            view = v.superview
+        }
+        return true
     }
 
     /// The deck at rest: nothing in the air, the top card in the middle. A flight under way is dropped first, so its
     /// ending (which UIKit reports at once, unfinished, when the motion is removed) sends nothing.
     private func rest() {
+        stopSpring(settle: false)
         flight = nil
         animatingOut = false
         frontCard.layer.removeAllAnimations()
@@ -841,6 +956,7 @@ nonisolated enum ProactiveDeckLayout {
         let v = g.velocity(in: deckHost)
         let progress = min(1.0, abs(t.x) / 110.0)
 
+        if g.state == .began, springLink != nil { stopSpring(settle: false); revealArmed = false }
         switch Self.swipe(g.state, translationX: t.x, velocityX: v.x) {
         case .follow:
             frontCard.transform = CGAffineTransform(translationX: t.x, y: 0)
@@ -964,10 +1080,14 @@ nonisolated enum ProactiveDeckLayout {
         let already = frontCard.transform.tx
         if already * dir < Self.swipeDistance { revealArmed = true }   // no second tick for a button tap
         updateReveal(dx: dir * max(abs(already), Self.swipeDistance))
-        UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseIn]) {   // motion-ok: Reduce Motion took the crossfade above
+        stopSpring(settle: false)
+        // The lane stays readable while the card leaves its way, then fades: a button tap shows which way a swipe goes.
+        UIView.animate(withDuration: 0.18, delay: 0.2, options: [.curveEaseOut]) {   // motion-ok: Reduce Motion took the crossfade above
+            self.revealLane.alpha = 0
+        }
+        UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseIn]) {   // motion-ok: Reduce Motion took the crossfade above
             self.frontCard.transform = CGAffineTransform(translationX: targetX, y: 0)
             self.frontCard.alpha = 0
-            self.revealLane.alpha = 0
             if !self.backCard1.isHidden {
                 self.backCard1.transform = CGAffineTransform(translationX: 0, y: -7).scaledBy(x: scale, y: 1.0)
                 self.backCard1.alpha = 1.0

@@ -604,9 +604,17 @@ struct ProactiveDeckCardsTests {
         // A sliver: the words wait until there is room for them.
         view.updateReveal(dx: 14)
         #expect(label.alpha < 0.2)
-        // The one-time nudge never runs under tests, and stays short of a real swipe.
+        // [deck-spring] The first deck's flick never plays under tests. It swings out far enough for Start to be read,
+        // stays short of a real swipe, comes back past the middle far enough to hint at Hide, and settles.
         #expect(!ProactiveDeckView.swipeHintDue)
-        #expect(ProactiveDeckView.nudgeDistance < ProactiveDeckView.swipeDistance)
+        let flick = ProactiveDeckView.springReach(speed: ProactiveDeckView.flickSpeed)
+        #expect(flick.out >= 56 && flick.out < ProactiveDeckView.swipeDistance)
+        #expect(flick.back < -6 && flick.back > -30)
+        let bump = ProactiveDeckView.springReach(speed: ProactiveDeckView.tapSpeed)
+        #expect(bump.out > 20 && bump.out < flick.out)
+        var x: CGFloat = 0, v = ProactiveDeckView.flickSpeed
+        for _ in 0..<240 { (x, v) = ProactiveDeckView.springStep(x: x, v: v, dt: 1.0 / 120) }   // two seconds
+        #expect(abs(x) < 0.3 && abs(v) < 6)
     }
 
     @Test("layout transitions cleanly from stacked deck to compact settled pill")
