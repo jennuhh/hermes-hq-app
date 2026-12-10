@@ -1,5 +1,6 @@
 using Hermes.Core.Composer;
 using Hermes.Core.Net;
+using HermesHQ.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -452,9 +453,16 @@ internal static class ModelsDialog
 
         search.TextChanged += (_, _) => Draw(redrawStrip: false);
         dialog.Opened += (_, _) => search.Focus(FocusState.Programmatic);
-        Load(false);
-        LoadApprovalsIfUnknown();
-        await Ui.Show(root, dialog);
+        try
+        {
+            Load(false);
+            LoadApprovalsIfUnknown();
+            await Ui.Show(root, dialog);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("models-dialog", ex);
+        }
     }
 
     /// The card's hairlines: across between its rows, upright between Fast and YOLO.

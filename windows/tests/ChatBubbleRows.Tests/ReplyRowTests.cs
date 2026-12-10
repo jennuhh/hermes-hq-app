@@ -340,6 +340,14 @@ public class ReplyRowTests
         Assert.Equal(900, lane.Children[0].LastConstraint.Width);
         var body = Assert.Single(view.Findable);
         Assert.Contains(body.Tree(), e => Equals(e.Tag, MarkdownRenderer.InlineTableTag));
-        Assert.Equal(728 * Dip - 2 * 16 * Dip, Assert.Single(body.Tree().OfType<RichTextBlock>()).MaxWidth, 6);
+        Assert.Equal(double.PositiveInfinity, Assert.Single(body.Tree().OfType<RichTextBlock>()).MaxWidth);
+
+        ThemeService.State = ThemeState.Default with { PlainReplies = true };
+        var plainView = new MessageView();
+        var plainRows = Draw([Msg(new TextPart("| A | B |"), Tool())], view: plainView);
+        var plainLane = Assert.IsType<ChatBubbleLane>(plainRows[0]); plainLane.Measure(new Size(900, 400));
+        Assert.Equal(900, plainLane.Children[0].LastConstraint.Width);
+        var plainBody = Assert.Single(plainView.Findable);
+        Assert.Equal(728 * Dip, Assert.Single(plainBody.Tree().OfType<RichTextBlock>()).MaxWidth, 6);
     }
 }

@@ -514,7 +514,8 @@ internal sealed class ComposerController : IModelSwitchUi
         if (ReferenceEquals(session, _ctx.Session)) ShowModels(null);
     }
 
-    private void ShowModels(string? query) => _ = ModelsDialog.ShowAsync(_ctx.Page.XamlRoot, _c, this, query);
+    private void ShowModels(string? query) => _ = ModelsDialog.ShowAsync(_ctx.Page.XamlRoot, _c, this, query)
+        .ContinueWith(t => { if (t.Exception != null) AppLog.Error("models-dialog", t.Exception); }, TaskContinuationOptions.OnlyOnFaulted);
 
     // ------------------------------------------------------------------ IModelSwitchUi
 

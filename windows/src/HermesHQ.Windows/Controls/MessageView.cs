@@ -128,7 +128,7 @@ public sealed partial class MessageView : ContentControl
             Content = renderOnly(only, item.Message);
             return;
         }
-        var root = new StackPanel { MaxWidth = ChatVisualTokens.Column, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var root = new StackPanel { MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Stretch };
         if (item.Display.DayLabel is { } day) root.Children.Add(DayLine(day));
         var previousStreaming = MarkdownRenderer.StreamingContext;
         MarkdownRenderer.StreamingContext = item.Message.IsStreaming;
@@ -912,9 +912,10 @@ public sealed partial class MessageView : ContentControl
                     var h = plain ? 0 : ChatVisualTokens.PadH;
                     if (last && time == null && stamp != null && !m.IsStreaming)
                         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(body, stamp);
-                    // Let a real table use the column without stretching the prose beside it. Swift TextLayout:949–953.
+                    // In plain replies, let a real table use the column without stretching the prose beside it.
+                    // Inside a boxed bubble, let prose fill the bubble width so tables don't leave a blank right column.
                     var table = body.Children.OfType<FrameworkElement>().Any(e => Equals(e.Tag, MarkdownRenderer.InlineTableTag));
-                    if (table)
+                    if (table && plain)
                         foreach (var child in body.Children.OfType<FrameworkElement>().Where(e => !Equals(e.Tag, MarkdownRenderer.InlineTableTag)))
                         {
                             child.MaxWidth = Math.Min(child.MaxWidth, ChatVisualTokens.BubbleMax - 2 * h);

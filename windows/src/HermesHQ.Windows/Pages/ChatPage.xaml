@@ -111,10 +111,10 @@
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
 
             <!-- The shelf: subagents, goal, queue, browser cards -->
-            <StackPanel x:Name="Shelf" Grid.Row="2" Spacing="6" Margin="16,0,16,6" MaxWidth="900" />
+            <StackPanel x:Name="Shelf" Grid.Row="2" Spacing="6" Padding="12,0,12,6" MaxWidth="900" />
 
             <!-- Verification code banner (directly above composer) + the message box, or a dock in its place -->
-            <Grid Grid.Row="3" Padding="16,0,16,14" MaxWidth="900">
+            <Grid Grid.Row="3" Padding="12,0,12,14" MaxWidth="900">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />

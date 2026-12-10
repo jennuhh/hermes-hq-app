@@ -13,6 +13,7 @@ namespace HermesHQ.Features.Settings
     internal static partial class ThemeService
     {
         public static ThemeState State = ThemeState.Default;
+        public static ThemeSet Set => ThemeResolver.Resolve(State);
         public static bool SystemHighContrast, Dark, AccessibilityTextSize;
         // The production Map supplies the actual normal picks. Windows supplies these two
         // synthetic, opaque contrast palettes; the app's actual HQ* mapping chooses their entries.
@@ -32,6 +33,7 @@ namespace HermesHQ.Features.Settings
     }
 }
 namespace HermesHQ { internal static class ThemeBrushes { public static Brush Get(string key) => ThemeService.Resolve(key); } }
+namespace HermesHQ.Shell { internal static class GlassShell { public static bool SystemReduceTransparency => false; } }
 namespace HermesHQ.Features.Bots
 {
     // No bot lookup or account exists. Exercise the renderer's ordinary seeded head fallback.
