@@ -71,13 +71,12 @@ nonisolated enum PortalChrome {
 // MARK: The Mac window's frame
 
 nonisolated extension PortalChrome {
-    /// The Mac window's frame is drawn solid in Portal: its veil is the window canvas whole
-    /// (`MacGlassShell.glassVeilColor`), so Window Transparency shows only through the chat's card.
-    /// AWAITING THE OWNER (findings.md, "Window Transparency under Portal"): the one place that decides it. False
-    /// gives Portal's frame the see-through veil back (`frameVeil`) and the setting its old words.
-    static func solidFrame(_ state: ThemeState) -> Bool { state.isPortalDesktop }
-    /// The veil's share over the window's material where the frame is not solid: the default skins' own, as before.
-    static func frameVeil(dark: Bool) -> CGFloat { dark ? 0.8 : 0.92 }
+    /// The Mac window's frame respects Window Transparency in Portal as in every other look (`frameVeil`),
+    /// staying solid only when Window Transparency or Reduce Transparency asks for it.
+    static func solidFrame(_ state: ThemeState) -> Bool { false }
+    /// The veil's share over the window's material where the frame is not solid: rich enough to hold Portal's navy
+    /// cast while letting the desktop softly show through when Window Transparency is on.
+    static func frameVeil(dark: Bool) -> CGFloat { dark ? 0.84 : 0.92 }
 }
 
 // MARK: Controls (app/redesign/portal-controls.css; rects measured on the running app's Settings)
@@ -130,9 +129,12 @@ nonisolated extension PortalChrome {
     static func navInk(active: Bool, contrast: Bool) -> CGFloat { contrast ? 1 : active ? 0.90 : 0.72 }
     /// A rail item's and a session row's name: 14 px, weight 500 at rest and 600 chosen (measured, :33-37, :59-63).
     static let rowSize: CGFloat = 14
-    /// A session row at rest: ink 60 % in dark and 64 % in light for its title and its time, the full ink when it
-    /// is the open one (measured, :59-65, :350-356). Full ink under High Contrast. Its corner is `navRadius`.
-    static func sessionInk(active: Bool, dark: Bool, contrast: Bool) -> CGFloat { contrast || active ? 1 : dark ? 0.60 : 0.64 }
+    /// A session row's title ink in Portal: clearly primary at rest (90 %) so it always leads the two-line row's
+    /// subtitle, and full ink when selected, unread, or under High Contrast. Its corner is `navRadius`.
+    static func sessionInk(active: Bool, dark: Bool, contrast: Bool) -> CGFloat { contrast || active ? 1 : 0.90 }
+    /// A session row's quiet detail ink (bot name, preview, and time) in Portal: clearly under `sessionInk` while
+    /// staying above 4.5:1 on the panel in both modes.
+    static func sessionDetailInk(dark: Bool, contrast: Bool) -> CGFloat { contrast ? 0.90 : dark ? 0.56 : 0.58 }
     /// A group's name: ink 60 % in dark and 64 % in light (measured "Agents", :44, :335).
     static func groupInk(dark: Bool) -> CGFloat { dark ? 0.60 : 0.64 }
     /// A chosen row's pill: ink 10 % (`--portal-nav-fill-selected`, color.css:358) with a 6 px corner (measured

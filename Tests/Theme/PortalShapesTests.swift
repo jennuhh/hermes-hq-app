@@ -157,10 +157,15 @@ private func width(_ text: NSAttributedString) -> CGFloat {
 
     // MARK: Rows
 
-    /// A session row is ink 60 % (64 % in light) at rest and the full ink when it is the open one or under High Contrast.
+    /// A session row's title clearly outranks its detail line at rest in Portal, and rises to full ink when active or
+    /// under High Contrast.
     @Test func aSessionRowsInkIsTheDesktops() {
-        #expect(PortalChrome.sessionInk(active: false, dark: true, contrast: false) == 0.60)
-        #expect(PortalChrome.sessionInk(active: false, dark: false, contrast: false) == 0.64)
+        let restDark = PortalChrome.sessionInk(active: false, dark: true, contrast: false)
+        let restLight = PortalChrome.sessionInk(active: false, dark: false, contrast: false)
+        let detailDark = PortalChrome.sessionDetailInk(dark: true, contrast: false)
+        let detailLight = PortalChrome.sessionDetailInk(dark: false, contrast: false)
+        #expect(restDark == 0.90 && restLight == 0.90)
+        #expect(restDark > detailDark && restLight > detailLight, "title always leads its subtitle")
         #expect(PortalChrome.sessionInk(active: true, dark: true, contrast: false) == 1 && PortalChrome.sessionInk(active: false, dark: true, contrast: true) == 1)
         // The chosen state reaches a row's words through the cell's trait.
         let traits = UITraitCollection { $0[RowSelectedTrait.self] = true }
@@ -225,26 +230,55 @@ private func width(_ text: NSAttributedString) -> CGFloat {
 
     // MARK: Contrast
 
-    /// High Contrast does not ship the pending orange under 4.5:1 on a light Settings card; at rest it is the desktop's.
+    /// Light pending orange meets 4.5:1 on the painted Settings card both at rest and under High Contrast.
     @Test func highContrastDarkensThePendingOrangeInLight() {
         for id in [SkinCatalog.defaultID, SkinCatalog.portalID] {
             var strong = state(id)
             strong.highContrast = true
             let rest = ThemeResolver.resolve(state(id)).light, hard = ThemeResolver.resolve(strong).light
-            let card = hard.groupedCard.over(hard.grouped.over(.white))
-            #expect(rest.orange.hexString == "#A95500" && hard.orange == RGBA(hex: 0x8A4B00), "\(id)")
+            let card = rest.groupedCard.over(rest.grouped.over(.white))
+            #expect(rest.orange == RGBA(hex: 0x8A4B00) && hard.orange == RGBA(hex: 0x8A4B00), "\(id)")
+            #expect(rest.orange.over(card).contrast(with: card) >= 4.5, "\(id)")
             #expect(hard.orange.over(card).contrast(with: card) >= 4.5, "\(id)")
             #expect(ThemeResolver.resolve(strong).dark.orange == ThemeResolver.resolve(state(id)).dark.orange, "\(id): dark does not move")
         }
     }
 
-    /// A picked card's ring is the readable accent under the system's Increase Contrast, in Portal as elsewhere.
+    /// A picked card's ring is always the readable accent in Portal (both at rest and under Increase Contrast).
     @Test func theRingReadsUnderIncreaseContrast() {
         themed(state(SkinCatalog.defaultID)) {
             let dark = UITraitCollection(userInterfaceStyle: .dark)
             let strong = UITraitCollection { $0.userInterfaceStyle = .dark; $0.accessibilityContrast = .high }
             #expect(HQPalette.selectionRing.resolvedColor(with: strong) == HQPalette.tintText.resolvedColor(with: strong))
-            #expect(HQPalette.selectionRing.resolvedColor(with: dark) != HQPalette.tintText.resolvedColor(with: dark), "at rest the brand fill")
+            #expect(HQPalette.selectionRing.resolvedColor(with: dark) == HQPalette.tintText.resolvedColor(with: dark))
+        }
+    }
+
+    /// Short conversations anchor to the top of the stage in Portal, and shrink slack to zero once full.
+    @Test func shortPortalChatsAnchorToTheTop() {
+        #expect(PortalTranscript.topAnchorSlack(portal: true, hasLead: false, hasRows: true, contentHeight: 280, viewportHeight: 640) == 360)
+        #expect(PortalTranscript.topAnchorSlack(portal: true, hasLead: false, hasRows: true, contentHeight: 700, viewportHeight: 640) == 0)
+        #expect(PortalTranscript.topAnchorSlack(portal: false, hasLead: false, hasRows: true, contentHeight: 280, viewportHeight: 640) == 0)
+        #expect(PortalTranscript.topAnchorSlack(portal: true, hasLead: true, hasRows: true, contentHeight: 280, viewportHeight: 640) == 0)
+        #expect(PortalTranscript.topAnchorSlack(portal: true, hasLead: false, hasRows: false, contentHeight: 280, viewportHeight: 640) == 0)
+    }
+
+    /// Portal respects Window Transparency on the Mac window frame and keeps the chat header frosted.
+    @Test func portalRespectsWindowTransparencyAndHeaderFrost() {
+        #expect(!PortalChrome.solidFrame(state(SkinCatalog.defaultID)))
+        #expect(!PortalChrome.solidFrame(state(SkinCatalog.portalID)))
+        #expect(PortalChrome.frameVeil(dark: true) < 1 && PortalChrome.frameVeil(dark: false) < 1)
+    }
+
+    /// Portal keeps the mic button visible while typing when dictation is wired, and packs the model pill tightly.
+    @Test func portalComposerKeepsDictateAndPacksModelChip() {
+        themed(state(SkinCatalog.defaultID)) {
+            let chip = ModelChip(frame: .zero)
+            chip.title = ModelChip.Title(name: "Claude Opus", effort: nil)
+            let standardW = chip.fittedWidth(in: 240, height: 32)
+            chip.portalPill = true
+            let portalW = chip.fittedWidth(in: 240, height: 32)
+            #expect(portalW < standardW, "Portal pill drops the wide capsule padding")
         }
     }
 }

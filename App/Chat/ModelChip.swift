@@ -49,19 +49,23 @@ final class ModelChip: UIControl {
         return effort
     }
     /// Room either side of the words in a bubble fitted to them (its label sits 12 pt in, so the words get 10 more).
+    /// [portal] Portal's plain model pill uses compact 8 screen-pt padding so it packs tightly beside the mic.
     private static let fittedPad: CGFloat = MacIdiom.pt(22)
+    private var horizontalPad: CGFloat { portalPill ? ChatMetrics.portalPoints(8) : Self.fittedPad }
+    private var labelInset: CGFloat { portalPill ? ChatMetrics.portalPoints(8) : dp(12) }
 
-    /// The bubble's width in `room` at `height`: the name plus 22 pt either side, never narrower than a capsule twice as
-    /// long as it is high (a short name like "o3" still reads as the bubble, not a disc), never wider than the room.
+    /// The bubble's width in `room` at `height`: the name plus padding either side, never narrower than a capsule twice
+    /// as long as it is high outside Portal (or `height` in Portal's compact pill), never wider than the room.
     /// A name that doesn't fit takes the whole room and its shorter forms (`relabel`).
     func fittedWidth(in room: CGFloat, height: CGFloat) -> CGFloat {
         guard let title, room > 0 else { return 0 }
         let words = ceil(TextFit.oneLineWidth(attributed(title.name, wordsFont, effort: drawnEffort)))
-        return min(room, max(2 * height, words + 2 * Self.fittedPad)).rounded()
+        let floor = portalPill ? height : 2 * height
+        return min(room, max(floor, words + 2 * horizontalPad)).rounded()
     }
 
     /// [Mac AAA 2026-11-16] The narrowest bubble whose words keep their full size: the shortest of the name's forms
-    /// (`relabel`) and the label's 12 pt either side. The Mac's box hides the bubble when it has less room (a narrow chat
+    /// (`relabel`) and the label's padding either side. The Mac's box hides the bubble when it has less room (a narrow chat
     /// pane beside an open task drew the name at a fraction of its size), rather than shrinking or cutting the words.
     func fullSizeWidth() -> CGFloat {
         guard let title else { return 0 }
@@ -70,7 +74,7 @@ final class ModelChip: UIControl {
         if let bare = title.bareName, !bare.isEmpty { names.append(bare) }
         names.append(ModelNames.compactModelName(title.bareName.flatMap { $0.isEmpty ? nil : $0 } ?? title.name))
         let narrowest = names.map { ceil(TextFit.oneLineWidth(attributed($0, font))) }.min() ?? 0
-        return narrowest + dp(24) + 2
+        return narrowest + 2 * labelInset + 2
     }
 
     override init(frame: CGRect) {
@@ -133,7 +137,7 @@ final class ModelChip: UIControl {
             plainFill.layer.cornerCurve = .continuous
             plainFill.backgroundColor = ChatPalette.fill3
         }
-        let inset = dp(12)
+        let inset = labelInset
         label.frame = bounds.insetBy(dx: inset, dy: 0)
         relabel()
     }
@@ -143,7 +147,7 @@ final class ModelChip: UIControl {
     private func relabel() {
         guard let title else { label.attributedText = nil; accessibilityValue = nil; return }
         let font = wordsFont
-        let room = max(0, bounds.width - dp(24))
+        let room = max(0, bounds.width - 2 * labelInset)
         var tries: [NSAttributedString] = [attributed(title.name, font)]
         if let effort = drawnEffort { tries.insert(attributed(title.name, font, effort: effort), at: 0) }   // [portal]
         if let bare = title.bareName, !bare.isEmpty, bare != title.name { tries.append(attributed(bare, font)) }

@@ -1210,10 +1210,10 @@ final class SessionStripController: UIViewController, UIScrollViewDelegate {
             macDesktopFrost.color = HQPalette.barSurface
             macDesktopFrost.tintAlpha = solid ? 1 : DesktopFrost.barTintAlpha
             #if targetEnvironment(macCatalyst)
-            // [portal] Under the chat's bar it is the same band (`DesktopFrost.portalChatBar`).
+            // [portal] Under the chat's bar it is the same frosted stage band (`DesktopFrost.portalChatBar`).
             if ThemeTable.portalDesktop {
                 macDesktopFrost.color = DesktopFrost.portalStage
-                macDesktopFrost.tintAlpha = DesktopFrost.portalBandAlpha(dark: traitCollection.userInterfaceStyle == .dark)
+                macDesktopFrost.tintAlpha = DesktopFrost.macPortalBarAlpha
             }
             #endif
             rule.backgroundColor = Self.ruleColor

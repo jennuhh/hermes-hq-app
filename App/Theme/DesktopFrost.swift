@@ -56,14 +56,14 @@ enum DesktopFrost {
     }
 
     #if targetEnvironment(macCatalyst)
-    /// [portal] The Mac chat's bar in Portal. The desktop's strip over a chat has no fill of its own: it is the stage
-    /// down to a 1 px hairline (desktop-measurements.txt:29, the hairline ink 10 % as its card's border, :24). The
-    /// look's bar is `elevated` at 55 % over the frost, which drew a lighter band on the stage (#141428 over #0D0D23).
-    /// Here the band is the stage as painted (`ThemeResolver.portalStagePainted`) at the strength the desktop lays
-    /// its own stage veil (`portalStageVeil`: 94 % in dark, 96 % in light) over the same frost, ending in that hairline.
+    /// [portal] The Mac chat's bar in Portal: keeps the owner's frosted glass (`barTintAlpha` over `.systemThinMaterial`)
+    /// tinted with Portal's painted stage color (`portalStage`), ending in the desktop hairline.
+    static var macPortalBarAlpha: CGFloat {
+        HQAccessibility.reduceTransparency ? 1 : barTintAlpha
+    }
     static func portalChatBar(_ appearance: UINavigationBarAppearance) {
         appearance.backgroundColor = UIColor { @Sendable traits in
-            portalStage.resolvedColor(with: traits).withAlphaComponent(portalBandAlpha(dark: traits.userInterfaceStyle == .dark))
+            portalStage.resolvedColor(with: traits).withAlphaComponent(macPortalBarAlpha)
         }
         appearance.shadowColor = ChatPalette.strokeTertiary
     }

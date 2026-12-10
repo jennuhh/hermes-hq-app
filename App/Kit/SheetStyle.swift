@@ -461,13 +461,19 @@ extension UIBarButtonItem {
     }
 
     #if !targetEnvironment(macCatalyst)
-    /// [portal] "Done" on the brand fill with the 3 px control corner (`MacPush.configuration(.prominent)`;
-    /// portal-controls.css:11-13, tokens/color.css:15-16), with no glass of the bar's behind it. Nil outside Portal
-    /// and under High Contrast (`PortalChrome.drawsControls`).
+    /// [portal] Clean "Done" word in the readable accent with no glass pill or bright blue box, replacing iOS 26's
+    /// oversized checkmark circle on Portal sheets. Nil outside Portal and under High Contrast (`PortalChrome.drawsControls`).
     private static func portalDone(action: UIAction?) -> UIBarButtonItem? {
         guard PortalChrome.drawsControls(ThemeTable.current.state) else { return nil }
-        var config = MacPush.configuration(.prominent)
+        var config = UIButton.Configuration.plain()
         config.title = "Done"
+        config.baseForegroundColor = HQPalette.tintText
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: dp(8))
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var copy = attributes
+            copy.font = HQFont.preferred(.headline)
+            return copy
+        }
         let button = UIButton(configuration: config).hqPad()
         if let action { button.addAction(action, for: .primaryActionTriggered) }
         button.sizeToFit()
@@ -502,11 +508,9 @@ final class MacCloseItem: UIBarButtonItem {
         return semibold ? title : HQFont.face(ofSize: title.pointSize, weight: .regular)
     }
 
-    /// [portal] A sheet's Done is its primary action, and in Portal it is drawn as the desktop draws one: the brand
-    /// fill under the ink on it, with the 3 px control corner (`MacPush.configuration(.prominent)`;
-    /// portal-controls.css:11-13, tokens/color.css:15-16). Cancel and a plain word (`hqWord`) stay words. High Contrast
-    /// keeps the word, as every other look has it.
-    static func drawsPrimary(semibold: Bool) -> Bool { semibold && PortalChrome.drawsControls(ThemeTable.current.state) }
+    /// Sheet dismissal buttons stay clean words on the Mac in every look (Portal included) rather than a bright
+    /// filled primary rectangle.
+    static func drawsPrimary(semibold: Bool) -> Bool { false }
 
     /// The button's drawing for the look in use: the primary button or the plain word.
     private static func configuration(word: String, semibold: Bool) -> UIButton.Configuration {

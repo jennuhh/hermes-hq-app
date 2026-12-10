@@ -328,6 +328,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private let edgeHost = UIScrollView()
     /// [portal] The stage under the message box on the iPhone and iPad (`PortalDockBand`); hidden in every other state.
     private let portalDock = PortalDockBand()
+    private var portalDockTop: NSLayoutConstraint?
+    /// [portal] Extra visual-bottom inset anchoring short Portal chats to the top of the stage (`PortalTranscript.topAnchorSlack`).
+    private var portalTopSlack: CGFloat = 0
     /// [status-bar-top] Takes the status bar's tap (the flipped table can't) and goes to the oldest message loaded.
     private let topCatcher = StatusBarTopCatcher()
     /// [status-bar-top] A tap's climb to the top: the old end's rows come into the table only as the reader nears them,
@@ -1169,10 +1172,12 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             portalDock.translatesAutoresizingMaskIntoConstraints = false
             portalDock.isHidden = !ComposerView.portalCard
             view.insertSubview(portalDock, aboveSubview: edgeHost)
+            let dockTop = portalDock.topAnchor.constraint(equalTo: composer.topAnchor, constant: -(PortalDockBand.fade + PortalDockBand.boxRise))
+            portalDockTop = dockTop
             NSLayoutConstraint.activate([
                 portalDock.leadingAnchor.constraint(equalTo: view.leadingAnchor),
                 portalDock.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                portalDock.topAnchor.constraint(equalTo: composer.topAnchor, constant: -(PortalDockBand.fade + PortalDockBand.boxRise)),
+                dockTop,
                 portalDock.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             ])
             let composerEdge = UIScrollEdgeElementContainerInteraction()
@@ -3314,6 +3319,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         navigationItem.scrollEdgeAppearance = clear
         navigationItem.compactAppearance = clear
         navigationItem.compactScrollEdgeAppearance = clear
+        updatePortalDockFade()
+        if viewIfLoaded?.window != nil { updateInsets() }
     }
 
     #if !targetEnvironment(macCatalyst)
@@ -3425,11 +3432,16 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         let bottomChromeReady = promptDock.map { $0.bounds.height > 0 } ?? (composer.bounds.height > 0)
         guard view.bounds.height > 0, bottomChromeReady else { return }
         let dockTop = transcriptBottom   // [questions] composer or dock, queue card, prompt chip; VOICE memo notice; [activity] shelf
-        let bottom = max(0, view.bounds.maxY - dockTop) + ChatMetrics.composerContentGap
+        let dockBottom = max(0, view.bounds.maxY - dockTop) + ChatMetrics.composerContentGap
         // [Mac AAA 2026-11-17] The Find bar standing in the empty status line's place (`findGap`) takes that much less.
         let findRoom = findInset > 0 && findGap < 0 ? max(0, findInset + findGap) : findInset
         let top = max(view.safeAreaInsets.top + macTitleOverhang + ChatMetrics.statusLineHeight - dp(4) + ChatMetrics.transcriptTopGap + findRoom,
                       earlierRoom)
+        let viewport = max(0, tableView.bounds.height - dockBottom - top)
+        let slack = PortalTranscript.topAnchorSlack(portal: ThemeTable.portalDesktop, hasLead: lead != nil, hasRows: !rows.isEmpty,
+                                                    contentHeight: tableView.contentSize.height, viewportHeight: viewport)
+        let bottom = dockBottom + slack
+        portalTopSlack = slack
         let old = tableView.contentInset
         // The scroll bar runs the whole height the rows can show in: down behind the composer to the screen's bottom
         // edge (above the home indicator), or to the keys when they're up. Owner 2026-11-01: ended at the composer's
@@ -4338,6 +4350,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                 arrived = d.inserts
             }
             growth = restore(anchor, carry: glideCarry)
+            if ThemeTable.portalDesktop || portalTopSlack > 0 { updateInsets() }
             landOnReplyIfAsked()   // [notify] a reply's alert: its top, as the rows come
         }
         AppLog.trace("chatui", "apply \(logTag): \(d.inserts.count) inserted, \(d.deletes.count) removed, \(d.changed.count) updated, "
@@ -4359,7 +4372,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         } else if case .bottom = anchor, following, glideLink == nil {
             if pendingLift != nil, beginLift(growth: max(0, growth) + glideCarry) {
                 // The send lift carries the rows above and the new bubble (spec 06 §5.2: no stream glide during it).
-            } else if growth > 0.5 && isLiveForGlide {
+            } else if portalTopSlack == 0, growth > 0.5 && isLiveForGlide {
                 startStreamGlide(carry: glideCarry, growth: growth)
             } else if glideCarry > 0 {
                 startStreamGlide(carry: glideCarry, growth: 0)
@@ -5352,8 +5365,21 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         view.insertSubview(jumpButton, belowSubview: panel)
     }
 
+    private func updatePortalDockFade() {
+        #if !targetEnvironment(macCatalyst)
+        guard !portalDock.isHidden else { return }
+        let wantScrolled = jumpButton.isShown
+        let target = -((wantScrolled ? PortalDockBand.scrolledFade : PortalDockBand.fade) + PortalDockBand.boxRise)
+        if portalDock.scrolled != wantScrolled { portalDock.scrolled = wantScrolled }
+        if portalDockTop?.constant != target { portalDockTop?.constant = target }
+        #endif
+    }
+
     private func updateJumpButton() {
-        defer { voice.talkTipCheck() }   // [talk] the Talk tip steps aside for the jump button
+        defer {
+            voice.talkTipCheck()   // [talk] the Talk tip steps aside for the jump button
+            updatePortalDockFade()
+        }
         if streamLink != nil || lift != nil { jumpButton.setShown(false); return }
         if promptDockCrowdsJump { jumpButton.setShown(false); return }   // [questions]
         if transcriptCovered { jumpButton.setShown(false); return }   // [tasks] the task covers the chat

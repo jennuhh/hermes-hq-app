@@ -19,6 +19,7 @@ enum ListsDemo {
                             effort: ModelNames.effortLabel(UserDefaults.standard.string(forKey: "HQDebugModelChipEffort") ?? "medium"))
         }
         chat.composer.micAvailable = true
+        chat.composer.onDictate = {}
         chat.composer.talkAvailable = true
     }
 

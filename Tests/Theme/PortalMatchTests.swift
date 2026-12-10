@@ -56,8 +56,8 @@ private let otherStates: [(name: String, state: ThemeState)] =
                 picked.highContrast = strong
                 let dark = ThemeResolver.resolve(picked).dark
                 #expect(dark.tintFill == blue && dark.onTintFill == RGBA(hex: 0xF2F2F2), "\(id)")
-                #expect(dark.selectionRing == (strong ? ink : blue), "\(id): the ring, High Contrast \(strong)")
-                if strong { #expect(dark.selectionRing.contrast(with: dark.groupedCard.over(dark.grouped)) >= 3, "\(id): the ring reads") }
+                #expect(dark.selectionRing == ink, "\(id): the ring always uses readable accent in dark")
+                #expect(dark.selectionRing.contrast(with: dark.groupedCard.over(dark.grouped)) >= 3, "\(id): the ring reads")
                 #expect(dark.tint == ink && dark.tintText == ink && dark.statusWorking == ink, "\(id): words")
             }
             themed(state(id)) {
@@ -192,8 +192,8 @@ private let otherStates: [(name: String, state: ThemeState)] =
 
     /// Appearance › Look says which pair is the desktop app's look, for the two themes that draw it.
     @Test func theLookRowNamesTheDesktopAppsLook() {
-        #expect(state("nous").portalLookNote == "The Hermes Look with the Nous theme is the Hermes desktop app’s look.")
-        #expect(state("portal").portalLookNote == "The Hermes Look with the Hermes Portal theme is the Hermes desktop app’s look.")
+        #expect(state("nous").portalLookNote == "Hermes Look with Nous matches the Hermes desktop app.")
+        #expect(state("portal").portalLookNote == "Hermes Look with Hermes Portal matches the Hermes desktop app.")
         #expect(state("nous", look: false).portalLookNote == nil && state("portal", look: false).portalLookNote == nil, "the Native Look's page is main's")
         #expect(state("github").portalLookNote == nil && state("github", look: false).portalLookNote == nil)
         #expect(state("nous", side: .openClaw).portalLookNote == nil && state(SkinCatalog.openClawDefaultID, side: .openClaw).portalLookNote == nil)

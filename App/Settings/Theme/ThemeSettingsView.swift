@@ -54,7 +54,7 @@ struct ThemeSettingsView: View {
     @Environment(\.colorSchemeContrast) private var systemContrast
     private var theme: Theme { Theme.shared }
 
-    static let contrastNote = "Sets your messages, boxes, lines and secondary text further apart from the page, in your theme’s own colors. For themes that look flat."
+    static let contrastNote = "High Contrast deepens borders, boxes, and secondary text."
     /// [density] Both looks on the iPhone and iPad too (it was the Desktop Look's only, the iOS look staying at 100 %).
     static var scaleNote: String { DeviceWord.isMac ? macScaleNote : "Makes text, faces and rows larger or smaller, in both looks, on top of the text size set in \(DeviceWord.settingsApp). \(DeviceWord.onlyHere)" }
     /// Concise note for Appearance › Text Size (device scope lives once in Appearance's bottom footer).
@@ -155,8 +155,7 @@ struct ThemeSettingsView: View {
         let look = state.side.lookName   // [openclaw-themes]
         let standard = ThemeState.defaultDesktopRadius
         guard state.isPortalDesktop else { return "Corners sets the border radius across \(look) (\(standard) pt is the default)." }
-        return "Corners sets the border radius across \(look). At \(standard) pt, the default, each part keeps the Hermes desktop app’s own corner; "
-            + "any other value rounds everything in step with it."
+        return "Corners adjusts roundness (\(standard) pt uses the Hermes desktop app’s defaults)."
     }
 
     static func desktopChatsNote(_ state: ThemeState) -> String {
@@ -1038,10 +1037,10 @@ private struct SkinCard: View {
                     }
                     Spacer(minLength: 0)
                     if isSelected {
-                        // [portal] The tick is the ink on the brand disc; elsewhere the disc alone, as ever.
+                        // [portal] Use `hqOnTint` over `hqSelectionRing` (dark ink on #8585FF in dark, white on #0000F2 in light).
                         if Theme.shared.state.isPortalDesktop {
                             Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette)
-                                .foregroundStyle(Color.hqOnTintFill, Color.hqSelectionRing)
+                                .foregroundStyle(Color.hqOnTint, Color.hqSelectionRing)
                                 .accessibilityHidden(true)
                         } else {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.hqTintText)

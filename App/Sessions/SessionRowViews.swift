@@ -118,9 +118,12 @@ struct SessionRowView: View {
     private var portalRow: Bool { DeviceWord.isMac && ThemeTable.portalDesktop }
     /// A chat with news (unread, waiting on you) keeps the full ink at rest: that is news, not the selection.
     private var rowNews: Bool { session.unread || session.status == .needsInput }
+    private var isHighContrast: Bool { rowContrast == .increased || Theme.shared.state.contrastApplies }
     private func portalInk(active: Bool) -> Color {
-        Color.hqLabel.opacity(PortalChrome.sessionInk(active: active, dark: colorScheme == .dark,
-                                                      contrast: rowContrast == .increased || Theme.shared.state.contrastApplies))
+        Color.hqLabel.opacity(PortalChrome.sessionInk(active: active, dark: colorScheme == .dark, contrast: isHighContrast))
+    }
+    private var portalDetailInk: Color {
+        Color.hqLabel.opacity(PortalChrome.sessionDetailInk(dark: colorScheme == .dark, contrast: isHighContrast))
     }
     private var titleInk: Color { portalRow ? portalInk(active: rowSelected || rowNews) : Color.hqLabel }
     /// [desktoplook2] The desktop's session row, unified with the Bots row: 32 pt face, 14 pt semibold title, one line
@@ -882,8 +885,8 @@ struct SessionRowView: View {
             // detail (at the subheadline it stood nearly as large as the title beside it).
             .font(Font.hq(DeviceWord.isMac ? .footnote : desk ? .caption2 : card != nil || fresh != nil ? .footnote : .subheadline))   // [type] Mac: Jobs', Tasks' and Artifacts' time
             .monospacedDigit()
-            // [portal] The desktop's time is the row's resting ink (measured 12px at ink 60 %, :65, :356).
-            .foregroundStyle(portalRow ? portalInk(active: false) : DeviceWord.isMac ? Color.hqLabel3 : Color.hqLabel2)
+            // [portal] The timestamp matches the row's quiet detail ink so the title always leads.
+            .foregroundStyle(portalRow ? portalDetailInk : DeviceWord.isMac ? Color.hqLabel3 : Color.hqLabel2)
             .lineLimit(large ? 3 : 1)                 // under the second line at the largest sizes: it wraps, never "$…"
             .truncationMode(.tail)
     }
@@ -891,27 +894,32 @@ struct SessionRowView: View {
     private var secondLine: some View {
         // [type] One grey for the second line (owner 2026-12-07, lessons from Grok Bot): the bot's name in the line's own
         // grey, a weight up so it is still found at a glance; in white it stood as loud as the title above it.
+        // [portal] In Portal's Mac list, keep the second line at regular weight and quiet detail ink so the bot name
+        // never visually outweighs the session title above it.
         let lineStyle = desk ? DesktopRows.previewStyle : SessionRowView.secondStyle
-        let owner = Text(ownerName).hqWeight(.medium, in: lineStyle).foregroundStyle(Color.hqLabel2)
+        let detailColor = portalRow ? portalDetailInk : Color.hqLabel2
+        let owner = portalRow
+            ? Text(ownerName).foregroundStyle(detailColor)
+            : Text(ownerName).hqWeight(.medium, in: lineStyle).foregroundStyle(Color.hqLabel2)
         let rest: Text
         if let snippet = session.searchSnippet, !snippet.isEmpty {
             // Search: why the chat matched, the match in bold.
             rest = SessionSearch.parts(snippet).reduce(Text("")) { line, part in
-                Text("\(line)\(Text(part.text).foregroundStyle(part.match ? Color.hqLabel : Color.hqLabel2).hqWeight(part.match ? .semibold : .regular, in: lineStyle))")
+                Text("\(line)\(Text(part.text).foregroundStyle(part.match ? Color.hqLabel : detailColor).hqWeight(part.match ? .semibold : .regular, in: lineStyle))")
             }
         } else if session.status == .needsInput {
             // [sessions-m9] The web's order: a live status, the pending line, then the detail (3x-sessions §9.2, §9.4).
             rest = Text("Needs Your Input").foregroundStyle(Color.hqOrange)
         } else if session.isRunning || session.status == .working {
             // [toolnow] The step it is on ("Reading package.json…"), else "Working…".
-            rest = Text(session.step.map(LiveSteps.line) ?? "Working…").foregroundStyle(workingInk)
+            rest = Text(session.step.map(LiveSteps.line) ?? "Working…").foregroundStyle(portalRow ? detailColor : workingInk)
         } else if let pending = session.pending {
             let prefix = Text(pending.prefix).hqWeight(.semibold, in: lineStyle).foregroundStyle(pending.failed ? Color.hqRed : Color.hqLabel)
-            rest = Text("\(prefix) \(Text(pending.text).foregroundStyle(Color.hqLabel2))")
+            rest = Text("\(prefix) \(Text(pending.text).foregroundStyle(detailColor))")
         } else if let words = SessionRowWords.detailText(session, detail: detail) {
-            rest = Text(words).foregroundStyle(Color.hqLabel2)
+            rest = Text(words).foregroundStyle(detailColor)
         } else if session.isMainChat {
-            return Text("No messages yet").foregroundStyle(Color.hqLabel3)
+            return Text("No messages yet").foregroundStyle(portalRow ? portalDetailInk : Color.hqLabel3)
                 .font(Font.hq(desk ? DesktopRows.previewStyle : SessionRowView.secondStyle))
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -928,7 +936,7 @@ struct SessionRowView: View {
                 .lineLimit(desk || ((DeviceWord.isMac || stepLine || shortPreview) && !large) ? 1 : large ? 4 : 2)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        return Text("\(owner)\(Text(" · ").foregroundStyle(Color.hqLabel2))\(rest)")
+        return Text("\(owner)\(Text(" · ").foregroundStyle(detailColor))\(rest)")
             .font(Font.hq(desk ? DesktopRows.previewStyle : SessionRowView.secondStyle))
             .lineLimit(desk || ((DeviceWord.isMac || stepLine || shortPreview) && !large) ? 1 : large ? 4 : 2)
             .frame(maxWidth: .infinity, alignment: .leading)

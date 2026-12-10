@@ -678,10 +678,10 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         #expect(light.tint == blue && light.tintText == blue && light.onTint == RGBA(hex: 0xF2F2F2))
         #expect(dark.tint == RGBA(hex: 0x8585FF) && dark.tintText == RGBA(hex: 0x8585FF) && dark.onTint == RGBA(hex: 0x0E0E10))
         #expect(light.statusWorking == blue && dark.statusWorking == RGBA(hex: 0x8585FF))
-        // Fills are --portal-surface-brand under --portal-text-on-brand in both modes (color.css:15-16; raw.css:6, :40;
-        // the running app's switch track is #0000F2 in dark), and so is a picked card's ring.
+        // Fills are --portal-surface-brand under --portal-text-on-brand in both modes; picked card rings use the
+        // readable accent (`tintText`: #0000F2 light, #8585FF dark) so dark selection rings remain legible on navy.
         for t in [light, dark] {
-            #expect(t.tintFill == blue && t.onTintFill == RGBA(hex: 0xF2F2F2) && t.selectionRing == blue)
+            #expect(t.tintFill == blue && t.onTintFill == RGBA(hex: 0xF2F2F2) && t.selectionRing == t.tintText)
         }
         // --portal-surface-brand-selected under the brand ink (color.css:40, :368; raw.css:135-136).
         #expect(close(light.decisionTagBg, blue.faded(12)) && close(dark.decisionTagBg, blue.faded(25)))
@@ -689,8 +689,8 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         // --portal-text-danger (color.css:263, :367; raw.css:87, :84); the recording dot is derived from the same pair.
         #expect(dark.red == RGBA(hex: 0xFF7373) && light.red == RGBA(hex: 0xA22A20))
         #expect(dark.alertRed == dark.red && light.alertRed == light.red)
-        // --portal-status-pending (color.css:285, :437; raw.css:82): orange, and orange 70 % into black.
-        #expect(dark.orange == RGBA(hex: 0xF27900) && light.orange.hexString == "#A95500")
+        // --portal-status-pending in dark (#F27900), and --portal-badge-waiting-ink in light (#8A4B00, >= 4.5:1 on cards).
+        #expect(dark.orange == RGBA(hex: 0xF27900) && light.orange == RGBA(hex: 0x8A4B00))
         // --portal-status-online (color.css:284, :436; raw.css:51-52, :54): green at 60 %, and the deep mint.
         #expect(close(dark.green, RGBA(hex: 0x00F279).faded(60)) && light.green == RGBA(hex: 0x0F6D4A))
         // The code themes' own foreground (components/chat/shiki-config.ts:9; dark through styles.css:2567-2569).

@@ -134,15 +134,26 @@ final class JumpButton: UIView {
         countLabel.alpha = desktop ? 0 : 1
         if desktop {
             let accent = mode.isCapsule
-            circle.color = ChatPalette.editor
-            circle.tintAlpha = 0.88
+            let portal = ThemeTable.portalDesktop
+            circle.color = portal ? ChatPalette.elevated : ChatPalette.editor
+            circle.tintAlpha = portal ? 1 : 0.88
             circle.layer.borderWidth = accent ? 1.5 : HQShape.hairline
-            circle.layer.borderColor = (accent ? ChatPalette.tint : ChatPalette.strokeSecondary).resolvedColor(with: traitCollection).cgColor
+            let idleStroke = portal ? HQPalette.controlStroke : ChatPalette.strokeSecondary
+            circle.layer.borderColor = (accent ? ChatPalette.tint : idleStroke).resolvedColor(with: traitCollection).cgColor
             flatArrow.image = UIImage(systemName: "arrow.down",
                                       withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(15), weight: .semibold))
             flatArrow.tintColor = accent ? ChatPalette.tint : ChatPalette.label2
             flatArrow.isHidden = accent
             flatLabel.isHidden = !accent
+            if portal {
+                let shadow = PortalChrome.popoverShadow(dark: traitCollection.userInterfaceStyle == .dark)
+                flat.layer.shadowColor = UIColor.black.cgColor
+                flat.layer.shadowOpacity = shadow.opacity
+                flat.layer.shadowOffset = CGSize(width: 0, height: 3)
+                flat.layer.shadowRadius = 8
+            } else {
+                flat.layer.shadowOpacity = 0
+            }
         }
         updateArrowSymbol()
         invalidateIntrinsicContentSize()
@@ -285,6 +296,9 @@ final class JumpButton: UIView {
             circle.layer.cornerRadius = d / 2
             flatArrow.frame = circle.bounds
             flatLabel.frame = circle.bounds.insetBy(dx: dp(8), dy: 0)
+            if ThemeTable.portalDesktop {
+                flat.layer.shadowPath = UIBezierPath(roundedRect: circle.frame, cornerRadius: d / 2).cgPath
+            }
         }
         chevron.frame = glass.contentView.bounds
         approvalLabel.frame = glass.contentView.bounds
@@ -1836,8 +1850,19 @@ final class ChatEdgeStandIn: UIView {
 final class PortalDockBand: UIView {
     /// The box's rise over the composer's top (`ComposerView.boxRise` on the iPhone and iPad).
     static let boxRise: CGFloat = 3
-    /// The run above the box over which the band comes in.
+    /// The run above the box over which the band comes in at rest (keeps the newest row crisp).
     static var fade: CGFloat { max(0, ChatMetrics.composerContentGap - boxRise) }
+    /// Taller soft fade used while scrolled away from the bottom so lines scrolling behind the jump button soften
+    /// cleanly into the stage instead of colliding sharply with the floating circle.
+    static let scrolledFade: CGFloat = 48
+    /// True while the transcript is scrolled up and the jump button floats above the composer.
+    var scrolled = false {
+        didSet {
+            guard scrolled != oldValue else { return }
+            setNeedsLayout()
+        }
+    }
+    var activeFade: CGFloat { scrolled ? Self.scrolledFade : Self.fade }
     private let grain = PortalGrainView(.stage)
     private let fadeMask = CAGradientLayer()
 
@@ -1859,7 +1884,7 @@ final class PortalDockBand: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         fadeMask.frame = bounds
-        fadeMask.locations = [0, NSNumber(value: bounds.height > 0 ? min(1, Double(Self.fade / bounds.height)) : 0), 1]
+        fadeMask.locations = [0, NSNumber(value: bounds.height > 0 ? min(1, Double(activeFade / bounds.height)) : 0), 1]
         CATransaction.commit()
     }
 }

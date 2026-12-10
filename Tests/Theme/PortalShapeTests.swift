@@ -259,7 +259,7 @@ private let otherStates: [(name: String, state: ThemeState)] = {
         #expect(ThemeSettingsView.cornersNote(ThemeState(skinID: "github", desktopLook: true))
             == "Corners sets the border radius across Hermes Look (4 pt is the default).")
         let own = ThemeSettingsView.cornersNote(portal())
-        #expect(own.contains("At 4 pt, the default, each part keeps the Hermes desktop app’s own corner"))
+        #expect(own.contains("4 pt uses the Hermes desktop app’s defaults"))
         #expect(!ThemeSettingsView.cornersNote(ThemeState(skinID: SkinCatalog.openClawDefaultID, desktopLook: true, side: .openClaw)).contains("Hermes desktop app"))
 
         #expect(ThemeSettingsView.desktopChatsNote(portal()).contains("own 6 pt for messages and 12 pt for the text box unless changed here."))

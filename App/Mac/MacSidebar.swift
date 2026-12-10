@@ -77,10 +77,10 @@ final class MacSidebar: UIView {
     /// [portal] `points` on the screen as one of the sidebar's design points: `font` takes sizes tuned on the 77 %
     /// window (`chrome`), in either idiom, so 14 on the screen is 18.2 of them.
     static func onScreen(_ points: CGFloat) -> CGFloat { points / 0.77 }
-    /// A group's heading (Pinned, Work, Tools): the scheme's, medium. [portal] In Portal the desktop's section label,
-    /// 14 px at its regular weight (measured 14px/16px w500, desktop-measurements.txt:44).
+    /// A group's heading (Pinned, Work, Tools): the scheme's, medium, so section labels stay clearly smaller than the
+    /// 15 pt sidebar names in every look, Portal included.
     static var headingFont: UIFont {
-        ThemeTable.portalDesktop ? font(onScreen(PortalChrome.labelSize)) : font(sized(13.5, scheme.heading), weight: .medium)
+        font(sized(13.5, scheme.heading), weight: .medium)
     }
     /// The heading's ink at rest: label 2. [portal] In Portal ink 60 % in dark and 64 % in light (`PortalChrome.groupInk`).
     static let headingInk = UIColor { @Sendable traits in
@@ -186,11 +186,10 @@ final class MacSidebar: UIView {
     /// here the places' names were 13, the group headings 10.4 and Search 12. Now the places' and New Bot's names are
     /// 15 (as the bots'), the headings 11 (macOS's own sidebar headings), Search 13, and no word is under 11.
     static func sized(_ was: CGFloat, _ now: CGFloat) -> CGFloat { tidy ? now : was }
-    /// The places' names: 19.5 here is 15 pt on the screen (Compact a step under, as the bots').
-    /// [portal] In Portal the desktop's rail and panel rows, 14 px (`PortalChrome.rowSize`): weight 500 at rest and
-    /// 600 chosen, which is what regular and `markedWeight` ask Mona Sans for (`HQFont.portalWeight`).
+    /// The places' names: 19.5 here is 15 pt on the screen (Compact a step under, as the bots'), honored in Portal too
+    /// so sidebar names never drop below the owner's 15 pt minimum (`SidebarType.shipping`).
     static var placeSize: CGFloat {
-        ThemeTable.portalDesktop ? onScreen(PortalChrome.rowSize) : sized(17, Density.compact ? scheme.rowCompact : scheme.row)
+        sized(17, Density.compact ? scheme.rowCompact : scheme.row)
     }
     /// [sidebar-type] The sidebar's sizes and weights, today's or the native scheme (`SidebarType`).
     static var scheme: SidebarType { SidebarType.active }

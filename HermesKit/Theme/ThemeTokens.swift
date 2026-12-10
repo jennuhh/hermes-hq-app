@@ -853,12 +853,10 @@ nonisolated enum ThemeResolver {
             groupedCard: settingsCard,
             lifted: card,
             searchFill: step(2, 4),                               // --portal-surface-field (color.css:246, :426)
-            // --portal-status-pending: raw.css:82 (color.css:285); orange 70 % into black, #A95500 (color.css:437).
-            // On the painted light Settings card (#EAEAEB) the desktop's own pair is 4.37:1, under the 4.5 words
-            // need: AWAITING THE OWNER, who may keep the desktop's pair or take the darker one at rest too. High
-            // Contrast does not ship under it: light takes the desktop's waiting ink, #8A4B00
-            // (--portal-badge-waiting-ink, color.css; desktop-measurements.txt:474), 5.66:1 on that card.
-            orange: dark ? RGBA(hex: 0xF27900) : contrast ? RGBA(hex: 0x8A4B00) : RGBA(hex: 0xF27900).mix(70, black),
+            // --portal-status-pending in dark (#F27900), and the desktop's waiting ink (#8A4B00,
+            // --portal-badge-waiting-ink) in light so status text clears 4.5:1 on the painted Settings card (#EAEAEB)
+            // at rest as well as under High Contrast (5.66:1 vs. 4.37:1 for #A95500).
+            orange: dark ? RGBA(hex: 0xF27900) : RGBA(hex: 0x8A4B00),
             // --portal-text-danger: raw.css:87 (color.css:263), raw.css:84 (color.css:367).
             red: dark ? RGBA(hex: 0xFF7373) : RGBA(hex: 0xA22A20),
             // Derived: the desktop draws no recording dot, so it is the same danger pair.
@@ -907,7 +905,9 @@ nonisolated enum ThemeResolver {
         // :40): the running app's switch track, selected segment and "SELECTED" tag measure #0000F2 in dark.
         t.brandFill = blue
         t.onBrandFill = RGBA(hex: 0xF2F2F2)
-        t.ringReads = contrast
+        // Selected Look/Theme card rings always use the readable accent (`tintText`: #8585FF in dark at 6.5:1 on navy,
+        // #0000F2 in light at 8.2:1) rather than #0000F2 on navy (2.1:1).
+        t.ringReads = true
         // The card's border at rest: --portal-stroke-control in light, the hairline in dark (portal-composer.css:821,
         // :826-829; color.css:434, :266). High Contrast: raw.css:122, always under the typing line's 60 %.
         t.composerRest = step(26, 10, strong: 50)

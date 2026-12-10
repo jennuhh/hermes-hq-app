@@ -129,6 +129,13 @@ nonisolated enum PortalTranscript {
     /// it is always drawn, only a card of one or two lines keeps it (`compact`), as every look's short card does.
     static func codeKeepsCopyRoom(compact: Bool, hover: Bool = onMac) -> Bool { compact && !hover }
 
+    /// Extra visual-bottom inset (`contentInset.top` on the flipped chat table) that anchors a short conversation to
+    /// the top of the stage in Portal, shrinking to zero as messages grow to fill the viewport.
+    static func topAnchorSlack(portal: Bool, hasLead: Bool, hasRows: Bool, contentHeight: CGFloat, viewportHeight: CGFloat) -> CGFloat {
+        guard portal, !hasLead, hasRows, contentHeight > 0, viewportHeight > 0 else { return 0 }
+        return max(0, (viewportHeight - contentHeight).rounded(.down))
+    }
+
     /// Columns `widths` wide (each with its cell padding) spread over `fill`: the room left over goes to each in
     /// proportion to its own width, as a browser lays out a `width: 100%` table (markdown-table.tsx:160, `w-full`).
     /// Unchanged when they already fill it.

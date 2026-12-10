@@ -75,11 +75,7 @@ import UIKit
             for surface in Self.surfaces(t, dark: look.dark) {
                 for (name, ink) in words {
                     let ratio = Self.reads(ink, on: surface.colour)
-                    // The desktop's own light pair on its Settings card (#A95500 on the measured #E9E9E9,
-                    // desktop-measurements.txt:419) is 4.37:1 at rest. High Contrast darkens the orange, so there
-                    // the floor is the audit's own.
-                    let desktopsPair = name == "orange" && surface.name == "a page's card" && !look.dark && !look.strong
-                    #expect(ratio >= (desktopsPair ? 4.37 : 4.5) - 0.01, "\(look.name): \(name) on \(surface.name) is \(ratio)")
+                    #expect(ratio >= 4.5 - 0.01, "\(look.name): \(name) on \(surface.name) is \(ratio)")
                 }
             }
             // Your message's words and its time, on its box; a chosen row's title and its lines.
@@ -183,8 +179,8 @@ import UIKit
                     let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
                     let canvas = ThemeResolver.portalCanvas(dark: dark), tokens = set.tokens(dark: dark), name = "\(id) dark \(dark)"
                     #expect(same(rgba(MacGlassShell.fallbackShellColor, traits), canvas), "\(name): the frame is the window canvas")
-                    // The veil is the canvas whole: at 80 % the app's window material turned the navy frame grey.
-                    #expect(same(rgba(MacGlassShell.glassVeilColor, traits), canvas), "\(name): the veil")
+                    // Window Transparency lets the desktop show softly through Portal's navy/light frame veil.
+                    #expect(same(rgba(MacGlassShell.glassVeilColor, traits), canvas.alpha(PortalChrome.frameVeil(dark: dark))), "\(name): the veil")
                     #expect(same(rgba(MacGlassShell.canvasBaseColor, traits), tokens.page), "\(name): the card is the stage")
                     #expect(same(rgba(MacGlassShell.canvasPageBarVeilColor, traits), canvas), "\(name): a page's band is the canvas")
                     #expect(same(rgba(MacGlassShell.canvasBorderColor, traits), tokens.strokeTertiary), "\(name): the frame's hairline")
