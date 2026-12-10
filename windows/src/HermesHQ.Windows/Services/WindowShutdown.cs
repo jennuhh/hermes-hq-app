@@ -74,7 +74,12 @@ internal sealed class WindowShutdown
             await AppShutdown.RunAsync(why);
             _ownersStopped.TrySetResult();
         }
-        catch (Exception e) { _ownersStopped.TrySetException(e); throw; }
+        catch (Exception e)
+        {
+            _ownersStopped.TrySetException(e);
+            _ = _ownersStopped.Task.Exception;
+            throw;
+        }
     }
 
     internal async Task OnClosingAsync(Action cancel, Action close)
