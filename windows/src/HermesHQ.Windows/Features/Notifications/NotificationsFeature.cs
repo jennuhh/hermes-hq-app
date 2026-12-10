@@ -233,6 +233,7 @@ public static class NotificationsFeature
         if (_client != null)
         {
             _client.Rpc.Event -= OnEvent;
+            _client.Rpc.Reconnected -= OnRpcReconnected;
             _client.Questions.Arrived -= OnArrived;
             _client.Questions.Removed -= OnRemoved;
         }
@@ -256,9 +257,32 @@ public static class NotificationsFeature
         Presence.Poke();
         DeliverColdReply(client);
         client.Rpc.Event += OnEvent;
+        client.Rpc.Reconnected += OnRpcReconnected;
         client.Questions.Arrived += OnArrived;
         client.Questions.Removed += OnRemoved;
+        SyncCardCapabilities(client);
         WaitForShell();
+    }
+
+    private static void OnRpcReconnected(bool _)
+    {
+        if (_client is { } client) SyncCardCapabilities(client);
+    }
+
+    private static void SyncCardCapabilities(HermesClient client)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var status = await PushPolicy.ReadStatusAsync(client.Session).ConfigureAwait(false);
+                await PushPolicy.SyncCardCapabilitiesAsync(client.Session, status).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Note("notify", $"card capability sync skipped: {ex.GetType().Name}");
+            }
+        });
     }
 
     private static void DeliverColdReply(HermesClient client)

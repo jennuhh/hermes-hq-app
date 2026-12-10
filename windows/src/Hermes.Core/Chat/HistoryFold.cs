@@ -442,9 +442,14 @@ public static class HistoryFold
                         if (turn.OfType<ToolPart>().Any(t => t.Call.Id == id)) id = $"{id}-{turnId}-{c}";
                         var name = call.Text("name") ?? call.Text("tool_name") ?? fn.Text("name") ?? "tool";
                         var rawArgs = fn?.Get("arguments") ?? call.Get("arguments") ?? call.Get("args") ?? call.Get("input");
-                        if (name == GeneratedImages.ToolName) generatedArgs[id] = fn?.Get("arguments") ?? call.Get("arguments");
+                        if (UnwrapDeferredCall(name, rawArgs) is { } unwrapped)
+                        {
+                            name = unwrapped.Name;
+                            rawArgs = unwrapped.Args;
+                        }
+                        if (name == GeneratedImages.ToolName) generatedArgs[id] = rawArgs;
                         turn.Add(new ToolPart(new ToolCall(id, name, ArgsText(rawArgs), null, ToolState.Running,
-                            ArgsJson: ArgsJson(rawArgs))));
+                            ArgsJson: WholeCardArgsJson(name, rawArgs))));
                     }
                     break;
                 case "tool":
@@ -496,6 +501,55 @@ public static class HistoryFold
     private static List<ChatPart> SealTools(List<ChatPart> parts) => [.. parts.Select(p =>
         p is ToolPart { Call.State: ToolState.Running } t
             ? new ToolPart(t.Call with { State = ToolState.Done, Summary = t.Call.Summary ?? "Result unavailable" }) : p)];
+
+    /// <summary>
+    /// Unwraps a deferred `tool_call` wrapper when it contains a single inner call (`calls` array of 1,
+    /// `calls` object, stringified `calls`, or top-level `{name, arguments}`). Multi-call batches stay wrapped.
+    /// </summary>
+    public static (string Name, JsonNode? Args)? UnwrapDeferredCall(string name, JsonNode? rawArgs)
+    {
+        if (name != "tool_call" || rawArgs == null) return null;
+        var obj = rawArgs as JsonObject;
+        if (obj == null && rawArgs is JsonValue sv && sv.TryGetValue(out string? s))
+            obj = J.Parse(s) as JsonObject;
+        if (obj == null) return null;
+
+        JsonObject? entry = null;
+        if (obj.Get("calls") is { } callsNode)
+        {
+            var resolved = callsNode;
+            if (resolved is JsonValue cv && cv.TryGetValue(out string? cs))
+                resolved = J.Parse(cs) ?? resolved;
+            if (resolved is JsonArray arr)
+                entry = arr.Count == 1 ? arr[0] as JsonObject : null;
+            else if (resolved is JsonObject single)
+                entry = single;
+        }
+        else
+        {
+            entry = obj;
+        }
+
+        if (entry == null) return null;
+        var innerName = entry.Str("name")?.Trim();
+        if (string.IsNullOrEmpty(innerName) || innerName == "tool_call") return null;
+
+        var innerArgs = entry.Get("arguments");
+        if (innerArgs is JsonValue av && av.TryGetValue(out string? argsStr) && J.Parse(argsStr) is { } parsedArgs)
+            innerArgs = parsedArgs;
+        return (innerName, innerArgs);
+    }
+
+    /// Whole-args serialization for interactive cards (Ask/Draft/Shopping/Travel), falling back to ArgsJson.
+    public static string? WholeCardArgsJson(string name, JsonNode? rawArgs)
+    {
+        var obj = rawArgs as JsonObject;
+        return Asks.AskCards.WholeArgsText(name, obj)
+            ?? Drafts.DraftCards.WholeArgsText(name, obj)
+            ?? Shopping.ShoppingCards.WholeArgsText(name, obj)
+            ?? Travel.TravelCards.WholeArgsText(name, obj)
+            ?? ArgsJson(rawArgs);
+    }
 
     /// Arguments arrive as a JSON string, an object, or text. Show the most telling value: command, path, query, url.
     public static string? ArgsText(JsonNode? args)
