@@ -314,6 +314,9 @@ nonisolated enum HQFont {
     /// (desktop-measurements.txt:39). The token behind that heading reads 30 (type.css:37); the picture wins.
     static let portalDisplaySmall: CGFloat = 20
     static let portalDisplayPanel: CGFloat = 32
+    /// The same heading in the desktop's 400 px window: 24 px. Read from desktop-07b-narrow-400-nav-open-dark.png,
+    /// where "Chats" stands 39 px of ink tall at 2x against 52 in the wide window's 32 px heading (desktop-01).
+    static let portalDisplayNarrow: CGFloat = 24
     /// A page's H1, 40px/48px on Settings (`--portal-type-display-xl-size`, type.css:35; desktop-measurements.txt:598).
     /// It stands in a 68 px title block of its own (`--portal-page-title-block`), which no bar of the app's is, so a
     /// bar's title is the panel heading and this is only the most Dynamic Type and UI Scale may make it.
@@ -347,8 +350,11 @@ nonisolated enum HQFont {
     }
     /// A bar's title in Portal: the desktop's panel heading, 32 px (its "Chats" heading, and by the same token a
     /// dialog's and a drawer's title, type.css:36-37), and never past its page title's 40. nil outside Portal.
+    /// On the iPhone and iPad, whose bars are a phone's, it is that heading as the desktop draws it in its narrowest
+    /// window (`portalDisplayNarrow`), and never past the wide window's 32.
     static func barDisplayTitle(compatibleWith traits: UITraitCollection? = nil) -> UIFont? {
-        displayTitle(portalDisplayPanel, most: portalDisplayPage, compatibleWith: traits)
+        PortalTranscript.onMac ? displayTitle(portalDisplayPanel, most: portalDisplayPage, compatibleWith: traits)
+                               : displayTitle(portalDisplayNarrow, most: portalDisplayPanel, compatibleWith: traits)
     }
 
     /// The system monospace, [portal] and JetBrains Mono in Portal: the desktop loads a regular, a bold and an italic

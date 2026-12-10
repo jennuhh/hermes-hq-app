@@ -190,7 +190,7 @@ enum ThemeDebugHooks {
             let page: UIViewController = notifications ? NotificationsSettingsController(app: root.services as? AppModel)
                 : themePage(services: root.services)
             let navigation = UINavigationController(rootViewController: page)
-            let done = { UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak navigation] _ in
+            let done = { UIBarButtonItem.hqClose(.done, action: UIAction { [weak navigation] _ in
                 navigation?.dismiss(animated: true)
             }) }
             page.navigationItem.rightBarButtonItem = done()
@@ -261,7 +261,7 @@ enum ThemeDebugHooks {
                 return
             }
             let navigation = UINavigationController(rootViewController: themePage(services: nil))
-            navigation.topViewController?.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak navigation] _ in
+            navigation.topViewController?.navigationItem.rightBarButtonItem = UIBarButtonItem.hqClose(.done, action: UIAction { [weak navigation] _ in
                 navigation?.dismiss(animated: true)
             })
             root.present(navigation, animated: false)

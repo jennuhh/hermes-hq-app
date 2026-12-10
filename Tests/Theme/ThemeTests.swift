@@ -729,9 +729,13 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
     private static func expectPortalHighContrast(plain: ThemeTokens, strong: ThemeTokens, dark: Bool, _ tag: String) {
         let ink = dark ? RGBA(hex: 0xF2F2F2) : RGBA(hex: 0x171719), page = plain.page
         for surface in [\ThemeTokens.page, \.grouped, \.groupedCard, \.lifted, \.promptCard, \.decisionCard, \.editor, \.elevated,
-                        \.sidebar, \.botBubble, \.tint, \.tintText, \.onTint, \.red, \.orange, \.green] {
+                        \.sidebar, \.botBubble, \.tint, \.tintText, \.onTint, \.red, \.green] {
             #expect(strong[keyPath: surface] == plain[keyPath: surface], "\(tag): surfaces and brand do not move")
         }
+        // The pending orange moves in light alone, to the desktop's waiting ink, and reads on a Settings card there.
+        #expect(dark ? strong.orange == plain.orange : strong.orange != plain.orange, "\(tag) orange")
+        let card = strong.groupedCard.over(strong.grouped.over(.white))
+        #expect(strong.orange.over(card).contrast(with: card) >= 4.5, "\(tag): orange on a Settings card")
         // --portal-tab-ink-active (color.css:348), --portal-settings-section-ink (:197), --portal-page-description-ink (:57).
         #expect(close(strong.label2, ink.faded(90)) && close(strong.label3, ink.faded(80)) && close(strong.muted, ink.faded(72).over(page)), "\(tag) text")
         #expect(close(strong.meTime, ink.faded(80)) && close(strong.composerGlyph, ink.faded(80)), "\(tag) small ink")
@@ -2595,8 +2599,8 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
                     for ground in [page, card, bubble, prompt] {
                         #expect(tokens.red.over(ground).contrast(with: ground) >= 4.5 - 0.01, "\(tag) red")
                         // [portal] The desktop's light pending orange on its Settings card is 4.37:1 (#A95500 on the
-                        // measured #E9E9E9, desktop-measurements.txt:419); High Contrast moves neither.
-                        let floor = set.isPortalDesktop && mode == "light" && ground == card ? 4.37 : 4.5
+                        // measured #E9E9E9, desktop-measurements.txt:419) at rest; High Contrast darkens the orange.
+                        let floor = set.isPortalDesktop && !hc && mode == "light" && ground == card ? 4.37 : 4.5
                         #expect(tokens.orange.over(ground).contrast(with: ground) >= floor - 0.01, "\(tag) orange")
                         #expect(tokens.green.over(ground).contrast(with: ground) >= 4.5 - 0.01, "\(tag) green")
                     }

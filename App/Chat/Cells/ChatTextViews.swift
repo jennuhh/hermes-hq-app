@@ -294,6 +294,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
     override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
         super.didUpdateFocus(in: context, with: coordinator)
         if quietCopy { restyleCopy() }
+        if expandButton.corner { expandButton.cornerShown = cardHovered || expandButton.isFocused }
     }
     #if targetEnvironment(macCatalyst)
     @objc private func cardHover(_ hover: UIHoverGestureRecognizer) {
@@ -301,6 +302,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
         guard over != cardHovered else { return }
         cardHovered = over
         restyleCopy()
+        expandButton.cornerShown = over || expandButton.isFocused
     }
     #endif
 
@@ -476,7 +478,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
             label.font = HQFont.scaled(12, weight: .medium, like: .caption1, cap: 20)
             label.adjustsFontForContentSizeCategory = true   // [a11y] follows a live text-size change
             label.textColor = ChatPalette.label2   // [a11y] words to read: secondary ink, not the 36 % tertiary
-            quietCopy = portalBlocks
+            quietCopy = portalBlocks && !strongContrast   // the system's Increase Contrast keeps Copy in sight
             copyText = code
         case .table(let table):
             isCard = true
@@ -672,12 +674,28 @@ final class BlockView: UIView, UIScrollViewDelegate {
         if case .table(let table) = placed.block {
             // Under the grid, the card's width; its touch area at least 44 pt tall, reaching past the card's bottom.
             let footer = placed.frame.height - tf.maxY
+            // [portal] No footer under a table that shows whole (`TextLayout`): Expand is then the control alone in
+            // the head's trailing corner, where a code card's Copy stands, so the Table page and VoiceOver's
+            // "Expand table" keep their way in.
+            let corner = footer < 1
+            expandButton.corner = corner
             expandButton.configure(rows: table.rows.count, columns: table.columnCount, footerHeight: footer)
-            expandButton.frame = CGRect(x: 0, y: tf.maxY, width: bounds.width, height: max(44, footer))
-            expandButton.isHidden = footer < 1   // [portal] no footer under a table that shows whole (`TextLayout`)
+            expandButton.frame = corner
+                ? CGRect(x: bounds.width - dp(4) - dp(44), y: (ChatMetrics.portalPoints(16) - dp(44) / 2).rounded(), width: dp(44), height: dp(44))
+                : CGRect(x: 0, y: tf.maxY, width: bounds.width, height: max(44, footer))
+            expandButton.isHidden = false
+            expandButton.cornerShown = cardHovered || expandButton.isFocused
         }
         updateEdgeFade()
-        if showsBar { bar.frame = CGRect(x: 0, y: dp(2), width: dp(2), height: max(0, bounds.height - dp(4))) }
+        if showsBar {
+            // [portal] The desktop's rule: square, ink 14 %, as tall as the quote's lines (`PortalTranscript.quoteRule`).
+            let portal = ThemeTable.portalDesktop
+            bar.backgroundColor = ChatMetrics.portalBlocks ? ChatPalette.strokeSecondary : ChatPalette.label3   // High Contrast keeps the ink
+            bar.layer.cornerRadius = portal ? 0 : 2
+            let body = ChatStyleCache.shared.style(for: traitCollection.preferredContentSizeCategory).body.pointSize
+            bar.frame = portal ? CGRect(x: 0, y: 0, width: PortalTranscript.quoteRule(bodySize: body), height: bounds.height)
+                               : CGRect(x: 0, y: dp(2), width: dp(2), height: max(0, bounds.height - dp(4)))
+        }
     }
 
     // MARK: Pieces
@@ -1095,12 +1113,25 @@ final class TableFooterControl: UIButton {
     /// [portal] Under the desktop's table, which ends at its last row: no line over the footer, the count in the
     /// tertiary ink and "Expand" in the secondary, not the accent.
     var quiet = false { didSet { if quiet != oldValue { applyInk() } } }
+    /// [portal] The control alone, with no footer: its glyph in the corner of a table that shows whole
+    /// (`PortalTranscript.tableExpand`). On the Mac it is drawn only while `cornerShown` (the pointer over the table,
+    /// the keyboard's focus, Increase Contrast), as a code card's Copy; on a touch screen always, in the tertiary ink.
+    /// The control is there either way, for VoiceOver and the keyboard.
+    var corner = false { didSet { if corner != oldValue { applyInk(); setNeedsLayout() } } }
+    var cornerShown = false { didSet { if cornerShown != oldValue { applyInk() } } }
 
     private func applyInk() {
-        rule.isHidden = quiet
+        rule.isHidden = quiet || corner
         count.textColor = restInk
         word.textColor = quiet ? ChatPalette.label2 : ChatPalette.tintText
         glyph.tintColor = word.textColor
+        guard corner else { return }
+        #if targetEnvironment(macCatalyst)
+        let strong = traitCollection.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+        glyph.tintColor = cornerShown || strong ? ChatPalette.label2 : .clear
+        #else
+        glyph.tintColor = ChatPalette.label3
+        #endif
     }
     private var restInk: UIColor { quiet ? ChatPalette.label3 : ChatPalette.label2 }
 
@@ -1158,13 +1189,18 @@ final class TableFooterControl: UIButton {
         hasRows = rows > 0
         isEnabled = hasRows
         isAccessibilityElement = hasRows
-        word.isHidden = !hasRows
+        word.isHidden = !hasRows || corner
         glyph.isHidden = !hasRows
         setNeedsLayout()
     }
 
     override var isHighlighted: Bool {
         didSet {
+            if corner {   // the glyph's own press: a fill would be a 44 pt square on the head
+                glyph.alpha = isHighlighted ? 0.55 : 1
+                backgroundColor = .clear
+                return
+            }
             #if targetEnvironment(macCatalyst)
             // [refine 2026-12-08] The press is ink too (the hover's fill, which used to deepen here, is gone).
             word.alpha = isHighlighted ? 0.55 : 1
@@ -1177,6 +1213,13 @@ final class TableFooterControl: UIButton {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        if corner {
+            let size = glyph.image?.size ?? .zero
+            glyph.frame = CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(),
+                                 width: ceil(size.width), height: ceil(size.height))
+            count.isHidden = true
+            return
+        }
         let hairline = HQShape.pixel(traitCollection.displayScale)
         rule.frame = CGRect(x: 0, y: 0, width: bounds.width, height: hairline)
         // [Mac AAA 2026-11-16] The cells' own inset: "7 rows" stood 2 pt right of the column of names above it.

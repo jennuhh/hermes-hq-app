@@ -5,6 +5,29 @@
 import SwiftUI
 import UIKit
 
+/// [portal] True on a list cell while it is the chosen row, so its SwiftUI content can draw the chosen state (the
+/// cell's own state never reaches a hosting configuration).
+nonisolated struct RowSelectedTrait: UITraitDefinition {
+    static let defaultValue = false
+    static let name = "HQRowSelected"
+}
+
+struct RowSelectedEnvironmentKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension RowSelectedEnvironmentKey: UITraitBridgedEnvironmentKey {
+    static func read(from traitCollection: UITraitCollection) -> Bool { traitCollection[RowSelectedTrait.self] }
+    static func write(to mutableTraits: inout UIMutableTraits, value: Bool) { mutableTraits[RowSelectedTrait.self] = value }
+}
+
+extension EnvironmentValues {
+    var hqRowSelected: Bool {
+        get { self[RowSelectedEnvironmentKey.self] }
+        set { self[RowSelectedEnvironmentKey.self] = newValue }
+    }
+}
+
 struct SessionRowView: View {
     /// [type] A row's second line (bot name · preview or status). The Mac's was the footnote (12 pt), two sizes under the
     /// 14 pt title and small to read (owner: nothing tiny); now the subheadline, 13 pt, one step under it, as the iPhone's.
@@ -86,6 +109,20 @@ struct SessionRowView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var colorScheme
     private var large: Bool { typeSize.isAccessibilitySize }
+    /// [portal] The row is the list's chosen one (`RowSelectedTrait`, set by the cell): the desktop's session row is
+    /// ink 60 % (64 % in light) at rest and full, at weight 600, when it is the open one (`PortalChrome.sessionInk`).
+    @Environment(\.hqRowSelected) private var rowSelected
+    @Environment(\.colorSchemeContrast) private var rowContrast
+    /// The Mac's list in Portal draws its rows in the desktop's inks. The row keeps its face and its second line:
+    /// they carry the chat's bot, its preview and its state, which the desktop's one-line row does not show.
+    private var portalRow: Bool { DeviceWord.isMac && ThemeTable.portalDesktop }
+    /// A chat with news (unread, waiting on you) keeps the full ink at rest: that is news, not the selection.
+    private var rowNews: Bool { session.unread || session.status == .needsInput }
+    private func portalInk(active: Bool) -> Color {
+        Color.hqLabel.opacity(PortalChrome.sessionInk(active: active, dark: colorScheme == .dark,
+                                                      contrast: rowContrast == .increased || Theme.shared.state.contrastApplies))
+    }
+    private var titleInk: Color { portalRow ? portalInk(active: rowSelected || rowNews) : Color.hqLabel }
     /// [desktoplook2] The desktop's session row, unified with the Bots row: 32 pt face, 14 pt semibold title, one line
     /// of 12.5 pt preview, 60 pt tall (phone-ui-desktop.css:205-213, 272-276).
     private var desk: Bool { Theme.isDesktop && !large }
@@ -211,7 +248,7 @@ struct SessionRowView: View {
                         }
                         Text(displayTitle)
                             .font(desk ? Font.hq(DesktopRows.titleStyle, weight: session.unread ? .semibold : .regular) : titleFont)
-                            .foregroundStyle(Color.hqLabel)
+                            .foregroundStyle(titleInk)
                             .lineLimit(large ? 3 : 1)
                         if let color = session.color {
                             Circle().fill(Color(uiColor: SessionsOrganizer.uiColor(color)))
@@ -597,7 +634,7 @@ struct SessionRowView: View {
                 }
                 Text(displayTitle)
                     .font(desk ? deskTitleFont : titleFont)
-                    .foregroundStyle(Color.hqLabel)
+                    .foregroundStyle(titleInk)
                     .lineLimit(1)
                 if let color = session.color {
                     Circle().fill(Color(uiColor: SessionsOrganizer.uiColor(color)))
@@ -625,7 +662,7 @@ struct SessionRowView: View {
                             }
                             Text(displayTitle)
                                 .font(desk ? deskTitleFont : titleFont)
-                                .foregroundStyle(Color.hqLabel)
+                                .foregroundStyle(titleInk)
                                 .lineLimit(large ? 3 : titleLines)
                             if let color = session.color {
                                 // More › Color: a tag after the title (the web's `.ui-ls-color`).
@@ -817,6 +854,7 @@ struct SessionRowView: View {
     private var deskTitleFont: Font {
         let style = DesktopRows.titleStyle
         guard DeviceWord.isMac else { return Font.hq(style, weight: .semibold) }
+        if portalRow, rowSelected { return Font.hq(style, weight: .semibold) }   // [portal] the open row is 600
         if codingProject {
             let bucket = CodingPipeline.bucket(for: session)
             return (session.unread || session.status == .needsInput || bucket == .ready || bucket == .needsYou) ? Font.hq(style, weight: .medium) : Font.hq(style)
@@ -844,7 +882,8 @@ struct SessionRowView: View {
             // detail (at the subheadline it stood nearly as large as the title beside it).
             .font(Font.hq(DeviceWord.isMac ? .footnote : desk ? .caption2 : card != nil || fresh != nil ? .footnote : .subheadline))   // [type] Mac: Jobs', Tasks' and Artifacts' time
             .monospacedDigit()
-            .foregroundStyle(DeviceWord.isMac ? Color.hqLabel3 : Color.hqLabel2)
+            // [portal] The desktop's time is the row's resting ink (measured 12px at ink 60 %, :65, :356).
+            .foregroundStyle(portalRow ? portalInk(active: false) : DeviceWord.isMac ? Color.hqLabel3 : Color.hqLabel2)
             .lineLimit(large ? 3 : 1)                 // under the second line at the largest sizes: it wraps, never "$…"
             .truncationMode(.tail)
     }

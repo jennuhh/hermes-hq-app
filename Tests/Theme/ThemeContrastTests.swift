@@ -76,8 +76,9 @@ import UIKit
                 for (name, ink) in words {
                     let ratio = Self.reads(ink, on: surface.colour)
                     // The desktop's own light pair on its Settings card (#A95500 on the measured #E9E9E9,
-                    // desktop-measurements.txt:419) is 4.37:1, and High Contrast moves neither.
-                    let desktopsPair = name == "orange" && surface.name == "a page's card" && !look.dark
+                    // desktop-measurements.txt:419) is 4.37:1 at rest. High Contrast darkens the orange, so there
+                    // the floor is the audit's own.
+                    let desktopsPair = name == "orange" && surface.name == "a page's card" && !look.dark && !look.strong
                     #expect(ratio >= (desktopsPair ? 4.37 : 4.5) - 0.01, "\(look.name): \(name) on \(surface.name) is \(ratio)")
                 }
             }

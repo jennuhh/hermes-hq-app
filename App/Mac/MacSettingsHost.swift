@@ -339,6 +339,19 @@ private final class MacSettingsPaneDelegate: NSObject, UINavigationControllerDel
     private func installCloseButton(on page: UIViewController) {
         let existing = page.navigationItem.rightBarButtonItems ?? []
         if existing.contains(where: { $0.accessibilityIdentifier == Self.closeID }) { return }
+        // [portal] In Portal Settings closes as every other Mac sheet does there, on the desktop's primary button
+        // (`MacCloseItem.drawsPrimary`), not a word in the accent.
+        if MacCloseItem.drawsPrimary(semibold: true) {
+            let closeAction = onClose
+            let item = MacCloseItem(word: "Done", semibold: true, action: UIAction { _ in closeAction?() })
+            item.accessibilityIdentifier = Self.closeID
+            item.accessibilityLabel = "Close Settings"
+            item.customView?.accessibilityIdentifier = Self.closeID
+            item.customView?.accessibilityLabel = "Close Settings"
+            (item.customView as? UIButton)?.toolTip = "Close Settings (Esc)"
+            page.navigationItem.rightBarButtonItems = [item] + existing
+            return
+        }
         // [mac-polish-1209] A plain "Done" where a grey ✕ disc stood: Mac sheets close with a word (docs/mac.md,
         // "Controls drawn the Mac way"). Unconfigured, so the Mac draws bare words, no push-button bezel.
         // Custom, not system: a system button took the window's dimmed tint and drew the word mid-grey (112 on 13).

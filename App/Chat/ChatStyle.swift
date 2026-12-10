@@ -140,7 +140,10 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         // [portal] The desktop's transcript leading, 1.6 (components/assistant-ui/thread/redesign.css:19, :86, :564):
         // Mona Sans stands 1.41 em tall, over the iPhone's 1.36 pitch.
         bodyLineHeight = (body.pointSize * (portal ? 1.6 : DeviceWord.isMac ? 1.45 : 1.36)).rounded(.up)
-        inlineCode = HQFont.monoFace(ofSize: (body.pointSize * 0.9).rounded(), weight: w(.regular))
+        // [portal] The desktop's inline code is 0.9 em as it falls, 12.6 beside 14 (`PortalTranscript.inlineCodeSize`;
+        // measurements :75), where the whole point made 13.
+        inlineCode = portal ? HQFont.monoBase(ofSize: PortalTranscript.inlineCodeSize(bodySize: body.pointSize), weight: w(.regular))
+                            : HQFont.monoFace(ofSize: (body.pointSize * 0.9).rounded(), weight: w(.regular))
         let footnote = font(.footnote)
         let chatFootnote = chatFont(footnote)
         // [portal] The desktop's code is 0.8 of the reply's text on a 1.625 line (`PortalTranscript.codeShare`,

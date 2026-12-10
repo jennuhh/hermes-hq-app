@@ -43,7 +43,11 @@ enum MacBotsRail {
     static var sidebarRowHeight: CGFloat {
         MacSidebar.tidy ? MacSidebar.half((Density.compact ? MacSidebar.scheme.botRowCompact : MacSidebar.scheme.botRow) * MacSidebar.chrome) : ((Density.compact ? 32 : 40) * MacSidebar.chrome).rounded()
     }
-    static var nameSize: CGFloat { MacSidebar.tidy ? (Density.compact ? MacSidebar.scheme.rowCompact : MacSidebar.scheme.row) : (Density.compact ? 15.5 : 17) }
+    /// [portal] In Portal the desktop's row, 14 px on the screen (`MacSidebar.placeSize`).
+    static var nameSize: CGFloat {
+        if ThemeTable.portalDesktop { return MacSidebar.placeSize }
+        return MacSidebar.tidy ? (Density.compact ? MacSidebar.scheme.rowCompact : MacSidebar.scheme.row) : (Density.compact ? 15.5 : 17)
+    }
     /// Where a bot's name and its chats' titles start: clear of the bigger face (which stays centred on the places'
     /// icon column), not the places' own label column, which the face now reaches.
     static var nameLeading: CGFloat {

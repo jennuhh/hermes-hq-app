@@ -114,7 +114,16 @@ private func alpha(_ colour: UIColor, dark: Bool) -> CGFloat {
                 let code = try #require(codeBlock("```swift\nlet a = 1\nlet b = 2\nlet c = 3\nlet d = 4\n```"))
                 #expect(code.textFrame.minY == 0, "\(id): no header")
                 #expect(code.frame.height == code.textFrame.height && code.codeOpen == nil, "\(id): four lines are not clamped")
-                #expect(code.textFrame.maxX <= code.frame.width - ChatMetrics.codeCompactTrailing + 0.5, "\(id): clear of Copy")
+                // Copy's room is kept only where it is always drawn over a short card: a touch screen's one- and
+                // two-line cards. Four lines run to the card's own pad, and on the Mac a short card does too. Lines
+                // longer than the card, so the code's width is the room it was given.
+                let line = String(repeating: "let value = compute(input) + ", count: 12)
+                func room(_ block: PlacedBlock) -> CGFloat { block.frame.width - ChatMetrics.codePadH - (block.layoutWidth ?? block.textFrame.width) }
+                let tall = try #require(codeBlock("```swift\n" + Array(repeating: line, count: 4).joined(separator: "\n") + "\n```"))
+                #expect(abs(room(tall) - ChatMetrics.codePadH) < 0.5, "\(id): four lines keep no room for Copy")
+                let short = try #require(codeBlock("```swift\n" + line + "\n```"))
+                #expect(abs(room(short) - (PortalTranscript.onMac ? ChatMetrics.codePadH : ChatMetrics.codeCompactTrailing)) < 0.5,
+                        "\(id): a one-line card keeps Copy's room on a touch screen alone")
                 let long = try #require(codeBlock("```swift\n" + (0..<40).map { "let x\($0) = \($0)" }.joined(separator: "\n") + "\n```"))
                 #expect(long.codeOpen == false && long.textFrame.height == ChatMetrics.codeClamp, "\(id): a long one clamps, as on main")
             }
@@ -196,6 +205,9 @@ private func alpha(_ colour: UIColor, dark: Bool) -> CGFloat {
             let whole = try #require(table(small)), cut = try #require(table(wide))
             #expect(whole.frame.height == whole.textFrame.height, "no footer under a table that shows whole")
             #expect(cut.frame.height > cut.textFrame.height, "Expand stays under a wrapped table")
+            // A last column that reads to the right: on a touch screen the corner control would stand on its head.
+            let figures = try #require(table("| Step | Cost |\n| --- | ---: |\n| Tag build | 12 |"))
+            #expect((figures.frame.height > figures.textFrame.height) == !PortalTranscript.onMac, "the footer stays where the corner is taken")
         }
         try themed(state("github")) {
             let whole = try #require(table(small))

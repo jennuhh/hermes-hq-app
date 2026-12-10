@@ -92,12 +92,17 @@ private let otherStates: [(name: String, state: ThemeState)] =
                 let axis = (CTFontCopyVariation(large as CTFont) as? [NSNumber: NSNumber])?[NSNumber(value: 0x7767_6874)]
                 #expect(axis == nil || axis?.doubleValue == 400, "\(id): wght 400")
                 #expect(CTFontCopyPostScriptName(large as CTFont) as String == "Oswald-Regular", "\(id)")
-                // A bar's title is the panel heading and never past the page title, whatever the text size.
+                // A bar's title is the panel heading and never past the page title, whatever the text size. On the
+                // iPhone and iPad it is that heading as the desktop's 400 px window draws it, 24, and never past 32.
                 let bar = try #require(HQFont.barDisplayTitle(), "\(id)")
-                #expect(bar.pointSize == large.pointSize && MacType.pageTitle.pointSize == bar.pointSize, "\(id): a bar's title is the panel heading")
+                let heading = PortalTranscript.onMac ? HQFont.portalDisplayPanel : HQFont.portalDisplayNarrow
+                let most = PortalTranscript.onMac ? HQFont.portalDisplayPage : HQFont.portalDisplayPanel
+                let own = try #require(HQFont.displayTitle(heading), "\(id)")
+                #expect(bar.pointSize == own.pointSize && MacType.pageTitle.pointSize == bar.pointSize, "\(id): a bar's title is the panel heading")
+                #expect(PortalTranscript.onMac || bar.pointSize < large.pointSize, "\(id): a phone's bar is under the wide window's 32")
                 let huge = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
                 let capped = try #require(HQFont.barDisplayTitle(compatibleWith: huge), "\(id)")
-                #expect(capped.pointSize * PortalTranscript.screen <= HQFont.portalDisplayPage + 0.5, "\(id): never past the page title's 40")
+                #expect(capped.pointSize * PortalTranscript.screen <= most + 0.5, "\(id): never past its cap")
                 #expect(ThemeChrome.titleAttributes(small)[.kern] as? CGFloat == -1 / PortalTranscript.screen, "\(id): -1 px on the screen")
             }
         }
@@ -217,13 +222,6 @@ private let otherStates: [(name: String, state: ThemeState)] =
         }
     }
 
-    @Test func theMacsCardNamesItsModelInEitherMessageBar() {
-        #expect(PortalComposer.namesModel(card: true, mac: true, compactBar: true))
-        #expect(!PortalComposer.namesModel(card: true, mac: false, compactBar: true), "the iPhone's Compact bar keeps it in +")
-        #expect(!PortalComposer.namesModel(card: false, mac: true, compactBar: true), "other looks keep Compact's rule")
-        #expect(PortalComposer.namesModel(card: false, mac: false, compactBar: false))
-    }
-
     /// The card's column in a stage (tokens/space.css:124-129): 960 inside a 16 pt gutter, 640 on the empty chat.
     @Test func theCardKeepsTheDesktopsColumns() {
         #expect(PortalComposer.cardWidth(pane: 732, landing: false) == 700, "the measured stage")
@@ -288,18 +286,22 @@ private let otherStates: [(name: String, state: ThemeState)] =
             chip.portalPill = true
             chip.showsEffort = true
             chip.layoutIfNeeded()
-            #expect(chip.debugLabel.attributedText?.string == "Mock Model Medium")
+            // The lane's one caret stands after its last word: a no-break space and the chevron's attachment.
+            let caret = "\u{00A0}\u{FFFC}"
+            #expect(chip.debugLabel.attributedText?.string == "Mock Model Medium" + caret)
             let font = chip.debugLabel.attributedText?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
             #expect(abs((font?.pointSize ?? 0) - 14 * HQFont.scale) < 0.6)
             #expect(chip.accessibilityValue == "Mock Model, Medium")
             chip.showsEffort = false
             chip.layoutIfNeeded()
-            #expect(chip.debugLabel.attributedText?.string == "Mock Model", "a card under 520 pt")
+            #expect(chip.debugLabel.attributedText?.string == "Mock Model" + caret, "a card under 520 pt: the model's own caret")
+            let mark = chip.debugLabel.attributedText?.attribute(.attachment, at: ("Mock Model" + caret).utf16.count - 1, effectiveRange: nil) as? NSTextAttachment
+            #expect((mark?.image?.size.width ?? 0) > 0, "the caret is drawn")
             // Too narrow for both: the effort goes first, the name stays whole.
             chip.showsEffort = true
             chip.frame.size.width = chip.fullSizeWidth() + 4
             chip.layoutIfNeeded()
-            #expect(chip.debugLabel.attributedText?.string == "Mock Model")
+            #expect(chip.debugLabel.attributedText?.string == "Mock Model" + caret)
         }
     }
 

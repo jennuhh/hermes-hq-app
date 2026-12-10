@@ -139,6 +139,15 @@ nonisolated enum HQPalette {
             && ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) { PortalChrome.plainCards($0.state) }
         return plain ? .clear : stroke.resolvedColor(with: traits)
     }
+    /// A picked card's ring and tick (`ThemeTokens.selectionRing`). [portal] Portal's brand ring is 2.1:1 on its dark
+    /// card, so iOS Increase Contrast puts the readable accent back here, as High Contrast does in the token.
+    static let selectionRing: UIColor = {
+        let ring = ThemedColor.make(\.selectionRing)
+        return UIColor { @Sendable traits in
+            let strong = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+            return (strong ? tintText : ring).resolvedColor(with: traits)
+        }
+    }()
     /// [portal] A row's line under its title and a section's name (`ThemeTokens.detail`, `section`): label 2
     /// everywhere but Portal.
     static let detail = ThemedColor.make(\.detail)
@@ -717,7 +726,7 @@ extension Color {
     static var hqTintFill: Color { themed(\.tintFill) }
     static var hqOnTintFill: Color { themed(\.onTintFill) }
     /// A picked card's ring and tick (`ThemeTokens.selectionRing`): `hqTintText` everywhere but Portal.
-    static var hqSelectionRing: Color { themed(\.selectionRing) }
+    static var hqSelectionRing: Color { Theme.touch(); return Color(uiColor: HQPalette.selectionRing) }
     static var hqTintText: Color { themed(\.tintText) }
     /// [portal] `HQPalette.detail` and `section`: `hqLabel2` everywhere but Portal.
     static var hqDetail: Color { themed(\.detail) }

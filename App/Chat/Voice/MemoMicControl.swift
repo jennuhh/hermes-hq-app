@@ -25,8 +25,7 @@ final class MemoMicControl: UIControl {
     var onDisc = false {
         didSet {
             guard onDisc != oldValue else { return }
-            glyph.image = UIImage(systemName: "mic", withConfiguration: onDisc ? ComposerGlassButton.discConfiguration
-                                                                            : UIImage.SymbolConfiguration(pointSize: MacIdiom.half(20), weight: .regular))
+            glyph.image = micImage
             disc.isHidden = !onDisc || contentHidden
             applyPressed()
             PointerEffects.outlineDidLayout(self)
@@ -39,6 +38,13 @@ final class MemoMicControl: UIControl {
             updateBoxDisc()
             setNeedsLayout()
         }
+    }
+    /// [portal] In the desktop's card the glyph is the desktop's size (`PortalComposer.micShare`).
+    var portalGlyph = false { didSet { if portalGlyph != oldValue { glyph.image = micImage } } }
+    private var micImage: UIImage? {
+        let size = MacIdiom.half(20) * (portalGlyph ? PortalComposer.micShare : 1)
+        return UIImage(systemName: "mic", withConfiguration: onDisc ? ComposerGlassButton.discConfiguration
+                                                                 : UIImage.SymbolConfiguration(pointSize: size, weight: .regular))
     }
     private let boxDisc: UIView = {
         let view = UIView()
@@ -77,7 +83,7 @@ final class MemoMicControl: UIControl {
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: MemoMicControl, _) in
             view.updateBoxDisc()
         }
-        glyph.image = UIImage(systemName: "mic", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(20), weight: .regular))
+        glyph.image = micImage
         glyph.tintColor = ChatPalette.composerGlyph
         glyph.contentMode = .center
         glyph.isUserInteractionEnabled = false

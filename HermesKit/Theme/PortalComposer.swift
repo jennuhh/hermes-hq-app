@@ -33,14 +33,19 @@ nonisolated enum PortalComposer {
 
     /// The card is drawn as the desktop's focused one while it holds focus, and from the start until it first gives
     /// focus up. The desktop's editor takes focus as its chat opens ("its resting landing state",
-    /// portal-composer.css:127-130), so its rest capture is the focused card (desktop-02a and 02c paint the same edge,
-    /// #0D03BB at its blue end over the #171730 card, and the line at ink 24 % in dark, 32 % in light); once focus
+    /// portal-composer.css:127-130), so its rest capture is the focused card (desktop-02a and 02c paint the same edge
+    /// over the #171730 card, and the line at ink 24 % in dark, 32 % in light); once focus
     /// leaves, the edge drops to `edgeRest` and the line to the hairline (:137, :826-834). The app's box opens
     /// without focus (on the iPhone that would raise the keys), so it starts in the landing state and steps down
-    /// the first time focus leaves it. Every other look answers focus alone.
+    /// the first time focus leaves it, and lights again each time its chat is shown (`relights`). Every other look
+    /// answers focus alone.
     static func drawsFocused(_ state: ThemeState, focused: Bool, leftFocus: Bool) -> Bool {
         focused || (state.isPortalDesktop && !leftFocus)
     }
+
+    /// Whether a card whose chat comes back on screen forgets that focus once left it: the desktop relights the card
+    /// on each chat open (portal-composer.css:127-130). Not while the words hold focus, which light it anyway.
+    static func relights(leftFocus: Bool, focused: Bool) -> Bool { leftFocus && !focused }
 
     /// The edge's opacity for the composer's state. The pointer over the composer is not one of the desktop's states
     /// (it has no `:hover` rule for the edge), so it is not a parameter here. The desktop's third state, 1 while a file
@@ -103,6 +108,37 @@ nonisolated extension PortalComposer {
     static let effortInk: Double = 0.72
     /// Under this card width the effort steps out of the lane and the name stays (portal-composer.css:1607-1611).
     static let effortMinCard: CGFloat = 520
+    // MARK: The card's glyphs (read from desktop-02a/02c-composer-*.png at 2x, beside round3/hq-mac-03 and -11)
+
+    /// The mic is a 14 px glyph (portal-composer.css:1111-1113; its ink is 10 × 12 px in desktop-02a), where the
+    /// app's 16 pt symbol drew 11 × 17: the app's size times this.
+    static let micShare: CGFloat = 14.0 / 16.0
+    /// Send's arrow is the desktop's `arrow-up` at 1rem (app/chat/composer/portal/portal-actions.tsx:123): 10 × 11 px
+    /// in desktop-02c, a solid head 5 px tall over a 1.25 px stem. The app's stroked arrow drew 7 × 8.
+    static let arrowSize = CGSize(width: 10, height: 11)
+    static let arrowHead: CGFloat = 5
+    static let arrowStem: CGFloat = 1.25
+    /// The arrow in a square `side` wide, `unit` window points to a desktop pixel: the head's apex, its two base
+    /// corners, and the stem's rectangle under it.
+    static func arrow(side: CGFloat, unit: CGFloat) -> (apex: CGPoint, left: CGPoint, right: CGPoint, stem: CGRect) {
+        let w = arrowSize.width * unit, h = arrowSize.height * unit, head = arrowHead * unit, stem = arrowStem * unit
+        let x = (side - w) / 2, y = (side - h) / 2
+        return (CGPoint(x: side / 2, y: y), CGPoint(x: x, y: y + head), CGPoint(x: x + w, y: y + head),
+                CGRect(x: (side - stem) / 2, y: y + head, width: stem, height: h - head))
+    }
+    /// One caret a lane, after its last word and 6 px from it (`gap: 6px`, portal-composer.css:1130, :1192-1196):
+    /// the effort's, a 10 px glyph at half its word's ink (app/chat/composer/reasoning-pill.tsx:86; measured ink
+    /// 36 %), or the model's own where no effort shows, 14 px at 70 % of its word's (model-pill.tsx:275).
+    static let caretGap: CGFloat = 6
+    static func caret(effort: Bool) -> (box: CGFloat, ink: Double) {
+        effort ? (10, effortInk * 0.5) : (14, modelInk * 0.7)
+    }
+    /// The mic stays in the card while words are typed, as the desktop's does (desktop-02c): there it dictates into
+    /// them, so it shows only where the chat can (`canDictate`) and nothing else has the mic's place.
+    static func keepsMic(card: Bool, canDictate: Bool, micShown: Bool, busy: Bool) -> Bool {
+        card && canDictate && !micShown && !busy
+    }
+
     /// Talk and Stop: `--portal-composer-cta-fill`, the ink at 90 % (tokens/color.css:36; portal-composer.css:1224;
     /// measured #f2f2f2 @0.9 in dark, #171719 @0.9 in light), under the card's own fill as the glyph (color.css:37).
     static let ctaFill: Double = 0.9
@@ -118,6 +154,9 @@ nonisolated extension PortalComposer {
     static func cardWidth(pane: CGFloat, landing: Bool) -> CGFloat {
         max(0, min(landing ? landingColumn : conversationColumn, pane - 2 * columnGutter))
     }
+    /// What stands over the docked card keeps 16 px clear of it: the run the stage gives way over
+    /// (`--portal-composer-dock-fade`, 1rem, app/chat/stage.css:26-34; measurements :201).
+    static let dockClear: CGFloat = 16
     /// On the empty chat the card's middle stands this far above the stage's (`top: calc(50% - 0.9375rem)`,
     /// app/chat/stage.css:65), in a stage at least 34rem tall (:62).
     static let landingRise: CGFloat = 15

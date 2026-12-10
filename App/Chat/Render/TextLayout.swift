@@ -202,7 +202,8 @@ nonisolated final class ChatLayoutManager: NSLayoutManager, @unchecked Sendable 
             var corners: UIRectCorner = []
             if part.location == run.location { corners.formUnion([.topLeft, .bottomLeft]) }
             if NSMaxRange(part) == NSMaxRange(run) { corners.formUnion([.topRight, .bottomRight]) }
-            let radius = min(6, box.height / 2)
+            // [portal] The desktop's 3 px corner at its code's size (`PortalTranscript.chipRadius`), not a capsule's.
+            let radius = ThemeTable.portalDesktop ? PortalTranscript.chipRadius(codeSize: font.pointSize) : min(6, box.height / 2)
             UIBezierPath(roundedRect: box, byRoundingCorners: corners, cornerRadii: CGSize(width: radius, height: radius)).fill()
         }
     }
@@ -1265,7 +1266,8 @@ nonisolated enum TextLayout {
                     fullWidth = true
                     y += h
                 } else {
-                    let indent: CGFloat = dp(12)
+                    // [portal] The desktop's 2 px rule and 12 px after it (`PortalTranscript.quoteLead`).
+                    let indent: CGFloat = ThemeTable.portalDesktop ? PortalTranscript.quoteLead(bodySize: style.body.pointSize) : dp(12)
                     let laid = pieces(s, width: blockMax - indent, keep: keep)
                     let w = laid.width + indent
                     placed.append(PlacedBlock(block: block, frame: CGRect(x: 0, y: y, width: w, height: laid.height),
@@ -1291,7 +1293,9 @@ nonisolated enum TextLayout {
                 let portal = ChatMetrics.portalBlocks
                 let compact = (portal || label == nil) && lines < 3
                 let strip = compact || portal ? 0 : ChatMetrics.codeStrip
-                let trailing = compact || portal ? ChatMetrics.codeCompactTrailing : ChatMetrics.codePadH
+                // [portal] Copy's room only where it is always drawn over a short card (`codeKeepsCopyRoom`).
+                let copyRoom = portal ? PortalTranscript.codeKeepsCopyRoom(compact: compact) : compact
+                let trailing = copyRoom ? ChatMetrics.codeCompactTrailing : ChatMetrics.codePadH
                 let textWidth = blockMax - ChatMetrics.codePadH - trailing
                 let codeWidth: CGFloat? = ChatRenderOptions.codeBlocksWrap ? textWidth : nil
                 var laid = pieces(s, width: codeWidth, keep: keep)
@@ -1336,8 +1340,10 @@ nonisolated enum TextLayout {
                 // "meshed together with the text"). Every table has it, so it never comes and goes.
                 // [portal] As wide as the words (the desktop's `w-full` table; measured 660 in the 660 pt column).
                 let fill: CGFloat? = ChatMetrics.portalBlocks ? maxText : nil
-                // The grid measured ahead has no fill (the words' width was not settled yet), so Portal lays it again.
-                let laid = (fill == nil ? measuredTables[i] : nil)
+                // The grid measured ahead has no fill (the words' width was not settled yet), so Portal lays it again,
+                // unless it is already as wide as the words (`PortalTranscript.reusesMeasured`).
+                let measured = measuredTables[i].flatMap { PortalTranscript.reusesMeasured(width: $0.grid.size.width, fill: fill) ? $0 : nil }
+                let laid = measured
                     ?? tableGrid(table, style: style, keep: keep, minWidth: ChatMetrics.tableStripMinWidth, fit: maxTable, fill: fill)
                 let size = laid.grid.size
                 let w = min(maxTable, size.width)
@@ -1345,7 +1351,10 @@ nonisolated enum TextLayout {
                 // Expand stay only where the table does not show whole here: it runs on sideways past the card, or
                 // a column was narrowed and its cells wrap.
                 let whole = size.width <= w + 0.5 && !laid.pieces.contains { $0.wrap != nil }
-                let footer = fill != nil && whole ? 0 : ChatMetrics.tableFooter(style)
+                // Its Expand then stands in the head's corner (`PortalTranscript.tableExpand`, `BlockView`).
+                let lastTrailing = table.columnCount > 0 && table.alignment(table.columnCount - 1) == .right
+                let corner = fill != nil && PortalTranscript.tableExpand(whole: whole, lastColumnTrailing: lastTrailing) == .corner
+                let footer = corner ? 0 : ChatMetrics.tableFooter(style)
                 if w > maxText { maxBubble = max(maxBubble, w + 2 * padH) }
                 placed.append(PlacedBlock(block: block, frame: CGRect(x: 0, y: y, width: w, height: size.height + footer),
                                           textFrame: CGRect(x: 0, y: 0, width: w, height: size.height),

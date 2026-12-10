@@ -578,9 +578,21 @@ nonisolated private struct BlockBuilder {
             if ordered { return "\(start + offset)." }
             return ["•", "◦", "▪︎"][min(depth, 2)]
         }
-        let widest = Set(markers).map { ceil(($0 as NSString).size(withAttributes: [.font: style.body]).width) }.max() ?? 0
-        let indent = max(style.listIndent, widest + (style.body.pointSize * 0.35).rounded())
+        // [portal] The desktop's list: bullets and numbers at 0.85 of the words, ending a set gap short of them, and
+        // the words 20 px in at 14 px text (`PortalTranscript.listLead`, `listMarkerShare`, `listMarkerGap`). A ticked
+        // box keeps the words' size.
+        let portal = ThemeTable.portalDesktop
+        let boxes = items.contains { $0.checkbox != nil }
+        // Mona Sans is made again at the size, so its weight axis is kept (as `ChatStyle`'s chat font).
+        let markerFont = portal && !boxes ? HQFont.face(ofSize: (style.body.pointSize * PortalTranscript.listMarkerShare * 2).rounded() / 2, weight: .regular)
+                                          : style.body
+        func markerWidth(_ marker: String) -> CGFloat { ceil((marker as NSString).size(withAttributes: [.font: markerFont]).width) }
+        let widest = Set(markers).map(markerWidth).max() ?? 0
+        let markerGap = portal ? PortalTranscript.listMarkerGap(bodySize: style.body.pointSize) : (style.body.pointSize * 0.35).rounded()
+        let indent = max(portal ? PortalTranscript.listLead(bodySize: style.body.pointSize) : style.listIndent, widest + markerGap)
         let head = leading + indent
+        /// Where an item's marker starts: the list's edge, [portal] or so that it ends `markerGap` short of the words.
+        func markerLead(_ marker: String) -> CGFloat { portal ? max(leading, head - markerGap - markerWidth(marker)) : leading }
         var first = true
         for (item, marker) in zip(items, markers) {
             var firstPara = true
@@ -598,25 +610,25 @@ nonisolated private struct BlockBuilder {
                     let gap: CGFloat = (first && firstPara) ? gapBefore(depth == 0 ? style.paragraphGap : 4) : itemGap
                     if firstPara {
                         let line = NSMutableAttributedString(string: marker + "\t", attributes: [
-                            .font: style.body, .foregroundColor: theme.marker,
+                            .font: markerFont, .foregroundColor: theme.marker,
                         ])
                         line.append(content)
                         appendParagraph(line, font: style.body, lineHeight: style.bodyLineHeight, before: gap,
-                                        headIndent: head, firstIndent: leading, tabStop: head)
+                                        headIndent: head, firstIndent: markerLead(marker), tabStop: head)
                     } else {
                         appendParagraph(content, font: style.body, lineHeight: style.bodyLineHeight, before: gap,
                                         headIndent: head, firstIndent: head)
                     }
                     firstPara = false
                 case let sub as UnorderedList:
-                    if firstPara { appendEmptyMarker(marker, leading: leading, head: head); firstPara = false }
+                    if firstPara { appendEmptyMarker(marker, font: markerFont, leading: markerLead(marker), head: head); firstPara = false }
                     appendList(sub, ordered: false, start: 1, depth: depth + 1, leading: head)
                 case let sub as OrderedList:
-                    if firstPara { appendEmptyMarker(marker, leading: leading, head: head); firstPara = false }
+                    if firstPara { appendEmptyMarker(marker, font: markerFont, leading: markerLead(marker), head: head); firstPara = false }
                     appendList(sub, ordered: true, start: Int(sub.startIndex), depth: depth + 1, leading: head)
                 default:
                     // A code block or quote inside a list item: a block of its own, set in under the item's text.
-                    if firstPara { appendEmptyMarker(marker, leading: leading, head: head) }
+                    if firstPara { appendEmptyMarker(marker, font: markerFont, leading: markerLead(marker), head: head) }
                     let at = out.count
                     block(child)
                     for index in at..<out.count {
@@ -628,18 +640,28 @@ nonisolated private struct BlockBuilder {
                     firstPara = false
                 }
             }
-            if firstPara { appendEmptyMarker(marker, leading: leading, head: head) }
+            if firstPara { appendEmptyMarker(marker, font: markerFont, leading: markerLead(marker), head: head) }
             first = false
         }
     }
 
-    private mutating func appendEmptyMarker(_ marker: String, leading: CGFloat, head: CGFloat) {
-        let line = NSAttributedString(string: marker, attributes: [.font: style.body, .foregroundColor: theme.marker])
+    private mutating func appendEmptyMarker(_ marker: String, font: UIFont, leading: CGFloat, head: CGFloat) {
+        let line = NSAttributedString(string: marker, attributes: [.font: font, .foregroundColor: theme.marker])
         appendParagraph(line, font: style.body, lineHeight: style.bodyLineHeight, before: gapBefore(4),
                         headIndent: head, firstIndent: leading)
     }
 
     // MARK: Quotes, code, tables
+
+    /// [portal] A quote mark's attributes: its neighbour's paragraph and line, in the quote's own face and ink (the
+    /// neighbour may be a link or inline code).
+    private func quoteMarkAttributes(_ text: NSAttributedString, at index: Int) -> [NSAttributedString.Key: Any] {
+        var attrs: [NSAttributedString.Key: Any] = [.font: style.body, .foregroundColor: theme.secondary]
+        for key in [NSAttributedString.Key.paragraphStyle, .baselineOffset] {
+            if let value = text.attribute(key, at: index, effectiveRange: nil) { attrs[key] = value }
+        }
+        return attrs
+    }
 
     private mutating func appendQuote(_ quote: BlockQuote) {
         var inner = BlockBuilder(style: style, theme: theme)
@@ -700,6 +722,11 @@ nonisolated private struct BlockBuilder {
             }
         }
         if joined.length == 0 && alert == nil { return }
+        // [portal] The desktop draws a quote's marks round its words (`PortalTranscript.quoteOpen`).
+        if alert == nil, ThemeTable.portalDesktop, joined.length > 0 {
+            joined.insert(NSAttributedString(string: PortalTranscript.quoteOpen, attributes: quoteMarkAttributes(joined, at: 0)), at: 0)
+            joined.append(NSAttributedString(string: PortalTranscript.quoteClose, attributes: quoteMarkAttributes(joined, at: joined.length - 1)))
+        }
         out.append(.quote(joined, alert: alert))
     }
 
@@ -978,14 +1005,32 @@ nonisolated private struct BlockBuilder {
                 linked.link = FileLinks.url(path)   // a file the bot names: tapping opens it in Files
             }
             var attrs = attributes(linked)
-            attrs[.font] = ctx.codeSize.map { style.inlineCode.withSize($0) } ?? style.inlineCode
+            let codeFont = ctx.codeSize.map { style.inlineCode.withSize($0) } ?? style.inlineCode
+            attrs[.font] = codeFont
             attrs[.backgroundColor] = theme.inlineCodeFill
             attrs[.inlineCodeBox] = true
             // Code reads left to right even inside a right-to-left sentence (spec 03 §9.5 "forced LTR").
             attrs[.writingDirection] = [NSWritingDirection.leftToRight.rawValue | NSWritingDirectionFormatType.embedding.rawValue]
             if linked.link == nil { attrs[.chatCopy] = c.code }
             // Narrow no-break spaces pad the box without letting a line break between the padding and the code.
-            out.append(NSAttributedString(string: "\u{202F}" + InlineCodeText.display(c.code) + "\u{202F}", attributes: attrs))
+            let pad = "\u{202F}"
+            var padAttrs = attrs
+            if ThemeTable.portalDesktop {
+                // [portal] The desktop's chip (`PortalTranscript.chipPad`): each pad is tightened to 4 px of the
+                // code's size, where a monospaced space's whole advance left a gap before the next full stop. A
+                // reply's takes the code card's fill and the desktop's own ink.
+                if theme.variant == 0 {
+                    attrs[.backgroundColor] = ChatPalette.codeFill
+                    if linked.link == nil { attrs[.foregroundColor] = ChatPalette.portalInlineCode }
+                    padAttrs = attrs
+                }
+                let advance = ceil((pad as NSString).size(withAttributes: [.font: codeFont]).width * 100) / 100
+                padAttrs[.kern] = PortalTranscript.chipKern(advance: advance, codeSize: codeFont.pointSize)
+            }
+            let chip = NSMutableAttributedString(string: pad, attributes: padAttrs)
+            chip.append(NSAttributedString(string: InlineCodeText.display(c.code), attributes: attrs))
+            chip.append(NSAttributedString(string: pad, attributes: padAttrs))
+            out.append(chip)
         case let e as Emphasis:
             var c = ctx; c.italic = true
             for child in e.children { inline(child, c, into: out) }

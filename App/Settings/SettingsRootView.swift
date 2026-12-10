@@ -1970,15 +1970,26 @@ struct NavRow: View {
         Button(action: action) {
             let stacked = typeSize >= .xxxLarge && value != nil
             let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(4))) : AnyLayout(HStackLayout(spacing: dp(12)))
+            // [portal] Mona Sans is wider and the desktop's card pads 24 px a side, so on an iPhone a long title broke
+            // onto two lines beside its value ("Sounds & Haptics"). In Portal the title keeps its line and the value
+            // gives way: one line, a little smaller, then cut.
+            let titleFirst = ThemeTable.portalDesktop && !stacked
             layout {
-                if let systemImage {
-                    SettingsRowLabel(title: title, systemImage: systemImage)
-                } else {
-                    Text(title).foregroundStyle(Color.hqLabel)
+                Group {
+                    if let systemImage {
+                        SettingsRowLabel(title: title, systemImage: systemImage)
+                    } else {
+                        Text(title).foregroundStyle(Color.hqLabel)
+                    }
                 }
+                .layoutPriority(titleFirst ? 1 : 0)
                 if !stacked { Spacer(minLength: 16) }
                 HStack(spacing: dp(4)) {
-                    if let value { Text(value).foregroundStyle(valueIsIssue ? Color.hqRed : Color.hqLabel2).multilineTextAlignment(.trailing) }
+                    if let value {
+                        Text(value).foregroundStyle(valueIsIssue ? Color.hqRed : Color.hqLabel2).multilineTextAlignment(.trailing)
+                            .lineLimit(titleFirst ? 1 : nil)
+                            .minimumScaleFactor(titleFirst ? 0.85 : 1)
+                    }
                     // [mac] Stress test 2026-10-28 #51: no chevron on the Mac, on the root's source list and every page alike.
                     SettingsChevron()
                 }

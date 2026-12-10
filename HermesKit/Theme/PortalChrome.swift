@@ -128,6 +128,11 @@ nonisolated extension PortalChrome {
     /// A row's name at rest and chosen: ink 72 % and 90 % (`--portal-nav-ink`, `--portal-nav-ink-active`,
     /// color.css:354-355; measured :33-35). Full ink under High Contrast.
     static func navInk(active: Bool, contrast: Bool) -> CGFloat { contrast ? 1 : active ? 0.90 : 0.72 }
+    /// A rail item's and a session row's name: 14 px, weight 500 at rest and 600 chosen (measured, :33-37, :59-63).
+    static let rowSize: CGFloat = 14
+    /// A session row at rest: ink 60 % in dark and 64 % in light for its title and its time, the full ink when it
+    /// is the open one (measured, :59-65, :350-356). Full ink under High Contrast. Its corner is `navRadius`.
+    static func sessionInk(active: Bool, dark: Bool, contrast: Bool) -> CGFloat { contrast || active ? 1 : dark ? 0.60 : 0.64 }
     /// A group's name: ink 60 % in dark and 64 % in light (measured "Agents", :44, :335).
     static func groupInk(dark: Bool) -> CGFloat { dark ? 0.60 : 0.64 }
     /// A chosen row's pill: ink 10 % (`--portal-nav-fill-selected`, color.css:358) with a 6 px corner (measured

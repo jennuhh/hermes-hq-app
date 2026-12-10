@@ -107,6 +107,16 @@ nonisolated enum ChatPalette {
     /// Plain code foreground: the GitHub themes' default foreground (spec 06 §2.6, light #1F2328 / dark ≈#A1ABB5).
     static let codeText = ThemedColor.make(\.codeText)
     static let inlineCodeFill = fill3
+    /// [portal] A reply's inline code as the desktop's: its ink (`PortalTranscript.inlineCodeInk`) on the code card's
+    /// own fill, ink 5 % in dark and 2 % in light (measurements :75-76, :366-367). Under High Contrast or the
+    /// system's Increase Contrast, and in every other look, the reply's own ink on `inlineCodeFill`.
+    static let portalInlineCode = UIColor { @Sendable traits in
+        let plain = ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) { PortalTranscript.plainBlocks($0.state) }
+        guard plain, traits.accessibilityContrast != .high, !HQAccessibility.overrides.contrast else {
+            return replyText.resolvedColor(with: traits)
+        }
+        return PortalTranscript.inlineCodeInk(dark: traits.userInterfaceStyle == .dark).uiColor
+    }
     static let red = ThemedColor.make(\.red)
     static let alertRed = ThemedColor.make(\.alertRed)
     static let green = ThemedColor.make(\.green)
@@ -295,7 +305,9 @@ nonisolated enum ChatMetrics {
     // [desktoplook] Over the keys the Desktop Look's box (drawn 4 pt outside the row, 3 pt below it) lines up with the
     // keyboard's keys, 7 pt in, and keeps 11 pt clear of the keyboard's round top (owner 2026-10-20: the box sat on the
     // curve and its corners clashed with the keyboard's).
-    @MainActor static var composerSideUp: CGFloat { Theme.boxComposer ? 11 : 8 }
+    /// [portal] The desktop's card keeps its column's 16 px gutter whatever holds focus (`PortalComposer.columnGutter`;
+    /// measurements :197), so over the keys it stays as wide as at rest: from 20 to 11 it grew 18 pt as the keys rose.
+    @MainActor static var composerSideUp: CGFloat { ThemeTable.portalCard ? composerSideDown : Theme.boxComposer ? 11 : 8 }
     /// [mac] Exact Sand 16 pt margin above the window's foot.
     static let composerBottomDown: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 16 : 21) : 29
     @MainActor static var composerBottomUp: CGFloat { Theme.boxComposer ? 14 : 8 }

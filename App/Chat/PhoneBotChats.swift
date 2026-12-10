@@ -11,7 +11,7 @@ import UIKit
         let navigation = MenusSheet.wrap(list, title: "Chats with \(name)", closeWord: .done)
         // Unlike a picker this is a list to browse: Done explicitly closes it.
         list.navigationItem.leftBarButtonItem = nil
-        let done = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak list] _ in
+        let done = UIBarButtonItem.hqDone(action: UIAction { [weak list] _ in
             guard let list else { return }
             MenusSheet.close(list) {}
         })

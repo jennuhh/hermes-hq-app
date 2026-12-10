@@ -38,6 +38,18 @@ enum ThemeChrome {
         return [.font: font, .kern: HQFont.portalDisplayKern]
     }
 
+    /// [portal] The line a Mac place's display title is set on (`MacPlaceTitle`). The face's own line is taller than
+    /// the bar holds its label, which cut its foot off and with it a "p" or a "g" (round 4 capture: "Appearance" read "Abbearance").
+    /// Capped at the capitals plus the descenders, the line fits and keeps its foot; what goes is the face's empty
+    /// headroom. nil for any other font.
+    static func titleLine(_ font: UIFont) -> NSParagraphStyle? {
+        guard font.familyName == HQFont.portalDisplayFamily else { return nil }
+        let style = NSMutableParagraphStyle()
+        style.maximumLineHeight = (font.capHeight - font.descender).rounded(.up) + 2
+        style.lineBreakMode = .byTruncatingTail
+        return style
+    }
+
     static func solidBar(solid: Bool = false, frosted: Bool = false) -> UINavigationBarAppearance {
         let appearance = UINavigationBarAppearance()
         if solid {

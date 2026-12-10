@@ -150,10 +150,16 @@ final class ComposerGlassButton: UIVisualEffectView {
         if ComposerView.oneBox { PointerEffects.press(self, down) }
     }
 
+    /// [portal] A bare glyph's size over the mic's 20 pt (the card's Dictate: `PortalComposer.micShare`); 1: the
+    /// bar's shared `glyphConfiguration`.
+    var glyphShare: CGFloat = 1 { didSet { if glyphShare != oldValue { recolor() } } }
+
     private func recolor() {
         pressedCircle.backgroundColor = ChatPalette.fill3
         glyph.tintColor = tintOverride ?? (showsDisc ? ChatPalette.label : ChatPalette.composerGlyph)
-        glyph.image = UIImage(systemName: symbol, withConfiguration: showsDisc ? Self.discConfiguration : Self.glyphConfiguration)
+        let bare = glyphShare == 1 ? Self.glyphConfiguration
+                                   : UIImage.SymbolConfiguration(pointSize: MacIdiom.half(20) * glyphShare, weight: .regular)
+        glyph.image = UIImage(systemName: symbol, withConfiguration: showsDisc ? Self.discConfiguration : bare)
     }
 
     @objc private func tapped() {

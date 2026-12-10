@@ -167,14 +167,41 @@ final class ModelChip: UIControl {
         let ink = ChatPalette.label.resolvedColor(with: traitCollection)
         let nameInk = isSelected ? ChatPalette.tint.resolvedColor(with: traitCollection) : ink.withAlphaComponent(PortalComposer.modelInk)
         let words = NSMutableAttributedString(string: name, attributes: [.font: font, .foregroundColor: nameInk])
-        guard let effort else { return words }
+        guard let effort else {
+            words.append(caret(effort: false, font: font, ink: ink))
+            return words
+        }
         // 18 pt between the two, as between the desktop's pills' words (6 + 2 + 10, portal-composer.css:1089, :1129).
         let gap = max(0, ChatMetrics.portalPoints(18) - ceil((" " as NSString).size(withAttributes: [.font: font]).width))
         words.append(NSAttributedString(string: " ", attributes: [.font: font, .kern: gap]))
         // The pills are Medium; only the model's own label is 600 (portal-composer.css:1135; measurements :100).
         let quiet = HQFont.system(ofSize: font.pointSize, weight: .medium)
         words.append(NSAttributedString(string: effort, attributes: [.font: quiet, .foregroundColor: ink.withAlphaComponent(PortalComposer.effortInk)]))
+        words.append(caret(effort: true, font: font, ink: ink))
         return words
+    }
+
+    /// [portal] The lane's one caret after its last word (`PortalComposer.caret`): the chip opens the model panel,
+    /// which holds the effort, so it is a menu's trigger as the desktop's pills are. The symbol's point size is 0.7
+    /// of the desktop's glyph box: its chevron's ink is 0.6 of the box (6 px in the 10 px one, desktop-02a) and the
+    /// symbol's 0.86 of its size.
+    private func caret(effort: Bool, font: UIFont, ink: UIColor) -> NSAttributedString {
+        let spec = PortalComposer.caret(effort: effort)
+        let config = UIImage.SymbolConfiguration(pointSize: ChatMetrics.portalPoints(spec.box) * 0.7, weight: .medium)
+        guard let image = UIImage(systemName: "chevron.down", withConfiguration: config)?
+            .withTintColor(ink.withAlphaComponent(spec.ink), renderingMode: .alwaysOriginal) else { return NSAttributedString() }
+        let out = NSMutableAttributedString()
+        // A no-break space, so the caret never wraps away from its word.
+        let space = "\u{00A0}"
+        let gap = max(0, ChatMetrics.portalPoints(PortalComposer.caretGap) - ceil((space as NSString).size(withAttributes: [.font: font]).width))
+        out.append(NSAttributedString(string: space, attributes: [.font: font, .kern: gap]))
+        let mark = NSTextAttachment()
+        mark.image = image
+        mark.bounds = CGRect(x: 0, y: ((font.xHeight - image.size.height) / 2).rounded(), width: image.size.width, height: image.size.height)
+        let drawn = NSMutableAttributedString(attachment: mark)
+        drawn.addAttribute(.font, value: font, range: NSRange(location: 0, length: drawn.length))
+        out.append(drawn)
+        return out
     }
 
     #if DEBUG

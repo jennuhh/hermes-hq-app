@@ -535,7 +535,13 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     let dictateButton = ComposerGlassButton(symbol: "mic", label: "Dictate", identifier: "composer.dictate")
     var onDictate: (() -> Void)? { didSet { dictateButton.onTap = onDictate; setNeedsLayout() } }
     private var dictateShown: Bool {
-        barAcceptsDictate && onDictate != nil && !micShown && !dictating && !memoActive && isEnabled
+        (barAcceptsDictate && onDictate != nil && !micShown && !dictating && !memoActive && isEnabled) || cardDictateShown
+    }
+    /// [portal] In the desktop's card the mic stays while words are typed (`PortalComposer.keepsMic`), as Dictate:
+    /// the Voice Memo mic still shows only on an empty box (spec 1x-voice V5).
+    private var cardDictateShown: Bool {
+        PortalComposer.keepsMic(card: Self.portalCard, canDictate: onDictate != nil && micAvailable && isEnabled, micShown: micShown,
+                                busy: dictating || memoActive || memoChip != nil || recorderContent != nil || editingQueued)
     }
     /// [composer-expand] The model's name ("Opus 5.5") on a 36 pt glass capsule like the + disc (Classic mode only;
     /// in Compact mode the model selector lives inside the + sheet).
@@ -745,7 +751,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
         placeholderLabel.text = placeholder
         placeholderLabel.font = textView.font
-        placeholderLabel.textColor = ChatPalette.label2   // [chat-refine] Owner chose the stronger hint, in both appearances.
+        placeholderLabel.textColor = placeholderInk
         // One line, clipped (spec 06 §4.3); at the largest sizes it shrinks a little before it clips.
         placeholderLabel.adjustsFontSizeToFitWidth = true
         placeholderLabel.minimumScaleFactor = 0.7
@@ -833,6 +839,11 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     /// [portal] The text has held focus and given it up (`PortalComposer.drawsFocused`).
     private var leftFocus = false
+
+    /// [chat-refine] Owner chose the stronger hint, in both appearances. [portal] The desktop's card sets its own:
+    /// ink 64 % in dark and 72 % in light (`--portal-composer-prompt-ink`; measurements :97, :388), the look's
+    /// tertiary ink.
+    private var placeholderInk: UIColor { Self.portalCard ? ChatPalette.label3 : ChatPalette.label2 }
 
     /// The one box's line for its state: at rest, under the pointer (Mac), typing.
     private func restrokeBox() {
@@ -1068,9 +1079,16 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         // [composer-expand] Dictate stands where the mic stood, on a disc the mic's size.
         let dictate = dictateShown
         if dictateButton.isHidden == dictate { dictateButton.isHidden = !dictate }
+        // [portal] In the card it is the mic's own glyph in the mic's place, with no disc; the card's mic is the
+        // desktop's size and its placeholder the desktop's ink.
+        if dictateButton.showsDisc == card { dictateButton.showsDisc = !card }
+        dictateButton.glyphShare = card ? PortalComposer.micShare : 1
+        mic.portalGlyph = card
+        if placeholderLabel.textColor != placeholderInk { placeholderLabel.textColor = placeholderInk }
         if dictate {
             let half = c / 2
-            dictateButton.frame = CGRect(x: primaryButton.frame.minX - barScaled(22) - half, y: primaryButton.frame.midY - half, width: c, height: c)
+            dictateButton.frame = card ? CGRect(x: micCenter.x - half, y: micCenter.y - half, width: c, height: c)
+                : CGRect(x: primaryButton.frame.minX - barScaled(22) - half, y: primaryButton.frame.midY - half, width: c, height: c)
         }
         // [composer-expand] The model chip sits centred in the room between ☰'s disc and the next disc (the mic,
         // Dictate, or Send when neither stands there), at least 8 pt from each, so the gaps either side are the same.
@@ -1086,7 +1104,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             // from the circle, against 13 from the mic's glyph.
             let circleHalf = Self.macPlainBox ? MacMessageBox.circle / 2
                 : card ? ChatMetrics.portalPoints(PortalComposer.controlSide) / 2 : dp(14)   // [portal] its 36 pt circle
-            let end = (micShown ? micCenter.x - dp(12) : p.midX - circleHalf) - dp(8)
+            let end = (micShown || cardDictateShown ? micCenter.x - dp(12) : p.midX - circleHalf) - dp(8)
             let h = Self.macChipHeight
             modelChip.frame = CGRect(x: (end - macChip).rounded(), y: (p.midY - h / 2).rounded(), width: macChip, height: h)
         } else if chipShown, let last = leadingViews.last {
@@ -1193,7 +1211,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// The box takes the look's own colours.
     static var oneBox: Bool { Theme.boxComposer || DeviceWord.isMac }
     /// [portal] That box drawn as the redesigned desktop app's composer card (`PortalComposer.drawsCard`): 54 pt at one
-    /// line, +, the words from 52 pt, the model's name, the mic and a 36 pt round button 8 pt from its end.
+    /// line, +, the words from 48 pt, the model's name, the mic and a 36 pt round button 8 pt from its end.
     static var portalCard: Bool { ThemeTable.portalCard }
 
     /// `points` at the iPhone's 44 pt bar, scaled to this bar's height (the Mac's is 54).
@@ -1398,7 +1416,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     /// [desktoplook] VOICE: the text view's trailing inset grows while the mic shows.
     private var micInset: CGFloat {
-        guard micShown else { return 0 }
+        guard micShown || cardDictateShown else { return 0 }   // [portal] the card's mic stays while words are typed
         if Self.portalCard {
             // [portal] Clear of the mic's 36 pt button, which stands 2 pt before the 36 pt circle (`micCenter`).
             let reach = ChatMetrics.portalPoints(1.5 * PortalComposer.controlSide + PortalComposer.controlGap)
@@ -1501,6 +1519,11 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        // [portal] The card lights again each time its chat is shown (`PortalComposer.relights`).
+        if window != nil, PortalComposer.relights(leftFocus: leftFocus, focused: textView.isFirstResponder) {
+            leftFocus = false
+            restrokeBox()
+        }
         setNeedsLayout()
     }
 
@@ -2473,6 +2496,8 @@ final class PrimaryButton: UIControl {
         }
     }
 
+    /// [portal] The arrow last laid out is the desktop's filled one, not the stroked path.
+    private var filledArrow = false
     private enum Shape { case arrow, square, bars, check }
     private static func shape(_ kind: ComposerView.Primary) -> Shape {
         switch kind {
@@ -2568,6 +2593,7 @@ final class PrimaryButton: UIControl {
         let desk = ComposerView.oneBox
         let macTalk = ComposerView.macPlainBox
         symbol.isHidden = kind != .talk
+        filledArrow = false
         if kind == .talk {
             glyph.path = nil
             let deskMac = desk && !macTalk && DeviceWord.isMac
@@ -2593,6 +2619,16 @@ final class PrimaryButton: UIControl {
             var t = CGAffineTransform(translationX: (s - glyphSize) / 2, y: (s - glyphSize) / 2).scaledBy(x: scale, y: scale)
             glyph.path = Self.checkGlyphBasePath.copy(using: &t)
             glyph.lineWidth = 2.6 * scale
+        } else if ComposerView.portalCard {
+            // [portal] The desktop's arrow, filled: a solid head on a thin stem (`PortalComposer.arrow`).
+            let arrow = PortalComposer.arrow(side: s, unit: ChatMetrics.portalPoints(100) / 100)
+            let path = CGMutablePath()
+            path.addLines(between: [arrow.apex, arrow.right, arrow.left])
+            path.closeSubpath()
+            path.addRect(arrow.stem)
+            glyph.path = path
+            glyph.lineWidth = 0
+            filledArrow = true
         } else {
             // A 20 pt arrow (15 in the look): the 24-unit path at stroke 2.6, scaled to it.
             let glyphSize: CGFloat = desk ? dp(15) : dp(20), scale = glyphSize / 24
@@ -2664,8 +2700,9 @@ final class PrimaryButton: UIControl {
             // the high-contrast ink below, as the desktop's.
             let fill = ChatPalette.tintFill.resolvedColor(with: t)
             circle.fillColor = (kind == .disabled ? fill.withAlphaComponent(PortalComposer.disabledOpacity) : fill).cgColor
-            glyph.fillColor = nil
-            glyph.strokeColor = ChatPalette.onTintFill.resolvedColor(with: t).cgColor
+            let ink = ChatPalette.onTintFill.resolvedColor(with: t).cgColor
+            glyph.fillColor = filledArrow ? ink : nil
+            glyph.strokeColor = filledArrow ? nil : ink
             CATransaction.commit()
             return
         }

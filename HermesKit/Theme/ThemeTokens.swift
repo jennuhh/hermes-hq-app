@@ -94,8 +94,9 @@ nonisolated struct ThemeTokens: Sendable, Hashable {
     var onTintFill: RGBA { onBrandFill ?? onTint }
     /// A picked card's ring (a theme, a look, a background): the readable accent, [portal] and the brand fill in
     /// Portal, where the desktop rings its selected card in it in both modes (measured #0000F2, desktop-05a). On the
-    /// dark card that is 2.1:1, under the 3:1 a boundary needs, so High Contrast and iOS Increase Contrast
-    /// (`ringReads`) put the readable accent back; a bare tick is always drawn in `tintText`.
+    /// dark card that is 2.1:1, under the 3:1 a boundary needs, so High Contrast (`ringReads`) puts the readable
+    /// accent back here, and iOS Increase Contrast does where the ring is drawn (`HQPalette.selectionRing`, which
+    /// has the trait this token has not); a bare tick is always drawn in `tintText`.
     var selectionRing: RGBA { ringReads ? tintText : brandFill ?? tintText }
     var ringReads = false
 
@@ -780,7 +781,8 @@ nonisolated enum ThemeResolver {
     ///
     /// The desktop has no High Contrast. The app's is built from ink steps the desktop already has, each a step or
     /// more stronger than at rest: the inks, the lines and the edges. The stage, the panels, the cards and the brand
-    /// colours do not move. Three fills do: your message's box, a code card and a table's head take the selected-row
+    /// colours do not move, but for the light pending orange, which takes the desktop's darker waiting ink so that
+    /// it reads at 4.5:1 on a Settings card. Three fills do: your message's box, a code card and a table's head take the selected-row
     /// step (color.css:201), and the pressed control fill takes ink 14 (raw.css:117).
     static func portalDesktop(dark: Bool, contrast: Bool) -> ThemeTokens {
         let white = RGBA.white, black = RGBA.black, clear = RGBA(unit: 0, 0, 0, 0)
@@ -852,8 +854,11 @@ nonisolated enum ThemeResolver {
             lifted: card,
             searchFill: step(2, 4),                               // --portal-surface-field (color.css:246, :426)
             // --portal-status-pending: raw.css:82 (color.css:285); orange 70 % into black, #A95500 (color.css:437).
-            // On the painted light Settings card (#EAEAEB) the desktop's own pair is 4.37:1.
-            orange: dark ? RGBA(hex: 0xF27900) : RGBA(hex: 0xF27900).mix(70, black),
+            // On the painted light Settings card (#EAEAEB) the desktop's own pair is 4.37:1, under the 4.5 words
+            // need: AWAITING THE OWNER, who may keep the desktop's pair or take the darker one at rest too. High
+            // Contrast does not ship under it: light takes the desktop's waiting ink, #8A4B00
+            // (--portal-badge-waiting-ink, color.css; desktop-measurements.txt:474), 5.66:1 on that card.
+            orange: dark ? RGBA(hex: 0xF27900) : contrast ? RGBA(hex: 0x8A4B00) : RGBA(hex: 0xF27900).mix(70, black),
             // --portal-text-danger: raw.css:87 (color.css:263), raw.css:84 (color.css:367).
             red: dark ? RGBA(hex: 0xFF7373) : RGBA(hex: 0xA22A20),
             // Derived: the desktop draws no recording dot, so it is the same danger pair.

@@ -129,7 +129,9 @@ private final class PlaceTitleLabel: UILabel {
             return
         }
         tracked = true
-        attributedText = NSAttributedString(string: words, attributes: [.font: font, .foregroundColor: textColor ?? HQPalette.label, .kern: kern])
+        var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: textColor ?? HQPalette.label, .kern: kern]
+        if let line = ThemeChrome.titleLine(font) { attributes[.paragraphStyle] = line }
+        attributedText = NSAttributedString(string: words, attributes: attributes)
     }
 
     private func refreshFont() {
