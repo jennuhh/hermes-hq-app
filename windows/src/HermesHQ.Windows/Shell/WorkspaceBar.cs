@@ -10,11 +10,13 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Graphics;
 using Windows.UI;
 
 namespace HermesHQ.Shell;
 
-/// Render model for a single open chat tab in `WorkspaceBar` (App/Mac/MacWorkspaceBar.swift `TabItem`).
+/// Render model for a single open chat or pinned place tab in `WorkspaceBar` (App/Mac/MacWorkspaceBar.swift `TabItem`).
 public sealed record WorkspaceBarTab(
     string TabId,
     WorkspaceTabKind Kind,
@@ -23,7 +25,8 @@ public sealed record WorkspaceBarTab(
     string Title,
     bool IsActive,
     bool IsWorking,
-    bool IsUnread);
+    bool IsUnread,
+    string? Glyph = null);
 
 /// Unified top navigation and open-chats-only workspace tab bar sitting across the outer glass shell directly above
 /// the floating rounded content canvas card (App/Mac/MacWorkspaceBar.swift, `e2f3aaf39`).
@@ -52,6 +55,9 @@ public sealed partial class WorkspaceBar : Grid
     public event Action<string>? CloseOthersRequested;
     public event Action<string>? CloseToRightRequested;
     public event Action? CloseAllRequested;
+    public event Action<string>? PlaceDropped;
+    public event Action<WorkspaceBarTab>? TabPopOutRequested;
+    public event Action<WorkspaceBarTab, PointInt32>? TabTornOff;
 
     public WorkspaceBar()
     {
@@ -104,6 +110,13 @@ public sealed partial class WorkspaceBar : Grid
         _addButton = MakeIconButton("\uE710", "New Chat", "New Chat (Ctrl+N)", "workspace.newChat", () => NewChatClicked?.Invoke());
         Grid.SetColumn(_addButton, 4);
         Children.Add(_addButton);
+
+        AllowDrop = true;
+        _scroll.AllowDrop = true;
+        _scroll.CornerRadius = new CornerRadius(10);
+        DragOver += OnWorkspaceDragOver;
+        DragLeave += OnWorkspaceDragLeave;
+        Drop += OnWorkspaceDrop;
 
         Loaded += (_, _) => Subscribe();
         Unloaded += (_, _) => Unsubscribe();
@@ -261,7 +274,9 @@ public sealed partial class WorkspaceBar : Grid
         {
             icon = new FontIcon
             {
-                Glyph = tab.Kind == WorkspaceTabKind.Bot ? "\uE99A" : "\uE8BD",
+                Glyph = !string.IsNullOrEmpty(tab.Glyph)
+                    ? tab.Glyph
+                    : tab.Kind == WorkspaceTabKind.Bot ? "\uE99A" : "\uE8BD",
                 FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false,
@@ -319,10 +334,37 @@ public sealed partial class WorkspaceBar : Grid
         ToolTipService.SetToolTip(closeBtn, $"Close {tab.Title}");
         closeBtn.Click += (_, _) => TabCloseRequested?.Invoke(tab.TabId);
 
-        // Context menu: Close Tab, Close Other Tabs, Close Tabs to the Right, Close All Tabs
-        var flyout = BuildTabContextMenu(tab.TabId, index, total);
+        // Context menu: optional Open in New Window + Close Tab, Close Other Tabs, Close Tabs to the Right, Close All Tabs
+        var flyout = BuildTabContextMenu(tab, index, total);
         host.ContextFlyout = flyout;
         selectBtn.ContextFlyout = flyout;
+
+        if (tab.Kind == WorkspaceTabKind.Place)
+        {
+            selectBtn.CanDrag = true;
+            selectBtn.DragStarting += (_, e) =>
+            {
+                PlaceWindow.BeginDrag(tab.Id, tab.TabId);
+                e.Data.RequestedOperation = DataPackageOperation.Move | DataPackageOperation.Copy;
+                e.Data.Properties[PlaceWindowPlacement.DragPropertyKey] = tab.Id;
+                e.Data.Properties[PlaceWindowPlacement.DragTabIdKey] = tab.TabId;
+                e.Data.SetText($"hermes-hq-place:{tab.Id}");
+            };
+            selectBtn.DropCompleted += (_, e) =>
+            {
+                PlaceWindow.EndDrag();
+                if (e.DropResult == DataPackageOperation.None
+                    && App.Window is { } mw
+                    && PlaceWindow.GetCursorScreenPosition() is { } pt
+                    && PlaceWindowPlacement.IsOutsideWindow(
+                        pt.X, pt.Y,
+                        mw.AppWindow.Position.X, mw.AppWindow.Position.Y,
+                        mw.AppWindow.Size.Width, mw.AppWindow.Size.Height))
+                {
+                    TabTornOff?.Invoke(tab, pt);
+                }
+            };
+        }
 
         grid.Children.Add(selectBtn);
         grid.Children.Add(closeBtn);
@@ -335,9 +377,62 @@ public sealed partial class WorkspaceBar : Grid
         return pill;
     }
 
-    private MenuFlyout BuildTabContextMenu(string tabId, int index, int total)
+    private void OnWorkspaceDragOver(object sender, DragEventArgs e)
+    {
+        var placeId = PlaceWindow.ActiveDragPlaceId;
+        if (string.IsNullOrWhiteSpace(placeId))
+        {
+            e.AcceptedOperation = DataPackageOperation.None;
+            return;
+        }
+        e.AcceptedOperation = PlaceWindow.ActiveDragTabId != null
+            ? DataPackageOperation.Move
+            : DataPackageOperation.Copy;
+        e.DragUIOverride.IsCaptionVisible = true;
+        e.DragUIOverride.IsGlyphVisible = true;
+        e.DragUIOverride.Caption = "Pin to Top Bar";
+        var tint = ThemeService.Tokens.Tint;
+        var highlight = new SolidColorBrush(ThemeService.ToColor(tint.Alpha(tint.A * 0.16)));
+        _scroll.Background = highlight;
+        Background = highlight;
+        e.Handled = true;
+    }
+
+    private void OnWorkspaceDragLeave(object sender, DragEventArgs e)
+    {
+        _scroll.Background = new SolidColorBrush(Colors.Transparent);
+        Background = new SolidColorBrush(Colors.Transparent);
+    }
+
+    private void OnWorkspaceDrop(object sender, DragEventArgs e)
+    {
+        _scroll.Background = new SolidColorBrush(Colors.Transparent);
+        Background = new SolidColorBrush(Colors.Transparent);
+        var placeId = PlaceWindow.ActiveDragPlaceId;
+        if (string.IsNullOrWhiteSpace(placeId)
+            && e.DataView.Properties.TryGetValue(PlaceWindowPlacement.DragPropertyKey, out var raw)
+            && raw is string fallbackId)
+            placeId = fallbackId;
+        PlaceWindow.EndDrag();
+        if (!string.IsNullOrWhiteSpace(placeId))
+        {
+            PlaceDropped?.Invoke(placeId);
+            e.Handled = true;
+        }
+    }
+
+    private MenuFlyout BuildTabContextMenu(WorkspaceBarTab tab, int index, int total)
     {
         var menu = new MenuFlyout();
+        var tabId = tab.TabId;
+
+        if (tab.Kind == WorkspaceTabKind.Place)
+        {
+            var popOut = new MenuFlyoutItem { Text = "Open in New Window", Icon = new FontIcon { Glyph = "\uE8A7" } };
+            popOut.Click += (_, _) => TabPopOutRequested?.Invoke(tab);
+            menu.Items.Add(popOut);
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
 
         var closeItem = new MenuFlyoutItem { Text = "Close Tab", Icon = new FontIcon { Glyph = "\uE711" } };
         closeItem.Click += (_, _) => TabCloseRequested?.Invoke(tabId);

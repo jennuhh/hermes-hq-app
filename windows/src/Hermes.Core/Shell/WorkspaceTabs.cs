@@ -4,22 +4,33 @@ using Hermes.Core.Transcripts;
 
 namespace Hermes.Core.Shell;
 
-/// Kind of open chat represented by a workspace tab (HermesKit/Layout/WorkspaceTabs.swift `WorkspaceTabRecord.Kind`).
-/// Only open sessions and bot chats appear on the top bar; sidebar sections are never workspace tabs.
+/// Kind of tab represented in the top workspace bar.
 public enum WorkspaceTabKind
 {
     Session,
     Bot,
+    Place,
 }
 
-/// Pure state record for one open workspace tab (HermesKit/Layout/WorkspaceTabs.swift `WorkspaceTabRecord`).
+/// Pure state record for one workspace tab.
 public sealed record WorkspaceTabRecord(WorkspaceTabKind Kind, string Profile, string Id, string Title)
 {
-    public string TabId => Kind == WorkspaceTabKind.Session ? $"session:{Profile}:{Id}" : $"bot:{Id}";
+    public string TabId => Kind switch
+    {
+        WorkspaceTabKind.Session => $"session:{Profile}:{Id}",
+        WorkspaceTabKind.Bot => $"bot:{Id}",
+        WorkspaceTabKind.Place => $"place:{Id}",
+        _ => Id,
+    };
 
     internal JsonObject ToJson() => new()
     {
-        ["kind"] = Kind == WorkspaceTabKind.Bot ? "bot" : "session",
+        ["kind"] = Kind switch
+        {
+            WorkspaceTabKind.Bot => "bot",
+            WorkspaceTabKind.Place => "place",
+            _ => "session",
+        },
         ["profile"] = Profile,
         ["id"] = Id,
         ["title"] = Title,
@@ -32,6 +43,7 @@ public sealed record WorkspaceTabRecord(WorkspaceTabKind Kind, string Profile, s
         WorkspaceTabKind kind;
         if (string.Equals(kindText, "session", StringComparison.OrdinalIgnoreCase)) kind = WorkspaceTabKind.Session;
         else if (string.Equals(kindText, "bot", StringComparison.OrdinalIgnoreCase)) kind = WorkspaceTabKind.Bot;
+        else if (string.Equals(kindText, "place", StringComparison.OrdinalIgnoreCase)) kind = WorkspaceTabKind.Place;
         else return null;
         var profile = obj["profile"] is JsonValue pv && pv.TryGetValue(out string? ps) ? ps : "";
         var id = obj["id"] is JsonValue iv && iv.TryGetValue(out string? ids) ? ids : "";
@@ -196,7 +208,10 @@ public abstract record WorkspaceNavDestination
     public virtual string? TabId => null;
 }
 
-public sealed record WorkspacePlaceNav(string PlaceId, string? Argument = null) : WorkspaceNavDestination;
+public sealed record WorkspacePlaceNav(string PlaceId, string? Argument = null) : WorkspaceNavDestination
+{
+    public override string? TabId => $"place:{PlaceId}";
+}
 
 public sealed record WorkspaceBotNav(string BotId) : WorkspaceNavDestination
 {
@@ -255,5 +270,70 @@ public sealed class WorkspaceHistory
     {
         _entries.Clear();
         _index = -1;
+    }
+}
+
+/// Pure geometry and drag-property helpers for pop-out sidebar Place windows.
+public static class PlaceWindowPlacement
+{
+    public const string DragPropertyKey = "HermesPlaceId";
+    public const string DragTabIdKey = "HermesWorkspaceTabId";
+
+    public static bool IsOutsideWindow(int cursorX, int cursorY, int winX, int winY, int winW, int winH, int margin = 12) =>
+        cursorX < winX - margin
+        || cursorY < winY - margin
+        || cursorX > winX + winW + margin
+        || cursorY > winY + winH + margin;
+
+    public static (int X, int Y, int Width, int Height) ComputeFrame(
+        int? dropX,
+        int? dropY,
+        (int X, int Y, int W, int H)? saved,
+        (int X, int Y, int W, int H)? mainWin,
+        (int X, int Y, int W, int H) workArea,
+        int defaultWidth = 820,
+        int defaultHeight = 640,
+        int minWidth = 480,
+        int minHeight = 380,
+        int cascadeIndex = 0)
+    {
+        var maxW = Math.Max(minWidth, workArea.W);
+        var maxH = Math.Max(minHeight, workArea.H);
+
+        int w, h, x, y;
+        if (dropX is { } dx && dropY is { } dy)
+        {
+            w = Math.Clamp(defaultWidth, minWidth, maxW);
+            h = Math.Clamp(defaultHeight, minHeight, maxH);
+            x = dx - w / 2;
+            y = dy - 24;
+        }
+        else if (saved is { W: > 0, H: > 0 } s)
+        {
+            w = Math.Clamp(s.W, minWidth, maxW);
+            h = Math.Clamp(s.H, minHeight, maxH);
+            x = s.X;
+            y = s.Y;
+        }
+        else
+        {
+            w = Math.Clamp(defaultWidth, minWidth, maxW);
+            h = Math.Clamp(defaultHeight, minHeight, maxH);
+            var step = 36 * (Math.Abs(cascadeIndex) % 6);
+            if (mainWin is { W: > 0, H: > 0 } mw)
+            {
+                x = mw.X + mw.W - w - 40 + step;
+                y = mw.Y + 48 + step;
+            }
+            else
+            {
+                x = workArea.X + (workArea.W - w) / 2 + step;
+                y = workArea.Y + (workArea.H - h) / 2 + step;
+            }
+        }
+
+        x = Math.Clamp(x, workArea.X, Math.Max(workArea.X, workArea.X + workArea.W - w));
+        y = Math.Clamp(y, workArea.Y, Math.Max(workArea.Y, workArea.Y + workArea.H - h));
+        return (x, y, w, h);
     }
 }

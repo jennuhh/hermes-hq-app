@@ -29,7 +29,8 @@
             <ListView x:Name="Sidebar" Grid.Row="2" SelectionMode="Single" IsItemClickEnabled="True"
                       ScrollViewer.VerticalScrollBarVisibility="Hidden" ScrollViewer.HorizontalScrollBarVisibility="Hidden"
                       ItemClick="Sidebar_ItemClick" Padding="0,0,0,10" CanDragItems="True" AllowDrop="True"
-                      DragItemsStarting="Sidebar_DragItemsStarting" DragOver="Sidebar_DragOver" Drop="Sidebar_Drop">
+                      DragItemsStarting="Sidebar_DragItemsStarting" DragOver="Sidebar_DragOver" Drop="Sidebar_Drop"
+                      DragItemsCompleted="Sidebar_DragItemsCompleted">
                 <ListView.ItemContainerTransitions>
                     <TransitionCollection />
                 </ListView.ItemContainerTransitions>
@@ -97,7 +98,7 @@
         <Grid x:Name="CanvasShadowReceiver" Grid.Column="1" Grid.Row="0" Grid.RowSpan="2" IsHitTestVisible="False" />
 
         <!-- Top open-chats-only workspace tab bar (Shell/WorkspaceBar.cs, App/Mac/MacWorkspaceBar.swift). -->
-        <Grid x:Name="WorkspaceBarHost" Grid.Column="1" Grid.Row="0" Margin="10,0,10,0" />
+        <Grid x:Name="WorkspaceBarHost" Grid.Column="1" Grid.Row="0" Margin="10,0,10,0" Background="Transparent" />
 
         <!-- Floating inset rounded content canvas card (Shell/GlassShell.cs, App/Mac/MacGlassShell.swift). -->
         <Border x:Name="CanvasBorder" Grid.Column="1" Grid.Row="1" Margin="10,0,10,10" CornerRadius="15"
@@ -116,6 +117,17 @@
                      sidebar's foot the folded rail cut it to "Arc" (Hermes.Core.Shell.UndoPillPlacement). The pill's own
                      margin is 6, so the host's is 10 at the sides and the lift less 6 below. -->
                 <Grid x:Name="PillHost" VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Margin="10,0,10,2" />
+                <Border x:Name="PopOutDropZone" Visibility="Collapsed" AllowDrop="True"
+                        DragOver="PopOutDropZone_DragOver" DragLeave="PopOutDropZone_DragLeave" Drop="PopOutDropZone_Drop"
+                        VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,18,0,0"
+                        CornerRadius="16" Padding="18,10" BorderThickness="1.5"
+                        Background="{ThemeResource HQSoftCardBrush}" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE8A7;" FontSize="14" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                        <TextBlock Text="Drop here to open in a new window" FontSize="13" FontWeight="SemiBold"
+                                   VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                    </StackPanel>
+                </Border>
             </Grid>
         </Border>
     </Grid>

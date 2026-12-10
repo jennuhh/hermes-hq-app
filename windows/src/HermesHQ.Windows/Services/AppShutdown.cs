@@ -10,6 +10,7 @@ using HermesHQ.Features.Screen;
 using HermesHQ.Features.Settings;
 using HermesHQ.Features.Voice;
 using HermesHQ.Pages;
+using HermesHQ.Shell;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -68,6 +69,8 @@ internal static class AppShutdown
         plan.Add(ShutdownStage.Windows, "chat photo viewer", MediaViewerWindow.CloseOpen);
         plan.Add(ShutdownStage.Windows, "file and page windows", () =>
             AppLog.Note("shutdown", $"file and page windows closed: {ArtifactFileWindow.CloseAllForQuit()}"));
+        plan.Add(ShutdownStage.Windows, "pop-out place windows", () =>
+            AppLog.Note("shutdown", $"place windows closed: {PlaceWindows.CloseAllForQuit()}"));
 
         // The main window's web views (tiles, page cards, the artifacts' viewers): Close() each one,
         // and stop active ProgressRings so no Lottie/compositor callback fires into ShutdownQueue.
