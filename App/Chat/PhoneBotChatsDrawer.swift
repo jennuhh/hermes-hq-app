@@ -79,6 +79,30 @@ nonisolated enum BotChatsDrawerRules {
     /// A swipe that opens something else (Side Question, Browser) commits once the finger has come this far in.
     static let actionCommitDistance: CGFloat = 64
 
+    /// Live activity badge shown quietly on the right-edge tab when another chat of this bot wants attention.
+    enum GrabberStatus: Equatable, Sendable {
+        case none, unread, working, needsInput
+    }
+
+    /// Picks the highest-priority status across the bot's *other* chats (never the chat currently on screen).
+    static func grabberStatus(chats: [SessionSummary], currentSessionId: String?, bot: Bot?, onBotChat: Bool) -> GrabberStatus {
+        var working = false
+        var unread = false
+        if !onBotChat, let bot {
+            if bot.isWorking { working = true }
+            if bot.unread { unread = true }
+        }
+        for chat in chats {
+            if !onBotChat, let currentSessionId, chat.id == currentSessionId { continue }
+            if chat.status == .needsInput { return .needsInput }
+            if chat.isRunning || chat.status == .working { working = true }
+            else if chat.unread { unread = true }
+        }
+        if working { return .working }
+        if unread { return .unread }
+        return .none
+    }
+
     /// Header subtitle in Threads.
     static func threadsSubtitle(count: Int) -> String {
         switch count {
@@ -98,13 +122,18 @@ nonisolated enum BotChatsDrawerRules {
     }
 }
 
-/// When the drawer taps the hand: once as it locks fully open (dragged to the end of travel, or let go and snapping
-/// open), and once, softer, when a drawer that said "open" goes away. A cue only fires when the announced state
-/// changes, so an abandoned pull is silent, an interrupted animation never repeats a cue, and a drag back from
-/// open that snaps open again stays quiet.
+/// When the drawer taps the hand: once as soon as a pull begins from the edge (`pullStarted`), once as it locks
+/// fully open (dragged to the end of travel, or let go and snapping open), and once, softer, when a drawer that
+/// said "open" goes away. Open/close cues only fire when the announced state changes, so an abandoned pull stays
+/// quiet on release, an interrupted animation never repeats a cue, and a drag back from open that snaps open again
+/// stays quiet.
 nonisolated struct BotChatsDrawerHaptics: Equatable {
-    enum Cue: Equatable { case opened, closed }
+    enum Cue: Equatable { case pullStarted, opened, closed }
     private(set) var announcedOpen = false
+
+    mutating func beganPull() -> Cue {
+        .pullStarted
+    }
 
     mutating func dragged(to progress: CGFloat) -> Cue? {
         guard progress >= 1, !announcedOpen else { return nil }
@@ -182,10 +211,28 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
         grabber?.configure(for: mode)
         grabber?.setStepAside(!available(mode), for: .mode)
         edgePan?.isEnabled = available(mode)
+        refreshGrabberStatus()
+    }
+
+    private func refreshGrabberStatus() {
+        guard let grabber, let screen, let app else { return }
+        guard mode == .chats, available(.chats) else {
+            grabber.setStatus(.none)
+            return
+        }
+        let live = screen.session as? LiveChatSession
+        let onBotChat = live?.isBotChat == true
+        let currentId = onBotChat ? nil : (live?.storedSessionId ?? live?.resolvedStoredId)
+        let profile = screen.session.profile.isEmpty ? "default" : screen.session.profile
+        let bot = app.botStore?.bot(named: profile)
+        let chats = SessionStrip.phoneChats(app: app, model: screen.session)
+        let status = BotChatsDrawerRules.grabberStatus(chats: chats, currentSessionId: currentId, bot: bot, onBotChat: onBotChat)
+        grabber.setStatus(status)
     }
 
     private func play(_ cue: BotChatsDrawerHaptics.Cue?) {
         switch cue {
+        case .pullStarted: Haptics.play(.selection)
         case .opened: Haptics.play(.light)
         case .closed: Haptics.play(.soft)
         case nil: break
@@ -275,6 +322,12 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
         }
         screenWatches.append(NotificationCenter.default.addObserver(forName: ChatSwipeLeft.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshMode() }
+        })
+        screenWatches.append(NotificationCenter.default.addObserver(forName: SessionStrip.listChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshGrabberStatus() }
+        })
+        screenWatches.append(NotificationCenter.default.addObserver(forName: HQAccessibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.grabber?.applyLook() }
         })
         refreshMode()
         if available(mode) { grabber.nudgeIfNew() }
@@ -366,6 +419,7 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
         switch pan.state {
         case .began:
             putKeysDown()
+            play(haptics.beganPull())
             Haptics.prepare(.light)
             Haptics.prepare(.soft)
             animator?.stopAnimation(true)
@@ -414,11 +468,12 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
         case .began:
             actionArmedPan = true
             actionArmed = false
+            play(.pullStarted)
             Haptics.prepare(.light)
-            grabber?.setPull(min(1, inward / commit))
+            grabber?.setPull(min(1, inward / commit), armed: false)
         case .changed:
-            grabber?.setPull(min(1.2, inward / commit))
             let past = inward >= commit
+            grabber?.setPull(min(1.2, inward / commit), armed: past)
             if past != actionArmed {
                 actionArmed = past
                 if past { Haptics.play(.light) }
@@ -426,7 +481,7 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
         case .ended:
             actionArmedPan = false
             let flick = pan.velocity(in: hostView).x * sign >= 600 && inward >= commit / 3
-            grabber?.setPull(0)
+            grabber?.setPull(0, armed: false)
             if actionArmed || flick {
                 if !actionArmed { Haptics.play(.light) }
                 perform(mode)
@@ -435,7 +490,7 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
         default:
             actionArmedPan = false
             actionArmed = false
-            grabber?.setPull(0)
+            grabber?.setPull(0, armed: false)
         }
     }
 
@@ -528,7 +583,7 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
         guard gestureRecognizer === grabberTap else { return true }
         // Only a touch in the grabber's strip, and only while it shows.
         guard let grabber, !grabber.isHidden, grabber.alpha > 0.5, grabber.isShowing else { return false }
-        return grabber.bounds.contains(touch.location(in: grabber))
+        return grabber.hitStripContains(touch.location(in: grabber))
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -582,7 +637,7 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
         overlay = nil
         progress = 0
         closing = false
-        grabber?.alpha = 1
+        grabber?.setCardProgress(0)
         haptics = BotChatsDrawerHaptics()
         holdSwipeBack(false)
         setStatusBarHidden(false)
@@ -648,7 +703,7 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
     private func applyProgress(_ value: CGFloat) {
         progress = value
         overlay?.setProgress(value)
-        grabber?.alpha = max(0, 1 - value * 4)   // gone by the time the card is a quarter out
+        grabber?.setCardProgress(value)
     }
 
     /// Settled fully open, by whichever path: VoiceOver moves in, Esc can close it.
@@ -1628,22 +1683,39 @@ private final class DrawerHitButton: UIButton {
     }
 }
 
-/// The resting hint on the chat's trailing edge: a short tab that seems to come out of the bezel, at mid-height
-/// between the bar and the composer. It takes no touches (`PhoneBotChatsDrawer` owns a tap on its strip, with the
-/// transcript's own touches left alone) and is a button only to VoiceOver.
+/// The resting hint on the chat's trailing edge: a sculpted Liquid Glass ear tucked flush into the bezel inside
+/// the transcript's 16 pt side gutter, with a quiet inward chevron and an optional live status dot when another
+/// chat of this bot needs input, is working, or has unread replies. It takes no touches itself (`PhoneBotChatsDrawer`
+/// owns a tap on its trailing strip, leaving transcript touches untouched) and is a button to VoiceOver.
 private final class DrawerEdgeGrabber: UIView {
-    static let touchWidth: CGFloat = 22
+    /// Width of the clipping host (gives room for pull/nudge travel inward while clipping cleanly at the screen edge).
+    static let touchWidth: CGFloat = 44
+    /// Trailing edge strip that responds to a direct tap on the tab.
+    static let tapStripWidth: CGFloat = 26
     static let touchHeight: CGFloat = 88
+
+    private static let visibleDepth: CGFloat = 15
+    private static let tabWidth: CGFloat = visibleDepth * 2
+    private static let tabHeight: CGFloat = 52
+
     /// How many chat opens still get the teaching nudge (per install).
     private static let nudgesKey = "hqn.botChatsDrawer.nudgesLeft"
     private static var nudgedThisLaunch = false
 
     enum Aside: Hashable { case keys, scroll, mode }
 
-    private let pill = UIView()
+    private let tab = UIView()
+    private let glass = UIVisualEffectView()
+    private let solidBack = UIView()
+    private let contentStack = UIStackView()
+    private let statusDot = UIView()
+    private let chevron = UIImageView()
+
     private let isRTL: Bool
     private let onActivate: () -> Void
     private var asides: Set<Aside> = []
+    private var status: BotChatsDrawerRules.GrabberStatus = .none
+    private var armed = false
 
     /// Showing, as opposed to stepped aside for the keys or a scroll.
     var isShowing: Bool { asides.isEmpty }
@@ -1652,19 +1724,76 @@ private final class DrawerEdgeGrabber: UIView {
         self.isRTL = isRTL
         self.onActivate = onActivate
         super.init(frame: .zero)
-        pill.isUserInteractionEnabled = false
-        pill.layer.cornerCurve = .continuous
-        pill.layer.cornerRadius = 2
-        // Rounded only on the inner side, so it reads as a tab coming out of the edge.
-        pill.layer.maskedCorners = isRTL ? [.layerMaxXMinYCorner, .layerMaxXMaxYCorner] : [.layerMinXMinYCorner, .layerMinXMaxYCorner]
-        pill.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(pill)
+        clipsToBounds = true
+
+        tab.isUserInteractionEnabled = false
+        tab.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(tab)
+
+        DesktopLayout.keepOwnLook(glass)
+        glass.isUserInteractionEnabled = false
+        glass.cornerConfiguration = .capsule()
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        tab.addSubview(glass)
+
+        solidBack.isUserInteractionEnabled = false
+        solidBack.layer.cornerCurve = .continuous
+        solidBack.layer.cornerRadius = Self.visibleDepth
+        solidBack.layer.borderWidth = 0.5
+        solidBack.layer.shadowColor = UIColor.black.cgColor
+        solidBack.layer.shadowRadius = 6
+        solidBack.layer.shadowOffset = CGSize(width: isRTL ? 2 : -2, height: 2)
+        solidBack.layer.shadowOpacity = 0.08
+        solidBack.translatesAutoresizingMaskIntoConstraints = false
+        tab.addSubview(solidBack)
+
+        statusDot.isUserInteractionEnabled = false
+        statusDot.layer.cornerRadius = 2.5
+        statusDot.isHidden = true
+        statusDot.translatesAutoresizingMaskIntoConstraints = false
+
+        let symbolName = isRTL ? "chevron.compact.right" : "chevron.compact.left"
+        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        chevron.image = UIImage(systemName: symbolName, withConfiguration: symbolConfig)
+        chevron.contentMode = .center
+        chevron.isUserInteractionEnabled = false
+        chevron.translatesAutoresizingMaskIntoConstraints = false
+
+        contentStack.axis = .vertical
+        contentStack.alignment = .center
+        contentStack.spacing = 3
+        contentStack.isUserInteractionEnabled = false
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+        contentStack.addArrangedSubview(statusDot)
+        contentStack.addArrangedSubview(chevron)
+        tab.addSubview(contentStack)
+
         NSLayoutConstraint.activate([
-            pill.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
-            pill.centerYAnchor.constraint(equalTo: centerYAnchor),
-            pill.widthAnchor.constraint(equalToConstant: 4),
-            pill.heightAnchor.constraint(equalToConstant: 36),
+            // Half the 30 pt capsule sits past the trailing bezel so only the smooth 15 pt curved lip shows.
+            tab.trailingAnchor.constraint(equalTo: trailingAnchor, constant: Self.visibleDepth),
+            tab.centerYAnchor.constraint(equalTo: centerYAnchor),
+            tab.widthAnchor.constraint(equalToConstant: Self.tabWidth),
+            tab.heightAnchor.constraint(equalToConstant: Self.tabHeight),
+
+            glass.topAnchor.constraint(equalTo: tab.topAnchor),
+            glass.bottomAnchor.constraint(equalTo: tab.bottomAnchor),
+            glass.leadingAnchor.constraint(equalTo: tab.leadingAnchor),
+            glass.trailingAnchor.constraint(equalTo: tab.trailingAnchor),
+
+            solidBack.topAnchor.constraint(equalTo: tab.topAnchor),
+            solidBack.bottomAnchor.constraint(equalTo: tab.bottomAnchor),
+            solidBack.leadingAnchor.constraint(equalTo: tab.leadingAnchor),
+            solidBack.trailingAnchor.constraint(equalTo: tab.trailingAnchor),
+
+            statusDot.widthAnchor.constraint(equalToConstant: 5),
+            statusDot.heightAnchor.constraint(equalToConstant: 5),
+
+            // Centred cleanly in the visible 15 pt inner lip.
+            contentStack.leadingAnchor.constraint(equalTo: tab.leadingAnchor, constant: 1),
+            contentStack.widthAnchor.constraint(equalToConstant: Self.visibleDepth - 1),
+            contentStack.centerYAnchor.constraint(equalTo: tab.centerYAnchor),
         ])
+
         isAccessibilityElement = true
         accessibilityTraits = .button
         accessibilityLabel = "Chats"
@@ -1678,9 +1807,58 @@ private final class DrawerEdgeGrabber: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    private func applyLook() {
+    private var usesGlass: Bool {
+        !Theme.isDesktop && !Theme.solidChrome && !HQAccessibility.reduceTransparency
+    }
+
+    func applyLook() {
         let dark = traitCollection.userInterfaceStyle == .dark
-        pill.backgroundColor = HQPalette.label.withAlphaComponent(dark ? 0.35 : 0.28)
+        if usesGlass {
+            if !(glass.effect is UIGlassEffect) { glass.effect = UIGlassEffect(style: .regular) }
+            glass.isHidden = false
+            solidBack.isHidden = true
+        } else {
+            if glass.effect != nil { glass.effect = nil }
+            glass.isHidden = true
+            solidBack.isHidden = false
+            solidBack.backgroundColor = HQPalette.barSurface.withAlphaComponent(dark ? 0.92 : 0.96)
+            solidBack.layer.borderColor = HQPalette.stroke.resolvedColor(with: traitCollection).cgColor
+        }
+        applyChevronAndDotLook()
+    }
+
+    private func applyChevronAndDotLook() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        chevron.tintColor = armed
+            ? HQPalette.tint
+            : HQPalette.label2.withAlphaComponent(dark ? 0.85 : 0.78)
+        switch status {
+        case .none:
+            statusDot.isHidden = true
+        case .needsInput:
+            statusDot.isHidden = false
+            statusDot.backgroundColor = HQPalette.orange
+        case .working:
+            statusDot.isHidden = false
+            statusDot.backgroundColor = SessionStrip.workingColor
+        case .unread:
+            statusDot.isHidden = false
+            statusDot.backgroundColor = SessionStrip.unreadColor
+        }
+    }
+
+    /// Updates the live status dot when another chat of this bot needs input, is working, or has unread replies.
+    func setStatus(_ next: BotChatsDrawerRules.GrabberStatus) {
+        guard next != status else { return }
+        status = next
+        applyChevronAndDotLook()
+    }
+
+    /// Only the trailing strip registers a direct tap so touches further into the transcript stay untouched.
+    func hitStripContains(_ point: CGPoint) -> Bool {
+        guard bounds.contains(point) else { return false }
+        if isRTL { return point.x <= Self.tapStripWidth }
+        return point.x >= bounds.width - Self.tapStripWidth
     }
 
     /// Its VoiceOver name follows what the swipe opens.
@@ -1689,17 +1867,34 @@ private final class DrawerEdgeGrabber: UIView {
         accessibilityHint = mode.hint
     }
 
-    /// A Side Question or Browser swipe in progress: the tab stretches in with the finger (0 at rest, 1 at commit).
-    func setPull(_ fraction: CGFloat) {
+    /// Smoothly tucks the edge tab into the incoming glass card as a card swipe progresses (`0` at rest).
+    func setCardProgress(_ value: CGFloat) {
+        let clamped = min(1, max(0, value * 4))
+        alpha = max(0, 1 - clamped)
+        if !HQMotion.reduced {
+            let inward = BotChatsDrawerRules.inwardSign(isRTL: isRTL)
+            tab.transform = value <= 0.001 ? .identity : CGAffineTransform(translationX: inward * 6 * clamped, y: 0)
+        } else {
+            tab.transform = .identity
+        }
+    }
+
+    /// A Side Question or Browser swipe in progress: the glass ear stretches smoothly out of the bezel (0 at rest, 1 at commit).
+    func setPull(_ fraction: CGFloat, armed: Bool = false) {
+        let armedChanged = armed != self.armed
+        self.armed = armed
+        if armedChanged { applyChevronAndDotLook() }
         let inward = BotChatsDrawerRules.inwardSign(isRTL: isRTL)
-        let pulled = CGAffineTransform(translationX: inward * 14 * fraction, y: 0).scaledBy(x: 1 + fraction, y: 1 + fraction * 0.4)
-        guard fraction == 0, !HQMotion.reduced else {
-            pill.transform = fraction == 0 ? .identity : pulled
+        let clamped = max(0, fraction)
+        let pulled = CGAffineTransform(translationX: inward * 12 * clamped, y: 0)
+            .scaledBy(x: 1 + clamped * 0.14, y: 1 + clamped * 0.08)
+        guard clamped == 0, !HQMotion.reduced else {
+            tab.transform = clamped == 0 ? .identity : pulled
             return
         }
         // motion-ok: the Reduce Motion case snaps back above.
-        UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0) {
-            self.pill.transform = .identity
+        UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.72, initialSpringVelocity: 0) {
+            self.tab.transform = .identity
         }
     }
 
@@ -1711,7 +1906,8 @@ private final class DrawerEdgeGrabber: UIView {
         return true
     }
 
-    /// Steps aside (fades out, leaves VoiceOver) while any reason holds: the keys are up, or the transcript scrolls.
+    /// Steps aside (glides back into the bezel and leaves VoiceOver) while any reason holds: the keys are up,
+    /// or the transcript scrolls.
     func setStepAside(_ aside: Bool, for reason: Aside) {
         let was = isShowing
         if aside { asides.insert(reason) } else { asides.remove(reason) }
@@ -1720,11 +1916,20 @@ private final class DrawerEdgeGrabber: UIView {
         guard was != isShowing else { return }
         isAccessibilityElement = isShowing
         let show = isShowing
-        let change = { self.pill.alpha = show ? 1 : 0 }
-        if HQMotion.reduced { change() } else { UIView.animate(withDuration: HQMotion.fade, animations: change) }
+        let outward = -BotChatsDrawerRules.inwardSign(isRTL: isRTL) * (Self.visibleDepth + 2)
+        if HQMotion.reduced {
+            tab.alpha = show ? 1 : 0
+            tab.transform = .identity
+            return
+        }
+        // motion-ok: Reduce Motion handled above.
+        UIView.animate(withDuration: show ? 0.3 : HQMotion.fade, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0) {
+            self.tab.alpha = show ? 1 : 0
+            self.tab.transform = show ? .identity : CGAffineTransform(translationX: outward, y: 0)
+        }
     }
 
-    /// Slides the tab inward and back once, the first few times a bot's chat opens (once per launch at most).
+    /// Slides the ear inward and back once, the first few times a bot's chat opens (once per launch at most).
     func nudgeIfNew() {
         guard !HQMotion.reduced, !Self.nudgedThisLaunch else { return }
         let defaults = UserDefaults.standard
@@ -1732,16 +1937,16 @@ private final class DrawerEdgeGrabber: UIView {
         guard left > 0 else { return }
         Self.nudgedThisLaunch = true
         defaults.set(left - 1, forKey: Self.nudgesKey)
-        let inward: CGFloat = BotChatsDrawerRules.inwardSign(isRTL: isRTL) * 7
+        let inward: CGFloat = BotChatsDrawerRules.inwardSign(isRTL: isRTL) * 6
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
-            guard let self, self.window != nil else { return }
+            guard let self, self.window != nil, self.isShowing else { return }
             // motion-ok: skipped above under Reduce Motion (`HQMotion.reduced`).
-            UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.6, initialSpringVelocity: 0.4) {
-                self.pill.transform = CGAffineTransform(translationX: inward, y: 0).scaledBy(x: 1.4, y: 1.15)
+            UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.65, initialSpringVelocity: 0.4) {
+                self.tab.transform = CGAffineTransform(translationX: inward, y: 0).scaledBy(x: 1.08, y: 1.04)
             } completion: { _ in
                 // motion-ok: the return leg of the same nudge.
-                UIView.animate(withDuration: 0.45, delay: 0.05, usingSpringWithDamping: 0.75, initialSpringVelocity: 0) {
-                    self.pill.transform = .identity
+                UIView.animate(withDuration: 0.45, delay: 0.05, usingSpringWithDamping: 0.78, initialSpringVelocity: 0) {
+                    self.tab.transform = .identity
                 }
             }
         }
