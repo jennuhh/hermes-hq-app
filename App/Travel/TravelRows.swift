@@ -10,6 +10,8 @@ nonisolated struct FlightsCardRow: Sendable, Hashable {
     var asked: [String: Set<TravelCards.Ask>]
     var expanded: Bool
     var cardKey: String = ""
+    /// [rich-cards] You said something after the card: its follow-up chips are gone (the conversation moved on).
+    var followUpsDone = false
     /// True while a booking ask has been sent for any flight in this card.
     var bookingInFlight: Bool { asked.values.contains { $0.contains(.book) } }
 
@@ -24,6 +26,8 @@ nonisolated struct HotelsCardRow: Sendable, Hashable {
     var asked: [String: Set<TravelCards.Ask>]
     var expanded: Bool
     var cardKey: String = ""
+    /// [rich-cards] As a flight card's.
+    var followUpsDone = false
     var bookingInFlight: Bool { asked.values.contains { $0.contains(.book) } }
 
     func asks(_ hotel: TravelCards.Hotel) -> Set<TravelCards.Ask> { asked[hotel.id] ?? [] }
@@ -43,16 +47,18 @@ nonisolated extension PromptRows {
             let id = "\(message.id)|flights\(call.id)"
             let cardKey = "\(message.id)|\(call.id)"
             let asked = input.travel.asked(for: cardKey, ids: flights.flights.map(\.id))
+            let done = !flights.followUps.isEmpty && ShoppingCards.userSpoke(after: message.id, in: input.messages)
             let card = FlightsCardRow(flights: flights, rowId: id, messageId: message.id,
-                                      asked: asked, expanded: input.expanded.contains(id), cardKey: cardKey)
+                                      asked: asked, expanded: input.expanded.contains(id), cardKey: cardKey, followUpsDone: done)
             return row(id: id, messageId: message.id, kind: .flights(card), scope: input.scope)
         case TravelCards.hotelsTool:
             guard let hotels = TravelCards.hotels(call) else { return nil }
             let id = "\(message.id)|hotels\(call.id)"
             let cardKey = "\(message.id)|\(call.id)"
             let asked = input.travel.asked(for: cardKey, ids: hotels.hotels.map(\.id))
+            let done = !hotels.followUps.isEmpty && ShoppingCards.userSpoke(after: message.id, in: input.messages)
             let card = HotelsCardRow(hotels: hotels, rowId: id, messageId: message.id,
-                                     asked: asked, expanded: input.expanded.contains(id), cardKey: cardKey)
+                                     asked: asked, expanded: input.expanded.contains(id), cardKey: cardKey, followUpsDone: done)
             return row(id: id, messageId: message.id, kind: .hotels(card), scope: input.scope)
         default:
             return nil

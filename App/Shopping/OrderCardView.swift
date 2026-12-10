@@ -23,6 +23,8 @@ nonisolated struct OrderCardGeometry: @unchecked Sendable {
     var font: UIFont
     var stacked: Bool
     var isShopPay: Bool = false
+    /// [rich-cards] False while the call runs: Cancel and Pay are there, but can't be tapped yet.
+    var enabled = true
 }
 
 nonisolated enum OrderCardLayout {
@@ -32,14 +34,14 @@ nonisolated enum OrderCardLayout {
 
     static func title(_ o: ShoppingCards.Order) -> String { "Order at \(o.store)" }
     static func payTitle(_ o: ShoppingCards.Order) -> String {
-        let total = ShoppingCards.totalText(o)
+        let total = ShoppingCards.totalText(o, display: true)
         return o.isShopPay ? "Shop Pay \(total)" : "Pay \(total)"
     }
 
     /// "−$5.00" for a discount, "$10.40" for a charge, "Free" for nothing.
     static func amount(_ value: Double, _ currency: String) -> String {
         if value == 0 { return "Free" }
-        let text = ShoppingCards.price(abs(value), currency: currency)
+        let text = ShoppingCards.price(abs(value), currency: currency, display: true)
         return value < 0 ? "−" + text : text
     }
 
@@ -58,7 +60,7 @@ nonisolated enum OrderCardLayout {
         let cardW = PromptLayout.cardWidth(for: width), innerW = cardW - 2 * padH
         let top = gap + dp(6), x = side + padH
         let settled = card.state != .waiting
-        let head = PromptLayout.noteHeader(title(o), glyph: "bag.circle.fill", dim: card.state == .cancelled || card.state == .replaced,
+        let head = PromptLayout.noteHeader(title(o), glyph: "bag.circle.fill", dim: [.cancelled, .replaced, .expired].contains(card.state),
                                            x: x, y: top + padV, width: innerW, category: category)
         var texts = [head.text], symbols = [head.symbol], rules: [CGRect] = []
         var spoken = [title(o)]
@@ -105,10 +107,11 @@ nonisolated enum OrderCardLayout {
         let chevronSide: CGFloat = dp(12)
         for (index, item) in o.items.enumerated() {
             let itemTop = y
-            let openable = card.openableItems.contains(index)
+            // [rich-cards] A settled card's lines open nothing: its order is done, so a page with a fresh Buy would mislead.
+            let openable = !settled && card.openableItems.contains(index)
             let reserve: CGFloat = openable ? (chevronSide + dp(6)) : 0
-            let price = item.price.map { ShoppingCards.price($0, currency: o.currency) }
-            line("\(item.qty) × \(item.title)", body, openable && !settled ? ChatPalette.tintText : ink,
+            let price = item.price.map { ShoppingCards.price($0, currency: o.currency, display: true) }
+            line("\(item.qty) × \(item.title)", body, openable ? ChatPalette.tintText : ink,
                  amount: price, amountFont: amountFont, amountColor: ink, trailingReserve: reserve)
             if !item.detail.isEmpty {
                 let (d, _) = PromptLayout.clamped(PromptLayout.text(item.detail, small, ChatPalette.label2), width: max(40, innerW - reserve), maxLines: category.isAccessibilityCategory ? 2 : 1)
@@ -140,7 +143,7 @@ nonisolated enum OrderCardLayout {
         y += 6
         rules.append(CGRect(x: x, y: y, width: innerW, height: 0))
         y += 8
-        let total = ShoppingCards.totalText(o)
+        let total = ShoppingCards.totalText(o, display: true)
         let strong = PromptFonts.font(.body, category, weight: .semibold)
         line("Total", strong, ink, amount: total, amountFont: HQFont.monoDigitFace(ofSize: strong.pointSize, weight: .semibold), amountColor: ink)
         spoken.append("Total \(total)")
@@ -173,7 +176,7 @@ nonisolated enum OrderCardLayout {
         let font = PromptFonts.button(category)
         var stacked = false
         let pay = payTitle(o)
-        if let status = ShoppingCards.status(card.state, o) {
+        if let status = ShoppingCards.status(card.state, o, display: true) {
             let statusFont = PromptFonts.font(.footnote, category, weight: .semibold, cap: 24)
             let mark = ceil(min(24, max(15, statusFont.pointSize * 1.15)))
             let lineH = ceil(statusFont.lineHeight), first = max(lineH, mark)
@@ -181,9 +184,14 @@ nonisolated enum OrderCardLayout {
             let s = TextKitLayout(PromptLayout.text(status, statusFont, ChatPalette.label2), width: innerW - mark - 6)
             texts.append(PromptPlacedText(text: s, frame: CGRect(x: x + mark + 6, y: y + (first - lineH) / 2, width: s.size.width, height: s.size.height)))
             let approved = card.state == .approved
+            let glyph = switch card.state {
+            case .approved: "checkmark.circle.fill"
+            case .replaced: "arrow.triangle.2.circlepath.circle"
+            case .expired: "clock"
+            default: "minus.circle"
+            }
             symbols.append(PromptSymbol(frame: CGRect(x: x, y: y + (first - mark) / 2, width: mark, height: mark),
-                                        name: approved ? "checkmark.circle.fill" : (card.state == .replaced ? "arrow.triangle.2.circlepath.circle" : "minus.circle"),
-                                        style: approved ? .picked : .blank))
+                                        name: glyph, style: approved ? .picked : .blank))
             y += max(first, s.size.height + (first - lineH) / 2)
             spoken.append(status)
         } else {
@@ -214,7 +222,8 @@ nonisolated enum OrderCardLayout {
         }
         let cardFrame = CGRect(x: side, y: top, width: cardW, height: ceil(y + padV - top))
         let layout = PromptRowLayout(cardFrame: cardFrame, texts: texts, approval: nil, symbols: symbols, rules: rules,
-                                     shopping: .order(OrderCardGeometry(buttons: placed, items: itemHits, payTitle: pay, font: font, stacked: stacked, isShopPay: o.isShopPay)),
+                                     shopping: .order(OrderCardGeometry(buttons: placed, items: itemHits, payTitle: pay, font: font, stacked: stacked,
+                                                                        isShopPay: o.isShopPay, enabled: !card.running)),
                                      accessibility: spoken.joined(separator: ". "))
         return RowLayout(height: ceil(cardFrame.maxY + dp(6)), content: .prompt(layout))
     }
@@ -246,6 +255,7 @@ final class OrderCardButtons: UIView {
             button.isHidden = false
             button.frame = frame
             button.configuration = config(kind, title: OrderCardLayout.title(for: kind, pay: g.payTitle), font: g.font, isShopPay: g.isShopPay)
+            button.isEnabled = g.enabled
             shown.insert(kind)
             actionButtons.append(button)
         }

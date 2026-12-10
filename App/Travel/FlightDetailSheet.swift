@@ -1,4 +1,4 @@
-// [travel] Flight detail sheet: route & schedule, expandable fare/bag/change/refund policies, multi-leg segments,
+// [travel] Flight detail sheet: route & schedule, fare/bag/change/refund policies, multi-leg segments,
 // Why It Fits, Cautions, Book Flight (auto-hidden once booking is requested), Watch Price, and Open Site.
 
 import SwiftUI
@@ -47,7 +47,6 @@ private struct FlightDetailView: View {
     let bookingLocked: Bool
     let onAsk: (TravelCards.Ask) -> Void
     let onOpenSite: () -> Void
-    @State private var rulesExpanded = true
     @State private var confirmingSwitch = false
     @State private var submitted = false
 
@@ -102,11 +101,11 @@ private struct FlightDetailView: View {
                 }
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: dp(2)) {
-                    Text(ShoppingCards.price(flight.price, currency: flight.currency))
+                    Text(ShoppingCards.price(flight.price, currency: flight.currency, display: true))
                         .font(Font.hq(.title3, weight: .bold))
                         .foregroundStyle(Color.hqLabel)
                     if let was = flight.was {
-                        Text(ShoppingCards.price(was, currency: flight.currency))
+                        Text(ShoppingCards.price(was, currency: flight.currency, display: true))
                             .font(Font.hq(.caption))
                             .strikethrough()
                             .foregroundStyle(Color.hqLabel2)
@@ -162,40 +161,21 @@ private struct FlightDetailView: View {
         .background(Color(uiColor: HQPalette.sheetCard), in: .rect(cornerRadius: HQShape.radius(16, .card)))
     }
 
+    /// [rich-cards] Always open: at most four short lines, the ones people open the sheet to read.
     private var rulesCard: some View {
         VStack(alignment: .leading, spacing: dp(10)) {
-            Button {
-                if HQMotion.reduced { rulesExpanded.toggle() }
-                else { withAnimation(HQMotion.swiftUI(.easeInOut(duration: HQMotion.quick))) { rulesExpanded.toggle() } }
-            } label: {
-                HStack {
-                    Text("BAGS, CHANGES & REFUNDS")
-                        .font(Font.hq(.caption, weight: .semibold))
-                        .foregroundStyle(Color.hqLabel2)
-                    Spacer()
-                    Image(systemName: rulesExpanded ? "chevron.up" : "chevron.down")
-                        .font(Font.hq(.caption, weight: .semibold))
-                        .foregroundStyle(Color.hqLabel2)
-                }
-                .padding(.horizontal, dp(8))
-                .padding(.vertical, dp(6))
-                .contentShape(Rectangle())
-                .hqPointerFill(HQShape.radius(8, .control))
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, -dp(8))
-            .padding(.vertical, -dp(6))
-            .accessibilityIdentifier("travel.flight.rulesToggle")
-
-            if rulesExpanded {
-                VStack(alignment: .leading, spacing: dp(8)) {
-                    if !flight.carryOn.isEmpty { ruleRow(icon: "bag", title: "Carry-on", value: flight.carryOn) }
-                    if !flight.checkedBag.isEmpty { ruleRow(icon: "suitcase", title: "Checked Bag", value: flight.checkedBag) }
-                    if !flight.changeRule.isEmpty { ruleRow(icon: "arrow.triangle.2.circlepath", title: "Changes", value: flight.changeRule) }
-                    if !flight.refundRule.isEmpty { ruleRow(icon: "arrow.uturn.backward.circle", title: "Refunds", value: flight.refundRule) }
-                }
+            Text("BAGS, CHANGES & REFUNDS")
+                .font(Font.hq(.caption, weight: .semibold))
+                .foregroundStyle(Color.hqLabel2)
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: dp(8)) {
+                if !flight.carryOn.isEmpty { ruleRow(icon: "bag", title: "Carry-on", value: flight.carryOn) }
+                if !flight.checkedBag.isEmpty { ruleRow(icon: "suitcase", title: "Checked Bag", value: flight.checkedBag) }
+                if !flight.changeRule.isEmpty { ruleRow(icon: "arrow.triangle.2.circlepath", title: "Changes", value: flight.changeRule) }
+                if !flight.refundRule.isEmpty { ruleRow(icon: "arrow.uturn.backward.circle", title: "Refunds", value: flight.refundRule) }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(dp(14))
         .background(Color(uiColor: HQPalette.sheetCard), in: .rect(cornerRadius: HQShape.radius(16, .card)))
     }
@@ -268,7 +248,7 @@ private struct FlightDetailView: View {
                 Button {
                     submit(.book)
                 } label: {
-                    Text("Book Flight · \(ShoppingCards.price(flight.price, currency: flight.currency))")
+                    Text("Book Flight · \(ShoppingCards.price(flight.price, currency: flight.currency, display: true))")
                         .font(Font.hq(.body, weight: .semibold))
                         .frame(maxWidth: .infinity)
                 }

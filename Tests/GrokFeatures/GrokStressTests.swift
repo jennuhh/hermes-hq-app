@@ -448,7 +448,7 @@ nonisolated struct StressRNG: RandomNumberGenerator {
     /// `Int(1e300)` stops the app. A count a bot got wildly wrong is dropped, never trusted.
     @Test func wildNumbersAreDroppedNotTrusted() {
         for wild: JSONValue in [.number(1e300), .number(-1e300), .number(.infinity), .number(.nan), .number(-4), .number(10), "lots", .null, .bool(true), [1, 2]] {
-            #expect(TravelCards.flight(flight(["stops": wild]))?.stops == 0, "\(wild)")
+            #expect(TravelCards.flight(flight(["stops": wild]))?.stops == nil, "\(wild): unknown, never guessed as nonstop")
             #expect(TravelCards.hotel(hotel(["stars": wild]))?.stars == nil, "\(wild)")
             #expect(TravelCards.hotel(hotel(["reviews": wild, "rating": wild])) != nil, "\(wild)")
             let place = TravelCards.hotel(hotel(["latitude": wild, "longitude": wild]))
@@ -700,7 +700,7 @@ nonisolated struct StressRNG: RandomNumberGenerator {
                 for row in rows {
                     #expect(abs(row.bounds.height - FlightsCardLayout.rowHeight(type)) < 0.6, "row \(row.bounds.height) \(note)")
                     let texts = labels(row)
-                    let price = try #require(texts.first { $0.text == "$348.00" }, "the price is on the row \(note)")
+                    let price = try #require(texts.first { $0.text == "$348" }, "the price is on the row \(note)")
                     let box = price.convert(price.bounds, to: row)
                     #expect(box.width >= price.intrinsicContentSize.width - 0.6, "the price is whole \(box.width) \(note)")
                     #expect(row.bounds.insetBy(dx: -0.5, dy: -0.5).contains(box), "the price is inside its row \(box) \(note)")
@@ -1078,9 +1078,10 @@ nonisolated struct StressRNG: RandomNumberGenerator {
         // Its own link wins over the lookalike in another shop.
         let own = ShoppingCards.product(for: o.items[0], in: o, matching: history)
         #expect(own?.url.absoluteString == "https://example.com/p/cable" && own?.store == "Example Outfitters" && own?.why == [])
-        // No link of its own, and the only product of that name is another shop's: the store's site, not their page.
+        // No link of its own, and the only product of that name is another shop's: nothing to open (the order's site
+        // is its checkout, not this line's page).
         let none = ShoppingCards.product(for: o.items[1], in: o, matching: history)
-        #expect(none?.url.absoluteString == "https://example.com/checkout" && none?.store == "Example Outfitters")
+        #expect(none == nil)
         // The same product from the same store: its reasons, at the line's own link and price.
         let same = ShoppingCards.product(for: o.items[2], in: o, matching: history)
         #expect(same?.url.absoluteString == "https://example.com/p/trail-runner-2?color=navy")

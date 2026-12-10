@@ -224,9 +224,10 @@ private struct HotelDetailView: View {
                     Text(hotel.name)
                         .font(Font.hq(.title3, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
+                    // [rich-cards] ★ is the hotel's class; the guest rating reads "4.3/5" (1,203), as on its tile.
                     let subParts: [String] = [
                         hotel.stars.map { String(repeating: "★", count: $0) },
-                        hotel.rating.map { String(format: "%.1f", $0) + (hotel.reviews.map { " (\($0))" } ?? "") },
+                        hotel.rating.map { TravelCards.ratingWords($0) + (hotel.reviews.map { " (\($0.formatted()))" } ?? "") },
                         hotel.neighborhood.isEmpty ? nil : hotel.neighborhood,
                         hotel.distance.isEmpty ? nil : hotel.distance,
                     ].compactMap { $0 }
@@ -239,19 +240,23 @@ private struct HotelDetailView: View {
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: dp(2)) {
                     if let nightly = hotel.pricePerNight {
-                        Text("\(ShoppingCards.price(nightly, currency: hotel.currency))/nt")
-                            .font(Font.hq(.headline, weight: .bold))
-                            .foregroundStyle(Color.hqLabel)
+                        // [rich-cards] `was` is the old nightly rate: struck beside the nightly price, as on the tile,
+                        // never under the total.
+                        HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+                            Text("\(ShoppingCards.price(nightly, currency: hotel.currency, display: true))/nt")
+                                .font(Font.hq(.headline, weight: .bold))
+                                .foregroundStyle(Color.hqLabel)
+                            if let was = hotel.was {
+                                Text(ShoppingCards.price(was, currency: hotel.currency, display: true))
+                                    .font(Font.hq(.caption))
+                                    .strikethrough()
+                                    .foregroundStyle(Color.hqLabel2)
+                            }
+                        }
                     }
                     if let total = hotel.totalPrice {
-                        Text("\(ShoppingCards.price(total, currency: hotel.currency)) total")
+                        Text("\(ShoppingCards.price(total, currency: hotel.currency, display: true)) total")
                             .font(Font.hq(.caption))
-                            .foregroundStyle(Color.hqLabel2)
-                    }
-                    if let was = hotel.was {
-                        Text(ShoppingCards.price(was, currency: hotel.currency))
-                            .font(Font.hq(.caption))
-                            .strikethrough()
                             .foregroundStyle(Color.hqLabel2)
                     }
                 }
@@ -451,8 +456,8 @@ private struct HotelDetailView: View {
                 Button {
                     submit(.book)
                 } label: {
-                    let rate = hotel.pricePerNight.map { " · \(ShoppingCards.price($0, currency: hotel.currency))/nt" }
-                        ?? hotel.totalPrice.map { " · \(ShoppingCards.price($0, currency: hotel.currency)) total" }
+                    let rate = hotel.pricePerNight.map { " · \(ShoppingCards.price($0, currency: hotel.currency, display: true))/nt" }
+                        ?? hotel.totalPrice.map { " · \(ShoppingCards.price($0, currency: hotel.currency, display: true)) total" }
                         ?? ""
                     Text("Book Hotel\(rate)")
                         .font(Font.hq(.body, weight: .semibold))

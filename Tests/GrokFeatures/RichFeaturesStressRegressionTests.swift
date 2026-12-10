@@ -311,7 +311,7 @@ struct RichFeaturesStressRegressionTests {
         #expect(firstTiles.count == 2)
         let labelsText = allLabels(view).compactMap { $0.attributedText?.string ?? $0.text }
         #expect(labelsText.contains("Free cancel"), "Hotel badge must be surfaced on the tile")
-        #expect(labelsText.contains { $0.contains("$790.00 total") }, "Total price must surface when nightly price is omitted")
+        #expect(labelsText.contains { $0.contains("$790 total") }, "Total price must surface when nightly price is omitted")
         #expect(labelsText.contains { $0.contains("Requested") }, "Requested state must surface even without a price")
 
         // Re-configuring with the same tile count must reuse existing tile view instances (no photo flash).

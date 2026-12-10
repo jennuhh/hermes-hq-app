@@ -219,13 +219,13 @@ struct ShoppingCardsTests {
             [Hermes HQ shopping p-d6dc20a2: watch stock]
             Tell me when this is back in stock: Trail Runner 2 (Colour: Navy, Size: 10) at Example Outfitters.
             https://example.com/p/trail-runner-2
-            Set up a scheduled job that checks every 6 hours (use your price watch job if you have one) and tells me only when it is available.
+            Set up a scheduled job that checks every 6 hours (use your price watch job if you have one) and tells me once when it is available, then removes the job.
             """)
         #expect(ShoppingCards.watchPriceMessage(p) == """
             [Hermes HQ shopping p-d6dc20a2: watch price]
             Tell me when the price of this drops below $129.99: Trail Runner 2 at Example Outfitters.
             https://example.com/p/trail-runner-2
-            Set up a scheduled job that checks every 6 hours (use your price watch job if you have one) and tells me only when it drops.
+            Set up a scheduled job that checks every 6 hours (use your price watch job if you have one) and tells me once when it drops below $129.99, then removes the job.
             """)
         p.price = nil
         #expect(ShoppingCards.watchPriceMessage(p) == nil)
@@ -555,5 +555,115 @@ struct ShoppingCardsTests {
         #expect(abs(scroll.contentOffset.x) < 0.5)
         view.configure(fiveRowA, macRow)
         #expect(abs(scroll.contentOffset.x - carousel.stride) < 0.5)
+    }
+
+    // MARK: Honest state ([rich-cards])
+
+    /// An order card left waiting past the add-on's LAPSE (a day) can't be paid any more: the add-on would place nothing.
+    @Test func aWaitingOrderExpiresAfterADay() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func card(hoursAgo: Double) -> ChatMessage {
+            ChatMessage(id: "m1", role: .assistant, parts: [.tool(orderCall())], timestamp: now.addingTimeInterval(-hoursAgo * 3600), rowId: 1)
+        }
+        #expect(ShoppingCards.answers([card(hoursAgo: 25)], now: now).orderStates == ["o1": .expired])
+        #expect(ShoppingCards.answers([card(hoursAgo: 23)], now: now).orderStates == ["o1": .waiting])
+        // An answered card keeps its answer however old it is.
+        let paid = you(ShoppingCards.payMessage(try order()))
+        #expect(ShoppingCards.answers([card(hoursAgo: 25), paid], now: now).orderStates == ["o1": .approved])
+        #expect(ShoppingCards.status(.expired, try order()) == "Expired · Ask for a fresh total.")
+        // Drawn with no buttons and no line to open.
+        let row = OrderCardRow(order: try order(), rowId: "r", messageId: "m1", state: .expired, openableItems: [0, 1])
+        guard case .prompt(let layout) = OrderCardLayout.make(row, gap: 6, width: 402, category: .large).content,
+              case .order(let g)? = layout.shopping else { Issue.record("layout"); return }
+        #expect(g.buttons.isEmpty && g.items.isEmpty)
+        #expect(layout.accessibility.hasSuffix("Expired · Ask for a fresh total."))
+    }
+
+    /// While the order_card call still runs, its Cancel and Pay are there but can't be tapped.
+    @Test func aRunningOrderCallDrawsItsButtonsDisabled() throws {
+        var running = orderCall()
+        running.state = .running
+        let (_, card) = try #require(orderRow([bot([running])]))
+        #expect(card.running && card.state == .waiting)
+        guard case .prompt(let layout) = OrderCardLayout.make(card, gap: 6, width: 402, category: .large).content,
+              case .order(let g)? = layout.shopping else { Issue.record("layout"); return }
+        #expect(g.buttons.count == 2 && !g.enabled)
+        let view = OrderCardButtons()
+        view.configure(g)
+        let buttons = view.ordered.compactMap { $0 as? UIButton }
+        #expect(buttons.count == 2 && buttons.allSatisfy { !$0.isEnabled })
+        let (_, done) = try #require(orderRow([bot([orderCall()])]))
+        #expect(!done.running)
+    }
+
+    /// A buy is asked only while it is in flight: once a finished reply follows it, Buy is offered again. A watch stays.
+    @Test func aBuyIsAskedOnlyUntilAReplyAnswersIt() throws {
+        let p = try runner()
+        let card = bot([productsCall([product()])])
+        let buy = you(ShoppingCards.buyMessage(p))
+        #expect(ShoppingCards.answers([card, buy]).asked[p.id] == [.buy])
+        var reply = ChatMessage(id: "m2", role: .assistant, parts: [.text("Checking the price…")], timestamp: nil, rowId: 3)
+        reply.isStreaming = true
+        #expect(ShoppingCards.answers([card, buy, reply]).asked[p.id] == [.buy], "the reply is still being written")
+        reply.isStreaming = false
+        let answered = ShoppingCards.answers([card, buy, reply]).asked[p.id] ?? []
+        #expect(answered.isEmpty)
+        #expect(ProductCardsLayout.buttonTitle(p, asks: answered).title == "Buy")
+        let watch = you(ShoppingCards.watchPriceMessage(p)!, id: "u2")
+        #expect(ShoppingCards.answers([card, buy, watch, reply]).asked[p.id] == [.watchPrice])
+        // Asked again after the reply: in flight again.
+        #expect(ShoppingCards.answers([card, buy, reply], queued: [ShoppingCards.buyMessage(p)]).asked[p.id] == [.buy])
+    }
+
+    /// The order's `site` is its checkout: a line with no link of its own and no shown product opens nothing.
+    @Test func anOrderLineWithOnlyTheOrdersSiteIsNotOpenable() throws {
+        var args = orderArgs
+        args["site"] = .string("https://example.com/checkout")
+        let o = try #require(ShoppingCards.order(orderCall(args)))
+        #expect(o.site != nil && o.items[1].url == nil)
+        #expect(ShoppingCards.product(for: o.items[1], in: o, matching: []) == nil)
+        #expect(ShoppingCards.openableItemIndices(in: o, matching: []).isEmpty)
+    }
+
+    /// Notify Me tells the bot to alert once and remove its job; the bubble still reads the same.
+    @Test func aWatchFiresOnceThenRemovesItsJob() throws {
+        let p = try runner()
+        let stock = ShoppingCards.watchStockMessage(p)
+        let price = try #require(ShoppingCards.watchPriceMessage(p))
+        #expect(stock.contains("once") && stock.contains("removes the job"))
+        #expect(price.contains("once") && price.contains("removes the job"))
+        #expect(ShoppingCards.bubbleWords(stock) == "Notify me: Trail Runner 2")
+        #expect(ShoppingCards.bubbleWords(price) == "Notify me of a price drop: Trail Runner 2")
+    }
+
+    /// Cards and sheets drop ".00" from a whole amount; what the bot reads keeps both digits.
+    @Test func cardsDropWholeCentsButMessagesKeepThem() {
+        #expect(ShoppingCards.price(348, currency: "USD", locale: us, display: true) == "$348")
+        #expect(ShoppingCards.price(348.5, currency: "USD", locale: us, display: true) == "$348.50")
+        #expect(ShoppingCards.price(348, currency: "USD", locale: us) == "$348.00")
+        #expect(ShoppingCards.price(1348, currency: "USD", locale: us, display: true) == "$1,348")
+    }
+
+    /// Out of stock with no price: the photo's pill says it, the price line doesn't say it again.
+    @Test func stockIsSaidOnceOnACard() throws {
+        let gone = try #require(ShoppingCards.products(productsCall([product("Gone", price: nil, extra: ["stock": .string("out")])]))?.products.first)
+        #expect(ProductCardsLayout.priceLine(gone, ProductFonts(.large)).length == 0)
+        #expect(ProductCardsLayout.photoBadge(gone)?.text == "Out of stock")
+    }
+
+    /// A card's follow-up chips go once you say something after it, and a double tap sends once.
+    @Test func followUpsGoOnceYouSaySomethingAfter() throws {
+        let card = bot([productsCall([product()], extra: ["follow_ups": .array([.string("Show cheaper ones")])])])
+        let (_, fresh) = try #require(productsRow([card]))
+        #expect(!fresh.followUpsDone)
+        #expect(ProductCardsLayout.geometry(fresh, gap: 6, width: 402, category: .large).followUps.count == 1)
+        let (_, moved) = try #require(productsRow([card, you("Show cheaper ones")]))
+        #expect(moved.followUpsDone)
+        #expect(ProductCardsLayout.geometry(moved, gap: 6, width: 402, category: .large).followUps.isEmpty)
+        #expect(ShoppingCards.answers([card]) != ShoppingCards.answers([card, you("Thanks")]), "a new message redraws the cards")
+        let t = Date()
+        #expect(CardFollowUps.shouldSend("Cheaper, in navy", now: t))
+        #expect(!CardFollowUps.shouldSend("Cheaper, in navy", now: t.addingTimeInterval(0.4)))
+        #expect(CardFollowUps.shouldSend("Cheaper, in navy", now: t.addingTimeInterval(1.5)))
     }
 }

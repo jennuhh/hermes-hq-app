@@ -9,6 +9,10 @@ import UIKit
 final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
     private let product: ShoppingCards.Product
     private let asks: Set<ShoppingCards.Ask>
+    /// [rich-cards] A line of an order card: the page shows the product, with no Buy or Notify Me of its own.
+    private let inOrder: Bool
+    /// When the card was shown: a price from more than a day ago says how old it is.
+    private let shownAt: Date?
     private let onAsk: (ShoppingCards.Ask) -> Void
     private let scroll = UIScrollView()
     private let stack = UIStackView()
@@ -20,11 +24,16 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
     private var lastPagerWidth: CGFloat = 0
     private var isLayingOutPager = false
     private var submitted = false
+    /// The Where to Buy rows' menus (an interaction holds its delegate weakly).
+    private var linkMenus: [CardLinkMenu] = []
     private static let photoHeight: CGFloat = MacIdiom.pt(260)
 
-    init(product: ShoppingCards.Product, asks: Set<ShoppingCards.Ask>, onAsk: @escaping (ShoppingCards.Ask) -> Void) {
+    init(product: ShoppingCards.Product, asks: Set<ShoppingCards.Ask>, inOrder: Bool = false, shownAt: Date? = nil,
+         onAsk: @escaping (ShoppingCards.Ask) -> Void) {
         self.product = product
         self.asks = asks
+        self.inOrder = inOrder
+        self.shownAt = shownAt
         self.onAsk = onAsk
         super.init(nibName: nil, bundle: nil)
     }
@@ -34,9 +43,9 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     /// The page in its sheet, from `host` (the chat).
-    static func present(_ product: ShoppingCards.Product, asks: Set<ShoppingCards.Ask>, from host: UIViewController,
-                        onAsk: @escaping (ShoppingCards.Ask) -> Void) {
-        let page = ProductPageSheet(product: product, asks: asks, onAsk: onAsk)
+    static func present(_ product: ShoppingCards.Product, asks: Set<ShoppingCards.Ask>, inOrder: Bool = false, shownAt: Date? = nil,
+                        from host: UIViewController, onAsk: @escaping (ShoppingCards.Ask) -> Void) {
+        let page = ProductPageSheet(product: product, asks: asks, inOrder: inOrder, shownAt: shownAt, onAsk: onAsk)
         page.view.accessibilityIdentifier = "shopping.page"
         // Sized to what it holds (a short page stays short), up to large.
         let fit = UISheetPresentationController.Detent.custom(identifier: .init("shopping.page.fit")) { [weak page] context in
@@ -112,10 +121,10 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
         // The price line: the price, the struck list price, the badge.
         let price = UILabel()
         let words = NSMutableAttributedString()
-        if let shown = ShoppingCards.priceText(p) {
+        if let shown = ShoppingCards.priceText(p, display: true) {
             words.append(NSAttributedString(string: shown, attributes: [.font: HQFont.style(.title2, weight: .bold), .foregroundColor: ChatPalette.label]))
         }
-        if let was = ShoppingCards.wasText(p) {
+        if let was = ShoppingCards.wasText(p, display: true) {
             if words.length > 0 { words.append(NSAttributedString(string: "  ", attributes: [.font: HQFont.style(.body)])) }
             words.append(NSAttributedString(string: was, attributes: [
                 .font: HQFont.style(.body), .foregroundColor: ChatPalette.label3, .strikethroughStyle: NSUnderlineStyle.single.rawValue]))
@@ -129,6 +138,11 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
             price.numberOfLines = 0
             add(price, after: 2)
         }
+        // [rich-cards] A price from more than a day ago says so, once, under itself (the cards stay as they are).
+        if p.price != nil, let shownAt, Date().timeIntervalSince(shownAt) > 24 * 60 * 60 {
+            let day = DateFormatter.localizedString(from: shownAt, dateStyle: .medium, timeStyle: .none)
+            add(label("Price as of \(day)", HQFont.style(.footnote), ChatPalette.label2), after: 4)
+        }
         // Rating, stock and delivery on one quiet line.
         var facts: [String] = []
         if let rating = ShoppingCards.ratingText(p.rating, reviews: p.reviews) { facts.append("★ " + rating) }
@@ -138,7 +152,7 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
         if !p.options.isEmpty {
             add(card(p.options.map { row($0.name, $0.value) }), after: 12)
         }
-        addActions()
+        if !inOrder { addActions() } else if let last = stack.arrangedSubviews.last { stack.setCustomSpacing(dp(20), after: last) }
         if !p.why.isEmpty || !p.caution.isEmpty {
             add(sectionLabel("Why It Fits"), after: 6)
             let lines = p.why.map { bullet($0, symbol: "checkmark.circle.fill", tint: ChatPalette.green) }
@@ -453,12 +467,12 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
         let price = UILabel()
         let text = NSMutableAttributedString()
         if let amount = offer.price {
-            text.append(NSAttributedString(string: ShoppingCards.price(amount, currency: currency),
+            text.append(NSAttributedString(string: ShoppingCards.price(amount, currency: currency, display: true),
                                            attributes: [.font: HQFont.style(.subheadline, weight: .semibold), .foregroundColor: ChatPalette.label]))
         }
         if let was = offer.was {
             text.append(NSAttributedString(string: " ", attributes: [.font: HQFont.style(.footnote)]))
-            text.append(NSAttributedString(string: ShoppingCards.price(was, currency: currency), attributes: [
+            text.append(NSAttributedString(string: ShoppingCards.price(was, currency: currency, display: true), attributes: [
                 .font: HQFont.style(.footnote), .foregroundColor: ChatPalette.label3, .strikethroughStyle: NSUnderlineStyle.single.rawValue]))
         }
         price.attributedText = text
@@ -486,10 +500,14 @@ final class ProductPageSheet: UIViewController, UIScrollViewDelegate {
         }, for: .touchUpInside)   // a plain UIControl never sends .primaryActionTriggered
         control.isAccessibilityElement = true
         control.accessibilityTraits = .link
-        control.accessibilityLabel = ([offer.store, offer.price.map { ShoppingCards.price($0, currency: currency) }].compactMap { $0 } + under).joined(separator: ", ")
+        control.accessibilityLabel = ([offer.store, offer.price.map { ShoppingCards.price($0, currency: currency, display: true) }].compactMap { $0 } + under).joined(separator: ", ")
         #if targetEnvironment(macCatalyst)
         PointerEffects.surface(control)
         #endif
+        // [rich-cards] Right-click / long-press: Open <host> and Copy Link (the menu is kept as long as its row).
+        let menu = CardLinkMenu(attachedTo: control)
+        menu.url = url
+        linkMenus.append(menu)
         return control
     }
 }

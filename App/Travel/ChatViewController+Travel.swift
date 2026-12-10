@@ -46,7 +46,11 @@ extension ChatViewController {
         guard !asks.contains(ask) else { return }
         AppLog.trace("travel", "flight \(AppLog.tag(flight.id)) \(ask.rawValue) \(logTag)")
         Haptics.play(.selection)
-        let text = TravelCards.message(ask, flight: flight)
+        // [rich-cards] Book … Instead: the earlier pick from this card is named and dropped, not booked as well.
+        let earlier: TravelCards.Flight? = ask != .book ? nil : card.flights.flights.last(where: {
+            $0.id != flight.id && (card.asks($0).contains(.book) || scoped[$0.id]?.contains(.book) == true)
+        })
+        let text = TravelCards.message(ask, flight: flight, trip: card.flights.trip, instead: earlier)
         sendFromCard(text, display: text)
         rebuildMessage(card.messageId)
     }
@@ -73,12 +77,16 @@ extension ChatViewController {
         guard !asks.contains(ask) else { return }
         AppLog.trace("travel", "hotel \(AppLog.tag(hotel.id)) \(ask.rawValue) \(logTag)")
         Haptics.play(.selection)
-        let text = TravelCards.message(ask, hotel: hotel, trip: card.hotels)
+        let earlier: TravelCards.Hotel? = ask != .book ? nil : card.hotels.hotels.last(where: {
+            $0.id != hotel.id && (card.asks($0).contains(.book) || scoped[$0.id]?.contains(.book) == true)
+        })
+        let text = TravelCards.message(ask, hotel: hotel, trip: card.hotels, instead: earlier)
         sendFromCard(text, display: text)
         rebuildMessage(card.messageId)
     }
 
     func travelFollowUp(rowId: String, text: String) {
+        guard CardFollowUps.shouldSend(text) else { return }
         sendFromCard(text, display: text)
     }
 }

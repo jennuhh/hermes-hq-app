@@ -13,6 +13,8 @@ nonisolated struct ProductsCardRow: Sendable, Hashable {
     var asked: [String: Set<ShoppingCards.Ask>]
     /// A long list's See All was tapped.
     var expanded: Bool
+    /// [rich-cards] You said something after the card: its follow-up chips are gone (the conversation moved on).
+    var followUpsDone = false
 
     var count: Int { products.products.count }
 
@@ -25,8 +27,10 @@ nonisolated struct OrderCardRow: Sendable, Hashable {
     var rowId: String
     var messageId: String
     var state: ShoppingCards.OrderState
-    /// Indices of `order.items` that can open a product page (direct URL, order site, or matched prior product).
+    /// Indices of `order.items` that can open a product page (their own link, or a matched prior product).
     var openableItems: Set<Int> = []
+    /// [rich-cards] The call is still running (the add-on hasn't taken it yet): Cancel and Pay are drawn disabled.
+    var running = false
 }
 
 /// The drawing a shopping row hands its cell (`PromptRowLayout.shopping`).
@@ -44,8 +48,9 @@ nonisolated extension PromptRows {
             let id = "\(message.id)|shop\(call.id)"
             var asked: [String: Set<ShoppingCards.Ask>] = [:]
             for p in products.products { if let a = input.shopping.asked[p.id] { asked[p.id] = a } }
+            let done = !products.followUps.isEmpty && ShoppingCards.userSpoke(after: message.id, in: input.messages)
             let card = ProductsCardRow(products: products, rowId: id, messageId: message.id, asked: asked,
-                                       expanded: input.expanded.contains(id))
+                                       expanded: input.expanded.contains(id), followUpsDone: done)
             return row(id: id, messageId: message.id, kind: .products(card), scope: input.scope)
         case ShoppingCards.orderTool:
             guard let order = ShoppingCards.order(call) else { return nil }
@@ -55,7 +60,8 @@ nonisolated extension PromptRows {
                 : input.shopping.catalogProducts
             let card = OrderCardRow(order: order, rowId: id, messageId: message.id,
                                     state: input.shopping.orderStates[call.id] ?? .waiting,
-                                    openableItems: ShoppingCards.openableItemIndices(in: order, matching: history))
+                                    openableItems: ShoppingCards.openableItemIndices(in: order, matching: history),
+                                    running: call.state == .running)
             return row(id: id, messageId: message.id, kind: .order(card), scope: input.scope)
         default:
             return nil
