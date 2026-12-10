@@ -150,6 +150,7 @@ nonisolated enum SettingsSearch {
         .init(id: "app:keychain", label: "Saved Sign-In (\(DeviceWord.system) Keychain)", context: "Gateway", keywords: ["keychain", "password", "credentials", "remember me", "login", "connection"], target: .root("gateway")),
         .init(id: "app:test-notification", label: "Send Test Notification", context: "Notifications", keywords: ["test notification", "alert", "push", "notify"], target: .root("notifications")),
         // UX study 2026-10-21 #113: the switches on the root and on Notifications are found too.
+        .init(id: "app:dictation-shortcut", label: "Dictate with Hermes", context: "Chat › Keyboard Shortcuts", keywords: ["dictation", "keyboard", "shortcut", "record", "command", "clear", "none"], target: .root("row:dictation-shortcut")),
         .init(id: "app:tasks", label: "Tasks", context: "Workspace & Tasks", keywords: ["tasks", "to do", "todo", "turn off tasks", "disable tasks", "task list"], target: .root("row:tasks")),
         .init(id: "app:show-file-changes", label: "File Changes", context: "Chat", keywords: ["show file changes", "folded", "collapse", "files changed", "file changed", "changes", "edits", "review", "card", "diff", ChatRowNotes.showFileChanges], target: .root("row:show-file-changes")),
         .init(id: "app:new-chat-asks-project", label: "New Chat Asks for a Project", context: "Chat", keywords: ["new chat", "project", "no project", "ask", "choose project", "folder", ChatRowNotes.newChatAsksProject], target: .root("row:new-chat-asks-project")),
@@ -340,7 +341,7 @@ nonisolated enum SettingsSearch {
         "row:desktop-look", "row:high-contrast", "row:desktop-radius",
         "row:working-ring", "row:density", "row:ui-scale", "row:appearance",
         "row:haptics", "row:completion-sound", "row:thinking-drive",
-        "row:wait-for-models", "row:send-while-busy", "row:composer-style",
+        "row:dictation-shortcut", "row:wait-for-models", "row:send-while-busy", "row:composer-style",
         "row:open-links-in", "row:new-chat-mode", "row:new-chat-key", "row:shortcut-default-bot",
         "row:tips", "row:session-strip", "row:intro-splash", "row:swipe-left",
         "row:share-menu", "row:window-transparency",

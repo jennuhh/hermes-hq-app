@@ -126,6 +126,7 @@ extension MoreViewController: KeySearchable {}
         return found
     }
     private static var keyCache: [String: String?] = [:]
+    static func clearKeyCache() { keyCache.removeAll() }
 
     private static func findKeys(for action: Selector, propertyList: Int?) -> String? {
         guard let command = tableCommands().first(where: { entry in
@@ -939,6 +940,11 @@ extension AppDelegate {
 
     override func validate(_ command: UICommand) {
         super.validate(command)
+        if command.action == KeyCommands.escape, ChatMenuBar.visibleDictation != nil {
+            command.title = "Cancel Dictation"
+            command.attributes = []
+            return
+        }
         #if targetEnvironment(macCatalyst)
         let settings = KeyCommands.settingsInFront   // [mac] Mac polish #12: the Settings window takes the keys
         // [mac] Text size works on any screen, signed in or not; the iOS look, or an end of the range, dims its item.
@@ -2059,6 +2065,10 @@ extension AppDelegate {
         if let file = KeyCommands.fileInFront { escapeInFileWindow(file); return }   // [mac-files]
         if let tasksWin = KeyCommands.tasksInFront { escapeInTasksWindow(tasksWin); return }   // [mac-tasks-window]
         #endif
+        if let controller = ChatMenuBar.visibleDictation {
+            controller.cancel()
+            return
+        }
         guard let root = KeyCommands.root else { return }
         if let task = KeyCommands.dictatingKanbanTask(root) {
             AppLog.note("keys", "escape: cancel kanban comment dictation")

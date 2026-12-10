@@ -243,6 +243,12 @@ enum ThemeDebugHooks {
                 let settings = SettingsRootController(services: tabs.services)
                 tabs.botsViewController.navigationController?.pushViewController(settings, animated: false)
                 openDeviceAccess(on: tabs.botsViewController.navigationController)
+                // Shared Chat settings, with demo-only services, for shortcut UI approval captures.
+                if UserDefaults.standard.bool(forKey: "HQDebugOpenChatSettings"), let stack = tabs.botsViewController.navigationController {
+                    settings.router.navigation = stack
+                    stack.pushViewController(ChatSettingsPage.make(model: settings.model, router: settings.router,
+                        actions: SettingsFileActions(router: settings.router), reveal: ChatSettingsRows.dictationShortcut), animated: false)
+                }
                 // [appearance-groups] `-HQDebugOpenAppearance YES`: Appearance's page over Settings (pictures), scrolled
                 // to `-HQDebugAppearanceReveal row:<id>` when given.
                 if UserDefaults.standard.bool(forKey: "HQDebugOpenAppearance"), let stack = tabs.botsViewController.navigationController {

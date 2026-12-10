@@ -1277,7 +1277,20 @@ failed (edge): … 403 …" because the bot's profile had no `tts:` section, Her
 Web: `V:app/chat/composer/hooks/use-voice-recorder.ts`, `V:app/chat/composer/voice-activity.tsx`,
 `W:build/fe-voice-gates.ts` FE-009 and r1-22 ("trigger becomes Stop; × cancels"), and the phone's "Done" button.
 
-Started only from the voice options menu ("Dictate with Hermes"), under the `.dictation` audio owner (§10.1).
+Started from the voice options menu ("Dictate with Hermes") or the Chat menu's keyboard command, under the
+`.dictation` audio owner (§10.1). The keyboard command defaults to **⇧⌘D** and toggles Start / Stop (insert for
+editing, never Send) in the focused chat composer, question answer or Kanban comment field. Recording keeps its
+owner when its field is replaced by the recorder row; Escape still cancels. Starting is disabled while another
+editor or a sheet has focus, and while transcription is in progress.
+
+Settings › Chat › **Keyboard Shortcuts** has a **Dictate with Hermes** shortcut recorder on Mac and iPad (also
+usable with an iPhone hardware keyboard). Click, then press a letter, number or symbol with Command, Control or
+Option; Shift is optional. Conflicts with the app's command table, responder aliases and standard editing/window
+commands are refused inline without replacing the saved value. **Clear** shows **None** and removes the key, not
+the menu action; **Restore Default** puts ⇧⌘D back. Escape cancels recording without changing the saved value.
+This is a per-device `UserDefaults` preference (`hqn.dictationShortcut`), not gateway config or synced UI settings.
+The menu and Keyboard Shortcuts sheet read the same live command table, rebuilt when this preference changes;
+the sheet omits dictation when it has no key.
 [question-dictate] 2026-11-22 (#438): also from the mic in a bot's question card's answer field, the same dictation
 with its words typed into that field (docs/spec/1x-questions.md §4.3). Each take has an owner, the composer or the
 card, and only the owner shows its row; while the card stands in the composer's place, Dictate with Hermes and Try

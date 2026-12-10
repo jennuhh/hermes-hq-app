@@ -47,7 +47,7 @@ import UIKit
         let compose: [UIMenuElement] = [
             item("Attach Files…", attach, "a", [.command, .shift]),
             item("Record Voice Memo", memo, "r", [.command, .shift]),
-            item("Dictate with Hermes", dictate, "d", [.command, .shift]),
+            (DictationShortcutPref.command(for: DictationShortcutPref.read()) as UICommand?) ?? item("Dictate with Hermes", dictate),
             item("Talk", talk, "t", [.command, .shift]),
         ]
         let talking: [UIMenuElement] = [
@@ -148,6 +148,47 @@ import UIKit
         return model.detail != nil && !sending && model.dictation.canBegin
     }
 
+    /// Keep Stop bound to the take's owner even when recording has replaced its focused field.
+    static var visibleDictation: DictationController? {
+        if let task = kanbanTask, task.model.dictation.isActive { return task.model.dictation.controller }
+        if let chat, chat.voice.dictation.isActive || chat.promptsUI?.cardDictating == true {
+            return DictationController.shared
+        }
+        return nil
+    }
+
+    static var dictationToStop: DictationController? {
+        guard let controller = visibleDictation else { return nil }
+        return controller.phase == .recording || controller.phase == .starting ? controller : nil
+    }
+
+    static func focusedAnswer(in view: UIView?) -> DockTextField? {
+        var next = view
+        while let current = next {
+            if let field = current as? DockTextField { return field }
+            next = current.superview
+        }
+        return nil
+    }
+
+    /// Never dictate into a composer behind a search field, another editor or a sheet.
+    static var startFocusedDictation: (() -> Void)? {
+        if let task = kanbanTask, canDictate(task),
+           task.view.window?.hqFirstResponder is KanbanCommentTextView {
+            return { task.model.dictateComment() }
+        }
+        guard let chat, canDictate(chat) else { return nil }
+        let first = chat.view.window?.hqFirstResponder
+        if let prompts = chat.promptsUI, prompts.coversComposer {
+            guard let field = focusedAnswer(in: first), field.isDescendant(of: chat.view) else { return nil }
+            return { field.onDictate?() }
+        }
+        guard first === chat.composer.textView else { return nil }
+        return { TalkMenus.dictate?(chat) }
+    }
+
+    static var canToggleDictation: Bool { dictationToStop != nil || startFocusedDictation != nil }
+
     static func canTalk(_ chat: ChatViewController) -> Bool {
         chat.voice.isAvailable && chat.voice.talk.allowsTalk && !chat.voice.talk.isLiveHere
     }
@@ -198,8 +239,7 @@ extension AppDelegate {
         case ChatMenuBar.memo:
             enabled = chat.map(ChatMenuBar.canMemo) ?? false
         case ChatMenuBar.dictate:
-            enabled = (chat.map(ChatMenuBar.canDictate) ?? false)
-                || (ChatMenuBar.kanbanTask.map(ChatMenuBar.canDictate) ?? false)
+            enabled = ChatMenuBar.canToggleDictation
         case ChatMenuBar.talk:
             enabled = chat.map(ChatMenuBar.canTalk) ?? false
             command.title = chat.map { "Talk to \($0.voice.talk.name)" } ?? "Talk"
@@ -261,15 +301,11 @@ extension AppDelegate {
     }
 
     @objc func hqDictate(_ sender: Any?) {
-        if let chat = ChatMenuBar.chat, ChatMenuBar.canDictate(chat) {
-            AppLog.note("keys", "dictate")
-            TalkMenus.dictate?(chat)
+        if let controller = ChatMenuBar.dictationToStop {
+            controller.done() // Insert for editing, never Send. Escape still takes the existing cancel path.
             return
         }
-        if let task = ChatMenuBar.kanbanTask, ChatMenuBar.canDictate(task) {
-            AppLog.note("keys", "dictate kanban comment")
-            task.model.dictateComment()
-        }
+        ChatMenuBar.startFocusedDictation?()
     }
 
     @objc func hqTalk(_ sender: Any?) {

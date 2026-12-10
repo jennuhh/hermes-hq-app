@@ -11,6 +11,7 @@ import UIKit
 
 /// Root-style row IDs rendered inside Chat (`row:<id>`).
 enum ChatSettingsRows {
+    static let dictationShortcut = "row:dictation-shortcut"
     static let showFileChanges = "row:show-file-changes"
     static let newChatAsksProject = "row:new-chat-asks-project"
     static let waitForModels = "row:wait-for-models"
@@ -33,7 +34,7 @@ enum ChatSettingsRows {
 
     static func contains(_ row: String) -> Bool {
         switch row {
-        case showFileChanges, newChatAsksProject, waitForModels, desktopModelSync, attachmentLimit,
+        case dictationShortcut, showFileChanges, newChatAsksProject, waitForModels, desktopModelSync, attachmentLimit,
              sendWhileBusy, openLinksIn, newChatMode, newChatKey, newChatProject, shortcutDefaultBot,
              resumeLastChat, tips, introSplash, fileBrowser, sessionStrip, messageReactions, composerStyle, swipeLeft:
             true
@@ -424,7 +425,8 @@ struct ChatSections: View {
 
     // MARK: 4. Startup & Models
 
-    private var startupAndModelsSection: some View {
+    @ViewBuilder private var startupAndModelsSection: some View {
+        DictationShortcutSection().id(ChatSettingsRows.dictationShortcut)
         Section {
             if includeAppStartup {
                 // [start-page] The Mac opens on a new chat; off, the last chat reopens as the switch under it says.
