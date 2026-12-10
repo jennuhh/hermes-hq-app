@@ -481,15 +481,15 @@ struct RichFeaturesStressRegressionTests {
         let unedited = try #require(AskCards.sendMessage(v2Ask, index: 0, reply: v2Ask.replies[0]))
         #expect(AskCards.bubbleWords(unedited) == "Yes · Send the reply")
 
-        // Failed delivery remains answerable and renders interactive choices instead of a locked receipt
+        // [asks] An unconfirmed answer may have gone: a receipt with no second Send (the bubble's Check and retry resend)
         let failedRow = AskCardRow(ask: v2Ask, rowId: "m1|askc1", messageId: "m1",
                                    answer: .choice(1, "Yes."), delivery: .failed, answering: false)
-        #expect(failedRow.answerable && failedRow.waiting)
+        #expect(!failedRow.answerable && !failedRow.waiting)
         let layout = AskCardLayout.make(failedRow, gap: 8, width: 390, category: .large)
         guard case .prompt(let pl) = layout.content, let ag = pl.ask else {
             Issue.record("expected ask layout"); return
         }
-        #expect(ag.choiceRows.count == 2, "Failed Ask card must remain interactive so the user can retry")
+        #expect(ag.buttons.isEmpty && ag.other == nil, "An unconfirmed Ask answer must not offer its choices again")
 
         // First pick of v2 choice orders reply buttons immediately after their owning picked choice
         var pickedRow = AskCardRow(ask: v2Ask, rowId: "m1|askc2", messageId: "m1",
