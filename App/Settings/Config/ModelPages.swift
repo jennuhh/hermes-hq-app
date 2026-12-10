@@ -184,7 +184,7 @@ struct ModelChooserView: View {
                             VStack(alignment: .leading, spacing: dp(2)) {
                                 Text(catalog.modelName(provider, model)).foregroundStyle(Color.hqLabel)
                                 if catalog.modelName(provider, model) != model {
-                                    Text(model).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                                    Text(model).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                                 }
                             }
                             Spacer()
@@ -613,7 +613,7 @@ struct FallbackModelsView: View {
                             Text("\(index + 1).").foregroundStyle(Color.hqLabel2).monospacedDigit()
                             VStack(alignment: .leading, spacing: dp(2)) {
                                 Text(catalog.modelName(entry.provider, entry.model)).foregroundStyle(Color.hqLabel)
-                                Text(catalog.providerName(entry.provider)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                                Text(catalog.providerName(entry.provider)).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                             }
                         }
                         .hqRowPadding(4)   // [mac] Stress test 2026-10-28 round 9: the list's one room on the Mac

@@ -1362,8 +1362,8 @@ final class AskCardView: UIView {
         switch kind {
         case .send:
             c = .filled()
-            c.baseBackgroundColor = ChatPalette.tint
-            c.baseForegroundColor = ChatPalette.onTint
+            c.baseBackgroundColor = ChatPalette.tintFill
+            c.baseForegroundColor = ChatPalette.onTintFill
         case .edit, .skip:
             c = .plain()
             c.baseForegroundColor = ChatPalette.label2

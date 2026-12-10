@@ -212,11 +212,15 @@ enum MacGlassShell {
     /// captures, 2026-12-10). The app's behind-window material is lighter: at the 80 % this veil had, the frame and
     /// the sidebar came out grey, #1D1D28, with no navy left (owner 2026-12-10: "does not look like the app"). So in
     /// Portal the frame is the canvas at full strength, and Window Transparency shows only through the card
-    /// (`canvasSurfaceColor`, the stage's veil). Every other look keeps its share.
+    /// (`canvasSurfaceColor`, the stage's veil). Every other look keeps its share. Decided in one place,
+    /// `PortalChrome.solidFrame`, which is waiting on the owner.
     nonisolated static let glassVeilColor = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
-        if set.isPortalDesktop { return ThemeResolver.portalCanvas(dark: dark).uiColor }
+        if set.isPortalDesktop {
+            let canvas = ThemeResolver.portalCanvas(dark: dark).uiColor
+            return PortalChrome.solidFrame(set.state) ? canvas : canvas.withAlphaComponent(PortalChrome.frameVeil(dark: dark))
+        }
         if set.isDefaultSkin {
             return dark ? UIColor(white: 14 / 255, alpha: 0.8)
                         : UIColor(white: 245 / 255, alpha: 0.92)

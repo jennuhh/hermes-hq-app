@@ -68,6 +68,18 @@ nonisolated enum PortalChrome {
     }
 }
 
+// MARK: The Mac window's frame
+
+nonisolated extension PortalChrome {
+    /// The Mac window's frame is drawn solid in Portal: its veil is the window canvas whole
+    /// (`MacGlassShell.glassVeilColor`), so Window Transparency shows only through the chat's card.
+    /// AWAITING THE OWNER (findings.md, "Window Transparency under Portal"): the one place that decides it. False
+    /// gives Portal's frame the see-through veil back (`frameVeil`) and the setting its old words.
+    static func solidFrame(_ state: ThemeState) -> Bool { state.isPortalDesktop }
+    /// The veil's share over the window's material where the frame is not solid: the default skins' own, as before.
+    static func frameVeil(dark: Bool) -> CGFloat { dark ? 0.8 : 0.92 }
+}
+
 // MARK: Controls (app/redesign/portal-controls.css; rects measured on the running app's Settings)
 
 nonisolated extension PortalChrome {
@@ -91,4 +103,41 @@ nonisolated extension PortalChrome {
     /// A text field or search field: the field fill (`ThemeTokens.searchFill`, color.css:246, :426) inside a 1 px
     /// `--portal-stroke-field` line, ink 24 % in dark and 32 % in light (portal-controls.css:262-266; color.css:273, :435).
     static func fieldStroke(dark: Bool) -> CGFloat { dark ? 0.24 : 0.32 }
+}
+
+// MARK: A page of grouped rows (app/redesign/page-section.css:63-70; measured on the running app's Settings page)
+
+nonisolated extension PortalChrome {
+    /// A grouped card is its fill alone: `border: 0`, no shadow (page-section.css:67; desktop-measurements.txt:602).
+    /// High Contrast keeps the look's outline round it.
+    static func plainCards(_ state: ThemeState) -> Bool { drawsControls(state) }
+    /// Above and under a row's words: 12 px. A row's title starts at y 205.1 in a card whose own 8 px pad ends at
+    /// 193.1 (desktop-measurements.txt:600, :602), which makes a row with a line under its title 65 px.
+    static let rowPad: CGFloat = 12
+    /// From a card's side to its rows' words: 24 px (`padding 8px 24px`, :602; `--portal-settings-inset`).
+    static let cardPadH: CGFloat = 24
+    /// A section's name is words as typed at 14 px, weight 600 (`--portal-type-section-size`, tokens/type.css:44;
+    /// measured 14px/20px w600, :599), not the look's tracked capitals: every Portal state, High Contrast too.
+    static func wordedLabels(_ state: ThemeState) -> Bool { state.isPortalDesktop }
+    static let labelSize: CGFloat = 14
+}
+
+// MARK: The rail and a panel's rows (tokens/color.css:354-358; measured rects, desktop-measurements.txt:33-45, :59-63)
+
+nonisolated extension PortalChrome {
+    /// A row's name at rest and chosen: ink 72 % and 90 % (`--portal-nav-ink`, `--portal-nav-ink-active`,
+    /// color.css:354-355; measured :33-35). Full ink under High Contrast.
+    static func navInk(active: Bool, contrast: Bool) -> CGFloat { contrast ? 1 : active ? 0.90 : 0.72 }
+    /// A group's name: ink 60 % in dark and 64 % in light (measured "Agents", :44, :335).
+    static func groupInk(dark: Bool) -> CGFloat { dark ? 0.60 : 0.64 }
+    /// A chosen row's pill: ink 10 % (`--portal-nav-fill-selected`, color.css:358) with a 6 px corner (measured
+    /// `radius 6px`, :34, :60), and ink 5 % under the pointer (`--portal-nav-fill-hover`, color.css:357).
+    static let navRadius: CGFloat = 6
+    static let navSelected: CGFloat = 0.10
+    /// A panel beside the stage (the desktop's "Chats"): the sidebar surface (`ThemeTokens.sidebar`) at 95.6 % in
+    /// dark and 98 % in light, under the panel grain (measured `#05051f @0.9559` and `#ffffff @0.98 + grain image`,
+    /// desktop-measurements.txt:26, :317; painted #12122A and #FDFDFE, :114, :405). On the Mac, whose lists stand
+    /// beside the chat as that panel does.
+    static func paintsPanel(_ state: ThemeState, mac: Bool = PortalTranscript.onMac) -> Bool { mac && state.isPortalDesktop }
+    static func panelShare(dark: Bool) -> CGFloat { dark ? 0.9559 : 0.98 }
 }

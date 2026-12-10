@@ -1016,7 +1016,7 @@ struct SettingsRootView: View {
                             VStack(alignment: .leading, spacing: dp(2)) {
                                 Text(result.label).foregroundStyle(Color.hqLabel)
                                 if !result.context.isEmpty {
-                                    Text(result.context).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                                    Text(result.context).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                                 }
                             }
                             Spacer()
@@ -2050,7 +2050,7 @@ struct SettingsRowLabel: View {
         if let subtitle {
             VStack(alignment: .leading, spacing: dp(2)) {
                 Text(title).foregroundStyle(Color.hqLabel)
-                Text(subtitle).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                Text(subtitle).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                     .fixedSize(horizontal: false, vertical: true)
             }
         } else {

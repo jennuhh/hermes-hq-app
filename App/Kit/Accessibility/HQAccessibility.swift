@@ -102,6 +102,13 @@ enum HQAccessibility {
         #endif
         return UIAccessibility.shouldDifferentiateWithoutColor
     }
+    /// On/Off Labels (`-HQA11yOnOffLabels YES` in DEBUG builds): a switch the app draws itself draws its I and O.
+    static var onOffLabels: Bool {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "HQA11yOnOffLabels") { return true }
+        #endif
+        return UIAccessibility.isOnOffSwitchLabelsEnabled
+    }
     /// VoiceOver or Switch Control: someone who cannot swipe needs every gesture as an action.
     static var assistiveTouching: Bool { voiceOver || UIAccessibility.isSwitchControlRunning }
 

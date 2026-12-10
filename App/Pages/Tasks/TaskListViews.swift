@@ -431,9 +431,9 @@ struct TaskListEditView: View {
                 } label: {
                     Image(systemName: icon)
                         .font(.system(size: HQFont.scaled(16), weight: .medium))   // a11y-font-ok, scale-ok: an icon inside its tile; both follow UI Scale
-                        .foregroundStyle(picked ? Color.hqOnTint : Color.hqLabel)
+                        .foregroundStyle(picked ? Color.hqOnTintFill : Color.hqLabel)
                         .frame(width: HQFont.scaled(36), height: HQFont.scaled(36))
-                        .background(Circle().fill(picked ? (color?.ink ?? Color.hqTint) : Color.hqFill3))
+                        .background(Circle().fill(picked ? (color?.ink ?? Color.hqTintFill) : Color.hqFill3))
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)

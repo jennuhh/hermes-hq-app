@@ -375,8 +375,8 @@ struct NewGoalView: View {
                 .accessibilityIdentifier("goals.new.who.menu.\(bot.id)")
             }
         }
-        .foregroundStyle(on ? Color.hqOnTint : Color.hqLabel)
-        .background(Capsule().fill(on ? Color.hqTint : Color.hqFill3))
+        .foregroundStyle(on ? Color.hqOnTintFill : Color.hqLabel)
+        .background(Capsule().fill(on ? Color.hqTintFill : Color.hqFill3))
         .contentShape(Capsule())
         .contextMenu {
             if on && !leads {
@@ -393,10 +393,10 @@ struct NewGoalView: View {
                 Image(systemName: "person").font(Font.hq(.footnote)).accessibilityHidden(true)
                 Text(GoalBots.justMe).font(Font.hq(.footnote, weight: on && !DeviceWord.isMac ? .semibold : .regular)).lineLimit(1)
             }
-            .foregroundStyle(on ? Color.hqOnTint : Color.hqLabel)
+            .foregroundStyle(on ? Color.hqOnTintFill : Color.hqLabel)
             .padding(.horizontal, dp(12))
             .frame(minHeight: dp(36))
-            .background(Capsule().fill(on ? Color.hqTint : Color.hqFill3))
+            .background(Capsule().fill(on ? Color.hqTintFill : Color.hqFill3))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

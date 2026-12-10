@@ -96,7 +96,7 @@ nonisolated enum ReadableColumn {
     /// [portal] On the Mac in Portal it is the desktop app's conversation column, 960 pt on the screen inside a 16 pt
     /// gutter (`PortalTranscript.column`): the message box's own width, so the words stand 20 pt inside its edges.
     static func fit(pane: CGFloat) -> (width: CGFloat, margin: CGFloat) {
-        if PortalTranscript.onMac, PortalTranscript.fillsColumn(ThemeTable.current.state) { return portalFit(pane: pane) }
+        if ThemeTable.portalFillsColumn { return portalFit(pane: pane) }
         let width = min(pane, maxWidth)
         return (width, ((pane - width) / 2).rounded(.down))
     }

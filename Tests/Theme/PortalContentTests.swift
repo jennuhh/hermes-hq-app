@@ -17,6 +17,16 @@ private func themed<T>(_ state: ThemeState, _ body: () throws -> T) rethrows -> 
 
 private let portalIDs = [SkinCatalog.defaultID, SkinCatalog.portalID]
 
+/// The first code card of a reply laid out 402 pt wide in the theme in use.
+@MainActor private func codeBlock(_ text: String) -> PlacedBlock? {
+    let row = ChatRow(id: "c|b0", messageId: "c", scope: "portal", fingerprint: ChatRowBuilder.bubbleFingerprint(text, mine: false, speaker: nil),
+                      kind: .bubble(BubbleRow(mine: false, text: text, markdown: true, partIndex: 0, joinsAbove: false, joinsBelow: false,
+                                              tail: true, time: nil, pending: false, streaming: false, expanded: false, openCode: [])),
+                      gapAbove: 6, variant: 2)
+    guard case .bubble(let bubble) = TextLayout.make(row, width: 402, style: ChatStyle.make(category: .large)).content else { return nil }
+    return bubble.blocks.first { if case .code = $0.block { true } else { false } }
+}
+
 /// Every state that is not Portal.
 private let otherStates: [(name: String, state: ThemeState)] =
     SkinCatalog.all.filter { !portalIDs.contains($0.id) }.map { ("\($0.id) in the look", state($0.id)) }
@@ -68,9 +78,15 @@ private func alpha(_ colour: UIColor, dark: Bool) -> CGFloat {
                 #expect(abs(style.code.pointSize - (body * 0.8).rounded()) <= 0.5, "\(id): code")
                 #expect(style.codeLineHeight == (style.code.pointSize * 1.625).rounded(.up), "\(id): code line")
                 #expect(style.code.familyName == HQFont.portalMonoFamily || style.code.fontDescriptor.symbolicTraits.contains(.traitMonoSpace))
-                #expect(abs(style.table.pointSize - body) <= 0.5, "\(id): cells")
-                #expect(abs(style.tableBold.pointSize - (body * 12 / 14).rounded()) <= 0.5, "\(id): head")
-                #expect(style.tableLineHeight >= (body * 1.375).rounded(.up) && style.tableLineHeight >= style.table.lineHeight.rounded(.up))
+                if PortalTranscript.onMac {
+                    #expect(abs(style.table.pointSize - body) <= 0.5, "\(id): cells")
+                    #expect(abs(style.tableBold.pointSize - (body * 12 / 14).rounded()) <= 0.5, "\(id): head")
+                } else {
+                    // The iPhone and iPad keep the footnote cell, under the body's size.
+                    #expect(style.table.pointSize < body && style.tableBold.pointSize == style.table.pointSize, "\(id): cells")
+                }
+                // The line follows the cell's own size (the body's on the Mac).
+                #expect(style.tableLineHeight >= (style.table.pointSize * 1.375).rounded(.up) && style.tableLineHeight >= style.table.lineHeight.rounded(.up))
             }
         }
         for (name, other) in otherStates {
@@ -86,26 +102,62 @@ private func alpha(_ colour: UIColor, dark: Bool) -> CGFloat {
 
     /// Measured: `<pre>` padding 10px 12px, cells 10 × 6, both as screen points; High Contrast and every other state
     /// keep the app's cards.
-    @Test func theBlocksMeasuresAreTheDesktopsInPortalAlone() {
+    @Test func theBlocksMeasuresAreTheDesktopsInPortalAlone() throws {
         for id in portalIDs {
-            themed(state(id)) {
+            try themed(state(id)) {
                 #expect(ChatMetrics.portalBlocks, "\(id)")
                 #expect(ChatMetrics.codePadH == ChatMetrics.portalPoints(12) && ChatMetrics.codePadV == ChatMetrics.portalPoints(10))
                 #expect(ChatMetrics.tableCellPadH == ChatMetrics.portalPoints(10) && ChatMetrics.tableCellPadV == ChatMetrics.portalPoints(6))
                 #expect(ChatMetrics.codeRadius == ChatMetrics.portalPoints(6), "\(id): 6 pt on the screen")
-                let style = ChatStyle.make(category: .large)
-                #expect(ChatMetrics.portalCodeStrip(style, labelled: false) == 0, "no header with no language")
-                #expect(ChatMetrics.portalCodeStrip(style, labelled: true) == ChatMetrics.codePadV + ceil(style.code.lineHeight))
+                #expect(ChatMetrics.codeClamp == ChatMetrics.portalPoints(120), "\(id): the desktop's 7.5rem clamp, on the screen")
+                // A fence that names its language: no header row over the code, and the code clear of Copy's corner.
+                let code = try #require(codeBlock("```swift\nlet a = 1\nlet b = 2\nlet c = 3\nlet d = 4\n```"))
+                #expect(code.textFrame.minY == 0, "\(id): no header")
+                #expect(code.frame.height == code.textFrame.height && code.codeOpen == nil, "\(id): four lines are not clamped")
+                #expect(code.textFrame.maxX <= code.frame.width - ChatMetrics.codeCompactTrailing + 0.5, "\(id): clear of Copy")
+                let long = try #require(codeBlock("```swift\n" + (0..<40).map { "let x\($0) = \($0)" }.joined(separator: "\n") + "\n```"))
+                #expect(long.codeOpen == false && long.textFrame.height == ChatMetrics.codeClamp, "\(id): a long one clamps, as on main")
             }
             var strong = state(id)
             strong.highContrast = true
             themed(strong) { #expect(!ChatMetrics.portalBlocks && ChatMetrics.codePadH == MacIdiom.pt(12), "\(id): High Contrast") }
         }
         for (name, other) in otherStates {
-            themed(other) {
+            try themed(other) {
+                #expect(ChatMetrics.codeClamp == MacIdiom.pt(120), "\(name)")
+                let code = try #require(codeBlock("```swift\nlet a = 1\nlet b = 2\nlet c = 3\nlet d = 4\n```"))
+                #expect(code.textFrame.minY == ChatMetrics.codeStrip, "\(name): the language keeps its strip")
                 #expect(!ChatMetrics.portalBlocks, "\(name)")
                 #expect(ChatMetrics.codePadH == MacIdiom.pt(12) && ChatMetrics.codePadV == MacIdiom.pt(10), "\(name)")
                 #expect(ChatMetrics.tableCellPadH == MacIdiom.pt(10) && ChatMetrics.tableCellPadV == MacIdiom.pt(6), "\(name)")
+            }
+        }
+    }
+
+    /// Measured on the desktop's code card (desktop-01-main-*.png): a shell command's name is the themes' entity colour
+    /// and its bare words their string colour. Every other state keeps the function colour and the text's own ink.
+    @Test func aShellLineTakesTheDesktopsColoursInPortalAlone() throws {
+        let code = "curl -fsS staging"
+        func inks() throws -> (command: UIColor?, word: UIColor?) {
+            let tokens = try #require(SyntaxHighlighter.tokens(code, language: "bash"))
+            let text = NSMutableAttributedString(string: code, attributes: [.foregroundColor: UIColor.black])
+            SyntaxHighlighter.apply(tokens, to: text)
+            return (text.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor,
+                    text.attribute(.foregroundColor, at: 10, effectiveRange: nil) as? UIColor)
+        }
+        let traits = UITraitCollection(userInterfaceStyle: .light)
+        for id in portalIDs {
+            try themed(state(id)) {
+                let drawn = try inks()
+                #expect(drawn.command?.resolvedColor(with: traits) == SyntaxPalette.entity.resolvedColor(with: traits), "\(id)")
+                #expect(drawn.word === SyntaxPalette.string, "\(id)")
+            }
+        }
+        for (name, other) in otherStates {
+            try themed(other) {
+                let drawn = try inks()
+                #expect(drawn.command?.resolvedColor(with: traits) == SyntaxPalette.function.resolvedColor(with: traits), "\(name)")
+                #expect(drawn.word == UIColor.black, "\(name): the word keeps the text's ink")
             }
         }
     }
@@ -126,6 +178,31 @@ private func alpha(_ colour: UIColor, dark: Bool) -> CGFloat {
         }
     }
 
+    /// A table that shows whole has no footer in Portal (the desktop's ends at its last row); one whose columns were
+    /// narrowed keeps Expand. Every other state keeps the footer under every table.
+    @Test func aTablesFooterStaysOnlyWhereItDoesNotShowWholeInPortal() throws {
+        let small = "| Step | Owner |\n| --- | --- |\n| Tag build | otto |"
+        let words = Array(repeating: "a long cell of many words that cannot fit beside its neighbours", count: 2).joined(separator: " ")
+        let wide = "| A | B | C |\n| --- | --- | --- |\n| \(words) | \(words) | \(words) |"
+        func table(_ text: String) -> PlacedBlock? {
+            let row = ChatRow(id: "t|b0", messageId: "t", scope: "portal", fingerprint: ChatRowBuilder.bubbleFingerprint(text, mine: false, speaker: nil),
+                              kind: .bubble(BubbleRow(mine: false, text: text, markdown: true, partIndex: 0, joinsAbove: false, joinsBelow: false,
+                                                      tail: true, time: nil, pending: false, streaming: false, expanded: false, openCode: [])),
+                              gapAbove: 6, variant: 2)
+            guard case .bubble(let bubble) = TextLayout.make(row, width: 402, style: ChatStyle.make(category: .large)).content else { return nil }
+            return bubble.blocks.first { $0.grid != nil }
+        }
+        try themed(state(SkinCatalog.defaultID)) {
+            let whole = try #require(table(small)), cut = try #require(table(wide))
+            #expect(whole.frame.height == whole.textFrame.height, "no footer under a table that shows whole")
+            #expect(cut.frame.height > cut.textFrame.height, "Expand stays under a wrapped table")
+        }
+        try themed(state("github")) {
+            let whole = try #require(table(small))
+            #expect(whole.frame.height > whole.textFrame.height, "every other look keeps the footer")
+        }
+    }
+
     /// `bg-muted/35` over the stage (measured #131322 in dark); the body stays lines alone.
     @Test func aTablesHeadIsShadedInPortal() {
         for id in portalIDs {
@@ -135,7 +212,41 @@ private func alpha(_ colour: UIColor, dark: Bool) -> CGFloat {
         }
     }
 
+    /// Between a list's items on the Mac: what the desktop's 22.4 px line and 2 px margin leave over the app's whole line.
+    @Test func aListKeepsTheDesktopsPitch() {
+        #expect(PortalTranscript.listPitchGap(bodySize: 14, lineHeight: 23) == 1, "24 beside the desktop's 24.4")
+        #expect(PortalTranscript.listPitchGap(bodySize: 15, lineHeight: 24) == 2)
+        #expect(PortalTranscript.listPitchGap(bodySize: 14, lineHeight: 30) == 0, "never under none")
+    }
+
+    /// The gates the chat reads per row answer as the rules they stand for, in every state.
+    @Test func theTablesGatesMatchTheirRules() {
+        for candidate in portalIDs.map({ state($0) }) + otherStates.map(\.state) {
+            themed(candidate) {
+                #expect(ThemeTable.portalDesktop == candidate.isPortalDesktop)
+                #expect(ThemeTable.portalPlainBlocks == PortalTranscript.plainBlocks(candidate))
+                #expect(ThemeTable.portalFillsColumn == PortalTranscript.fillsColumn(candidate))
+                #expect(ThemeTable.portalCard == PortalComposer.drawsCard(candidate))
+                #expect(ThemeTable.portalOwnCorners == candidate.portalOwnCorners)
+            }
+        }
+    }
+
     // MARK: Corners
+
+    /// Your message's corner is the desktop's 6 pt on the screen (measured user bubble radius 6px), not 77 % of it;
+    /// Corners moved puts the look's scale back.
+    @Test func aMessagesCornerIsAScreenPointsInPortal() {
+        for id in portalIDs {
+            themed(state(id)) { #expect(ChatMetrics.bubbleRadius == ChatMetrics.portalPoints(6), "\(id)") }
+            var chosen = state(id)
+            chosen.desktopRadius = 8
+            themed(chosen) { #expect(ChatMetrics.bubbleRadius == dp(8), "\(id): Corners wins") }
+        }
+        for (name, other) in otherStates {
+            themed(other) { #expect(ChatMetrics.bubbleRadius == dp(CGFloat(other.appliedBubbleCorners)), "\(name)") }
+        }
+    }
 
     /// The desktop's corners are lengths on its screen: drawn as screen points, not at the Mac's 77 %. A stored
     /// Corners value puts the look's scale back, for a button's and a field's corner too.
@@ -159,14 +270,6 @@ private func alpha(_ colour: UIColor, dark: Bool) -> CGFloat {
     }
 
     // MARK: Controls
-
-    /// portal-controls.css:588-612, :38-46, :262-266; measured track 36x20 and thumb 16x16.
-    @Test func theControlsValuesAreTheDesktops() {
-        #expect(PortalChrome.switchSize == CGSize(width: 36, height: 20) && PortalChrome.switchKnob == 16)
-        #expect(PortalChrome.switchOffTrack == 0.14 && PortalChrome.disabledOpacity == 0.4)
-        #expect(PortalChrome.controlStroke(dark: true) == 0.18 && PortalChrome.controlStroke(dark: false) == 0.26)
-        #expect(PortalChrome.fieldStroke(dark: true) == 0.24 && PortalChrome.fieldStroke(dark: false) == 0.32)
-    }
 
     @Test func aButtonsAndAFieldsLineAreTheDesktopsInPortalAlone() {
         for id in portalIDs {
@@ -213,5 +316,81 @@ private func alpha(_ colour: UIColor, dark: Bool) -> CGFloat {
             }
         }
     }
+
+    /// A Portal bar lays its colour over the frost at the desktop's stage veil, so the canvas reads navy, not slate;
+    /// every other state keeps the look's own share.
+    @Test func aPortalBarIsItsCanvasNearWhole() {
+        for id in portalIDs {
+            themed(state(id)) {
+                for dark in [false, true] {
+                    let veil = CGFloat(ThemeResolver.portalStageVeil(dark: dark).a)
+                    #expect(abs(alpha(DesktopFrost.barVeil(HQPalette.barSurface, alpha: DesktopFrost.barTintAlpha), dark: dark) - veil) < 0.005, "\(id)")
+                    #expect(abs(alpha(DesktopFrost.barVeil(HQPalette.barSurface, alpha: DesktopFrost.tabBarTintAlpha), dark: dark) - veil) < 0.005, "\(id): the tab bar")
+                }
+            }
+        }
+        for (name, other) in otherStates {
+            themed(other) {
+                #expect(abs(alpha(DesktopFrost.barVeil(HQPalette.barSurface, alpha: DesktopFrost.barTintAlpha), dark: true) - DesktopFrost.barTintAlpha) < 0.005, "\(name)")
+            }
+        }
+    }
     #endif
+
+    // MARK: A page of grouped rows
+
+    /// A Portal card is its fill with no line round it; High Contrast, and every other state, keep the look's outline.
+    @Test func aGroupedCardHasNoLineInPortalAlone() {
+        let dark = UITraitCollection(userInterfaceStyle: .dark)
+        for id in portalIDs {
+            themed(state(id)) { #expect(alpha(HQPalette.groupStroke, dark: true) == 0 && alpha(HQPalette.groupStroke, dark: false) == 0, "\(id)") }
+            var strong = state(id)
+            strong.highContrast = true
+            #expect(!PortalChrome.plainCards(strong), "\(id)")
+            themed(strong) { #expect(HQPalette.groupStroke.resolvedColor(with: dark) == HQPalette.stroke.resolvedColor(with: dark), "\(id): High Contrast") }
+        }
+        for (name, other) in otherStates {
+            #expect(!PortalChrome.plainCards(other), "\(name)")
+            themed(other) { #expect(HQPalette.groupStroke.resolvedColor(with: dark) == HQPalette.stroke.resolvedColor(with: dark), "\(name)") }
+        }
+    }
+
+    /// A section's name is words as typed in Portal, 14 pt semibold with no tracking; the look's tracked capitals
+    /// everywhere else. A row's own room on the Mac's Settings is the desktop's 12 there.
+    @Test func aLabelIsWordsAsTypedInPortalAlone() throws {
+        for id in portalIDs {
+            try themed(state(id)) {
+                #expect(DesktopLayout.labelText("Earlier Today") == "Earlier Today", "\(id)")
+                let attributes = DesktopLayout.labelAttributes()
+                let font = try #require(attributes[.font] as? UIFont, "\(id)")
+                #expect(attributes[.kern] == nil, "\(id): no tracking")
+                #expect(font.pointSize == DesktopLayout.labelFont().pointSize, "\(id)")
+                #expect(font.pointSize > HQFont.system(ofSize: DesktopRows.labelSize * HQFont.dynamicRatio(nil), weight: .semibold).pointSize, "\(id): 14 over the look's 11")
+                #expect(HQFont.portalWeight(of: font) == HQFont.portalWeight(.semibold), "\(id): weight 600")
+                #expect(MacForm.settingsRowInset == ChatMetrics.portalPoints(PortalChrome.rowPad), "\(id)")
+            }
+        }
+        for (name, other) in otherStates where other.desktopLook {
+            themed(other) {
+                #expect(DesktopLayout.labelText("Earlier Today") == "EARLIER TODAY", "\(name)")
+                let attributes = DesktopLayout.labelAttributes()
+                let size = (attributes[.font] as? UIFont)?.pointSize ?? 0
+                #expect(abs((attributes[.kern] as? CGFloat ?? 0) - size * DesktopRows.labelTracking) < 0.001, "\(name)")
+                #expect(MacForm.settingsRowInset == (MacIdiom.on ? 6.5 : 8), "\(name)")
+            }
+        }
+    }
+
+    // MARK: The rail and a panel
+
+    /// The desktop's panel is painted beside the Mac's chat alone; a row's name takes the rail's two inks, and the
+    /// full ink under High Contrast.
+    @Test func thePanelAndTheRailsInksAreTheDesktops() {
+        for id in portalIDs {
+            #expect(PortalChrome.paintsPanel(state(id), mac: true) && !PortalChrome.paintsPanel(state(id), mac: false), "\(id)")
+        }
+        for (name, other) in otherStates { #expect(!PortalChrome.paintsPanel(other, mac: true), "\(name)") }
+        #expect(PortalChrome.navInk(active: true, contrast: false) > PortalChrome.navInk(active: false, contrast: false))
+        #expect(PortalChrome.navInk(active: false, contrast: true) == 1 && PortalChrome.navInk(active: true, contrast: true) == 1)
+    }
 }

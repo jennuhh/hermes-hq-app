@@ -16,13 +16,20 @@ struct SheetCloseToolbar: ToolbarContent {
     var body: some ToolbarContent {
         #if targetEnvironment(macCatalyst)
         ToolbarItem(placement: .confirmationAction) {
-            Button(action: action) {
-                Text(word)
-                    .font(Font(MacCloseItem.font(semibold: word == "Done")))   // Done is the default button's weight
-                    .foregroundStyle(Color.hqLabel)
+            if MacCloseItem.drawsPrimary(semibold: word == "Done") {
+                // [portal] Done as the desktop's primary button, as `MacCloseItem` draws it.
+                Button(word, action: action)
+                    .buttonStyle(MacPushButtonStyle(kind: .prominent))
+                    .accessibilityIdentifier(id)
+            } else {
+                Button(action: action) {
+                    Text(word)
+                        .font(Font(MacCloseItem.font(semibold: word == "Done")))   // Done is the default button's weight
+                        .foregroundStyle(Color.hqLabel)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(id)
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier(id)
         }
         .sharedBackgroundVisibility(.hidden)   // a word on the bar, not a glass capsule
         #else

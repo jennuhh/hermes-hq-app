@@ -307,7 +307,7 @@ struct SwitchRow: View {
             VStack(alignment: .leading, spacing: dp(2)) {
                 Text(title).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                 if let subtitle {
-                    Text(subtitle).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
+                    Text(subtitle).font(Font.hqDetail).foregroundStyle(Color.hqDetail).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

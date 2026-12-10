@@ -322,7 +322,7 @@ struct BackgroundPage: View {
                     dragging = editing
                     if !editing { finishDim() }
                 }
-                .tint(Color.hqTint)
+                .tint(Color.hqTintFill)   // [portal] a slider's track is a fill
                 .accessibilityLabel("Wash")
                 .accessibilityValue("\(dim) percent")
                 .accessibilityIdentifier("theme.backgroundDim")
@@ -341,10 +341,10 @@ struct BackgroundPage: View {
                     } label: {
                         Text("Blur")
                             .font(Font.hq(.footnote, weight: .semibold))
-                            .foregroundStyle(backdrop.blur ? Color.hqOnTint : Color.hqLabel)
+                            .foregroundStyle(backdrop.blur ? Color.hqOnTintFill : Color.hqLabel)
                             .padding(.horizontal, dp(12))
                             .padding(.vertical, dp(6))
-                            .background(backdrop.blur ? Color.hqTint : Color.hqFill3, in: Capsule())
+                            .background(backdrop.blur ? Color.hqTintFill : Color.hqFill3, in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Blur")
@@ -407,10 +407,10 @@ struct BackgroundPage: View {
                     } label: {
                         Text(group.shortTitle)
                             .font(Font.hq(.footnote, weight: .semibold))
-                            .foregroundStyle(on ? Color.hqOnTint : Color.hqLabel2)
+                            .foregroundStyle(on ? Color.hqOnTintFill : Color.hqLabel2)
                             .padding(.horizontal, dp(12))
                             .padding(.vertical, dp(6))
-                            .background(on ? Color.hqTint : Color(uiColor: HQPalette.card), in: Capsule())
+                            .background(on ? Color.hqTintFill : Color(uiColor: HQPalette.card), in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(group.title)

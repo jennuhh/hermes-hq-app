@@ -959,7 +959,7 @@ struct SignInView: View {
                 VStack(spacing: dp(4)) {
                     Button(action: { focus = nil; model.signInWithNous() }) {
                         HStack(spacing: dp(8)) {
-                            if model.busy == .nous { ProgressView().tint(Color.hqOnTint) }
+                            if model.busy == .nous { ProgressView().tint(Color.hqOnTintFill) }
                             Text(model.busy == .nous ? "Signing In…" : model.browserTitle).font(Font.hq(.headline))
                         }
                         .frame(maxWidth: .infinity, minHeight: fieldHeight - dp(16))
@@ -1304,7 +1304,7 @@ struct SignInView: View {
                 model.applyOpenClawSetupCodeInput(connectImmediately: true)
             } label: {
                 HStack(spacing: dp(8)) {
-                    if model.busy == .openclaw { ProgressView().tint(Color.hqOnTint) }
+                    if model.busy == .openclaw { ProgressView().tint(Color.hqOnTintFill) }
                     Text(model.busy == .openclaw ? SignInCopy.OpenClaw.connecting : SignInCopy.OpenClaw.connectWithCodeButton)
                         .font(Font.hq(.headline))
                 }
@@ -1437,7 +1437,7 @@ struct SignInView: View {
 
             Button(action: { focus = nil; model.signInWithOpenClaw() }) {
                 HStack(spacing: dp(8)) {
-                    if model.busy == .openclaw { ProgressView().tint(Color.hqOnTint) }
+                    if model.busy == .openclaw { ProgressView().tint(Color.hqOnTintFill) }
                     Text(model.busy == .openclaw ? SignInCopy.OpenClaw.connecting : SignInCopy.OpenClaw.connectButton)
                         .font(Font.hq(.headline))
                 }
@@ -1528,7 +1528,7 @@ struct SignInView: View {
 
             Button(action: { focus = nil; model.signInWithOpenClaw() }) {
                 HStack(spacing: dp(8)) {
-                    if model.busy == .openclaw { ProgressView().tint(Color.hqOnTint) }
+                    if model.busy == .openclaw { ProgressView().tint(Color.hqOnTintFill) }
                     Text(model.busy == .openclaw ? SignInCopy.OpenClaw.connecting : SignInCopy.OpenClaw.pairingConfirm)
                         .font(Font.hq(.headline))
                 }

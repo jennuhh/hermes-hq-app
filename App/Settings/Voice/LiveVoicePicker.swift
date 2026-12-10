@@ -175,7 +175,7 @@ struct LiveVoiceRow: View {
                     HQRadioMark(selected: selected)
                     VStack(alignment: .leading, spacing: dp(2)) {
                         Text(voice.name).foregroundStyle(Color.hqLabel)
-                        Text(voice.feel).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                        Text(voice.feel).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                     }
                     Spacer(minLength: 0)
                     HQCheckMark(selected: selected)

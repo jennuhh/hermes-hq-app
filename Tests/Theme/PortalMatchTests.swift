@@ -2,6 +2,7 @@
 // fill for filled controls in both modes, the display and mono faces, the grain, and a theme picker that shows the
 // look once. Every other Hermes Look skin, the OpenClaw side and the Native Look keep what they had.
 
+import CoreText
 import Foundation
 import Testing
 import UIKit
@@ -24,6 +25,12 @@ private let otherStates: [(name: String, state: ThemeState)] =
     + portalIDs.map { ("\($0) on the OpenClaw side", state($0, side: .openClaw)) }
     + SkinCatalog.openClaw.map { ("\($0.id) in the OpenClaw Look", state($0.id, side: .openClaw)) }
 
+/// The message box's placeholder under `view`: the one label that holds its hint.
+@MainActor private func find(placeholderIn view: UIView) -> UILabel? {
+    if let label = view as? UILabel, label.text?.hasPrefix("Message") == true { return label }
+    return view.subviews.lazy.compactMap { find(placeholderIn: $0) }.first
+}
+
 @MainActor @Suite struct PortalMatchTests {
     // MARK: The accent as a fill
 
@@ -39,7 +46,8 @@ private let otherStates: [(name: String, state: ThemeState)] =
     }
 
     /// Portal dark: fills are the desktop's brand fill under its white, words stay in the lightened brand ink, and
-    /// High Contrast moves neither. The palette's dynamic colours resolve to the same.
+    /// High Contrast moves neither; it does give a picked card's ring the readable accent (3:1 on the card).
+    /// The palette's dynamic colours resolve to the same.
     @Test func portalDarkFillsAreTheBrandFillAndWordsTheBrandInk() {
         let blue = RGBA(hex: 0x0000F2), ink = RGBA(hex: 0x8585FF)
         for id in portalIDs {
@@ -47,7 +55,9 @@ private let otherStates: [(name: String, state: ThemeState)] =
                 var picked = state(id)
                 picked.highContrast = strong
                 let dark = ThemeResolver.resolve(picked).dark
-                #expect(dark.tintFill == blue && dark.onTintFill == RGBA(hex: 0xF2F2F2) && dark.selectionRing == blue, "\(id)")
+                #expect(dark.tintFill == blue && dark.onTintFill == RGBA(hex: 0xF2F2F2), "\(id)")
+                #expect(dark.selectionRing == (strong ? ink : blue), "\(id): the ring, High Contrast \(strong)")
+                if strong { #expect(dark.selectionRing.contrast(with: dark.groupedCard.over(dark.grouped)) >= 3, "\(id): the ring reads") }
                 #expect(dark.tint == ink && dark.tintText == ink && dark.statusWorking == ink, "\(id): words")
             }
             themed(state(id)) {
@@ -72,27 +82,32 @@ private let otherStates: [(name: String, state: ThemeState)] =
         for id in portalIDs {
             try themed(state(id)) {
                 let small = try #require(HQFont.displayTitle(HQFont.portalDisplaySmall), "\(id)")
-                let large = try #require(HQFont.displayTitle(HQFont.portalDisplayLarge), "\(id)")
+                let large = try #require(HQFont.displayTitle(HQFont.portalDisplayPanel), "\(id)")
                 #expect(small.familyName == "Oswald" && large.familyName == "Oswald", "\(id)")
-                #expect(large.pointSize > small.pointSize && abs(large.pointSize / small.pointSize - 1.5) < 0.1, "\(id): 30 over 20")
+                #expect(large.pointSize > small.pointSize && abs(large.pointSize / small.pointSize - 1.6) < 0.1, "\(id): the measured 32 over 20")
                 #expect(MacType.pageTitle.familyName == "Oswald" && ThemeChrome.barTitleFont.familyName == "Oswald", "\(id): a bar's title")
                 #expect(MacType.titleWords.familyName != "Oswald", "\(id): Done is a word, not a title")
-                #expect(ThemeChrome.titleAttributes(small)[.kern] as? CGFloat == HQFont.portalDisplayKern(small.pointSize), "\(id)")
+                // The weight axis is on the desktop's 400, the file's default: CoreText reports a default axis as
+                // absent, and names the instance Oswald-Regular (Light is _Light, Medium _Medium).
+                let axis = (CTFontCopyVariation(large as CTFont) as? [NSNumber: NSNumber])?[NSNumber(value: 0x7767_6874)]
+                #expect(axis == nil || axis?.doubleValue == 400, "\(id): wght 400")
+                #expect(CTFontCopyPostScriptName(large as CTFont) as String == "Oswald-Regular", "\(id)")
+                // A bar's title is the panel heading and never past the page title, whatever the text size.
+                let bar = try #require(HQFont.barDisplayTitle(), "\(id)")
+                #expect(bar.pointSize == large.pointSize && MacType.pageTitle.pointSize == bar.pointSize, "\(id): a bar's title is the panel heading")
+                let huge = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
+                let capped = try #require(HQFont.barDisplayTitle(compatibleWith: huge), "\(id)")
+                #expect(capped.pointSize * PortalTranscript.screen <= HQFont.portalDisplayPage + 0.5, "\(id): never past the page title's 40")
+                #expect(ThemeChrome.titleAttributes(small)[.kern] as? CGFloat == -1 / PortalTranscript.screen, "\(id): -1 px on the screen")
             }
         }
         for (name, state) in otherStates {
             themed(state) {
-                #expect(HQFont.displayTitle(HQFont.portalDisplaySmall) == nil && HQFont.displayTitle(HQFont.portalDisplayLarge) == nil, "\(name)")
+                #expect(HQFont.displayTitle(HQFont.portalDisplaySmall) == nil && HQFont.displayTitle(HQFont.portalDisplayPanel) == nil, "\(name)")
                 #expect(MacType.pageTitle.familyName != "Oswald" && ThemeChrome.barTitleFont.familyName != "Oswald", "\(name)")
                 #expect(ThemeChrome.titleAttributes(MacType.pageTitle)[.kern] == nil, "\(name): no tracking of the look's own")
             }
         }
-    }
-
-    /// The desktop's title tracking: 1 px tighter from its smallest display size up, the same share of the size under it.
-    @Test func displayTrackingIsTheDesktopsOnePixel() {
-        #expect(HQFont.portalDisplayKern(20) == -1 && HQFont.portalDisplayKern(30) == -1 && HQFont.portalDisplayKern(40) == -1)
-        #expect(HQFont.portalDisplayKern(10) == -0.5 && HQFont.portalDisplayKern(0) == 0)
     }
 
     /// Code, keys and ids are JetBrains Mono in Portal (regular, and bold from semibold up) and the system monospace
@@ -174,7 +189,7 @@ private let otherStates: [(name: String, state: ThemeState)] =
     @Test func theLookRowNamesTheDesktopAppsLook() {
         #expect(state("nous").portalLookNote == "The Hermes Look with the Nous theme is the Hermes desktop app’s look.")
         #expect(state("portal").portalLookNote == "The Hermes Look with the Hermes Portal theme is the Hermes desktop app’s look.")
-        #expect(state("nous", look: false).portalLookNote == "Choose the Hermes Look with the Nous theme for the Hermes desktop app’s look.")
+        #expect(state("nous", look: false).portalLookNote == nil && state("portal", look: false).portalLookNote == nil, "the Native Look's page is main's")
         #expect(state("github").portalLookNote == nil && state("github", look: false).portalLookNote == nil)
         #expect(state("nous", side: .openClaw).portalLookNote == nil && state(SkinCatalog.openClawDefaultID, side: .openClaw).portalLookNote == nil)
     }
@@ -185,7 +200,10 @@ private let otherStates: [(name: String, state: ThemeState)] =
     @Test func theCardIsPortalsBoxComposerOnly() {
         for id in portalIDs {
             #expect(PortalComposer.drawsCard(state(id)) && PortalComposer.roundPrimary(state(id)), "\(id)")
-            #expect(PortalComposer.restDrawsFocused(state(id)), "\(id)")
+            // The landing state is the focused card; it answers focus once focus has left it.
+            #expect(PortalComposer.drawsFocused(state(id), focused: false, leftFocus: false), "\(id)")
+            #expect(!PortalComposer.drawsFocused(state(id), focused: false, leftFocus: true), "\(id)")
+            #expect(PortalComposer.drawsFocused(state(id), focused: true, leftFocus: true), "\(id)")
             var moved = state(id)
             moved.desktopRadius = 8
             #expect(PortalComposer.drawsCard(moved) && !PortalComposer.roundPrimary(moved), "\(id): Corners wins over the round button")
@@ -194,24 +212,24 @@ private let otherStates: [(name: String, state: ThemeState)] =
             #expect(PortalComposer.drawsCard(glass) == ThemeState.textBoxIsFixed, "\(id): the glass bar is not the card")
         }
         for (name, state) in otherStates {
-            #expect(!PortalComposer.drawsCard(state) && !PortalComposer.roundPrimary(state) && !PortalComposer.restDrawsFocused(state), "\(name)")
+            #expect(!PortalComposer.drawsCard(state) && !PortalComposer.roundPrimary(state), "\(name)")
+            #expect(!PortalComposer.drawsFocused(state, focused: false, leftFocus: false), "\(name): focus alone")
         }
     }
 
-    /// Measured on the running app: a 54 pt card with 12 pt corners, 36 pt controls 8 pt from its end, words from 52 pt
-    /// at 15 pt, the model at 14 pt; and its columns (tokens/space.css:124-129).
-    @Test func theCardHasTheDesktopsMeasures() {
-        #expect(PortalComposer.cardHeight == 54 && ThemeState.portalComposerRadius == 12)
-        #expect(PortalComposer.controlSide == 36 && PortalComposer.controlInset == 8 && PortalComposer.controlGap == 2)
-        #expect(PortalComposer.textLead == 52 && PortalComposer.textSize == 15)
-        #expect(PortalComposer.pillSize == 14 && PortalComposer.pillHeight == 32)
-        #expect(PortalComposer.modelInk == 0.9 && PortalComposer.effortInk == 0.72 && PortalComposer.ctaFill == 0.9)
-        #expect(PortalComposer.disabledOpacity == 0.4 && PortalComposer.effortMinCard == 520)
+    @Test func theMacsCardNamesItsModelInEitherMessageBar() {
+        #expect(PortalComposer.namesModel(card: true, mac: true, compactBar: true))
+        #expect(!PortalComposer.namesModel(card: true, mac: false, compactBar: true), "the iPhone's Compact bar keeps it in +")
+        #expect(!PortalComposer.namesModel(card: false, mac: true, compactBar: true), "other looks keep Compact's rule")
+        #expect(PortalComposer.namesModel(card: false, mac: false, compactBar: false))
+    }
+
+    /// The card's column in a stage (tokens/space.css:124-129): 960 inside a 16 pt gutter, 640 on the empty chat.
+    @Test func theCardKeepsTheDesktopsColumns() {
         #expect(PortalComposer.cardWidth(pane: 732, landing: false) == 700, "the measured stage")
         #expect(PortalComposer.cardWidth(pane: 1210, landing: false) == 960 && PortalComposer.cardWidth(pane: 1210, landing: true) == 640)
         #expect(PortalComposer.cardWidth(pane: 402, landing: false) == 370 && PortalComposer.cardWidth(pane: 402, landing: true) == 370)
         #expect(PortalComposer.cardWidth(pane: 20, landing: false) == 0)
-        #expect(PortalComposer.landingRise == 15)
     }
 
     /// The row is the 54 pt card less the 6 pt the box reaches past it; every other state keeps its own row and corner.
@@ -234,8 +252,8 @@ private let otherStates: [(name: String, state: ThemeState)] =
         }
     }
 
-    /// The box laid out: 54 pt tall, as wide as the desktop's card in the pane, its words 52 pt in, the 36 pt circle
-    /// 8 pt from its end, and the text in the desktop's 15 pt.
+    /// The box laid out: 54 pt tall, as wide as the desktop's card in the pane, its words 48 pt in and the placeholder
+    /// 4 pt past them (clear of the caret), the 36 pt circle 8 pt from its end, and the text in the desktop's 15 pt.
     @Test func theBoxIsLaidOutAsTheDesktopsCard() throws {
         guard !DeviceWord.isMac else { return }   // the phone's numbers; the Mac's column is the chat screen's
         try themed(state(SkinCatalog.defaultID)) {
@@ -251,7 +269,9 @@ private let otherStates: [(name: String, state: ThemeState)] =
             #expect(abs(box.maxX - composer.primaryView.frame.midX - 18 - 8) < 0.6, "the circle's edge 8 pt in")
             #expect(composer.primaryView.frame.width >= 44, "the touch keeps 44 pt")
             let words = composer.textView.convert(composer.textView.bounds, to: composer)
-            #expect(abs(words.minX - box.minX - 52) < 0.6)
+            #expect(abs(words.minX - box.minX - 48) < 0.6, "the editor: measured 605 against the card's 557")
+            let hint = try #require(composer.subviews.lazy.compactMap { find(placeholderIn: $0) }.first)
+            #expect(abs(hint.convert(hint.bounds, to: composer).minX - box.minX - 52) < 0.6, "the placeholder: measured 609")
             #expect(abs((composer.textView.font?.pointSize ?? 0) - 15 * HQFont.factor(composer.traitCollection)) < 0.6)
             #expect(composer.textView.font?.familyName == Skin.portalSansFamily)
         }
@@ -285,13 +305,10 @@ private let otherStates: [(name: String, state: ThemeState)] =
 
     // MARK: The start page (desktop-06b pictures)
 
-    /// first-time-copy.ts:232-233, with the bot's name where the desktop says "your agent".
-    @Test func theGreetingIsTheDesktopsWithTheBotsName() {
-        #expect(PortalComposer.greeting == "Welcome back.")
-        #expect(PortalComposer.greetingLine(bot: "Otto") == "What would you like Otto to work on?")
+    /// first-time-copy.ts:233, with the bot's name where the desktop says "your agent".
+    @Test func theGreetingLineNamesTheBot() {
+        #expect(PortalComposer.greetingLine(bot: " Otto ") == "What would you like Otto to work on?")
         #expect(PortalComposer.greetingLine(bot: "  ") == "What would you like your bot to work on?")
-        #expect(PortalComposer.greetingSize == 40 && PortalComposer.greetingCompactSize == 30 && PortalComposer.greetingCompactBelow == 640)
-        #expect(PortalComposer.greetingGap == 16 && PortalComposer.greetingLineSize == 14)
     }
 
     /// Portal's start page: the greeting and its line, left-aligned on the card's column and 16 pt over the card, no

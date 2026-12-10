@@ -658,8 +658,8 @@ struct ConnectAppsBotsView: View {
                 if let notice = model.botsNotice { Section { ConnectNotice(notice: notice).accessibilityIdentifier("connect-apps.bots-notice") } }
                 Section {
                     HStack(spacing: dp(12)) {
-                        Image(systemName: "person.2.fill").font(Font.hqSystem(size: 14, weight: .semibold)).foregroundStyle(Color.hqOnTint).frame(width: dp(29), height: dp(29))
-                            .background(Color.hqTint, in: RoundedRectangle(cornerRadius: dp(8))).accessibilityHidden(true)
+                        Image(systemName: "person.2.fill").font(Font.hqSystem(size: 14, weight: .semibold)).foregroundStyle(Color.hqOnTintFill).frame(width: dp(29), height: dp(29))
+                            .background(Color.hqTintFill, in: RoundedRectangle(cornerRadius: dp(8))).accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: dp(4)) {
                             Text("All Bots").foregroundStyle(Color.hqLabel)
                             Text("Includes bots you create later").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)

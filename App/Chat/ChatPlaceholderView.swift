@@ -205,7 +205,10 @@ final class ChatPlaceholderView: UIView {
             view.setNeedsLayout()
         }
         fitCapsuleCorners()
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ChatPlaceholderView, _) in view.arrangeCapsules() }
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ChatPlaceholderView, _) in
+            view.arrangeCapsules()
+            if view.portalStart { view.apply() }   // [portal] the greeting's fonts are built in `apply`
+        }
         arrangeCapsules()
     }
 
@@ -275,9 +278,9 @@ final class ChatPlaceholderView: UIView {
                 titleLabel.attributedText = nil
                 titleLabel.text = name
             }
-            // [portal] The start page's headline is a display title, as the desktop's (app/redesign/portal-shell.css:955:
-            // Oswald 400 at --portal-type-display-lg-size). Every other state keeps Title 2.
-            titleLabel.font = (intro.start ? HQFont.displayTitle(HQFont.portalDisplayLarge) : nil) ?? HQFont.preferred(.title2)
+            // The bot's name in Title 2. [portal] Portal's start page replaces it with the desktop's greeting
+            // (`applyPortalStart`), which brings its own display font.
+            titleLabel.font = HQFont.preferred(.title2)
             botButton.isHidden = !switches
             botButton.accessibilityLabel = name
             botButton.menu = switches ? UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
@@ -319,9 +322,10 @@ final class ChatPlaceholderView: UIView {
         let size = portalCompact ? PortalComposer.greetingCompactSize : PortalComposer.greetingSize
         let font = HQFont.displayTitle(size) ?? HQFont.preferred(.title2)
         titleLabel.attributedText = NSAttributedString(string: PortalComposer.greeting, attributes: [
-            .font: font, .kern: HQFont.portalDisplayKern(font.pointSize), .foregroundColor: ChatPalette.label,
+            .font: font, .kern: HQFont.portalDisplayKern, .foregroundColor: ChatPalette.label,
         ])
-        let lineFont = HQFont.system(ofSize: PortalComposer.greetingLineSize)
+        // Through Dynamic Type as the line it replaces was (Subheadline), not UI Scale alone.
+        let lineFont = HQFont.scaled(PortalComposer.greetingLineSize, like: .subheadline)
         let line = NSMutableAttributedString(string: PortalComposer.greetingLine(bot: name), attributes: [.font: lineFont])
         if switches, let mark = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)) {
             let attachment = NSTextAttachment(image: mark.withRenderingMode(.alwaysTemplate))

@@ -1057,7 +1057,7 @@ nonisolated enum TextLayout {
             return min(floor(column * ChatMetrics.replyMaxFraction), ChatMetrics.replyMaxWidth)
         }
         // [portal] On the Mac in Portal, the desktop's prompt: 60 % of the column, 380 pt at least (redesign.css:634).
-        if !style.isAccessibilitySize, PortalTranscript.onMac, PortalTranscript.fillsColumn(ThemeTable.current.state) {
+        if !style.isAccessibilitySize, ThemeTable.portalFillsColumn {
             return (PortalTranscript.userMaxWidth(column: column * ChatMetrics.portalScreen) / ChatMetrics.portalScreen).rounded()
         }
         return style.isAccessibilitySize ? column * 0.9 : min(column * ChatMetrics.userMaxFraction, ChatMetrics.userMaxWidth)
@@ -1284,13 +1284,14 @@ nonisolated enum TextLayout {
                 // compact: it scrolls in that room and fades out short of the button (`updateEdgeFade`). It had moved
                 // to the labelled cards' layout (n20 revisit, 2026-10-31: the line met the button), under a strip that
                 // held only the button and read as a card missing its label (Mac polish #73).
-                let compact = label == nil && lines < 3
-                // [portal] The desktop's card is its code alone (code-card.tsx:5-10). The app keeps the language and
-                // Copy, quietly: the language on one line over the code inside the card's own padding, and with no
-                // language no strip at all, the code keeping clear of Copy at its trailing end as a compact card's does.
+                // [portal] The desktop's card is its code alone: "no border, no header, no language label"
+                // (code-card.tsx:5-10; shiki-highlighter.tsx:33-37). So no strip and no language in Portal, whatever
+                // the fence names; Copy stays, in the corner, and the code keeps clear of it at its trailing end as a
+                // compact card's does (the desktop's floats over the code).
                 let portal = ChatMetrics.portalBlocks
-                let strip = compact ? 0 : portal ? ChatMetrics.portalCodeStrip(style, labelled: label != nil) : ChatMetrics.codeStrip
-                let trailing = compact || (portal && label == nil) ? ChatMetrics.codeCompactTrailing : ChatMetrics.codePadH
+                let compact = (portal || label == nil) && lines < 3
+                let strip = compact || portal ? 0 : ChatMetrics.codeStrip
+                let trailing = compact || portal ? ChatMetrics.codeCompactTrailing : ChatMetrics.codePadH
                 let textWidth = blockMax - ChatMetrics.codePadH - trailing
                 let codeWidth: CGFloat? = ChatRenderOptions.codeBlocksWrap ? textWidth : nil
                 var laid = pieces(s, width: codeWidth, keep: keep)
@@ -1311,6 +1312,7 @@ nonisolated enum TextLayout {
                     for p in laid.pieces.indices { laid.pieces[p].frame.origin.y += top }
                 } else {
                     // The code area clamps at 120 pt; open, at 40 % of the screen, scrolling inside (spec 06 §2.6).
+                    // [portal] The desktop clamps at the same height (`ChatMetrics.codeClamp`).
                     if content > ChatMetrics.codeClamp + 1 {
                         let isOpen = b.openCode.contains(i)
                         open = isOpen
@@ -1334,11 +1336,16 @@ nonisolated enum TextLayout {
                 // "meshed together with the text"). Every table has it, so it never comes and goes.
                 // [portal] As wide as the words (the desktop's `w-full` table; measured 660 in the 660 pt column).
                 let fill: CGFloat? = ChatMetrics.portalBlocks ? maxText : nil
-                let laid = measuredTables[i] ?? tableGrid(table, style: style, keep: keep, minWidth: ChatMetrics.tableStripMinWidth, fit: maxTable,
-                                                          fill: fill)
+                // The grid measured ahead has no fill (the words' width was not settled yet), so Portal lays it again.
+                let laid = (fill == nil ? measuredTables[i] : nil)
+                    ?? tableGrid(table, style: style, keep: keep, minWidth: ChatMetrics.tableStripMinWidth, fit: maxTable, fill: fill)
                 let size = laid.grid.size
-                let footer = ChatMetrics.tableFooter(style)
                 let w = min(maxTable, size.width)
+                // [portal] The desktop's table ends at its last row (markdown-table.tsx:157-160). The footer and its
+                // Expand stay only where the table does not show whole here: it runs on sideways past the card, or
+                // a column was narrowed and its cells wrap.
+                let whole = size.width <= w + 0.5 && !laid.pieces.contains { $0.wrap != nil }
+                let footer = fill != nil && whole ? 0 : ChatMetrics.tableFooter(style)
                 if w > maxText { maxBubble = max(maxBubble, w + 2 * padH) }
                 placed.append(PlacedBlock(block: block, frame: CGRect(x: 0, y: y, width: w, height: size.height + footer),
                                           textFrame: CGRect(x: 0, y: 0, width: w, height: size.height),

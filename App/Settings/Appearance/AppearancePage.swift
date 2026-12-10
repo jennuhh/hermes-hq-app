@@ -134,7 +134,7 @@ struct AppearanceSections: View {
         #if targetEnvironment(macCatalyst)
         let macTransparencyNote: String? = (systemReduceTransparency || HQAccessibility.overrides.reduceTransparency)
             ? "Window Transparency is off while Reduce Transparency is enabled in System Settings."
-            : state.isPortalDesktop
+            : PortalChrome.solidFrame(state)
                 // [portal] The frame is the desktop app's solid canvas (`MacGlassShell.glassVeilColor`).
                 ? "Window Transparency lets your desktop show faintly through the chat. The window’s frame stays solid, as the Hermes desktop app’s."
                 : "Window Transparency lets your desktop show softly through the window."
@@ -523,7 +523,8 @@ private struct LookModePicker: View {
                     if selected {
                         Image(systemName: "checkmark")
                             .font(Font.hq(.caption, weight: .bold))
-                            .foregroundStyle(desktop ? Color.hqSelectionRing : Color.hqTint)
+                            // A bare glyph: the readable accent, not the ring's fill (2.1:1 on Portal's dark card).
+                            .foregroundStyle(desktop ? Color.hqTintText : Color.hqTint)
                             .accessibilityHidden(true)
                     }
                 }
@@ -757,7 +758,7 @@ struct HermesCornersRow: View {
                     dragging = editing
                     if !editing { finish() }
                 }
-                .tint(Color.hqTint)
+                .tint(Color.hqTintFill)   // [portal] a slider's track is a fill
                 .accessibilityValue("\(points) points")
                 .accessibilityIdentifier("theme.desktopRadius")
 

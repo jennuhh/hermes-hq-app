@@ -394,12 +394,12 @@ final class MemoLockedRow: UIView {
         timer.isAccessibilityElement = false
         pill.addSubview(timer)
         pill.addSubview(live)
-        playDisc.backgroundColor = ChatPalette.tint
+        playDisc.backgroundColor = ChatPalette.tintFill
         playDisc.layer.cornerRadius = dp(16)
         playDisc.isUserInteractionEnabled = false
         play.addSubview(playDisc)
         playGlyph.contentMode = .center
-        playGlyph.tintColor = ChatPalette.onTint   // [paper-ink] on the tint's disc
+        playGlyph.tintColor = ChatPalette.onTintFill   // [paper-ink] on the tint's disc
         playGlyph.isUserInteractionEnabled = false
         play.addSubview(playGlyph)
         play.addAction(UIAction { [weak self] _ in self?.onPlay?() }, for: .touchUpInside)

@@ -101,7 +101,7 @@ struct AboutView: View {
                     VStack(alignment: .leading, spacing: dp(2)) {
                         Text("Detailed Logging").foregroundStyle(Color.hqLabel)
                         Text("Every request, reply step and send, in this \(DeviceWord.name)’s log, so problems can be traced afterwards.")
-                            .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                            .font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -130,7 +130,7 @@ struct AboutView: View {
                         Button(action: markMoment) {
                             VStack(alignment: .leading, spacing: dp(2)) {
                                 Text(marked ? "Marked" : SettingsSearch.markLabel).foregroundStyle(Color.hqTint)
-                                Text("Flags this moment in the log on \(HostWord.phrase).").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                                Text("Flags this moment in the log on \(HostWord.phrase).").font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                             }
                             .hqRowPadding(4)   // [mac] Stress test 2026-10-28 round 9: the list's one room on the Mac
                         }
@@ -234,7 +234,7 @@ struct LicensesView: View {
                                 VStack(alignment: .leading, spacing: dp(2)) {
                                     Text(notice.name).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
                                     if !notice.meta.isEmpty {
-                                        Text(notice.meta).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                                        Text(notice.meta).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                                     }
                                 }
                                 Spacer(minLength: 12)

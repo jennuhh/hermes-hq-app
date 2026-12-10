@@ -865,9 +865,9 @@ struct ConnectorPageView: View {
         } label: {
             Text(title)
                 .font(Font.hq(.caption, weight: .semibold))
-                .foregroundStyle(active ? Color.hqOnTint : Color.hqLabel2)
+                .foregroundStyle(active ? Color.hqOnTintFill : Color.hqLabel2)
                 .padding(.horizontal, dp(10)).padding(.vertical, dp(6))
-                .background(active ? Color.hqTint : Color.hqFill3, in: .capsule)
+                .background(active ? Color.hqTintFill : Color.hqFill3, in: .capsule)
                 .hqPointerFill(Capsule())
         }
         .buttonStyle(.plain)

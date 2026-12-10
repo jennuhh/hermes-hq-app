@@ -53,6 +53,14 @@ nonisolated enum PortalTranscript {
     static let tableLeading: CGFloat = 1.375
     static let tableHeadShare: CGFloat = 12.0 / 14.0
 
+    /// Between a list's items: each has `margin-block: 0.125rem` and the two collapse, so 2 px stand between 1.6 em
+    /// lines (redesign.css:19, :766-768; the running app's items step 24.4 px at 14 px). The app's line is a whole
+    /// point (23 at 14), so the gap is what is left of that pitch, to the nearest point and never under none.
+    static let listItemMargin: CGFloat = 2
+    static func listPitchGap(bodySize: CGFloat, lineHeight: CGFloat) -> CGFloat {
+        max(0, (bodySize * 1.6 + listItemMargin - lineHeight).rounded())
+    }
+
     // MARK: A code card (code-card.tsx:5-10; redesign.css:843-847; measured <pre> padding 10px 12px, radius 6px)
 
     /// The desktop's blocks are drawn: a code card with no line round it and no header strip, a table as wide as the
@@ -67,7 +75,9 @@ nonisolated enum PortalTranscript {
     static let cellPadH: CGFloat = 10
     static let cellPadV: CGFloat = 6
     /// The head's shade, `bg-muted/35` (markdown-text.tsx:803): `--dt-muted` at 35 %, #1C1C20 in dark and #E8E8E8 in
-    /// light (measured root variables; painted #131322 on the dark stage, #F0F0F0 on the light one).
+    /// light (measured root variables). The desktop paints it #131322 on its dark stage and #F0F0F0 on its grained
+    /// light one (#F3F3F4). Over the app's bare light token, #F9F9F9, it works out at #F3F3F3: the three levels
+    /// between are the stage's grain, not this shade.
     static func tableHead(dark: Bool) -> RGBA { RGBA(hex: dark ? 0x1C1C20 : 0xE8E8E8).faded(35) }
 
     /// Columns `widths` wide (each with its cell padding) spread over `fill`: the room left over goes to each in

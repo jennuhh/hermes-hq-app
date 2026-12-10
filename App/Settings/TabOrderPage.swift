@@ -379,7 +379,7 @@ struct TabOrderPage: View {
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text(page?.title ?? Self.title(tab)).foregroundStyle(Color.hqLabel)
                     if case .page(let id) = tab, isOn, !pages.contains(where: { $0.id == id }) {
-                        Text("Not on this gateway").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                        Text("Not on this gateway").font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                     }
                 }
             } icon: {

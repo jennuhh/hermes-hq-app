@@ -127,7 +127,7 @@ enum HQSectionHeaderStyle {
         content.textProperties.transform = .none
         content.textProperties.adjustsFontForContentSizeCategory = true
         if Theme.isDesktop, let text {   // [desktoplook2] the desktop's label
-            content.attributedText = NSAttributedString(string: text.uppercased(), attributes: DesktopLayout.labelAttributes())
+            content.attributedText = NSAttributedString(string: DesktopLayout.labelText(text), attributes: DesktopLayout.labelAttributes())
         }
         return content
     }

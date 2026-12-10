@@ -590,7 +590,11 @@ nonisolated private struct BlockBuilder {
                     let content = inlineText(p.children, InlineContext())
                     // [type] One rhythm: a list item's gap is a step of the paragraph gap (4 pt at 15-17 pt text, was 6),
                     // so a list reads as one block of the reply, not loose lines.
-                    let itemGap: CGFloat = max(2, (style.paragraphGap * (depth == 0 ? 0.4 : 0.25)).rounded())
+                    // [portal] On the Mac the desktop's pitch (`PortalTranscript.listPitchGap`): 24.4 px a line, where
+                    // the app's 23 pt line and 4 pt gap made 27.
+                    let itemGap: CGFloat = ThemeTable.portalFillsColumn
+                        ? PortalTranscript.listPitchGap(bodySize: style.body.pointSize, lineHeight: style.bodyLineHeight)
+                        : max(2, (style.paragraphGap * (depth == 0 ? 0.4 : 0.25)).rounded())
                     let gap: CGFloat = (first && firstPara) ? gapBefore(depth == 0 ? style.paragraphGap : 4) : itemGap
                     if firstPara {
                         let line = NSMutableAttributedString(string: marker + "\t", attributes: [

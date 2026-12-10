@@ -563,7 +563,7 @@ struct PluginCatalogEntryView: View {
                 } else {
                     Button { page.install(router: router) } label: {
                         HStack(spacing: dp(8)) {
-                            if page.installing { ProgressView().tint(Color.hqOnTint) }
+                            if page.installing { ProgressView().tint(Color.hqOnTintFill) }
                             Text(page.installing ? "Installing…" : "Install for \(page.parent.botName)")
                                 .font(Font.hq(.body, weight: .semibold))
                         }

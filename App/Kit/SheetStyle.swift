@@ -469,11 +469,20 @@ final class MacCloseItem: UIBarButtonItem {
         return semibold ? title : HQFont.face(ofSize: title.pointSize, weight: .regular)
     }
 
+    /// [portal] A sheet's Done is its primary action, and in Portal it is drawn as the desktop draws one: the brand
+    /// fill under the ink on it, with the 3 px control corner (`MacPush.configuration(.prominent)`;
+    /// portal-controls.css:11-13, tokens/color.css:15-16). Cancel and a plain word (`hqWord`) stay words. High Contrast
+    /// keeps the word, as every other look has it.
+    static func drawsPrimary(semibold: Bool) -> Bool { semibold && PortalChrome.drawsControls(ThemeTable.current.state) }
+
     convenience init(word: String, semibold: Bool, action: UIAction?) {
-        var config = UIButton.Configuration.plain()
+        let primary = Self.drawsPrimary(semibold: semibold)
+        var config = primary ? MacPush.configuration(.prominent) : UIButton.Configuration.plain()
         config.title = word
-        config.baseForegroundColor = HQPalette.label
-        config.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: dp(8))
+        if !primary {
+            config.baseForegroundColor = HQPalette.label
+            config.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: dp(8))
+        }
         let font = Self.font(semibold: semibold)
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var copy = attributes
@@ -492,7 +501,12 @@ final class MacCloseItem: UIBarButtonItem {
             return PointerEffects.Outline(rect: box, radius: HQShape.radius(MacRadius.control, .control))
         }
         button.configurationUpdateHandler = { button in
-            button.configuration?.baseForegroundColor = button.isEnabled ? HQPalette.label : HQPalette.label3
+            if primary {
+                // Switched off, 40 % as every control of the desktop's (tokens/shape.css:49).
+                button.alpha = button.isEnabled ? 1 : PortalChrome.disabledOpacity
+            } else {
+                button.configuration?.baseForegroundColor = button.isEnabled ? HQPalette.label : HQPalette.label3
+            }
         }
         if let action { button.addAction(action, for: .primaryActionTriggered) }
         button.sizeToFit()

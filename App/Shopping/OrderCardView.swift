@@ -341,8 +341,8 @@ final class OrderCardButtons: UIView {
                 c.image = UIImage(systemName: "bag.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: max(12, font.pointSize - 2), weight: .semibold))
                 c.imagePadding = 6
             } else {
-                c.baseBackgroundColor = ChatPalette.tint
-                c.baseForegroundColor = ChatPalette.onTint
+                c.baseBackgroundColor = ChatPalette.tintFill
+                c.baseForegroundColor = ChatPalette.onTintFill
             }
         case .cancel:
             c = .plain()

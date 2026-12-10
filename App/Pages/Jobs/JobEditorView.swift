@@ -889,10 +889,10 @@ struct JobTemplateCard: View {
                 Image(systemName: symbol)
                     .font(Font.hqSystem(size: tile * 0.52, weight: .semibold))
                     // The tint's text ink: the plain tint on its 14 % square read 2.4:1 over the dark glass.
-                    .foregroundStyle(selected ? Color.hqOnTint : Color.hqTintText)
+                    .foregroundStyle(selected ? Color.hqOnTintFill : Color.hqTintText)
                     .frame(width: tile, height: tile)
                     .background(RoundedRectangle(cornerRadius: desk ? DesktopRows.radius : tile * 0.27, style: .continuous)
-                        .fill(selected ? Color.hqTint : Color.hqTint.opacity(0.12)))
+                        .fill(selected ? Color.hqTintFill : Color.hqTintFill.opacity(0.12)))
                 Text(title)
                     .font(Font.hq(.subheadline, weight: .medium))
                     .foregroundStyle(Color.hqLabel)
@@ -970,10 +970,10 @@ struct JobWeekdayPicker: View {
                         }
                     }
                     .font(Font.hq(.subheadline, weight: .semibold))
-                    .foregroundStyle(on && !desk ? Color.hqOnTint : (on ? Color.hqLabel : Color.hqLabel2))
+                    .foregroundStyle(on && !desk ? Color.hqOnTintFill : (on ? Color.hqLabel : Color.hqLabel2))
                     .frame(width: wide ? nil : side, height: side)
                     .frame(minWidth: side)
-                    .background(shape.fill(on ? (desk ? Color(uiColor: HQPalette.cellPressed) : Color.hqTint) : (desk ? Color.clear : Color.hqFill3)))
+                    .background(shape.fill(on ? (desk ? Color(uiColor: HQPalette.cellPressed) : Color.hqTintFill) : (desk ? Color.clear : Color.hqFill3)))
                     .overlay(shape.strokeBorder(desk ? (on ? Color.hqLabel3 : Color.hqStroke) : Color.clear, lineWidth: HQShape.hairline))
                     .frame(minWidth: wide ? 44 : nil, maxWidth: .infinity, minHeight: dp(44))
                     .contentShape(Rectangle())

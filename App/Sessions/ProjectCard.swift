@@ -1532,10 +1532,10 @@ struct ProjectCountBadge: View {
         Text(BadgeMath.badge(count))
             .font(Font.hq(.caption, weight: .semibold))
             .monospacedDigit()
-            .foregroundStyle(Color.hqOnTint)
+            .foregroundStyle(Color.hqOnTintFill)
             .padding(.horizontal, dp(8))
             .frame(minWidth: dp(20), minHeight: dp(20))
-            .background(Capsule().fill(Color.hqTint))
+            .background(Capsule().fill(Color.hqTintFill))
             .accessibilityHidden(true)
     }
 }

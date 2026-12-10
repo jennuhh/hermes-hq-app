@@ -1046,7 +1046,7 @@ private struct MacSettingsSidebarView: View {
 
     private static var selectionFill: Color { Color(uiColor: MacSelection.accent) }
     private static var selectionRadius: CGFloat { MacSelection.radius }
-    private static var titleFont: UIFont { HQFont.displayTitle(HQFont.portalDisplayLarge) ?? MacSidebar.font(22, weight: .bold) }
+    private static var titleFont: UIFont { HQFont.displayTitle(HQFont.portalDisplayPanel) ?? MacSidebar.font(22, weight: .bold) }
 
     private var isSearching: Bool { !model.query.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -1057,8 +1057,8 @@ private struct MacSettingsSidebarView: View {
         let _ = Theme.touch()
         VStack(alignment: .leading, spacing: 0) {
             Text("Settings")
-                // [portal] A panel's title is a display title on the desktop: Oswald at --portal-type-display-lg-size
-                // with its title tracking (tokens/type.css:37, :93; measured on its "Chats" and "Settings" headings).
+                // [portal] A panel's heading is a display title on the desktop: Oswald at the 32 px its "Chats" panel
+                // heading measures, tracked -1 px (`HQFont.portalDisplayPanel`; desktop-measurements.txt:39).
                 .font(Font(Self.titleFont))
                 .tracking(ThemeChrome.titleAttributes(Self.titleFont)[.kern] as? CGFloat ?? 0)
                 .foregroundStyle(Color.hqLabel)
@@ -1326,8 +1326,8 @@ private struct MacSettingsSidebarView: View {
             // [mac-polish-1209] The main sidebar's group heading (`MacSidebarHeading`: 11 medium, label 2): at 15.5
             // semibold it outweighed the rows under it.
             Text(title ?? group.title)
-                .font(Font(MacSidebar.font(MacSidebar.sized(13.5, MacSidebar.scheme.heading), weight: .medium)))
-                .foregroundStyle(Color.hqLabel2)
+                .font(Font(MacSidebar.headingFont))   // [portal] the desktop's section label in Portal
+                .foregroundStyle(Color(uiColor: MacSidebar.headingInk))
                 .padding(.horizontal, MacSidebar.iconLeading)
                 .padding(.top, dp(16))
                 .padding(.bottom, dp(6))
@@ -1348,7 +1348,7 @@ private struct MacSettingsSidebarView: View {
                 Text(title)
                     // [mac-polish-1209] Regular at rest, medium when chosen (was medium/semibold): one step, as the main sidebar.
                     .font(Font(MacSidebar.font(MacSidebar.placeSize, weight: on ? .medium : .regular)))
-                    .foregroundStyle(on && !Theme.isDesktop ? Color.hqTintText : Color.hqLabel)
+                    .foregroundStyle(on && !Theme.isDesktop ? Color.hqTintText : Color(uiColor: MacSidebar.nameInk(marked: on)))   // [portal] the rail's ink
                     .lineLimit(1)
                     .minimumScaleFactor(0.88)
                     .truncationMode(.tail)

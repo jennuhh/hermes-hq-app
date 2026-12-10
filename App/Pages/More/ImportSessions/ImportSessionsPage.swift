@@ -359,8 +359,8 @@ final class ImportPreviewModel {
                 // Its own fill: the Desktop Look greys a bar button view's tint (DesktopBars.quietGlyph), which made
                 // the one action of the page a grey pill.
                 var look = UIButton.Configuration.borderedProminent()
-                look.baseBackgroundColor = HQPalette.tint
-                look.baseForegroundColor = HQPalette.onTint   // [paper-ink]
+                look.baseBackgroundColor = HQPalette.tintFill
+                look.baseForegroundColor = HQPalette.onTintFill   // [paper-ink]
                 let button = UIButton(configuration: look, primaryAction: UIAction { [weak self] _ in self?.act() }).hqPad()
                 button.accessibilityIdentifier = "import-sessions.import"
                 // One width that holds the longest words: in the Desktop Look the bar never re-measured it, and "Open in

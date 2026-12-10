@@ -513,7 +513,7 @@ final class DesktopTabBar: UIView {
                 desktopVeil.backgroundColor = surface
             } else {
                 if desktopFrost.effect == nil { desktopFrost.effect = UIBlurEffect(style: .systemThinMaterial) }
-                desktopVeil.backgroundColor = DesktopFrost.tint(surface, alpha: DesktopFrost.tabBarTintAlpha)
+                desktopVeil.backgroundColor = DesktopFrost.barVeil(surface, alpha: DesktopFrost.tabBarTintAlpha)   // [portal] the canvas, near whole
             }
             topHairline.isHidden = false
             topHairline.backgroundColor = ChatPalette.strokeSecondary

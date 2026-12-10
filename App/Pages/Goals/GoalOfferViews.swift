@@ -373,8 +373,8 @@ final class GoalOfferCell: ChatBaseCell {
             config.cornerStyle = .capsule
         }
         if main {
-            config.baseBackgroundColor = ChatPalette.tint
-            config.baseForegroundColor = ChatPalette.onTint
+            config.baseBackgroundColor = ChatPalette.tintFill
+            config.baseForegroundColor = ChatPalette.onTintFill
         } else {
             config.baseForegroundColor = ChatPalette.tintText
             config.background.backgroundColor = .clear

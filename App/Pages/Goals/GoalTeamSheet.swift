@@ -242,10 +242,10 @@ struct GoalTeamView: View {
                     Button { model.done() } label: {
                         Text("Done")
                             .font(Font.hq(.subheadline, weight: .semibold))
-                            .foregroundStyle(Color.hqOnTint)
+                            .foregroundStyle(Color.hqOnTintFill)
                             .padding(.horizontal, dp(20))
                             .frame(minHeight: dp(36))
-                            .background(Capsule().fill(Color.hqTint))
+                            .background(Capsule().fill(Color.hqTintFill))
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)

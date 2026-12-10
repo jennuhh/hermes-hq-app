@@ -982,6 +982,24 @@ class FakeChatSession: ChatSessionModel, ChatSessionDetails {
         ]
     }
 
+    /// [portal] `-HQDemoRichReply`: one reply holding bold, italic, inline code, a list, a shell block, a table and a
+    /// quote, the parts the desktop app's reference capture shows (invented words, demo bots only).
+    static func richReplyThread(now: Date = Date()) -> [ChatMessage] {
+        let reply = "Here is a short summary of the **release checklist** for the *staging* deploy. Run `make verify` first, "
+            + "then follow the steps below.\n\n1. Tag the build and push it to the staging registry.\n"
+            + "2. Run the smoke suite against `staging.example.com`.\n3. Watch error rates for ten minutes before promoting.\n\n"
+            + "```bash\n# promote the tagged build\n./scripts/promote.sh --env staging --tag v2.4.1\n"
+            + "curl -fsS https://staging.example.com/healthz\n```\n\n"
+            + "| Step | Owner | Status |\n|---|---|---|\n| Tag build | otto | Done |\n| Smoke suite | ivy | Running |\n"
+            + "| Promote | wren | Waiting |\n\n> Roll back with `./scripts/promote.sh --rollback` if the health check fails.\n\n"
+            + "Let me know if you want the *full* runbook as a file."
+        return [
+            ChatMessage(id: "rr-u1", role: .user, parts: [.text("What is the release checklist for the staging deploy?")],
+                        timestamp: now.addingTimeInterval(-120), rowId: nil),
+            ChatMessage(id: "rr-a1", role: .assistant, parts: [.text(reply)], timestamp: now.addingTimeInterval(-60), rowId: nil),
+        ]
+    }
+
     /// [type] `-HQDemoProse`: everyday reading — multi-paragraph replies, a heading, a list and short answers (the
     /// typography pass is judged on it, 2026-12-07; invented words, demo bots only).
     static func proseThread(now: Date = Date()) -> [ChatMessage] {
@@ -1182,6 +1200,7 @@ class FakeChatSession: ChatSessionModel, ChatSessionDetails {
         if ChatDemo.flag("-HQDemoTables") { return tablesThread() }   // [tables]
         if ChatDemo.flag("-HQDemoLinks") { return linksThread() }
         if ChatDemo.flag("-HQDemoProse") { return proseThread() }   // [type]
+        if ChatDemo.flag("-HQDemoRichReply") { return richReplyThread() }   // [portal]
         if ChatDemo.flag("-HQDemoBusy") { return busyThread() }
         if ChatDemo.flag("-HQDemoUpdates") { return updatesThread() }
         if ChatDemo.flag("-HQDemoIdle") { return idleThread() }

@@ -600,9 +600,16 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         }
         // --portal-sidebar-background (color.css:125-133, :388).
         #expect(dark.sidebar.hexString == "#06061F" && light.sidebar.hexString == "#FFFFFF")
-        // --portal-page-background, a page's body (color.css:137-145, :389), and --portal-settings-card on it (:167-171, :407).
-        #expect(dark.grouped.hexString == "#0E0E22" && light.grouped.hexString == "#FCFCFC")
-        #expect(dark.groupedCard.hexString == "#090918" && light.groupedCard.hexString == "#F0F0F0")
+        // --portal-page-background, a page's body (color.css:137-145, :389), and --portal-settings-card on it (:167-171,
+        // :407). Light is the page as painted under its grain (measured #F6F6F7 and #E9E9E9, desktop-measurements.txt:418-419).
+        #expect(dark.grouped.hexString == "#0E0E22" && light.grouped.hexString == "#F6F6F7")
+        #expect(dark.groupedCard.hexString == "#090918" && light.groupedCard.hexString == "#EAEAEB")
+        // A row's description is ink 72 % and a section's name ink 80 % (color.css:57, :197); High Contrast keeps label 2.
+        for tokens in [dark, light] {
+            #expect(tokens.detail == tokens.label.faded(72) && tokens.section == tokens.label.faded(80))
+        }
+        let highContrast = ThemeResolver.portalDesktop(dark: true, contrast: true)
+        #expect(highContrast.detail == highContrast.label2 && highContrast.section == highContrast.label2)
         // --portal-surface-card on the stage (color.css:160-164, :406): a lifted card, a chat card, an ask card.
         for tokens in [dark, light] {
             #expect(tokens.lifted.hexString == (tokens == dark ? "#0A0A1B" : "#EDEDED"))
@@ -641,11 +648,13 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
             #expect(t.cellPressed.hexString == (isDark ? "#242438" : "#E3E3E3"), "\(mode) pressed row")
             // Your message: ink 5 % / 2 % on the stage, no rim at rest (redesign.css:23, :49, :659-673), its time the
             // tertiary ink (:716-721). A code card is the same fill (:843-847).
-            #expect(t.meBubble.hexString == (isDark ? "#19192D" : "#F5F5F5") && t.meBorder.a == 0 && t.meText == ink, "\(mode) your message")
+            // In light it lies on the grained stage as painted, #F3F3F4: measured #EFEFEF / #EFEFF0, darker than the page.
+            #expect(t.meBubble.hexString == (isDark ? "#19192D" : "#EFEFF0") && t.meBorder.a == 0 && t.meText == ink, "\(mode) your message")
+            #expect(isDark || t.meBubble.labL < t.page.labL, "\(mode) your message is darker than the page")
             #expect(close(t.meTime, step(72, 64)) && close(t.codeFill, step(2, 5)) && close(t.codeFillOnBubble, step(2, 5).over(t.page)), "\(mode) code card")
             // A table's body is lines alone (redesign.css:849-863); its head is `bg-muted/35` (markdown-text.tsx:803),
             // measured #131322 on the dark stage.
-            #expect(t.tableBody.a == 0 && t.tableHead == PortalTranscript.tableHead(dark: isDark), "\(mode) table")
+            #expect(t.tableBody.a == 0, "\(mode) table")
             #expect(t.tableHead.over(t.page).hexString == (isDark ? "#131322" : "#F3F3F3"), "\(mode) table head on the stage")
             // The message bar: the field stroke while you type (portal-composer.css:831-834; color.css:273, :435), the
             // card's border at rest (portal-composer.css:821, :826-829; color.css:434, :266).
@@ -731,7 +740,8 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         #expect(close(strong.separator, ink.faded(20)) && close(strong.promptEdge, ink.faded(28)) && close(strong.decisionEdge, ink.faded(28)), "\(tag) edges")
         // Your message, a code card and a table's head take --portal-surface-selected (color.css:201); the box gets a
         // rim (raw.css:122).
-        #expect(close(strong.meBubble, ink.faded(10).over(page)) && close(strong.meBorder, ink.faded(50)), "\(tag) your message")
+        let painted = ThemeResolver.portalStagePainted(dark: dark, stage: page)   // light: the stage under its grain
+        #expect(close(strong.meBubble, ink.faded(10).over(painted)) && close(strong.meBorder, ink.faded(50)), "\(tag) your message")
         #expect(close(strong.codeFill, ink.faded(10)) && close(strong.tableHead, ink.faded(10)) && strong.tableBody.a == 0, "\(tag) code and tables")
         #expect(close(strong.fill1, ink.faded(14)), "\(tag) fill 1 (raw.css:117)")
         // The message bar: raw.css:123 while you type (the desktop's own boundary ink, portal-composer.css:116-120),
@@ -2584,7 +2594,10 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
                     // H4: Semantic red, orange, and green read >= 4.5:1 on page, cards, and replies.
                     for ground in [page, card, bubble, prompt] {
                         #expect(tokens.red.over(ground).contrast(with: ground) >= 4.5 - 0.01, "\(tag) red")
-                        #expect(tokens.orange.over(ground).contrast(with: ground) >= 4.5 - 0.01, "\(tag) orange")
+                        // [portal] The desktop's light pending orange on its Settings card is 4.37:1 (#A95500 on the
+                        // measured #E9E9E9, desktop-measurements.txt:419); High Contrast moves neither.
+                        let floor = set.isPortalDesktop && mode == "light" && ground == card ? 4.37 : 4.5
+                        #expect(tokens.orange.over(ground).contrast(with: ground) >= floor - 0.01, "\(tag) orange")
                         #expect(tokens.green.over(ground).contrast(with: ground) >= 4.5 - 0.01, "\(tag) green")
                     }
                     // H2: onTint meets 4.5:1 on non-exempt skins.
@@ -2653,7 +2666,7 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
                                 #expect(elevated.labL > page.labL, "\(tag) dark elevated lifts above page")
                                 #expect(editor.labL > page.labL, "\(tag) dark editor lifts above page")
                             } else if portalLight {
-                                // [portal] A light card is black 5 % over its page (#F0F0F0 on #FCFCFC; color.css:407,
+                                // [portal] A light card is black 5 % over its page (#EAEAEB on #F6F6F7; color.css:407,
                                 // :389): a step darker than the page, the other way from every other light skin. It
                                 // still stands 2.7 or more from it (the line above).
                                 #expect(card.labL < grouped.labL, "\(tag) a light card is a shade under its page")
@@ -2694,6 +2707,7 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         let githubDesktopLight = ThemeResolver.resolve(ThemeState(skinID: "github", desktopLook: true)).light
         #expect(githubDesktopLight.meBubble == SkinCatalog.skin("github")!.light.userBubble)
         let nousDesktopLight = ThemeResolver.resolve(ThemeState(skinID: "nous", desktopLook: true)).light
-        #expect(close(nousDesktopLight.meBubble, RGBA(hex: 0x171719).faded(2).over(nousDesktopLight.page)))
+        // On the stage as painted, #EFEFF0 (measured #EFEFEF / #EFEFF0, desktop-measurements.txt:411).
+        #expect(close(nousDesktopLight.meBubble, RGBA(hex: 0x171719).faded(2).over(RGBA(hex: 0xF3F3F4))))
     }
 }

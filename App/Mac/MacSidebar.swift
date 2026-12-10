@@ -63,6 +63,32 @@ final class MacSidebar: UIView {
         let points = legible ? HQFont.legible(size * chrome) : size * chrome
         return HQFont.system(ofSize: points / max(HQFont.scale, 0.01), weight: weight)
     }
+    /// [portal] A row's name in Portal: the desktop's rail ink, 72 % at rest and 90 % chosen (`PortalChrome.navInk`);
+    /// the label in every other look, and under High Contrast or iOS Increase Contrast.
+    static func nameInk(marked: Bool) -> UIColor {
+        UIColor { @Sendable traits in
+            let label = HQPalette.label.resolvedColor(with: traits)
+            let (portal, strong) = ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) { ($0.isPortalDesktop, $0.state.contrastApplies) }
+            guard portal else { return label }
+            let contrast = strong || traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+            return label.withAlphaComponent(PortalChrome.navInk(active: marked, contrast: contrast))
+        }
+    }
+    /// A group's heading (Pinned, Work, Tools): the scheme's, medium. [portal] In Portal the desktop's section label,
+    /// 14 px at its regular weight (measured 14px/16px w500, desktop-measurements.txt:44; 14 on the screen is 18.2 of
+    /// the sidebar's design points).
+    static var headingFont: UIFont {
+        ThemeTable.portalDesktop ? font(PortalChrome.labelSize / 0.77) : font(sized(13.5, scheme.heading), weight: .medium)
+    }
+    /// The heading's ink at rest: label 2. [portal] In Portal ink 60 % in dark and 64 % in light (`PortalChrome.groupInk`).
+    static let headingInk = UIColor { @Sendable traits in
+        let (portal, strong) = ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) { ($0.isPortalDesktop, $0.state.contrastApplies) }
+        guard portal, !strong, traits.accessibilityContrast != .high, !HQAccessibility.overrides.contrast else {
+            return HQPalette.label2.resolvedColor(with: traits)
+        }
+        return HQPalette.label.resolvedColor(with: traits).withAlphaComponent(PortalChrome.groupInk(dark: traits.userInterfaceStyle == .dark))
+    }
+
     /// How far a name in `font` may shrink to fit (`minimumScaleFactor`): `least`, but never under the Mac's smallest
     /// text (Mac polish #54: the named rail's longer names came to about 9.5 pt on the screen).
     static func shrink(_ font: UIFont, least: CGFloat) -> CGFloat {
@@ -3052,7 +3078,8 @@ private final class Row: UIControl {
     func recolor() {
         let dark = traitCollection.userInterfaceStyle == .dark
         icon.tintColor = isMarked ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.62 : 0.58)
-        label.textColor = isTool && !isMarked && !folded && MacSidebar.tidy ? HQPalette.label.withAlphaComponent(Self.toolInk) : HQPalette.label
+        label.textColor = isTool && !isMarked && !folded && MacSidebar.tidy ? HQPalette.label.withAlphaComponent(Self.toolInk)
+            : MacSidebar.nameInk(marked: isMarked)   // [portal] the rail's ink in Portal, the label elsewhere
         let type = MacSidebar.scheme
         label.font = MacSidebar.font(named ? type.railPlace : MacSidebar.placeSize, weight: isMarked ? .medium : .regular)
         label.minimumScaleFactor = MacSidebar.shrink(label.font, least: named ? type.railPlaceLeast / type.railPlace : 0.85)

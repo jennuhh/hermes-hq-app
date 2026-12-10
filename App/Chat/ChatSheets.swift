@@ -164,8 +164,8 @@ final class ChatBlocksViewController: UIViewController {
             if action.title == primary {
                 config = .filled()
                 config.cornerStyle = .capsule
-                config.baseBackgroundColor = ChatPalette.tint
-                config.baseForegroundColor = ChatPalette.onTint   // [paper-ink]
+                config.baseBackgroundColor = ChatPalette.tintFill
+                config.baseForegroundColor = ChatPalette.onTintFill   // [paper-ink]
             }
             config.title = action.title
             config.image = action.image

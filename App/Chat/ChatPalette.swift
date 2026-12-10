@@ -142,13 +142,18 @@ nonisolated enum ChatMetrics {
     static let sideInset: CGFloat = DeviceWord.isMac ? MacCanvas.readingLeading : 16
     /// Sand 18 pt pill bubbles by default on iOS and Mac (respecting any explicit Theme › Bubble Corners pick);
     /// Desktop Look keeps its sharp 4 pt radius.
-    static var bubbleRadius: CGFloat { dp(CGFloat(ThemeTable.bubbleCorners)) }
+    /// [portal] The desktop's own 6 pt message corner is a length measured on its screen (`portalPoints`; measured
+    /// user bubble radius 6px): through `dp` the Mac drew it at 5.
+    static var bubbleRadius: CGFloat {
+        let corners = CGFloat(ThemeTable.bubbleCorners)
+        return ThemeTable.portalOwnCorners ? portalPoints(corners) : dp(corners)
+    }
     /// The text box's corner: the bubbles', [portal] except the desktop app's own composer card
     /// (`ThemeState.appliedComposerCorners`).
     /// The desktop's own 12 pt is a length measured on its screen (`portalPoints`), not one of the app's design points.
     static var composerRadius: CGFloat {
         let corners = CGFloat(ThemeTable.composerCorners)
-        return ThemeTable.portalOwnShape && ThemeTable.current.state.portalOwnCorners ? portalPoints(corners) : dp(corners)
+        return ThemeTable.portalOwnCorners ? portalPoints(corners) : dp(corners)
     }
     /// Talk's bar where it stands in for the text box in the Desktop Look: the look's field corner, [portal] or the
     /// text box's own where the desktop app's corners are drawn.
@@ -163,7 +168,7 @@ nonisolated enum ChatMetrics {
     /// [portal] On the Mac in Portal a reply's words run the whole column, as the desktop app's do (measured 660 in
     /// its 700 pt column; `PortalTranscript.fillsColumn`).
     static var replyMaxWidth: CGFloat {
-        PortalTranscript.onMac && PortalTranscript.fillsColumn(ThemeTable.current.state) ? .greatestFiniteMagnitude : standardReplyMaxWidth
+        ThemeTable.portalFillsColumn ? .greatestFiniteMagnitude : standardReplyMaxWidth
     }
     private static let standardReplyMaxWidth: CGFloat = DeviceWord.isMac ? (MacIdiom.on ? 560 : 728) : .greatestFiniteMagnitude
     static let userMaxFraction: CGFloat = 0.8
@@ -215,12 +220,7 @@ nonisolated enum ChatMetrics {
     static var codeRadius: CGFloat { HQShape.radius(10, .surface) }   // [desktoplook] [portal] a code card is a chat surface
     static let codeStrip: CGFloat = MacIdiom.pt(40)
     /// [portal] The desktop's blocks (`PortalTranscript.plainBlocks`): its code card and table, as measured.
-    static var portalBlocks: Bool { PortalTranscript.plainBlocks(ThemeTable.current.state) }
-    /// [portal] The line a code card's language stands on over its code: the card's own padding above the label's
-    /// line, and nothing with no language (the desktop's card has no header; code-card.tsx:5-10).
-    static func portalCodeStrip(_ style: ChatStyle, labelled: Bool) -> CGFloat {
-        labelled ? codePadV + ceil(style.code.lineHeight) : 0
-    }
+    static var portalBlocks: Bool { ThemeTable.portalPlainBlocks }
     /// [portal] 12 × 10 pt on the screen in Portal (measured `<pre>` padding 10px 12px).
     static var codePadH: CGFloat { portalBlocks ? portalPoints(PortalTranscript.codePadH) : MacIdiom.pt(12) }
     static var codePadV: CGFloat { portalBlocks ? portalPoints(PortalTranscript.codePadV) : MacIdiom.pt(10) }
@@ -244,7 +244,10 @@ nonisolated enum ChatMetrics {
     static func tableAlignedMaxWidth(_ style: ChatStyle) -> CGFloat { style.table.pointSize * 14 }
     static let ruleSpace: CGFloat = MacIdiom.pt(12)
     /// A code card's code area clamps at 120 pt; a 28 pt fade and a toggle cover its bottom (spec 06 §2.6).
-    static let codeClamp: CGFloat = MacIdiom.pt(120)
+    /// [portal] The desktop clamps a code card over 7.5rem to that height, under a 28 px fade and a chevron
+    /// (components/chat/expandable-block.tsx:28, :64, :88): the app's own rule and height, so in Portal it is 120 pt
+    /// on the screen, where the Mac's 77 % drew 92 (four lines of the desktop's 18.2 px code, not its five and a half).
+    static var codeClamp: CGFloat { portalBlocks ? portalPoints(120) : MacIdiom.pt(120) }
     static let codeFade: CGFloat = dp(28)
     /// Your long message clamps at 10 lines, then "Show More" (spec 06 §2.1).
     static let userClampLines = 10
@@ -268,8 +271,8 @@ nonisolated enum ChatMetrics {
     /// [portal] The desktop's card is 54 pt on the screen (`PortalComposer.cardHeight`), on the Mac and the iPhone
     /// alike: its row is that less the 6 pt the box reaches past it (`ComposerView.applySurfaces`).
     static var control: CGFloat {
+        if ThemeTable.portalCard { return portalPoints(PortalComposer.cardHeight) - dp(6) }
         let state = ThemeTable.current.state
-        if PortalComposer.drawsCard(state) { return portalPoints(PortalComposer.cardHeight) - dp(6) }
         guard DeviceWord.isMac else { return state.boxComposer ? 40 : 44 }
         return MacIdiom.pt(state.boxComposer ? 51 : 54)
     }

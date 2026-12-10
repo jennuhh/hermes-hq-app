@@ -8,8 +8,9 @@ import UIKit
 // (in both looks: [density]), so every size made here follows it.
 // [portal] In Portal `scaled`, `digits` and `style` are set in Mona Sans, as the text beside them is (`sansStepsItself`:
 // Portal alone): the same sizes and the same Dynamic Type scaling, the face and its desktop weight swapped in. Every
-// other state makes exactly the system fonts it always did. `mono` is the system monospace in every look, and the
-// desktop's JetBrains Mono in Portal (`monoBase`).
+// other state makes exactly the system fonts it always did. `mono` is the system monospace in every other state and
+// the desktop's JetBrains Mono in Portal (`monoBase`): spec §3.4's "system monospace in every skin" predates Portal,
+// whose code is drawn in the desktop's own face as its text is.
 nonisolated extension HQFont {
     /// A system font of `size` at the default text size, scaled like `style`, never above `cap`.
     static func scaled(_ size: CGFloat, weight: UIFont.Weight = .regular, like style: UIFont.TextStyle,

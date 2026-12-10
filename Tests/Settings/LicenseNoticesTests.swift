@@ -45,7 +45,7 @@ struct LicenseNoticesTests {
     /// go with every copy: the one font the app registers has its notice, with the line from the font's own name table.
     @Test func theRegisteredFontHasItsOpenFontLicenceNotice() async throws {
         let fonts = Bundle(for: AppDelegate.self).object(forInfoDictionaryKey: "UIAppFonts") as? [String]
-        #expect(fonts == ["MonaSans.ttf", "Oswald.ttf", "JetBrainsMono-Regular.woff2", "JetBrainsMono-Bold.woff2", "JetBrainsMono-Italic.woff2"])
+        #expect(fonts == ["MonaSans.ttf", "Oswald.ttf", "JetBrainsMono-Regular.woff2", "JetBrainsMono-Bold.woff2"])
         let notices = try await bundled()
         let notice = try #require(notices.first { $0.name == "Mona Sans (Hermes Look's font)" })
         #expect(notice.license == "OFL-1.1" && notice.version == "2.000")

@@ -253,6 +253,9 @@ import UIKit
     /// (§5.1). The composer applies the rest of the order (text, a running reply).
     func updateTalkAvailable() {
         guard let composer else { return }
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "HQDemoComposerControls") { composer.talkAvailable = true; return }   // ListsDemo
+        #endif
         composer.talkAvailable = allowsTalk && dock == nil && noticeDock == nil && !composer.memoActive && !composer.dictating
     }
 

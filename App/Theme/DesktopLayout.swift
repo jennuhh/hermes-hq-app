@@ -114,15 +114,27 @@ nonisolated enum DesktopRows {
     static func keepsOwnLook(_ view: UIView) -> Bool { (objc_getAssociatedObject(view, ownLookKey) as? Bool) ?? false }
     private static let ownLookKey = malloc(1)!
 
-    /// The label font (UIKit).
-    static func labelFont() -> UIFont {
-        HQFont.system(ofSize: HQFont.legibleLiteral(DesktopRows.labelSize * HQFont.dynamicRatio(nil)), weight: .semibold)
+    /// [portal] A label is words as typed in Portal, where the desktop's section name is 14 px semibold with no
+    /// tracking and no capitals (`PortalChrome.wordedLabels`).
+    nonisolated static var wordedLabels: Bool { ThemeTable.portalDesktop }
+    /// A label's words: capitals, [portal] as typed in Portal.
+    nonisolated static func labelText(_ text: String) -> String { wordedLabels ? text : text.uppercased() }
+    /// A label's size before Dynamic Type: `size`, [portal] the desktop's 14 px in Portal for the look's own size.
+    nonisolated static func labelSize(_ size: CGFloat = DesktopRows.labelSize) -> CGFloat {
+        wordedLabels && size == DesktopRows.labelSize ? PortalChrome.labelSize : size
     }
 
-    /// Attributes of the desktop's label (UIKit), for bar titles and headers.
-    static func labelAttributes(color: UIColor = HQPalette.label2, size: CGFloat = DesktopRows.labelSize) -> [NSAttributedString.Key: Any] {
-        let font = HQFont.system(ofSize: HQFont.legibleLiteral(size * HQFont.dynamicRatio(nil)), weight: .semibold)
-        return [.font: font, .foregroundColor: color, .kern: font.pointSize * DesktopRows.labelTracking]
+    /// The label font (UIKit).
+    static func labelFont() -> UIFont {
+        HQFont.system(ofSize: HQFont.legibleLiteral(labelSize() * HQFont.dynamicRatio(nil)), weight: .semibold)
+    }
+
+    /// Attributes of the desktop's label (UIKit), for bar titles and headers. `color` nil: label 2, [portal] the
+    /// section ink in Portal.
+    static func labelAttributes(color: UIColor? = nil, size: CGFloat = DesktopRows.labelSize) -> [NSAttributedString.Key: Any] {
+        let font = HQFont.system(ofSize: HQFont.legibleLiteral(labelSize(size) * HQFont.dynamicRatio(nil)), weight: .semibold)
+        if wordedLabels { return [.font: font, .foregroundColor: color ?? HQPalette.section] }
+        return [.font: font, .foregroundColor: color ?? HQPalette.label2, .kern: font.pointSize * DesktopRows.labelTracking]
     }
 }
 
@@ -141,13 +153,19 @@ nonisolated enum DesktopRows {
 
 extension View {
     /// The desktop's label: capitals, tracked, semibold, secondary colour. Look off: the view as it is.
+    /// [portal] In Portal the desktop's section name: the words as typed, 14 px semibold in the section ink
+    /// (`DesktopLayout.wordedLabels`).
     @ViewBuilder func hqDesktopLabel(_ on: Bool = Theme.isDesktop, size: CGFloat = DesktopRows.labelSize,
-                                     color: Color = .hqLabel2) -> some View {
-        if on {
+                                     color: Color? = nil) -> some View {
+        if on, DesktopLayout.wordedLabels {
+            self.textCase(nil)
+                .font(Font.hqSystem(size: HQFont.legibleLiteral(DesktopLayout.labelSize(size) * HQFont.dynamicRatio(nil)), weight: .semibold))
+                .foregroundStyle(color ?? .hqSection)
+        } else if on {
             self.textCase(.uppercase)
                 .font(Font.hqSystem(size: HQFont.legibleLiteral(size * HQFont.dynamicRatio(nil)), weight: .semibold))
                 .tracking(HQFont.legibleLiteral(size * HQFont.dynamicRatio(nil)) * DesktopRows.labelTracking)
-                .foregroundStyle(color)
+                .foregroundStyle(color ?? .hqLabel2)
         } else {
             self
         }
@@ -305,7 +323,7 @@ struct HQSectionLabel<Content: View>: View {
         // [ui-sizing] iOS's own header at the UI Scale in use, not the page's scaled body (`HQListText`).
         // [theme-audit] Always render section headers in the active skin's contrast-checked secondary ink.
         let _ = Theme.touch()
-        content.hqDesktopLabel().font(HQListText.header).foregroundStyle(Color.hqLabel2)
+        content.hqDesktopLabel().font(HQListText.header).foregroundStyle(DesktopLayout.wordedLabels ? Color.hqSection : Color.hqLabel2)
         #endif
     }
 }

@@ -324,6 +324,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// A still (non-scrolling) scroll view holding the inverted table. The bar's scroll edge effect needs a
     /// scroll view whose top is the screen's top; the flipped table's own top is the screen's bottom.
     private let edgeHost = UIScrollView()
+    /// [portal] The stage under the message box on the iPhone and iPad (`PortalDockBand`); hidden in every other state.
+    private let portalDock = PortalDockBand()
     /// [status-bar-top] Takes the status bar's tap (the flipped table can't) and goes to the oldest message loaded.
     private let topCatcher = StatusBarTopCatcher()
     /// [status-bar-top] A tap's climb to the top: the old end's rows come into the table only as the reader nears them,
@@ -1159,6 +1161,17 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         sendHasAttachments = { [weak self] in self?.attachments?.hasAttachments == true }       // MENUS × [attachments]
         // On iPhone and iPad the composer owns the system scroll edge.
         if !DeviceWord.isMac {
+            // [portal] Under the desktop's card the stage takes that edge's place (`PortalDockBand`), from a fade
+            // above the box to the screen's foot.
+            portalDock.translatesAutoresizingMaskIntoConstraints = false
+            portalDock.isHidden = !ComposerView.portalCard
+            view.insertSubview(portalDock, aboveSubview: edgeHost)
+            NSLayoutConstraint.activate([
+                portalDock.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                portalDock.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                portalDock.topAnchor.constraint(equalTo: composer.topAnchor, constant: -(PortalDockBand.fade + PortalDockBand.boxRise)),
+                portalDock.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            ])
             let composerEdge = UIScrollEdgeElementContainerInteraction()
             composerEdge.scrollView = edgeHost
             composerEdge.edge = .bottom
@@ -3032,6 +3045,16 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// 2026-10-18); in the Desktop Look its bar stays clear over them (the look's other bars are frosted, ThemeChrome;
     /// on the Mac the chat's is frosted too, mac-audit #5)
     /// and the jump is a flat round button (the glass circle off the look, same place).
+    #if targetEnvironment(macCatalyst)
+    /// The Desktop Look's chat bar on the Mac: the look's frost, [portal] and in Portal the stage's own fill down to a
+    /// hairline, not the look's lighter band (`DesktopFrost.portalChatBar`).
+    private func macDesktopBar() -> UINavigationBarAppearance {
+        let bar = ThemeChrome.solidBar(frosted: true)
+        if ThemeTable.portalDesktop { DesktopFrost.portalChatBar(bar) }
+        return bar
+    }
+    #endif
+
     private func applyChatLook() {
         let desktop = Theme.isDesktop
         keysGaps.forEach { $0.constant = -ChatMetrics.composerBottomUp }
@@ -3069,7 +3092,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         edgeStandIn.isHidden = desktop
         view.setNeedsLayout()   // The transcript clip follows the header appearance.
         if desktop {
-            clear = ThemeChrome.solidBar(frosted: true)
+            clear = macDesktopBar()
             // [mac-ui-audit] When the session strip sits directly under the bar in Hermes Look, the strip draws the
             // one horizontal rule at its foot (aligned with the inspector's rule); hide the bar's own rule so two
             // parallel lines don't stack.
@@ -3108,6 +3131,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private func updateMobileTopEdgeLook() {
         let desktop = Theme.isDesktop && !ocLookChat
         let hardTop = usesHardTopBanner
+        portalDock.isHidden = !ComposerView.portalCard   // [portal]
+        updateBottomEdge()
         let edgeStyle: UIScrollEdgeEffect.Style = desktop ? .hard : .soft
         if edgeHost.topEdgeEffect.style != edgeStyle { edgeHost.topEdgeEffect.style = edgeStyle }
         edgeStandIn.hard = hardTop
@@ -3159,7 +3184,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         #endif
         let under = tableView.contentOffset.y - minOffset - ChatMetrics.composerContentGap > 0.5
         // The Mac field floats over the rows and supplies its own surface.
-        let hide = (following && glideLink == nil) || !under || DeviceWord.isMac
+        // [portal] Nor under the desktop's card, which stands on the stage itself (`portalDock`).
+        let hide = (following && glideLink == nil) || !under || DeviceWord.isMac || ComposerView.portalCard
         guard edgeHost.bottomEdgeEffect.isHidden != hide else { return }
         if Self.traceScroll { print("[Scroll] bottom edge \(hide ? "hidden" : "shown")") }
         if view.window != nil && !HQMotion.reduced && UIView.areAnimationsEnabled {
@@ -6769,7 +6795,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             let wantClear = visibleSessionStripHeight > 0
             let hasClear = navigationItem.standardAppearance?.shadowColor == .clear
             if wantClear != hasClear {
-                let look = ThemeChrome.solidBar(frosted: true)
+                let look = macDesktopBar()
                 if wantClear { look.shadowColor = .clear }
                 navigationItem.standardAppearance = look
                 navigationItem.scrollEdgeAppearance = look

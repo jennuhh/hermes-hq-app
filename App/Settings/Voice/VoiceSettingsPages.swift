@@ -136,7 +136,7 @@ struct VoiceHintRow: View {
             HStack(alignment: .center, spacing: dp(16)) {
                 VStack(alignment: .leading, spacing: dp(4)) {
                     Text(title).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
-                    Text(hint).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
+                    Text(hint).font(Font.hqDetail).foregroundStyle(Color.hqDetail).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
                 SettingsChevron()  // [mac] Stress test 2026-10-28 #51: no › on the Mac
@@ -229,7 +229,7 @@ struct VoiceConversationPage: View {
                             HQRadioMark(selected: shownEngine == choice)   // [mac] Stress test 2026-10-28 #51: a leading radio on the Mac
                             VStack(alignment: .leading, spacing: dp(4)) {
                                 Text(VoiceSettingsCatalog.engineTitle(choice)).foregroundStyle(Color.hqLabel)
-                                Text(VoiceSettingsCatalog.engineHint(choice)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                                Text(VoiceSettingsCatalog.engineHint(choice)).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer(minLength: 0)
@@ -710,7 +710,7 @@ struct WordFixesPage: View {
                     HStack(alignment: .center, spacing: dp(12)) {
                         VStack(alignment: .leading, spacing: dp(4)) {
                             Text(fix.meant).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
-                            Text(VoiceSettingsCatalog.wordFixHeard(fix.heard)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                            Text(VoiceSettingsCatalog.wordFixHeard(fix.heard)).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 0)

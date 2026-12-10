@@ -310,13 +310,18 @@ nonisolated enum HQFont {
     /// `--portal-font-mono` (type.css:30; styles.css:490): code, paths, ids, keycaps and chips.
     static let portalMonoFamily = "JetBrains Mono"
     /// The desktop's display sizes in its pixels: the smallest, the wordmark's (`--portal-type-display-sm-size`,
-    /// type.css:41), and a panel's or the start page's title (`--portal-type-display-lg-size`, type.css:37).
+    /// type.css:41; measured 20px/32px), and a panel's heading as the running app draws it, 32px/36px on "Chats"
+    /// (desktop-measurements.txt:39). The token behind that heading reads 30 (type.css:37); the picture wins.
     static let portalDisplaySmall: CGFloat = 20
-    static let portalDisplayLarge: CGFloat = 30
-    /// `--portal-tracking-title` and `--portal-tracking-display`, -1 px at every display size (type.css:93-95; measured
-    /// on the 20, 32 and 40 px titles). Derived: under the desktop's smallest display size the same share of the size
-    /// (1/20 em), so a title the app draws smaller is never set tighter than the wordmark.
-    static func portalDisplayKern(_ size: CGFloat) -> CGFloat { -min(1, size / portalDisplaySmall) }
+    static let portalDisplayPanel: CGFloat = 32
+    /// A page's H1, 40px/48px on Settings (`--portal-type-display-xl-size`, type.css:35; desktop-measurements.txt:598).
+    /// It stands in a 68 px title block of its own (`--portal-page-title-block`), which no bar of the app's is, so a
+    /// bar's title is the panel heading and this is only the most Dynamic Type and UI Scale may make it.
+    static let portalDisplayPage: CGFloat = 40
+    /// `--portal-tracking-title` and `--portal-tracking-display`: -1 px at every display size (type.css:93-95;
+    /// measured `ls -1px` on the 20, 32 and 40 px titles), a length on the desktop's screen, so one screen point in
+    /// a Mac window drawn at 77 % too.
+    static var portalDisplayKern: CGFloat { -1 / PortalTranscript.screen }
 
     /// Oswald at `--portal-weight-display`, 400 (type.css:83; portal-pages.css:150-154), at `size` as given. Glyphs it
     /// lacks fall to Mona Sans, as the desktop's stack does (type.css:25). nil if the file did not register.
@@ -332,14 +337,23 @@ nonisolated enum HQFont {
 
     /// A display title in Portal: Oswald at one of the desktop's display sizes × Dynamic Type × UI Scale, as the
     /// look's text styles are sized (`buildPreferred`). nil in every other state, where the caller's own font stands.
-    static func displayTitle(_ size: CGFloat, compatibleWith traits: UITraitCollection? = nil) -> UIFont? {
+    /// `most`: the largest it may grow to, on the screen (a bar's title, whose bar does not grow with the text).
+    static func displayTitle(_ size: CGFloat, most: CGFloat? = nil, compatibleWith traits: UITraitCollection? = nil) -> UIFont? {
         guard sansStepsItself else { return nil }
         let state = ThemeTable.current.state
-        return portalDisplay(size: MacTypeSteps.whole(legible((size * factor(traits, state: state) * 2).rounded() / 2)))
+        var points = legible((size * factor(traits, state: state) * 2).rounded() / 2)
+        if let most { points = min(points, max(size, most) / PortalTranscript.screen) }
+        return portalDisplay(size: MacTypeSteps.whole(points))
+    }
+    /// A bar's title in Portal: the desktop's panel heading, 32 px (its "Chats" heading, and by the same token a
+    /// dialog's and a drawer's title, type.css:36-37), and never past its page title's 40. nil outside Portal.
+    static func barDisplayTitle(compatibleWith traits: UITraitCollection? = nil) -> UIFont? {
+        displayTitle(portalDisplayPanel, most: portalDisplayPage, compatibleWith: traits)
     }
 
     /// The system monospace, [portal] and JetBrains Mono in Portal: the desktop loads a regular, a bold and an italic
-    /// (styles.css:102-122), so semibold and up is its bold and the rest its regular. `size` as given. The system's
+    /// (styles.css:102-122), so semibold and up is its bold and the rest its regular. The app bundles the two it
+    /// draws; nothing here sets code in italics, so the italic file is left out. `size` as given. The system's
     /// monospace stands behind it for glyphs it lacks, and in its place if the files did not register.
     static func monoBase(ofSize size: CGFloat, weight: UIFont.Weight) -> UIFont {
         let system = UIFont.monospacedSystemFont(ofSize: size, weight: weight)
@@ -423,8 +437,9 @@ nonisolated enum HQFont {
         }
     }
 
-    /// Code stays the system monospace in every skin (§3.4 DECISION); it follows UI Scale. [portal] Portal's code is
-    /// the desktop's own mono (`monoBase`).
+    /// Code is the system monospace in every skin (§3.4 DECISION) and follows UI Scale. [portal] Portal is that
+    /// decision's one exception, and is not a skin's doing: it draws the desktop's own mono (`monoBase`), as it
+    /// draws the desktop's text face.
     static func mono(ofSize size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
         cachedSized(kind: 1, size: size, weight: weight) {
             monoBase(ofSize: MacTypeSteps.whole(size * scale), weight: weight)
@@ -568,6 +583,11 @@ extension Font {
         let size = MacTypeSteps.style(uiStyle(style), size: HQFont.legible((spec.size * HQFont.factor(nil, state: state) * 2).rounded() / 2), state: state)
         return Font(HQFont.portalSans(size: size, weight: uiWeight(weight)) as CTFont)
     }
+
+    /// A row's line under its title, a help line under a control, a section's footer: Footnote. [portal] In Portal
+    /// the desktop's description, which is the row label's own 14 px (rowSubtitle 14px/19.6px beside rowTitle
+    /// 14px/19.6px, desktop-measurements.txt:600-601): the look's Callout, 14 at 100 %. Its ink is `Color.hqDetail`.
+    static var hqDetail: Font { hq(hqPortalSans ? .callout : .footnote) }
 
     /// Keys, commands and ids: `Font.hq(style).monospaced()` at `weight`, and that very font in every state but
     /// Portal. [portal] In Portal `.monospaced()` cannot start from Mona Sans (it has no monospace, and SwiftUI falls

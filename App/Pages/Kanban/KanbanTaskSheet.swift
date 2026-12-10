@@ -888,10 +888,10 @@ struct KanbanTaskView: View {
             Button { model.move(quick.to) } label: {
                 Text(model.busy.contains("move") ? "Moving…" : quick.label)
                     .font(Font.hq(.subheadline, weight: .semibold))
-                    .foregroundStyle(Color.hqOnTint)   // [paper-ink]
+                    .foregroundStyle(Color.hqOnTintFill)   // [paper-ink]
                     .padding(.horizontal, dp(14))
                     .frame(minHeight: MacForm.controlHeight)
-                    .background(RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : MacPush.radius, style: .continuous).fill(Color.hqTint))
+                    .background(RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : MacPush.radius, style: .continuous).fill(Color.hqTintFill))
                     .contentShape(Rectangle())
             }
             .buttonStyle(HQPressStyle.popUp)
@@ -1835,10 +1835,10 @@ private struct TaskCallout: View {
                             Button { model.move(primary.to) } label: {
                                 Text(model.busy.contains("move") ? "Moving…" : primary.label)
                                     .font(Font.hq(.subheadline, weight: .semibold))
-                                    .foregroundStyle(Color.hqOnTint)
+                                    .foregroundStyle(Color.hqOnTintFill)
                                     .padding(.horizontal, dp(14))
                                     .frame(minHeight: MacForm.controlHeight)
-                                    .background(RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : MacPush.radius, style: .continuous).fill(Color.hqTint))
+                                    .background(RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : MacPush.radius, style: .continuous).fill(Color.hqTintFill))
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(HQPressStyle.popUp)

@@ -259,7 +259,7 @@ struct EnvKeyRow: View {
                     VStack(alignment: .leading, spacing: dp(2)) {
                         // [mac] Held, the label in the secondary colour, as a held form row's (`MacFormRow`).
                         Text(label).foregroundStyle(held && DeviceWord.isMac ? Color.hqLabel2 : Color.hqLabel).fixedSize(horizontal: false, vertical: true)
-                        Text(stateText).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                        Text(stateText).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 8)
@@ -421,7 +421,7 @@ struct EnvSwitchRow: View {
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text(label).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                     if !text.isEmpty {
-                        Text(text).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                        Text(text).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }

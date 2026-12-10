@@ -274,10 +274,10 @@ private struct InteractivePullRequestDiffView: View {
                         } label: {
                             Label("Send to \(targetBot)", systemImage: "paperplane.fill")
                                 .font(Font.hq(.caption, weight: .bold))
-                                .foregroundStyle(Color.hqOnTint)
+                                .foregroundStyle(Color.hqOnTintFill)
                                 .padding(.horizontal, dp(12))
                                 .padding(.vertical, dp(8))
-                                .background(trimmed.isEmpty ? Color.hqLabel3 : Color.hqTint, in: Capsule())
+                                .background(trimmed.isEmpty ? Color.hqLabel3 : Color.hqTintFill, in: Capsule())
                         }
                         .buttonStyle(.plain)
                         .disabled(trimmed.isEmpty)

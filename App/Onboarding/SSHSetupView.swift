@@ -211,7 +211,7 @@ struct SSHSetupView: View {
         let copy = OnboardingCopy.SSH.self
         return Button(action: connect) {
             HStack(spacing: dp(8)) {
-                if model.checking || model.signingIn { ProgressView().tint(Color.hqOnTint) }
+                if model.checking || model.signingIn { ProgressView().tint(Color.hqOnTintFill) }
                 Text(model.checking ? copy.checking : model.signingIn ? copy.connecting : copy.connect).font(Font.hq(.headline))
             }
             .frame(maxWidth: .infinity, minHeight: fieldHeight - dp(16))

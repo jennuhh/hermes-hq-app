@@ -65,7 +65,7 @@ struct AppIconPage: View {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: iconSide * 0.3, weight: .semibold))   // a11y-font-ok: checkmark badge sized to its icon preview
                                 .symbolRenderingMode(.palette)
-                                .foregroundStyle(Color.hqOnTint, Color.hqTint)   // [paper-ink]
+                                .foregroundStyle(Color.hqOnTintFill, Color.hqTintFill)   // [paper-ink]
                                 .background(Circle().fill(Color.hqGroupedCard).padding(-dp(2)))
                                 .offset(x: iconSide * 0.08, y: iconSide * 0.08)
                                 .transition(.hqMotion(.scale(scale: 0.6).combined(with: .opacity)))

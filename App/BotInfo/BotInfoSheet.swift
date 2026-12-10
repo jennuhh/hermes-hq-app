@@ -818,9 +818,9 @@ struct EditFaceBadge: View {
     var body: some View {
         Image(systemName: "pencil")
             .font(Font.hqSystem(size: height * 0.5, weight: .bold))
-            .foregroundStyle(Color.hqOnTint)   // [paper-ink]
+            .foregroundStyle(Color.hqOnTintFill)   // [paper-ink]
             .frame(width: height, height: height)
-            .background(Circle().fill(Color.hqTint))
+            .background(Circle().fill(Color.hqTintFill))
             .background(Circle().fill(Color.hqGroupedPage).padding(-dp(2)))
             .accessibilityHidden(true)
     }

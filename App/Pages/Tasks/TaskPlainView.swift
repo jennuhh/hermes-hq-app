@@ -1079,10 +1079,10 @@ struct TaskTeammate: View {
             Button { model.openWatchBrowser() } label: {
                 Label("Watch Browser", systemImage: "safari")
                     .font(Font.hq(.subheadline, weight: .semibold))
-                    .foregroundStyle(Color.hqOnTint)
+                    .foregroundStyle(Color.hqOnTintFill)
                     .padding(.horizontal, dp(12))
                     .frame(maxWidth: .infinity, minHeight: dp(40))
-                    .background(Capsule().fill(Color.hqTint))
+                    .background(Capsule().fill(Color.hqTintFill))
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -1136,10 +1136,10 @@ struct TaskTeammate: View {
                                     .accessibilityHidden(true)
                             }
                             .font(Font.hq(.subheadline, weight: primary ? .semibold : .medium))
-                            .foregroundStyle(primary ? Color.hqOnTint : Color.hqTintText)
+                            .foregroundStyle(primary ? Color.hqOnTintFill : Color.hqTintText)
                             .padding(.horizontal, dp(12))
                             .frame(maxWidth: .infinity, minHeight: dp(40))
-                            .background(Capsule().fill(primary ? Color.hqTint : Color(uiColor: TaskPanel.fill)))
+                            .background(Capsule().fill(primary ? Color.hqTintFill : Color(uiColor: TaskPanel.fill)))
                             .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
@@ -1251,10 +1251,10 @@ struct TaskTeammate: View {
                         .font(Font.hq(.subheadline, weight: index == 0 ? .semibold : .medium))
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
-                        .foregroundStyle(index == 0 ? Color.hqOnTint : Color.hqTintText)
+                        .foregroundStyle(index == 0 ? Color.hqOnTintFill : Color.hqTintText)
                         .padding(.horizontal, dp(10))
                         .frame(maxWidth: .infinity, minHeight: dp(40))
-                        .background(Capsule().fill(index == 0 ? Color.hqTint : Color(uiColor: TaskPanel.fill)))
+                        .background(Capsule().fill(index == 0 ? Color.hqTintFill : Color(uiColor: TaskPanel.fill)))
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)

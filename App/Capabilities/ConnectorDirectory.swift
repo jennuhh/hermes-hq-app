@@ -783,7 +783,7 @@ struct CatalogAppView: View {
             VStack(spacing: dp(10)) {
                 Button { page.install(router: router) } label: {
                     HStack(spacing: dp(8)) {
-                        if page.installing { ProgressView().tint(Color.hqOnTint) }
+                        if page.installing { ProgressView().tint(Color.hqOnTintFill) }
                         Text(page.installing ? (entry.needsBuild ? "Installing… (this can take a few minutes)" : "Installing…") : "Install for \(page.parent.botName)")
                             .font(Font.hq(.body, weight: .semibold))
                     }

@@ -178,7 +178,7 @@ struct SkillCatalogEntryView: View {
                 } else {
                     Button { page.install() } label: {
                         HStack(spacing: dp(8)) {
-                            if page.installing { ProgressView().tint(Color.hqOnTint) }
+                            if page.installing { ProgressView().tint(Color.hqOnTintFill) }
                             Text(page.installing ? "Installing…" : "Install for \(page.parent.botName)").font(Font.hq(.body, weight: .semibold))
                         }
                         .frame(maxWidth: .infinity, minHeight: dp(34))

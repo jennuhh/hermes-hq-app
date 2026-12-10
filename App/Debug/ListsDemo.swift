@@ -2,13 +2,26 @@
 // placeholder chat. Launch with -HQDemoLists (Bots/Sessions) or -HQDemoSignIn (sign-in screen).
 // Options: -HQDemoAddress <text> prefills the address; -HQDemoStill YES turns the scripted live updates off;
 // -HQDemoEmpty YES starts with no bots (skeleton, then the empty state); -HQDemoMatrixHeads YES drops every saved head, so
-// each bot wears the dot-matrix head its name picks (screenshots of the new default).
+// each bot wears the dot-matrix head its name picks (screenshots of the new default); -HQDemoComposerControls YES (with
+// -HQDemoRealChat) fills the message box with a live chat's controls; -HQDemoComposerDraft <text> leaves words in it.
 
 #if DEBUG
 import SwiftUI
 import UIKit
 
 enum ListsDemo {
+    private static func installComposerControls(on chat: ChatViewController) {
+        guard UserDefaults.standard.bool(forKey: "HQDemoComposerControls") else { return }
+        chat.loadViewIfNeeded()
+        chat.composer.leadingAccessories = [ComposerPlusButton()]
+        chat.composer.modelChipTitle = {
+            ModelChip.Title(name: UserDefaults.standard.string(forKey: "HQDebugModelChipName") ?? "Claude Opus",
+                            effort: ModelNames.effortLabel(UserDefaults.standard.string(forKey: "HQDebugModelChipEffort") ?? "medium"))
+        }
+        chat.composer.micAvailable = true
+        chat.composer.talkAvailable = true
+    }
+
     static func makeRoot() -> UIViewController {
         let services = FakeAppServices()
         services.onSignOut = { swapRoot(to: makeSignIn()) }
@@ -33,6 +46,13 @@ enum ListsDemo {
             head.configure(raw: model.head, profile: model.profile)
             chat.titleAccessoryView = head
             ChatMenus.install(on: chat, account: nil) {}
+            // [portal] `-HQDemoComposerControls YES`: the message box holds what a live chat's does (+, the model's
+            // name and effort, the mic, Talk in the circle), so a capture shows the whole card. Nothing is behind them.
+            installComposerControls(on: chat)
+            // [portal] `-HQDemoComposerDraft <text>`: words left unsent in the message box (captures of Send).
+            if let draft = UserDefaults.standard.string(forKey: "HQDemoComposerDraft") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { chat.composer.text = draft }
+            }
             ChatDemo.installThreads(on: chat)   // [threads] -HQDemoThreads: its threads open in the Mac's pane
             #if targetEnvironment(macCatalyst)
             // [chat-header-capsule] The header's Browser button, so Mac captures show the whole capsule.
@@ -147,6 +167,7 @@ enum ListsDemo {
                 chat.startPage = true
                 chat.startBotMenu = { UIMenu(children: services.bots.prefix(5).map { UIAction(title: $0.name) { _ in } }) }
                 ChatMenus.install(on: chat, account: nil) {}
+                installComposerControls(on: chat)
                 bots.navigationController?.pushViewController(chat, animated: false)
                 if let text = defaults.string(forKey: "HQDemoStartSend") {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { session.send(text) }

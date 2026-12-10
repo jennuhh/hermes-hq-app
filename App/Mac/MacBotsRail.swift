@@ -502,7 +502,7 @@ final class MacRailHead: UIControl {
 
     func recolor() {
         accessibilityTraits = isMarked ? [.button, .selected] : .button
-        name.textColor = HQPalette.label
+        name.textColor = inRow ? MacSidebar.nameInk(marked: isMarked) : HQPalette.label   // [portal] the rail's ink in Portal
         if inRow {
             // [bot-colour] A bot's row is chosen in the colour its chat paints your messages with (owner 2026-11-11:
             // the chosen row follows the colour): the trait `MacSelection.accent` resolves with.
@@ -784,7 +784,7 @@ final class MacSidebarHeading: UIControl {
     override var isHighlighted: Bool { didSet { tint() } }
 
     private func tint() {
-        label.textColor = hovered ? HQPalette.label : HQPalette.label2
+        label.textColor = hovered ? HQPalette.label : MacSidebar.headingInk
         chevron.tintColor = hovered ? HQPalette.label2 : MacSidebar.quietInk   // [Mac AAA 2026-11-16] label 3 was 2.1:1
         addButton?.tintColor = hovered ? HQPalette.label : HQPalette.label2
         let dim: CGFloat = isHighlighted ? 0.55 : 1
@@ -840,7 +840,7 @@ final class MacSidebarHeading: UIControl {
     }
 
     func recolor() {
-        label.font = MacSidebar.font(MacSidebar.sized(13.5, MacSidebar.scheme.heading), weight: .medium)
+        label.font = MacSidebar.headingFont
         // One drawing, turned: down while the group is open, to the side folded (`showFold` turns it in a click).
         chevron.image = UIImage(systemName: "chevron.down",
                                 withConfiguration: MacGlyph.close(weight: .medium))

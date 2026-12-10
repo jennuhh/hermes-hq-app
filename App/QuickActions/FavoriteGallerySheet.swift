@@ -355,11 +355,11 @@ private struct FavoriteGalleryView: View {
             HStack(spacing: dp(14)) {
                 ZStack {
                     RoundedRectangle(cornerRadius: dp(14), style: .continuous)
-                        .fill(Color.hqTint.gradient)
+                        .fill(Color.hqTintFill.gradient)
                         .frame(width: HQFont.scaled(46), height: HQFont.scaled(46))
                     Image(systemName: "sparkles")
                         .font(Font.hq(.title3, weight: .semibold))
-                        .foregroundStyle(Color.hqOnTint)
+                        .foregroundStyle(Color.hqOnTintFill)
                 }
                 VStack(alignment: .leading, spacing: dp(4)) {
                     Text("Build a Custom Tile")
@@ -373,10 +373,10 @@ private struct FavoriteGalleryView: View {
                 Spacer(minLength: 4)
                 Text("Create")
                     .font(Font.hq(.caption, weight: .semibold))
-                    .foregroundStyle(Color.hqOnTint)
+                    .foregroundStyle(Color.hqOnTintFill)
                     .padding(.horizontal, dp(12))
                     .padding(.vertical, dp(6))
-                    .background(Capsule().fill(Color.hqTint))
+                    .background(Capsule().fill(Color.hqTintFill))
             }
             .padding(dp(14))
             .background(

@@ -22,6 +22,14 @@ nonisolated enum ThemeTable {
         var composerCorners = ThemeState.defaultBubbleCorners
         /// [portal] `current.state.portalOwnShape`, for the same reason (read with `desktopRadius`).
         var portalOwnShape = false
+        /// [portal] `current.state.isPortalDesktop` and the three Portal gates the chat's layout reads per row and per
+        /// pass (`PortalTranscript.plainBlocks`, `fillsColumn`; `PortalComposer.drawsCard`), for the same reason.
+        var portalDesktop = false
+        var portalPlainBlocks = false
+        var portalFillsColumn = false
+        var portalCard = false
+        /// [portal] `current.state.portalOwnCorners`, for the same reason (read for every bubble outline).
+        var portalOwnCorners = false
         /// `current.state.appliedBubbleStyle`, for the same reason (read for every bubble's fill).
         var bubbleStyle = ThemeState().appliedBubbleStyle
     }
@@ -82,6 +90,46 @@ nonisolated enum ThemeTable {
         return lock.withLock { $0.portalOwnShape }
     }
 
+    /// [portal] The current set's `state.portalOwnCorners`, without copying the set.
+    static var portalOwnCorners: Bool {
+        #if DEBUG
+        if let testSet { return testSet.state.portalOwnCorners }
+        #endif
+        return lock.withLock { $0.portalOwnCorners }
+    }
+
+    /// [portal] The current set's `state.isPortalDesktop`, without copying the set.
+    static var portalDesktop: Bool {
+        #if DEBUG
+        if let testSet { return testSet.state.isPortalDesktop }
+        #endif
+        return lock.withLock { $0.portalDesktop }
+    }
+
+    /// [portal] `PortalTranscript.plainBlocks` of the current set's state, without copying the set.
+    static var portalPlainBlocks: Bool {
+        #if DEBUG
+        if let testSet { return PortalTranscript.plainBlocks(testSet.state) }
+        #endif
+        return lock.withLock { $0.portalPlainBlocks }
+    }
+
+    /// [portal] `PortalTranscript.fillsColumn` of the current set's state, without copying the set.
+    static var portalFillsColumn: Bool {
+        #if DEBUG
+        if let testSet { return PortalTranscript.fillsColumn(testSet.state) }
+        #endif
+        return lock.withLock { $0.portalFillsColumn }
+    }
+
+    /// [portal] `PortalComposer.drawsCard` of the current set's state, without copying the set.
+    static var portalCard: Bool {
+        #if DEBUG
+        if let testSet { return PortalComposer.drawsCard(testSet.state) }
+        #endif
+        return lock.withLock { $0.portalCard }
+    }
+
     /// [glass-bubbles] [tinted-bubbles] The current set's `state.appliedBubbleStyle`, without copying the set.
     static var bubbleStyle: BubbleStyle {
         #if DEBUG
@@ -102,6 +150,11 @@ nonisolated enum ThemeTable {
             storage.desktopRadius = set.state.desktopRadius
             storage.composerCorners = set.state.appliedComposerCorners
             storage.portalOwnShape = set.state.portalOwnShape
+            storage.portalOwnCorners = set.state.portalOwnCorners
+            storage.portalDesktop = set.state.isPortalDesktop
+            storage.portalPlainBlocks = PortalTranscript.plainBlocks(set.state)
+            storage.portalFillsColumn = PortalTranscript.fillsColumn(set.state)
+            storage.portalCard = PortalComposer.drawsCard(set.state)
             storage.bubbleStyle = set.state.appliedBubbleStyle
             storage.recent[storage.generation] = set
             for key in storage.recent.keys where key <= storage.generation - keep { storage.recent[key] = nil }

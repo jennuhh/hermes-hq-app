@@ -261,9 +261,9 @@ struct GuideStepRow<Content: View>: View {
         HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
             Text("\(number)")
                 .font(Font.hq(.subheadline, weight: .hqBold))
-                .foregroundStyle(Color.hqOnTint)   // [paper-ink]
+                .foregroundStyle(Color.hqOnTintFill)   // [paper-ink]
                 .frame(width: badge, height: badge)
-                .background(Circle().fill(Color.hqTint))
+                .background(Circle().fill(Color.hqTintFill))
                 .accessibilityHidden(true)
             content
         }

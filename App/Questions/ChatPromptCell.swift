@@ -486,7 +486,7 @@ final class ChatPromptCell: ChatBaseCell {
                 v.tintColor = ChatPalette.label3
             case .picked:
                 // The dock's picked mark: a tint disc with a white check.
-                config = config.applying(UIImage.SymbolConfiguration(paletteColors: [ChatPalette.onTint, ChatPalette.tint]))
+                config = config.applying(UIImage.SymbolConfiguration(paletteColors: [ChatPalette.onTintFill, ChatPalette.tintFill]))
                 v.tintColor = ChatPalette.tint
             case .quiet:
                 v.tintColor = ChatPalette.label2
@@ -538,8 +538,8 @@ final class ChatPromptCell: ChatBaseCell {
         switch kind {
         case .run:
             c = .filled()
-            c.baseBackgroundColor = ChatPalette.tint
-            c.baseForegroundColor = ChatPalette.onTint   // [paper-ink]
+            c.baseBackgroundColor = ChatPalette.tintFill
+            c.baseForegroundColor = ChatPalette.onTintFill   // [paper-ink]
         case .more, .session, .always:
             c = .filled()
             c.baseBackgroundColor = ChatPalette.fill2
@@ -612,8 +612,8 @@ final class ChatPromptCell: ChatBaseCell {
         answerNow.isHidden = false
         answerNow.frame = frame
         var c = UIButton.Configuration.filled()
-        c.baseBackgroundColor = ChatPalette.tint
-        c.baseForegroundColor = ChatPalette.onTint   // [paper-ink] read on Paper's ivory accent in dark
+        c.baseBackgroundColor = ChatPalette.tintFill
+        c.baseForegroundColor = ChatPalette.onTintFill   // [paper-ink] read on Paper's ivory accent in dark
         c.cornerStyle = .capsule
         c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(14), bottom: 0, trailing: dp(14))
         c.title = PromptLayout.answerNowTitle
@@ -730,8 +730,8 @@ final class ChatPromptCell: ChatBaseCell {
         switch kind {
         case .send:
             c = .filled()
-            c.baseBackgroundColor = ChatPalette.tint
-            c.baseForegroundColor = ChatPalette.onTint   // [paper-ink]
+            c.baseBackgroundColor = ChatPalette.tintFill
+            c.baseForegroundColor = ChatPalette.onTintFill   // [paper-ink]
         case .edit:
             c = .filled()
             c.baseBackgroundColor = ChatPalette.fill2

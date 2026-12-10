@@ -307,8 +307,8 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
         if centerButton.isHidden == bar.showsCenter { centerButton.isHidden = !bar.showsCenter }
 
         var end: UIButton.Configuration = .filled()
-        end.baseBackgroundColor = ChatPalette.tint
-        end.baseForegroundColor = ChatPalette.onTint
+        end.baseBackgroundColor = ChatPalette.tintFill
+        end.baseForegroundColor = ChatPalette.onTintFill
         end.title = "End"
         end.titleLineBreakMode = .byClipping
         end.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in

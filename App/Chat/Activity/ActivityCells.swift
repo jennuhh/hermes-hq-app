@@ -1839,8 +1839,8 @@ final class TasksOfferCell: ChatBaseCell {
             } else {
                 config.cornerStyle = .capsule
             }
-            config.baseBackgroundColor = ChatPalette.tint
-            config.baseForegroundColor = ChatPalette.onTint
+            config.baseBackgroundColor = ChatPalette.tintFill
+            config.baseForegroundColor = ChatPalette.onTintFill
             config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(12), bottom: 0, trailing: dp(12))
             config.titleLineBreakMode = .byTruncatingTail
             config.attributedTitle = AttributedString(main.title, attributes: AttributeContainer([
@@ -2216,8 +2216,8 @@ final class TaskCloseCell: ChatBaseCell {
         } else {
             config.cornerStyle = .capsule
         }
-        config.baseBackgroundColor = main ? ChatPalette.tint : ChatPalette.fill3
-        config.baseForegroundColor = main ? ChatPalette.onTint : ChatPalette.tintText
+        config.baseBackgroundColor = main ? ChatPalette.tintFill : ChatPalette.fill3
+        config.baseForegroundColor = main ? ChatPalette.onTintFill : ChatPalette.tintText
         config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(12), bottom: 0, trailing: dp(12))
         config.titleLineBreakMode = .byTruncatingTail
         config.attributedTitle = AttributedString(title, attributes: AttributeContainer([

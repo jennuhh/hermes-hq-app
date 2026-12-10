@@ -10,6 +10,8 @@ import UIKit
 nonisolated enum SyntaxHighlighter {
     enum Kind: Sendable {
         case comment, keyword, string, constant, entity, function, tag, invalid, inserted, deleted, heading, range
+        /// A shell command's name, and a bare word after it (`SyntaxPalette.command`, `argument`).
+        case command, argument
     }
 
     struct Token: Sendable {
@@ -37,7 +39,8 @@ nonisolated enum SyntaxHighlighter {
     /// Colours `text` (the code card's attributed string, whose string is `code`) in place.
     static func apply(_ tokens: [Token], to text: NSMutableAttributedString) {
         let length = text.length
-        for token in tokens where token.range.location + token.range.length <= length {
+        let bareWords = ThemeTable.portalDesktop   // [portal] a shell's bare words keep the text's own ink elsewhere
+        for token in tokens where token.range.location + token.range.length <= length && (bareWords || token.kind != .argument) {
             text.addAttribute(.foregroundColor, value: SyntaxPalette.color(token.kind), range: token.range)
         }
     }
@@ -99,6 +102,16 @@ nonisolated enum SyntaxPalette {
     static let tag = c(0x116329, 0x8BC68A, \.tag)
     static let invalid = c(0x82071E, 0xDC8B84, \.invalid)
 
+    /// [portal] A shell line as the desktop's Bash grammar colours it under the same two themes, measured on its
+    /// running app (desktop-01-main-*.png, the code card): the command's name in the entity colour (#D69359 in dark,
+    /// #953800 in light) and its bare words in the string colour (#92BEE1, #0A3069); its options are the constant
+    /// colour (#6EA6DD, #0550AE), as here already. Every other look keeps the function colour for the command and
+    /// leaves the bare words in the text's own ink (`SyntaxHighlighter.apply`).
+    static let command = UIColor { @Sendable traits in
+        let portal = ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) { $0.state.isPortalDesktop }
+        return (portal ? entity : function).resolvedColor(with: traits)
+    }
+
     static func color(_ kind: SyntaxHighlighter.Kind) -> UIColor {
         switch kind {
         case .comment: comment
@@ -109,6 +122,8 @@ nonisolated enum SyntaxPalette {
         case .function, .range: function
         case .tag, .inserted: tag
         case .invalid, .deleted: invalid
+        case .command: command
+        case .argument: string
         }
     }
 }
@@ -863,8 +878,10 @@ nonisolated private struct Lexer {
                 } else if commandNext, let eq = (i..<j).first(where: { u[$0] == Lexer.eq }), eq > i {
                     emit(i, eq, .constant)                                  // NAME=value
                 } else if commandNext {
-                    emit(i, j, .function)
+                    emit(i, j, .command)
                     commandNext = w == "sudo" || w == "env" || w == "exec" || w == "nohup"
+                } else {
+                    emit(i, j, .argument)
                 }
                 i = j; continue
             }

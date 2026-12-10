@@ -529,7 +529,7 @@ struct CustomProviderModelChooser: View {
                                 VStack(alignment: .leading, spacing: dp(2)) {
                                     Text(ModelNames.displayModelName(name)).foregroundStyle(Color.hqLabel)
                                     if ModelNames.displayModelName(name) != name {
-                                        Text(name).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                                        Text(name).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                                     }
                                 }
                                 Spacer()

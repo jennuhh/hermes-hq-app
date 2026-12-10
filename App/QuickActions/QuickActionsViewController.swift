@@ -1799,8 +1799,8 @@ final class QuickTileCell: UICollectionViewCell {
         ])
         var sizeConfig = UIButton.Configuration.filled()
         sizeConfig.cornerStyle = .capsule
-        sizeConfig.baseBackgroundColor = HQPalette.tint
-        sizeConfig.baseForegroundColor = HQPalette.onTint
+        sizeConfig.baseBackgroundColor = HQPalette.tintFill
+        sizeConfig.baseForegroundColor = HQPalette.onTintFill
         sizeConfig.contentInsets = .zero
         resize.configuration = sizeConfig
         resize.isHidden = true
@@ -1971,10 +1971,10 @@ private struct FavoriteTopBannerView: View {
                     Button { onExplore() } label: {
                         Text("Explore")
                             .font(Font.hq(.caption, weight: .semibold))
-                            .foregroundStyle(Color.hqOnTint)
+                            .foregroundStyle(Color.hqOnTintFill)
                             .padding(.horizontal, dp(10))
                             .padding(.vertical, dp(6))
-                            .background(Capsule().fill(Color.hqTint))
+                            .background(Capsule().fill(Color.hqTintFill))
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("favorites.banner.explore")

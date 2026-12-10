@@ -31,12 +31,16 @@ nonisolated enum PortalComposer {
     /// Look have no edge.
     static func showsEdge(_ state: ThemeState) -> Bool { state.isPortalDesktop }
 
-    /// The card at rest is drawn as the desktop's focused one. The desktop's editor takes focus as its chat opens
-    /// ("its resting landing state", portal-composer.css:127-130), so the running app shows the focused edge and line
-    /// with nothing typed: its rest, focused and typed pictures all measure the edge at 0.8 (blue 191 of 242 over
-    /// the stage) and the line at ink 24 % in dark, 32 % in light (`composerBorder`). The app's box holds no focus
-    /// at rest (on the iPhone that would raise the keys), so it draws that state unfocused too.
-    static func restDrawsFocused(_ state: ThemeState) -> Bool { state.isPortalDesktop }
+    /// The card is drawn as the desktop's focused one while it holds focus, and from the start until it first gives
+    /// focus up. The desktop's editor takes focus as its chat opens ("its resting landing state",
+    /// portal-composer.css:127-130), so its rest capture is the focused card (desktop-02a and 02c paint the same edge,
+    /// #0D03BB at its blue end over the #171730 card, and the line at ink 24 % in dark, 32 % in light); once focus
+    /// leaves, the edge drops to `edgeRest` and the line to the hairline (:137, :826-834). The app's box opens
+    /// without focus (on the iPhone that would raise the keys), so it starts in the landing state and steps down
+    /// the first time focus leaves it. Every other look answers focus alone.
+    static func drawsFocused(_ state: ThemeState, focused: Bool, leftFocus: Bool) -> Bool {
+        focused || (state.isPortalDesktop && !leftFocus)
+    }
 
     /// The edge's opacity for the composer's state. The pointer over the composer is not one of the desktop's states
     /// (it has no `:hover` rule for the edge), so it is not a parameter here. The desktop's third state, 1 while a file
@@ -68,6 +72,9 @@ nonisolated extension PortalComposer {
     /// The card drawn as the desktop's: Portal with the box composer (always on the Mac; Text Box › Desktop on the
     /// iPhone and iPad). The glass bar, every other skin, OpenClaw and the Native Look keep their own.
     static func drawsCard(_ state: ThemeState) -> Bool { state.isPortalDesktop && state.boxComposer }
+    /// The model's name stands in the Mac's card whichever Message Bar is chosen: the desktop's card always names its
+    /// model beside the mic (desktop-02a; measurements :100). The Compact bar otherwise keeps the model inside +.
+    static func namesModel(card: Bool, mac: Bool, compactBar: Bool) -> Bool { !compactBar || (card && mac) }
     /// The round primary button. A corner, so Appearance › Corners moved off its default puts the look's own back.
     static func roundPrimary(_ state: ThemeState) -> Bool { drawsCard(state) && state.portalOwnShape }
 
@@ -82,8 +89,10 @@ nonisolated extension PortalComposer {
     static let controlInset: CGFloat = 8
     /// Between the trailing controls (`.portal-composer-tools`, gap 2px, portal-composer.css:1089).
     static let controlGap: CGFloat = 2
-    /// Where the words start from the card's leading edge (measured: placeholder at 609, card at 557).
-    static let textLead: CGFloat = 52
+    /// Where typed words start from the card's leading edge (measured: editor at 605, card at 557), and the
+    /// placeholder 4 px after them, clear of the caret (`left: 4px`, portal-composer.css:1231; measured 609).
+    static let textLead: CGFloat = 48
+    static let placeholderLead: CGFloat = 4
     /// `--portal-type-composer-size`, 0.9375rem (tokens/type.css:60; measured editor and placeholder 15px, weight 500).
     static let textSize: CGFloat = 15
     /// The model and effort pills: 2rem tall, 14 px semibold (portal-composer.css:1127-1138; measured label

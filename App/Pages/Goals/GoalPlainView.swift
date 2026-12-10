@@ -553,10 +553,10 @@ struct GoalPlainView: View {
                         HeadImage(raw: model.head(lead), profile: lead, size: dp(20)).frame(width: dp(20), height: dp(20)).accessibilityHidden(true)
                         Text(words).font(Font.hq(.subheadline, weight: .semibold)).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                     }
-                    .foregroundStyle(Color.hqOnTint)
+                    .foregroundStyle(Color.hqOnTintFill)
                     .padding(.horizontal, dp(14))
                     .frame(minHeight: dp(40))
-                    .background(Capsule().fill(Color.hqTint))
+                    .background(Capsule().fill(Color.hqTintFill))
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)

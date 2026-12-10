@@ -1105,7 +1105,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                 // (the Desktop Look's tracked capitals), and no line (`itemSeparatorHandler`).
                 content.textProperties.font = MacType.sectionHeader
                 if Theme.isDesktop {
-                    content.attributedText = NSAttributedString(string: (content.text ?? "").uppercased(), attributes: DesktopLayout.labelAttributes())
+                    content.attributedText = NSAttributedString(string: DesktopLayout.labelText(content.text ?? ""), attributes: DesktopLayout.labelAttributes())
                 } else {
                     // [Mac AAA 2026-11-16] Drawn as every other folding head is (Sessions' "Recent ⌄", "Projects ⌄"):
                     // the name on the headings' edge, its caret after it, the count after that while folded. It read
@@ -1206,7 +1206,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             if let section = self.dataSource.sectionIdentifier(for: path.section), let head = self.countedHead(section) {
                 content.attributedText = head
             } else if Theme.isDesktop, !count {
-                content.attributedText = NSAttributedString(string: (content.text ?? "").uppercased(), attributes: DesktopLayout.labelAttributes())
+                content.attributedText = NSAttributedString(string: DesktopLayout.labelText(content.text ?? ""), attributes: DesktopLayout.labelAttributes())
             }
             header.contentConfiguration = content.hqMacSectionHeader()   // [mac] Stress test 2026-10-28 #52
             // [pins] Beside "Pinned": View As Cards | List, and Open Pinned.
@@ -2556,7 +2556,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
         }
         guard count > 0 else { return nil }
         if Theme.isDesktop {
-            return NSAttributedString(string: "\(name) · \(count)".uppercased(), attributes: DesktopLayout.labelAttributes())
+            return NSAttributedString(string: DesktopLayout.labelText("\(name) · \(count)"), attributes: DesktopLayout.labelAttributes())
         }
         let head = NSMutableAttributedString(string: name, attributes: [.font: MacType.sectionHeader, .foregroundColor: HQPalette.label2])
         head.append(NSAttributedString(string: " \(count)", attributes: [.font: HQFont.preferred(.subheadline),

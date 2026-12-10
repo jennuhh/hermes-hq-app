@@ -153,8 +153,11 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         // digit under digit.
         // [portal] The desktop's cells are the reply's own size and its head the caption step under it
         // (`PortalTranscript.tableHeadShare`, `tableLeading`; measured 14px / 19.25px cells, a 12px weight-600 head).
-        let cellSize = portal ? body.pointSize : chatFootnote.pointSize
-        let headSize = portal ? (body.pointSize * PortalTranscript.tableHeadShare).rounded() : chatFootnote.pointSize
+        // On the Mac, whose window the measure is: the iPhone and iPad keep the footnote cell, or a table that fits
+        // a 402 pt screen at 13 pt wraps and runs sideways at the body's 17.
+        let deskCells = portal && PortalTranscript.onMac
+        let cellSize = deskCells ? body.pointSize : chatFootnote.pointSize
+        let headSize = deskCells ? (body.pointSize * PortalTranscript.tableHeadShare).rounded() : chatFootnote.pointSize
         table = HQFont.monoDigitFace(ofSize: cellSize, weight: ws(.regular))
         // [mac-polish-1209] Header cells semibold on the Mac too (medium barely stood out from the cells under them).
         tableBold = HQFont.monoDigitFace(ofSize: headSize, weight: ws(.semibold))

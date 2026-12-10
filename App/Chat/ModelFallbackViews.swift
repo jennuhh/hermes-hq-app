@@ -795,10 +795,10 @@ private struct ModelFallbackSheetView: View {
                             Text(runnable != nil ? "Run in Terminal" : "Copy & Open Terminal")
                                 .font(Font.hq(.subheadline, weight: .semibold))
                         }
-                        .foregroundStyle(Color.hqOnTint)
+                        .foregroundStyle(Color.hqOnTintFill)
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: dp(44))
-                        .background(Color.hqTint, in: Capsule())
+                        .background(Color.hqTintFill, in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("fallback.sheet.run-terminal")
@@ -832,11 +832,11 @@ private struct ModelFallbackSheetView: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.82)
                         }
-                        .foregroundStyle(Color.hqOnTint)
+                        .foregroundStyle(Color.hqOnTintFill)
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: dp(44))
                         .padding(.horizontal, dp(12))
-                        .background(Color.hqTint, in: Capsule())
+                        .background(Color.hqTintFill, in: Capsule())
                     } else {
                         HStack(spacing: dp(8)) {
                             Image(systemName: "key.fill")
@@ -875,10 +875,10 @@ private struct ModelFallbackSheetView: View {
             Button(action: onChooseModel) {
                 Text("Choose a Model")
                     .font(Font.hq(.subheadline, weight: .semibold))
-                    .foregroundStyle(hasPrimaryFixAction ? Color.hqLabel : Color.hqOnTint)
+                    .foregroundStyle(hasPrimaryFixAction ? Color.hqLabel : Color.hqOnTintFill)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: hasPrimaryFixAction ? dp(42) : dp(44))
-                    .background(hasPrimaryFixAction ? cardSurface : Color.hqTint, in: Capsule())
+                    .background(hasPrimaryFixAction ? cardSurface : Color.hqTintFill, in: Capsule())
                     .overlay(
                         Capsule().strokeBorder(hasPrimaryFixAction ? Color.hqStroke.opacity(0.56) : Color.clear, lineWidth: 0.75)
                     )

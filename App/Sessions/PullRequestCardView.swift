@@ -268,10 +268,10 @@ struct PullRequestCardView: View {
                 } label: {
                     Text(card.mergeTitle)
                         .font(Font.hq(.subheadline, weight: .semibold))
-                        .foregroundStyle(isReady ? Color.white : Color.hqOnTint)
+                        .foregroundStyle(isReady ? Color.white : Color.hqOnTintFill)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, dp(12))
-                        .background(isReady ? Color.hqGreen : Color.hqTint, in: RoundedRectangle(cornerRadius: HQShape.radius(12, .control), style: .continuous))
+                        .background(isReady ? Color.hqGreen : Color.hqTintFill, in: RoundedRectangle(cornerRadius: HQShape.radius(12, .control), style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

@@ -717,8 +717,8 @@ private final class HotelTileView: TravelCardControl {
         if !hotel.badge.isEmpty {
             badgeLabel.font = type.badge
             badgeLabel.text = hotel.badge
-            badgeLabel.textColor = ChatPalette.onTint
-            badgePill.backgroundColor = ChatPalette.tint
+            badgeLabel.textColor = ChatPalette.onTintFill
+            badgePill.backgroundColor = ChatPalette.tintFill
             badgePill.layer.cornerRadius = (ceil(type.badge.lineHeight) + dp(6)) / 2
         } else {
             badgeLabel.text = nil

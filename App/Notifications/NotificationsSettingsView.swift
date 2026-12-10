@@ -264,7 +264,7 @@ struct NotificationsSettingsView: View {
                     Toggle(isOn: Binding(get: { model.prefs.enabled && model.prefs.kinds[kind] != false }, set: { model.setKind(kind, $0) })) {
                         VStack(alignment: .leading, spacing: dp(2)) {
                             Text(NotificationPrefs.label(kind))
-                            Text(NotificationPrefs.detail(kind)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                            Text(NotificationPrefs.detail(kind)).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .hqRowPadding(4)   // [mac] Stress test 2026-10-28 round 9: the list's one room on the Mac
@@ -287,7 +287,7 @@ struct NotificationsSettingsView: View {
                     Toggle(isOn: Binding(get: { model.prefs.enabled && model.prefs.kinds["outside"] != false }, set: { model.setKind("outside", $0) })) {
                         VStack(alignment: .leading, spacing: dp(2)) {
                             Text("Outside Chats")
-                            Text("Replies and approvals in Telegram, Discord and other apps.").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                            Text("Replies and approvals in Telegram, Discord and other apps.").font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .hqRowPadding(4)   // [mac] Stress test 2026-10-28 round 9: the list's one room on the Mac

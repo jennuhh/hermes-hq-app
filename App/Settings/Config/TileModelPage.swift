@@ -111,7 +111,7 @@ struct TileModelView: View {
                 HQRadioMark(selected: selected)
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text(title).foregroundStyle(Color.hqLabel)
-                    if let subtitle { Text(subtitle).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2) }
+                    if let subtitle { Text(subtitle).font(Font.hqDetail).foregroundStyle(Color.hqDetail) }
                 }
                 Spacer()
                 HQCheckMark(selected: selected)

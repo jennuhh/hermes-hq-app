@@ -152,12 +152,10 @@ nonisolated struct ThemeState: Sendable, Hashable {
     /// [portal] The desktop app's own corners are drawn (`HQShape.desktopRadius`): Portal, with Corners left alone.
     /// Moving Corners puts every surface back on the look's proportional scale at the value picked.
     var portalOwnShape: Bool { isPortalDesktop && !radiusChosen }
-    /// [portal] Appearance › Look's line about the desktop app's look, for the two themes that draw it (Nous, Hermes
-    /// Portal) on the Hermes side: that it is on, or how to get it. nil for every other theme and on OpenClaw.
+    /// [portal] Appearance › Look's line saying the desktop app's look is on: only while it is drawn. nil in the
+    /// Native Look (its page reads as on main), for every other theme and on OpenClaw.
     var portalLookNote: String? {
-        guard ThemeResolver.paintsPortal(skinID: skinID, desktopLook: true, side: side) else { return nil }
-        return desktopLook ? "The \(side.lookName) with the \(skin.label) theme is the Hermes desktop app’s look."
-                           : "Choose the \(side.lookName) with the \(skin.label) theme for the Hermes desktop app’s look."
+        isPortalDesktop ? "The \(side.lookName) with the \(skin.label) theme is the Hermes desktop app’s look." : nil
     }
     /// [portal] The desktop app's own text-box corner is drawn: as above, with Chat Bubbles › Corners left alone too.
     var portalOwnCorners: Bool { portalOwnShape && !cornersChosen }

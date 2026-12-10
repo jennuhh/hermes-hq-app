@@ -121,12 +121,12 @@ struct WorkingBadge: View {
         // UIViewRepresentable exports a zero firstTextBaseline, which pushes trailing HStacks down inside baseline-
         // aligned rows such as SessionTitleLine.
         Circle()
-            .fill(Color.hqTint)
+            .fill(Color.hqTintFill)
             .frame(width: height, height: height)
             .overlay {
                 if HQMotion.reduced {
                     HStack(spacing: gap) {
-                        ForEach(0..<3, id: \.self) { _ in Circle().fill(Color.hqOnTint).frame(width: dot, height: dot) }
+                        ForEach(0..<3, id: \.self) { _ in Circle().fill(Color.hqOnTintFill).frame(width: dot, height: dot) }
                     }
                 } else {
                     WorkingBadgeDotsView(dot: dot, gap: gap)
@@ -196,7 +196,7 @@ private struct WorkingBadgeDotsView: UIViewRepresentable {
         }
 
         private func applyColor() {
-            let color = HQPalette.onTint.resolvedColor(with: traitCollection).cgColor
+            let color = HQPalette.onTintFill.resolvedColor(with: traitCollection).cgColor
             for d in dotLayers { d.backgroundColor = color }
         }
 
@@ -267,9 +267,9 @@ struct ComputerBadge: View {
     var body: some View {
         Image(systemName: "display")
             .font(Font.hqSystem(size: height * 0.5, weight: .bold))
-            .foregroundStyle(Color.hqOnTint)   // [paper-ink] the tint's own ink: white on blue, dark on Paper's ivory
+            .foregroundStyle(Color.hqOnTintFill)   // [paper-ink] the tint's own ink: white on blue, dark on Paper's ivory
             .frame(width: height, height: height)
-            .background(Circle().fill(Color.hqTint))
+            .background(Circle().fill(Color.hqTintFill))
             .background(Circle().fill(ring ?? Color.hqPage).padding(-dp(2)))
             .accessibilityHidden(true)
     }

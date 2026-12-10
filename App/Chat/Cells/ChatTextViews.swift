@@ -247,6 +247,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
         // (`TableFooterControl`).
         PointerEffects.button(copyButton)
         PointerEffects.button(toggleButton)
+        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(cardHover(_:))))   // [portal] `restyleCopy`
         copyButton.toolTip = "Copy Code"
         #endif
         bottomMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
@@ -266,9 +267,42 @@ final class BlockView: UIView, UIScrollViewDelegate {
 
     /// The table's footer is shorter than 44 pt at the default text size, so its touch area stands a few points past
     /// the card's bottom: a touch there still reaches it instead of falling through to the bubble.
+    /// [portal] So does a code card's Copy, whose 44 pt stands past the top of the card (and both edges of a one-line one).
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         super.point(inside: point, with: event) || (!expandButton.isHidden && expandButton.frame.contains(point))
+            || (quietCopy && !copyButton.isHidden && copyButton.frame.contains(point))
     }
+
+    /// [portal] Copy drawn as the desktop's: quiet, and on the Mac shown only while the pointer is over the card or
+    /// the control has focus (`opacity-0 group-hover/code:opacity-100 focus-visible:opacity-100`,
+    /// shiki-highlighter.tsx:258). A touch screen has no hover, so there it stays, in the tertiary ink. The control
+    /// itself is always there: only its glyph's ink changes, so VoiceOver and the keyboard still reach it.
+    private var quietCopy = false
+    private var cardHovered = false
+    private func restyleCopy() {
+        var ink = ChatPalette.label2
+        if quietCopy {
+            #if targetEnvironment(macCatalyst)
+            ink = cardHovered || copyButton.isFocused || copyGlyphDone ? ChatPalette.label2 : .clear
+            #else
+            ink = ChatPalette.label3
+            #endif
+        }
+        guard copyButton.configuration?.baseForegroundColor != ink else { return }
+        copyButton.configuration?.baseForegroundColor = ink
+    }
+    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        if quietCopy { restyleCopy() }
+    }
+    #if targetEnvironment(macCatalyst)
+    @objc private func cardHover(_ hover: UIHoverGestureRecognizer) {
+        let over = hover.state == .began || hover.state == .changed
+        guard over != cardHovered else { return }
+        cardHovered = over
+        restyleCopy()
+    }
+    #endif
 
     /// Code cards that have had their streaming entrance, by row and block.
     private static var entered = Set<String>()
@@ -396,6 +430,9 @@ final class BlockView: UIView, UIScrollViewDelegate {
         // [portal] The desktop's code card and table (`PortalTranscript.plainBlocks`): no line round a code card, a
         // table's line round its grid alone.
         let portalBlocks = ChatMetrics.portalBlocks
+        // The system's Increase Contrast alone (High Contrast is `plainBlocks`' own gate) keeps the look's outline:
+        // a 2 % / 5 % ink fill with no line is about 1.05:1 on the stage.
+        let strongContrast = traitCollection.accessibilityContrast == .high || HQAccessibility.overrides.contrast
         let isCard: Bool
         var showsLabel = false, showsCopy = false, showsBar = false, showsAlert = false
         switch placed.block {
@@ -430,22 +467,16 @@ final class BlockView: UIView, UIScrollViewDelegate {
                 ? HQShape.concentric(outer: ChatMetrics.bubbleRadius, inset: ChatMetrics.bubblePadV, minimum: 10)
                 : ChatMetrics.codeRadius
             layer.borderWidth = 0
-            desktopOutlined = Theme.isDesktop && !portalBlocks
+            desktopOutlined = Theme.isDesktop && (!portalBlocks || strongContrast)
             bubbleOutlined = !Theme.isDesktop && !mine
             showsCopy = true
-            showsLabel = lang != nil
+            // [portal] No language line: the desktop's card has no header (code-card.tsx:5-10).
+            showsLabel = lang != nil && !portalBlocks
             label.text = lang
-            if portalBlocks {
-                // [portal] The language as a quiet line of the code's own mono (JetBrains Mono) in the tertiary ink,
-                // 64 % / 72 % of the ink in Portal; the size follows the chat's style, which is made again per text size.
-                label.font = ChatStyleCache.shared.style(for: traitCollection.preferredContentSizeCategory).code
-                label.adjustsFontForContentSizeCategory = false
-                label.textColor = ChatPalette.label3
-            } else {
-                label.font = HQFont.scaled(12, weight: .medium, like: .caption1, cap: 20)
-                label.adjustsFontForContentSizeCategory = true   // [a11y] follows a live text-size change
-                label.textColor = ChatPalette.label2   // [a11y] words to read: secondary ink, not the 36 % tertiary
-            }
+            label.font = HQFont.scaled(12, weight: .medium, like: .caption1, cap: 20)
+            label.adjustsFontForContentSizeCategory = true   // [a11y] follows a live text-size change
+            label.textColor = ChatPalette.label2   // [a11y] words to read: secondary ink, not the 36 % tertiary
+            quietCopy = portalBlocks
             copyText = code
         case .table(let table):
             isCard = true
@@ -454,7 +485,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
                 ? HQShape.concentric(outer: ChatMetrics.bubbleRadius, inset: ChatMetrics.bubblePadV, minimum: 10)
                 : ChatMetrics.codeRadius
             layer.borderWidth = 0
-            desktopOutlined = Theme.isDesktop && !portalBlocks
+            desktopOutlined = Theme.isDesktop && (!portalBlocks || strongContrast)
             bubbleOutlined = !Theme.isDesktop && !mine
             copyText = table.plain
         case .linkChip:
@@ -625,27 +656,25 @@ final class BlockView: UIView, UIScrollViewDelegate {
             if showsAlert {
                 alertIcon.frame = CGRect(x: dp(10), y: dp(10), width: dp(14), height: dp(16))
                 label.frame = CGRect(x: dp(30), y: dp(10), width: bounds.width - dp(40), height: ceil(label.font.lineHeight))
-            } else if portalBlocks {
-                // [portal] On the code's own margin, inside the card's padding (`ChatMetrics.portalCodeStrip`).
-                let top = ChatMetrics.codePadV
-                label.frame = CGRect(x: ChatMetrics.codePadH, y: top, width: max(0, bounds.width - ChatMetrics.codePadH - dp(52)),
-                                     height: max(0, tf.minY - top))
             } else {
                 label.frame = CGRect(x: dp(14), y: 0, width: max(0, bounds.width - dp(72)), height: ChatMetrics.codeStrip)
             }
         }
         if showsCopy {
-            // [portal] Copy rides the language's line, or the middle of a card shorter than its own 44 pt.
-            var top: CGFloat = 0
-            if portalBlocks, showsLabel, !showsAlert { top = (label.frame.midY - dp(44) / 2).rounded() }
-            else if portalBlocks, bounds.height < dp(44) { top = ((bounds.height - dp(44)) / 2).rounded() }
+            // [portal] In the corner as the desktop's: its 20 px control 6 px under the card's top
+            // (`top-1.5 h-5`, shiki-highlighter.tsx:258), so its middle is 16 pt down. The 44 pt touch area stands
+            // past a short card's edges (`point(inside:)`), and the code ends short of it (`TextLayout`).
+            let top: CGFloat = quietCopy ? (ChatMetrics.portalPoints(16) - dp(44) / 2).rounded() : 0
             copyButton.frame = CGRect(x: bounds.width - dp(4) - dp(44), y: top, width: dp(44), height: dp(44))
         }
+        if !showsCopy { quietCopy = false }
+        restyleCopy()
         if case .table(let table) = placed.block {
             // Under the grid, the card's width; its touch area at least 44 pt tall, reaching past the card's bottom.
             let footer = placed.frame.height - tf.maxY
             expandButton.configure(rows: table.rows.count, columns: table.columnCount, footerHeight: footer)
             expandButton.frame = CGRect(x: 0, y: tf.maxY, width: bounds.width, height: max(44, footer))
+            expandButton.isHidden = footer < 1   // [portal] no footer under a table that shows whole (`TextLayout`)
         }
         updateEdgeFade()
         if showsBar { bar.frame = CGRect(x: 0, y: dp(2), width: dp(2), height: max(0, bounds.height - dp(4))) }
@@ -901,6 +930,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
             config?.image = UIImage(systemName: done ? "checkmark" : "doc.on.doc",
                                     withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(12), weight: .regular))
             self.copyButton.configuration = config
+            self.restyleCopy()
         }
         if animated { copyButton.hqBlurMorph(changes: apply) } else { apply() }
     }

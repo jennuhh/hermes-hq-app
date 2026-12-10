@@ -650,8 +650,8 @@ nonisolated enum ProactiveDeckLayout {
         var startCfg = UIButton.Configuration.filled()
         startCfg.title = "Start"
         startCfg.cornerStyle = .capsule
-        startCfg.baseBackgroundColor = ChatPalette.tint
-        startCfg.baseForegroundColor = ChatPalette.onTint
+        startCfg.baseBackgroundColor = ChatPalette.tintFill
+        startCfg.baseForegroundColor = ChatPalette.onTintFill
         startCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
             var a = attrs; a.font = font; return a
         }

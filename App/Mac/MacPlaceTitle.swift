@@ -116,10 +116,27 @@ private final class PlaceTitleLabel: UILabel {
 
     @objc private func themeChanged() { refreshFont() }
 
+    override var text: String? { didSet { track() } }
+
+    /// [portal] The display face's tracking (`ThemeChrome.titleAttributes`): a label's `font` carries none, so the
+    /// bar's own titles were tracked and these were not. Nothing for any other font.
+    private var tracked = false
+    private func track() {
+        guard let words = text, let font = self.font else { return }
+        guard let kern = ThemeChrome.titleAttributes(font)[.kern] else {
+            // Leaving Portal: the plain words again, as every other look sets them.
+            if tracked { tracked = false; attributedText = NSAttributedString(string: words, attributes: [.font: font, .foregroundColor: textColor ?? HQPalette.label]) }
+            return
+        }
+        tracked = true
+        attributedText = NSAttributedString(string: words, attributes: [.font: font, .foregroundColor: textColor ?? HQPalette.label, .kern: kern])
+    }
+
     private func refreshFont() {
         let next = MacType.pageTitle
         guard font != next else { return }
         font = next
+        track()
         invalidateIntrinsicContentSize()
         superview?.invalidateIntrinsicContentSize()
         superview?.setNeedsLayout()

@@ -92,13 +92,23 @@ nonisolated struct ThemeTokens: Sendable, Hashable {
     /// selection's ring and tick), and the ink on it. Words and glyphs on the page keep `tint` / `tintText`.
     var tintFill: RGBA { brandFill ?? tint }
     var onTintFill: RGBA { onBrandFill ?? onTint }
-    /// A picked card's ring and tick (a theme, a look, a background): the readable accent, [portal] and the brand fill
-    /// in Portal, where the desktop rings its selected card in it in both modes (measured #0000F2, desktop-05a).
-    var selectionRing: RGBA { brandFill ?? tintText }
+    /// A picked card's ring (a theme, a look, a background): the readable accent, [portal] and the brand fill in
+    /// Portal, where the desktop rings its selected card in it in both modes (measured #0000F2, desktop-05a). On the
+    /// dark card that is 2.1:1, under the 3:1 a boundary needs, so High Contrast and iOS Increase Contrast
+    /// (`ringReads`) put the readable accent back; a bare tick is always drawn in `tintText`.
+    var selectionRing: RGBA { ringReads ? tintText : brandFill ?? tintText }
+    var ringReads = false
 
     /// [portal] The message bar's outline at rest where the look gives it a line of its own (Portal: the desktop's
     /// card border, `portalDesktop`); nil: `strokeSecondary`, as ever.
     var composerRest: RGBA? = nil
+
+    /// [portal] A row's line under its title, and a section's name, where the look gives each an ink of its own
+    /// (Portal: `--portal-page-description-ink` and `--portal-settings-section-ink`); nil: `label2`, as ever.
+    var detailInk: RGBA? = nil
+    var sectionInk: RGBA? = nil
+    var detail: RGBA { detailInk ?? label2 }
+    var section: RGBA { sectionInk ?? label2 }
 
     /// A table card: Fill 4, with its header row Fill 4 again over it, unless a skin or High Contrast shades the header alone.
     var desktopTableHead: RGBA? = nil
@@ -787,12 +797,14 @@ nonisolated enum ThemeResolver {
         let stage = dark ? white.mix(5, black.mix(85, blue.mix(60, canvas))) : black.mix(2, white.mix(96, canvas))
         // --portal-sidebar-background: #06061F (color.css:125-133), #FFFFFF (:388).
         let sidebar = dark ? white.mix(2, black.mix(85, blue.mix(70, canvas))) : white.mix(98, canvas)
-        // --portal-page-background, a page's body (bridge.css:54-58): #0E0E22 (color.css:137-145), #FCFCFC (:389).
-        let pageBody = dark ? white.mix(5, black.mix(80, blue.mix(40, canvas))) : white.mix(80, canvas)
+        // --portal-page-background, a page's body (bridge.css:54-58): #0E0E22 (color.css:137-145), #FCFCFC (:389),
+        // as it is painted (`portalPagePainted`: light carries the grain).
+        let pageBody = portalPagePainted(dark: dark, page: dark ? white.mix(5, black.mix(80, blue.mix(40, canvas))) : white.mix(80, canvas))
         // --portal-surface-card, see-through on the desktop (color.css:160-164, :406); the app's cards are opaque, so
         // it is laid on the stage: #0A0A1B, #EDEDED.
         let card = (dark ? white.mix(2, black.mix(60, blue.faded(10))) : black.faded(5)).over(stage)
-        // --portal-settings-card on a page's body (color.css:167-171, :407): #090918, #F0F0F0.
+        // --portal-settings-card on a page's body (color.css:167-171, :407): #090918, and black 5 % over the painted
+        // light page, #EAEAEB (measured #E9E9E9, desktop-measurements.txt:419; on the bare #FCFCFC it was #F0F0F0).
         let settingsCard = (dark ? white.mix(2, black.mix(65, blue.faded(10))) : black.faded(5)).over(pageBody)
         // --portal-composer-fill, opaque: #171730 (color.css:24-32), #FFFFFF (:419).
         let composer = dark ? white.mix(8, blue.mix(10, black.mix(80, stage))) : white.mix(98, stage)
@@ -840,6 +852,7 @@ nonisolated enum ThemeResolver {
             lifted: card,
             searchFill: step(2, 4),                               // --portal-surface-field (color.css:246, :426)
             // --portal-status-pending: raw.css:82 (color.css:285); orange 70 % into black, #A95500 (color.css:437).
+            // On the painted light Settings card (#EAEAEB) the desktop's own pair is 4.37:1.
             orange: dark ? RGBA(hex: 0xF27900) : RGBA(hex: 0xF27900).mix(70, black),
             // --portal-text-danger: raw.css:87 (color.css:263), raw.css:84 (color.css:367).
             red: dark ? RGBA(hex: 0xFF7373) : RGBA(hex: 0xA22A20),
@@ -860,8 +873,10 @@ nonisolated enum ThemeResolver {
             // --portal-surface-brand-selected (color.css:40, :368; raw.css:135-136) under the brand ink.
             decisionTagBg: blue.faded(dark ? 25 : 12),
             decisionTagFg: brandInk,
-            // Laid on the stage, as --portal-surface-card-inline is: the app reads this colour for more than the box.
-            meBubble: conversationFill.over(stage),               // redesign.css:668-672
+            // Laid on the stage as it is painted (`portalStagePainted`), so in light the box is darker than the page
+            // as the desktop's is (measured #EFEFEF on #F3F3F4); on the bare #F9F9F9 token it came out #F5F5F5, paler
+            // than the grained stage round it. Opaque: the app reads this colour for more than the box.
+            meBubble: conversationFill.over(portalStagePainted(dark: dark, stage: stage)),   // redesign.css:668-672
             meText: ink,                                          // --ui-text-primary (redesign.css:673)
             meTime: tertiary,                                     // --ui-text-tertiary (redesign.css:716-721)
             codeFill: conversationFill,                           // redesign.css:843-847
@@ -887,12 +902,20 @@ nonisolated enum ThemeResolver {
         // :40): the running app's switch track, selected segment and "SELECTED" tag measure #0000F2 in dark.
         t.brandFill = blue
         t.onBrandFill = RGBA(hex: 0xF2F2F2)
+        t.ringReads = contrast
         // The card's border at rest: --portal-stroke-control in light, the hairline in dark (portal-composer.css:821,
         // :826-829; color.css:434, :266). High Contrast: raw.css:122, always under the typing line's 60 %.
         t.composerRest = step(26, 10, strong: 50)
+        // A row's description, ink 72 % in both modes (color.css:57; measured :601), and a section's name, ink 80 %
+        // (color.css:197; measured :599). High Contrast keeps the look's secondary ink for both.
+        if !contrast {
+            t.detailInk = ink.faded(72)
+            t.sectionInk = ink.faded(80)
+        }
         // A table's body is lines alone (redesign.css:849-863); its head is shaded, `bg-muted/35`
-        // (components/assistant-ui/markdown-text.tsx:803; `PortalTranscript.tableHead`: measured #131322 on the dark
-        // stage, #F0F0F0 on the light one). High Contrast shades it more (color.css:201).
+        // (components/assistant-ui/markdown-text.tsx:803; `PortalTranscript.tableHead`: #131322 on the dark stage,
+        // and #F3F3F3 over the bare light token where the desktop's grained stage makes it #F0F0F0). High Contrast
+        // shades it more (color.css:201).
         t.desktopTableBody = clear
         t.desktopTableHead = contrast ? ink.faded(10) : PortalTranscript.tableHead(dark: dark)
         return t
@@ -904,6 +927,15 @@ nonisolated enum ThemeResolver {
     static func portalCanvas(dark: Bool) -> RGBA {
         dark ? RGBA.white.mix(5, RGBA.black.mix(94, RGBA(hex: 0x0000F2))) : RGBA(hex: 0xF2F2F2)
     }
+
+    /// [portal] The stage as the desktop paints it: its token in dark (#0D0D23; the dark stage carries no grain), and
+    /// in light the token under the stage's grain (portal-artwork.css:346-367), measured #F3F3F4
+    /// (desktop-measurements.txt:409).
+    static func portalStagePainted(dark: Bool, stage: RGBA) -> RGBA { dark ? stage : RGBA(hex: 0xF3F3F4) }
+
+    /// [portal] A page's body as the desktop paints it: its token in dark (measured #0D0D22, :127), and in light the
+    /// token under the page's grain, measured #F6F6F7 (desktop-measurements.txt:418; the bare token is #FCFCFC).
+    static func portalPagePainted(dark: Bool, page: RGBA) -> RGBA { dark ? page : RGBA(hex: 0xF6F6F7) }
 
     /// [portal] The veil a conversation's stage is before the desktop flattens it onto the canvas
     /// (--portal-surface-stage-veil-conversation): #0E0E23 at 94.3 % in dark (color.css:107-111), #FAFAFA at 96.1 % in

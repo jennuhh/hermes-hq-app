@@ -101,7 +101,7 @@ struct ThemeSettingsView: View {
                     VStack(alignment: .leading, spacing: dp(24)) {
                         VStack(alignment: .leading, spacing: dp(8)) {
                             grid(state)
-                            gridFooter(state).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                            gridFooter(state).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                         }
                         // [openclaw-themes] Hermes HQ's themes for the Hermes desktop app: Hermes's side only.
                         if state.side == .hermes { DesktopGroup(footer: nil) { DesktopThemeRows(model: installer) } }
@@ -547,7 +547,7 @@ private struct BubbleCornersRow: View {
                     if !editing { finish() }
                 }
                 // The theme's accent, as UI Scale's segments: the Mac drew the track grey otherwise, in an active window.
-                .tint(Color.hqTint)
+                .tint(Color.hqTintFill)   // [portal] a slider's track is a fill
                 .accessibilityValue("\(points) points")
                 .accessibilityIdentifier("theme.bubbleCorners")
 
@@ -835,8 +835,8 @@ private struct DesktopCornersPreview: View {
                     Image(systemName: "plus").font(.system(size: dp(15), weight: .semibold)).foregroundStyle(Color.hqLabel)   // a11y-font-ok: a small picture of the bar, its glyphs drawn at the bar's own sizes
                         .frame(width: dp(36), height: dp(36)).hqComposerGlass(in: Circle())
                     Spacer()
-                    Image(systemName: "waveform").font(.system(size: dp(15), weight: .semibold)).foregroundStyle(Color.hqOnTint)   // a11y-font-ok: as above
-                        .frame(width: dp(36), height: dp(36)).hqComposerGlass(tint: Color.hqTint.opacity(0.68), in: Circle())
+                    Image(systemName: "waveform").font(.system(size: dp(15), weight: .semibold)).foregroundStyle(Color.hqOnTintFill)   // a11y-font-ok: as above
+                        .frame(width: dp(36), height: dp(36)).hqComposerGlass(tint: Color.hqTintFill.opacity(0.68), in: Circle())
                 }
                 .padding(dp(8))
             }
@@ -899,10 +899,11 @@ private struct DesktopGroup<Content: View>: View {
                 .padding(.horizontal, DeviceWord.isMac ? MacInset.side : 14)
                 .padding(.vertical, dp(12))
                 .frame(maxWidth: .infinity, minHeight: DeviceWord.isMac ? MacForm.settingsRowHeight : nil, alignment: .leading)
-                .background(Color.hqPage, in: RoundedRectangle(cornerRadius: DesktopRows.groupRadius))
-                .overlay(RoundedRectangle(cornerRadius: DesktopRows.groupRadius).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
+                // [portal] A Portal card is its fill with no line round it, so it takes the card's fill, not the page's.
+                .background(ThemeTable.portalDesktop ? Color.hqGroupedCard : Color.hqPage, in: RoundedRectangle(cornerRadius: DesktopRows.groupRadius))
+                .overlay(RoundedRectangle(cornerRadius: DesktopRows.groupRadius).strokeBorder(Color.hqGroupStroke, lineWidth: HQShape.hairline))
             if let footer {
-                Text(footer).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                Text(footer).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, DeviceWord.isMac ? MacInset.side : 0)
             }
@@ -949,12 +950,18 @@ struct SkinGrid: View {
 
     private func group(title: String, skins: [Skin], count: Int) -> some View {
         VStack(alignment: .leading, spacing: dp(10)) {
-            Text(title.uppercased())
-                .font(Font.hq(.caption, weight: .semibold))
-                .tracking(0.6)
-                .foregroundStyle(Color.hqLabel2)
-                .padding(.horizontal, dp(4))
-                .accessibilityAddTraits(.isHeader)
+            Group {
+                if DesktopLayout.wordedLabels {
+                    Text(title).hqDesktopLabel(true)   // [portal] the section's name as typed, as every other page's
+                } else {
+                    Text(title.uppercased())
+                        .font(Font.hq(.caption, weight: .semibold))
+                        .tracking(0.6)
+                        .foregroundStyle(Color.hqLabel2)
+                }
+            }
+            .padding(.horizontal, dp(4))
+            .accessibilityAddTraits(.isHeader)
             Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 12) {
                 ForEach(Array(stride(from: 0, to: skins.count, by: count)), id: \.self) { start in
                     GridRow(alignment: .top) {
@@ -1042,7 +1049,7 @@ private struct SkinCard: View {
                         }
                     }
                 }
-                Text(summary).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                Text(summary).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                     .lineLimit(3).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             }
             .padding(dp(12))
@@ -1252,7 +1259,7 @@ struct DesktopThemeRows: View {
                     if targets.count == 1 { addButton(targets[0]) }
                 }
                 Text(DesktopThemeInstall.description(targets: targets))
-                    .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                    .font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                     .accessibilityIdentifier("theme.desktop.description")
                 if targets.count == 1 { note(targets[0]) }
             }
@@ -1283,7 +1290,7 @@ struct DesktopThemeRows: View {
                         .textSelection(.enabled)
                 } else {
                     Text(model.copied ? DesktopThemeInstall.copiedNote : DesktopThemeInstall.elsewhereNote)
-                        .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                        .font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                         .accessibilityIdentifier("theme.desktop.elsewhere")
                 }
                 Button { model.copyLink() } label: {
@@ -1319,7 +1326,7 @@ struct DesktopThemeRows: View {
     @ViewBuilder private func note(_ row: GatewayAccountRow) -> some View {
         switch model.phase(row) {
         case .added:
-            Text(DesktopThemeInstall.addedNote).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+            Text(DesktopThemeInstall.addedNote).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                 .accessibilityIdentifier("theme.desktop.note.\(row.id)")
         case .failed(let status):
             Text(DesktopThemeInstall.failureWords(status)).font(Font.hq(.footnote)).foregroundStyle(Color.hqRed)

@@ -1588,13 +1588,13 @@ final class ThinkingBar: UIControl {
     private func restyle() {
         let t = traitCollection
         track.strokeColor = ChatPalette.label.resolvedColor(with: t).withAlphaComponent(0.12).cgColor
-        lit.strokeColor = ChatPalette.tint.resolvedColor(with: t).cgColor
-        litStops.fillColor = ChatPalette.onTint.resolvedColor(with: t).withAlphaComponent(0.92).cgColor
+        lit.strokeColor = ChatPalette.tintFill.resolvedColor(with: t).cgColor
+        litStops.fillColor = ChatPalette.onTintFill.resolvedColor(with: t).withAlphaComponent(0.92).cgColor
         darkStops.fillColor = ChatPalette.label.resolvedColor(with: t).withAlphaComponent(0.32).cgColor
-        knob.backgroundColor = ChatPalette.tint
-        knob.layer.borderColor = ChatPalette.onTint.resolvedColor(with: t).cgColor
+        knob.backgroundColor = ChatPalette.tintFill
+        knob.layer.borderColor = ChatPalette.onTintFill.resolvedColor(with: t).cgColor
         knob.layer.shadowColor = ChatPalette.tint.resolvedColor(with: t).cgColor
-        comets.ink = ChatPalette.onTint.resolvedColor(with: t)
+        comets.ink = ChatPalette.onTintFill.resolvedColor(with: t)
         titleLabel.font = ModelPanelView.font(.subheadline, .semibold)
         titleLabel.textColor = ChatPalette.label
         relabel(animated: false, force: true)

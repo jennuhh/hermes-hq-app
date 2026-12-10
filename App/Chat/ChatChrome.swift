@@ -193,8 +193,8 @@ final class JumpButton: UIView {
         flatLabel.isHidden = true
         countLabel.font = HQFont.digits(12, weight: .semibold, like: .caption1, cap: 18)
         countLabel.adjustsFontForContentSizeCategory = true
-        countLabel.textColor = ChatPalette.onTint
-        countLabel.backgroundColor = ChatPalette.tint
+        countLabel.textColor = ChatPalette.onTintFill
+        countLabel.backgroundColor = ChatPalette.tintFill
         countLabel.textAlignment = .center
         countLabel.layer.cornerRadius = dp(10)
         countLabel.layer.masksToBounds = true
@@ -1555,7 +1555,9 @@ final class ChatEdgeStandIn: UIView {
             } else if macGlass {
                 veil = keeps ? 0.45 : 0.42
             } else {
-                veil = DesktopFrost.barTintAlpha
+                // [portal] The iPhone's and iPad's chat header is the canvas near whole in Portal (`DesktopFrost.barShare`).
+                veil = DesktopFrost.barShare(DesktopFrost.barTintAlpha, portal: ThemeTable.portalDesktop,
+                                             dark: traitCollection.userInterfaceStyle == .dark)
             }
             wash.colors = [page.withAlphaComponent(veil).cgColor, page.withAlphaComponent(veil).cgColor]
             wash.locations = [0, 1]
@@ -1673,5 +1675,44 @@ final class ChatEdgeStandIn: UIView {
         UIView.animate(withDuration: HQMotion.fade, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {   // motion-ok: opacity only
             self.alpha = 0
         }
+    }
+}
+
+/// [portal] The band under the message box on the iPhone and iPad in Portal: the stage itself (its colour and, in
+/// light, its grain) from the screen's foot up to a short fade above the box, as the desktop docks its composer ("the
+/// band under the card is the stage itself ... so the transcript never shows through beneath the edge", fading in
+/// over `--portal-composer-dock-fade`, 1rem: app/chat/stage.css:26-34, :44-50; tokens/space.css:213). The system's
+/// soft edge there blurred the rows into the gap under the box. The Mac ends its rows behind the box instead
+/// (`macTranscriptOverlayBoundary`). The Hermes Look draws no chat picture, so the stage is all that is under it.
+/// The desktop's fade is 16 px; the app's newest row rests 8 pt over the composer, 5 pt over the box, so the fade
+/// has that room and no more, or the row's last line would stand dimmed inside it.
+final class PortalDockBand: UIView {
+    /// The box's rise over the composer's top (`ComposerView.boxRise` on the iPhone and iPad).
+    static let boxRise: CGFloat = 3
+    /// The run above the box over which the band comes in.
+    static var fade: CGFloat { max(0, ChatMetrics.composerContentGap - boxRise) }
+    private let grain = PortalGrainView(.stage)
+    private let fadeMask = CAGradientLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        backgroundColor = ChatPalette.page
+        grain.frame = bounds
+        addSubview(grain)
+        fadeMask.colors = [UIColor.clear.cgColor, UIColor.black.cgColor, UIColor.black.cgColor]
+        layer.mask = fadeMask
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fadeMask.frame = bounds
+        fadeMask.locations = [0, NSNumber(value: bounds.height > 0 ? min(1, Double(Self.fade / bounds.height)) : 0), 1]
+        CATransaction.commit()
     }
 }

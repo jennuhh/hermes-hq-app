@@ -651,8 +651,8 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
         minimizeButton.isEnabled = sending == .none
         pages.forEach { $0.isLocked = sending != .none }
         var c = UIButton.Configuration.filled()
-        c.baseBackgroundColor = ChatPalette.tint
-        c.baseForegroundColor = ChatPalette.onTint   // [paper-ink]
+        c.baseBackgroundColor = ChatPalette.tintFill
+        c.baseForegroundColor = ChatPalette.onTintFill   // [paper-ink]
         c.cornerStyle = .capsule
         c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(24), bottom: 0, trailing: dp(24))
         c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
@@ -670,8 +670,8 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
         // [glass-phone] On glass a disabled Send keeps an opaque fill (the system's disabled fill is see-through).
         primaryButton.configurationUpdateHandler = Theme.isDesktop ? nil : { button in
             guard var c = button.configuration else { return }
-            c.background.backgroundColor = button.isEnabled ? ChatPalette.tint : DockFill.answers
-            c.baseForegroundColor = button.isEnabled ? ChatPalette.onTint : ChatPalette.label3
+            c.background.backgroundColor = button.isEnabled ? ChatPalette.tintFill : DockFill.answers
+            c.baseForegroundColor = button.isEnabled ? ChatPalette.onTintFill : ChatPalette.label3
             button.configuration = c
         }
         for (i, page) in pages.enumerated() { page.returnKey = i == count - 1 ? .send : .next }

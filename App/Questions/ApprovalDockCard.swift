@@ -391,8 +391,8 @@ final class ApprovalDockCard: UIView {
         var c = UIButton.Configuration.filled()
         switch kind {
         case .run:
-            c.baseBackgroundColor = ChatPalette.tint
-            c.baseForegroundColor = ChatPalette.onTint
+            c.baseBackgroundColor = ChatPalette.tintFill
+            c.baseForegroundColor = ChatPalette.onTintFill
         case .more, .session, .always, .reject, .dismiss:
             c.baseBackgroundColor = ChatPalette.fill2
             c.baseForegroundColor = ChatPalette.label

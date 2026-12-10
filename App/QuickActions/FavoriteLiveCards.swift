@@ -1285,11 +1285,11 @@ struct FavoriteApprovalsCard: View {
                             Button { model.answerApproval(first.id, choice: .once) } label: {
                                 Label("Allow", systemImage: "checkmark")
                                     .font(Font.hq(.caption, weight: .semibold))
-                                    .foregroundStyle(Color.hqOnTint)
+                                    .foregroundStyle(Color.hqOnTintFill)
                                     .padding(.horizontal, dp(10))
                                     .padding(.vertical, dp(6))
                                     .frame(maxWidth: .infinity)
-                                    .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqTint))
+                                    .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqTintFill))
                             }
                             .buttonStyle(.plain)
                             .disabled(first.answering)
@@ -1594,10 +1594,10 @@ struct FavoriteLivePeekCard: View {
                     } label: {
                         Text("Watch")
                             .font(Font.hq(.caption, weight: .semibold))
-                            .foregroundStyle(Color.hqOnTint)
+                            .foregroundStyle(Color.hqOnTintFill)
                             .padding(.horizontal, dp(10))
                             .padding(.vertical, dp(6))
-                            .background(Capsule().fill(Color.hqTint))
+                            .background(Capsule().fill(Color.hqTintFill))
                     }
                     .buttonStyle(.plain)
                 }
@@ -1930,11 +1930,11 @@ struct FavoriteProactivityCard: View {
             Button { onTurnOn(profile) } label: {
                 Label(busy ? "Turning On…" : "Turn On", systemImage: ProactivityBeta.symbol)
                     .font(Font.hq(.caption, weight: .semibold))
-                    .foregroundStyle(Color.hqOnTint)
+                    .foregroundStyle(Color.hqOnTintFill)
                     .padding(.horizontal, dp(10))
                     .padding(.vertical, dp(6))
                     .frame(maxWidth: .infinity)
-                    .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqTint))
+                    .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqTintFill))
             }
             .buttonStyle(.plain)
             .disabled(busy)
@@ -2166,10 +2166,10 @@ struct FavoriteProactivityCard: View {
                 Button { run(look.action, entry: entry, profile: profile) } label: {
                     Text(look.action.title)
                         .font(Font.hq(.caption2, weight: .semibold))
-                        .foregroundStyle(look.action == .start ? Color.hqOnTint : Color.hqTintText)
+                        .foregroundStyle(look.action == .start ? Color.hqOnTintFill : Color.hqTintText)
                         .padding(.horizontal, dp(10))
                         .padding(.vertical, dp(4))
-                        .background(Capsule().fill(look.action == .start ? Color.hqTint : Color.hqFill3))
+                        .background(Capsule().fill(look.action == .start ? Color.hqTintFill : Color.hqFill3))
                 }
                 .buttonStyle(.plain)
                 .disabled(acting)

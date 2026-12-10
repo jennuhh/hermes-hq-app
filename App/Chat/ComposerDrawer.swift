@@ -754,7 +754,7 @@ final class ComposerDrawerHeader: UITableViewHeaderFooterView {
         #if targetEnvironment(macCatalyst)
         // [mac-popups] The Mac pop-overs' section names (MacPickHeader): the Desktop Look's tracked capitals.
         if Theme.isDesktop {
-            content.attributedText = NSAttributedString(string: title.uppercased(), attributes: DesktopLayout.labelAttributes())
+            content.attributedText = NSAttributedString(string: DesktopLayout.labelText(title), attributes: DesktopLayout.labelAttributes())
             content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(10), leading: dp(16), bottom: dp(4), trailing: dp(16))
         }
         #endif

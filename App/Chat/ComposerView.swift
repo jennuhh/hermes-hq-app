@@ -541,7 +541,10 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// in Compact mode the model selector lives inside the + sheet).
     let modelChip = ModelChip()
     var modelChipTitle: (() -> ModelChip.Title?)? { didSet { refreshModelChip() } }
-    private var modelChipShown: Bool { !ComposerStyle.isCompact && (expanded || macBoxChip) && modelChip.title != nil }
+    private var modelChipShown: Bool {
+        PortalComposer.namesModel(card: Self.portalCard, mac: DeviceWord.isMac, compactBar: ComposerStyle.isCompact)
+            && (expanded || macBoxChip) && modelChip.title != nil
+    }
     /// [mac] Owner 2026-11-08 ("work in the model selector and have the pop up function the same in Mac as it does iOS"):
     /// in the Mac's one box the model's name sits at the box's trailing end, before the mic (or the circle), and opens
     /// the same model panel as the iPhone's bubble. Not while the recorder or a draft memo has the box.
@@ -828,6 +831,9 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     }
     #endif
 
+    /// [portal] The text has held focus and given it up (`PortalComposer.drawsFocused`).
+    private var leftFocus = false
+
     /// The one box's line for its state: at rest, under the pointer (Mac), typing.
     private func restrokeBox() {
         guard Self.oneBox, !desktopBox.isHidden else { return }
@@ -840,10 +846,11 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         // [portal] The desktop's card and its edge answer focus alone: neither has a `:hover` rule
         // (portal-composer.css:831-834, :152-154), so the pointer steps the line up in every look but Portal. The
         // desktop counts focus anywhere in the composer; here it is the text view's, the one part that takes it.
-        // The desktop's editor holds focus from the start, so its card at rest is the focused one in every picture
-        // of it: the box draws that line and edge unfocused too (`PortalComposer.restDrawsFocused`).
-        let portal = PortalComposer.showsEdge(ThemeTable.current.state)
-        let lit = focused || PortalComposer.restDrawsFocused(ThemeTable.current.state)
+        // The desktop's editor holds focus from the start, so the box opens as the focused card and steps down once
+        // focus has left it (`PortalComposer.drawsFocused`).
+        let state = ThemeTable.current.state
+        let portal = PortalComposer.showsEdge(state)
+        let lit = PortalComposer.drawsFocused(state, focused: focused, leftFocus: leftFocus)
         let stepped = lit || (hover && !portal)
         let line = Self.macPlainBox ? (focused ? MacMessageBox.lineTyping : hover ? MacMessageBox.lineHover : MacMessageBox.line)
                                     : (stepped ? ChatPalette.composerBorder : ChatPalette.composerRest)
@@ -868,8 +875,9 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     }
 
     /// Body, kept between 16 and 28 pt (spec 06 §10: the composer's text at accessibility sizes is capped at 28).
-    /// [portal] The desktop's composer type in its card: 15 pt at weight 500 (`PortalComposer.textSize`), through the
-    /// look's Dynamic Type × UI Scale, under the same 28 pt cap.
+    /// [portal] The desktop's composer type in its card: 15 pt (`PortalComposer.textSize`) at its weight 500, which
+    /// is what `.regular` asks Mona Sans for (`HQFont.portalWeight`), through the look's Dynamic Type × UI Scale,
+    /// under the same 28 pt cap.
     private func composerFont(_ style: ChatStyle) -> UIFont {
         if Self.portalCard {
             let size = MacTypeSteps.whole(HQFont.legible(PortalComposer.textSize * HQFont.factor(traitCollection)))
@@ -1043,7 +1051,9 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let bottomControls = max(toolbarHeight, macExpandedToolbarHeight)
         textView.frame = CGRect(x: text.lead, y: 0, width: text.width, height: max(0, fieldHeight - bottomControls))
         let inset = textInsets
-        placeholderLabel.frame = CGRect(x: text.lead, y: inset.top, width: text.width, height: ceil(textView.font?.lineHeight ?? 20))
+        // [portal] The placeholder stands 4 pt past the caret, as the desktop's (`PortalComposer.placeholderLead`).
+        let hint = card ? ChatMetrics.portalPoints(PortalComposer.placeholderLead) : 0
+        placeholderLabel.frame = CGRect(x: text.lead + hint, y: inset.top, width: max(0, text.width - hint), height: ceil(textView.font?.lineHeight ?? 20))
         let shown = Self.shownPlaceholder(placeholder, font: placeholderLabel.font, width: placeholderLabel.bounds.width)
         if placeholderLabel.text != shown { placeholderLabel.text = shown }
         if abs(textView.textContainerInset.top - inset.top) > 0.1 || abs(textView.textContainerInset.bottom - inset.bottom) > 0.1 {
@@ -1184,7 +1194,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     static var oneBox: Bool { Theme.boxComposer || DeviceWord.isMac }
     /// [portal] That box drawn as the redesigned desktop app's composer card (`PortalComposer.drawsCard`): 54 pt at one
     /// line, +, the words from 52 pt, the model's name, the mic and a 36 pt round button 8 pt from its end.
-    static var portalCard: Bool { PortalComposer.drawsCard(ThemeTable.current.state) }
+    static var portalCard: Bool { ThemeTable.portalCard }
 
     /// `points` at the iPhone's 44 pt bar, scaled to this bar's height (the Mac's is 54).
     private func barScaled(_ points: CGFloat) -> CGFloat { (points * ChatMetrics.control / 44).rounded() }
@@ -1262,7 +1272,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             desktopBox.layer.cornerCurve = .continuous
             let border = HQShape.pixel(traitCollection.displayScale)
             desktopBox.layer.borderWidth = border
-            let portal = PortalComposer.showsEdge(ThemeTable.current.state)
+            let portal = ThemeTable.portalDesktop
             #if !targetEnvironment(macCatalyst)
             // [portal] The box's corners cut the edge, as the desktop's card cuts its own. Nothing else is ever in
             // the box, so no other look clips it (the Mac's box always has).
@@ -1356,6 +1366,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     }
 
     func textViewDidEndEditing(_ textView: UITextView) {
+        leftFocus = true
         if Self.oneBox { setNeedsLayout() }
         refitAtAccessibilitySizes()
         refitForRows()
@@ -1433,7 +1444,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// [composer-expand] On their discs (in one row or two) they stand 8 pt apart, a 44 pt step.
     private var leadingStep: CGFloat {
         guard Self.oneBox else { return barScaled(44) }
-        // [portal] The words start 52 pt into the card past its one leading button (`PortalComposer.textLead`).
+        // [portal] The words start 48 pt into the card past its one leading button (`PortalComposer.textLead`).
         if Self.portalCard { return ChatMetrics.portalPoints(PortalComposer.textLead) - boxOutset - ChatMetrics.fieldPadH }
         return Self.macPlainBox && ComposerStyle.isCompact ? dp(44) : dp(32)
     }
@@ -2647,7 +2658,7 @@ final class PrimaryButton: UIControl {
             CATransaction.commit()
             return
         }
-        if Theme.boxComposer, ThemeTable.current.state.isPortalDesktop, kind == .send || kind == .disabled {
+        if Theme.boxComposer, ThemeTable.portalDesktop, kind == .send || kind == .disabled {
             // [portal] Send is the desktop's brand circle under the ink on it, at 40 % with nothing to send
             // (portal-composer.css:1198-1215, tokens/color.css:15-16; --portal-opacity-disabled). Talk and Stop stay
             // the high-contrast ink below, as the desktop's.
@@ -2661,7 +2672,7 @@ final class PrimaryButton: UIControl {
         if Theme.boxComposer {
             // [portal] Talk and Stop: the ink at 90 % under the card's own fill (`PortalComposer.ctaFill`; measured
             // #DCDCDF in dark, #2E2E30 in light). Increase Contrast keeps the whole ink.
-            let portal = ThemeTable.current.state.isPortalDesktop
+            let portal = ThemeTable.portalDesktop
             let full = !portal || t.accessibilityContrast == .high
             let ink = ChatPalette.label.resolvedColor(with: t)
             let ground = (portal ? ChatPalette.editor : ChatPalette.page).resolvedColor(with: t).cgColor

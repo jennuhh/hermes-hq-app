@@ -127,7 +127,7 @@ struct ContextWindowView: View {
                     Text(title).foregroundStyle(Color.hqLabel)
                         .font(Font.hq(.body))
                     if let detail {
-                        Text(detail).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                        Text(detail).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }

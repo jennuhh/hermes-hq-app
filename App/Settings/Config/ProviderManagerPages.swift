@@ -1022,14 +1022,14 @@ struct ProviderPageView: View {
                     HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                         Text(name(id, row)).foregroundStyle(hidden ? Color.hqLabel2 : Color.hqLabel).lineLimit(1).fixedSize()
                         if !note.isEmpty {
-                            Text(note).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(1).fixedSize()
+                            Text(note).font(Font.hqDetail).foregroundStyle(Color.hqDetail).lineLimit(1).fixedSize()
                         }
                     }
                     VStack(alignment: .leading, spacing: dp(2)) {
                         Text(name(id, row)).foregroundStyle(hidden ? Color.hqLabel2 : Color.hqLabel)
                             .fixedSize(horizontal: false, vertical: true)
                         if !note.isEmpty {
-                            Text(note).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(2)
+                            Text(note).font(Font.hqDetail).foregroundStyle(Color.hqDetail).lineLimit(2)
                         }
                     }
                 }

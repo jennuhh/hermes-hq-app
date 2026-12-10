@@ -710,8 +710,8 @@ final class ProductCardView: UIControl {
         if let pill {
             badge.font = g.fonts.badge
             badge.text = pill.text
-            badge.textColor = pill.quiet ? ChatPalette.label : ChatPalette.onTint
-            badge.backgroundColor = pill.quiet ? ChatPalette.promptCard : ChatPalette.tint
+            badge.textColor = pill.quiet ? ChatPalette.label : ChatPalette.onTintFill
+            badge.backgroundColor = pill.quiet ? ChatPalette.promptCard : ChatPalette.tintFill
             let h = ceil(g.fonts.badge.lineHeight) + MacIdiom.pt(6)
             let w = min(parts.photo.width - dp(12), ceil((pill.text as NSString).size(withAttributes: [.font: g.fonts.badge]).width) + dp(14))
             let inset: CGFloat = g.mode == .single ? 4 : 6
@@ -729,8 +729,8 @@ final class ProductCardView: UIControl {
             ask = shown.ask
             var c: UIButton.Configuration = shown.done ? .plain() : .filled()
             if !shown.done {
-                c.baseBackgroundColor = ChatPalette.tint
-                c.baseForegroundColor = ChatPalette.onTint
+                c.baseBackgroundColor = ChatPalette.tintFill
+                c.baseForegroundColor = ChatPalette.onTintFill
             } else {
                 // What you asked, as the page's quiet line: a tinted check and the words in label 2, not a dimmed button.
                 c.baseForegroundColor = ChatPalette.label2

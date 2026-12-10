@@ -171,7 +171,9 @@ final class ModelChip: UIControl {
         // 18 pt between the two, as between the desktop's pills' words (6 + 2 + 10, portal-composer.css:1089, :1129).
         let gap = max(0, ChatMetrics.portalPoints(18) - ceil((" " as NSString).size(withAttributes: [.font: font]).width))
         words.append(NSAttributedString(string: " ", attributes: [.font: font, .kern: gap]))
-        words.append(NSAttributedString(string: effort, attributes: [.font: font, .foregroundColor: ink.withAlphaComponent(PortalComposer.effortInk)]))
+        // The pills are Medium; only the model's own label is 600 (portal-composer.css:1135; measurements :100).
+        let quiet = HQFont.system(ofSize: font.pointSize, weight: .medium)
+        words.append(NSAttributedString(string: effort, attributes: [.font: quiet, .foregroundColor: ink.withAlphaComponent(PortalComposer.effortInk)]))
         return words
     }
 

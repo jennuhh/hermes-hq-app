@@ -177,11 +177,11 @@ final class MacThinkingSteps: UIControl {
     private func recolor() {
         let t = traitCollection
         track.strokeColor = ChatPalette.label.resolvedColor(with: t).withAlphaComponent(0.12).cgColor
-        lit.strokeColor = ChatPalette.tint.resolvedColor(with: t).cgColor
-        litDots.fillColor = ChatPalette.onTint.resolvedColor(with: t).withAlphaComponent(0.92).cgColor
+        lit.strokeColor = ChatPalette.tintFill.resolvedColor(with: t).cgColor
+        litDots.fillColor = ChatPalette.onTintFill.resolvedColor(with: t).withAlphaComponent(0.92).cgColor
         darkDots.fillColor = ChatPalette.label.resolvedColor(with: t).withAlphaComponent(0.32).cgColor
-        knob.backgroundColor = ChatPalette.tint
-        knob.layer.borderColor = ChatPalette.onTint.resolvedColor(with: t).cgColor
+        knob.backgroundColor = ChatPalette.tintFill
+        knob.layer.borderColor = ChatPalette.onTintFill.resolvedColor(with: t).cgColor
         knob.layer.shadowColor = UIColor.black.cgColor
         ring.layer.borderColor = HQPalette.tint.resolvedColor(with: t).withAlphaComponent(Theme.isDesktop ? 1 : 0.6).cgColor
         ring.layer.borderWidth = HQShape.line(Theme.isDesktop ? 2 : 1.5)
