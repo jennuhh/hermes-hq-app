@@ -677,7 +677,7 @@ struct ConnectAppsBotsView: View {
                     .padding(.vertical, dp(4))
                 } footer: { HQSectionFooter {
                     Text(model.allBots
-                         ? "Every bot can use your apps. When you add a bot, Hermes HQ gives it your apps too; a bot made on another computer gets them the next time Hermes HQ opens."
+                         ? "Every bot can use your apps. When you add a bot, HQ gives it your apps too; a bot made on another computer gets them the next time HQ opens."
                          : "Or choose bots one by one. A bot that’s on can use every app you connect.")
                 } }
             }
@@ -873,7 +873,7 @@ struct ConnectAppView: View {
                 case .unfinished: Text("Sign-in not finished. \(DeviceWord.Tap) Connect to try again.").accessibilityIdentifier("connect-app.outcome")
                 case .needsOwnApp: ownAppNotice
                 default:
-                    Label("You sign in to \(name) in a secure \(DeviceWord.isMac ? "browser window" : "Safari sheet"). Composio keeps the sign-in; Hermes HQ never sees your password.", systemImage: "lock.fill")
+                    Label("You sign in to \(name) in a secure \(DeviceWord.isMac ? "browser window" : "Safari sheet"). Composio keeps the sign-in; HQ never sees your password.", systemImage: "lock.fill")
                         .font(Font.hq(.footnote))
                 }
             }

@@ -290,7 +290,7 @@ struct MainModelView: View {
                 } header: { HQSectionLabel {
                     Text("\(row.name) Key")
                 } } footer: { HQSectionFooter {
-                    Text("Saved on \(HostWord.phrase) as \(keyEnv). Hermes HQ never keeps it.")
+                    Text("Saved on \(HostWord.phrase) as \(keyEnv). HQ never keeps it.")
                 } }
             }
             if store.config != nil {

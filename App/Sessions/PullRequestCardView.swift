@@ -40,7 +40,7 @@ import UIKit
                 self.error = nil
             } catch SessionStore.PRDetailError.unsupported {
                 guard let self else { return }
-                self.error = "Checks and file diffs require the Hermes HQ add-on."
+                self.error = "Checks and file diffs require the HQ add-on."
             } catch {
                 guard let self else { return }
                 self.error = "Couldn’t load latest checks and changes."

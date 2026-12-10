@@ -362,7 +362,7 @@ struct EditHeadView: View {
                 .accessibilityValue(Self.describe(model.draft))
                 .accessibilityIdentifier("edit-head.stage")
             if let theme = model.otherTheme {
-                Text("This bot wears a \(theme) head, which Hermes HQ no longer draws. Saving makes it a Shapes head.")
+                Text("This bot wears a \(theme) head, which HQ no longer draws. Saving makes it a Shapes head.")
                     .font(Font.hq(.footnote))
                     .foregroundStyle(Color.hqLabel2)
                     .multilineTextAlignment(.center)

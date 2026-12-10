@@ -125,10 +125,10 @@ nonisolated enum GatewayFailure: Error, Sendable, Hashable, CustomStringConverti
         switch failure {
         case .unreachable: return "Can’t reach that computer over SSH. Check its name, that it’s on, and that SSH (Remote Login) is turned on there."
         case .timeout: return "That computer didn’t answer in time. Check that it’s on and that this \(device) can reach it."
-        case .hostKeyChanged: return "That computer’s identity isn’t the one Hermes HQ trusted when you added it, so it didn’t connect. If you reinstalled that computer, remove this Hermes and add it again."
+        case .hostKeyChanged: return "That computer’s identity isn’t the one HQ trusted when you added it, so it didn’t connect. If you reinstalled that computer, remove this Hermes and add it again."
         case .keyRefused(let passwordAllowed):
             return passwordAllowed
-                ? "That computer doesn’t know this \(device) yet. Type its password once and Hermes HQ adds this \(device)’s key for you, or add the key there yourself."
+                ? "That computer doesn’t know this \(device) yet. Type its password once and HQ adds this \(device)’s key for you, or add the key there yourself."
                 : "That computer doesn’t know this \(device) yet, and it takes no passwords. Copy this \(device)’s key and add it to ~/.ssh/authorized_keys there, then try again."
         case .passwordRefused: return "That computer didn’t accept the user name or password."
         case .nothingListening: return "Signed in over SSH, but Hermes isn’t answering on that computer. Start it there with “hermes serve”, then try again. If it uses another port, set it under More Options."
@@ -159,15 +159,15 @@ nonisolated enum GatewayFailure: Error, Sendable, Hashable, CustomStringConverti
         case .bootstrapTokenInvalid:
             "This setup code has expired or was already used. Run /pair qr in your OpenClaw chat or openclaw qr in your terminal for a fresh code."
         case .hostRejected: "Your gateway doesn’t accept connections at this address yet. On \(HostWord.phrase), set HERMES_DASHBOARD_PUBLIC_URL in ~/.hermes/.env to this exact address, restart the Hermes dashboard, then try again."
-        case .gatewayOutdated: "\(HostWord.sentence) has a version of Hermes that’s too old for Hermes HQ. Update Hermes there, then try again."
+        case .gatewayOutdated: "\(HostWord.sentence) has a version of Hermes that’s too old for HQ. Update Hermes there, then try again."
         case .unreachable: "Can’t reach \(HostWord.phrase). Check that it’s on, and that Tailscale is on here too if you use it."
         case .timeout: "Hermes didn’t answer in time. The computer running it may be busy, asleep or off."
         case .tls: "This \(DeviceWord.name) doesn’t trust your gateway’s HTTPS certificate. Use a certificate from a public authority, such as Tailscale HTTPS."
         case .tailscaleOff: "Turn on Tailscale to reach \(HostWord.phrase), then try again."   // UX study #24
-        case .offline: "You’re offline. Hermes HQ reconnects when the network is back."
+        case .offline: "You’re offline. HQ reconnects when the network is back."
         case .rateLimited: "Your gateway is busy right now. Wait a minute, then try again."
         case .unavailable: "Hermes isn’t answering right now. It may be restarting — try again in a moment."
-        case .blocked: "Something in front of Hermes turned this \(DeviceWord.name) away, such as a proxy or a firewall. You’re still signed in, and Hermes HQ keeps trying."
+        case .blocked: "Something in front of Hermes turned this \(DeviceWord.name) away, such as a proxy or a firewall. You’re still signed in, and HQ keeps trying."
         case .gatewayError: "Your gateway couldn’t complete that. Try again."
         case .keychainLocked: "Unlock your \(DeviceWord.name), then try again."
         case .keychainUnreadable: "Your saved sign-in couldn’t be read. Sign in again."
@@ -177,7 +177,7 @@ nonisolated enum GatewayFailure: Error, Sendable, Hashable, CustomStringConverti
         case .nousCancelled: ""
         case .nousFailed: "Nous sign-in didn’t finish. Try again."
         case .notOwner: "This Nous account isn’t allowed in. \(DeviceWord.Tap) Use Another Nous Account and sign in with the one this Hermes was set up with."
-        case .paused: "Paused while Hermes HQ is in the background."
+        case .paused: "Paused while HQ is in the background."
         case .socketDead: "Your gateway stopped answering. Reconnecting…"
         case .responseTooLarge: "That answer is too large to open on \(DeviceWord.name)."
         case .connectionChanged: "The connection changed before your gateway answered. Try again."

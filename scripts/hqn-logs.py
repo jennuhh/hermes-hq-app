@@ -129,7 +129,7 @@ def stamp(ms):
     return time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(ms / 1000))
 
 
-APP_BINARIES = ('HermesHQNative', 'Hermes HQ')   # the iPhone's and the Mac's (project.yml PRODUCT_NAME)
+APP_BINARIES = ('HermesHQNative', 'HQ', 'Hermes HQ')   # the iPhone's and the Mac's (project.yml PRODUCT_NAME; 'Hermes HQ' before the rename)
 
 
 def is_mac(device):

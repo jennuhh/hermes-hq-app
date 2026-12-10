@@ -27,7 +27,7 @@ import UIKit
         [
             "Touch and hold an empty spot on your Home Screen.",
             "Tap Edit, then Add Widget.",
-            "Find Hermes HQ, then tap Tile.",
+            "Find HQ, then tap Tile.",
             "Pick a size and tap Add Widget.",
             "Touch and hold the new widget, tap Edit Widget, and choose “\(name)”.",
         ]
@@ -55,7 +55,7 @@ struct AddToHomeScreenView: View {
                             .multilineTextAlignment(.center)
                             .accessibilityAddTraits(.isHeader)
                             .accessibilityIdentifier("add-to-home.headline")
-                        Text("A Tile widget shows this tile as it last looked in Hermes HQ, and opens it when you tap it.")
+                        Text("A Tile widget shows this tile as it last looked in HQ, and opens it when you tap it.")
                             .font(Font.hq(.subheadline))
                             .foregroundStyle(Color(uiColor: HQPalette.glassInk2))   // [glass-audit] strong ink on the glass
                             .multilineTextAlignment(.center)

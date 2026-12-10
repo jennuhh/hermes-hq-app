@@ -438,8 +438,8 @@ nonisolated struct ShareFixtureAccount: Sendable {
             (["target": "upload", "status": 429], note, .gateway(429), "Your gateway is busy. Try again in a minute.", true),
             (["target": "files", "status": 500], note, .gateway(500), "Your gateway had a problem with this share. Try again in a minute.", true),
             (["target": "session.resume", "code": 4001, "message": "session not found"], [],
-             .refused("Your gateway couldn’t find this bot’s chat. Open it in Hermes HQ, then share again."),
-             "Your gateway couldn’t find this bot’s chat. Open it in Hermes HQ, then share again.", false),
+             .refused("Your gateway couldn’t find this bot’s chat. Open it in HQ, then share again."),
+             "Your gateway couldn’t find this bot’s chat. Open it in HQ, then share again.", false),
             (["target": "session.resume", "code": 4009, "message": "session busy"], [],
              .refused("This bot is busy. Try again in a moment."), "This bot is busy. Try again in a moment.", false),
             (["target": "image.attach", "result": ["attached": false, "message": "That picture is not allowed here."]], photo,
@@ -465,7 +465,7 @@ nonisolated struct ShareFixtureAccount: Sendable {
         try await ShareFixture.post("revoke")
         let ended = await failure { try await account.sender().send(account.text("Never arrives"), roster: account.roster) }
         #expect(ended == .sessionEnded && ended?.blocksSheet == true && ended?.retryable == false)
-        #expect(ended?.message == "Your gateway ended this iPhone’s session. Open Hermes HQ to sign in again.")
+        #expect(ended?.message == "Your gateway ended this iPhone’s session. Open HQ to sign in again.")
         let state = try await ShareFixture.state()
         #expect(state.labels == ["GET /api/auth/me"])     // refused once, and the Keychain had nothing newer to try
         #expect(state.prompts.isEmpty)
@@ -477,7 +477,7 @@ nonisolated struct ShareFixtureAccount: Sendable {
         try await ShareFixture.post("share-hold", ["target": "prompt.submit", "drop": true])
         let failed = await failure { try await account.sender().send(account.text("Did it arrive?"), roster: account.roster) }
         #expect(failed == .unconfirmed && failed?.retryable == false && failed?.blocksSheet == false)
-        #expect(failed?.message == "Hermes HQ couldn’t confirm the share arrived. Check the chat before sending again.")
+        #expect(failed?.message == "HQ couldn’t confirm the share arrived. Check the chat before sending again.")
         try await Task.sleep(for: .seconds(2))
         let state = try await ShareFixture.state()
         #expect(state.texts == ["Did it arrive?"])        // the gateway has it, once

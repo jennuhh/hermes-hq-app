@@ -75,7 +75,7 @@ import Testing
             #expect(entry.installCommand == "hermes plugins install mrcharlesiv/hermes-hq-plugins/\(entry.name)")
             #expect(entry.disclosure?.isEmpty == false, "\(entry.name) says what it reads and where that goes")
             #expect(!entry.about.contains("Disclosure"))
-            #expect(entry.maintainer == "Hermes HQ")
+            #expect(entry.maintainer == "HQ")
         }
         let proactivity = try #require(ours.first { $0.name == "hermes-hq-proactive" })
         #expect(proactivity.title == "Proactivity" && proactivity.tierWord == "Beta")

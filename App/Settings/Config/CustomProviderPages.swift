@@ -107,7 +107,7 @@ struct CustomProviderFailure: Error, LocalizedError {
 }
 
 private extension SettingsErrorText {
-    static var offline: String { "Hermes HQ can’t reach your gateway right now. Try again when it’s back." }
+    static var offline: String { "HQ can’t reach your gateway right now. Try again when it’s back." }
 }
 
 // MARK: - Pushes
@@ -329,7 +329,7 @@ struct CustomProviderEditor: View {
 
     private var keyFooter: String {
         if draft.removeKey { return "The saved key is removed when you save." }
-        return "Saved on \(HostWord.phrase), never in Hermes HQ. Leave it empty if the service needs none."
+        return "Saved on \(HostWord.phrase), never in HQ. Leave it empty if the service needs none."
     }
 
     private var modelsSection: some View {

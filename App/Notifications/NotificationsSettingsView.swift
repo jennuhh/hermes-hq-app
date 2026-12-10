@@ -295,7 +295,7 @@ struct NotificationsSettingsView: View {
                     .disabled(!model.prefs.enabled || model.denied)   // #82
                     .accessibilityIdentifier("notifications.outside")
                 } footer: { HQSectionFooter {
-                    Text("Off, these chats still show in Sessions without alerting. Approve or deny them in their own app. Needs the latest Hermes HQ add-on on your gateway.")
+                    Text("Off, these chats still show in Sessions without alerting. Approve or deny them in their own app. Needs the latest HQ add-on on your gateway.")
                 } }
             }
 

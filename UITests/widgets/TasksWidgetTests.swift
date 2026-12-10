@@ -29,8 +29,8 @@ extension TileWidgetTests {
         let search = springboard.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 8))
         search.tap()
-        search.typeText("Hermes HQ")
-        springboard.cells["Hermes HQ"].firstMatch.tap()
+        search.typeText("HQ")
+        springboard.cells["HQ"].firstMatch.tap()
         sleep(3)
         shot("g-00")
         dump("g-00", springboard)
@@ -389,13 +389,13 @@ extension TileWidgetTests {
         sleep(3)
         shot("l-04-add-sheet")
         dump("l-04-add-sheet", springboard)
-        let hq = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Hermes HQ'")).firstMatch
+        let hq = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'HQ'")).firstMatch
         if !hq.exists { springboard.swipeUp(); sleep(2) }
         if hq.exists { hq.tap(); sleep(3) }
         shot("l-05-hermes")
         dump("l-05-hermes", springboard)
         let placed = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Waiting' OR label CONTAINS 'Tasks,'")).count
-        let sizes = springboard.buttons.matching(identifier: "Hermes HQ, Tasks")
+        let sizes = springboard.buttons.matching(identifier: "HQ, Tasks")
         if sizes.count >= 2 {
             for i in 0..<2 { sizes.element(boundBy: i).tap(); sleep(2) }
         }
@@ -407,7 +407,7 @@ extension TileWidgetTests {
         if inline.waitForExistence(timeout: 4) {
             inline.tap(); sleep(3)
             dump("l-07-inline-sheet", springboard)
-            let cell = springboard.cells["Hermes HQ, Tasks, Top Widget"].firstMatch
+            let cell = springboard.cells["HQ, Tasks, Top Widget"].firstMatch
             for _ in 0..<3 where !(cell.exists && cell.isHittable) { springboard.swipeUp(); sleep(1) }
             if cell.exists { cell.tap(); sleep(2) }
             dump("l-08-inline-hermes", springboard)
@@ -462,7 +462,7 @@ extension TileWidgetTests {
         let inline = springboard.buttons["inline-widget-reticle-view"].firstMatch
         if inline.waitForExistence(timeout: 4) {
             inline.tap(); sleep(3)
-            let cell = springboard.cells["Hermes HQ, Tasks, Top Widget"].firstMatch
+            let cell = springboard.cells["HQ, Tasks, Top Widget"].firstMatch
             for _ in 0..<3 where !(cell.exists && cell.isHittable) { springboard.swipeUp(); sleep(1) }
             if cell.exists { cell.tap(); sleep(2) }
             if springboard.buttons["OK"].exists { springboard.buttons["OK"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); sleep(1) }

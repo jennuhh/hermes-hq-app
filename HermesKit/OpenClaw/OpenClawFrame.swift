@@ -203,7 +203,7 @@ nonisolated enum OpenClawFrame {
 
         var clientObj: [String: JSONValue] = [
             "id": .string(credentials.clientId),
-            "displayName": .string("Hermes HQ"),
+            "displayName": .string("HQ"),
             "version": .string(appVersion.isEmpty ? "1.0.0" : appVersion),
             "platform": .string(platform),
             "mode": .string(clientMode),

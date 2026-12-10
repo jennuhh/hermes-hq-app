@@ -38,19 +38,19 @@ final class ShareEndToEndTests: XCTestCase {
     private static let link = "https://example.com/articles/quiet-mornings?id=7"
 
     private enum Words {
-        static let signedOut = "Open Hermes HQ and sign in to your gateway, then share again."
-        static let needsApp = "Open Hermes HQ once to finish updating, then share again."
-        static let noRoster = "Open Hermes HQ once so your bots appear here, then share again."
-        static let sessionEnded = "Your gateway ended this iPhone’s session. Open Hermes HQ to sign in again."
-        static let otherAccount = "Hermes HQ switched gateways. Open Hermes HQ so your bots appear here, then share again."
+        static let signedOut = "Open HQ and sign in to your gateway, then share again."
+        static let needsApp = "Open HQ once to finish updating, then share again."
+        static let noRoster = "Open HQ once so your bots appear here, then share again."
+        static let sessionEnded = "Your gateway ended this iPhone’s session. Open HQ to sign in again."
+        static let otherAccount = "HQ switched gateways. Open HQ so your bots appear here, then share again."
         static let locked = "Unlock your iPhone to share."
-        static let keychain = "Hermes HQ couldn’t read your sign-in. Open Hermes HQ, then share again."
+        static let keychain = "HQ couldn’t read your sign-in. Open HQ, then share again."
         static let tailscaleOff = "Turn on Tailscale to reach the computer running Hermes."
         static let busy = "Your gateway is busy. Try again in a minute."
-        static let unconfirmed = "Hermes HQ couldn’t confirm the share arrived. Check the chat before sending again."
+        static let unconfirmed = "HQ couldn’t confirm the share arrived. Check the chat before sending again."
         static let privacy = "Sent without location or camera details"
         static let question = "What do you see in this image?"
-        static let noChat = "Open this bot in Hermes HQ first"
+        static let noChat = "Open this bot in HQ first"
         static let firstTenPhotos = "Only the first 10 photos are sent."
     }
 
@@ -105,7 +105,7 @@ final class ShareEndToEndTests: XCTestCase {
         openSheet([["text": "A sentence worth keeping."]])
         XCTAssertTrue(el("share.text").waitForExistence(timeout: 30), "shared text has its row")
         XCTAssertTrue(el("share.text").label.contains("A sentence worth keeping."))
-        XCTAssertTrue(host.navigationBars["Hermes HQ"].exists || host.staticTexts["Hermes HQ"].exists, "the sheet is titled Hermes HQ")
+        XCTAssertTrue(host.navigationBars["HQ"].exists || host.staticTexts["HQ"].exists, "the sheet is titled HQ")
         XCTAssertTrue(el("share.bot.ivy").exists && el("share.bot.default").exists, "both bots are offered")
         shot("share-01-text")
         cancelSheet()
@@ -151,9 +151,9 @@ final class ShareEndToEndTests: XCTestCase {
             [["group": (1...count).map { file(String(format: "p%02d.jpg", $0)) }]]
         }
         present(selection(10))
-        guard let choice = target(wait: 12) else { return XCTFail("a selection of ten photos is offered Hermes HQ") }
+        guard let choice = target(wait: 12) else { return XCTFail("a selection of ten photos is offered HQ") }
         choice.tap()
-        XCTAssertTrue(el("share.cancel").waitForExistence(timeout: 40), "the Hermes HQ sheet opens")
+        XCTAssertTrue(el("share.cancel").waitForExistence(timeout: 40), "the HQ sheet opens")
         XCTAssertTrue(waitUntil(timeout: 90) { self.count("share.photo") == 10 }, "a selection of ten, ten thumbnails (\(count("share.photo")))")
         cancelSheet()
 
@@ -164,15 +164,15 @@ final class ShareEndToEndTests: XCTestCase {
         // for; and when the sheet does open, it reads ten, never the eleventh, and says so.
         present(selection(11))
         if let choice = target(wait: 12, beforeMore: { self.shot("share-01-eleven-photos-share-sheet") }) {
-            note("iOS offers Hermes HQ for a selection of eleven photos")
+            note("iOS offers HQ for a selection of eleven photos")
             choice.tap()
-            XCTAssertTrue(el("share.cancel").waitForExistence(timeout: 40), "the Hermes HQ sheet opens")
+            XCTAssertTrue(el("share.cancel").waitForExistence(timeout: 40), "the HQ sheet opens")
             XCTAssertTrue(waitUntil(timeout: 90) { self.count("share.photo") == 10 }, "ten thumbnails (\(count("share.photo")))")
             XCTAssertEqual(el("share.over-cap").label, Words.firstTenPhotos)
             shot("share-01-eleven-photos-selection-read-as-ten")
             cancelSheet()
         } else {
-            note("iOS does not offer Hermes HQ for a selection of eleven photos")
+            note("iOS does not offer HQ for a selection of eleven photos")
             // No app is named here that the rule itself may filter out (Reminders is not offered for eleven photos
             // either): the system sheet is up and has filled in, so not finding Hermes HQ in it is a real answer.
             XCTAssertTrue(systemSheetFilledIn(), "the system share sheet had filled in\n" + String(host.debugDescription.prefix(4000)))
@@ -190,14 +190,14 @@ final class ShareEndToEndTests: XCTestCase {
         app.terminate()
         present((1...11).map { file(String(format: "p%02d.jpg", $0)) })
         guard let choice = target(wait: 12) else {
-            note("iOS does not offer Hermes HQ for eleven photo files")
+            note("iOS does not offer HQ for eleven photo files")
             XCTAssertTrue(systemSheetFilledIn(), "the system share sheet had filled in\n" + String(host.debugDescription.prefix(4000)))
             XCTAssertTrue(extensionLedger().isEmpty, "nothing was sent by looking")
-            throw XCTSkip("iOS kept to the activation rule (ten photos) and did not offer Hermes HQ for eleven; the read-as-ten cap is covered by ShareItemLoaderTests.theEleventhPhotoIsNeverRead")
+            throw XCTSkip("iOS kept to the activation rule (ten photos) and did not offer HQ for eleven; the read-as-ten cap is covered by ShareItemLoaderTests.theEleventhPhotoIsNeverRead")
         }
-        note("iOS offers Hermes HQ for eleven photo files")
+        note("iOS offers HQ for eleven photo files")
         choice.tap()
-        XCTAssertTrue(el("share.cancel").waitForExistence(timeout: 40), "the Hermes HQ sheet opens")
+        XCTAssertTrue(el("share.cancel").waitForExistence(timeout: 40), "the HQ sheet opens")
         XCTAssertTrue(waitUntil(timeout: 90) { self.count("share.photo") == 10 }, "ten thumbnails (\(count("share.photo")))")
         RunLoop.current.run(until: Date().addingTimeInterval(4))
         XCTAssertEqual(count("share.photo"), 10, "the eleventh photo is not read")
@@ -302,7 +302,7 @@ final class ShareEndToEndTests: XCTestCase {
         openSheet([file("clip-gps.mov"), file("broken.mov")])
         XCTAssertTrue(waitUntil(timeout: 90) { self.el("share.file").exists && self.el("share.unreadable").exists }, "one row each")
         XCTAssertTrue(el("share.file").label.contains("clip-gps"), el("share.file").label)
-        XCTAssertEqual(el("share.unreadable").label, "Hermes HQ couldn’t read “broken.mov”.")
+        XCTAssertEqual(el("share.unreadable").label, "HQ couldn’t read “broken.mov”.")
         choose("ivy")
         type("A clip for you")
         shot("share-04-video-and-unreadable")
@@ -739,7 +739,7 @@ final class ShareEndToEndTests: XCTestCase {
         expectSent(to: "Ivy")
         XCTAssertEqual(json("last-sent.json")?["session"] as? String, Self.ivyStored, "the share left its note")
         app.activate()
-        XCTAssertTrue(waitUntil(timeout: 20) { self.json("last-sent.json") == nil }, "the note is taken when Hermes HQ comes forward")
+        XCTAssertTrue(waitUntil(timeout: 20) { self.json("last-sent.json") == nil }, "the note is taken when HQ comes forward")
         RunLoop.current.run(until: Date().addingTimeInterval(3))
         XCTAssertTrue(name.exists, "the form is still up")
         XCTAssertEqual(name.value as? String, "Notes 7", "with what was typed in it")
@@ -872,7 +872,7 @@ final class ShareEndToEndTests: XCTestCase {
         share.tap()
         host = safari
         hostIsProbe = false
-        let choice = try XCTUnwrap(target(wait: 12), "Safari's share sheet offers Hermes HQ")
+        let choice = try XCTUnwrap(target(wait: 12), "Safari's share sheet offers HQ")
         choice.tap()
         XCTAssertTrue(el("share.link").waitForExistence(timeout: 40), "the page arrives as a link")
         choose("ivy")
@@ -900,7 +900,7 @@ final class ShareEndToEndTests: XCTestCase {
         share.tap()
         host = photos
         hostIsProbe = false
-        let choice = try XCTUnwrap(target(wait: 12), "Photos' share sheet offers Hermes HQ")
+        let choice = try XCTUnwrap(target(wait: 12), "Photos' share sheet offers HQ")
         choice.tap()
         XCTAssertTrue(waitUntil(timeout: 60) { self.count("share.photo") == 1 }, "the photo arrives")
         choose("ivy")
@@ -1142,7 +1142,7 @@ final class ShareEndToEndTests: XCTestCase {
 
     /// "Hermes HQ" among the share sheet's apps: in the row (scrolled if need be), else under More. nil: not offered.
     @MainActor private func target(wait: TimeInterval, beforeMore: (() -> Void)? = nil) -> XCUIElement? {
-        let named = NSPredicate(format: "label == 'Hermes HQ'")
+        let named = NSPredicate(format: "label == 'HQ'")
         let cell = host.cells.matching(named).firstMatch
         let any = host.descendants(matching: .any).matching(named).firstMatch
         // The system sheet is up once it shows cells.
@@ -1170,7 +1170,7 @@ final class ShareEndToEndTests: XCTestCase {
             more.tap()
             // The full list fills in a moment after it opens: an empty list is no answer yet. Hermes HQ itself, or any
             // app iOS offers for this kind of share, says it has (Reminders for text and links, Preview for pictures).
-            let filled = host.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", ["Hermes HQ", "Reminders", "Preview"])).firstMatch
+            let filled = host.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", ["HQ", "Reminders", "Preview"])).firstMatch
             _ = filled.waitForExistence(timeout: 20)
             guard any.waitForExistence(timeout: 8) else { return nil }
         }
@@ -1191,11 +1191,11 @@ final class ShareEndToEndTests: XCTestCase {
         present(items)
         guard let choice = target(wait: 12) else {
             shot("zz-not-offered-\(items.count)")
-            XCTFail("the share sheet offers Hermes HQ\n" + String(host.debugDescription.prefix(6000)), file: file, line: line)
+            XCTFail("the share sheet offers HQ\n" + String(host.debugDescription.prefix(6000)), file: file, line: line)
             return
         }
         choice.tap()
-        XCTAssertTrue(el("share.cancel").waitForExistence(timeout: 40), "the Hermes HQ sheet opens", file: file, line: line)
+        XCTAssertTrue(el("share.cancel").waitForExistence(timeout: 40), "the HQ sheet opens", file: file, line: line)
     }
 
     @MainActor private func cancelSheet() {

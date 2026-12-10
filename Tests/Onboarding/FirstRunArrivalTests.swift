@@ -268,7 +268,7 @@ import Testing
 
     @Test func theNotesStartIsTheRealNote() {
         let excerpt = A.excerpt(OnboardingCopy.hermesConnectPrompt)
-        #expect(excerpt.hasPrefix("“Please connect this computer to Hermes HQ"))
+        #expect(excerpt.hasPrefix("“Please connect this computer to HQ"))
         #expect(excerpt.hasSuffix("…”"))
         #expect(!excerpt.contains("sign in"), "cut before “and sign in”")
         let tailnet = A.excerpt(OnboardingCopy.Tailnet.prompt)
@@ -318,7 +318,7 @@ import Testing
 
     @Test func theCardAndTheStarters() {
         #expect(A.pingTitle == "Get a Ping When It’s Done")
-        #expect(A.pingBody.hasPrefix("Hermes HQ can tell you the moment Hermes finishes or needs you."))
+        #expect(A.pingBody.hasPrefix("HQ can tell you the moment Hermes finishes or needs you."))
         #expect(A.pingBody.hasSuffix(" asks next."))
         #expect(A.pingOn == "Turn On")
         #expect(A.starters == ["What can you do for me?", "What are you working on?", "Show me around"])

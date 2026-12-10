@@ -175,7 +175,7 @@ private struct PhoneNewCallView: View {
                         VStack(alignment: .leading, spacing: dp(8)) {
                             Text("Connect samplehost in Settings › Voice & Calls › Phone Calls (Beta) to place calls.")
                                 .font(Font.hq(.headline))
-                            Text("Paste your samplehost API key there, then use Create Voice Connection and Create Assistant so Hermes HQ sets up a Voice API (Call Control) application and voice assistant for your samplehost number.")
+                            Text("Paste your samplehost API key there, then use Create Voice Connection and Create Assistant so HQ sets up a Voice API (Call Control) application and voice assistant for your samplehost number.")
                                 .font(Font.hq(.footnote))
                                 .foregroundStyle(Color.hqLabel2)
                         }

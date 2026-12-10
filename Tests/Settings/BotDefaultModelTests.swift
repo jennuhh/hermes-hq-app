@@ -184,7 +184,7 @@ private func modelSets(_ gateway: ModelGateway) -> [(query: [URLQueryItem], body
             #expect(error.reason == "Your gateway didn’t accept the change.")
         }
         do { try await store.setDefaultModel(name: "ivy", display: "Ivy", provider: "a", model: "b"); Issue.record("offline") } catch let error as BotWriteError {
-            #expect(error.reason == "Hermes HQ can’t reach your gateway right now. Try again when it’s back.")
+            #expect(error.reason == "HQ can’t reach your gateway right now. Try again when it’s back.")
         }
         #expect(store.profile(named: "ivy")?.model == "hermes-4")
         #expect(store.editing.modelWrites.isEmpty)

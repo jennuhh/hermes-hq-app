@@ -536,7 +536,7 @@ nonisolated enum PhoneAlert: Equatable, Sendable {
             content.interruptionLevel = .timeSensitive
         case let .stillGoing(account, session, profile, call):
             content.title = "Phone Call"
-            content.body = "Your call is still going. Open Hermes HQ to follow it and answer questions."
+            content.body = "Your call is still going. Open HQ to follow it and answer questions."
             content.userInfo = [alertKey: call, "account": account, "session": session, "profile": profile ?? ""]
         }
         return content

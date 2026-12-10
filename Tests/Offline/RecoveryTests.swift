@@ -562,7 +562,7 @@ extension ReconnectShareTests {
         #expect(largest.pointSize == cap.pointSize)
         #expect(ConnectionBanner.BannerView.font(at: .large).pointSize < cap.pointSize, "below the cap it follows the text size")
         let banner = ConnectionBanner.BannerView()
-        let longest = "Can’t reach the computer running Hermes. Check your network or VPN connection. Hermes HQ keeps trying."
+        let longest = "Can’t reach the computer running Hermes. Check your network or VPN connection. HQ keeps trying."
         banner.fill(longest)
         let width: CGFloat = 378
         let height = banner.height(for: width)

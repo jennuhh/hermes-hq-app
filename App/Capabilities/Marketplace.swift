@@ -863,7 +863,7 @@ struct MarketplaceView: View {
             // One small button a card: it asks first (a skill's Install does too), then installs on the plugin's page.
             let from = entry.isOfficial ? "It comes from Nous. " : "It comes from \(entry.maintainer), listed in the Hermes Marketplace. "
             let words = entry.fromHQ   // [hq-plugins] not Nous's to check
-                ? "It comes from Hermes HQ and is not in the Hermes Marketplace. Hermes installs the newest version from Hermes HQ’s repository."
+                ? "It comes from HQ and is not in the Hermes Marketplace. Hermes installs the newest version from HQ’s repository."
                 : from + "Hermes installs the exact version Nous checked."
             TextPrompt.confirmPlain(title: "Install \(entry.title) for \(model.botName)?",
                                     message: words,
@@ -1182,7 +1182,7 @@ struct MarketplaceView: View {
                 ForEach(ours) { entry in
                     PluginCatalogRow(entry: entry, installed: model.installedPlugin(for: entry) != nil) { openPlugin(entry) }
                 }
-            } header: { HQSectionLabel { Text("From Hermes HQ") } } footer: { HQSectionFooter {
+            } header: { HQSectionLabel { Text("From HQ") } } footer: { HQSectionFooter {
                 Text(PluginCatalogEntry.hermesHQFooter)
             } }
         }
@@ -1191,7 +1191,7 @@ struct MarketplaceView: View {
     @ViewBuilder private var gridFromHQ: some View {
         let ours = hqEntries
         if !ours.isEmpty {
-            gridSection("From Hermes HQ", about: PluginCatalogEntry.hermesHQFooter) { cards { ForEach(ours) { pluginCard($0) } } }
+            gridSection("From HQ", about: PluginCatalogEntry.hermesHQFooter) { cards { ForEach(ours) { pluginCard($0) } } }
         }
     }
 

@@ -136,7 +136,7 @@ nonisolated struct TalkLoopState: Sendable, Equatable {
 nonisolated enum TalkLoop {
     static let meterFailure = "The microphone isn’t giving a level, so %@ can’t tell when you stop talking."
 
-    static func reduce(_ state: inout TalkLoopState, _ input: TalkLoopInput, now: TimeInterval, app: String = "Hermes HQ") -> [TalkLoopEffect] {
+    static func reduce(_ state: inout TalkLoopState, _ input: TalkLoopInput, now: TimeInterval, app: String = "HQ") -> [TalkLoopEffect] {
         guard !state.ended else {
             // A take or an utterance that arrives after the end is only cleaned up.
             switch input {

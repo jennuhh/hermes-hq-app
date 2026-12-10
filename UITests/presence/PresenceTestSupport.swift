@@ -8,7 +8,7 @@ class PresenceUITestCase: XCTestCase {
     var account: FixtureAccount!
     var app: XCUIApplication!
 
-    static let installTitle = "Install the Hermes HQ browser add-on on this Hermes."
+    static let installTitle = "Install the HQ browser add-on on this Hermes."
     static let installPrefix = "Please install Hermes HQ's browser plugin"
     /// `HQN_UI_DARK=1` (scripts/e2e-presence.sh with HQN_PRESENCE_DARK=1): the whole run in dark appearance, and every
     /// screenshot named "-dark". The appearance is set before the app launches (switching it under a running app did

@@ -160,7 +160,7 @@ final class ProvidersModel {
     /// Adds an API key to a provider's credential pool. Returns an error message on failure, or nil on success.
     func addPoolKey(providerId: String, apiKey: String, label: String?) async -> String? {
         guard !readOnly else { return BotWriteError.readOnlyReason }
-        guard let api else { return "Hermes HQ can’t reach your gateway right now. Try again when it’s back." }
+        guard let api else { return "HQ can’t reach your gateway right now. Try again when it’s back." }
         let key = CredentialPoolSupport.poolKey(for: providerId)
         do {
             _ = try await api.addCredentialPoolKey(provider: key, apiKey: apiKey, label: label)
@@ -785,7 +785,7 @@ private struct ProviderSelectBar: View {
         let renamed = row.endpoint == nil && model.prefs.providerName(row.id) != nil
         let message = row.endpoint != nil
             ? "Saved on \(HostWord.phrase), so the Hermes desktop app shows it too."
-            : "Shown in Hermes HQ on all your devices. Hermes itself keeps calling it \(row.originalName)."
+            : "Shown in HQ on all your devices. Hermes itself keeps calling it \(row.originalName)."
         TextPrompt.present(title: "Rename Provider", message: message, text: current, placeholder: row.originalName, action: "Rename",
                            maxLength: 60, requireChange: true, identifier: "provider.rename-field", selectText: true,
                            secondary: renamed ? ("Reset to Original", {
@@ -821,7 +821,7 @@ private struct ProviderSelectBar: View {
     static func renameModel(_ id: String, provider: ManagedProvider, model: ProvidersModel, router: SettingsRouter) {
         let original = ModelNames.builtInModelName(id)
         let own = model.prefs.modelName(provider: provider.id, model: id)
-        TextPrompt.present(title: "Rename Model", message: "The model’s ID stays \(id). Only Hermes HQ shows the new name.",
+        TextPrompt.present(title: "Rename Model", message: "The model’s ID stays \(id). Only HQ shows the new name.",
                            text: own ?? original, placeholder: original, action: "Rename", maxLength: 80, requireChange: true,
                            identifier: "provider-model.rename-field", selectText: true,
                            secondary: own != nil ? ("Reset to Original", {
@@ -1074,7 +1074,7 @@ struct ProviderPageView: View {
     private func addModel(_ row: ManagedProvider) {
         let message = row.endpoint != nil
             ? "Type the model’s ID as the service spells it. It’s saved with this provider on \(HostWord.phrase)."
-            : "Type the model’s ID as \(row.name(prefs)) spells it. Hermes HQ offers it in the model menus."
+            : "Type the model’s ID as \(row.name(prefs)) spells it. HQ offers it in the model menus."
         TextPrompt.present(title: "Add Model", message: message, placeholder: "Model ID", action: "Add", maxLength: 200,
                            identifier: "provider-models.add-field", autocapitalization: .none, autocorrection: .no,
                            from: router.presenter) { typed in
@@ -1217,7 +1217,7 @@ struct ProviderPageView: View {
             } header: { HQSectionLabel {
                 Text(row.keys.count == 1 ? "Key" : "Keys")
             } } footer: { HQSectionFooter {
-                Text("Saved on \(HostWord.phrase), never in Hermes HQ.")
+                Text("Saved on \(HostWord.phrase), never in HQ.")
             } }
         }
         if let account = row.account, !ProviderAccountsSection.shouldShow(for: row, model: model) {

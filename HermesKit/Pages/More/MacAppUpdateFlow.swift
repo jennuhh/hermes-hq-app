@@ -168,9 +168,9 @@ enum MacAppUpdateWords {
     static func upToDate(reason: Int?, current: String, latest: String?) -> String {
         switch reason {
         case 2: "This copy (\(current)) is newer than the website’s\(latest.map { " (\($0))" } ?? "")."
-        case 3: "\(latest.map { "Hermes HQ \($0)" } ?? "The newest Hermes HQ") needs a newer version of macOS."
-        case 4: "\(latest.map { "Hermes HQ \($0)" } ?? "The newest Hermes HQ") doesn’t run on this version of macOS yet."
-        case 5: "The newest Hermes HQ needs a Mac with Apple silicon."
+        case 3: "\(latest.map { "HQ \($0)" } ?? "The newest HQ") needs a newer version of macOS."
+        case 4: "\(latest.map { "HQ \($0)" } ?? "The newest HQ") doesn’t run on this version of macOS yet."
+        case 5: "The newest HQ needs a Mac with Apple silicon."
         default: "\(current) is the newest version."
         }
     }
@@ -189,25 +189,25 @@ enum MacAppUpdateWords {
         case 1000, 1002, 1004:
             return ("Couldn’t Read the Update List", "The website’s list of updates couldn’t be read. Try again in a moment.")
         case 1003:
-            return ("Move Hermes HQ to Applications First", "Hermes HQ is running from the disk image. Drag it to Applications, open it from there, then update.")
+            return ("Move HQ to Applications First", "HQ is running from the disk image. Drag it to Applications, open it from there, then update.")
         case 1005:
-            return ("Move Hermes HQ to Applications First", "macOS is running this copy from a temporary place. Move Hermes HQ to Applications, open it again, then update.")
+            return ("Move HQ to Applications First", "macOS is running this copy from a temporary place. Move HQ to Applications, open it again, then update.")
         case 2001:
             return ("The Download Stopped", "The update didn’t download all the way. Check the connection, then try again.")
         case 3000:
             return ("Couldn’t Open the Update", "The download was damaged. Try again: it downloads fresh.")
         case 3001, 3002, 1, 2:
-            return ("The Update Wasn’t Signed Right", "Hermes HQ didn’t install it, to keep this Mac safe. Download the newest copy from gethermeshq.com instead.")
+            return ("The Update Wasn’t Signed Right", "HQ didn’t install it, to keep this Mac safe. Download the newest copy from gethermeshq.com instead.")
         case 4000, 4005, 4012:
-            return ("Couldn’t Install the Update", "macOS didn’t let the update replace Hermes HQ. Download the newest copy from gethermeshq.com and drag it to Applications.")
+            return ("Couldn’t Install the Update", "macOS didn’t let the update replace HQ. Download the newest copy from gethermeshq.com and drag it to Applications.")
         case 4001:
             return ("Installing Needs Your Password", "The update was stopped when the password was asked for. Try again and enter your Mac’s password.")
         case 4004:
-            return ("Hermes HQ Didn’t Reopen", "The update installed, but Hermes HQ didn’t open again by itself. Open it from Applications.")
+            return ("HQ Didn’t Reopen", "The update installed, but HQ didn’t open again by itself. Open it from Applications.")
         case 4007:
-            return ("Update Cancelled", "Nothing changed. Hermes HQ stays on this version.")
+            return ("Update Cancelled", "Nothing changed. HQ stays on this version.")
         case 4008:
-            return ("Update Waits for Your Password", "It installs the next time you quit Hermes HQ and enter your password.")
+            return ("Update Waits for Your Password", "It installs the next time you quit HQ and enter your password.")
         case 4002, 4003, 4010:
             return ("The Installer Didn’t Start", "Try again. If it keeps happening, download the newest copy from gethermeshq.com.")
         default:

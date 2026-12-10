@@ -7,15 +7,15 @@ import Testing
 @Suite struct OfflineCopyTests {
     @Test func everyReasonHasItsWords() {
         let rows: [(String, String, String)] = [
-            ("tailscale-off", "Turn On Tailscale", "Turn on Tailscale to reach the computer running Hermes. Hermes HQ reconnects as soon as it’s on."),
-            ("timeout", "Hermes Isn’t Answering", "The computer running Hermes may be asleep or on another network. Hermes HQ keeps trying."),
-            ("tls", "Can’t Verify Hermes", "iPhone doesn’t trust the HTTPS certificate of the computer running Hermes. Hermes HQ keeps trying; if this continues, sign in with a trusted address."),
-            ("gateway-outdated", "Update Hermes", "The computer running Hermes has a version of Hermes that’s too old for Hermes HQ. Update Hermes there; Hermes HQ keeps trying."),
-            ("rate-limited", "Hermes Is Busy", "It is limiting sign-ins right now. Hermes HQ will try again shortly."),
-            ("host-rejected", "Hermes Isn’t Accepting This Address", "Hermes no longer accepts connections at the saved address. On the computer running Hermes, check HERMES_DASHBOARD_PUBLIC_URL in ~/.hermes/.env; Hermes HQ keeps trying."),
-            ("not-hermes", "Can’t Reach Hermes", "The saved address answered, but not as Hermes. Hermes HQ keeps trying; check the computer running Hermes, or sign in with its current address."),
-            ("keychain-locked", "Unlock Your iPhone", "Your saved sign-in is protected until iPhone is unlocked. Hermes HQ reconnects as soon as it is."),
-            ("keychain-unavailable", "Can’t Open Your Saved Sign-In", "iPhone couldn’t open it just now. Hermes HQ keeps trying. Your local drafts are being kept."),
+            ("tailscale-off", "Turn On Tailscale", "Turn on Tailscale to reach the computer running Hermes. HQ reconnects as soon as it’s on."),
+            ("timeout", "Hermes Isn’t Answering", "The computer running Hermes may be asleep or on another network. HQ keeps trying."),
+            ("tls", "Can’t Verify Hermes", "iPhone doesn’t trust the HTTPS certificate of the computer running Hermes. HQ keeps trying; if this continues, sign in with a trusted address."),
+            ("gateway-outdated", "Update Hermes", "The computer running Hermes has a version of Hermes that’s too old for HQ. Update Hermes there; HQ keeps trying."),
+            ("rate-limited", "Hermes Is Busy", "It is limiting sign-ins right now. HQ will try again shortly."),
+            ("host-rejected", "Hermes Isn’t Accepting This Address", "Hermes no longer accepts connections at the saved address. On the computer running Hermes, check HERMES_DASHBOARD_PUBLIC_URL in ~/.hermes/.env; HQ keeps trying."),
+            ("not-hermes", "Can’t Reach Hermes", "The saved address answered, but not as Hermes. HQ keeps trying; check the computer running Hermes, or sign in with its current address."),
+            ("keychain-locked", "Unlock Your iPhone", "Your saved sign-in is protected until iPhone is unlocked. HQ reconnects as soon as it is."),
+            ("keychain-unavailable", "Can’t Open Your Saved Sign-In", "iPhone couldn’t open it just now. HQ keeps trying. Your local drafts are being kept."),
             ("keychain-unreadable", "Can’t Read Your Saved Sign-In", "Sign in again to continue. Drafts on this iPhone are kept aside, not moved to the account you sign in with."),
         ]
         for (reason, title, recovery) in rows {
@@ -43,7 +43,7 @@ import Testing
         for reason in ["unreachable", "unavailable", "gateway-error", "something-new", ""] {
             let known = OfflineCopy.screen(reason: reason, hasAddress: true)
             #expect(known.title == "Can’t Reach Hermes")
-            #expect(known.recovery == "The computer running Hermes may be asleep or on another network. Hermes HQ keeps trying.")
+            #expect(known.recovery == "The computer running Hermes may be asleep or on another network. HQ keeps trying.")
             let unknown = OfflineCopy.screen(reason: reason, hasAddress: false)
             #expect(unknown.title == "Can’t Reach Hermes")
             #expect(unknown.recovery == "Tap Try Again to recover your saved connection before changing sign-in. Your local drafts are being kept.")
@@ -57,7 +57,7 @@ import Testing
         for hasAddress in [true, false] {
             let screen = OfflineCopy.screen(reason: GatewayFailure.offline.code, hasAddress: hasAddress)
             #expect(screen.title == "You’re Offline")
-            #expect(screen.recovery == "iPhone isn’t connected to the internet. Hermes HQ reconnects as soon as it is.")
+            #expect(screen.recovery == "iPhone isn’t connected to the internet. HQ reconnects as soon as it is.")
         }
         let model = OfflineScreenModel()
         model.reason = GatewayFailure.offline.code

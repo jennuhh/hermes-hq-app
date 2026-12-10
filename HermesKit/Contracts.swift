@@ -413,7 +413,7 @@ nonisolated struct SessionPRStatus: Hashable, Sendable {
         switch unknownReason {
         case .checking: return "Checking pull request status…"
         case .unavailable: return "Couldn’t reach the gateway to check pull request status."
-        case .unsupported: return "Pull request tracking requires the Hermes HQ add-on on this gateway."
+        case .unsupported: return "Pull request tracking requires the HQ add-on on this gateway."
         case .unmatched, nil: return "No linked repository matched this chat’s branch."
         }
     }

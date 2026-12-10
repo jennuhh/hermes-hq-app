@@ -207,7 +207,7 @@ private func home(_ id: String, _ name: String) -> JSONValue { .object(["id": .s
         #expect(only.title == "Sign out of Home Mac?")
         #expect(only.message == "Its drafts on this \(device) are deleted. Your bots and chats stay on Home Mac. You can sign in again any time.")
         let two = SignOutWords.signOut(name: "Studio", next: "Mac Mini", unsent: 2, recordings: 3)
-        #expect(two.message == "Studio leaves this list and Hermes HQ switches to Mac Mini. Its drafts, 2 unsent messages and "
+        #expect(two.message == "Studio leaves this list and HQ switches to Mac Mini. Its drafts, 2 unsent messages and "
                 + "3 voice recordings on this \(device) are deleted. Your bots and chats stay on Studio. You can sign in again any time.")
         #expect(SignOutWords.remove(accountName: "qa", unsent: 0, recordings: 0)
                 == "qa is signed out of this gateway on this \(device), and its drafts here are deleted. You can add it again.")

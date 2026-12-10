@@ -16,7 +16,7 @@ nonisolated enum OfflineNotices {
     static let notNow = "Not Now"
 
     static let tooLargeTitle = "Message too large"
-    static let tooLargeMessage = "Your gateway sent a message larger than 64 MB, which Hermes HQ on \(DeviceWord.name) can’t receive. "
+    static let tooLargeMessage = "Your gateway sent a message larger than 64 MB, which HQ on \(DeviceWord.name) can’t receive. "
         + "It was skipped; open this chat on \(HostWord.phrase) to see it."
     static let ok = "OK"
 }

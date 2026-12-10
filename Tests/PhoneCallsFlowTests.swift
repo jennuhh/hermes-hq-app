@@ -554,7 +554,7 @@ extension PhoneCallsTests {
         XCTAssertEqual(content.body, "The assistant on your call asks: Window or aisle?")
         XCTAssertEqual(content.userInfo[PhoneAlerts.alertKey] as? String, Self.callID)
         XCTAssertEqual(PhoneAlerts.content(.stillGoing(account: "a", session: "s1", profile: nil, call: "c")).body,
-                       "Your call is still going. Open Hermes HQ to follow it and answer questions.")
+                       "Your call is still going. Open HQ to follow it and answer questions.")
         _ = await calls.endAll()
     }
 

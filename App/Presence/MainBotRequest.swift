@@ -13,9 +13,9 @@ import UIKit
     }
 
     /// What the bubble and the queue row say (QUEUE_TITLE).
-    nonisolated static let browserTitle = "Install the Hermes HQ browser add-on on this Hermes."
+    nonisolated static let browserTitle = "Install the HQ browser add-on on this Hermes."
     /// The same for Watch Browser's offer to update an add-on too old for popups.
-    nonisolated static let browserUpdateTitle = "Update the Hermes HQ browser add-on on this Hermes."
+    nonisolated static let browserUpdateTitle = "Update the HQ browser add-on on this Hermes."
 
     // The web's words, one per way it can fail.
     nonisolated static let noMainBot = "Couldn’t find the main bot on \(HostWord.phrase). Open Bots and try again."

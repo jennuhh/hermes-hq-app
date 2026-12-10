@@ -23,7 +23,7 @@ final class OfflineEndToEndTests: XCTestCase {
     /// following the system live is checked without XCTest by scripts/offline-appearance-check.sh.
     var darkSession = false
 
-    static let storageSentence = "Hermes HQ couldn’t switch this iPhone’s saved app data to this account. Your drafts are kept. "
+    static let storageSentence = "HQ couldn’t switch this iPhone’s saved app data to this account. Your drafts are kept. "
         + "If iPhone storage is almost full, free up some space, then try again."
     /// Every sentence the reconnect notice may say (`ReconnectNotice`); anything else on the banner is a bug.
     static let bannerSentences: Set<String> = [
@@ -35,12 +35,12 @@ final class OfflineEndToEndTests: XCTestCase {
         "Can’t reach the computer running Hermes. Check your network or VPN connection. Reconnecting…",
         "Can’t connect to the computer running Hermes right now. Reconnecting…",
         // The header says Offline (never connected in this run, or two minutes of trying).
-        "The computer running Hermes is out of reach. Hermes HQ keeps trying.",
-        "Turn on Tailscale to reach the computer running Hermes. Hermes HQ keeps trying.",
-        "The computer running Hermes is slow to answer. Hermes HQ keeps trying.",
-        "The computer running Hermes is busy. Hermes HQ keeps trying.",
-        "Can’t reach the computer running Hermes. Check your network or VPN connection. Hermes HQ keeps trying.",
-        "Can’t connect to the computer running Hermes right now. Hermes HQ keeps trying.",
+        "The computer running Hermes is out of reach. HQ keeps trying.",
+        "Turn on Tailscale to reach the computer running Hermes. HQ keeps trying.",
+        "The computer running Hermes is slow to answer. HQ keeps trying.",
+        "The computer running Hermes is busy. HQ keeps trying.",
+        "Can’t reach the computer running Hermes. Check your network or VPN connection. HQ keeps trying.",
+        "Can’t connect to the computer running Hermes right now. HQ keeps trying.",
     ]
 
     override func setUpWithError() throws {
@@ -111,7 +111,7 @@ final class OfflineEndToEndTests: XCTestCase {
         relaunch(["-HQDebugResetCaches", "YES"])
         XCTAssertTrue(el("offline.title").waitForExistence(timeout: 15), "the offline screen")
         XCTAssertEqual(el("offline.title").label, "Can’t Reach Hermes")
-        XCTAssertEqual(el("offline.recovery").label, "The computer running Hermes may be asleep or on another network. Hermes HQ keeps trying.")
+        XCTAssertEqual(el("offline.recovery").label, "The computer running Hermes may be asleep or on another network. HQ keeps trying.")
         let card = el("offline.card").label
         let host = URL(string: account.url).map { "\($0.host ?? ""):\($0.port ?? 0)" } ?? ""
         XCTAssertTrue(card.contains(host), "the card names the gateway (\(host)): \(card)")
@@ -187,7 +187,7 @@ final class OfflineEndToEndTests: XCTestCase {
             // Hermes turns an address it does not expect away with 400 "Invalid Host header" (spec 01 §8.3).
             ("host-rejected", ["mode": "status", "status": 400, "body": "Invalid Host header"], [], "Hermes Isn’t Accepting This Address", "HERMES_DASHBOARD_PUBLIC_URL"),
             ("not-hermes", ["mode": "not-hermes"], [], "Can’t Reach Hermes", "not as Hermes"),
-            ("gateway-outdated", ["mode": "outdated"], [], "Update Hermes", "too old for Hermes HQ"),
+            ("gateway-outdated", ["mode": "outdated"], [], "Update Hermes", "too old for HQ"),
             ("timeout", ["mode": "blackhole"], [], "Hermes Isn’t Answering", "may be asleep or on another network"),
             ("tls", ["mode": "status", "status": 503], ["-HQDebugOfflineReason", "tls"], "Can’t Verify Hermes", "HTTPS certificate"),
             ("tailscale-off", ["mode": "status", "status": 503], ["-HQDebugOfflineReason", "tailscale-off"], "Turn On Tailscale", "Turn on Tailscale to reach the computer running Hermes."),
@@ -604,7 +604,7 @@ final class OfflineEndToEndTests: XCTestCase {
         try ctl.control("/__fixture/oversize", [:])
         let alert = app.alerts["Message too large"]
         XCTAssertTrue(alert.waitForExistence(timeout: 60), "told once")
-        let words = "Your gateway sent a message larger than 64 MB, which Hermes HQ on iPhone can’t receive. It was skipped; open this chat on the computer running Hermes to see it."
+        let words = "Your gateway sent a message larger than 64 MB, which HQ on iPhone can’t receive. It was skipped; open this chat on the computer running Hermes to see it."
         XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label == %@", words)).firstMatch.exists, "the sentence")
         shot("alert-too-large-light")
         alert.buttons["OK"].tap()

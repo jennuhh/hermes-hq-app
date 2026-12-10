@@ -22,9 +22,9 @@ nonisolated struct AccountStorageError: Error, Equatable, Sendable, LocalizedErr
 
 nonisolated enum StartupProblems {
     /// Shown over the launch screen's Try Again, so it points at that button rather than at quitting the app.
-    static let couldNotStart = "Hermes HQ couldn’t start. \(DeviceWord.Tap) Try Again."
+    static let couldNotStart = "HQ couldn’t start. \(DeviceWord.Tap) Try Again."
     /// Also the reason in the gateway switcher's alert and on Settings › Gateway, so "try again" is not a button name.
-    static let storage = "Hermes HQ couldn’t switch this \(DeviceWord.name)’s saved app data to this account. Your drafts are kept. "
+    static let storage = "HQ couldn’t switch this \(DeviceWord.name)’s saved app data to this account. Your drafts are kept. "
         + "If \(DeviceWord.name) storage is almost full, free up some space, then try again."
 
     /// A storage failure is always shown unless the app is already on screen; any other unexpected error ends startup

@@ -291,7 +291,7 @@ enum GatewaySwitchError: Error, LocalizedError {
 
     /// Any other switch failure, in the same words wherever it is said (the title menu's alert, the Gateway page's
     /// footer): the app stays on the gateway it was using.
-    static func reason(switchingTo name: String) -> String { "Hermes HQ couldn’t switch to \(name). Nothing changed. Try again." }
+    static func reason(switchingTo name: String) -> String { "HQ couldn’t switch to \(name). Nothing changed. Try again." }
 }
 
 // MARK: - The adapter the screens edit bots through

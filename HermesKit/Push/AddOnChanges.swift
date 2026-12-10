@@ -24,7 +24,7 @@ nonisolated enum AddOnChanges {
     /// Friendly display name shown in update sheets and reminders.
     static func displayTitle(for plugin: String) -> String {
         switch plugin {
-        case PushPolicy.pluginName: "Hermes HQ Add-on"
+        case PushPolicy.pluginName: "HQ Add-on"
         case "hermes-hq-browser": "Browser Add-on"
         case ProactivityBeta.pluginName: ProactivityBeta.pageLabel
         default: DisplayName.title(plugin)
@@ -239,7 +239,7 @@ nonisolated enum AddOnChanges {
         if setUp {
             switch plugin {
             case PushPolicy.pluginName:
-                return "Installs the Hermes HQ Add-on for lock-screen alerts, question and draft cards, shared tasks, goals, and live activity updates."
+                return "Installs the HQ Add-on for lock-screen alerts, question and draft cards, shared tasks, goals, and live activity updates."
             case "hermes-hq-browser":
                 return "Installs the Browser Add-on so you can watch a bot’s browser live and take over when it needs you."
             case ProactivityBeta.pluginName:
@@ -259,7 +259,7 @@ nonisolated enum AddOnChanges {
         }
         switch plugin {
         case PushPolicy.pluginName:
-            return "Upgrades the Hermes HQ Add-on with the latest fixes and features for notifications, interactive cards, tasks, and goals."
+            return "Upgrades the HQ Add-on with the latest fixes and features for notifications, interactive cards, tasks, and goals."
         case "hermes-hq-browser":
             return "Upgrades the Browser Add-on with the latest live browser watching, takeover, and Hermes compatibility fixes."
         case ProactivityBeta.pluginName:

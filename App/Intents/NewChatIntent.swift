@@ -124,7 +124,7 @@ struct TalkToBotIntent: AppIntent {
 nonisolated enum NewChatShortcutError: Error, LocalizedError, CustomLocalizedStringResourceConvertible {
     case unavailableProject
 
-    var errorDescription: String? { "That project isn’t in Hermes HQ any more. Open Sessions so the list updates, then pick the project again." }
+    var errorDescription: String? { "That project isn’t in HQ any more. Open Sessions so the list updates, then pick the project again." }
     var localizedStringResource: LocalizedStringResource { "\(errorDescription ?? "")" }
 }
 
@@ -165,7 +165,7 @@ nonisolated enum NewChatShortcutError: Error, LocalizedError, CustomLocalizedStr
         root.launchChatWatch = nil
         guard let profile = await bot(effective.bot, root: root) else {
             AppLog.note("intents", "new chat: no such bot")
-            notice("Hermes HQ has no bot named “\(effective.bot)”.", root: root)
+            notice("HQ has no bot named “\(effective.bot)”.", root: root)
             return .noBot
         }
         guard await root.clearForRoute() else { return .kept }
@@ -212,7 +212,7 @@ nonisolated enum NewChatShortcutError: Error, LocalizedError, CustomLocalizedStr
         MainTabController.launchRestorePending = false
         root.launchChatWatch = nil
         guard let profile = await bot(wanted, root: root), let bot = root.services.bots.first(where: { $0.id == profile }) else {
-            notice("Hermes HQ has no bot named “\(wanted)”.", root: root)
+            notice("HQ has no bot named “\(wanted)”.", root: root)
             return .noBot
         }
         let opened = await Result.of { try await IntentsRuntime.shared.host?.openBotChat(bot) }
@@ -261,7 +261,7 @@ nonisolated enum NewChatShortcutError: Error, LocalizedError, CustomLocalizedStr
         MainTabController.launchRestorePending = false
         root.launchChatWatch = nil
         guard let profile = await bot(wanted, root: root), let bot = root.services.bots.first(where: { $0.id == profile }) else {
-            notice("Hermes HQ has no bot named “\(wanted)”.", root: root)
+            notice("HQ has no bot named “\(wanted)”.", root: root)
             return .noBot
         }
         guard await root.clearForRoute() else { return .kept }

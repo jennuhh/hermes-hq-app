@@ -121,7 +121,7 @@ nonisolated struct PortalAuth: Sendable {
 
     /// RFC 7591: a public client for this one redirect.
     func register(redirect: String) async throws(PortalError) -> String {
-        let body: JSONValue = ["client_name": "Hermes HQ", "redirect_uris": [.string(redirect)],
+        let body: JSONValue = ["client_name": "HQ", "redirect_uris": [.string(redirect)],
                                "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"],
                                "token_endpoint_auth_method": "none", "scope": .string(Portal.scope)]
         let value = try await post("/api/oauth/register", json: body)

@@ -829,7 +829,7 @@ struct SignInView: View {
     private var header: some View {
         VStack(spacing: dp(10)) {
             WornAppIcon(side: dp(72))
-            Text(model.heading ?? "Hermes HQ")
+            Text(model.heading ?? "HQ")
                 .font(Font.hq(.largeTitle).weight(.hqBold))
                 .foregroundStyle(Color.hqLabel)
                 .multilineTextAlignment(.center)

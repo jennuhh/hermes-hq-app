@@ -106,7 +106,7 @@ extension SettingsEndToEndTests {
         XCTAssertTrue(waitUntil(timeout: 6) { copy.label == "Copy Diagnostics" }, "and is itself again")
         XCTAssertLessThan(Date().timeIntervalSince(started), 4.5, "after about two seconds")
         let copiedText = clipboard(app)
-        XCTAssertTrue(copiedText.hasPrefix("Hermes HQ diagnostics\n"), "the report is on the clipboard: \(copiedText.prefix(80))")
+        XCTAssertTrue(copiedText.hasPrefix("HQ diagnostics\n"), "the report is on the clipboard: \(copiedText.prefix(80))")
         for part in ["\nApp\n", "\nGateway\n", "\nStartup\n", "\nStability, this build\n", "\nField metrics, from iOS\n", "Recent errors (5)",
                      "  POST https://x.example/a?[redacted] Authorization: [redacted]", "[attempts]", "iOS report: "] {
             XCTAssertTrue(copiedText.contains(part), "the copied report has \(part)")

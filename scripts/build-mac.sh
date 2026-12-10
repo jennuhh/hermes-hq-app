@@ -1,9 +1,9 @@
 #!/bin/zsh
 # [mac] Build the Mac app (Mac Catalyst) and optionally open it. Usage: scripts/build-mac.sh [build|run] [Debug|Release]
-# Uses ./build/dd-mac as derived data (./build/dd-mac-original for HQ_IDENTITY=original: both apps are "Hermes HQ.app").
+# Uses ./build/dd-mac as derived data (./build/dd-mac-original for HQ_IDENTITY=original: both apps are "HQ.app").
 # Signs with the team's development certificate and a Mac Catalyst development profile, which the Keychain needs
 # (-allowProvisioningUpdates with the App Store Connect key in ~/.appstoreconnect/dispatch.env, as ship.py, lets Xcode
-# make it). The app lands in $DD/Build/Products/<config>-maccatalyst/Hermes HQ.app (the iPhone build stays
+# make it). The app lands in $DD/Build/Products/<config>-maccatalyst/HQ.app (the iPhone build stays
 # HermesHQNative.app).
 # HQ_IDENTITY=original builds the Hermes HQ record's app, as scripts/build.sh.
 # `run` in Debug passes HQN_SIGNIN_URL / HQN_SIGNIN_USERNAME / HQN_SIGNIN_PASSWORD through from this shell, so a signed-out
@@ -39,7 +39,7 @@ $NICE xcodebuild -project HermesHQNative.xcodeproj -scheme HermesHQNative -confi
 grep -v -E '^(note:|\s*$)|appintentsmetadataprocessor' build/last-mac-build.log | tail -80
 echo "xcodebuild mac build exit $STATUS"
 [[ $STATUS -eq 0 ]] || exit $STATUS
-APP="$DD/Build/Products/$CONFIG-maccatalyst/Hermes HQ.app"
+APP="$DD/Build/Products/$CONFIG-maccatalyst/HQ.app"
 if [[ $CONFIG == Release ]]; then
   python3 scripts/optimize-mac-bundle.py "$APP"
   SIGN_ID=$(codesign -dvv "$APP" 2>&1 | sed -n 's/^Authority=\(.*\)$/\1/p' | head -1)
@@ -53,7 +53,7 @@ if [[ $CONFIG == Release ]]; then
 fi
 echo "app: $APP"
 if [[ $ACTION == run ]]; then
-  pkill -x 'Hermes HQ' 2>/dev/null && sleep 1 || true
+  { pkill -x 'HQ'; pkill -x 'Hermes HQ'; } 2>/dev/null && sleep 1 || true
   # Through Launch Services (not as this shell's child), so the app runs as it would from the Finder.
   ENVS=()
   for name in HQN_SIGNIN_URL HQN_SIGNIN_USERNAME HQN_SIGNIN_PASSWORD; do [[ -n ${(P)name} ]] && ENVS+=(--env "$name=${(P)name}"); done

@@ -402,7 +402,7 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
         guard PluginPageBridge.methods.contains(method),
               let path = PluginPageBridge.allowedPath(raw, plugin: page.name, profile: profile) else {
             AppLog.note("plugin-pages", "\(page.name) asked for a route outside its own: refused")
-            replyHandler(["status": 403, "body": "{\"detail\":\"Hermes HQ lets a plugin page call only its own plugin’s routes.\"}"], nil)
+            replyHandler(["status": 403, "body": "{\"detail\":\"HQ lets a plugin page call only its own plugin’s routes.\"}"], nil)
             return
         }
         let text = body["body"] as? String
@@ -421,7 +421,7 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
                 if error.status >= 500 || error.status == 408 || error.status == 429 { self?.noteTrouble(error.plainWords) }
                 replyHandler(["status": error.status, "body": error.body ?? "", "words": error.plainWords], nil)
             } catch {
-                let words = (error as? LocalizedError)?.errorDescription ?? "Hermes HQ couldn’t reach Hermes."
+                let words = (error as? LocalizedError)?.errorDescription ?? "HQ couldn’t reach Hermes."
                 AppLog.note("plugin-pages", "\(name) \(method) \(AppLog.tag(path)) failed: \(type(of: error))")
                 self?.noteTrouble(words)
                 replyHandler(["status": 0, "error": words], nil)
@@ -459,7 +459,7 @@ final class PluginWebPageController: UIViewController, WKNavigationDelegate, WKU
             guard state.phase == .loading else { return }
             AppLog.note("plugin-pages", "\(page.name) bundle ran but never registered")
             state.phase = .failed(title: "\(page.label) Didn’t Start",
-                                  words: "Its page loaded but never showed itself. It may need a newer version of Hermes HQ, or of the plugin.")
+                                  words: "Its page loaded but never showed itself. It may need a newer version of HQ, or of the plugin.")
         case "script-error":
             guard state.phase == .loading else { return }
             AppLog.note("plugin-pages", "\(page.name) script error: \(detail ?? "")")

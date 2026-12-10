@@ -96,10 +96,10 @@ extension MoreViewController: KeySearchable {}
     /// (`MacOpenQuickly`) and every tooltip that names a key (`tooltip`). A key changed here changes all of them.
     static func table() -> [(menu: String, elements: [UIMenuElement])] {
         #if targetEnvironment(macCatalyst)
-        [("Hermes HQ", [settingsItem()]), ("File", fileItems()), ("Edit", editItems()), ("View", viewItems()),
+        [("HQ", [settingsItem()]), ("File", fileItems()), ("Edit", editItems()), ("View", viewItems()),
          ("Chat", ChatMenuBar.menu().children), ("Window", windowItems()), ("Help", helpItems())]
         #else
-        [("Hermes HQ", [settingsItem()]), ("File", fileItems()), ("Edit", editItems()), ("View", viewItems()),
+        [("HQ", [settingsItem()]), ("File", fileItems()), ("Edit", editItems()), ("View", viewItems()),
          ("Chat", ChatMenuBar.menu().children)]
         #endif
     }

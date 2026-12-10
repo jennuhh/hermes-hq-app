@@ -777,7 +777,7 @@ extension SessionsViewController {
     func projectCodingHealth(_ key: String) -> ProjectPageHeader.CodingHealth? {
         guard let store, store.isCodingProject(key) else { return nil }
         if store.isPRRouteUnsupported {
-            return .init(kind: .unsupported, message: "Pull request tracking needs the Hermes HQ add-on.", actionTitle: nil)
+            return .init(kind: .unsupported, message: "Pull request tracking needs the HQ add-on.", actionTitle: nil)
         }
         let rows = projectCodingRows(key)
         let unavailable = rows.filter { $0.pullRequest?.state == .unknown && $0.pullRequest?.unknownReason == .unavailable }.count

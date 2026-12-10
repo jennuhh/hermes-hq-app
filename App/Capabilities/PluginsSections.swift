@@ -160,12 +160,12 @@ struct PluginsSections: View {
         let on = model.kanbanShown
         return Toggle(isOn: Binding(get: { on }, set: { model.setKanbanShown($0) })) {
             VStack(alignment: .leading, spacing: dp(4)) {
-                Text("Show in Hermes HQ").foregroundStyle(Color.hqLabel)
+                Text("Show in HQ").foregroundStyle(Color.hqLabel)
                 Text(on ? "A task board your bots work from. It’s the Kanban tab." : "A task board your bots work from. Turn it on to add a Kanban tab.")
                     .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .accessibilityLabel("Show Kanban in Hermes HQ")
+        .accessibilityLabel("Show Kanban in HQ")
         .accessibilityIdentifier("plugin-kanban-show")
         .padding(.vertical, dp(4))
     }

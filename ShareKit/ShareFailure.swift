@@ -22,18 +22,18 @@ nonisolated enum ShareFailure: Error, Equatable, Sendable {
     var message: String {
         let device = Self.device
         switch self {
-        case .signedOut: return "Open Hermes HQ and sign in to your gateway, then share again."
-        case .needsApp: return "Open Hermes HQ once to finish updating, then share again."
-        case .overSSH: return "This Hermes is reached over SSH, which only Hermes HQ itself can open. Open Hermes HQ and send it from there."
-        case .noRoster: return "Open Hermes HQ once so your bots appear here, then share again."
-        case .sessionEnded: return "Your gateway ended this \(device)’s session. Open Hermes HQ to sign in again."
-        case .otherAccount: return "Hermes HQ switched gateways. Open Hermes HQ so your bots appear here, then share again."
+        case .signedOut: return "Open HQ and sign in to your gateway, then share again."
+        case .needsApp: return "Open HQ once to finish updating, then share again."
+        case .overSSH: return "This Hermes is reached over SSH, which only HQ itself can open. Open HQ and send it from there."
+        case .noRoster: return "Open HQ once so your bots appear here, then share again."
+        case .sessionEnded: return "Your gateway ended this \(device)’s session. Open HQ to sign in again."
+        case .otherAccount: return "HQ switched gateways. Open HQ so your bots appear here, then share again."
         case .locked: return "Unlock your \(device) to share."
-        case .keychain: return "Hermes HQ couldn’t read your sign-in. Open Hermes HQ, then share again."
+        case .keychain: return "HQ couldn’t read your sign-in. Open HQ, then share again."
         case .tailscaleOff: return "Turn on Tailscale to reach the computer running Hermes."   // UX study #24: HostWord.phrase (not in this target)
-        case .noChat: return "Open this bot in Hermes HQ once, then share to it."
+        case .noChat: return "Open this bot in HQ once, then share to it."
         case .tooLarge(let name): return "“\(name)” is larger than your attachment limit."
-        case .unreadable(let name): return "Hermes HQ couldn’t read “\(name)”."
+        case .unreadable(let name): return "HQ couldn’t read “\(name)”."
         case .nothingToSend: return "There’s nothing to send."
         case .refused(let detail): return detail.isEmpty ? "Your gateway didn’t accept this share." : detail
         case .gateway(let status):
@@ -41,7 +41,7 @@ nonisolated enum ShareFailure: Error, Equatable, Sendable {
         case .transport(let domain, let code): return ShareReach.failureMessage(domain: domain, code: code)
         case .timedOut: return "Your gateway took too long to answer. It may be busy — try again."
         case .cancelled: return "Sending was cancelled."
-        case .unconfirmed: return "Hermes HQ couldn’t confirm the share arrived. Check the chat before sending again."
+        case .unconfirmed: return "HQ couldn’t confirm the share arrived. Check the chat before sending again."
         }
     }
 
@@ -114,7 +114,7 @@ nonisolated enum ShareFailure: Error, Equatable, Sendable {
     /// A gateway's JSON-RPC refusal in the sheet's words: never a stack trace, at most one short line of the gateway's.
     static func rpcCopy(code: Int, message: String) -> String {
         switch code {
-        case 4001: return "Your gateway couldn’t find this bot’s chat. Open it in Hermes HQ, then share again."
+        case 4001: return "Your gateway couldn’t find this bot’s chat. Open it in HQ, then share again."
         case 4009: return "This bot is busy. Try again in a moment."
         default:
             let line = message.trimmingCharacters(in: .whitespacesAndNewlines)

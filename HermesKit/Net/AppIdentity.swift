@@ -23,11 +23,11 @@ nonisolated struct AppIdentity: Sendable, Equatable {
 
     static let native = AppIdentity(kind: .native, bundleId: "com.charlesmcdowell.hermeshq.native",
                                     keychainService: "ai.hermes.hqnative.gateway", signedOutKey: "hqnative.vault.signedOut",
-                                    urlScheme: "hermeshq-native", appGroup: nil, displayName: "Hermes HQ")
+                                    urlScheme: "hermeshq-native", appGroup: nil, displayName: "HQ")
     /// The web app's own values (build 240): an update keeps people signed in and registered for push.
     static let original = AppIdentity(kind: .original, bundleId: "com.charlesmcdowell.dispatch",
                                       keychainService: "ai.hermes.ios.gateway", signedOutKey: "dispatch.vault.signedOut",
-                                      urlScheme: "hermes", appGroup: "group.com.charlesmcdowell.dispatch", displayName: "Hermes HQ")
+                                      urlScheme: "hermes", appGroup: "group.com.charlesmcdowell.dispatch", displayName: "HQ")
 
     /// This build's identity, from Info.plist (a test host without the keys reads as `native`).
     static let current: AppIdentity = from(Bundle.main.infoDictionary ?? [:], bundleId: Bundle.main.bundleIdentifier)

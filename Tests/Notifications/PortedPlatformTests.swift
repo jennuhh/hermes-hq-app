@@ -340,12 +340,12 @@ private enum Ported {
         // The Settings test, plugins and credits keep their own words, bounded.
         expect(P.notification(kind: "test", who: nil, text: nil, title: "Hermes", body: "Notifications are working.") == NotificationCopy(title: "Hermes", body: "Notifications are working."), "test passes through")
         expect(P.notification(kind: "plugin", who: nil, text: nil, title: "Index", body: "3 new intents") == NotificationCopy(title: "Index", body: "3 new intents"), "plugin passes through")
-        expect(P.notification(kind: "plugin", who: nil, text: nil, title: " ", body: nil) == NotificationCopy(title: "Hermes HQ", body: "Notifications are working."), "empty plugin text falls back")
+        expect(P.notification(kind: "plugin", who: nil, text: nil, title: " ", body: nil) == NotificationCopy(title: "HQ", body: "Notifications are working."), "empty plugin text falls back")
         expect(P.notification(kind: "plugin", who: nil, text: nil, title: String(repeating: "x", count: 500), body: nil).title.count == 240, "pass-through is bounded")
         expect(P.notification(kind: "credits", who: nil, text: nil, title: "Credits", body: "Credits restored.").body == "Credits restored.", "credits keep their notice")
         // A plugin's and a credits notice's text is masked too, and Show Previews off keeps only the title.
         expect(P.notification(kind: "plugin", who: nil, text: nil, title: "Deploy", body: "export DB_PASSWORD=Summer2024!") == NotificationCopy(title: "Deploy", body: "export DB_PASSWORD=••••"), "plugin text is masked")
-        expect(P.notification(kind: "plugin", who: nil, text: nil, title: "Index", body: "3 private intents", previews: false) == NotificationCopy(title: "Index", body: "Open Hermes HQ to see what’s new"), "plugin with previews off: its title only")
+        expect(P.notification(kind: "plugin", who: nil, text: nil, title: "Index", body: "3 private intents", previews: false) == NotificationCopy(title: "Index", body: "Open HQ to see what’s new"), "plugin with previews off: its title only")
         expect(P.notification(kind: "credits", who: nil, text: nil, title: "Credits", body: "$40 left on card 4242", previews: false).body == "Your credit balance changed", "credits with previews off")
         expect(P.notification(kind: "turnDone", who: NotificationWho(sender: String(repeating: "y", count: 200), bot: true), text: "x").title.count == 60, "sender is bounded")
         expect(P.notification(kind: "turnDone", who: NotificationWho(sender: "Ivy", chat: "Deploy with sk-proj-4f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c", bot: true), text: "x").subtitle == "Deploy with ••••", "chat titles are masked too")

@@ -291,7 +291,7 @@ final class UsageLimitsPageModel {
         Haptics.play(.warning)
         // [mac] Mac polish #11: on the Mac, System Settings › Notifications (`PrivacySettingsLink`).
         let alert = UIAlertController(title: "Notifications Are Off",
-                                      message: "Allow notifications for Hermes HQ in \(PrivacySettingsLink.place) to be reminded when an allowance resets.",
+                                      message: "Allow notifications for HQ in \(PrivacySettingsLink.place) to be reminded when an allowance resets.",
                                       preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Not Now", style: .cancel))
         alert.addAction(UIAlertAction(title: PrivacySettingsLink.openTitle, style: .default) { _ in PrivacySettingsLink.open(.notifications) })

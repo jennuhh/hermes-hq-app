@@ -88,16 +88,16 @@ struct TalkDockStateTests {
     func paused() {
         let cases: [(TalkPauseCause, String)] = [
             (.interrupted, "A call or Siri took the microphone. Your chat with Ivy is saved."),
-            (.background, "Voice stops when Hermes HQ leaves the screen. Your chat with Ivy is saved."),
+            (.background, "Voice stops when HQ leaves the screen. Your chat with Ivy is saved."),
             (.silence, "Paused after 2 minutes of silence. Your chat with Ivy is saved."),
             (.routeLost, "The headset or microphone disconnected. Your chat with Ivy is saved."),
         ]
         for (cause, message) in cases {
-            let notice = TalkDockState.pausedNotice(cause, name: "Ivy", detail: nil, app: "Hermes HQ")
+            let notice = TalkDockState.pausedNotice(cause, name: "Ivy", detail: nil, app: "HQ")
             #expect(notice.kind == .paused && notice.title == "Voice Paused" && notice.message == message && notice.action == .resume && notice.cause == cause)
             #expect(notice.action.title == "Resume")
         }
-        #expect(TalkDockState.pausedNotice(.interrupted, name: "Ivy", detail: "interruption began", app: "Hermes HQ").detail == "interruption began")
+        #expect(TalkDockState.pausedNotice(.interrupted, name: "Ivy", detail: "interruption began", app: "HQ").detail == "interruption began")
     }
 
     @Test("stoppedNotice: the failure's title heads the card, the message only explains, and the microphone decides the button")
@@ -109,18 +109,18 @@ struct TalkDockStateTests {
         #expect(notice.title == "Microphone failed" && notice.message == "Could not start microphone recording." && notice.action == .tryAgain)
         notice = TalkDockState.stoppedNotice(title: "Microphone failed", message: "Microphone failed.")
         #expect(notice.message == "Microphone failed.", "a message that is only the title stays whole")
-        notice = TalkDockState.stoppedNotice(title: "", message: "Hermes HQ can’t use the microphone. Allow Microphone for Hermes HQ in iOS Settings.")
+        notice = TalkDockState.stoppedNotice(title: "", message: "HQ can’t use the microphone. Allow Microphone for HQ in iOS Settings.")
         #expect(notice.title == "Voice Stopped" && notice.action == .openSettings && notice.action.title == "Open Settings")
         notice = TalkDockState.stoppedNotice(title: "Voice Stopped", message: "Something", detail: "Microphone access is off")
         #expect(notice.action == .openSettings)
-        #expect(TalkDockState.stoppedNotice(title: "", message: "The microphone isn’t giving a level, so Hermes HQ can’t tell when you stop talking.").action == .tryAgain)
+        #expect(TalkDockState.stoppedNotice(title: "", message: "The microphone isn’t giving a level, so HQ can’t tell when you stop talking.").action == .tryAgain)
     }
 
     @Test("noticeText: title, message, detail, one per line")
     func noticeText() {
-        let notice = TalkDockState.pausedNotice(.silence, name: "Ivy", detail: "detail line", app: "Hermes HQ")
+        let notice = TalkDockState.pausedNotice(.silence, name: "Ivy", detail: "detail line", app: "HQ")
         #expect(TalkDockState.noticeText(notice) == "Voice Paused\nPaused after 2 minutes of silence. Your chat with Ivy is saved.\ndetail line")
-        #expect(TalkDockState.noticeText(TalkDockState.pausedNotice(.silence, name: "Ivy", app: "Hermes HQ")).split(separator: "\n").count == 2)
+        #expect(TalkDockState.noticeText(TalkDockState.pausedNotice(.silence, name: "Ivy", app: "HQ")).split(separator: "\n").count == 2)
     }
 
     @Test("§6.6 and §6.7: the pill and the ended caption")
@@ -131,7 +131,7 @@ struct TalkDockStateTests {
         #expect(TalkDockState.pillStatus(.transcribing, muted: false) == "Transcribing" && TalkDockState.pillStatus(.thinking, muted: false) == "Thinking")
         #expect(TalkDockState.pillStatus(.speaking, muted: false) == "Speaking")
         #expect(TalkDockState.pillLabel(name: "Ivy", status: .thinking, muted: false, elapsed: 1, problem: true) == "Ivy · Problem · 0:01")
-        #expect(TalkDockState.pillLabel(notice: TalkDockState.pausedNotice(.silence, name: "Ivy", app: "Hermes HQ"), name: "Ivy")
+        #expect(TalkDockState.pillLabel(notice: TalkDockState.pausedNotice(.silence, name: "Ivy", app: "HQ"), name: "Ivy")
                 == "Ivy · Voice Paused · Tap for details")
         #expect(TalkDockState.pillLabel(notice: TalkDockState.stoppedNotice(title: "Voice Transcription Failed", message: "x"), name: "Ada")
                 == "Ada · Voice Stopped · Tap for details")

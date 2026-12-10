@@ -542,7 +542,7 @@ final class MoreLinksFooter: UICollectionReusableView {
         for (link, button) in zip(Self.links, buttons) {
             button.accessibilityIdentifier = link.id
             button.accessibilityLabel = link.title
-            button.accessibilityHint = link.asset == nil ? "Opens \(link.url.host() ?? "") in your browser" : "Opens the Hermes HQ server in Discord"
+            button.accessibilityHint = link.asset == nil ? "Opens \(link.url.host() ?? "") in your browser" : "Opens the HQ server in Discord"
             button.addAction(UIAction(title: link.title) { _ in
                 if link.url == HQCommunity.discordInvite { HQCommunity.openInvite(from: "more footer") } else { UIApplication.shared.open(link.url) }
             }, for: .primaryActionTriggered)

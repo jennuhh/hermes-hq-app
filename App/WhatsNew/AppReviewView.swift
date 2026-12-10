@@ -44,7 +44,7 @@ struct AppReviewView: View {
                             .accessibilityAddTraits(.isHeader)
                             .accessibilityIdentifier("review.title")
 
-                        Text("Enjoying Hermes HQ? A quick rating on the App Store helps more people discover it.")
+                        Text("Enjoying HQ? A quick rating on the App Store helps more people discover it.")
                             .font(Font.hq(.subheadline))
                             .foregroundStyle(Color.hqLabel2)
                             .multilineTextAlignment(.center)

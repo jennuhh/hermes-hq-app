@@ -687,13 +687,13 @@ nonisolated struct BrowserEmptyCopy: Sendable, Equatable {
         case "config_error":
             return .init(title: "\(name)’s Browser Can’t Start", body: "\(name)’s settings file on \(HostWord.phrase) has a mistake in it. Once it’s fixed, the browser starts by itself.")
         case "camofox":
-            return .init(title: "Browser Can’t Be Shown", body: "\(name) uses Camofox, a browser Hermes HQ can’t show.")
+            return .init(title: "Browser Can’t Be Shown", body: "\(name) uses Camofox, a browser HQ can’t show.")
         case "remote", "fixed":
-            return .init(title: "Browser Can’t Be Shown", body: "\(name) is connected to a browser Hermes HQ can’t reach.")
+            return .init(title: "Browser Can’t Be Shown", body: "\(name) is connected to a browser HQ can’t reach.")
         case "real_profile":
             return .init(title: "No Browser Open", body: "\(name) browses with a copy of your browser profile that Hermes opens for each task. When it opens a page, you’ll see it here.")
         case "released":
-            return .init(title: "No Browser of Its Own", body: "\(name)’s browser was set up by hand, so Hermes HQ leaves it alone. When it opens a page Hermes HQ can show, you’ll see it here.")
+            return .init(title: "No Browser of Its Own", body: "\(name)’s browser was set up by hand, so HQ leaves it alone. When it opens a page HQ can show, you’ll see it here.")
         case "off":
             return .init(title: "Browser Watching Is Off", body: "The browser add-on is turned off in \(name)’s plugins. Turn it on there to watch \(name)’s browser here.",
                          action: .plugins)

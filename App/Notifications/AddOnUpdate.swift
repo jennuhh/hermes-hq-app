@@ -498,7 +498,7 @@ import UIKit
 
     // MARK: Words
 
-    nonisolated static let pushName = "Hermes HQ Add-on"
+    nonisolated static let pushName = "HQ Add-on"
     nonisolated static let browserName = "Browser Add-on"
     /// "0.9.33 → 0.9.40", "New · 0.9.40" (not there yet), "0.9.33 → newest" (GitHub didn't answer).
     nonisolated static func versions(from: String?, to: String?, setUp: Bool) -> String? {

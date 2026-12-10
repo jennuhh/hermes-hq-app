@@ -859,7 +859,7 @@ nonisolated enum QuickTileRoute: Equatable, Sendable {
 }
 
 nonisolated enum QuickTileRules {
-    static let newerApp = "This action needs a newer version of Hermes HQ."
+    static let newerApp = "This action needs a newer version of HQ."
 
     /// One sentence when the tile's target isn't on this gateway (nil: it is, or that isn't known yet).
     static func missing(_ tile: QuickTile, world: QuickTileWorld) -> String? {

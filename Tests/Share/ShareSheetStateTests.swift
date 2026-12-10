@@ -70,15 +70,15 @@ import Testing
         #expect(ShareSheetState.label(.sending) == "Sending…")
         #expect(ShareSheetState.sent(to: "Ivy") == "Sent to Ivy")
         #expect(ShareSheetState.preparing == "Preparing…")
-        #expect(ShareSheetState.title == "Hermes HQ" && ShareSheetState.placeholder == "Add a message" && ShareSheetState.sendTo == "Send to")
+        #expect(ShareSheetState.title == "HQ" && ShareSheetState.placeholder == "Add a message" && ShareSheetState.sendTo == "Send to")
         #expect(ShareSheetState.messagePlaceholder(imagesOnly: true) == ShareRules.defaultQuestion, "photos alone: the question they go with")
         #expect(ShareSheetState.messagePlaceholder(imagesOnly: false) == "Add a message")
         #expect(ShareSheetState.botsHeader(gateway: nil) == "Send to" && ShareSheetState.botsHeader(gateway: "  ") == "Send to")
         #expect(ShareSheetState.botsHeader(gateway: "Office Mac") == "Send to · Office Mac")
         #expect(ShareSheetState.photoPrivacy == "Sent without location or camera details")
         #expect(ShareSheetState.blockedTitle == "Can’t Share Yet" && ShareSheetState.tryAgain == "Try Again")
-        #expect(ShareSheetState.noBots == "Open Hermes HQ once so your bots appear here.")
-        #expect(ShareSheetState.unreadable("broken.mov") == "Hermes HQ couldn’t read “broken.mov”.")
+        #expect(ShareSheetState.noBots == "Open HQ once so your bots appear here.")
+        #expect(ShareSheetState.unreadable("broken.mov") == "HQ couldn’t read “broken.mov”.")
         #expect(ShareSheetState.oversized("big.bin", limit: 33_554_432) == "“big.bin” is larger than 32 MB, your attachment limit.")
         #expect(ShareSheetState.oversized("big.bin", limit: 8 * 1024 * 1024) == "“big.bin” is larger than 8 MB, your attachment limit.")
     }
@@ -92,7 +92,7 @@ import Testing
 
     @Test func aBotsSecondLine() {
         let now = Date(timeIntervalSince1970: 1_800_000_000), english = Locale(identifier: "en_US")
-        #expect(ShareSheetState.subtitle(bot("ivy", session: ""), now: now, locale: english) == "Open this bot in Hermes HQ first")
+        #expect(ShareSheetState.subtitle(bot("ivy", session: ""), now: now, locale: english) == "Open this bot in HQ first")
         #expect(ShareSheetState.subtitle(bot("ivy"), now: now, locale: english) == "Bot Chat")
         #expect(ShareSheetState.subtitle(bot("ivy", active: 0), now: now, locale: english) == "Bot Chat")
         #expect(ShareSheetState.subtitle(bot("ivy", active: 1_800_000_000 - 300), now: now, locale: english) == "Active 5 min. ago")
@@ -103,6 +103,6 @@ import Testing
         #expect(ahead.hasPrefix("Active ") && !ahead.contains("in 3"))
         // A bot that cannot receive says why, whatever its time.
         #expect(ShareSheetState.subtitle(bot("ivy", active: 1_799_999_000, session: ""), now: now, locale: english) == ShareSheetState.noChat)
-        #expect(ShareSheetState.spoken(bot("ivy", session: ""), now: now) == "Ivy, Open this bot in Hermes HQ first")
+        #expect(ShareSheetState.spoken(bot("ivy", session: ""), now: now) == "Ivy, Open this bot in HQ first")
     }
 }

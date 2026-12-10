@@ -2431,7 +2431,7 @@ enum MacShots {
                 continue
             }
             try? await Task.sleep(for: .seconds(1))
-            page.debugTerminal.insertText("clear; printf '\\e[1mHermes HQ\\e[0m  \\e[31mred \\e[32mgreen \\e[33myellow \\e[34mblue\\e[0m\\n'; ls -G; echo $SHELL\n")
+            page.debugTerminal.insertText("clear; printf '\\e[1mHQ\\e[0m  \\e[31mred \\e[32mgreen \\e[33myellow \\e[34mblue\\e[0m\\n'; ls -G; echo $SHELL\n")
             try? await Task.sleep(for: .seconds(2))
             log += "\(look): live, first responder \(responder()), font \(page.debugTerminal.font.pointSize), size \(page.debugTerminal.terminalDimensions)\n"
             shoot(window, to: folder.appending(path: "\(name)-\(step)-\(look).png"))

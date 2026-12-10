@@ -92,7 +92,7 @@ nonisolated enum ConfigCopy {
         "fallback_providers": "Backup models to try, in order, if the default model fails.",
         "display.personality": "Default assistant style for new chats.",   // Mac polish #132: chats, not sessions
         "display.show_reasoning": "Show reasoning sections when the model provides them.",
-        "display.resume_last_session": "When on, Hermes HQ reopens your most recent chat when it starts. Turn it off to always start on the Bots list.",
+        "display.resume_last_session": "When on, HQ reopens your most recent chat when it starts. Turn it off to always start on the Bots list.",
         "desktop.repo_scan_enabled": "Scan folders on \(HostWord.phrase) for Git repositories to show in Projects.",
         "desktop.repo_scan_roots": "Folders to scan. Leave empty to scan the home folder.",
         "desktop.repo_scan_exclude_paths": "Folders (and everything in them) to skip during repository discovery.",

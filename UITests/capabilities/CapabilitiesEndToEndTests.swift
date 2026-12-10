@@ -233,7 +233,7 @@ final class CapabilitiesEndToEndTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["plugin-row-web-clipper"].waitForExistence(timeout: 10), "the plugins list shows")
         let row = app.descendants(matching: .any)["plugin-catalog-row-hermes-hq-proactive"]
         for _ in 0..<8 where !row.exists || !row.isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "Proactivity is listed under From Hermes HQ")
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "Proactivity is listed under From HQ")
         reach(app, row)
         shot(app, "hq-plugins-list")
         row.tap()

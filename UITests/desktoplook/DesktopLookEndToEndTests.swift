@@ -215,7 +215,7 @@ final class DesktopLookEndToEndTests: XCTestCase {
         XCTAssertTrue(themeOpens(app), "the Theme page opens")
         reveal(app, add)       // the desktop themes card is last, under the grid and the switch
         XCTAssertTrue(add.exists, "one signed-in computer: the button sits on the title row")
-        XCTAssertTrue(app.staticTexts["Hermes HQ Themes for Desktop"].exists)
+        XCTAssertTrue(app.staticTexts["HQ Themes for Desktop"].exists)
         let description = app.staticTexts["theme.desktop.description"]
         XCTAssertTrue(description.label.hasPrefix("Adds two themes to the Hermes desktop app on \(a.hostPort): Hermes HQ, this app’s look"),
                       description.label)
@@ -284,7 +284,7 @@ final class DesktopLookEndToEndTests: XCTestCase {
         let app = launchSignedIn(["-HQDebugOpenTheme", "YES", "-HQDebugNoThemeFile", "YES"])
         XCTAssertTrue(themeOpens(app), "the Theme page opens")
         reveal(app, app.buttons["theme.desktop.copyLink"])     // the card's last row, at the page's foot
-        XCTAssertTrue(app.staticTexts["Hermes HQ Themes for Desktop"].exists)
+        XCTAssertTrue(app.staticTexts["HQ Themes for Desktop"].exists)
         XCTAssertFalse(app.buttons["Add to \(a.hostPort)"].exists, "never a button that cannot work")
         XCTAssertTrue(app.buttons["theme.desktop.copyLink"].exists, "the link is still offered")
     }
@@ -336,7 +336,7 @@ final class DesktopLookEndToEndTests: XCTestCase {
 
         let addA = app.buttons["Add to \(a.hostPort)"], addB = app.buttons["Add to \(b.hostPort)"]
         reveal(app, addB)      // the desktop themes card is last, under the grid and the switch
-        XCTAssertTrue(app.staticTexts["Hermes HQ Themes for Desktop"].exists)
+        XCTAssertTrue(app.staticTexts["HQ Themes for Desktop"].exists)
         XCTAssertTrue(addA.waitForExistence(timeout: 5), "an Add for the computer in use")
         XCTAssertTrue(addB.exists, "and one for the other computer")
         XCTAssertLessThan(addA.frame.minY, addB.frame.minY, "the one in use comes first")
@@ -690,7 +690,7 @@ final class DesktopLookEndToEndTests: XCTestCase {
     }
 
     static let notHermesWords = "Something answered, but it wasn’t Hermes. Check the address of the computer running Hermes in Settings › Gateway, then try again."
-    static let lookNote = "Draws Hermes HQ like the Hermes desktop app: your theme’s own colors on every screen, square corners and solid bars instead of glass. Set on this iPhone only."
+    static let lookNote = "Draws HQ like the Hermes desktop app: your theme’s own colors on every screen, square corners and solid bars instead of glass. Set on this iPhone only."
     static let contrastNote = "Sets your messages, boxes, lines and secondary text further apart from the page, in your theme’s own colors. For themes that look flat."
     static let scaleNote = "Makes text, faces and rows larger or smaller, in both looks, on top of the text size set in iOS Settings. Set on this iPhone only."   // DeviceWord.onlyHere on the iPhone
 

@@ -37,9 +37,9 @@ done
 [[ $PORT != $PAGES_PORT ]] || { echo "the two fixtures need two ports"; exit 1; }
 
 if [[ ${HQ_IDENTITY:-native} == original ]]; then
-  export HQ_ORIGINAL=YES; BUNDLE=com.charlesmcdowell.dispatch; URL_SCHEME=hermes; APP_NAME="Hermes HQ"
+  export HQ_ORIGINAL=YES; BUNDLE=com.charlesmcdowell.dispatch; URL_SCHEME=hermes; APP_NAME="HQ"
 else
-  unset HQ_ORIGINAL; BUNDLE=com.charlesmcdowell.hermeshq.native; URL_SCHEME=hermeshq-native; APP_NAME="Hermes HQ"   # every identity is named Hermes HQ (041f32b68)
+  unset HQ_ORIGINAL; BUNDLE=com.charlesmcdowell.hermeshq.native; URL_SCHEME=hermeshq-native; APP_NAME="HQ"   # every identity is named HQ (was Hermes HQ, 041f32b68)
 fi
 
 CRED=$FIX/intents-e2e.json

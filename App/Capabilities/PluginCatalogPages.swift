@@ -65,7 +65,7 @@ struct PluginFindSection: View {
                 ForEach(ours) { entry in
                     PluginCatalogRow(entry: entry, installed: model.installedPlugin(for: entry) != nil) { open(entry) }
                 }
-            } header: { HQSectionLabel { Text("From Hermes HQ") } } footer: { HQSectionFooter {
+            } header: { HQSectionLabel { Text("From HQ") } } footer: { HQSectionFooter {
                 Text(PluginCatalogEntry.hermesHQFooter)
             } }
         }
@@ -446,7 +446,7 @@ struct PluginCatalogEntryView: View {
                         .padding(.vertical, dp(4))
                         .accessibilityIdentifier("plugin-catalog.shares")
                 } header: { HQSectionLabel { Text("What It Shares") } } footer: { HQSectionFooter {
-                    Text(entry.fromHQ ? "As Hermes HQ, who made it, describes it." : "From the plugin’s catalog listing, which Nous checks.")
+                    Text(entry.fromHQ ? "As HQ, who made it, describes it." : "From the plugin’s catalog listing, which Nous checks.")
                 } }
             }
             detailsSection
@@ -593,13 +593,13 @@ struct PluginCatalogEntryView: View {
         if page.parent.pluginsUnavailable { return ("This gateway’s Hermes is too old to install plugins here. Update Hermes on \(HostWord.updateTarget).", Color.hqLabel2) }
         if page.parent.readOnly { return ("This gateway is read-only. Install from a gateway you can change.", Color.hqLabel2) }
         if page.installing {
-            return (entry.fromHQ ? "Hermes is downloading it from Hermes HQ’s repository. This can take a minute."
+            return (entry.fromHQ ? "Hermes is downloading it from HQ’s repository. This can take a minute."
                                  : "Hermes is downloading the version Nous reviewed. This can take a minute.", Color.hqLabel2)
         }
         if let note = entry.setupNote { return (note, Color.hqLabel2) }   // [hq-plugins] where its switch is
         // [plugin-pages] A page for the dashboard opens in Hermes HQ too.
-        if entry.addsDashboardPage { return ("It adds a page you can open in Hermes HQ.", Color.hqLabel2) }
-        if entry.category == .desktop { return ("This one adds to the Hermes desktop app on \(HostWord.phrase). It won’t show in Hermes HQ.", Color.hqLabel2) }
+        if entry.addsDashboardPage { return ("It adds a page you can open in HQ.", Color.hqLabel2) }
+        if entry.category == .desktop { return ("This one adds to the Hermes desktop app on \(HostWord.phrase). It won’t show in HQ.", Color.hqLabel2) }
         if !entry.requiresEnv.isEmpty {
             let keys = entry.requiresEnv.prefix(3).joined(separator: ", ")
             return ("It needs \(entry.requiresEnv.count == 1 ? "a key" : "keys") once it’s installed: \(keys).", Color.hqLabel2)
@@ -635,7 +635,7 @@ struct PluginCatalogEntryView: View {
 
     private var trustWords: String {
         if entry.fromHQ {
-            return "Made by Hermes HQ. It is not in the Hermes Marketplace, so Nous has not reviewed it. Hermes installs the newest version from Hermes HQ’s public repository."
+            return "Made by HQ. It is not in the Hermes Marketplace, so Nous has not reviewed it. Hermes installs the newest version from HQ’s public repository."
         }
         if entry.isOfficial { return "An official plugin, made by Nous. Hermes installs the exact version listed here." }
         if entry.isVerified { return "Certified: made by the company behind the service, checked by Nous. Hermes installs the exact version Nous reviewed." }

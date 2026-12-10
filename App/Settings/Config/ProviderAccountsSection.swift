@@ -619,7 +619,7 @@ private struct AddProviderAccountView: View {
         } footer: {
             HQSectionFooter {
                 Text(onOpenTerminal != nil
-                     ? "Opens Hermes HQ’s Terminal and runs the sign-in flow automatically. When you finish and close Terminal, the new account appears here right away."
+                     ? "Opens HQ’s Terminal and runs the sign-in flow automatically. When you finish and close Terminal, the new account appears here right away."
                      : "Run this command on \(HostWord.phrase), complete the browser sign-in, then pull to refresh.")
             }
         }
@@ -642,7 +642,7 @@ private struct AddProviderAccountView: View {
             HQSectionLabel { Text("\(providerName) API Key") }
         } footer: {
             HQSectionFooter {
-                Text("Saved directly in \(providerName)’s rotation on \(HostWord.phrase), never stored in Hermes HQ.")
+                Text("Saved directly in \(providerName)’s rotation on \(HostWord.phrase), never stored in HQ.")
             }
         }
 

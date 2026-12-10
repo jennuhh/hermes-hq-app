@@ -8,7 +8,10 @@
 	<true/>
 	<key>CADisableMinimumFrameDurationOnPhone</key><true/>
 	<key>CFBundleDevelopmentRegion</key><string>en</string>
-	<key>CFBundleDisplayName</key><string>$(HQ_DISPLAY_NAME)</string>
+	<!-- [rename] The plain name matches the Mac bundle file name (project.yml HQ_BUNDLE_DISPLAY_NAME); en.lproj/InfoPlist.strings
+	     gives the shown one, which the Finder, Dock and Spotlight read only while the two match. -->
+	<key>CFBundleDisplayName</key><string>$(HQ_BUNDLE_DISPLAY_NAME)</string>
+	<key>LSHasLocalizedDisplayName</key><true/>
 	<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>

@@ -177,15 +177,15 @@ import UIKit
         // [cloud-hosted] Nothing is wrong there: the page offers the two browsers a hosted bot can have.
         if choice.hosted, choice.blocked == "hosted" { return nil }
         return switch choice.blocked {
-        case "real_profile": "\(name) is set to use your real Chrome profile through Hermes’s own setting, so Hermes HQ doesn’t run its browser."
+        case "real_profile": "\(name) is set to use your real Chrome profile through Hermes’s own setting, so HQ doesn’t run its browser."
         case "released": "\(name)’s browser was turned off in its Hermes settings."
-        case "external", "fixed": "\(name) is connected to a Chrome you started yourself, so Hermes HQ doesn’t run its browser."
-        case "remote": "\(name) uses a browser on another computer, so Hermes HQ leaves it alone."
-        case "camofox": "\(name) browses through Camofox, so Hermes HQ leaves it alone."
-        case "off": "Hermes HQ’s browser add\u{2011}on is switched off for \(name), so its browser can’t be changed here."
+        case "external", "fixed": "\(name) is connected to a Chrome you started yourself, so HQ doesn’t run its browser."
+        case "remote": "\(name) uses a browser on another computer, so HQ leaves it alone."
+        case "camofox": "\(name) browses through Camofox, so HQ leaves it alone."
+        case "off": "HQ’s browser add\u{2011}on is switched off for \(name), so its browser can’t be changed here."
         case "no_browser": "\(name) doesn’t use a browser. Its browser tools are turned off in Hermes."
-        case "starting": "Hermes HQ is still starting \(name)’s browser. This takes a moment."
-        default: "Hermes HQ doesn’t run \(name)’s browser, so its profile and window can’t be changed here."
+        case "starting": "HQ is still starting \(name)’s browser. This takes a moment."
+        default: "HQ doesn’t run \(name)’s browser, so its profile and window can’t be changed here."
         }
     }
 
@@ -208,7 +208,7 @@ import UIKit
 
     /// The take-over button's title, when the plugin offers it.
     static func takeOverTitle(_ choice: BrowserChoice, name: String) -> String? {
-        choice.canTakeOver && !choice.changeable && !choice.cloud ? "Let Hermes HQ Run \(name)’s Browser" : nil
+        choice.canTakeOver && !choice.changeable && !choice.cloud ? "Let HQ Run \(name)’s Browser" : nil
     }
 
     /// What taking over changes, for the confirm alert.
@@ -218,7 +218,7 @@ import UIKit
         case "released": "its browser setting in Hermes is turned back on"
         default: "it stops using the Chrome you started yourself"
         }
-        return "Hermes HQ will run a Chrome just for \(name) on \(HostWord.phrase), and \(change). Then you can give it a copy of "
+        return "HQ will run a Chrome just for \(name) on \(HostWord.phrase), and \(change). Then you can give it a copy of "
             + "your Chrome profile and watch it here. You can switch back in Hermes’s settings at any time."
     }
 
@@ -309,9 +309,9 @@ struct BrowserChoiceView: View {
                  ? "Bots set to Browser Use Cloud can’t open a browser until you add a key again or switch them back to Hermes Cloud’s browser."
                  : "Bots set to Browser Use Cloud can’t open a browser until you add a key again or switch them back to their own.")
         }
-        .alert("Let Hermes HQ Run \(model.bot.name)’s Browser?", isPresented: $model.confirmingTakeOver,
+        .alert("Let HQ Run \(model.bot.name)’s Browser?", isPresented: $model.confirmingTakeOver,
                presenting: model.choice) { _ in
-            Button("Let Hermes HQ Run It") { model.apply(.takeOver) }
+            Button("Let HQ Run It") { model.apply(.takeOver) }
             Button("Cancel", role: .cancel) {}
         } message: { choice in
             Text(BrowserChoiceModel.takeOverMessage(choice, name: model.bot.name))

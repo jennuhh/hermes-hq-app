@@ -507,7 +507,7 @@ final class MenusTests: XCTestCase {
         XCTAssertTrue(message(app, containing: "You said: /gif-search cats").waitForExistence(timeout: 8))
         XCTAssertTrue(waitUntil(timeout: 15) { !app.buttons["composer.stop"].exists })
         send(app, "/branch")
-        XCTAssertTrue(message(app, containing: "/branch isn't available in Hermes HQ yet.").waitForExistence(timeout: 5))
+        XCTAssertTrue(message(app, containing: "/branch isn't available in HQ yet.").waitForExistence(timeout: 5))
         send(app, "/config")
         XCTAssertTrue(message(app, containing: "/config is only available in the terminal interface.").waitForExistence(timeout: 5))
         send(app, "/yolo")

@@ -10,11 +10,11 @@ import UIKit
     /// What a switch would end now, in words (nil: nothing).
     static var liveWork: (message: String, action: String)? {
         if TalkController.shared.isLive {
-            return ("Your Talk conversation ends when Hermes HQ switches gateways.", "End Talk and Switch")
+            return ("Your Talk conversation ends when HQ switches gateways.", "End Talk and Switch")
         }
         // A take in review is kept as its chat's draft (MemoController.reset), so only one still recording asks.
         if MemoController.shared.takeId != nil {
-            return ("The voice memo you’re recording is discarded when Hermes HQ switches gateways.", "Discard and Switch")
+            return ("The voice memo you’re recording is discarded when HQ switches gateways.", "Discard and Switch")
         }
         return nil
     }

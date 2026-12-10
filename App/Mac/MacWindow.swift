@@ -181,7 +181,7 @@ nonisolated(unsafe) private var pageBarWatchKey: UInt8 = 0
         for menu: UIMenu.Identifier in [.file, .edit] {
             builder.replaceChildren(ofMenu: menu) { children in children.filter { ($0 as? UIMenu)?.children.isEmpty != true } }
         }
-        builder.replaceChildren(ofMenu: .help) { _ in [UICommand(title: "Hermes HQ Support", action: support)] }
+        builder.replaceChildren(ofMenu: .help) { _ in [UICommand(title: "HQ Support", action: support)] }
     }
 
     /// A page that leaves its bar to the system (Settings and its pages, Bot Profiles, Status & Maintenance…): on the iPad

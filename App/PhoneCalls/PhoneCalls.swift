@@ -78,7 +78,7 @@ struct PhoneSettingsView: View {
                     Button("Disconnect", role: .destructive) { disconnect() }.disabled(busy)
                 }
             } header: { Text("samplehost") } footer: {
-                Text("Hermes HQ calls samplehost directly with your key. It stays in this device's Keychain for this account and is never sent to your gateway. Calls are billed to your samplehost account.")
+                Text("HQ calls samplehost directly with your key. It stays in this device's Keychain for this account and is never sent to your gateway. Calls are billed to your samplehost account.")
             }
             if let error { Section { Text(error).foregroundStyle(Color.hqRed).accessibilityIdentifier("phone.settings.error") } }
             if let notice { Section { Text(notice).foregroundStyle(Color.hqLabel2).accessibilityIdentifier("phone.settings.notice") } }
@@ -87,7 +87,7 @@ struct PhoneSettingsView: View {
                     VStack(alignment: .leading, spacing: dp(6)) {
                         Text("1. In portal.samplehost.com, add credit and buy an active phone number.")
                         Text("2. Create an API key under Keys & Credentials and paste it above.")
-                        Text("3. Hermes HQ sets up your Voice API connection and AI Assistant right here — then start calls from any chat via ⋯ › Phone Call or by asking your bot to call.")
+                        Text("3. HQ sets up your Voice API connection and AI Assistant right here — then start calls from any chat via ⋯ › Phone Call or by asking your bot to call.")
                     }
                     .font(Font.hq(.footnote))
                     .foregroundStyle(Color.hqLabel2)
@@ -137,7 +137,7 @@ struct PhoneSettingsView: View {
                 if loaded, let knownApps = apps, knownApps.isEmpty || selectedAppNeedsFix || savedConnectionInvalid {
                     Section {
                         if knownApps.isEmpty {
-                            Text("This samplehost account has no Voice API (Call Control) application yet. TeXML applications created for AI Assistants can't place outbound calls here. Hermes HQ can create a Voice API connection, set up its Outbound Voice Profile, and link your number in one tap.")
+                            Text("This samplehost account has no Voice API (Call Control) application yet. TeXML applications created for AI Assistants can't place outbound calls here. HQ can create a Voice API connection, set up its Outbound Voice Profile, and link your number in one tap.")
                                 .font(Font.hq(.footnote))
                         } else if selectedAppNeedsFix {
                             Text("The chosen Voice API application is missing an https:// webhook URL or Outbound Voice Profile, which samplehost requires before placing calls.")
@@ -147,7 +147,7 @@ struct PhoneSettingsView: View {
                             TextField("Webhook URL (https://…)", text: $customWebhookURL)
                                 .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
                                 .accessibilityIdentifier("phone.settings.webhook-url")
-                            Text("samplehost asked for a reachable https:// address on this Voice API application. Enter any https:// URL you own; Hermes HQ reads call events directly with your API key, so no webhook server is needed.")
+                            Text("samplehost asked for a reachable https:// address on this Voice API application. Enter any https:// URL you own; HQ reads call events directly with your API key, so no webhook server is needed.")
                                 .font(Font.hq(.caption))
                                 .foregroundStyle(Color.hqLabel2)
                         }
@@ -164,7 +164,7 @@ struct PhoneSettingsView: View {
                 }
                 if assistants.isEmpty && loaded {
                     Section {
-                        Text("This samplehost account has no AI Assistants yet. Hermes HQ can make one for you, named \(PhoneAskOwner.assistantName).")
+                        Text("This samplehost account has no AI Assistants yet. HQ can make one for you, named \(PhoneAskOwner.assistantName).")
                             .font(Font.hq(.footnote))
                         Button("Create Assistant") { createAssistant() }.disabled(busy)
                             .accessibilityIdentifier("phone.settings.create-assistant")
@@ -173,12 +173,12 @@ struct PhoneSettingsView: View {
                 Section {
                     Toggle("Record Calls", isOn: $recordCalls).accessibilityIdentifier("phone.settings.record")
                 } footer: {
-                    Text("Recording is a setting on the chosen samplehost assistant, and Hermes HQ changes that setting there. When it is on, the assistant mentions in its opening turn that the call is recorded. Recordings stay in your samplehost account.")
+                    Text("Recording is a setting on the chosen samplehost assistant, and HQ changes that setting there. When it is on, the assistant mentions in its opening turn that the call is recorded. Recordings stay in your samplehost account.")
                 }
                 Section {
                     Toggle("Send Call Results to the Chat", isOn: $sendResults).accessibilityIdentifier("phone.settings.results")
                 } footer: {
-                    Text("When a call ends, Hermes HQ sends what happened (the outcome, questions and answers, and the transcript) into the chat the call was made from, so your agent knows.")
+                    Text("When a call ends, HQ sends what happened (the outcome, questions and answers, and the transcript) into the chat the call was made from, so your agent knows.")
                 }
                 Section {
                     Button("Save") { save() }
@@ -204,7 +204,7 @@ struct PhoneSettingsView: View {
                     }
                 } footer: {
                     if setup?.ready == true && !savedConnectionInvalid {
-                        Text("Place calls from any chat via ⋯ › Phone Call, or ask your bot in chat to call someone. Hermes HQ automatically tunes your assistant for fast turn-taking, natural interruptions, and noise suppression before your next call.")
+                        Text("Place calls from any chat via ⋯ › Phone Call, or ask your bot in chat to call someone. HQ automatically tunes your assistant for fast turn-taking, natural interruptions, and noise suppression before your next call.")
                     } else {
                         Text("Open the guide for step-by-step samplehost setup, Voice API vs. TeXML details, and how to place and steer calls from a chat.")
                     }

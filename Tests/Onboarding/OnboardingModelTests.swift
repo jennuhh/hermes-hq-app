@@ -193,8 +193,8 @@ struct GatewayCompatibilityTests {
 
     @Test func theScreensWords() {
         #expect(OutdatedCopy.title == "Update Hermes")
-        #expect(OutdatedCopy.recovery(canUpdate: true) == "Hermes HQ needs a newer version of Hermes than the computer running Hermes has, and parts of the app won’t work until it’s updated. On the computer running Hermes, run “hermes update”, then check again.")
-        #expect(OutdatedCopy.recovery(canUpdate: false) == "Hermes HQ needs a newer version of Hermes than the computer running Hermes has, and parts of the app won’t work until it’s updated. Update Hermes on \(HostWord.updateTarget) the way it was installed, then check again.")
+        #expect(OutdatedCopy.recovery(canUpdate: true) == "HQ needs a newer version of Hermes than the computer running Hermes has, and parts of the app won’t work until it’s updated. On the computer running Hermes, run “hermes update”, then check again.")
+        #expect(OutdatedCopy.recovery(canUpdate: false) == "HQ needs a newer version of Hermes than the computer running Hermes has, and parts of the app won’t work until it’s updated. Update Hermes on \(HostWord.updateTarget) the way it was installed, then check again.")
         #expect(OutdatedCopy.release(OutdatedGateway(version: "0.13.0", releaseDate: "2026.9.20")) == "Hermes 0.13.0 · released 2026.9.20")
         #expect(OutdatedCopy.release(OutdatedGateway(releaseDate: "2026.9.20")) == "Hermes · released 2026.9.20")
         #expect(OutdatedCopy.checkAgain == "Check Again" && OutdatedCopy.continueAnyway == "Continue Anyway" && OutdatedCopy.checking == "Checking…")

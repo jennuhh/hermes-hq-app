@@ -79,7 +79,7 @@ final class OpenClawAboutModel {
 
     func copyDiagnosticsSummary() {
         var lines: [String] = [
-            "Hermes HQ Native: \(appVersionText)",
+            "HQ: \(appVersionText)",
             "Gateway Host: \(account.baseURL.host ?? account.baseURL.absoluteString)",
         ]
         if let sv = handshake?.serverVersion, !sv.isEmpty { lines.append("Gateway Server Version: \(sv)") }
@@ -207,7 +207,7 @@ struct OpenClawAboutView: View {
     }
 
     private var appSection: some View {
-        OpenClawGatewaySection("Hermes HQ", hint: "This app's own build.") {
+        OpenClawGatewaySection("HQ", hint: "This app's own build.") {
             OCRows {
                 OCRow("Version", value: model.appVersionText, monoValue: true)
             }

@@ -109,11 +109,11 @@ struct TalkMenusTests {
     /// Mac stress #42: the intro no longer says the conversation stops when the app goes away (it carries on since
     /// 3x-talk-background.md), and the info form's pause row no longer counts leaving the app.
     @Test func theIntroSaysTalkGoesOnInTheBackground() {
-        let intro = TalkIntroSheet.rows(.intro, name: "Ivy", app: "Hermes HQ", sendOnRelease: true)
+        let intro = TalkIntroSheet.rows(.intro, name: "Ivy", app: "HQ", sendOnRelease: true)
         #expect(intro.count == 4)
         #expect(intro[3] == .init(symbol: "iphone", title: "Keeps Going in the Background",
-                                  body: "Lock your iPhone or switch apps and the conversation carries on. Quitting Hermes HQ ends it."))
-        let info = TalkIntroSheet.rows(.info, name: "Ivy", app: "Hermes HQ", sendOnRelease: true)
+                                  body: "Lock your iPhone or switch apps and the conversation carries on. Quitting HQ ends it."))
+        let info = TalkIntroSheet.rows(.info, name: "Ivy", app: "HQ", sendOnRelease: true)
         #expect(info.last?.body.hasPrefix("A call, Siri or 2 minutes of silence pauses the conversation.") == true)
         #expect(!(intro + info).contains { $0.body.contains("stops if") || $0.body.contains("leaving") })
     }

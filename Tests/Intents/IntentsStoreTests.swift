@@ -702,12 +702,12 @@ nonisolated private func intentsOnMainThread() -> Bool { Thread.isMainThread }
     }
 
     @Test func theWordsAreTheWebApps() {
-        #expect(IntentsText.refreshBots(app: "Hermes HQ") == "Open Hermes HQ to refresh your bots, then choose a bot in this shortcut.")
-        #expect(IntentsText.legacyUnavailable(app: "Hermes HQ") == "Open Hermes HQ and choose the bot again. This shortcut is no longer available.")
+        #expect(IntentsText.refreshBots(app: "HQ") == "Open HQ to refresh your bots, then choose a bot in this shortcut.")
+        #expect(IntentsText.legacyUnavailable(app: "HQ") == "Open HQ and choose the bot again. This shortcut is no longer available.")
         #expect(IntentsText.botUnavailable("Ivy") == "“Ivy” is unavailable. Reconnect to the computer running Hermes and try again.")
         #expect(IntentsText.savedNoteWaiting("Ivy") == "Your memo for Ivy is waiting to be added to its chat.")
-        #expect(IntentsText.chatGone(app: "Hermes HQ") == "That chat is no longer available. Open Hermes HQ and choose it again.")
-        #expect(IntentsText.openAppFirst(app: "Hermes HQ") == "Open Hermes HQ to use this shortcut.")
+        #expect(IntentsText.chatGone(app: "HQ") == "That chat is no longer available. Open HQ and choose it again.")
+        #expect(IntentsText.openAppFirst(app: "HQ") == "Open HQ to use this shortcut.")
         let saved = IntentsNoticeContent.savedNote(bot: "Ivy")
         #expect(saved.title == "Saved Voice Memo" && saved.buttons.map(\.title) == ["Open Chat", "Discard and Record", "Cancel"])
         #expect(saved.buttons.map(\.role) == [.preferred, .destructive, .cancel])

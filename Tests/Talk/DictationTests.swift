@@ -211,7 +211,7 @@ struct DictationTests {
         #expect(notice.title == "Microphone Access Is Off")
         #expect(notice.message == "Turn on Microphone for \(MemoNotice.appName) in Settings to dictate.")
         #expect(notice.action == .openSettings)
-        #expect(DictationController.microphoneOff(app: "Hermes HQ").message == "Turn on Microphone for Hermes HQ in Settings to dictate.")
+        #expect(DictationController.microphoneOff(app: "HQ").message == "Turn on Microphone for HQ in Settings to dictate.")
         #expect(!dictation.isActive)
         #expect(!KeepAwake.isHeld(.dictation))
     }

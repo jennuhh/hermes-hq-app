@@ -19,7 +19,7 @@ nonisolated enum ReconnectNotice {
         let phrase = engine == .openclaw ? "your OpenClaw gateway" : HostWord.phrase
         let sentence = engine == .openclaw ? "Your OpenClaw gateway" : HostWord.sentence
         if networkDown { return Self.networkDown }
-        if offline { return "\(offlineCause(reason: reason, failed: failed, phrase: phrase, sentence: sentence)) Hermes HQ keeps trying." }
+        if offline { return "\(offlineCause(reason: reason, failed: failed, phrase: phrase, sentence: sentence)) HQ keeps trying." }
         if failed == false { return "Reconnecting to \(phrase)…" }
         switch reason {
         case "tailscale-off": return "Turn on Tailscale to reach \(phrase). Reconnecting…"

@@ -447,7 +447,7 @@ final class ComposioModel {
             if failed > 0 {
                 Haptics.play(.warning)
                 botsNotice = Notice(title: failed == 1 ? "1 Bot Not Updated Yet" : "\(failed) Bots Not Updated Yet",
-                                    message: "Hermes HQ tries them again the next time it opens. Each one says why below.", isError: false)
+                                    message: "HQ tries them again the next time it opens. Each one says why below.", isError: false)
             } else {
                 Haptics.play(.success)
             }
@@ -490,7 +490,7 @@ final class ComposioModel {
         if let reason {
             Haptics.play(.warning)
             setupNotice = Notice(title: "Removed From This \(DeviceWord.name) Only",
-                                 message: "Hermes HQ couldn’t update every bot (\(reason)). If Capabilities › Connectors still lists “composio” on a bot, remove it there.",
+                                 message: "HQ couldn’t update every bot (\(reason)). If Capabilities › Connectors still lists “composio” on a bot, remove it there.",
                                  isError: false)
             AppLog.note("connect", "composio remove partial after \(AppLog.ms(since: start)) ms: \(reason)")
         } else {

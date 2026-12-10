@@ -219,7 +219,7 @@ nonisolated enum ScreenWire {
     /// messages with the old product name, which never appears on screen.
     static func plain(_ text: String) -> String {
         var out = text
-        for (pattern, replacement) in [(oldHelper, "Hermes HQ Screen"), (oldPlugin, "hermes-hq-screen"), (oldName, "Hermes HQ")] {
+        for (pattern, replacement) in [(oldHelper, "Hermes HQ Screen"), (oldPlugin, "hermes-hq-screen"), (oldName, "HQ")] {
             out = pattern.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: replacement)
         }
         return out.trimmingCharacters(in: .whitespacesAndNewlines)

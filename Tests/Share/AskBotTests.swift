@@ -121,7 +121,7 @@ struct AskBotTests {
     @Test func failuresAreSaidInAShortcutsWords() {
         let words = [ShareFailure.signedOut, .noRoster, .noChat, .unconfirmed, .nothingToSend].map { AskBotError.words($0, bot: "Ivy").errorDescription ?? "" }
         #expect(words.allSatisfy { !$0.lowercased().contains("share") }, "\(words)")
-        #expect(AskBotError.words(.noChat, bot: "Ivy").errorDescription == "Open Ivy’s chat in Hermes HQ once, then run the shortcut again.")
+        #expect(AskBotError.words(.noChat, bot: "Ivy").errorDescription == "Open Ivy’s chat in HQ once, then run the shortcut again.")
         #expect(AskBotError.words(.tailscaleOff, bot: "Ivy").errorDescription == ShareFailure.tailscaleOff.message)
     }
 }

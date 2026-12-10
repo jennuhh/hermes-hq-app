@@ -55,7 +55,7 @@ struct AboutView: View {
                 .accessibilityIdentifier("about.whats-new")
                 .revealRow("about.whats-new", revealed)
                 if WhatsNewGate.supportsReviewScreen(isMac: DeviceWord.isMac) {
-                    NavRow(title: "Rate Hermes HQ") {
+                    NavRow(title: "Rate HQ") {
                         WhatsNewCoordinator.shared.showReview(from: router.presenter)
                     }
                     .accessibilityIdentifier("about.rate")

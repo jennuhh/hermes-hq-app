@@ -26,7 +26,7 @@ final class OnboardingEndToEndTests: XCTestCase {
         launch()
         XCTAssertTrue(app.staticTexts["onboarding.welcome"].waitForExistence(timeout: 15), "a clean first run starts on the welcome")
         XCTAssertEqual(app.staticTexts["onboarding.welcome"].label, "Your Hermes, wherever you are.")
-        for text in ["Hermes stays on your computer.", "Hermes HQ connects your iPhone to it.", "Only you can get in.", "Hermes HQ never stores your password."] {
+        for text in ["Hermes stays on your computer.", "HQ connects your iPhone to it.", "Only you can get in.", "HQ never stores your password."] {
             XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists, text)
         }
         XCTAssertFalse(app.textFields["sign-in-address"].exists, "no form yet")
@@ -162,7 +162,7 @@ final class OnboardingEndToEndTests: XCTestCase {
         XCTAssertTrue(status.waitForExistence(timeout: 5))
         XCTAssertEqual(status.label, "Copied. Paste it into your chat with Hermes.")
         let copied = read(out, "copy.txt") ?? ""
-        XCTAssertTrue(copied.hasPrefix("Please connect this computer to Hermes HQ, the iPhone app for Hermes"), copied)
+        XCTAssertTrue(copied.hasPrefix("Please connect this computer to HQ, the iPhone app for Hermes"), copied)
         XCTAssertTrue(copied.contains("curl -fsSL https://raw.githubusercontent.com/mrcharlesiv/hermes-hq/main/connect.sh | sh -s -- --agent"))
         XCTAssertTrue(copied.contains("my phone doesn't need Tailscale"))
         shot("04-hermes-copied")
@@ -453,7 +453,7 @@ final class OnboardingEndToEndTests: XCTestCase {
         XCTAssertEqual(title.label, "Update Hermes")
         XCTAssertFalse(app.tabBars.firstMatch.exists, "the app is not on show yet")
         XCTAssertEqual(app.staticTexts["update-hermes.recovery"].label,
-                       "Hermes HQ needs a newer version of Hermes than the computer running Hermes has, and parts of the app won’t work until it’s updated. On the computer running Hermes, run “hermes update”, then check again.")
+                       "HQ needs a newer version of Hermes than the computer running Hermes has, and parts of the app won’t work until it’s updated. On the computer running Hermes, run “hermes update”, then check again.")
         XCTAssertEqual(app.staticTexts["update-hermes.release"].label, "Hermes 0.13.0 · released 2026.9.20")
         XCTAssertEqual(app.staticTexts["update-hermes.name"].label, "Your Gateway")
         XCTAssertEqual(app.buttons["update-hermes.check"].label, "Check Again")
@@ -653,7 +653,7 @@ final class OnboardingEndToEndTests: XCTestCase {
         tapOffline("offline.sign-in-again")
         let alert = app.alerts["Sign In Again?"]
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
-        XCTAssertTrue(alert.staticTexts["Hermes HQ couldn’t read your saved sign-in. Drafts on this iPhone are kept aside and won’t move to the account you sign in with."].exists)
+        XCTAssertTrue(alert.staticTexts["HQ couldn’t read your saved sign-in. Drafts on this iPhone are kept aside and won’t move to the account you sign in with."].exists)
         shot("14-unreadable-confirm")
         alert.buttons["Cancel"].tap()
         XCTAssertTrue(title.waitForExistence(timeout: 5), "Cancel changes nothing")

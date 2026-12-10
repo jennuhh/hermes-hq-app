@@ -34,7 +34,7 @@ extension PluginCatalogEntry {
                            description: String, tools: [String], addsPage: Bool, setupNote: String?) -> PluginCatalogEntry {
         PluginCatalogEntry(
             name: name, description: description, repo: hqRepo, sha: "", subdir: name, tier: hqTier, category: category,
-            maintainer: "Hermes HQ", version: "", requiresHermes: requiresHermes, platforms: [], providesTools: tools, requiresEnv: [],
+            maintainer: "HQ", version: "", requiresHermes: requiresHermes, platforms: [], providesTools: tools, requiresEnv: [],
             docsURL: URL(string: "\(hqRepo)/tree/main/\(name)#readme"), image: nil, stars: nil, addedAt: nil, updatedAt: nil,
             readmeURL: URL(string: "https://raw.githubusercontent.com/mrcharlesiv/hermes-hq-plugins/main/\(name)/README.md"),
             shownTitle: title, beta: beta, addsPage: addsPage, setupNote: setupNote)
@@ -47,5 +47,5 @@ extension PluginCatalogEntry {
     }
 
     /// Under a list of them.
-    static let hermesHQFooter = "Made by Hermes HQ. These are not in the Hermes Marketplace, so Nous has not reviewed them."
+    static let hermesHQFooter = "Made by HQ. These are not in the Hermes Marketplace, so Nous has not reviewed them."
 }

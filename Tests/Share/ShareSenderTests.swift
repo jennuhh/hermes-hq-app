@@ -304,7 +304,7 @@ import Testing
             ("GET /api/files", .status(500), .gateway(500)),
             ("GET /api/files", .status(401), .sessionEnded),
             ("GET /api/files", .json(["entries": []]), .refused("Your gateway has no folder for uploads.")),
-            ("GET /api/files", .status(200, body: "<html>sign in</html>"), .refused("Your gateway answered in a way Hermes HQ doesn’t understand.")),
+            ("GET /api/files", .status(200, body: "<html>sign in</html>"), .refused("Your gateway answered in a way HQ doesn’t understand.")),
             ("POST /api/files/upload-stream", .status(429), .gateway(429)),
             ("POST /api/files/upload-stream", .status(413), .tooLarge("p01.jpg")),
             ("POST /api/files/upload-stream", .status(403), .sessionEnded),
@@ -333,7 +333,7 @@ import Testing
         let faults: [Fault] = [
             ("connect", .success(["refuse": true]), .transport(NSURLErrorDomain, -1004)),
             ("session.resume", .failure(.refused(ShareFailure.rpcCopy(code: 4001, message: "session not found"))),
-             .refused("Your gateway couldn’t find this bot’s chat. Open it in Hermes HQ, then share again.")),
+             .refused("Your gateway couldn’t find this bot’s chat. Open it in HQ, then share again.")),
             ("session.resume", .failure(.refused(ShareFailure.rpcCopy(code: 4009, message: "busy"))), .refused("This bot is busy. Try again in a moment.")),
             ("session.resume", .success(["resumed": true]), .refused("Your gateway couldn’t open this bot’s chat.")),
             ("session.resume", .failure(.timedOut), .timedOut),

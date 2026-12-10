@@ -7,25 +7,25 @@ import Testing
 @Suite struct ShareFailureTests {
     @Test func sentences() {
         let table: [(ShareFailure, String)] = [
-            (.signedOut, "Open Hermes HQ and sign in to your gateway, then share again."),
+            (.signedOut, "Open HQ and sign in to your gateway, then share again."),
             (.locked, "Unlock your iPhone to share."),
-            (.keychain(-25291), "Hermes HQ couldn’t read your sign-in. Open Hermes HQ, then share again."),
-            (.needsApp, "Open Hermes HQ once to finish updating, then share again."),
-            (.noRoster, "Open Hermes HQ once so your bots appear here, then share again."),
-            (.otherAccount, "Hermes HQ switched gateways. Open Hermes HQ so your bots appear here, then share again."),
-            (.sessionEnded, "Your gateway ended this iPhone’s session. Open Hermes HQ to sign in again."),
+            (.keychain(-25291), "HQ couldn’t read your sign-in. Open HQ, then share again."),
+            (.needsApp, "Open HQ once to finish updating, then share again."),
+            (.noRoster, "Open HQ once so your bots appear here, then share again."),
+            (.otherAccount, "HQ switched gateways. Open HQ so your bots appear here, then share again."),
+            (.sessionEnded, "Your gateway ended this iPhone’s session. Open HQ to sign in again."),
             (.tailscaleOff, "Turn on Tailscale to reach the computer running Hermes."),
             (.timedOut, "Your gateway took too long to answer. It may be busy — try again."),
             (.gateway(429), "Your gateway is busy. Try again in a minute."),
             (.gateway(500), "Your gateway had a problem with this share. Try again in a minute."), // no HTTP status (D8 amendment)
             (.gateway(302), "Your gateway had a problem with this share. Try again in a minute."),
-            (.noChat, "Open this bot in Hermes HQ once, then share to it."),
+            (.noChat, "Open this bot in HQ once, then share to it."),
             (.tooLarge("big.bin"), "“big.bin” is larger than your attachment limit."),
-            (.unreadable("broken.mov"), "Hermes HQ couldn’t read “broken.mov”."),
+            (.unreadable("broken.mov"), "HQ couldn’t read “broken.mov”."),
             (.nothingToSend, "There’s nothing to send."),
             (.refused(""), "Your gateway didn’t accept this share."),
             (.refused("Share at most 10 photos and 10 files at a time."), "Share at most 10 photos and 10 files at a time."),
-            (.unconfirmed, "Hermes HQ couldn’t confirm the share arrived. Check the chat before sending again."),
+            (.unconfirmed, "HQ couldn’t confirm the share arrived. Check the chat before sending again."),
             (.cancelled, "Sending was cancelled."),
         ]
         for (failure, sentence) in table { #expect(failure.message == sentence, "\(failure.name)") }
@@ -103,7 +103,7 @@ import Testing
 
     @Test func gatewayRefusalsInPlainWords() {
         #expect(ShareFailure.rpcCopy(code: 4001, message: "session not found")
-                == "Your gateway couldn’t find this bot’s chat. Open it in Hermes HQ, then share again.")
+                == "Your gateway couldn’t find this bot’s chat. Open it in HQ, then share again.")
         #expect(ShareFailure.rpcCopy(code: 4009, message: "busy") == "This bot is busy. Try again in a moment.")
         #expect(ShareFailure.rpcCopy(code: 4000, message: "invalid params") == "Your gateway said: invalid params")
         #expect(ShareFailure.rpcCopy(code: -32000, message: "  first line  \nTraceback (most recent call last):\n  File …") == "Your gateway said: first line")
@@ -132,7 +132,7 @@ import Testing
             #expect(!sentence.localizedCaseInsensitiveContains("dispatch"), "\(sentence)")
             #expect(!sentence.contains("'") && !sentence.contains("\"") && !sentence.contains("..."), "\(sentence)")    // curly quotes, real ellipses
         }
-        #expect(ShareSheetState.title == "Hermes HQ")
+        #expect(ShareSheetState.title == "HQ")
     }
 
     @Test func theSheetsOwnSourceNeverSaysDispatchToAPerson() throws {
@@ -160,7 +160,7 @@ import Testing
         let plist = try #require(NSDictionary(contentsOf: root.appendingPathComponent("ShareExtension/Info.plist")) as? [String: Any])
         // "Hermes HQ" in the shipped identity (the only one that embeds the extension): the app's own display name.
         #expect(plist["CFBundleDisplayName"] as? String == "$(HQ_DISPLAY_NAME)")
-        #expect(AppIdentity.original.displayName == "Hermes HQ")
+        #expect(AppIdentity.original.displayName == "HQ")
         let rule = try #require(((plist["NSExtension"] as? [String: Any])?["NSExtensionAttributes"] as? [String: Any])?["NSExtensionActivationRule"] as? [String: Any])
         #expect(rule.count == 5)
         #expect(rule["NSExtensionActivationSupportsText"] as? Bool == true)

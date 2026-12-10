@@ -197,11 +197,11 @@ final class DeviceAccessSettingsModel {
                 ? "A bot’s request wakes \(app) while it’s closed, when iOS allows. One it can’t reach waits until you next open \(app)."
                 : "Turn on notifications so bots can reach \(phone) while \(app) is closed. Until then, a request waits until you open the app."
         case .contactsOnly:
-            return "The Hermes HQ add-on on your server takes only Contacts. Everything else needs version 0.9.21 or later; until it’s updated, bots can’t ask \(phone) for it."
+            return "The HQ add-on on your server takes only Contacts. Everything else needs version 0.9.21 or later; until it’s updated, bots can’t ask \(phone) for it."
         case .needsUpdate:
-            return "The Hermes HQ add-on on your server is out of date: Device Access needs version 0.9.21 or later. Until it’s updated, bots can’t ask \(phone) for anything."
+            return "The HQ add-on on your server is out of date: Device Access needs version 0.9.21 or later. Until it’s updated, bots can’t ask \(phone) for anything."
         case .missing:
-            return "Device Access needs the Hermes HQ add-on (version 0.9.21 or later) on your server, and it isn’t installed there. Until it is, bots can’t ask \(phone) for anything."
+            return "Device Access needs the HQ add-on (version 0.9.21 or later) on your server, and it isn’t installed there. Until it is, bots can’t ask \(phone) for anything."
         case .unreachable:
             return "Couldn’t reach your gateway to check. Your switches are kept here and take effect once it’s back."
         }
@@ -241,12 +241,12 @@ final class DeviceAccessSettingsModel {
     /// and with Alarms the bots set alarms here, and only those come back.
     static func message(_ kind: DeviceAccess.Kind) -> String {
         let provider = "the AI model provider your gateway uses (for example OpenAI or Anthropic)"
-        let rest = "The makers of Hermes HQ never receive it. You can turn this off anytime."
+        let rest = "The makers of HQ never receive it. You can turn this off anytime."
         let here = "this \(DeviceWord.name)"
         switch kind {
         case .drafts:
             return "Your bots will be able to write emails and text messages that wait on \(here) as drafts. What they write comes "
-                + "from your Hermes gateway and \(provider), and nothing is sent until you \(DeviceWord.tap) Send. The makers of Hermes HQ never "
+                + "from your Hermes gateway and \(provider), and nothing is sent until you \(DeviceWord.tap) Send. The makers of HQ never "
                 + "receive it. You can turn this off anytime."
         case .alarms:
             return "Your bots will be able to set alarms and timers on \(here). The ones they set, and only those, will be sent to "
@@ -348,7 +348,7 @@ struct DeviceAccessSettingsView: View {
                     .accessibilityIdentifier("device-access.kind.\(kind.rawValue)")
                 }
             } footer: { HQSectionFooter {
-                Text("What you turn on here goes to your Hermes gateway, and from there to the AI model provider it uses, only when a bot asks; the makers of Hermes HQ never receive it, and you can turn it off anytime.")
+                Text("What you turn on here goes to your Hermes gateway, and from there to the AI model provider it uses, only when a bot asks; the makers of HQ never receive it, and you can turn it off anytime.")
             } }
 
             Section {

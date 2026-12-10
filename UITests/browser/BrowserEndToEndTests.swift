@@ -462,13 +462,13 @@ final class BrowserEndToEndTests: XCTestCase {
         XCTAssertTrue(why.label.contains("real Chrome profile"), "real_profile is explained: \(why.label)")
         let work = app.buttons["browser.choice.profile.Profile 2"]
         XCTAssertTrue(work.waitForExistence(timeout: 10))
-        XCTAssertFalse(work.isEnabled, "the profile rows are off until Hermes HQ runs the browser")
+        XCTAssertFalse(work.isEnabled, "the profile rows are off until HQ runs the browser")
         let takeOver = app.buttons["browser.choice.takeOver"]
         XCTAssertTrue(takeOver.exists, "the take-over button shows")
-        XCTAssertTrue(takeOver.label.contains("Let Hermes HQ Run"), takeOver.label)
+        XCTAssertTrue(takeOver.label.contains("Let HQ Run"), takeOver.label)
         attach("blocked-real-profile")
         takeOver.tap()
-        let confirm = app.alerts.buttons["Let Hermes HQ Run It"]
+        let confirm = app.alerts.buttons["Let HQ Run It"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "taking over is confirmed first")
         XCTAssertTrue(app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "use real Chrome profile")).firstMatch.exists,
                       "the alert says what changes")

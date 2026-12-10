@@ -805,7 +805,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
             } else if !live {
                 let stalled = session?.link == .stalled
                 emptyState = EmptyState(true, false, stalled ? "\(name)’s Browser Isn’t Responding" : "",
-                              stalled ? "It may be busy or restarting. Hermes HQ keeps trying." : (session?.link == .reconnecting ? "Reconnecting…" : "Connecting…"), nil)
+                              stalled ? "It may be busy or restarting. HQ keeps trying." : (session?.link == .reconnecting ? "Reconnecting…" : "Connecting…"), nil)
             }
         }
         showingLast = last

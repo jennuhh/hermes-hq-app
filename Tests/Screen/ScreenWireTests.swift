@@ -14,7 +14,7 @@ struct ScreenWireTests {
         #expect(ScreenWire.plain("Allow Screen Recording for Dispatch Screen on the Mac") == "Allow Screen Recording for Hermes HQ Screen on the Mac")
         #expect(ScreenWire.plain("  the dispatch-screen plugin is off \n") == "the hermes-hq-screen plugin is off")
         #expect(ScreenWire.plain("DISPATCH SCREEN is paused") == "Hermes HQ Screen is paused")
-        #expect(ScreenWire.plain("Open Dispatch to continue") == "Open Hermes HQ to continue")
+        #expect(ScreenWire.plain("Open Dispatch to continue") == "Open HQ to continue")
         #expect(ScreenWire.plain("Nothing to change.") == "Nothing to change.")
         #expect(!ScreenWire.message(RPCError(code: 5300, message: "Dispatch Screen is not running", data: nil)).lowercased().contains("dispatch"))
     }

@@ -150,9 +150,9 @@ final class GatewayPageModel {
     var connectionFooter: String {
         // [gateway-rows] Two short sentences (design pick 25 as approved).
         if services.account?.isOpenClaw == true {
-            return "The address is where Hermes HQ finds your OpenClaw gateway. You stay signed in through the \(DeviceWord.system) Keychain."
+            return "The address is where HQ finds your OpenClaw gateway. You stay signed in through the \(DeviceWord.system) Keychain."
         }
-        return "The address is where Hermes HQ finds \(HostWord.phrase). You stay signed in through the \(DeviceWord.system) Keychain."
+        return "The address is where HQ finds \(HostWord.phrase). You stay signed in through the \(DeviceWord.system) Keychain."
     }
 
     /// The gateway in use, for the Connection card's Name row (Rename without a swipe or Edit).

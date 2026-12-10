@@ -1188,7 +1188,7 @@ struct DesktopThemeRows: View {
         Group {
             VStack(alignment: .leading, spacing: dp(8)) {
                 titled {
-                    Text("Hermes HQ Themes for Desktop").font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                    Text("HQ Themes for Desktop").font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("theme.desktop.title")
                 } trailing: {

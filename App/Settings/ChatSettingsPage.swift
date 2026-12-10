@@ -423,7 +423,7 @@ struct ChatSections: View {
                     SettingsRowLabel(
                         title: "Share Menu",
                         systemImage: "square.and.arrow.up",
-                        subtitle: "To send files, links and text to a bot from other apps' Share menus, switch on Hermes HQ in System Settings › General › Login Items & Extensions › Sharing."
+                        subtitle: "To send files, links and text to a bot from other apps' Share menus, switch on HQ in System Settings › General › Login Items & Extensions › Sharing."
                     )
                     Spacer(minLength: 16)
                     Button("Open System Settings") {

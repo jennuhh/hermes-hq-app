@@ -104,15 +104,15 @@ final class TileWidgetTests: XCTestCase {
         XCTAssertTrue(search.waitForExistence(timeout: 8), "the widget gallery's search")
         if let shotPrefix { sleep(1); shot("\(shotPrefix)-gallery") }
         search.tap()
-        search.typeText("Hermes HQ")
-        let app = springboard.cells["Hermes HQ"].firstMatch
-        XCTAssertTrue(app.waitForExistence(timeout: 8), "Hermes HQ in the gallery")
+        search.typeText("HQ")
+        let app = springboard.cells["HQ"].firstMatch
+        XCTAssertTrue(app.waitForExistence(timeout: 8), "HQ in the gallery")
         app.tap()
         // Hermes HQ's gallery opens on Tile's sizes (Small, Medium, Large), then Tasks' (pages 3, 4, 5).
         let tile = springboard.staticTexts["Tile"].firstMatch
-        XCTAssertTrue(tile.waitForExistence(timeout: 8), "Hermes HQ's widgets in the gallery")
+        XCTAssertTrue(tile.waitForExistence(timeout: 8), "HQ's widgets in the gallery")
         for _ in 0..<page { springboard.swipeLeft(); sleep(1) }
-        XCTAssertTrue(springboard.staticTexts[name].firstMatch.waitForExistence(timeout: 4), "the \(name) widget in Hermes HQ's gallery")
+        XCTAssertTrue(springboard.staticTexts[name].firstMatch.waitForExistence(timeout: 4), "the \(name) widget in HQ's gallery")
         sleep(2)
         if let shotPrefix { shot("\(shotPrefix)-gallery-tile") }
         let button = springboard.buttons.matching(NSPredicate(format: "label ENDSWITH 'Add Widget'")).firstMatch
@@ -202,7 +202,7 @@ final class TileWidgetTests: XCTestCase {
 
     /// The Hermes HQ widgets on the Home Screen's pages.
     @MainActor func placedWidgets() -> [XCUIElement] {
-        springboard.icons.matching(identifier: "Hermes HQ").allElementsBoundByIndex.filter { ($0.value as? String) == "Widget" }
+        springboard.icons.matching(identifier: "HQ").allElementsBoundByIndex.filter { ($0.value as? String) == "Widget" }
     }
 
     // MARK: The test

@@ -26,8 +26,8 @@ struct MacAppUpdateNotesTests {
     }
 
     @Test func keepsARealIntro() {
-        let notes = MacAppUpdateNotes("Hermes HQ now updates itself with a window you can watch. - It shows the download.")
-        #expect(notes.intro == "Hermes HQ now updates itself with a window you can watch.")
+        let notes = MacAppUpdateNotes("HQ now updates itself with a window you can watch. - It shows the download.")
+        #expect(notes.intro == "HQ now updates itself with a window you can watch.")
         #expect(notes.items == ["It shows the download."])
     }
 
@@ -105,7 +105,7 @@ struct MacAppUpdateWordsTests {
 
     @Test func failures() {
         #expect(MacAppUpdateWords.failure(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet, description: "").line.contains("isn’t connected"))
-        #expect(MacAppUpdateWords.failure(domain: "SUSparkleErrorDomain", code: 1003, description: "").headline == "Move Hermes HQ to Applications First")
+        #expect(MacAppUpdateWords.failure(domain: "SUSparkleErrorDomain", code: 1003, description: "").headline == "Move HQ to Applications First")
         #expect(MacAppUpdateWords.failure(domain: "SUSparkleErrorDomain", code: 3001, description: "").headline == "The Update Wasn’t Signed Right")
         #expect(MacAppUpdateWords.failure(domain: "Other", code: 9, description: "It broke.").line == "It broke.")
         #expect(MacAppUpdateWords.isCancel(domain: "SUSparkleErrorDomain", code: 4007))
