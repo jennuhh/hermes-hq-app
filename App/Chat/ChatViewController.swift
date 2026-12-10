@@ -6686,6 +6686,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     var makeBotChatsDrawer: (() -> PhoneBotChatsDrawer?)?
     private(set) var botChatsDrawer: PhoneBotChatsDrawer?
     #endif
+    #if !targetEnvironment(macCatalyst)
+    /// The chats drawer hides the clock while it's out (it would straddle the card's top corner).
+    override var prefersStatusBarHidden: Bool { botChatsDrawer?.hidesStatusBar == true }
+    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
+    #endif
     #if targetEnvironment(macCatalyst)
     /// [bot-chat-sessions] The Mac inspector's Chats tab for this chat (every chat of its bot's); nil for a chat with
     /// no bot of its own (a group room).

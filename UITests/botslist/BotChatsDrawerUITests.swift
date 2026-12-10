@@ -27,7 +27,8 @@ final class BotChatsDrawerUITests: XCTestCase {
 
     @MainActor func testRightEdgeSwipeDrawer() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-HQDebugResetAccounts", "YES", "-HQDebugAppearance", env["HQN_SHOTS_DARK"] == "1" ? "dark" : "light"]
+        app.launchArguments = ["-HQDebugResetAccounts", "YES", "-HQDebugAppearance", env["HQN_SHOTS_DARK"] == "1" ? "dark" : "light",
+                               "-hqn.chatSwipeLeft", "chats"]
         if let path = env["HQN_CHATS_CRED"], let data = FileManager.default.contents(atPath: path),
            let cred = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             app.launchEnvironment["HQN_SIGNIN_URL"] = cred["url"] as? String
@@ -39,7 +40,7 @@ final class BotChatsDrawerUITests: XCTestCase {
         let botsTab = app.buttons["tab-bots"]
         if botsTab.waitForExistence(timeout: 15) { botsTab.tap() }
 
-        let botRow = app.cells["bot-row-app"]
+        let botRow = app.cells["bot-row-\(env["HQN_DRAWER_BOT"] ?? "app")"]
         XCTAssertTrue(botRow.waitForExistence(timeout: 20), "Bots list loaded")
         botRow.tap()
 
@@ -60,6 +61,15 @@ final class BotChatsDrawerUITests: XCTestCase {
         XCTAssertTrue(chatRows.firstMatch.waitForExistence(timeout: 3), "Bot's owned chats appear in drawer")
         shot(app, "2-drawer-open")
 
+        // Scroll the list: rows slide under the floating header behind a soft edge, with no section header pinned
+        // below a strip of visible text.
+        let list = app.tables["bot-chats-drawer.list"]
+        list.swipeUp(velocity: .slow)
+        Thread.sleep(forTimeInterval: 0.6)
+        shot(app, "2b-drawer-scrolled")
+        list.swipeDown(velocity: .fast)
+        list.swipeDown(velocity: .fast)
+
         // Tap the first owned chat to switch into it.
         chatRows.firstMatch.tap()
         XCTAssertTrue(panel.waitForNonExistence(timeout: 5), "Selecting a chat closes the drawer")
@@ -75,5 +85,91 @@ final class BotChatsDrawerUITests: XCTestCase {
         app.cells["bot-chats-drawer.bot"].tap()
         XCTAssertTrue(panel.waitForNonExistence(timeout: 5), "Tapping Bot Chat closes drawer and returns")
         Thread.sleep(forTimeInterval: 0.7)
+
+        // The edge grabber opens it with a tap too (and is how VoiceOver reaches it).
+        let grabber = app.buttons["bot-chats-drawer.grabber"]
+        XCTAssertTrue(grabber.waitForExistence(timeout: 3), "Edge grabber shows on the chat")
+        grabber.tap()
+        XCTAssertTrue(panel.waitForExistence(timeout: 5), "Tapping the edge grabber opens the drawer")
+        shot(app, "5-drawer-from-grabber")
+        app.buttons["bot-chats-drawer.scrim"].tap()
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 5), "Tapping the dimmed chat closes the drawer")
+    }
+
+    @MainActor private func launch(swipeLeft: String?, openChat: Bool = true) -> XCUIApplication {
+        let app = XCUIApplication()
+        // A launch argument outranks the saved setting, so the Settings leg passes none (its pick must stick).
+        app.launchArguments = ["-HQDebugResetAccounts", "YES", "-HQDebugAppearance", env["HQN_SHOTS_DARK"] == "1" ? "dark" : "light"]
+            + (swipeLeft.map { ["-hqn.chatSwipeLeft", $0] } ?? [])
+        if let path = env["HQN_CHATS_CRED"], let data = FileManager.default.contents(atPath: path),
+           let cred = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            app.launchEnvironment["HQN_SIGNIN_URL"] = cred["url"] as? String
+            app.launchEnvironment["HQN_SIGNIN_USERNAME"] = cred["username"] as? String
+            app.launchEnvironment["HQN_SIGNIN_PASSWORD"] = cred["password"] as? String
+        }
+        app.launch()
+        let botsTab = app.buttons["tab-bots"]
+        if botsTab.waitForExistence(timeout: 15) { botsTab.tap() }
+        let botRow = app.cells["bot-row-\(env["HQN_DRAWER_BOT"] ?? "app")"]
+        XCTAssertTrue(botRow.waitForExistence(timeout: 20), "Bots list loaded")
+        guard openChat else { return app }
+        botRow.tap()
+        Thread.sleep(forTimeInterval: 0.9)
+        return app
+    }
+
+    /// [swipe-left] Each setting does its own thing from the same edge, and Off leaves the edge alone.
+    @MainActor func testSwipeLeftModes() throws {
+        // Side Question: /btw in the message bar with the keys up.
+        var app = launch(swipeLeft: "sideQuestion")
+        XCTAssertEqual(app.buttons["bot-chats-drawer.grabber"].label, "Side Question")
+        swipeFromRightEdge(app)
+        let field = app.textViews["composer.text"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue((field.value as? String ?? "").hasPrefix("/btw"), "Side Question types /btw: \(String(describing: field.value))")
+        XCTAssertFalse(app.otherElements["bot-chats-drawer.panel"].exists, "No card for Side Question")
+        shot(app, "6-side-question")
+        app.terminate()
+
+        // Threads: the card lists this chat's threads.
+        app = launch(swipeLeft: "threads")
+        swipeFromRightEdge(app)
+        XCTAssertTrue(app.otherElements["bot-chats-drawer.panel"].waitForExistence(timeout: 5), "Threads slide in")
+        XCTAssertTrue(app.staticTexts["Threads"].exists, "Its header says Threads")
+        XCTAssertFalse(app.buttons["bot-chats-drawer.new"].isHittable, "No New Chat in Threads")
+        shot(app, "7-threads")
+        app.terminate()
+
+        // Off: no tab, and the swipe does nothing.
+        app = launch(swipeLeft: "off")
+        XCTAssertFalse(app.buttons["bot-chats-drawer.grabber"].exists, "No tab when Off")
+        swipeFromRightEdge(app)
+        XCTAssertFalse(app.otherElements["bot-chats-drawer.panel"].waitForExistence(timeout: 2), "Nothing opens when Off")
+        app.terminate()
+
+        // The picker in Settings › Chat.
+        app = launch(swipeLeft: nil, openChat: false)
+        let more = app.tabButton(id: "tab-more", label: "More")
+        XCTAssertTrue(more.waitForExistence(timeout: 10), "More tab")
+        let settingsRow = app.cells["more-row-settings"]
+        for _ in 0..<4 {
+            more.tap()
+            if settingsRow.waitForExistence(timeout: 2), settingsRow.isHittable { break }
+        }
+        XCTAssertTrue(settingsRow.exists, "Settings row in More")
+        settingsRow.tap()
+        let chatRow = app.buttons["settings.chat-row"].exists ? app.buttons["settings.chat-row"] : app.cells["settings.chat-row"]
+        for _ in 0..<6 where !chatRow.isHittable { app.swipeUp() }
+        chatRow.tap()
+        let threadsTile = app.buttons["settings.swipe-left.threads"]
+        for _ in 0..<6 where !threadsTile.isHittable { app.swipeUp() }
+        XCTAssertTrue(threadsTile.waitForExistence(timeout: 5), "The Swipe Left picker is in Settings › Chat")
+        app.swipeUp()
+        shot(app, "8-settings-swipe-left")
+        threadsTile.tap()
+        shot(app, "9-settings-swipe-left-threads")
+        let picked = expectation(for: NSPredicate(format: "value == 'Selected'"), evaluatedWith: threadsTile)
+        wait(for: [picked], timeout: 5)
+        app.buttons["settings.swipe-left.chats"].tap()
     }
 }

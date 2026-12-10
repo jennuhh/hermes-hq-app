@@ -60,4 +60,64 @@ struct BotChatsDrawerTests {
         #expect(BotChatsDrawerRules.subtitle(otherChatCount: 1) == "1 other chat")
         #expect(BotChatsDrawerRules.subtitle(otherChatCount: 7) == "7 other chats")
     }
+
+    @Test("The card floats inset from the screen edges and its frame maps back to the same progress")
+    func cardGeometry() {
+        let size = CGSize(width: 393, height: 852)
+        let width = BotChatsDrawerRules.drawerWidth(containerWidth: size.width)
+        let inset = BotChatsDrawerRules.edgeInset
+        // LTR open: the card's trailing edge sits one inset in from the screen's right; top and bottom inset too.
+        let open = BotChatsDrawerRules.cardFrame(progress: 1, containerSize: size, drawerWidth: width, isRTL: false)
+        #expect(open.maxX == size.width - inset)
+        #expect(open.minY == inset && open.maxY == size.height - inset)
+        // Closed: fully off-screen.
+        let closed = BotChatsDrawerRules.cardFrame(progress: 0, containerSize: size, drawerWidth: width, isRTL: false)
+        #expect(closed.minX >= size.width)
+        // RTL open mirrors it on the left.
+        let rtl = BotChatsDrawerRules.cardFrame(progress: 1, containerSize: size, drawerWidth: width, isRTL: true)
+        #expect(rtl.minX == inset)
+        let rtlClosed = BotChatsDrawerRules.cardFrame(progress: 0, containerSize: size, drawerWidth: width, isRTL: true)
+        #expect(rtlClosed.maxX <= 0)
+        // The inverse recovers progress in both directions, including rubber-band past open.
+        for p in [CGFloat(0), 0.25, 0.5, 1, 1.04] {
+            for rtl in [false, true] {
+                let f = BotChatsDrawerRules.cardFrame(progress: p, containerSize: size, drawerWidth: width, isRTL: rtl)
+                let back = BotChatsDrawerRules.progress(cardFrame: f, containerWidth: size.width, drawerWidth: width, isRTL: rtl)
+                #expect(abs(back - p) < 0.0001)
+            }
+        }
+    }
+
+    @Test("Haptics: a cue only when the announced state changes (open once, close once, never twice)")
+    func hapticCues() {
+        // A slow pull to the end ticks once, however long the finger lingers or jitters there.
+        var h = BotChatsDrawerHaptics()
+        #expect(h.dragged(to: 0.5) == nil)
+        #expect(h.dragged(to: 1.0) == .opened)
+        #expect(h.dragged(to: 1.02) == nil)
+        #expect(h.dragged(to: 0.97) == nil)
+        #expect(h.dragged(to: 1.0) == nil)
+        // Letting go there doesn't tick again; an interrupted open that settles open again stays quiet.
+        #expect(h.settled(open: true) == nil)
+        #expect(h.settled(open: true) == nil)
+        // A flick that never reached the end ticks as it settles open.
+        h = BotChatsDrawerHaptics()
+        #expect(h.dragged(to: 0.3) == nil)
+        #expect(h.settled(open: true) == .opened)
+        // An abandoned pull is silent.
+        h = BotChatsDrawerHaptics()
+        #expect(h.dragged(to: 0.2) == nil)
+        #expect(h.settled(open: false) == nil)
+        // A pull that ticked open, then was let go short, gets its soft close.
+        h = BotChatsDrawerHaptics()
+        #expect(h.dragged(to: 1) == .opened)
+        #expect(h.settled(open: false) == .closed)
+        // Open, dragged partway, snaps back open: quiet. Then closing ticks once, and a second close is silent.
+        h = BotChatsDrawerHaptics()
+        _ = h.settled(open: true)
+        #expect(h.dragged(to: 0.6) == nil)
+        #expect(h.settled(open: true) == nil)
+        #expect(h.settled(open: false) == .closed)
+        #expect(h.settled(open: false) == nil)
+    }
 }

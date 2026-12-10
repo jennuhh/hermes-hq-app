@@ -272,6 +272,7 @@ final class RootSplitController: UIViewController {
     #endif
 
     override var childForStatusBarStyle: UIViewController? { tabs }
+    override var childForStatusBarHidden: UIViewController? { tabs }   // a chat can hide it (its chats drawer)
     override var childForHomeIndicatorAutoHidden: UIViewController? { tabs }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .all }
 

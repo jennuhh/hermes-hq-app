@@ -11,8 +11,31 @@ nonisolated enum BotChatsDrawerRules {
         return min(clamped, max(220, containerWidth - 44))
     }
 
-    /// Extra trailing width behind the panel so spring overshoot or rubber-band drag never exposes a gap.
-    static let overscrollReserve: CGFloat = 44
+    /// The card floats this far in from the screen's top, bottom and trailing edges, so its rounded corners sit
+    /// concentric with the display's instead of running into it.
+    static let edgeInset: CGFloat = 8
+
+    /// The card's corners follow the display's (`containerConcentric`), never tighter than this.
+    static let minimumCornerRadius: CGFloat = 28
+
+    /// Below the floating header, the strip over which rows fade back in as they scroll up and away.
+    static let listFadeHeight: CGFloat = 24
+
+    /// The card's frame at `progress` (0 closed, 1 open, past 1 rubber-banding further in). `drawerWidth` is the
+    /// whole strip it claims, the trailing gap included.
+    static func cardFrame(progress: CGFloat, containerSize: CGSize, drawerWidth: CGFloat, isRTL: Bool) -> CGRect {
+        let cardWidth = max(0, drawerWidth - edgeInset)
+        let height = max(0, containerSize.height - edgeInset * 2)
+        let x = isRTL ? (-drawerWidth + progress * drawerWidth + edgeInset) : (containerSize.width - progress * drawerWidth)
+        return CGRect(x: x, y: edgeInset, width: cardWidth, height: height)
+    }
+
+    /// The inverse of `cardFrame`: how far open a card drawn at `cardFrame` is (used to catch a running animation).
+    static func progress(cardFrame: CGRect, containerWidth: CGFloat, drawerWidth: CGFloat, isRTL: Bool) -> CGFloat {
+        let width = max(1, drawerWidth)
+        let raw = isRTL ? (cardFrame.minX - edgeInset + width) / width : (containerWidth - cardFrame.minX) / width
+        return max(0, raw)
+    }
 
     /// Maximum rubber-band travel past fully open, expressed in points.
     static let maxOverscroll: CGFloat = 18
@@ -53,6 +76,18 @@ nonisolated enum BotChatsDrawerRules {
         return abs(velocity.x) > abs(velocity.y) * 1.15
     }
 
+    /// A swipe that opens something else (Side Question, Browser) commits once the finger has come this far in.
+    static let actionCommitDistance: CGFloat = 64
+
+    /// Header subtitle in Threads.
+    static func threadsSubtitle(count: Int) -> String {
+        switch count {
+        case 0: "No threads yet"
+        case 1: "1 thread"
+        default: "\(count) threads"
+        }
+    }
+
     /// Subtitle shown under the bot's name in the drawer header.
     static func subtitle(otherChatCount: Int) -> String {
         switch otherChatCount {
@@ -63,23 +98,99 @@ nonisolated enum BotChatsDrawerRules {
     }
 }
 
+/// When the drawer taps the hand: once as it locks fully open (dragged to the end of travel, or let go and snapping
+/// open), and once, softer, when a drawer that said "open" goes away. A cue only fires when the announced state
+/// changes, so an abandoned pull is silent, an interrupted animation never repeats a cue, and a drag back from
+/// open that snaps open again stays quiet.
+nonisolated struct BotChatsDrawerHaptics: Equatable {
+    enum Cue: Equatable { case opened, closed }
+    private(set) var announcedOpen = false
+
+    mutating func dragged(to progress: CGFloat) -> Cue? {
+        guard progress >= 1, !announcedOpen else { return nil }
+        announcedOpen = true
+        return .opened
+    }
+
+    mutating func settled(open: Bool) -> Cue? {
+        guard open != announcedOpen else { return nil }
+        announcedOpen = open
+        return open ? .opened : .closed
+    }
+}
+
 /// Right-edge interactive slide-over drawer showing the bot's main chat and every eligible chat the bot owns.
 #if !targetEnvironment(macCatalyst)
 @MainActor final class PhoneBotChatsDrawer: NSObject, UIGestureRecognizerDelegate {
     private weak var screen: ChatViewController?
     private weak var app: AppModel?
     private var edgePan: UIScreenEdgePanGestureRecognizer?
+    private var grabber: DrawerEdgeGrabber?
+    private var grabberTap: UITapGestureRecognizer?
     private var overlay: DrawerOverlayView?
     private var animator: UIViewPropertyAnimator?
     private var watches: [NSObjectProtocol] = []
+    private var screenWatches: [NSObjectProtocol] = []
+    private var transcriptScroll: NSKeyValueObservation?
+    private var grabberReturn: DispatchWorkItem?
 
     /// Current drawer open fraction (`0` closed, `1` open, `>1` rubber-band).
     private(set) var progress: CGFloat = 0
     /// Whether the drawer is currently open (settled or dragging).
     var isPresented: Bool { overlay != nil }
+    /// The chat hides the status bar while this is set (`ChatViewController.prefersStatusBarHidden`): the clock would
+    /// otherwise straddle the card's top corner.
+    private(set) var hidesStatusBar = false
 
     private var dragStartProgress: CGFloat = 0
     private var dragStartedOpen = false
+    private var haptics = BotChatsDrawerHaptics()
+    /// The page's back swipes, held while the card is out (its own right-drag closes it, and the full-width back
+    /// swipe would otherwise pop the chat from under it), as `ModelPanel.holdSwipeBack`.
+    private var heldSwipes: [(recognizer: UIGestureRecognizer, wasEnabled: Bool)] = []
+    /// [keys-return] The keys were up when the drawer started out; they come back unless a pick leaves the chat.
+    private var keysWereUp = false
+    /// A pick is taking the user to another chat (or a new one): no keys back, no focus back to the grabber.
+    private var navigatesAway = false
+    /// A close is under way; its work (a pick's navigation) waits in `pendingAfterClose` so no interruption loses it.
+    private var closing = false
+    private var pendingAfterClose: [() -> Void] = []
+    /// [swipe-left] A Side Question or Browser swipe in progress: crossed the commit distance yet.
+    private var actionArmed = false
+
+    /// What the swipe opens (Settings › Chat › Swipe Left in a Bot's Chat).
+    private var mode: ChatSwipeLeft { ChatSwipeLeft.chosen }
+
+    /// The card's modes slide a list over the chat; the others do one thing when the swipe commits.
+    private static func slidesCard(_ mode: ChatSwipeLeft) -> Bool { mode == .chats || mode == .threads }
+
+    /// Whether `mode` has anything to open on this chat.
+    private func available(_ mode: ChatSwipeLeft) -> Bool {
+        guard let screen else { return false }
+        switch mode {
+        case .chats: return true
+        case .threads: return screen.threadsHost != nil
+        case .browser: return screen.onToggleInAppBrowser != nil
+        case .sideQuestion: return screen.session is LiveChatSession && !screen.composer.isHidden
+        case .off: return false
+        }
+    }
+
+    /// The tab and the swipe follow the setting (and what this chat can do).
+    private func refreshMode() {
+        let mode = mode
+        grabber?.configure(for: mode)
+        grabber?.setStepAside(!available(mode), for: .mode)
+        edgePan?.isEnabled = available(mode)
+    }
+
+    private func play(_ cue: BotChatsDrawerHaptics.Cue?) {
+        switch cue {
+        case .opened: Haptics.play(.light)
+        case .closed: Haptics.play(.soft)
+        case nil: break
+        }
+    }
 
     private init(screen: ChatViewController, app: AppModel) {
         self.screen = screen
@@ -89,7 +200,13 @@ nonisolated enum BotChatsDrawerRules {
 
     isolated deinit {
         watches.forEach { NotificationCenter.default.removeObserver($0) }
+        screenWatches.forEach { NotificationCenter.default.removeObserver($0) }
+        transcriptScroll?.invalidate()
+        grabberReturn?.cancel()
         if let edgePan, let view = edgePan.view { view.removeGestureRecognizer(edgePan) }
+        if let grabberTap, let view = grabberTap.view { view.removeGestureRecognizer(grabberTap) }
+        for held in heldSwipes { held.recognizer.isEnabled = held.wasEnabled }
+        grabber?.removeFromSuperview()
         animator?.stopAnimation(true)
         overlay?.removeFromSuperview()
         app?.setChatList(self, shown: false)
@@ -100,6 +217,7 @@ nonisolated enum BotChatsDrawerRules {
     static func install(on screen: ChatViewController, app: AppModel) -> PhoneBotChatsDrawer {
         let drawer = PhoneBotChatsDrawer(screen: screen, app: app)
         drawer.attachEdgeGesture(to: screen)
+        drawer.attachGrabber(to: screen)
         return drawer
     }
 
@@ -112,6 +230,67 @@ nonisolated enum BotChatsDrawerRules {
         edgePan = pan
     }
 
+    /// The tab on the trailing edge that says "something is here". It takes no touches itself (the transcript keeps
+    /// its scrolling and long-presses under it); a plain tap in its strip opens the drawer, and VoiceOver, which
+    /// can't edge-swipe, activates it. It sits between the bar and the composer, under the composer, steps aside
+    /// while the keys are up or the transcript scrolls (the scroll indicator runs down the same edge), and the first
+    /// few times a chat opens it nudges inward once to teach the swipe.
+    private func attachGrabber(to screen: ChatViewController) {
+        let grabber = DrawerEdgeGrabber(isRTL: isRTL) { [weak self] in self?.activate() }
+        grabber.translatesAutoresizingMaskIntoConstraints = false
+        screen.view.insertSubview(grabber, belowSubview: screen.composer)
+        let centred = grabber.centerYAnchor.constraint(equalTo: screen.view.safeAreaLayoutGuide.centerYAnchor)
+        centred.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            grabber.trailingAnchor.constraint(equalTo: screen.view.trailingAnchor),
+            centred,
+            grabber.bottomAnchor.constraint(lessThanOrEqualTo: screen.composer.topAnchor, constant: -8),
+            grabber.topAnchor.constraint(greaterThanOrEqualTo: screen.view.safeAreaLayoutGuide.topAnchor, constant: 56),
+            grabber.widthAnchor.constraint(equalToConstant: DrawerEdgeGrabber.touchWidth),
+            grabber.heightAnchor.constraint(equalToConstant: DrawerEdgeGrabber.touchHeight),
+        ])
+        self.grabber = grabber
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(grabberTapped))
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        screen.view.addGestureRecognizer(tap)
+        grabberTap = tap
+
+        for name in [UIResponder.keyboardWillShowNotification, UIResponder.keyboardWillHideNotification] {
+            screenWatches.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                let keysUp = name == UIResponder.keyboardWillShowNotification
+                MainActor.assumeIsolated { self?.grabber?.setStepAside(keysUp, for: .keys) }
+            })
+        }
+        transcriptScroll = screen.tableView.observe(\.contentOffset, options: []) { [weak self] table, _ in
+            MainActor.assumeIsolated {
+                guard let self, table.isTracking || table.isDecelerating else { return }
+                self.grabber?.setStepAside(true, for: .scroll)
+                self.grabberReturn?.cancel()
+                let back = DispatchWorkItem { [weak self] in self?.grabber?.setStepAside(false, for: .scroll) }
+                self.grabberReturn = back
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: back)
+            }
+        }
+        screenWatches.append(NotificationCenter.default.addObserver(forName: ChatSwipeLeft.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshMode() }
+        })
+        refreshMode()
+        if available(mode) { grabber.nudgeIfNew() }
+    }
+
+    @objc private func grabberTapped() {
+        activate()
+    }
+
+    /// The tab (a tap, or VoiceOver) does what the swipe does.
+    func activate() {
+        refreshMode()
+        guard available(mode) else { return }
+        if Self.slidesCard(mode) { open() } else if canOpenFromEdge { perform(mode) }
+    }
+
     private var isRTL: Bool {
         (screen?.view.effectiveUserInterfaceLayoutDirection ?? .leftToRight) == .rightToLeft
     }
@@ -122,29 +301,57 @@ nonisolated enum BotChatsDrawerRules {
               screen.presentedViewController == nil,
               screen.transitionCoordinator == nil,
               screen.menus?.isTaskChat != true,
+              screen.menus?.modelPanelOpen != true,
               overlay == nil else { return false }
-        return true
+        return available(mode)
     }
 
     // MARK: Public controls
 
     func open(animated: Bool = true) {
-        guard let screen, overlay == nil || progress < 1 else { return }
-        screen.stowKeys()
+        // A pick's close can't be turned back into an open (its navigation is already promised).
+        guard screen != nil, pendingAfterClose.isEmpty else { return }
+        if overlay == nil {
+            guard canOpenFromEdge, Self.slidesCard(mode) else { return }
+            putKeysDown()
+        } else if progress >= 1 && !closing {
+            return
+        }
+        closing = false
         let overlay = ensureOverlay()
         overlay.reload()
+        play(haptics.settled(open: true))
         animate(to: 1, velocityX: 0, animated: animated)
     }
 
-    func close(animated: Bool = true, completion: (() -> Void)? = nil) {
+    /// `haptic` is off when the close is the side effect of picking a row (that tap already ticked). `completion`
+    /// runs once the card has gone, whatever interrupts the close on the way.
+    func close(animated: Bool = true, haptic: Bool = true, completion: (() -> Void)? = nil) {
         guard overlay != nil else { completion?(); return }
-        animate(to: 0, velocityX: 0, animated: animated, completion: completion)
+        if let completion { pendingAfterClose.append(completion) }
+        guard !closing else { return }
+        closing = true
+        let cue = haptics.settled(open: false)
+        if haptic { play(cue) }
+        animate(to: 0, velocityX: 0, animated: animated)
     }
 
+    /// The chat is going away under the drawer (a push, a pop): gone at once, no keys, no promised navigation.
     func dismissImmediately() {
         animator?.stopAnimation(true)
         animator = nil
+        pendingAfterClose = []
+        keysWereUp = false
+        navigatesAway = true
         teardownOverlay()
+    }
+
+    /// [keys-return] Down for the drawer, remembering whether they were up. Not `stowKeys()`: the drawer isn't a
+    /// presented controller, so the chat's owed-keys stamp would be left for the next sheet to spend wrongly.
+    private func putKeysDown() {
+        guard let screen, overlay == nil else { return }
+        keysWereUp = screen.composer.textView.isFirstResponder
+        screen.view.endEditing(true)
     }
 
     // MARK: Edge pan (open)
@@ -152,9 +359,15 @@ nonisolated enum BotChatsDrawerRules {
     @objc private func handleEdgePan(_ pan: UIScreenEdgePanGestureRecognizer) {
         guard let hostView = hostView else { return }
         let sign = BotChatsDrawerRules.inwardSign(isRTL: isRTL)
+        if !Self.slidesCard(mode) || (overlay == nil && pan.state != .began && actionArmedPan) {
+            handleActionPan(pan, in: hostView, sign: sign)
+            return
+        }
         switch pan.state {
         case .began:
-            screen?.stowKeys()
+            putKeysDown()
+            Haptics.prepare(.light)
+            Haptics.prepare(.soft)
             animator?.stopAnimation(true)
             animator = nil
             dragStartProgress = progress
@@ -168,6 +381,7 @@ nonisolated enum BotChatsDrawerRules {
             guard let overlay else { return }
             let inward = pan.translation(in: hostView).x * sign
             applyProgress(BotChatsDrawerRules.progress(startProgress: dragStartProgress, inwardDistance: inward, drawerWidth: overlay.drawerWidth))
+            play(haptics.dragged(to: progress))
         case .ended, .cancelled, .failed:
             guard let overlay else { return }
             let velocityX = pan.velocity(in: hostView).x
@@ -180,8 +394,78 @@ nonisolated enum BotChatsDrawerRules {
                                                             drawerWidth: overlay.drawerWidth,
                                                             wasOpen: dragStartedOpen)
             }
+            play(haptics.settled(open: shouldOpen))
+            closing = !shouldOpen
             animate(to: shouldOpen ? 1 : 0, velocityX: velocityX, animated: true)
         default:
+            break
+        }
+    }
+
+    /// Set while an edge pan is driving a Side Question or Browser swipe (not the card).
+    private var actionArmedPan = false
+
+    /// [swipe-left] Side Question and Browser: the tab stretches in with the finger; past the commit distance one
+    /// light tick says "let go to open", and letting go there opens it (a quick flick does too).
+    private func handleActionPan(_ pan: UIScreenEdgePanGestureRecognizer, in hostView: UIView, sign: CGFloat) {
+        let inward = max(0, pan.translation(in: hostView).x * sign)
+        let commit = BotChatsDrawerRules.actionCommitDistance
+        switch pan.state {
+        case .began:
+            actionArmedPan = true
+            actionArmed = false
+            Haptics.prepare(.light)
+            grabber?.setPull(min(1, inward / commit))
+        case .changed:
+            grabber?.setPull(min(1.2, inward / commit))
+            let past = inward >= commit
+            if past != actionArmed {
+                actionArmed = past
+                if past { Haptics.play(.light) }
+            }
+        case .ended:
+            actionArmedPan = false
+            let flick = pan.velocity(in: hostView).x * sign >= 600 && inward >= commit / 3
+            grabber?.setPull(0)
+            if actionArmed || flick {
+                if !actionArmed { Haptics.play(.light) }
+                perform(mode)
+            }
+            actionArmed = false
+        default:
+            actionArmedPan = false
+            actionArmed = false
+            grabber?.setPull(0)
+        }
+    }
+
+    /// Side Question and Browser, as Hermes does them from the chat itself.
+    private func perform(_ mode: ChatSwipeLeft) {
+        guard let screen else { return }
+        switch mode {
+        case .sideQuestion:
+            guard let live = screen.session as? LiveChatSession else { return }
+            if live.client.account.isOpenClaw {
+                // OpenClaw's own Side Chat sheet, as ⋯ › Side Chat opens it.
+                let key = live.readSessionId ?? live.storedSessionId ?? live.runtimeSessionId ?? ""
+                guard !key.isEmpty else { return }
+                NotificationCenter.default.post(name: .hqOpenClawOpenSideChat, object: nil,
+                                                userInfo: ["sessionKey": key, "title": live.title])
+                return
+            }
+            // Hermes: `/btw` in the message bar with the keys up, the draft (if any) kept as the question.
+            let draft = screen.composer.text
+            if !draft.hasPrefix("/btw") {
+                let words = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                screen.composer.text = words.isEmpty ? "/btw " : "/btw " + words
+            }
+            screen.focusComposer()
+        case .browser:
+            screen.onToggleInAppBrowser?()
+            screen.refreshInAppBrowserButton()
+        case .chats, .threads:
+            open()
+        case .off:
             break
         }
     }
@@ -193,16 +477,21 @@ nonisolated enum BotChatsDrawerRules {
         let sign = BotChatsDrawerRules.inwardSign(isRTL: isRTL)
         switch pan.state {
         case .began:
+            Haptics.prepare(.soft)
+            Haptics.prepare(.light)
             if let running = animator {
                 running.stopAnimation(true)
                 animator = nil
                 progress = overlay.currentVisualProgress()
+                applyProgress(progress)
             }
+            closing = false
             dragStartProgress = progress
             dragStartedOpen = progress >= 0.5
         case .changed:
             let inward = pan.translation(in: hostView).x * sign
             applyProgress(BotChatsDrawerRules.progress(startProgress: dragStartProgress, inwardDistance: inward, drawerWidth: overlay.drawerWidth))
+            play(haptics.dragged(to: progress))
         case .ended, .cancelled, .failed:
             let velocityX = pan.velocity(in: hostView).x
             let shouldOpen: Bool
@@ -214,6 +503,8 @@ nonisolated enum BotChatsDrawerRules {
                                                             drawerWidth: overlay.drawerWidth,
                                                             wasOpen: dragStartedOpen)
             }
+            play(haptics.settled(open: shouldOpen))
+            closing = !shouldOpen
             animate(to: shouldOpen ? 1 : 0, velocityX: velocityX, animated: true)
         default:
             break
@@ -223,6 +514,7 @@ nonisolated enum BotChatsDrawerRules {
     // MARK: UIGestureRecognizerDelegate
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === grabberTap { return canOpenFromEdge }
         guard gestureRecognizer === edgePan, let pan = gestureRecognizer as? UIPanGestureRecognizer,
               canOpenFromEdge, let view = pan.view else { return false }
         let velocity = pan.velocity(in: view)
@@ -230,6 +522,18 @@ nonisolated enum BotChatsDrawerRules {
         // so vertical scrolling near the right edge never accidentally pulls the drawer out.
         if hypot(velocity.x, velocity.y) < 12 { return true }
         return BotChatsDrawerRules.isHorizontalIntent(velocity: velocity, requireInward: true, isRTL: isRTL)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer === grabberTap else { return true }
+        // Only a touch in the grabber's strip, and only while it shows.
+        guard let grabber, !grabber.isHidden, grabber.alpha > 0.5, grabber.isShowing else { return false }
+        return grabber.bounds.contains(touch.location(in: grabber))
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        gestureRecognizer === grabberTap
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -257,32 +561,80 @@ nonisolated enum BotChatsDrawerRules {
         guard let screen, let app, let host = hostView else {
             fatalError("PhoneBotChatsDrawer requires an attached ChatViewController")
         }
-        let view = DrawerOverlayView(frame: host.bounds, screen: screen, app: app, drawer: self, isRTL: isRTL)
+        let view = DrawerOverlayView(frame: host.bounds, screen: screen, app: app, drawer: self, isRTL: isRTL,
+                                     content: mode == .threads ? .threads : .chats)
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         host.addSubview(view)
         view.layoutIfNeeded()
         view.setProgress(0)
         overlay = view
+        navigatesAway = false
+        holdSwipeBack(true)
         app.setChatList(self, shown: true)
         startObserving()
         return view
     }
 
     private func teardownOverlay() {
+        let hadOverlay = overlay != nil
         stopObserving()
         overlay?.removeFromSuperview()
         overlay = nil
         progress = 0
+        closing = false
+        grabber?.alpha = 1
+        haptics = BotChatsDrawerHaptics()
+        holdSwipeBack(false)
+        setStatusBarHidden(false)
         app?.setChatList(self, shown: false)
+        let after = pendingAfterClose
+        pendingAfterClose = []
+        pickCommitted = false
+        let keysBack = keysWereUp && !navigatesAway
+        let stayed = !navigatesAway
+        keysWereUp = false
+        after.forEach { $0() }
+        guard hadOverlay else { return }
+        if keysBack {
+            screen?.focusComposer()
+        } else if stayed, let grabber, grabber.isShowing {
+            UIAccessibility.post(notification: .layoutChanged, argument: grabber)
+        }
+    }
+
+    private func holdSwipeBack(_ hold: Bool) {
+        guard hold else {
+            for held in heldSwipes { held.recognizer.isEnabled = held.wasEnabled }
+            heldSwipes = []
+            return
+        }
+        guard heldSwipes.isEmpty, let navigation = screen?.navigationController else { return }
+        for recognizer in [navigation.interactivePopGestureRecognizer, navigation.interactiveContentPopGestureRecognizer].compactMap({ $0 }) {
+            heldSwipes.append((recognizer, recognizer.isEnabled))
+            recognizer.isEnabled = false
+        }
+    }
+
+    /// Only on a phone whose status bar sits beside the sensor housing: there the safe area doesn't move when it
+    /// hides. On a phone with the old 20 pt bar the whole chat would jump.
+    private func setStatusBarHidden(_ hidden: Bool) {
+        guard hidden != hidesStatusBar, let screen else { return }
+        if hidden, (screen.view.window?.safeAreaInsets.top ?? 0) <= 24 { return }
+        hidesStatusBar = hidden
+        let update = {
+            screen.setNeedsStatusBarAppearanceUpdate()
+            screen.view.window?.rootViewController?.setNeedsStatusBarAppearanceUpdate()
+        }
+        if HQMotion.reduced { update() } else { UIView.animate(withDuration: 0.25, animations: update) }
     }
 
     private func startObserving() {
         guard watches.isEmpty else { return }
-        for name in [SessionStrip.listChanged, Theme.didChange] {
+        for name in [SessionStrip.listChanged, Theme.didChange, HQAccessibility.didChange] {
             watches.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.overlay?.reload()
-                    if name == Theme.didChange { self?.overlay?.applyLook() }
+                    if name != SessionStrip.listChanged { self?.overlay?.applyLook() }
                 }
             })
         }
@@ -296,31 +648,50 @@ nonisolated enum BotChatsDrawerRules {
     private func applyProgress(_ value: CGFloat) {
         progress = value
         overlay?.setProgress(value)
+        grabber?.alpha = max(0, 1 - value * 4)   // gone by the time the card is a quarter out
     }
 
-    private func animate(to target: CGFloat, velocityX: CGFloat, animated: Bool, completion: (() -> Void)? = nil) {
+    /// Settled fully open, by whichever path: VoiceOver moves in, Esc can close it.
+    private func didSettleOpen() {
+        progress = 1
+        UIAccessibility.post(notification: .screenChanged, argument: overlay?.panelView)
+        overlay?.becomeFirstResponder()
+    }
+
+    private func animate(to target: CGFloat, velocityX: CGFloat, animated: Bool) {
         animator?.stopAnimation(true)
         animator = nil
         guard let overlay else {
             progress = 0
-            completion?()
             return
         }
         let closing = target <= 0.001
+        setStatusBarHidden(!closing)
         if !animated {
             applyProgress(target)
-            if closing { teardownOverlay() }
-            completion?()
+            if closing { teardownOverlay() } else { didSettleOpen() }
             return
         }
         if HQMotion.reduced {
-            if !closing { applyProgress(1); overlay.alpha = 0 }
+            if closing {
+                UIView.animate(withDuration: HQMotion.fade, animations: {
+                    overlay.alpha = 0
+                }, completion: { [weak self] _ in
+                    self?.teardownOverlay()
+                })
+                return
+            }
+            // Fade in only a drawer that wasn't showing yet (a tap on the grabber); one already dragged partway
+            // out just settles, rather than vanishing and fading back.
+            let wasShowing = progress > 0.01 && overlay.alpha > 0.99
+            applyProgress(1)
+            if wasShowing { didSettleOpen(); return }
+            overlay.alpha = 0
+            // motion-ok: the Reduce Motion path itself, a cross-fade in place of the slide.
             UIView.animate(withDuration: HQMotion.fade, animations: {
-                overlay.alpha = closing ? 0 : 1
+                overlay.alpha = 1
             }, completion: { [weak self] _ in
-                if closing { self?.teardownOverlay() }
-                else { overlay.alpha = 1 }
-                completion?()
+                self?.didSettleOpen()
             })
             return
         }
@@ -340,19 +711,22 @@ nonisolated enum BotChatsDrawerRules {
         anim.addCompletion { [weak self] position in
             guard let self else { return }
             self.animator = nil
-            if position == .end {
-                if closing {
-                    self.teardownOverlay()
-                } else {
-                    self.progress = 1
-                    UIAccessibility.post(notification: .screenChanged, argument: self.overlay?.panelView)
-                }
-            }
-            completion?()
+            guard position == .end else { return }
+            if closing { self.teardownOverlay() } else { self.didSettleOpen() }
         }
         animator = anim
         anim.startAnimation()
     }
+
+    /// A pick that leaves this chat: nothing more can be dragged, tapped or picked in the card while it goes. (Not
+    /// by turning the card's touches off: done under the picking finger, that stalled the close animation for good.)
+    private func commitPick() {
+        navigatesAway = true
+        pickCommitted = true
+    }
+
+    /// Set from a pick until the card is gone.
+    fileprivate private(set) var pickCommitted = false
 
     // MARK: Actions
 
@@ -366,7 +740,8 @@ nonisolated enum BotChatsDrawerRules {
         let profile = screen.session.profile.isEmpty ? "default" : screen.session.profile
         guard let bot = app.botStore?.bot(named: profile) else { close(animated: true); return }
         Haptics.play(.selection)
-        close(animated: true) { [weak screen, weak app] in
+        commitPick()
+        close(animated: true, haptic: false) { [weak screen, weak app] in
             guard let screen, let app, let navigation = screen.navigationController else { return }
             // If this bot's canonical chat is already underneath on the stack, pop straight back to it
             // so we preserve its draft and scroll position without duplicating it.
@@ -397,16 +772,27 @@ nonisolated enum BotChatsDrawerRules {
         let entry = SessionStripEntry(id: chat.id, title: chat.title, isBotChat: false,
                                       working: chat.isRunning || chat.status == .working,
                                       unread: chat.unread, current: false)
-        close(animated: true) { [weak screen, weak app] in
+        commitPick()
+        close(animated: true, haptic: false) { [weak screen, weak app] in
             guard let screen, let app else { return }
             SessionStrip.open(entry, from: screen, app: app)
+        }
+    }
+
+    fileprivate func openThread(_ key: String) {
+        guard let screen else { return }
+        Haptics.play(.selection)
+        commitPick()
+        close(animated: true, haptic: false) { [weak screen] in
+            screen?.openThread(key: key)
         }
     }
 
     fileprivate func startNewChat() {
         guard let screen, let app else { return }
         Haptics.play(.selection)
-        close(animated: true) { [weak screen, weak app] in
+        commitPick()
+        close(animated: true, haptic: false) { [weak screen, weak app] in
             guard let screen, let app else { return }
             let keepBot = !DeviceWord.isMac && (screen.session as? LiveChatSession)?.isBotChat == true
             guard let navigation = screen.navigationController, navigation.topViewController === screen,
@@ -442,15 +828,24 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
 
     private let scrim = UIView()
     private let shadowHost = UIView()
+    /// The card itself: Liquid Glass with a light veil of the page so rows stay readable over a busy chat, or the
+    /// solid page with Reduce Transparency. Its corners follow the screen's own (concentric with the display).
     let panelView = UIView()
-    private let leadingEdgeLine = UIView()
+    private let glass = UIVisualEffectView()
+    private let veil = UIView()
+    /// Floats over the top of the list; the list scrolls under it behind the system's soft top edge.
     private let header = UIView()
-    private let headerDivider = UIView()
     private let headView = HeadView(side: 40)
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
     private let newChatButton = DrawerHitButton(type: .system)
-    private let table = UITableView(frame: .zero, style: .plain)
+    /// Grouped so the section headers scroll away with their rows instead of pinning (pinned headers over a
+    /// see-through card would need a backing, and the rows showed through the gap above them).
+    private let table = UITableView(frame: .zero, style: .grouped)
+    /// Holds the list still while it scrolls, so a fade mask can sit on it: rows dissolve completely before they
+    /// reach the header's text (the system's soft edge alone left them readable behind it on glass).
+    private let listClip = UIView()
+    private let listFade = CAGradientLayer()
 
     private lazy var dismissPan: UIPanGestureRecognizer = {
         let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
@@ -458,7 +853,11 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         return pan
     }()
 
+    /// What the card lists: the bot's chats, or this chat's threads.
+    enum Content { case chats, threads }
+    private let content: Content
     private var groups: [BotChatGroup] = []
+    private var threads: [ChatThread] = []
     private var totalOtherChats = 0
     private var lastProgress: CGFloat = 0
     private var lastBoundsSize: CGSize = .zero
@@ -467,11 +866,12 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         BotChatsDrawerRules.drawerWidth(containerWidth: bounds.width)
     }
 
-    init(frame: CGRect, screen: ChatViewController, app: AppModel, drawer: PhoneBotChatsDrawer, isRTL: Bool) {
+    init(frame: CGRect, screen: ChatViewController, app: AppModel, drawer: PhoneBotChatsDrawer, isRTL: Bool, content: Content) {
         self.screen = screen
         self.app = app
         self.drawer = drawer
         self.isRTL = isRTL
+        self.content = content
         super.init(frame: frame)
         accessibilityIdentifier = "bot-chats-drawer.overlay"
         accessibilityViewIsModal = true
@@ -494,21 +894,24 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
 
         shadowHost.backgroundColor = .clear
         shadowHost.layer.shadowColor = UIColor.black.cgColor
-        shadowHost.layer.shadowRadius = 24
-        shadowHost.layer.shadowOffset = CGSize(width: isRTL ? 4 : -4, height: 0)
+        shadowHost.layer.shadowRadius = 30
+        shadowHost.layer.shadowOffset = CGSize(width: isRTL ? 6 : -6, height: 10)
         shadowHost.layer.shadowOpacity = 0
         addSubview(shadowHost)
 
         panelView.clipsToBounds = true
-        panelView.layer.cornerCurve = .continuous
-        panelView.layer.maskedCorners = isRTL
-            ? [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
-            : [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+        panelView.cornerConfiguration = .uniformCorners(radius: .containerConcentric(minimum: BotChatsDrawerRules.minimumCornerRadius))
         panelView.accessibilityIdentifier = "bot-chats-drawer.panel"
         shadowHost.addSubview(panelView)
 
-        leadingEdgeLine.isUserInteractionEnabled = false
-        panelView.addSubview(leadingEdgeLine)
+        glass.frame = panelView.bounds
+        glass.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        glass.isUserInteractionEnabled = false
+        panelView.addSubview(glass)
+        veil.frame = panelView.bounds
+        veil.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        veil.isUserInteractionEnabled = false
+        panelView.addSubview(veil)
 
         // Header: the bot's face, its name and chat count, and a round New Chat button.
         headView.translatesAutoresizingMaskIntoConstraints = false
@@ -539,15 +942,6 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         newChatButton.translatesAutoresizingMaskIntoConstraints = false
         newChatButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        header.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(headView)
-        header.addSubview(textStack)
-        header.addSubview(newChatButton)
-        headerDivider.translatesAutoresizingMaskIntoConstraints = false
-        headerDivider.alpha = 0
-        header.addSubview(headerDivider)
-        panelView.addSubview(header)
-
         table.backgroundColor = .clear
         table.dataSource = self
         table.delegate = self
@@ -558,24 +952,32 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         table.sectionHeaderTopPadding = 0
         table.sectionHeaderHeight = UITableView.automaticDimension
         table.estimatedSectionHeaderHeight = 40
-        table.sectionFooterHeight = UITableView.automaticDimension
-        table.estimatedSectionFooterHeight = 0
-        table.contentInset = UIEdgeInsets(top: 4, left: 0, bottom: 24, right: 0)
+        table.sectionFooterHeight = 0
+        table.estimatedSectionFooterHeight = 60   // the empty-list note sizes itself; a 0 estimate collapsed it
+        // A grouped table pads its top and bottom when these are nil.
+        table.tableHeaderView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: CGFloat.leastNormalMagnitude))
+        table.tableFooterView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: CGFloat.leastNormalMagnitude))
+        table.contentInsetAdjustmentBehavior = .never   // insets come from the floating header (`layoutSubviews`)
+        table.topEdgeEffect.isHidden = true      // `listFade` does this job, fully, on glass
+        table.bottomEdgeEffect.isHidden = true
         table.accessibilityIdentifier = "bot-chats-drawer.list"
         table.translatesAutoresizingMaskIntoConstraints = false
-        panelView.addSubview(table)
-        panelView.bringSubviewToFront(leadingEdgeLine)   // keep the edge hairline above the opaque section headers
+        listClip.translatesAutoresizingMaskIntoConstraints = false
+        listClip.layer.mask = listFade
+        listClip.addSubview(table)
+        panelView.addSubview(listClip)
 
-        let reserve = BotChatsDrawerRules.overscrollReserve
-        // The reserve is always off-screen on the trailing side (right in LTR, left in RTL), and leading/trailing
-        // anchors already flip with the layout direction.
-        let contentLeading: CGFloat = 0
-        let contentTrailing: CGFloat = -reserve
+        header.translatesAutoresizingMaskIntoConstraints = false
+        header.backgroundColor = .clear
+        header.addSubview(headView)
+        header.addSubview(textStack)
+        header.addSubview(newChatButton)
+        panelView.addSubview(header)
 
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: panelView.safeAreaLayoutGuide.topAnchor),
-            header.leadingAnchor.constraint(equalTo: panelView.leadingAnchor, constant: contentLeading),
-            header.trailingAnchor.constraint(equalTo: panelView.trailingAnchor, constant: contentTrailing),
+            header.topAnchor.constraint(equalTo: panelView.topAnchor),
+            header.leadingAnchor.constraint(equalTo: panelView.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: panelView.trailingAnchor),
 
             headView.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: DrawerRowCell.contentInset),
             headView.centerYAnchor.constraint(equalTo: textStack.centerYAnchor),
@@ -583,8 +985,8 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
             headView.heightAnchor.constraint(equalToConstant: 40),
 
             textStack.leadingAnchor.constraint(equalTo: headView.trailingAnchor, constant: 12),
-            textStack.topAnchor.constraint(equalTo: header.topAnchor, constant: 14),
-            textStack.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -14),
+            textStack.topAnchor.constraint(equalTo: panelView.safeAreaLayoutGuide.topAnchor, constant: 10),
+            textStack.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -12),
             textStack.trailingAnchor.constraint(lessThanOrEqualTo: newChatButton.leadingAnchor, constant: -12),
             textStack.heightAnchor.constraint(greaterThanOrEqualToConstant: 40),
 
@@ -593,15 +995,14 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
             newChatButton.widthAnchor.constraint(equalToConstant: 40),
             newChatButton.heightAnchor.constraint(equalToConstant: 40),
 
-            headerDivider.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            headerDivider.trailingAnchor.constraint(equalTo: header.trailingAnchor),
-            headerDivider.bottomAnchor.constraint(equalTo: header.bottomAnchor),
-            headerDivider.heightAnchor.constraint(equalToConstant: HQShape.pixel(traitCollection.displayScale)),
-
-            table.topAnchor.constraint(equalTo: header.bottomAnchor),
-            table.leadingAnchor.constraint(equalTo: panelView.leadingAnchor, constant: contentLeading),
-            table.trailingAnchor.constraint(equalTo: panelView.trailingAnchor, constant: contentTrailing),
-            table.bottomAnchor.constraint(equalTo: panelView.bottomAnchor),
+            listClip.topAnchor.constraint(equalTo: panelView.topAnchor),
+            listClip.leadingAnchor.constraint(equalTo: panelView.leadingAnchor),
+            listClip.trailingAnchor.constraint(equalTo: panelView.trailingAnchor),
+            listClip.bottomAnchor.constraint(equalTo: panelView.bottomAnchor),
+            table.topAnchor.constraint(equalTo: listClip.topAnchor),
+            table.leadingAnchor.constraint(equalTo: listClip.leadingAnchor),
+            table.trailingAnchor.constraint(equalTo: listClip.trailingAnchor),
+            table.bottomAnchor.constraint(equalTo: listClip.bottomAnchor),
         ])
 
         addGestureRecognizer(dismissPan)
@@ -610,13 +1011,24 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         }
     }
 
+    /// Glass unless Reduce Transparency asks for solid surfaces.
+    private var seeThrough: Bool { !HQAccessibility.reduceTransparency }
+
     func applyLook() {
-        panelView.backgroundColor = HQPalette.plainPage
-        panelView.layer.cornerRadius = HQShape.radius(28, .sheet)
+        let dark = traitCollection.userInterfaceStyle == .dark
+        if seeThrough {
+            glass.effect = UIGlassEffect(style: .regular)
+            glass.isHidden = false
+            panelView.backgroundColor = .clear
+            veil.backgroundColor = HQPalette.plainPage.withAlphaComponent(dark ? 0.3 : 0.38)
+        } else {
+            glass.effect = nil
+            glass.isHidden = true
+            panelView.backgroundColor = HQPalette.plainPage
+            veil.backgroundColor = .clear
+        }
         titleLabel.textColor = HQPalette.label
         subtitleLabel.textColor = HQPalette.label2
-        leadingEdgeLine.backgroundColor = HQPalette.separator
-        headerDivider.backgroundColor = HQPalette.separator
         if var cfg = newChatButton.configuration {
             cfg.baseForegroundColor = HQPalette.tint
             cfg.baseBackgroundColor = HQPalette.tint
@@ -633,6 +1045,37 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
             lastBoundsSize = bounds.size
             positionPanel(progress: lastProgress)
         }
+        // The list starts under the floating header and ends above the home indicator, scrolling behind both.
+        panelView.layoutIfNeeded()
+        let headerBottom = header.frame.maxY
+        let top = headerBottom + BotChatsDrawerRules.listFadeHeight
+        let bottom = panelView.safeAreaInsets.bottom + 16
+        if table.contentInset.top != top || table.contentInset.bottom != bottom {
+            let atTop = table.contentOffset.y <= -table.contentInset.top + 0.5
+            table.contentInset = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
+            table.verticalScrollIndicatorInsets = UIEdgeInsets(top: top, left: 0, bottom: panelView.safeAreaInsets.bottom, right: 0)
+            if atTop { table.contentOffset.y = -top }
+        }
+        updateListFade(headerBottom: headerBottom, bottomInset: panelView.safeAreaInsets.bottom)
+    }
+
+    /// Clear behind the whole header, fading in over the strip just below it (where the list rests, so the first row
+    /// is never dimmed); a short fade at the foot.
+    private func updateListFade(headerBottom: CGFloat, bottomInset: CGFloat) {
+        let height = max(1, listClip.bounds.height)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        listFade.frame = listClip.bounds
+        let clearEnd = max(0, headerBottom) / height
+        let solidStart = max(clearEnd, headerBottom + BotChatsDrawerRules.listFadeHeight) / height
+        let footFade = max(solidStart, height - bottomInset - 20) / height
+        // Eased: a third of the way in by 10 pt, so a row going under dissolves rather than wipes.
+        let easeMid = min(solidStart, max(clearEnd, headerBottom + 10) / height)
+        listFade.colors = [UIColor.clear.cgColor, UIColor.clear.cgColor, UIColor.black.withAlphaComponent(0.35).cgColor,   // scale-ok: a mask stop, not a colour
+                           UIColor.black.cgColor, UIColor.black.cgColor, UIColor.black.withAlphaComponent(0.15).cgColor]   // scale-ok: a mask stop
+        listFade.locations = [0, NSNumber(value: Double(clearEnd)), NSNumber(value: Double(easeMid)),
+                              NSNumber(value: Double(solidStart)), NSNumber(value: Double(footFade)), 1]
+        CATransaction.commit()
     }
 
     override func accessibilityPerformEscape() -> Bool {
@@ -640,40 +1083,43 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         return true
     }
 
+    // A hardware keyboard's Esc closes it (iPad, or a phone with a keyboard).
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        let escape = UIKeyCommand(title: "Close", action: #selector(escapePressed), input: UIKeyCommand.inputEscape)
+        escape.wantsPriorityOverSystemBehavior = true
+        return [escape]
+    }
+
+    @objc private func escapePressed() {
+        drawer?.close(animated: true)
+    }
+
     func setProgress(_ progress: CGFloat) {
         lastProgress = progress
         let clamped = min(1, max(0, progress))
-        let maxScrim: CGFloat = traitCollection.userInterfaceStyle == .dark ? 0.55 : 0.28
+        let dark = traitCollection.userInterfaceStyle == .dark
+        // A light dim only: the chat should stay visible beside and through the card.
+        let maxScrim: CGFloat = seeThrough ? (dark ? 0.32 : 0.14) : (dark ? 0.55 : 0.28)
         scrim.alpha = clamped * maxScrim
-        shadowHost.layer.shadowOpacity = Float(clamped * (traitCollection.userInterfaceStyle == .dark ? 0.5 : 0.18))
+        shadowHost.layer.shadowOpacity = Float(clamped * (dark ? 0.45 : 0.16))
         positionPanel(progress: progress)
     }
 
     func currentVisualProgress() -> CGFloat {
         let width = max(1, drawerWidth)
-        let currentX = shadowHost.layer.presentation()?.frame.minX ?? shadowHost.frame.minX
-        if isRTL {
-            let reserve = BotChatsDrawerRules.overscrollReserve
-            return max(0, (currentX + width + reserve) / width)
-        }
-        return max(0, (bounds.width - currentX) / width)
+        let frame = shadowHost.layer.presentation()?.frame ?? shadowHost.frame
+        return BotChatsDrawerRules.progress(cardFrame: frame, containerWidth: bounds.width, drawerWidth: width, isRTL: isRTL)
     }
 
     private func positionPanel(progress: CGFloat) {
-        let width = drawerWidth
-        let reserve = BotChatsDrawerRules.overscrollReserve
-        let panelTotalWidth = width + reserve
-        let panelX: CGFloat
-        if isRTL {
-            panelX = -panelTotalWidth + progress * width
-        } else {
-            panelX = bounds.width - progress * width
-        }
-        shadowHost.frame = CGRect(x: panelX, y: 0, width: panelTotalWidth, height: bounds.height)
+        let frame = BotChatsDrawerRules.cardFrame(progress: progress, containerSize: bounds.size,
+                                                  drawerWidth: drawerWidth, isRTL: isRTL)
+        shadowHost.frame = frame
         panelView.frame = shadowHost.bounds
-        let lineWidth = HQShape.pixel(traitCollection.displayScale)
-        let lineX = isRTL ? (panelView.bounds.width - lineWidth) : 0
-        leadingEdgeLine.frame = CGRect(x: lineX, y: 0, width: lineWidth, height: panelView.bounds.height)
+        let radius = max(BotChatsDrawerRules.minimumCornerRadius, panelView.effectiveRadius(corner: .topLeft))
+        shadowHost.layer.shadowPath = UIBezierPath(roundedRect: shadowHost.bounds, cornerRadius: radius).cgPath
     }
 
     func reload() {
@@ -682,15 +1128,49 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         let bot = app.botStore?.bot(named: profile)
         let name = bot?.name ?? screen.session.title
         headView.configure(raw: screen.session.head, profile: profile, follows: false)
+        if content == .threads {
+            // Newest first, by their last word.
+            threads = (screen.threadsHost?.threads() ?? []).sorted {
+                ($0.messages.last?.timestamp ?? $0.startedAt) > ($1.messages.last?.timestamp ?? $1.startedAt)
+            }
+            titleLabel.text = "Threads"
+            subtitleLabel.text = BotChatsDrawerRules.threadsSubtitle(count: threads.count)
+            newChatButton.isHidden = true
+            table.reloadData()
+            return
+        }
         titleLabel.text = name
         let chats = SessionStrip.phoneChats(app: app, model: screen.session)
         totalOtherChats = chats.count
         subtitleLabel.text = BotChatsDrawerRules.subtitle(otherChatCount: totalOtherChats)
-        groups = SessionStripRules.groups(chats)
+        let next = SessionStripRules.groups(chats)
+        // Never reshuffle rows under a finger: a change that lands mid-scroll or mid-tap waits for it to end.
+        if table.isTracking || table.isDragging || table.isDecelerating || table.indexPathsForSelectedRows?.isEmpty == false {
+            pendingGroups = next
+            return
+        }
+        pendingGroups = nil
+        groups = next
         table.reloadData()
     }
 
+    private var pendingGroups: [BotChatGroup]?
+
+    private func flushPendingReload() {
+        guard let next = pendingGroups, !table.isTracking, !table.isDragging, !table.isDecelerating else { return }
+        pendingGroups = nil
+        groups = next
+        table.reloadData()
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { flushPendingReload() }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { flushPendingReload() }
+    }
+
     @objc private func scrimTapped() {
+        guard drawer?.pickCommitted != true else { return }
         drawer?.close(animated: true)
     }
 
@@ -702,6 +1182,7 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === dismissPan else { return true }
+        guard drawer?.pickCommitted != true else { return false }
         let velocity = dismissPan.velocity(in: self)
         // Allow horizontal drags (either closing right, or subtle left rubber-band), letting the table scroll vertically.
         return BotChatsDrawerRules.isHorizontalIntent(velocity: velocity, requireInward: false, isRTL: isRTL)
@@ -710,14 +1191,6 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         gestureRecognizer === dismissPan && otherGestureRecognizer === table.panGestureRecognizer
-    }
-
-    // MARK: Scroll edge
-
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        // The header's hairline only shows once rows have slid under it.
-        let scrolled = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
-        headerDivider.alpha = min(1, max(0, scrolled / 8))
     }
 
     // MARK: UITableViewDataSource / UITableViewDelegate
@@ -744,18 +1217,18 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
     }
 
     func numberOfSections(in tableView: UITableView) -> Int {
-        1 + groups.count
+        content == .threads ? 1 : 1 + groups.count
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        section == 0 ? 1 : groups[section - 1].chats.count
+        if content == .threads { return threads.count }
+        return section == 0 ? 1 : groups[section - 1].chats.count
     }
 
     func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
-        guard section > 0 else { return nil }
+        guard section > 0, content == .chats else { return nil }
         let title = groups[section - 1].title
         let container = UIView()
-        container.backgroundColor = HQPalette.plainPage   // plain tables pin headers; cover the rows sliding under
         let label = UILabel()
         label.text = title
         label.font = HQFont.preferred(.footnote).pagesWeight(.semibold)
@@ -774,14 +1247,16 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
     }
 
     func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
-        section == 0 ? 0 : UITableView.automaticDimension
+        section == 0 ? .leastNormalMagnitude : UITableView.automaticDimension
     }
 
     func tableView(_ tableView: UITableView, viewForFooterInSection section: Int) -> UIView? {
-        guard section == 0, groups.isEmpty else { return nil }
+        guard section == 0, content == .threads ? threads.isEmpty : groups.isEmpty else { return nil }
         let container = UIView()
         let label = UILabel()
-        label.text = "No other chats with \(botName) yet.\nStart one with the New Chat button."
+        label.text = content == .threads
+            ? "No threads in this chat yet.\nHold a message and choose Reply in Thread."
+            : "No other chats with \(botName) yet.\nStart one with the New Chat button."
         label.font = HQFont.preferred(.footnote)
         label.adjustsFontForContentSizeCategory = true
         label.textColor = HQPalette.label2
@@ -799,11 +1274,33 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
     }
 
     func tableView(_ tableView: UITableView, heightForFooterInSection section: Int) -> CGFloat {
-        section == 0 && groups.isEmpty ? UITableView.automaticDimension : 0
+        section == 0 && (content == .threads ? threads.isEmpty : groups.isEmpty) ? UITableView.automaticDimension : .leastNormalMagnitude
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: DrawerRowCell.reuse, for: indexPath) as! DrawerRowCell
+        if content == .threads {
+            let thread = threads[indexPath.row]
+            let last = thread.spoken.last
+            let time = ListTime.string(last?.timestamp ?? thread.startedAt)
+            let preview = RosterPreview.cleanPreviewText(last?.plainText)
+            var look = DrawerRowLook(title: thread.title ?? "Thread", detail: preview.isEmpty ? nil : preview,
+                                     detailColor: HQPalette.label2, time: time.isEmpty ? nil : time)
+            if let problem = thread.problem {
+                look.detail = problem
+                look.detailColor = HQPalette.orange
+                look.mark = .dot(HQPalette.orange)
+                look.accessibilityValue = "Didn't Start"
+            } else if thread.running {
+                look.detail = "Working…"
+                look.detailColor = SessionStrip.workingColor
+                look.mark = .dot(SessionStrip.workingColor)
+                look.accessibilityValue = "Working"
+            }
+            cell.configureChat(look)
+            cell.accessibilityIdentifier = "bot-chats-drawer.thread.\(thread.id)"
+            return cell
+        }
         if indexPath.section == 0 {
             let bot = currentBot
             let isCurrent = onBotChat
@@ -865,6 +1362,11 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
+        guard drawer?.pickCommitted != true else { return }
+        if content == .threads {
+            drawer?.openThread(threads[indexPath.row].id)
+            return
+        }
         if indexPath.section == 0 {
             drawer?.openBotChat()
         } else {
@@ -1123,6 +1625,126 @@ private final class DrawerRowCell: UITableViewCell {
 private final class DrawerHitButton: UIButton {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         bounds.insetBy(dx: min(0, (bounds.width - 44) / 2), dy: min(0, (bounds.height - 44) / 2)).contains(point)
+    }
+}
+
+/// The resting hint on the chat's trailing edge: a short tab that seems to come out of the bezel, at mid-height
+/// between the bar and the composer. It takes no touches (`PhoneBotChatsDrawer` owns a tap on its strip, with the
+/// transcript's own touches left alone) and is a button only to VoiceOver.
+private final class DrawerEdgeGrabber: UIView {
+    static let touchWidth: CGFloat = 22
+    static let touchHeight: CGFloat = 88
+    /// How many chat opens still get the teaching nudge (per install).
+    private static let nudgesKey = "hqn.botChatsDrawer.nudgesLeft"
+    private static var nudgedThisLaunch = false
+
+    enum Aside: Hashable { case keys, scroll, mode }
+
+    private let pill = UIView()
+    private let isRTL: Bool
+    private let onActivate: () -> Void
+    private var asides: Set<Aside> = []
+
+    /// Showing, as opposed to stepped aside for the keys or a scroll.
+    var isShowing: Bool { asides.isEmpty }
+
+    init(isRTL: Bool, onActivate: @escaping () -> Void) {
+        self.isRTL = isRTL
+        self.onActivate = onActivate
+        super.init(frame: .zero)
+        pill.isUserInteractionEnabled = false
+        pill.layer.cornerCurve = .continuous
+        pill.layer.cornerRadius = 2
+        // Rounded only on the inner side, so it reads as a tab coming out of the edge.
+        pill.layer.maskedCorners = isRTL ? [.layerMaxXMinYCorner, .layerMaxXMaxYCorner] : [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(pill)
+        NSLayoutConstraint.activate([
+            pill.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
+            pill.centerYAnchor.constraint(equalTo: centerYAnchor),
+            pill.widthAnchor.constraint(equalToConstant: 4),
+            pill.heightAnchor.constraint(equalToConstant: 36),
+        ])
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityLabel = "Chats"
+        accessibilityHint = "Shows this bot's other chats."
+        accessibilityIdentifier = "bot-chats-drawer.grabber"
+        applyLook()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: DrawerEdgeGrabber, _) in
+            view.applyLook()
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    private func applyLook() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        pill.backgroundColor = HQPalette.label.withAlphaComponent(dark ? 0.35 : 0.28)
+    }
+
+    /// Its VoiceOver name follows what the swipe opens.
+    func configure(for mode: ChatSwipeLeft) {
+        accessibilityLabel = mode.title
+        accessibilityHint = mode.hint
+    }
+
+    /// A Side Question or Browser swipe in progress: the tab stretches in with the finger (0 at rest, 1 at commit).
+    func setPull(_ fraction: CGFloat) {
+        let inward = BotChatsDrawerRules.inwardSign(isRTL: isRTL)
+        let pulled = CGAffineTransform(translationX: inward * 14 * fraction, y: 0).scaledBy(x: 1 + fraction, y: 1 + fraction * 0.4)
+        guard fraction == 0, !HQMotion.reduced else {
+            pill.transform = fraction == 0 ? .identity : pulled
+            return
+        }
+        // motion-ok: the Reduce Motion case snaps back above.
+        UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0) {
+            self.pill.transform = .identity
+        }
+    }
+
+    /// Touches go straight through to the transcript underneath.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
+
+    override func accessibilityActivate() -> Bool {
+        onActivate()
+        return true
+    }
+
+    /// Steps aside (fades out, leaves VoiceOver) while any reason holds: the keys are up, or the transcript scrolls.
+    func setStepAside(_ aside: Bool, for reason: Aside) {
+        let was = isShowing
+        if aside { asides.insert(reason) } else { asides.remove(reason) }
+        // Off (or nothing to open here): gone outright, not just faded.
+        isHidden = asides.contains(.mode)
+        guard was != isShowing else { return }
+        isAccessibilityElement = isShowing
+        let show = isShowing
+        let change = { self.pill.alpha = show ? 1 : 0 }
+        if HQMotion.reduced { change() } else { UIView.animate(withDuration: HQMotion.fade, animations: change) }
+    }
+
+    /// Slides the tab inward and back once, the first few times a bot's chat opens (once per launch at most).
+    func nudgeIfNew() {
+        guard !HQMotion.reduced, !Self.nudgedThisLaunch else { return }
+        let defaults = UserDefaults.standard
+        let left = defaults.object(forKey: Self.nudgesKey) as? Int ?? 3
+        guard left > 0 else { return }
+        Self.nudgedThisLaunch = true
+        defaults.set(left - 1, forKey: Self.nudgesKey)
+        let inward: CGFloat = BotChatsDrawerRules.inwardSign(isRTL: isRTL) * 7
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+            guard let self, self.window != nil else { return }
+            // motion-ok: skipped above under Reduce Motion (`HQMotion.reduced`).
+            UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.6, initialSpringVelocity: 0.4) {
+                self.pill.transform = CGAffineTransform(translationX: inward, y: 0).scaledBy(x: 1.4, y: 1.15)
+            } completion: { _ in
+                // motion-ok: the return leg of the same nudge.
+                UIView.animate(withDuration: 0.45, delay: 0.05, usingSpringWithDamping: 0.75, initialSpringVelocity: 0) {
+                    self.pill.transform = .identity
+                }
+            }
+        }
     }
 }
 #endif
