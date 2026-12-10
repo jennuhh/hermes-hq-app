@@ -148,5 +148,17 @@ struct BotChatsDrawerTests {
         #expect(BotChatsDrawerRules.grabberStatus(chats: [makeChat("here")], currentSessionId: "here", bot: makeBot(working: true), onBotChat: false) == .working)
         // While already on Bot Chat, Bot Chat's own activity does not trigger the dot.
         #expect(BotChatsDrawerRules.grabberStatus(chats: [], currentSessionId: nil, bot: makeBot(working: true, unread: true), onBotChat: true) == .none)
+
+        // Unread count excludes the currently open chat, includes unread Bot Chat when viewing a child chat, and formats 99+.
+        #expect(BotChatsDrawerRules.grabberUnreadCount(chats: [makeChat("a"), makeChat("b", unread: true), makeChat("c", unread: true)],
+                                                       currentSessionId: nil, bot: makeBot(unread: true), onBotChat: true) == 2)
+        #expect(BotChatsDrawerRules.grabberUnreadCount(chats: [makeChat("here", unread: true), makeChat("b", unread: true)],
+                                                       currentSessionId: "here", bot: makeBot(unread: true), onBotChat: false) == 2)
+        #expect(BotChatsDrawerRules.grabberUnreadCount(chats: [makeChat("here", unread: true)],
+                                                       currentSessionId: "here", bot: makeBot(unread: false), onBotChat: false) == 0)
+        #expect(BotChatsDrawerRules.grabberBadgeText(unreadCount: 0) == nil)
+        #expect(BotChatsDrawerRules.grabberBadgeText(unreadCount: 1) == "1")
+        #expect(BotChatsDrawerRules.grabberBadgeText(unreadCount: 12) == "12")
+        #expect(BotChatsDrawerRules.grabberBadgeText(unreadCount: 100) == "99+")
     }
 }

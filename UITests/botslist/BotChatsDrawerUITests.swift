@@ -27,7 +27,8 @@ final class BotChatsDrawerUITests: XCTestCase {
 
     @MainActor func testRightEdgeSwipeDrawer() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-HQDebugResetAccounts", "YES", "-HQDebugAppearance", env["HQN_SHOTS_DARK"] == "1" ? "dark" : "light",
+        app.launchArguments = ["-HQDebugResetAccounts", "YES", "-HQDebugNoPushOffer", "YES",
+                               "-HQDebugAppearance", env["HQN_SHOTS_DARK"] == "1" ? "dark" : "light",
                                "-hqn.chatSwipeLeft", "chats"]
         if let path = env["HQN_CHATS_CRED"], let data = FileManager.default.contents(atPath: path),
            let cred = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
@@ -99,7 +100,8 @@ final class BotChatsDrawerUITests: XCTestCase {
     @MainActor private func launch(swipeLeft: String?, openChat: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
         // A launch argument outranks the saved setting, so the Settings leg passes none (its pick must stick).
-        app.launchArguments = ["-HQDebugResetAccounts", "YES", "-HQDebugAppearance", env["HQN_SHOTS_DARK"] == "1" ? "dark" : "light"]
+        app.launchArguments = ["-HQDebugResetAccounts", "YES", "-HQDebugNoPushOffer", "YES",
+                               "-HQDebugAppearance", env["HQN_SHOTS_DARK"] == "1" ? "dark" : "light"]
             + (swipeLeft.map { ["-hqn.chatSwipeLeft", $0] } ?? [])
         if let path = env["HQN_CHATS_CRED"], let data = FileManager.default.contents(atPath: path),
            let cred = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {

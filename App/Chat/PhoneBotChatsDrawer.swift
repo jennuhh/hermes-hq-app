@@ -94,6 +94,22 @@ nonisolated enum BotChatsDrawerRules {
         return .none
     }
 
+    /// Counts unread chats owned by this bot besides the chat currently on screen.
+    static func grabberUnreadCount(chats: [SessionSummary], currentSessionId: String?, bot: Bot?, onBotChat: Bool) -> Int {
+        var count = (!onBotChat && bot?.unread == true) ? 1 : 0
+        for chat in chats {
+            if !onBotChat, let currentSessionId, chat.id == currentSessionId { continue }
+            if chat.unread { count += 1 }
+        }
+        return count
+    }
+
+    /// Compact badge label for the right-edge grabber (`nil` when nothing is unread).
+    static func grabberBadgeText(unreadCount: Int) -> String? {
+        guard unreadCount > 0 else { return nil }
+        return unreadCount > 99 ? "99+" : "\(unreadCount)"
+    }
+
     /// Header subtitle in Threads.
     static func threadsSubtitle(count: Int) -> String {
         switch count {
@@ -205,7 +221,7 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
     private func refreshGrabberStatus() {
         guard let grabber, let screen, let app else { return }
         guard mode == .chats, available(.chats) else {
-            grabber.setStatus(.none)
+            grabber.setStatus(.none, unreadCount: 0)
             return
         }
         let live = screen.session as? LiveChatSession
@@ -215,7 +231,8 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
         let bot = app.botStore?.bot(named: profile)
         let chats = SessionStrip.phoneChats(app: app, model: screen.session)
         let status = BotChatsDrawerRules.grabberStatus(chats: chats, currentSessionId: currentId, bot: bot, onBotChat: onBotChat)
-        grabber.setStatus(status)
+        let unreadCount = BotChatsDrawerRules.grabberUnreadCount(chats: chats, currentSessionId: currentId, bot: bot, onBotChat: onBotChat)
+        grabber.setStatus(status, unreadCount: unreadCount)
     }
 
     private func play(_ cue: BotChatsDrawerHaptics.Cue?) {
@@ -1779,11 +1796,15 @@ private final class DrawerEdgeGrabber: UIView {
     private let contentStack = UIStackView()
     private let statusDot = UIView()
     private let chevron = UIImageView()
+    private let unreadBadge = UIView()
+    private let unreadBadgeGlass = UIVisualEffectView()
+    private let unreadLabel = UILabel()
 
     private let isRTL: Bool
     private let onActivate: () -> Void
     private var asides: Set<Aside> = []
     private var status: BotChatsDrawerRules.GrabberStatus = .none
+    private var unreadCount = 0
     private var armed = false
 
     /// Showing, as opposed to stepped aside for the keys or a scroll.
@@ -1837,6 +1858,30 @@ private final class DrawerEdgeGrabber: UIView {
         contentStack.addArrangedSubview(chevron)
         tab.addSubview(contentStack)
 
+        unreadBadge.isUserInteractionEnabled = false
+        unreadBadge.layer.shadowColor = UIColor.black.cgColor
+        unreadBadge.layer.shadowRadius = 3
+        unreadBadge.layer.shadowOffset = CGSize(width: 0, height: 1)
+        unreadBadge.isHidden = true
+        unreadBadge.accessibilityIdentifier = "bot-chats-drawer.grabber.badge"
+        unreadBadge.translatesAutoresizingMaskIntoConstraints = false
+
+        DesktopLayout.keepOwnLook(unreadBadgeGlass)
+        unreadBadgeGlass.isUserInteractionEnabled = false
+        unreadBadgeGlass.clipsToBounds = true
+        unreadBadgeGlass.layer.cornerCurve = .continuous
+        unreadBadgeGlass.layer.cornerRadius = 8   // scale-ok: half the 16pt subtle corner badge
+        unreadBadgeGlass.layer.borderWidth = 0.5
+        unreadBadgeGlass.translatesAutoresizingMaskIntoConstraints = false
+        unreadBadge.addSubview(unreadBadgeGlass)
+
+        unreadLabel.font = HQFont.monoDigit(ofSize: 10, weight: .semibold)
+        unreadLabel.textAlignment = .center
+        unreadLabel.isUserInteractionEnabled = false
+        unreadLabel.translatesAutoresizingMaskIntoConstraints = false
+        unreadBadgeGlass.contentView.addSubview(unreadLabel)
+        tab.addSubview(unreadBadge)
+
         NSLayoutConstraint.activate([
             // Half the 30 pt capsule sits past the trailing bezel so only the smooth 15 pt curved lip shows.
             tab.trailingAnchor.constraint(equalTo: trailingAnchor, constant: Self.visibleDepth),
@@ -1861,6 +1906,21 @@ private final class DrawerEdgeGrabber: UIView {
             contentStack.leadingAnchor.constraint(equalTo: tab.leadingAnchor, constant: 1),
             contentStack.widthAnchor.constraint(equalToConstant: Self.visibleDepth - 1),
             contentStack.centerYAnchor.constraint(equalTo: tab.centerYAnchor),
+
+            // Subtle corner count badge nestled lightly on the upper-leading curve of the slim ear.
+            unreadBadge.trailingAnchor.constraint(equalTo: tab.leadingAnchor, constant: 10),
+            unreadBadge.bottomAnchor.constraint(equalTo: tab.topAnchor, constant: 11),
+            unreadBadge.heightAnchor.constraint(equalToConstant: 16),
+            unreadBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 16),
+
+            unreadBadgeGlass.topAnchor.constraint(equalTo: unreadBadge.topAnchor),
+            unreadBadgeGlass.bottomAnchor.constraint(equalTo: unreadBadge.bottomAnchor),
+            unreadBadgeGlass.leadingAnchor.constraint(equalTo: unreadBadge.leadingAnchor),
+            unreadBadgeGlass.trailingAnchor.constraint(equalTo: unreadBadge.trailingAnchor),
+
+            unreadLabel.leadingAnchor.constraint(equalTo: unreadBadgeGlass.contentView.leadingAnchor, constant: 4),
+            unreadLabel.trailingAnchor.constraint(equalTo: unreadBadgeGlass.contentView.trailingAnchor, constant: -4),
+            unreadLabel.centerYAnchor.constraint(equalTo: unreadBadgeGlass.contentView.centerYAnchor),
         ])
 
         isAccessibilityElement = true
@@ -1901,25 +1961,54 @@ private final class DrawerEdgeGrabber: UIView {
         chevron.tintColor = armed
             ? HQPalette.tint
             : HQPalette.label2.withAlphaComponent(dark ? 0.85 : 0.78)
-        switch status {
-        case .none:
+        if let badgeText = BotChatsDrawerRules.grabberBadgeText(unreadCount: unreadCount) {
+            unreadLabel.text = badgeText
+            unreadLabel.textColor = status == .needsInput
+                ? HQPalette.orange
+                : HQPalette.label.withAlphaComponent(dark ? 0.92 : 0.80)
+            if usesGlass {
+                if !(unreadBadgeGlass.effect is UIBlurEffect) {
+                    unreadBadgeGlass.effect = UIBlurEffect(style: .systemChromeMaterial)
+                }
+                unreadBadgeGlass.contentView.backgroundColor = dark
+                    ? UIColor.white.withAlphaComponent(0.08)
+                    : UIColor.black.withAlphaComponent(0.04)
+                unreadBadgeGlass.layer.borderColor = (dark
+                    ? UIColor.white.withAlphaComponent(0.18)
+                    : UIColor.black.withAlphaComponent(0.10)).cgColor
+            } else {
+                if unreadBadgeGlass.effect != nil { unreadBadgeGlass.effect = nil }
+                unreadBadgeGlass.contentView.backgroundColor = HQPalette.barSurface.withAlphaComponent(dark ? 0.92 : 1)
+                unreadBadgeGlass.layer.borderColor = HQPalette.stroke.resolvedColor(with: traitCollection).cgColor
+            }
+            unreadBadge.layer.shadowOpacity = dark ? 0.24 : 0.10
+            unreadBadge.isHidden = false
+            // Don't double up a dot and a badge on the same slim ear.
             statusDot.isHidden = true
-        case .needsInput:
-            statusDot.isHidden = false
-            statusDot.backgroundColor = HQPalette.orange
-        case .working:
-            statusDot.isHidden = false
-            statusDot.backgroundColor = SessionStrip.workingColor
-        case .unread:
-            statusDot.isHidden = false
-            statusDot.backgroundColor = SessionStrip.unreadColor
+        } else {
+            unreadBadge.isHidden = true
+            switch status {
+            case .none:
+                statusDot.isHidden = true
+            case .needsInput:
+                statusDot.isHidden = false
+                statusDot.backgroundColor = HQPalette.orange
+            case .working:
+                statusDot.isHidden = false
+                statusDot.backgroundColor = SessionStrip.workingColor
+            case .unread:
+                statusDot.isHidden = false
+                statusDot.backgroundColor = SessionStrip.unreadColor
+            }
         }
     }
 
-    /// Updates the live status dot when another chat of this bot needs input, is working, or has unread replies.
-    func setStatus(_ next: BotChatsDrawerRules.GrabberStatus) {
-        guard next != status else { return }
+    /// Updates the live status dot and subtle corner unread count for the bot's other chats.
+    func setStatus(_ next: BotChatsDrawerRules.GrabberStatus, unreadCount nextUnread: Int = 0) {
+        guard next != status || nextUnread != unreadCount else { return }
         status = next
+        unreadCount = nextUnread
+        accessibilityValue = nextUnread > 0 ? (nextUnread == 1 ? "1 unread chat" : "\(nextUnread) unread chats") : nil
         applyChevronAndDotLook()
     }
 
