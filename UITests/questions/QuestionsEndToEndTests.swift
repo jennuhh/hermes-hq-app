@@ -50,6 +50,7 @@ final class QuestionsEndToEndTests: XCTestCase {
             XCTAssertTrue(app.buttons["approval.run"].waitForExistence(timeout: 15), "the approval card shows")
             XCTAssertTrue(status("Waiting for your approval").waitForExistence(timeout: 5), "the header says it waits")
             if index == 0 { attach("approval-card") }
+            settleApproval()
             act(app)
             XCTAssertTrue(waitUntil(timeout: 10) { !self.app.buttons["approval.run"].exists }, "the card goes after \(choice)")
             XCTAssertTrue(waitUntil(timeout: 10) {
@@ -73,6 +74,7 @@ final class QuestionsEndToEndTests: XCTestCase {
         openChat()
         send("please approve elsewhere")
         XCTAssertTrue(app.buttons["approval.run"].waitForExistence(timeout: 15), "the approval card shows")
+        settleApproval()
         app.buttons["approval.more"].tap()
         let item = app.buttons["Always Allow…"]
         XCTAssertTrue(item.waitForExistence(timeout: 5))
@@ -407,6 +409,7 @@ final class QuestionsEndToEndTests: XCTestCase {
         attach("bots-row-approval")
         row.tap()
         XCTAssertTrue(app.buttons["approval.run"].waitForExistence(timeout: 10))
+        settleApproval()
         app.buttons["approval.run"].tap()
         XCTAssertTrue(waitUntil(timeout: 15) { !self.app.buttons["composer.stop"].exists })
         send("ask me")
@@ -664,6 +667,13 @@ final class QuestionsEndToEndTests: XCTestCase {
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
+    }
+
+    /// A new approval card ignores taps for its first half second (`ApprovalTapGuard`, a second tap meant for the card
+    /// that went): the card is in reach, then a moment passes, as a person's first tap on it would.
+    @MainActor private func settleApproval() {
+        XCTAssertTrue(waitUntil(timeout: 5) { self.app.buttons["approval.run"].isHittable }, "the approval card is in reach")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
     }
 
     @MainActor @discardableResult

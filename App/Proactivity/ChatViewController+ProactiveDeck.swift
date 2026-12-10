@@ -303,7 +303,7 @@ extension ChatViewController {
         let payload = ProactiveDeckCards.startMessage(task)
         // Queue behind a running reply rather than steering into it, so rapid-starting multiple cards runs each cleanly.
         (session as? ChatSendQueueing)?.queuesNextSend = true
-        sendFromCard(payload, display: task.title)
+        sendFromCard(payload, display: task.title, holding: card.rowId)
         rebuildMessage(card.messageId)
         // Accepted only when the message went out or into the queue (a room may refuse it).
         return ProactiveDeckStore.shared.rowsInput(session.messages, queued: proactiveDeckQueuedTexts, scope: scope)

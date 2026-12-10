@@ -129,7 +129,7 @@ extension ChatViewController {
     private func answerDraft(_ card: DraftCardRow, _ text: String) {
         AppLog.trace("drafts", "draft \(AppLog.tag(card.draft.id)) answered \(logTag)")
         // `display` given: the words go out as they are (a task's chat wraps typed words; the mark must lead).
-        sendFromCard(text, display: text)
+        sendFromCard(text, display: text, holding: card.rowId)
         rebuildMessage(card.messageId)
     }
 

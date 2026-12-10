@@ -155,9 +155,7 @@ extension ChatViewController {
     /// Sends the card's structured answer, holding the card in place when you act on it above the fold.
     private func alertCardSend(_ card: MessageAlertCardRow, words: String) {
         let wire = MessageAlertCards.replyMessage(card.alert, text: words)
-        let shouldHold = !isScrolledToBottom
-        if shouldHold { holdRowIfNeeded(card.rowId) }
-        sendFromCard(wire, display: wire, scrollToBottom: !shouldHold)
+        sendFromCard(wire, display: wire, holding: card.rowId)
         rebuildMessage(card.messageId)
     }
 }

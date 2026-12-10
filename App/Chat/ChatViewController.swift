@@ -479,6 +479,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private var goalOffersWatch: NSObjectProtocol?
     /// [chat-mark-done] A task a close card names changed (done, kept, gone, read): the rows are built again.
     private var taskCloseWatch: NSObjectProtocol?
+    /// [proactive-deck] The app came to the front again: the deck on screen reads its states once.
+    private var deckFrontWatch: NSObjectProtocol?
+    private var deckWasFrontmost = true
     /// [goals step 3] This chat is that goal's own chat (Change It puts the cursor here).
     var goalChatID: String?
     private var introWatch: NSObjectProtocol?   // [settings] Intro Splash
@@ -594,6 +597,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         if let a11yToken { NotificationCenter.default.removeObserver(a11yToken) }   // [a11y]
         if let goalOffersWatch { NotificationCenter.default.removeObserver(goalOffersWatch) }   // [goals step 3]
         if let taskCloseWatch { NotificationCenter.default.removeObserver(taskCloseWatch) }   // [chat-mark-done]
+        if let deckFrontWatch { NotificationCenter.default.removeObserver(deckFrontWatch) }   // [proactive-deck]
         if let introWatch { NotificationCenter.default.removeObserver(introWatch) }   // [settings]
         if let composerStyleWatch { NotificationCenter.default.removeObserver(composerStyleWatch) }   // [compact-composer]
         filesWatch.forEach { NotificationCenter.default.removeObserver($0) }   // [settings]
@@ -1417,6 +1421,17 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             MainActor.assumeIsolated {
                 guard let self, self.namesTaskClose else { return }
                 self.activityRebuildAll()
+            }
+        }
+        // [proactive-deck] Back in front with the link up: what another device did to the deck (and a Hide made with no
+        // signal) is caught up. With the link down, its return below does it instead.
+        deckFrontWatch = NotificationCenter.default.addObserver(forName: AppVisibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let front = AppVisibility.shared.isFrontmost
+                defer { self.deckWasFrontmost = front }
+                guard front, !self.deckWasFrontmost, self.wasLinkReady else { return }
+                self.syncProactiveDeckOnScreen()
             }
         }
         // [a11y] Bold Text flipped while the chat is open: the drawn text is re-measured with the other weights.
@@ -2293,6 +2308,12 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     override func present(_ controller: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
         noteKeys(for: controller)
         super.present(controller, animated: animated, completion: completion)
+    }
+
+    /// [proactive-deck] Only the chat being looked at reads the deck's states (`viewDidAppear` does the first read).
+    private func syncProactiveDeckOnScreen() {
+        guard chatAppeared, viewOnScreen, view.window != nil else { return }
+        syncProactiveDeckIfConnected()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -3641,6 +3662,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             (session as? ChatOlderPaging)?.retryOlder()
             // [attachments] §7.4: failed photos on screen retry too (off-screen ones retry when they scroll back).
             for case let cell as ChatBubbleCell in tableView.visibleCells { cell.retryFailedMedia() }
+            syncProactiveDeckOnScreen()   // [proactive-deck] states and waiting actions, once per return
         }
         wasLinkReady = linkReady
         loadOlderIfNear()
@@ -5460,13 +5482,16 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
     /// [tasks] A card's own message (Ask Hermes to Help): goes out as a typed one would, with `display` in your bubble.
     /// `engage: false` ([tasks] an answer tapped on the task's view): the words go out, and the task's view stays.
-    /// `scrollToBottom: false` ([asks] answering an inline ask above the fold keeps the user's reading position).
+    /// `holding:` the tapped card's row ([rich-cards] every card family): a card acted on above the fold stays where
+    /// you are reading; at the newest end the chat follows the reply as a typed send does.
     /// False when the chat refused the words (a view-only chat, a room with nobody to take them); true once they are
     /// sent or queued.
     @discardableResult
-    func sendFromCard(_ text: String, display: String, engage: Bool = true, scrollToBottom shouldScroll: Bool = true) -> Bool {
+    func sendFromCard(_ text: String, display: String, engage: Bool = true, holding rowId: String? = nil) -> Bool {
         if composer.viewOnlyReason != nil { return false }
         if let roomChrome, roomChrome.refuses(text) { return false }
+        let shouldScroll = !Self.cardSendHolds(rowId: rowId, atBottom: isAtBottom)
+        if !shouldScroll, let rowId { holdRowIfNeeded(rowId) }
         leadPinEnded = true   // [tasks] a send: the newest end wins over the task's details
         endLanding()
         if engage { onEngage?(.send) }
@@ -5895,13 +5920,15 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         rebuildMessage(row.messageId)
     }
 
+    /// [rich-cards] A card's send holds the reader's place when it names its row and the chat is not at the newest end.
+    nonisolated static func cardSendHolds(rowId: String?, atBottom: Bool) -> Bool {
+        rowId != nil && !atBottom
+    }
+
     /// [asks] Hold `rowId` steady across a height change when not pinned at the newest end.
     func holdRowIfNeeded(_ rowId: String) {
         if !(following && rows.first?.id == rowId) { holdRowId = rowId }
     }
-
-    /// [asks] Whether the chat is currently scrolled to the newest bottom end.
-    var isScrolledToBottom: Bool { isAtBottom }
 
     /// Rebuilds one message's rows in place (an expansion changed), however deep in history it is.
     func rebuildMessage(_ messageId: String) {

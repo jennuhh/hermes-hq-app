@@ -50,13 +50,13 @@ extension ChatViewController {
         AppLog.trace("shopping", "product \(AppLog.tag(product.id)) \(ask.rawValue) \(logTag)")
         Haptics.play(.selection)
         // `display` given: the words go out as they are (a task's chat wraps typed words; the mark must lead).
-        sendFromCard(text, display: text)
+        sendFromCard(text, display: text, holding: card.rowId)
         rebuildMessage(card.messageId)
     }
 
     func shoppingFollowUp(_ card: ProductsCardRow, text: String) {
         guard CardFollowUps.shouldSend(text) else { return }
-        sendFromCard(text, display: text)
+        sendFromCard(text, display: text, holding: card.rowId)
     }
 
     func orderCard(_ card: OrderCardRow, tapped answer: ShoppingCards.OrderAnswer) {
@@ -79,7 +79,7 @@ extension ChatViewController {
         AppLog.trace("shopping", "order \(AppLog.tag(card.order.id)) \(answer.rawValue) \(logTag)")
         Haptics.play(answer == .pay ? .success : .selection)
         let text = answer == .pay ? ShoppingCards.payMessage(card.order) : ShoppingCards.cancelMessage(card.order)
-        let sent = sendFromCard(text, display: text)
+        let sent = sendFromCard(text, display: text, holding: card.rowId)
         rebuildMessage(card.messageId)
         // [shopping] Approve: the answer is out (Pay's, so the bot waits for the approval), then the service's page
         // opens: its own app when it is installed (a universal link), the browser otherwise.

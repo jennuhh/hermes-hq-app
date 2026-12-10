@@ -388,6 +388,17 @@ struct ApprovalOutcomeTests {
         #expect(ApprovalTapGuard.ready("srq-guard", now: now.addingTimeInterval(5.1)))
     }
 
+    /// Only the first moment of a new card: one that has been up a while takes its tap however many cards came after
+    /// it, and however often it is drawn again.
+    @Test func aCardUpForAWhileAlwaysTakesItsTap() {
+        let now = Date()
+        ApprovalTapGuard.shown("srq-long", now: now)
+        for i in 0..<100 { ApprovalTapGuard.shown("srq-other-\(i)", now: now.addingTimeInterval(Double(i) * 0.01 + 1)) }
+        ApprovalTapGuard.shown("srq-long", now: now.addingTimeInterval(60))   // drawn again a minute on
+        #expect(ApprovalTapGuard.ready("srq-long", now: now.addingTimeInterval(60.05)))
+        #expect(!ApprovalTapGuard.ready("srq-other-99", now: now.addingTimeInterval(2.2)))
+    }
+
     @Test func aWaitingCardIsNamedUntilItIsAnswered() throws {
         let now = Date()
         let draftArgs = #"{"app":"Email","to":"ivy@example.com","subject":"Lunch","body":"See you at noon."}"#

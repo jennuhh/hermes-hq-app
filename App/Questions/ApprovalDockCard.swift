@@ -19,14 +19,21 @@ private nonisolated enum ApprovalDockFill {
 
 /// [approvals] A card that just took another's place ignores taps for half a second: a second tap meant for the card
 /// that went must not answer the one that came (system security prompts do the same). Kept by approval id, from when
-/// it first showed on either card (the transcript's or the docked one), so scrolling back to it doesn't start it again.
+/// it first showed on either card (the transcript's or the docked one), so scrolling back to it, a rebuild or a
+/// relayout never starts it again: a card that has been up a while always takes its tap.
 @MainActor enum ApprovalTapGuard {
     static let settle: TimeInterval = 0.5
+    /// Ids remembered; past it the oldest half goes (only a card shown again after a thousand others would wait once
+    /// more).
+    static let kept = 1024
     private static var firstShown: [String: Date] = [:]
 
     static func shown(_ id: String, now: Date = Date()) {
         guard firstShown[id] == nil else { return }
-        if firstShown.count >= 64 { firstShown = firstShown.filter { now.timeIntervalSince($0.value) < settle } }
+        if firstShown.count >= kept {
+            let oldest = firstShown.sorted { $0.value < $1.value }.prefix(kept / 2).map(\.key)
+            for key in oldest { firstShown[key] = nil }
+        }
         firstShown[id] = now
     }
 
@@ -72,6 +79,7 @@ final class ApprovalDockCard: UIView {
     /// buttons don't fit side by side (one under another).
     private struct Fit: Equatable { var cut = false, stacked = false }
     private var shownFit: Fit?
+    private var resizeOwed = false
     private var fitMemo: (key: String, fit: Fit)?
 
     override init(frame: CGRect) {
@@ -267,11 +275,17 @@ final class ApprovalDockCard: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // Only when what the width decides changed (a new width that cuts the command or crowds the buttons): drawn
+        // again inside this pass, so no frame shows the old shape. The dock's width is set by the screen, never by its
+        // content, so the second pass measures the same shape and stops. The screen's insets follow once, after.
         guard let a = approval, bounds.width > 0, fit(a, width: bounds.width) != shownFit else { return }
-        // A width that cuts the command or crowds the buttons: drawn again, then the screen lays the dock out again.
+        rebuild()
+        super.layoutSubviews()
+        guard !resizeOwed else { return }
+        resizeOwed = true
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.approval != nil else { return }
-            self.rebuild()
+            guard let self else { return }
+            self.resizeOwed = false
             self.onResize?()
         }
     }

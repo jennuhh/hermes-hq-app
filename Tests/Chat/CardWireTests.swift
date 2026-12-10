@@ -76,6 +76,15 @@ struct CardWireTests {
         ]
         #expect(ChatFind.matches("140.39", in: echoed).isEmpty)
     }
+
+    /// [rich-cards] Every card family keeps your place: a card that names its row and is acted on above the fold holds;
+    /// at the newest end (or a send with no row, such as a task's Help) the chat follows the reply.
+    @Test func aCardActedOnAboveTheFoldHoldsTheReadingPosition() {
+        #expect(ChatViewController.cardSendHolds(rowId: "m1|products", atBottom: false))
+        #expect(!ChatViewController.cardSendHolds(rowId: "m1|products", atBottom: true))
+        #expect(!ChatViewController.cardSendHolds(rowId: nil, atBottom: false))
+        #expect(!ChatViewController.cardSendHolds(rowId: nil, atBottom: true))
+    }
 }
 
 @Suite("Cards · answers stay in their chat", .serialized)

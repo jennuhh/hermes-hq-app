@@ -1016,6 +1016,22 @@ struct MessageAlertCardsHonestyTests {
         #expect(alert.place == "#launch")
     }
 
+    /// Vectors shared with the add-on (0.9.98): the same `notify_message` args make the same id on both sides. Trimming
+    /// is Foundation's whitespace and newlines (a no-break space and a zero-width space go, a control character stays).
+    @Test(arguments: [
+        (" Slack ", "Dana Reyes", "#launch\n", "  Can you review the deck by 3? \u{00a0}\n", "n-e0bd3aba"),
+        ("slack", "Dana Reyes", "#launch", "Can you review the deck by 3?", "n-3c9fba1f"),
+        ("Slack", "Dana Reyes", "#launch", "\u{200b}Can you review the deck by 3?\u{001f}", "n-a9c41aba"),
+    ])
+    func alertIdMatchesTheAddOnsSharedVectors(_ vector: (String, String, String, String, String)) throws {
+        let (app, from, place, body, expected) = vector
+        #expect(MessageAlertCards.id(app: app, from: from, place: place, body: body) == expected)
+        let alert = try #require(MessageAlertCards.parse(toolCall([
+            "app": .string(app), "from": .string(from), "where": .string(place), "body": .string(body),
+        ])))
+        #expect(alert.id == expected)
+    }
+
     @Test func replyFooterCarriesTheThreadRef() throws {
         let alert = try #require(MessageAlertCards.parse(toolCall([
             "app": "Slack", "from": "Dana Reyes", "where": "#launch", "body": "Ready?",

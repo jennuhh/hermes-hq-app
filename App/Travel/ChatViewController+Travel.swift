@@ -51,7 +51,7 @@ extension ChatViewController {
         let earlierId = ask != .book ? nil : TravelCards.lastBooked(among: others, in: session.messages, queued: travelQueuedTexts)
         let earlier = card.flights.flights.first { $0.id == earlierId }
         let text = TravelCards.message(ask, flight: flight, trip: card.flights.trip, instead: earlier)
-        sendFromCard(text, display: text)
+        sendFromCard(text, display: text, holding: card.rowId)
         rebuildMessage(card.messageId)
     }
 
@@ -81,12 +81,12 @@ extension ChatViewController {
         let earlierId = ask != .book ? nil : TravelCards.lastBooked(among: others, in: session.messages, queued: travelQueuedTexts)
         let earlier = card.hotels.hotels.first { $0.id == earlierId }
         let text = TravelCards.message(ask, hotel: hotel, trip: card.hotels, instead: earlier)
-        sendFromCard(text, display: text)
+        sendFromCard(text, display: text, holding: card.rowId)
         rebuildMessage(card.messageId)
     }
 
     func travelFollowUp(rowId: String, text: String) {
         guard CardFollowUps.shouldSend(text) else { return }
-        sendFromCard(text, display: text)
+        sendFromCard(text, display: text, holding: rowId)
     }
 }

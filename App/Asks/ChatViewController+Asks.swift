@@ -235,11 +235,9 @@ extension ChatViewController {
             rebuildMessage(card.messageId)
             return
         }
-        let shouldHold = !isScrolledToBottom
-        if shouldHold { holdRowIfNeeded(card.rowId) }
         // Picks and edits stay: if the send doesn't happen or the queued answer is taken back, the card comes back as
         // you left it (an answered card never reads them).
-        sendFromCard(text, display: text, scrollToBottom: !shouldHold)
+        sendFromCard(text, display: text, holding: card.rowId)
         rebuildMessage(card.messageId)
     }
 
