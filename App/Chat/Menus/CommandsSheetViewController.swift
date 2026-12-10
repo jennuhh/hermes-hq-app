@@ -114,12 +114,17 @@ final class CommandsSheetViewController: UIViewController, UITableViewDataSource
         if changed { refilter() }
     }
 
+    private func buildShown() -> [SlashCatalog.Section] {
+        var next = SlashCatalog.filter(all, query: query)
+        if query.isEmpty, !next.isEmpty, let starred = SlashCatalog.favoritesSection(all, favorites: favorites?.commands ?? []) {
+            next.insert(starred, at: 0)
+        }
+        return next
+    }
+
     /// Favorites leads while nothing is searched (a search finds the starred rows in their own sections).
     private func refilter() {
-        shown = SlashCatalog.filter(all, query: query)
-        if query.isEmpty, !shown.isEmpty, let starred = SlashCatalog.favoritesSection(all, favorites: favorites?.commands ?? []) {
-            shown.insert(starred, at: 0)
-        }
+        shown = buildShown()
         applyState()
     }
 
@@ -226,17 +231,77 @@ final class CommandsSheetViewController: UIViewController, UITableViewDataSource
         section.title == SlashCatalog.favoritesTitle && shown.first == section && query.isEmpty && favorites != nil
     }
 
-    /// Stars or unstars without picking. The tapped row stays where it was on screen while Favorites grows or shrinks
-    /// above it (the Models sheet's way).
+    /// Stars or unstars without picking. Updates only the Favorites section and the tapped command's star in place so
+    /// unaffected rows never recycle or flicker, while holding the tapped row under the finger.
     private func toggleStar(_ row: SlashCatalog.Row, from cell: UITableViewCell, section title: String) {
         guard let favorites else { return }
         Haptics.play(.selection)
         let before = cell.convert(cell.bounds, to: nil).minY
         favorites.toggle(row.command)
-        refilter()
-        // Unstarred in Favorites, the row leaves it: nothing to hold.
-        guard let s = shown.firstIndex(where: { $0.title == title }), let r = shown[s].rows.firstIndex(of: row) else { return }
-        tableView.hqHoldRow(at: IndexPath(row: r, section: s), onScreenAt: before)
+
+        let next = buildShown()
+        guard state == .loaded, !shown.isEmpty, !next.isEmpty else {
+            shown = next
+            applyState()
+            if let s = shown.firstIndex(where: { $0.title == title }), let r = shown[s].rows.firstIndex(of: row) {
+                tableView.hqHoldRow(at: IndexPath(row: r, section: s), onScreenAt: before)
+            }
+            return
+        }
+
+        let hadFav = shown.first.map { isFavoritesSection($0) } ?? false
+        let hasFav = query.isEmpty && next.first?.title == SlashCatalog.favoritesTitle
+        let oldFavs = hadFav ? shown[0].rows : []
+        let newFavs = hasFav ? next[0].rows : []
+
+        UIView.performWithoutAnimation {
+            if hadFav && hasFav {
+                let diff = newFavs.map(\.command).difference(from: oldFavs.map(\.command))
+                let deletes = diff.removals.compactMap { change -> IndexPath? in
+                    if case .remove(let offset, _, _) = change { return IndexPath(row: offset, section: 0) }
+                    return nil
+                }
+                let inserts = diff.insertions.compactMap { change -> IndexPath? in
+                    if case .insert(let offset, _, _) = change { return IndexPath(row: offset, section: 0) }
+                    return nil
+                }
+                if !deletes.isEmpty || !inserts.isEmpty {
+                    tableView.performBatchUpdates {
+                        shown = next
+                        if !deletes.isEmpty { tableView.deleteRows(at: deletes, with: .none) }
+                        if !inserts.isEmpty { tableView.insertRows(at: inserts, with: .none) }
+                    }
+                } else {
+                    shown = next
+                }
+            } else if !hadFav && hasFav {
+                tableView.performBatchUpdates {
+                    shown = next
+                    tableView.insertSections(IndexSet(integer: 0), with: .none)
+                }
+            } else if hadFav && !hasFav {
+                tableView.performBatchUpdates {
+                    shown = next
+                    tableView.deleteSections(IndexSet(integer: 0), with: .none)
+                }
+            } else {
+                shown = next
+            }
+
+            for path in tableView.indexPathsForVisibleRows ?? [] {
+                guard path.section < shown.count, path.row < shown[path.section].rows.count else { continue }
+                let visibleRow = shown[path.section].rows[path.row]
+                guard visibleRow.command == row.command,
+                      let visible = tableView.cellForRow(at: path) as? CommandRowCell else { continue }
+                visible.updateFavorite(favorites.contains(visibleRow.command), command: visibleRow.command,
+                                       inFavorites: path.section == 0 && isFavoritesSection(shown[path.section]))
+            }
+
+            // Unstarred in Favorites, the row leaves it: nothing to hold.
+            if let s = shown.firstIndex(where: { $0.title == title }), let r = shown[s].rows.firstIndex(of: row) {
+                tableView.hqHoldRow(at: IndexPath(row: r, section: s), onScreenAt: before)
+            }
+        }
     }
 
     #if DEBUG
@@ -305,29 +370,33 @@ final class CommandRowCell: UITableViewCell {
         ])
         star.setContentHuggingPriority(.required, for: .horizontal)
         star.setContentCompressionResistancePriority(.required, for: .horizontal)
+        hqSolidOnGlass()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     /// `favorite`: nil hides the star (no store to keep it in). `inFavorites`: the row in the Favorites section.
     func configure(_ row: SlashCatalog.Row, favorite: Bool?, inFavorites: Bool = false) {
-        backgroundConfiguration = defaultBackgroundConfiguration()   // its own card each time, as ModelRowCell
         title.text = row.command
         detail.text = row.description
         detail.isHidden = row.description.isEmpty
+        updateFavorite(favorite, command: row.command, inFavorites: inFavorites)
+        // The row reads as one button ("/status, Show session status"); the star is its own.
+        isAccessibilityElement = false
+        title.accessibilityLabel = row.description.isEmpty ? row.command : "\(row.command), \(row.description)"
+        title.accessibilityTraits = .button
+        accessibilityIdentifier = "commands.row.\(inFavorites ? "fav." : "")\(row.command)"
+    }
+
+    func updateFavorite(_ favorite: Bool?, command: String, inFavorites: Bool) {
         star.isHidden = favorite == nil
         starred = favorite ?? false
         // Body-sized, so it grows with Dynamic Type (the 44 pt button stays the touch target).
         star.setImage(UIImage(systemName: starred ? "star.fill" : "star",
                               withConfiguration: UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)), for: .normal)
         star.tintColor = starred ? ChatPalette.tint : ChatPalette.label3   // the theme's colour, as ModelRowCell
-        star.accessibilityLabel = "Favorite \(row.command)"
+        star.accessibilityLabel = "Favorite \(command)"
         star.accessibilityTraits = starred ? [.button, .selected] : .button
-        star.accessibilityIdentifier = "commands.star.\(inFavorites ? "fav." : "")\(row.command)"
-        // The row reads as one button ("/status, Show session status"); the star is its own.
-        isAccessibilityElement = false
-        title.accessibilityLabel = row.description.isEmpty ? row.command : "\(row.command), \(row.description)"
-        title.accessibilityTraits = .button
-        accessibilityIdentifier = "commands.row.\(inFavorites ? "fav." : "")\(row.command)"
+        star.accessibilityIdentifier = "commands.star.\(inFavorites ? "fav." : "")\(command)"
     }
 }

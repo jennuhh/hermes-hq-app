@@ -675,6 +675,7 @@ struct ChatLeadEnvironmentKey: EnvironmentKey {
     static let key = malloc(1)!
     static let stashKey = malloc(1)!
     static let everyHeightKey = malloc(1)!
+    static let solidRowKey = malloc(1)!
     private static var installed = false
 
     /// Hooks every sheet's layout once (the Desktop Look's own hook in DesktopEdges only exists while the look is on;
@@ -998,17 +999,24 @@ extension UISheetPresentationController {
 #endif
 
 extension UITableViewCell {
-    /// [glass] Keeps a grouped row's card solid while its sheet sits on glass (`HQPalette.sheetCard`); a pressed or
-    /// picked row keeps the system's highlight, and off the glass the row is exactly the table's default. [glass-design]
-    /// Its section gets the cards' thin edge there (`GlassCardOutliner`).
+    /// [glass] Keeps a grouped sheet row's card painted in `HQPalette.sheetCard` (frosted on Liquid Glass, solid card
+    /// off it), preserving the system's highlight while pressed or selected. Installed once per cell so reuse never
+    /// churns `configurationUpdateHandler` or leaves a detached/reloaded cell on plain-list background colour.
+    /// [glass-design] Its section gets the cards' thin edge while on glass (`GlassCardOutliner`).
     func hqSolidOnGlass() {
+        guard objc_getAssociatedObject(self, SheetGlass.solidRowKey) == nil else { return }
+        objc_setAssociatedObject(self, SheetGlass.solidRowKey, true, .OBJC_ASSOCIATION_RETAIN)
         configurationUpdateHandler = { cell, state in
-            guard state.traitCollection[GlassSheetTrait.self] else { return }
-            var background = cell.backgroundConfiguration ?? cell.defaultBackgroundConfiguration()
-            background = background.updated(for: state)
-            if !state.isHighlighted && !state.isSelected { background.backgroundColor = HQPalette.sheetCard }
+            var background = UIBackgroundConfiguration.listCell().updated(for: state)
+            if !state.isHighlighted && !state.isSelected {
+                background.backgroundColor = HQPalette.sheetCard
+            }
             cell.backgroundConfiguration = background
-            cell.hqEdgeOnGlass()
+            if state.traitCollection[GlassSheetTrait.self] {
+                cell.hqEdgeOnGlass()
+            } else {
+                cell.hqClearEdgeOnGlass()
+            }
         }
         setNeedsUpdateConfiguration()
     }

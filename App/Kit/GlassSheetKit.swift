@@ -283,6 +283,11 @@ extension UITableViewCell {
         while let view = up, !(view is UITableView) { up = view.superview }
         if let table = up as? UITableView { GlassCardOutliner.attach(to: table) }
     }
+
+    /// Clears the glass-card mark once the sheet leaves glass (e.g. expanded to full height).
+    func hqClearEdgeOnGlass() {
+        if hqGlassCard { hqGlassCard = false }
+    }
 }
 
 /// [glass-design] Rule 5 for grouped lists: one thin edge round each section's rows while the sheet sits on glass (an

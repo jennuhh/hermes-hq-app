@@ -330,11 +330,15 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         return context.sheetFavorites()
     }
 
-    private func rebuild() {
+    private func buildSections() -> [ModelSection] {
         let current = context.current()
         var out = ModelSheetModel.sections(models, query: query, current: (current.id, current.provider))
         if !favorites.isEmpty { out.insert(ModelSection(provider: "", title: "Favorites", models: favorites), at: 0) }
-        sections = out
+        return out
+    }
+
+    private func rebuild() {
+        sections = buildSections()
         applyState()
     }
 
@@ -376,7 +380,9 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         }
         // [provider-add] Under the last provider's models (not while searching): Add Provider….
         let hadFoot = tableView.tableFooterView != nil
-        tableView.tableFooterView = showsFoot ? addProviderFooter : nil
+        if hadFoot != showsFoot {
+            tableView.tableFooterView = showsFoot ? addProviderFooter : nil
+        }
         if showsFoot { updateFootNote() }
         if hadFoot != showsFoot { updateOfflineHeader() }   // the scope line moves between the head and the foot
         tableView.reloadData()
@@ -585,19 +591,81 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         MenusSheet.close(self) { pick(model) }
     }
 
-    /// Stars or unstars without picking (works offline: favourites live on this phone). The tapped row stays where it
-    /// was on screen while Favorites grows or shrinks above it.
+    /// Stars or unstars without picking (works offline: favourites live on this phone). Updates only the Favorites
+    /// section and the tapped model's star in place so unaffected rows never recycle or flicker, while keeping the
+    /// tapped row at its on-screen position.
     private func toggleStar(_ model: ModelChoice, from cell: UITableViewCell, section provider: String) {
         Haptics.play(.selection)
         let before = cell.convert(cell.bounds, to: nil).minY
         mutatingPrefs = true
         context.prefs.toggleFavorite(provider: model.provider, model: model.id)
         mutatingPrefs = false
-        rebuild()
-        tableView.layoutIfNeeded()
-        guard let s = sections.firstIndex(where: { $0.provider == provider }),
-              let r = sections[s].models.firstIndex(where: { $0.key == model.key }) else { return }
-        tableView.hqHoldRow(at: IndexPath(row: r, section: s), onScreenAt: before)
+
+        let next = buildSections()
+        guard state == .loaded, !sections.isEmpty, !next.isEmpty else {
+            sections = next
+            applyState()
+            tableView.layoutIfNeeded()
+            if let s = sections.firstIndex(where: { $0.provider == provider }),
+               let r = sections[s].models.firstIndex(where: { $0.key == model.key }) {
+                tableView.hqHoldRow(at: IndexPath(row: r, section: s), onScreenAt: before)
+            }
+            return
+        }
+
+        let hadFav = sections.first?.provider.isEmpty == true
+        let hasFav = next.first?.provider.isEmpty == true
+        let oldFavs = hadFav ? sections[0].models : []
+        let newFavs = hasFav ? next[0].models : []
+
+        UIView.performWithoutAnimation {
+            if hadFav && hasFav {
+                let diff = newFavs.map(\.key).difference(from: oldFavs.map(\.key))
+                let deletes = diff.removals.compactMap { change -> IndexPath? in
+                    if case .remove(let offset, _, _) = change { return IndexPath(row: offset, section: 0) }
+                    return nil
+                }
+                let inserts = diff.insertions.compactMap { change -> IndexPath? in
+                    if case .insert(let offset, _, _) = change { return IndexPath(row: offset, section: 0) }
+                    return nil
+                }
+                if !deletes.isEmpty || !inserts.isEmpty {
+                    tableView.performBatchUpdates {
+                        sections = next
+                        if !deletes.isEmpty { tableView.deleteRows(at: deletes, with: .none) }
+                        if !inserts.isEmpty { tableView.insertRows(at: inserts, with: .none) }
+                    }
+                } else {
+                    sections = next
+                }
+            } else if !hadFav && hasFav {
+                tableView.performBatchUpdates {
+                    sections = next
+                    tableView.insertSections(IndexSet(integer: 0), with: .none)
+                }
+            } else if hadFav && !hasFav {
+                tableView.performBatchUpdates {
+                    sections = next
+                    tableView.deleteSections(IndexSet(integer: 0), with: .none)
+                }
+            } else {
+                sections = next
+            }
+
+            let targetKey = ModelPrefs.lowercasedKey(model.key)
+            for path in tableView.indexPathsForVisibleRows ?? [] {
+                guard path.section < sections.count, path.row < sections[path.section].models.count else { continue }
+                let rowModel = sections[path.section].models[path.row]
+                guard ModelPrefs.lowercasedKey(rowModel.key) == targetKey,
+                      let visible = tableView.cellForRow(at: path) as? ModelRowCell else { continue }
+                visible.updateFavorite(context.prefs.isFavorite(rowModel), model: rowModel)
+            }
+
+            if let s = sections.firstIndex(where: { $0.provider == provider }),
+               let r = sections[s].models.firstIndex(where: { $0.key == model.key }) {
+                tableView.hqHoldRow(at: IndexPath(row: r, section: s), onScreenAt: before)
+            }
+        }
     }
 
     #if DEBUG
@@ -751,6 +819,7 @@ final class ModelRowCell: UITableViewCell {
             contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(40)),
         ])
         check.contentMode = .center
+        hqSolidOnGlass()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -808,12 +877,19 @@ final class ModelRowCell: UITableViewCell {
         fact.text = beside ? found?.text : nil
         fact.isHidden = !beside
         title.textColor = offline ? ChatPalette.label2 : ChatPalette.label
-        // The row draws its own card each time (tester 2026-10-26: some rows showed the page through them
-        // after the list reloaded; never reproduced). Left to the table, a reused row can come back without one.
-        backgroundConfiguration = defaultBackgroundConfiguration()
         subtitle.text = text
         subtitle.isHidden = text == nil
         check.isHidden = !selected
+        updateFavorite(favorite, model: model)
+        selectionStyle = offline ? .none : .default
+        isAccessibilityElement = false
+        title.accessibilityTraits = selected ? [.button, .selected] : .button
+        accessibilityIdentifier = "models.row.\(model.provider)::\(model.id)"
+        title.accessibilityLabel = model.name + (provider.map { ", \($0)" } ?? "") + (found.map { ", \($0.spoken)" } ?? "")
+        title.accessibilityValue = selected ? "Current" : nil
+    }
+
+    func updateFavorite(_ favorite: Bool, model: ModelChoice) {
         let symbol = favorite ? "star.fill" : "star"
         // Body-sized, so it grows with Dynamic Type (the 44 pt button stays the touch target).
         star.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)), for: .normal)
@@ -822,11 +898,5 @@ final class ModelRowCell: UITableViewCell {
         star.accessibilityLabel = "Favorite \(model.name)"
         star.accessibilityTraits = favorite ? [.button, .selected] : .button
         star.accessibilityIdentifier = "models.star.\(model.provider)::\(model.id)"
-        selectionStyle = offline ? .none : .default
-        isAccessibilityElement = false
-        title.accessibilityTraits = selected ? [.button, .selected] : .button
-        accessibilityIdentifier = "models.row.\(model.provider)::\(model.id)"
-        title.accessibilityLabel = model.name + (provider.map { ", \($0)" } ?? "") + (found.map { ", \($0.spoken)" } ?? "")
-        title.accessibilityValue = selected ? "Current" : nil
     }
 }
