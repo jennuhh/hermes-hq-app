@@ -116,6 +116,8 @@ struct PasswordsPageView: View {
     @State private var masterPassword = ""
     /// [1password-allow] Whether 1Password can be allowed in its own app on Hermes's computer, and whether it is.
     @State private var onePassword = OnePasswordAllowModel.known
+    /// [link-wallet] Whether Stripe Link wallet setup is available on Hermes's computer, and its connection state.
+    @State private var linkWallet = LinkWalletModel.known
     /// [mac-audit] The row under the pointer: its delete button shows.
     @State private var hovered: VaultItem.ID?
     /// This device's Composio key, read when the page shows (the last four characters only).
@@ -134,6 +136,7 @@ struct PasswordsPageView: View {
             if model.api != nil {
                 saved
                 managers
+                linkWalletSection
                 gatewayKeys
             }
             onThisDevice
@@ -143,7 +146,13 @@ struct PasswordsPageView: View {
         .task { await model.load() }
         .task { await keys.load() }
         .task { onePassword = await OnePasswordAllowModel.status() }
-        .refreshable { await model.load(); await keys.load(); onePassword = await OnePasswordAllowModel.status() }
+        .task { linkWallet = await LinkWalletModel.status() }
+        .refreshable {
+            await model.load()
+            await keys.load()
+            onePassword = await OnePasswordAllowModel.status()
+            linkWallet = await LinkWalletModel.status()
+        }
         .onAppear { composio = ComposioKeychain().status() }
         .alert("Unlock \(unlocking?.name ?? "")", isPresented: Binding(get: { unlocking != nil }, set: { if !$0 { unlocking = nil; masterPassword = "" } })) {
             SecureField("Master Password", text: $masterPassword)
@@ -309,6 +318,55 @@ struct PasswordsPageView: View {
         }
     }
 
+    // MARK: 2b. Stripe Link wallet for bot shopping checkouts
+
+    @ViewBuilder private var linkWalletSection: some View {
+        if linkWallet.supported {
+            Section {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 12) {
+                        SettingsRowLabel(title: "Stripe Link", systemImage: "creditcard.and.123")
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                        Spacer(minLength: 8)
+                        Text(linkWallet.authenticated ? "Connected" : "Not Connected")
+                            .font(Font.hq(.subheadline))
+                            .foregroundStyle(linkWallet.authenticated ? Color.hqGreen : Color.hqLabel2)
+                            .lineLimit(1)
+                    }
+                    Text(linkWallet.summaryLine)
+                        .font(Font.hq(.subheadline))
+                        .foregroundStyle(Color.hqLabel2)
+                    if linkWallet.authenticated {
+                        HStack(spacing: 16) {
+                            Button("Manage Cards in Link…") {
+                                Task {
+                                    let url = await LinkWalletModel.addCardURL()
+                                    await UIApplication.shared.open(url)
+                                }
+                            }
+                            .accessibilityIdentifier("link-wallet.manage")
+                            Button("Disconnect…") { confirmDisconnectLink() }
+                                .accessibilityIdentifier("link-wallet.disconnect")
+                        }
+                        .buttonStyle(.borderless)
+                    } else {
+                        Button("Connect Stripe Link…") { openLinkSetup() }
+                            .buttonStyle(.borderless)
+                            .disabled(!linkWallet.cliInstalled && !linkWallet.canInstall)
+                            .accessibilityIdentifier("link-wallet.connect")
+                    }
+                }
+                .padding(.vertical, 2)
+                .accessibilityIdentifier("vault-source.link")
+            } header: { HQSectionLabel {
+                Text("Shopping Wallet")
+            } } footer: { HQSectionFooter {
+                Text("Connect Stripe Link so your bots can complete real-world shopping checkouts with your one-tap approval in Link. Card numbers never enter chat.")
+            } }
+        }
+    }
+
     // MARK: 3. Keys in Hermes's settings
 
     private var gatewayKeys: some View {
@@ -382,6 +440,31 @@ struct PasswordsPageView: View {
                 await model.load()
             }
         }
+    }
+
+    private func confirmDisconnectLink() {
+        TextPrompt.confirm(
+            title: "Disconnect Stripe Link?",
+            message: "Your bots won’t be able to create Link checkout approvals until you connect again.",
+            action: "Disconnect",
+            from: router.presenter
+        ) {
+            Task {
+                if await LinkWalletModel.disconnect() {
+                    Haptics.play(.success)
+                } else {
+                    Haptics.play(.error)
+                }
+                linkWallet = await LinkWalletModel.status()
+            }
+        }
+    }
+
+    private func openLinkSetup() {
+        router.push("Stripe Link", LinkWalletSetupView(done: { [weak router] _ in
+            router?.navigation?.popViewController(animated: true)
+            Task { linkWallet = await LinkWalletModel.status() }
+        }))
     }
 
     private func confirmRemove(_ item: VaultItem) {
