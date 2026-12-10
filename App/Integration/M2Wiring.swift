@@ -245,7 +245,12 @@ import UIKit
                 guard let model else { return nil }
                 return PasswordsPageController(router: SettingsRouter(services: model, navigation: nil))
             }
-            return [passwords]
+            let shopping = MoreRow(id: "shopping", title: "Shopping & Payments", symbol: "bag.fill", image: nil,
+                                   tile: UIColor(red: 0x34 / 255, green: 0xC7 / 255, blue: 0x59 / 255, alpha: 1)) { [weak model] in
+                guard let model else { return nil }
+                return ShoppingPaymentsPageController(router: SettingsRouter(services: model, navigation: nil))
+            }
+            return [passwords, shopping]
         })
 
         // [morepages] More › Bot Profiles, Messaging, Files, Review, Status & Maintenance, Usage, Spawn Tree, Star Map,

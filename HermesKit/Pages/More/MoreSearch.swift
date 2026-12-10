@@ -56,6 +56,7 @@ nonisolated enum MoreSearch {
         "command-center": ["command center", "system", "status", "maintenance", "updates", "logs", "devices", "nodes"],
         "usage": ["usage", "tokens", "cost", "quotas", "spend"],
         "passwords": ["passwords", "logins", "cards", "addresses", "keys", "vault", "keychain", "1password", "bitwarden"],   // [passwords-page]
+        "shopping": ["shopping", "payments", "checkout", "wallet", "stripe", "link", "stripe link", "shop pay", "shop", "shopify", "cards"],   // [shopping-payments]
         "composio": ["composio", "connect apps", "api key", "gmail", "slack", "apps"],   // [composio-row]
         "webhooks": ["webhooks", "hooks", "triggers"],
         "import-sessions": ["import", "claude", "codex", "conversation", "sessions"],

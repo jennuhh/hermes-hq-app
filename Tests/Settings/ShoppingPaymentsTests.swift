@@ -69,5 +69,7 @@ import UIKit
         #expect(MacSettingsSection.shopping.legacyCategory == .accounts)
         #expect(MacSettingsSection.section(forRootID: "shopping") == .shopping)
         #expect(UIImage(systemName: MacSettingsSection.shopping.symbol()) != nil)
+        #expect(MoreSearch.pageKeywords["shopping"]?.contains("stripe link") == true)
+        #expect(MoreSearch.pageKeywords["shopping"]?.contains("shop pay") == true)
     }
 }

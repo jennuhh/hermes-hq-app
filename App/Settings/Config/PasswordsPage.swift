@@ -116,8 +116,6 @@ struct PasswordsPageView: View {
     @State private var masterPassword = ""
     /// [1password-allow] Whether 1Password can be allowed in its own app on Hermes's computer, and whether it is.
     @State private var onePassword = OnePasswordAllowModel.known
-    /// [link-wallet] Whether Stripe Link wallet setup is available on Hermes's computer, and its connection state.
-    @State private var linkWallet = LinkWalletModel.known
     /// [mac-audit] The row under the pointer: its delete button shows.
     @State private var hovered: VaultItem.ID?
     /// This device's Composio key, read when the page shows (the last four characters only).
@@ -136,7 +134,6 @@ struct PasswordsPageView: View {
             if model.api != nil {
                 saved
                 managers
-                linkWalletSection
                 gatewayKeys
             }
             onThisDevice
@@ -146,12 +143,10 @@ struct PasswordsPageView: View {
         .task { await model.load() }
         .task { await keys.load() }
         .task { onePassword = await OnePasswordAllowModel.status() }
-        .task { linkWallet = await LinkWalletModel.status() }
         .refreshable {
             await model.load()
             await keys.load()
             onePassword = await OnePasswordAllowModel.status()
-            linkWallet = await LinkWalletModel.status()
         }
         .onAppear { composio = ComposioKeychain().status() }
         .alert("Unlock \(unlocking?.name ?? "")", isPresented: Binding(get: { unlocking != nil }, set: { if !$0 { unlocking = nil; masterPassword = "" } })) {
@@ -316,22 +311,6 @@ struct PasswordsPageView: View {
                      : "Let bots fill logins from a password manager on \(HostWord.phrase). Its master password is sent once to unlock it and never kept.")
             } }
         }
-    }
-
-    // MARK: 2b. Shopping & Payments (Stripe Link + Shop Pay)
-
-    private var linkWalletSection: some View {
-        Section {
-            NavRow(title: "Shopping & Payments", systemImage: "bag",
-                   value: linkWallet.supported && linkWallet.authenticated ? "Link Connected" : nil) {
-                SettingsNavigator.openRoot("shopping", router: router)
-            }
-            .accessibilityIdentifier("vault.shopping-payments")
-        } header: { HQSectionLabel {
-            Text("Shopping Wallets")
-        } } footer: { HQSectionFooter {
-            Text("Connect Stripe Link and Shop Pay for one-tap bot checkouts without storing card numbers in chat.")
-        } }
     }
 
     // MARK: 3. Keys in Hermes's settings

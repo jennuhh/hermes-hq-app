@@ -612,7 +612,7 @@ final class PagesTabs {
 
     /// Hermes-only More row IDs that must never appear when connected to or disconnected from an OpenClaw gateway.
     private static let openClawExcludedMoreRowIDs: Set<String> = [
-        "marketplace", "capabilities", "connectors", ComposioRow.id, "passwords",
+        "marketplace", "capabilities", "connectors", ComposioRow.id, "passwords", "shopping",
         "kanban", "artifacts", "pinned", QuickTileStore.rowID,
     ]
 
