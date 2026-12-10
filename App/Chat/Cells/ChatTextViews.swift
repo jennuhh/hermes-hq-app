@@ -1061,6 +1061,20 @@ final class BlockView: UIView, UIScrollViewDelegate {
         return text.isNull ? text : content.convert(text, to: self).intersection(scroll.frame)
     }
 
+    /// The actual highlighted glyph bounds, including selections spanning wrapped lines.
+    var selectedTextRect: CGRect { selectedTextRects.reduce(CGRect.null) { $0.union($1) } }
+    var selectedTextRects: [CGRect] {
+        var result: [CGRect] = []
+        for (i, range) in selectionMarks where pieces.indices.contains(i) {
+            let piece = pieces[i]
+            let layout = pieceViews[i]?.textKit ?? TextKitPool.layout(piece.text, width: piece.wrap ?? layoutWidth)
+            for rect in layout.rects(for: range) {
+                result.append(content.convert(rect.offsetBy(dx: piece.frame.minX, dy: piece.frame.minY), to: self))
+            }
+        }
+        return result
+    }
+
     /// Whether a point in this view's coordinates is on its selected words.
     func isOnSelection(_ point: CGPoint) -> Bool {
         let p = convert(point, to: content)

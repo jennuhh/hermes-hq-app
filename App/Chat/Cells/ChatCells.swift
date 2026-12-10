@@ -1357,7 +1357,8 @@ final class ChatBubbleCell: ChatBaseCell, UIContextMenuInteractionDelegate {
 
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
-        if resigned { textSelector?.clear(resign: false) }   // the keyboard went elsewhere (the composer, a list)
+        // The inline reply field must not lose its bar when it takes the keyboard from this cell.
+        if resigned, SelectionQuoteBar.current == nil { textSelector?.clear(resign: false) }
         return resigned
     }
     #endif

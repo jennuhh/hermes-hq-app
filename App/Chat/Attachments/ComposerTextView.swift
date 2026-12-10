@@ -9,6 +9,9 @@ final class ComposerTextView: UITextView {
     /// [mac] Files pasted into the field: a Finder copy (which also carries the file's name as text) or a copy in
     /// Files. Nil: files aren't accepted here.
     var onPasteFiles: (([NSItemProvider]) -> Void)?
+    /// Quick text fields transfer attachment pastes/drops intact to the main composer before processing.
+    var onAttachmentHandoff: (() -> ComposerTextView?)?
+
     /// The drag over the field brings files or pictures: its drop attaches them (`UITextDropDelegate` below).
     fileprivate var dropAttaches = false
 
@@ -242,8 +245,8 @@ final class ComposerTextView: UITextView {
     #endif
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        if action == #selector(paste(_:)), onPasteImages != nil, UIPasteboard.general.hasImages { return true }
-        if action == #selector(paste(_:)), onPasteFiles != nil, pastedFiles(UIPasteboard.general) != nil { return true }
+        if action == #selector(paste(_:)), (onPasteImages != nil || onAttachmentHandoff != nil), UIPasteboard.general.hasImages { return true }
+        if action == #selector(paste(_:)), (onPasteFiles != nil || onAttachmentHandoff != nil), pastedFiles(UIPasteboard.general) != nil { return true }
         return super.canPerformAction(action, withSender: sender)
     }
 
@@ -257,6 +260,11 @@ final class ComposerTextView: UITextView {
 
     override func paste(_ sender: Any?) {
         let board = UIPasteboard.general
+        if board.hasImages || pastedFiles(board) != nil,
+           let handoff = onAttachmentHandoff {
+            handoff()?.paste(sender)
+            return
+        }
         if let onPasteFiles, let files = pastedFiles(board) {
             onPasteFiles(files)
             return
@@ -273,6 +281,14 @@ final class ComposerTextView: UITextView {
     }
 
     override func paste(itemProviders: [NSItemProvider]) {
+        if itemProviders.contains(where: {
+            AttachmentDrop.isFile($0.registeredTypeIdentifiers)
+                || (!AttachmentDrop.isSnippet($0.registeredTypeIdentifiers)
+                    && $0.hasItemConformingToTypeIdentifier(UTType.image.identifier))
+        }), let handoff = onAttachmentHandoff {
+            handoff()?.paste(itemProviders: itemProviders)
+            return
+        }
         // [mac] A file dropped on the field attaches, as one dropped on the chat does: the Finder's file URL, or on the
         // Mac the file's own type (a dropped .txt would otherwise type its contents into the field).
         let isFile: (NSItemProvider) -> Bool = { AttachmentDrop.isFile($0.registeredTypeIdentifiers) }
@@ -299,8 +315,8 @@ extension ComposerTextView: UITextDropDelegate {
         guard session.localDragSession == nil else { return false }
         return session.items.contains { item in
             let types = item.itemProvider.registeredTypeIdentifiers
-            if onPasteFiles != nil, AttachmentDrop.isFile(types) { return true }
-            return onPasteImages != nil && !AttachmentDrop.isSnippet(types)
+            if (onPasteFiles != nil || onAttachmentHandoff != nil), AttachmentDrop.isFile(types) { return true }
+            return (onPasteImages != nil || onAttachmentHandoff != nil) && !AttachmentDrop.isSnippet(types)
                 && item.itemProvider.hasItemConformingToTypeIdentifier(UTType.image.identifier)
         }
     }
@@ -320,4 +336,3 @@ extension ComposerTextView: UITextDropDelegate {
         paste(itemProviders: drop.dropSession.items.map(\.itemProvider))
     }
 }
-

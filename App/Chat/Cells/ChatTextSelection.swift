@@ -30,6 +30,7 @@ protocol TextSelectionSurface: UIView {
     var selectionPieces: [TextPiece] { get }
     /// Where the text is drawn, in the surface's coordinates (null without text).
     var selectionTextBounds: CGRect { get }
+    var selectedTextRects: [CGRect] { get }
     /// The caret spot nearest a point in the surface's coordinates.
     func selectionSpot(at point: CGPoint) -> (piece: Int, offset: Int)?
     /// Draws each piece's selected range (by piece index); empty clears it.
@@ -49,6 +50,10 @@ extension TextDrawView: TextSelectionSurface {
     }
 
     var selectionTextBounds: CGRect { selectionPieces.isEmpty ? .null : bounds }
+    var selectedTextRects: [CGRect] {
+        guard let textKit, let selection else { return [] }
+        return textKit.rects(for: selection)
+    }
 
     func selectionSpot(at point: CGPoint) -> (piece: Int, offset: Int)? {
         guard let textKit else { return nil }
@@ -249,7 +254,7 @@ final class ChatTextSelector: NSObject, UIGestureRecognizerDelegate {
         selection = MessageSelection(anchor: TextSpot(block: spot.block, piece: spot.piece, offset: word.location),
                                      focus: TextSpot(block: spot.block, piece: spot.piece, offset: NSMaxRange(word)))
         apply()
-        takeKeyboard()
+        takeKeyboard(at: point)
     }
 
     /// A triple-click (host coordinates): the paragraph under it, without its line break.
@@ -264,7 +269,7 @@ final class ChatTextSelector: NSObject, UIGestureRecognizerDelegate {
         selection = MessageSelection(anchor: TextSpot(block: spot.block, piece: spot.piece, offset: range.location),
                                      focus: TextSpot(block: spot.block, piece: spot.piece, offset: NSMaxRange(range)))
         apply()
-        takeKeyboard()
+        takeKeyboard(at: point)
     }
 
     /// ⌘A: the whole message.
@@ -289,6 +294,7 @@ final class ChatTextSelector: NSObject, UIGestureRecognizerDelegate {
         defer { clearing = false }
         selection = nil
         apply()
+        SelectionQuoteBar.current?.dismiss()
         if Self.active === self { Self.active = nil }
         if resign, let owner, owner.isFirstResponder { owner.resignFirstResponder() }
     }
@@ -322,6 +328,8 @@ final class ChatTextSelector: NSObject, UIGestureRecognizerDelegate {
     }
 
     private func becomeActive() {
+        // Dismiss before assigning the next range: the old bar's dismissal clears its selection.
+        SelectionQuoteBar.current?.dismiss()
         if let other = Self.active, other !== self { other.clear() }
         Self.active = self
         if let window = host?.window { ChatClickAway.watch(window) }
@@ -341,7 +349,22 @@ final class ChatTextSelector: NSObject, UIGestureRecognizerDelegate {
 
     /// ⌘C and ⌘A: the cell takes the keyboard unless a text field (the composer) has it; then ⌘C comes up that
     /// field's responder chain to the chat instead.
-    private func takeKeyboard() {
+    private func takeKeyboard(at point: CGPoint? = nil) {
+        if let text = selectedText, let host {
+            var responder: UIResponder? = host
+            while let next = responder {
+                if let screen = next as? ChatViewController {
+                    let lines = surfaces().flatMap { surface in
+                        surface.selectedTextRects.map { surface.convert($0, to: screen.view) }
+                    }
+                    guard !lines.isEmpty else { break }
+                    SelectionQuoteBar.show(fragment: text, lines: lines, in: screen, anchorView: host)
+                    SelectionQuoteBar.current?.onDismiss = { [weak self] in self?.clear(resign: false) }
+                    break
+                }
+                responder = next.next
+            }
+        }
         guard let owner, !owner.isFirstResponder, !(ChatFirstResponder.current()?.hqTypingInput is UITextInput) else { return }
         owner.becomeFirstResponder()
     }
@@ -396,6 +419,7 @@ enum ChatClickAway {
     static func clicked(at point: CGPoint, in window: UIView) {
         guard let active = ChatTextSelector.active else { return }
         let hit = window.hitTest(point, with: nil)
+        if let bar = SelectionQuoteBar.current, hit?.isDescendant(of: bar) == true { return }
         if ChatTextSelector.owning(hit) != nil { return }   // a message's own click (`ChatBubbleCell.tapped`)
         active.clear()
     }

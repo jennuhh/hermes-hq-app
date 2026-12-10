@@ -158,22 +158,22 @@ struct UserMarkdownTests {
     }
 
     @Test func linesKeepTheShapeYouTyped() throws {
-        let typed = "# not a heading\n- not a list *but italic*\n1. still one\n> not a quote\n| a | b |\n|---|---|\n---\n    indented"
+        let typed = "# not a heading\n- not a list *but italic*\n1. still one\na > b\n| a | b |\n|---|---|\n---\n    indented"
         let r = MarkdownRenderer.renderUser(typed, style: style)
         #expect(r.blocks.count == 1)
         guard case .text(let s) = try #require(r.blocks.first) else { Issue.record("not text"); return }
-        for line in ["# not a heading", "- not a list but italic", "1. still one", "> not a quote", "| a | b |", "|---|---|", "---"] {
+        for line in ["# not a heading", "- not a list but italic", "1. still one", "a > b", "| a | b |", "|---|---|", "---"] {
             #expect(s.string.contains(line), "\(line) in \(s.string)")
         }
         #expect(s.string.contains("\u{00A0}\u{00A0}\u{00A0}\u{00A0}indented"))
     }
 
     @Test func aReplyOpensWithItsQuote() throws {
-        let r = MarkdownRenderer.renderUser("> Option A is faster.\n> # still words\n\nA please\n> not a quote", style: style)
+        let r = MarkdownRenderer.renderUser("> Option A is faster.\n> # still words\n\nA please\na > b", style: style)
         guard case .quote(let quote, _) = try #require(r.blocks.first) else { Issue.record("no quote: \(r.blocks)"); return }
         #expect(quote.string.contains("Option A is faster.") && quote.string.contains("# still words"))
         guard case .text(let rest) = try #require(r.blocks.last) else { Issue.record("no text"); return }
-        #expect(rest.string.contains("A please") && rest.string.contains("> not a quote"))
+        #expect(rest.string.contains("A please") && rest.string.contains("a > b"))
     }
 
     @Test func voiceOverReadsYourMessageAsDrawn() {

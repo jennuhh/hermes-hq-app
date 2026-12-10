@@ -16,6 +16,38 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     enum Primary: Equatable { case send, stop, disabled, talk, stopDictation }
 
     var onSend: ((String) -> Void)?
+    /// Quotes live only in the persisted, editable Markdown draft; never regroup or deduplicate them.
+    func addSelectionQuote(_ fragment: String, focus: Bool = true) {
+        guard viewOnlyReason == nil else { return }
+        text = SelectionQuotes.appending(fragment, to: text)
+        focusSelectionEnd(focus: focus)
+    }
+
+    func stageSelectionReply(_ fragment: String, comment: String) {
+        guard isEnabled, viewOnlyReason == nil else { return }
+        text = SelectionQuotes.appending(fragment, to: text, comment: comment)
+        focusSelectionEnd()
+    }
+
+    private func focusSelectionEnd(focus: Bool = true) {
+        textView.selectedRange = NSRange(location: (text as NSString).length, length: 0)
+        if focus { textView.becomeFirstResponder() }
+        layoutIfNeeded()
+        textView.scrollRangeToVisible(textView.selectedRange)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.textView.scrollRangeToVisible(self.textView.selectedRange)
+        }
+    }
+
+    func replyToSelection(_ fragment: String, comment: String, command: Bool = false) {
+        guard isEnabled, !attachmentsPreparing, viewOnlyReason == nil else { return }
+        addSelectionQuote(fragment, focus: false)
+        let clean = SelectionQuotes.trim(comment)
+        if !clean.isEmpty { text += (text.isEmpty || text.hasSuffix("\n\n") ? "" : "\n\n") + clean }
+        textView.becomeFirstResponder()
+        send(queue: SendWhileBusy.queues(command: command, chosen: SendWhileBusy.chosen))
+    }
     /// For the length of a send: whether, while a reply runs, the message waits in the queue instead of going into the
     /// reply. A tap on Send or Return follows Settings › Chat › Send While Replying (`SendWhileBusy`); ⌘Return does
     /// the other one (the desktop's ⌘Enter, `use-composer-submit.ts:360-367`); Send's hold menu says which.
@@ -1661,7 +1693,12 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     // MARK: Height
 
     private var maxLines: Int {
-        guard traitCollection.preferredContentSizeCategory.isAccessibilityCategory else { return ChatMetrics.fieldMaxLines }
+        guard traitCollection.preferredContentSizeCategory.isAccessibilityCategory else {
+            // Wide quote/comment drafts need room for two quote blocks and the caret below them.
+            // Narrow screens keep the existing cap and scroll to the insertion point.
+            return SelectionQuotes.lineLimit(draft: text, wide: traitCollection.horizontalSizeClass == .regular,
+                                             normal: ChatMetrics.fieldMaxLines)
+        }
         // Accessibility sizes: 3 lines, and while typing up to 5 as long as they take at most 40 % of the room above the
         // keyboard (at the largest sizes that stays 3).
         guard textView.isFirstResponder, let window else { return 3 }

@@ -1165,6 +1165,11 @@ extension AppDelegate {
             if KeyCommands.typing(root), root.view.window?.hqFirstResponder?.hqTypingInput?.hasText == true { enabled = false }
             #endif
         case KeyCommands.escape:
+            if let bar = SelectionQuoteBar.current, bar.window != nil {
+                command.title = "Dismiss Quote Reply"
+                command.attributes = []
+                return
+            }
             if KeyCommands.dictatingKanbanTask(root) != nil {
                 enabled = true
                 #if targetEnvironment(macCatalyst)
@@ -2069,6 +2074,7 @@ extension AppDelegate {
             controller.cancel()
             return
         }
+        if let bar = SelectionQuoteBar.current, bar.window != nil { bar.dismiss(); return }
         guard let root = KeyCommands.root else { return }
         if let task = KeyCommands.dictatingKanbanTask(root) {
             AppLog.note("keys", "escape: cancel kanban comment dictation")
