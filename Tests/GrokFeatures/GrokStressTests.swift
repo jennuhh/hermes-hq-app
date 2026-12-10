@@ -1110,7 +1110,9 @@ nonisolated struct StressRNG: RandomNumberGenerator {
         let clock = ContinuousClock()
         var open: Set<Int> = []
         let took = clock.measure { open = ShoppingCards.openableItemIndices(in: big, matching: history) }
-        #expect(open.count == big.items.count && took < .seconds(2))
+        // [rich-cards] The checkout site is no line's page, so only lines matching a shown product open, and one
+        // products card keeps at most maxProducts.
+        #expect(open == Set(0..<min(ShoppingCards.maxProducts, big.items.count)) && took < .seconds(2))
         #expect(big.items.allSatisfy { $0.options.count <= ShoppingCards.maxOptions })
         for category in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
             for width in [240.0, 390, 1_024] {
