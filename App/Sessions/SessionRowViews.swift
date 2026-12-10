@@ -1020,11 +1020,10 @@ struct SessionProjectSummary {
     var needs = 0
     var busy = 0
     var ready = 0
-    /// Live digest line for Option 2A (tapping jumps straight into that top active chat).
+    /// Live digest line for Option 2A.
     var digestSubtitle: String? = nil
     var digestBotName: String? = nil
     var digestState: SessionProjectState = .quiet
-    var onOpenDigest: (() -> Void)? = nil
     var onQuickNewChat: (() -> Void)? = nil
     var onPickBotNewChat: (() -> Void)? = nil
 

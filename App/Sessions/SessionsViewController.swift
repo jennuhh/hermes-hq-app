@@ -1004,9 +1004,6 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
             : nil
         let dropTarget = id == dropTargetGroup
         let digestBotName: String? = group.digestProfile.map { owners[$0]?.name ?? Self.readableProfileName($0) }
-        let onOpenDigest: (() -> Void)? = group.digestKey.map { digestKey in
-            { [weak self] in self?.openSessionByKey(digestKey) }
-        }
         let onQuickNewChat: (() -> Void)? = key.flatMap { key in
             guard organizer != nil else { return nil }
             if key == SessionProjects.homeKey {
@@ -1040,7 +1037,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
                                     key: key ?? "", ownGroup: ownGroup,
                                     needs: group.needs, busy: group.busy, ready: group.ready,
                                     digestSubtitle: group.digestSubtitle, digestBotName: digestBotName,
-                                    digestState: group.digestState, onOpenDigest: onOpenDigest,
+                                    digestState: group.digestState,
                                     onQuickNewChat: onQuickNewChat, onPickBotNewChat: onPickBotNewChat)
             : nil
         // [sessions-layout] New for You says how many it holds.

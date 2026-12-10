@@ -986,8 +986,8 @@ struct ProjectCardHeader: View {
     /// Grok Bot / Sand project row on BOTH Mac and iOS: calm decluttered row with tinted folder tile, cutout corner
     /// star & working badges, and curved tree connectors to live nested chats inside a bordered card.
     private var grokRow: Bool { opensPage && !Theme.isDesktop && !large }
-    /// 2-line Grok Bot rhythm at standard density (collapses cleanly to 1-line when Compact density or Bot Faces off).
-    private var grokTwoLine: Bool { grokRow && !Density.compact && !ProjectCard.slim }
+    /// 2-line Grok Bot rhythm at standard density (collapses cleanly to 1-line when Compact density).
+    private var grokTwoLine: Bool { grokRow && !Density.compact }
     private var showsNestedCard: Bool { grokRow && summary.hasNested && !ProjectCard.soft && !carded }
     private var hoverMenu: Bool { quiet && menuSpot && !grokRow }
     /// [projects-tidy] Owner 2026-11-22 ("more left align the projects so that the sessions under them can feel like
@@ -1033,7 +1033,7 @@ struct ProjectCardHeader: View {
             folder
                 .animation(motion, value: carded)   // motion-ok: nil unless a fold's unfold runs (reload skips it under Reduce Motion)
                 .geometryGroup()   // [project-unfold] its move down is the list's: only what changes inside it animates
-                .frame(width: ocTile && !carded ? ocColumn : grokTwoLine ? boxSize : quiet ? Self.quietColumn : ProjectCard.column,
+                .frame(width: ocTile && !carded ? ocColumn : grokRow ? boxSize : quiet ? Self.quietColumn : ProjectCard.column,
                        alignment: .leading)
                 .padding(.leading, ocTile && !carded ? ocFaceX - ProjectCard.lead : 0)
             Group {
@@ -1139,8 +1139,8 @@ struct ProjectCardHeader: View {
 
     /// Option 2A Compact 2-Line Live-Digest Project Row (~56-60pt tall, fitting 7-10 projects above the fold):
     /// - Line 1: Project name + favorite star + right-aligned non-zero triage badges (`◆ N`, `◌ N`, `N`, or calm grey time) + 1-tap `+` quick-start.
-    /// - Line 2: Tappable live digest (amber prompt / live step / latest unread title + `· BotName`, or `N chats · latest` if quiet)
-    ///           jumping straight to the top active chat in 1 tap.
+    /// - Line 2: Live digest (amber prompt / live step / latest unread title + `· BotName`, or `N chats · latest` if quiet);
+    ///           tapping anywhere on the row opens the project.
     private var grokTwoLineBody: some View {
         let digest = summary.digestSubtitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let latest = digest.isEmpty ? (summary.latestTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") : digest
@@ -1241,10 +1241,9 @@ struct ProjectCardHeader: View {
         }
     }
 
-    @ViewBuilder
     private func liveDigestLine(latest: String, countText: String) -> some View {
         let botSuffix: String = summary.digestBotName.flatMap { $0.isEmpty ? nil : " · \($0)" } ?? ""
-        let content = Group {
+        return Group {
             if summary.total == 0 {
                 Text("No chats yet")
                     .foregroundStyle(Color.hqLabel3)
@@ -1267,18 +1266,7 @@ struct ProjectCardHeader: View {
         .font(Font.hq(.footnote))
         .lineLimit(1)
         .truncationMode(.tail)
-        if let onOpenDigest = summary.onOpenDigest, summary.digestState != .quiet {
-            Button(action: onOpenDigest) {
-                content
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Open \(latest)")
-            .accessibilityHint("Jumps directly into the top active chat in \(title)")
-        } else {
-            content.accessibilityHidden(true)
-        }
+        .accessibilityHidden(true)
     }
 
     /// [mac] How much of a project's name a narrow list keeps before it lets the count and then the time go.
@@ -1348,7 +1336,7 @@ struct ProjectCardHeader: View {
                 .background(RoundedRectangle(cornerRadius: dp(7), style: .continuous).fill(OCColor.hover))   // scale-ok: the mockup's .fd corner
                 .frame(height: boxSize)
                 .accessibilityHidden(true)
-        } else if grokRow && !ProjectCard.slim {
+        } else if grokRow {
             ProjectFolderTile(
                 key: summary.key.isEmpty ? title : summary.key,
                 look: summary.look,
