@@ -850,6 +850,7 @@ struct SettingsRootView: View {
     let actions: SettingsFileActions
     /// [mac-ui-issues] The right side of two columns (`SettingsRootController.paneStack`'s first page): the list alone.
     var pane = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if pane {
@@ -1012,19 +1013,42 @@ struct SettingsRootView: View {
             Section {
                 ForEach(results) { result in
                     Button { open(result.target) } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: dp(2)) {
-                                Text(result.label).foregroundStyle(Color.hqLabel)
-                                if !result.context.isEmpty {
+                        let stacked = typeSize.isAccessibilitySize && !result.context.isEmpty
+                        if stacked {
+                            HStack(spacing: dp(8)) {
+                                VStack(alignment: .leading, spacing: dp(2)) {
+                                    Text(result.label).foregroundStyle(Color.hqLabel)
                                     Text(result.context).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                                 }
+                                Spacer(minLength: 8)
+                                SettingsChevron()  // [mac] Stress test 2026-10-28 #51: no › on the Mac
                             }
-                            Spacer()
-                            SettingsChevron()  // [mac] Stress test 2026-10-28 #51: no › on the Mac
+                            .contentShape(Rectangle())
+                            .hqMacRowHover()   // [Mac AAA 2026-11-16]
+                        } else {
+                            // Uniform 1-line search rows: context sits trailing in muted text instead of mixing 1- and 2-line rows.
+                            HStack(spacing: dp(8)) {
+                                Text(result.label)
+                                    .foregroundStyle(Color.hqLabel)
+                                    .lineLimit(1)
+                                    .layoutPriority(1)
+                                Spacer(minLength: 12)
+                                HStack(spacing: dp(4)) {
+                                    if !result.context.isEmpty {
+                                        Text(result.context)
+                                            .font(Font.hqDetail)
+                                            .foregroundStyle(Color.hqDetail)
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+                                    }
+                                    SettingsChevron()  // [mac] Stress test 2026-10-28 #51: no › on the Mac
+                                }
+                            }
+                            .contentShape(Rectangle())
+                            .hqMacRowHover()   // [Mac AAA 2026-11-16]
                         }
-                        .contentShape(Rectangle())
-                        .hqMacRowHover()   // [Mac AAA 2026-11-16]
                     }
+                    .hqMacFormRowHeight()
                     .id(result.id)
                     .listRowBackground(result.id == markedID ? selectionColor : nil)
                     .accessibilityAddTraits(result.id == markedID ? .isSelected : [])
@@ -1186,8 +1210,9 @@ struct SettingsRootView: View {
                 Section {
                     if model.configStore != nil {
                         Toggle(isOn: Binding(get: { model.resumeLastSession }, set: { model.setResumeLastSession($0) })) {
-                            SettingsRowLabel(title: "Reopen Last Chat on Launch", systemImage: "arrow.counterclockwise", subtitle: ChatRowNotes.resumeLastChat)
+                            SettingsRowLabel(title: "Reopen Last Chat on Launch", systemImage: "arrow.counterclockwise")
                         }
+                        .help(ChatRowNotes.resumeLastChat)
                         .accessibilityIdentifier("settings.resume-last-chat")
                         .revealRow(ChatSettingsRows.resumeLastChat, model.revealed)
                     }
@@ -1971,11 +1996,8 @@ struct NavRow: View {
     var body: some View {
         Button(action: action) {
             let stacked = typeSize >= .xxxLarge && value != nil
-            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(4))) : AnyLayout(HStackLayout(spacing: dp(12)))
-            // [portal] Mona Sans is wider and the desktop's card pads 24 px a side, so on an iPhone a long title broke
-            // onto two lines beside its value ("Sounds & Haptics"). In Portal the title keeps its line and the value
-            // gives way: one line, a little smaller, then cut.
-            let titleFirst = ThemeTable.portalDesktop && !stacked
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(4))) : AnyLayout(HStackLayout(spacing: 0))
+            // Uniform 1-line NavRow across all themes: title keeps its single line and value truncates cleanly.
             layout {
                 Group {
                     if let systemImage {
@@ -1984,13 +2006,17 @@ struct NavRow: View {
                         Text(title).foregroundStyle(Color.hqLabel)
                     }
                 }
-                .layoutPriority(titleFirst ? 1 : 0)
-                if !stacked { Spacer(minLength: 16) }
+                .lineLimit(stacked ? nil : 1)
+                .layoutPriority(1)
+                if !stacked { Spacer(minLength: 12) }
                 HStack(spacing: dp(4)) {
                     if let value {
-                        Text(value).foregroundStyle(valueIsIssue ? Color.hqRed : Color.hqLabel2).multilineTextAlignment(.trailing)
-                            .lineLimit(titleFirst ? 1 : nil)
-                            .minimumScaleFactor(titleFirst ? 0.85 : 1)
+                        Text(value)
+                            .foregroundStyle(valueIsIssue ? Color.hqRed : Color.hqLabel2)
+                            .lineLimit(stacked ? nil : 1)
+                            .truncationMode(.tail)
+                            .minimumScaleFactor(ThemeTable.portalDesktop && !stacked ? 0.85 : 1)
+                            .multilineTextAlignment(stacked ? .leading : .trailing)
                     }
                     // [mac] Stress test 2026-10-28 #51: no chevron on the Mac, on the root's source list and every page alike.
                     SettingsChevron()

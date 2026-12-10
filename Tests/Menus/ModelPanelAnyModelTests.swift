@@ -176,13 +176,13 @@ struct ModelPanelAnyModelTests {
         #expect(starred.favorites.contains { $0.current }, "the sample's model is a favourite")
         let (panel, _) = ModelPanelView.debugLaidOut(starred, hostWidth: 402) { $0.toggleFavorite = { toggled += 1 } }
         let titles = await panel.debugMenuTitles()
-        let remove = "Remove \(starred.name) from Favorites"
+        let remove = "Remove from Favorites"
         #expect(titles.firstIndex(of: remove) == starred.favorites.count + 1, "after every favourite, in Favorites")
         var none = starred
         none.favorites = []
         let (bare, _) = ModelPanelView.debugLaidOut(none, hostWidth: 402) { $0.toggleFavorite = { toggled += 1 } }
-        #expect(await bare.debugMenuTitles().prefix(2) == ["[Favorites]", "Add \(none.name) to Favorites"])
-        #expect(ModelPanelModel.starRow(name: "Opus 5.5", favorite: false, noFavorites: true).subtitle == "Or star any model in Search All Models")
+        #expect(await bare.debugMenuTitles().prefix(2) == ["[Favorites]", "Add to Favorites"])
+        #expect(ModelPanelModel.starRow(name: "Opus 5.5", favorite: false, noFavorites: true).subtitle == nil)
         #expect(ModelPanelModel.starRow(name: "Opus 5.5", favorite: false, noFavorites: false).subtitle == nil)
         // No way to star: no row, and no empty Favorites.
         let (plain, _) = ModelPanelView.debugLaidOut(none, hostWidth: 402)

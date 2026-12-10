@@ -451,7 +451,12 @@ struct ProvidersPageView: View {
                             HQMotion.withAnimation { selecting = true }
                         }
                     }
-                    if !model.readOnly, !selecting {
+                } footer: { HQSectionFooter {
+                    Text(footer(rows)).accessibilityIdentifier("providers.footer")
+                } }
+                // Keep Add Provider… in its own action card so the Providers card holds only uniform 2-line provider rows.
+                if !model.readOnly, !selecting {
+                    Section {
                         Button(action: openAdd) {
                             if DeviceWord.isMac {
                                 MacAddRowLabel(title: "Add Provider…")
@@ -459,12 +464,10 @@ struct ProvidersPageView: View {
                                 Label("Add Provider…", systemImage: "plus")
                             }
                         }
-                        .hqRowPadding(4)
+                        .hqMacFormRowHeight()
                         .accessibilityIdentifier("custom-providers.add")
                     }
-                } footer: { HQSectionFooter {
-                    Text(footer(rows)).accessibilityIdentifier("providers.footer")
-                } }
+                }
                 // The accounts Hermes is signed in to are missing from the list above until this reads.
                 if let error = model.accountsError {
                     LoadFailureSection(title: "Couldn’t Load Your Sign-Ins", text: error) { Task { await model.loadAccounts() } }
@@ -602,6 +605,7 @@ private struct ProviderListRow: View {
     let rename: () -> Void
     let remove: () -> Void
     let select: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         // [provider-rows] Owner 2026-11-10 (design pick 4): two lines a row, a dot leading the second: green, or orange
@@ -619,18 +623,24 @@ private struct ProviderListRow: View {
                             .accessibilityHidden(true)
                     }
                     VStack(alignment: .leading, spacing: dp(2)) {
-                        Text(name).foregroundStyle(line.off ? Color.hqLabel2 : Color.hqLabel).fixedSize(horizontal: false, vertical: true)
+                        Text(name)
+                            .foregroundStyle(line.off ? Color.hqLabel2 : Color.hqLabel)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                            .truncationMode(.tail)
                         HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                             Circle().fill(line.off ? Color.hqLabel3 : line.none ? Color.hqOrange : Color(uiColor: .systemGreen))
                                 .frame(width: dp(7), height: dp(7))
                                 .alignmentGuide(.firstTextBaseline) { d in d[.bottom] - 1 }
                                 .accessibilityHidden(true)
                             // Only the count is orange when there is nothing to pick; what the provider is stays grey.
+                            // Uniform 2-line provider rows at standard sizes (long sign-in emails truncate cleanly instead of wrapping to 3 lines).
                             (removing ? Text("Removing…")
                                 : Text(line.count).foregroundStyle(line.none ? Color.hqOrange : Color.hqLabel2) + Text(" · \(line.source)"))
                                 .font(Font.hq(.footnote)).monospacedDigit()
                                 .foregroundStyle(Color.hqLabel2)
-                                .lineLimit(2).multilineTextAlignment(.leading)
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                                .truncationMode(.tail)
+                                .multilineTextAlignment(.leading)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

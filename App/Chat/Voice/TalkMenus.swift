@@ -31,7 +31,7 @@ import UIKit
             var dictate = item(.dictate, "Dictate with Hermes", "mic")
             if dictation == .speechToTextOff {
                 dictate.disabled = true
-                dictate.subtitle = "Speech to Text is off"
+                dictate.hint = "Speech to Text is off"
             }
             middle.append(dictate)
         }
@@ -124,7 +124,7 @@ import UIKit
                             }
                         }
                     }
-                    node.subtitle = voice.feel
+                    node.hint = voice.feel
                     node.checked = voice.id == current
                     node.identifier = "voice.options.voice.\(voice.id)"
                     return node
@@ -133,7 +133,7 @@ import UIKit
         }
         var node = BotMenuNode(title: "Voice", kind: .submenu([BotMenuNode(title: "", kind: .deferred(load))]))
         node.image = "person.wave.2"
-        node.subtitle = known.map { LiveVoices.name(LiveVoices.normalized($0, engine), engine) }
+        node.hint = known.map { LiveVoices.name(LiveVoices.normalized($0, engine), engine) }
         node.identifier = "voice.options.voice"
         return node
     }

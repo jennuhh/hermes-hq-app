@@ -54,7 +54,7 @@ nonisolated struct ChatMenuRow: Hashable, Sendable {
 
 nonisolated enum ChatMenuModel {
     private static func row(_ id: ChatMenuItemID, _ title: String, _ symbol: String, writing: Bool = false, _ state: ChatMenuState) -> ChatMenuRow {
-        ChatMenuRow(id: id, title: title, symbol: symbol, disabled: writing && state.offline, subtitle: writing && state.offline ? "Offline" : nil)
+        ChatMenuRow(id: id, title: title, symbol: symbol, disabled: writing && state.offline, subtitle: nil)
     }
 
     /// The tiles row: Share and Find (when there are messages), then Info.
@@ -183,13 +183,10 @@ nonisolated enum MessageMenuModel {
         var out = MessageMenuRow(id: id, title: title, symbol: symbol, destructive: destructive)
         if ctx.streaming && id != .copy && id != .selectText {
             out.disabled = true
-            out.subtitle = stillReplying
         } else if waitsForTurn && ctx.running {
             out.disabled = true
-            out.subtitle = stillReplying
         } else if writes && ctx.offline {
             out.disabled = true
-            out.subtitle = "Offline"
         }
         return out
     }

@@ -178,14 +178,14 @@ import UIKit
     func gatewayItems() -> [UIAction] {
         let rows = gateways.accounts
         return rows.map { row -> UIAction in
-            let status: String? = row.isCurrent ? "In Use" : !row.hasSession ? "Signed Out"
+            let status: String? = row.isCurrent ? nil : !row.hasSession ? "Signed Out"
                 : row.unreachable ? SettingsHub.cantReach : GatewayNews.newsLabel(row.news)
-            // [mac-audit] Owner 2026-11-02: two gateways with one name (both on this Mac, both "alex’s Mac Studio")
-            // also show their address, or only the check mark told them apart.
+            // [mac-audit] Two gateways with one name also include their address inline so every row stays one line.
             let twin = rows.contains { $0.id != row.id && $0.title == row.title }
-            let address = twin ? GatewayNaming.host(row.account.baseURL, port: true) : ""
+            let base = twin ? "\(row.title) (\(GatewayNaming.host(row.account.baseURL, port: true)))" : row.title
             let engineTag = row.account.isOpenClaw ? GatewayEngine.openclaw.displayName : ""
-            let subtitle = [engineTag, address, status ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            let tail = [engineTag, status ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            let title = tail.isEmpty ? base : "\(base) · \(tail)"
             // [botslist] While a switch runs no other gateway can be picked (`gateway-title.tsx:73-75`).
             // Hosted by Nous: a cloud beside its name; OpenClaw: a distinct symbol beside its name.
             let rowImage: UIImage? = if CloudGatewayFlow.isCloud(row.account.baseURL) {
@@ -195,7 +195,7 @@ import UIKit
             } else {
                 nil
             }
-            let action = UIAction(title: row.title, subtitle: subtitle.isEmpty ? nil : subtitle,
+            let action = UIAction(title: title,
                                   image: rowImage,
                                   attributes: gateways.switchingTo == nil ? [] : .disabled,
                                   state: row.isCurrent ? .on : .off) { [weak self] _ in

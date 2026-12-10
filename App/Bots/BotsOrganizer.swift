@@ -66,10 +66,11 @@ import UIKit
         if let group = BotMenuHooks.newGroupChat, let host {
             // [groups] `person.2`, and disabled with its reason (fewer than 2 bots, or offline).
             let reason = BotMenuHooks.newGroupChatDisabledReason?()
-            let item = UIAction(title: "New Group Chat", subtitle: reason, image: UIImage(systemName: "person.2"),
+            let item = UIAction(title: "New Group Chat", image: UIImage(systemName: "person.2"),
                                 attributes: reason == nil ? [] : .disabled) { [weak host] _ in
                 if let host { group(host) }
             }
+            if let reason { item.accessibilityHint = reason }
             item.accessibilityIdentifier = "compose.new-group"
             first.append(item)
         }
@@ -209,7 +210,6 @@ import UIKit
             self?.host?.setChatsUnder(picked, for: bot.id)
         }
         var node = BotMenuNode(title: "Chats Under \(bot.name)", image: "bubble.left.and.bubble.right", kind: .submenu(children))
-        node.subtitle = current.summary
         node.identifier = "bot-menu.chats-under"
         return node
     }

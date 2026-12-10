@@ -795,8 +795,7 @@ extension BotChatsChoice {
                                      pick: @escaping (BotChatsChoice?) -> Void) -> [BotMenuNode] {
         var modes: [BotMenuNode] = []
         if let own {
-            var same = BotMenuNode.action("Same as All Bots", nil, checked: !own) { pick(nil) }
-            same.subtitle = all.summary
+            let same = BotMenuNode.action("Same as All Bots", nil, checked: !own) { pick(nil) }
             modes.append(same)
         }
         let checks = own ?? true
@@ -804,7 +803,6 @@ extension BotChatsChoice {
             var node = BotMenuNode.action(mode.title, nil, checked: checks && current.mode == mode) {
                 pick(BotChatsChoice(mode: mode, count: current.count))
             }
-            node.subtitle = mode.detail
             node.identifier = "chats-under.\(mode.rawValue)"
             modes.append(node)
         }

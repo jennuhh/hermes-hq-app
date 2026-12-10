@@ -104,8 +104,7 @@ nonisolated enum ModelPanelModel {
     /// so a model is starred where it is picked. With nothing starred yet it is the section's only row, and says where
     /// every other model is starred.
     static func starRow(name: String, favorite: Bool, noFavorites: Bool) -> (title: String, subtitle: String?, image: String) {
-        favorite ? ("Remove \(name) from Favorites", nil, "star.slash")
-            : ("Add \(name) to Favorites", noFavorites ? "Or star any model in Search All Models" : nil, "star")
+        favorite ? ("Remove from Favorites", nil, "star.slash") : ("Add to Favorites", nil, "star")
     }
 
     /// What a thinking level means, under the ring.

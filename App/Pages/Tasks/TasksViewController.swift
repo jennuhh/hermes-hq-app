@@ -383,18 +383,21 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         var smartItems: [UIMenuElement] = []
         for tile in overviewSmart {
             let count = tile.count.flatMap { $0 > 0 ? "\($0)" : nil }
-            smartItems.append(UIAction(title: tile.title, subtitle: count, image: UIImage(systemName: tile.symbol),
-                                       state: current == tile.view ? .on : .off) { [weak self] _ in
+            let action = UIAction(title: tile.title, image: UIImage(systemName: tile.symbol),
+                                  state: current == tile.view ? .on : .off) { [weak self] _ in
                 self?.show(tile.view)
-            })
+            }
+            if let count { action.accessibilityValue = count }
+            smartItems.append(action)
         }
         var out: [UIMenuElement] = [UIMenu(title: "Views", options: .displayInline, children: smartItems)]
         var listItems: [UIMenuElement] = overviewLists.map { list in
-            let count = list.count > 0 ? "\(list.count)" : nil
-            return UIAction(title: list.name, subtitle: count, image: UIImage(systemName: list.icon),
-                            state: current == .list(list.id) ? .on : .off) { [weak self] _ in
+            let action = UIAction(title: list.name, image: UIImage(systemName: list.icon),
+                                  state: current == .list(list.id) ? .on : .off) { [weak self] _ in
                 self?.show(.list(list.id))
             }
+            if list.count > 0 { action.accessibilityValue = "\(list.count)" }
+            return action
         }
         if !store.readOnlyGateway && store.sectionsSupported {
             listItems.append(UIAction(title: "New List…", image: UIImage(systemName: "plus")) { [weak self] _ in
@@ -407,18 +410,20 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         if let agents = overviewAgents, !agents.isEmpty {
             var agentItems: [UIMenuElement] = []
             if let suggested = agents.suggested {
-                let count = suggested.isOn && suggested.count > 0 ? "\(suggested.count)" : nil
-                agentItems.append(UIAction(title: "Suggested", subtitle: count, image: UIImage(systemName: "sparkle"),
-                                           state: current == .suggested ? .on : .off) { [weak self] _ in
+                let action = UIAction(title: "Suggested", image: UIImage(systemName: "sparkle"),
+                                      state: current == .suggested ? .on : .off) { [weak self] _ in
                     self?.show(.suggested)
-                })
+                }
+                if suggested.isOn && suggested.count > 0 { action.accessibilityValue = "\(suggested.count)" }
+                agentItems.append(action)
             }
             if let botsCount = agents.botsCount {
-                let count = botsCount > 0 ? "\(botsCount)" : nil
-                agentItems.append(UIAction(title: "Bots’ Tasks", subtitle: count, image: UIImage(systemName: "person.2"),
-                                           state: current == .bots ? .on : .off) { [weak self] _ in
+                let action = UIAction(title: "Bots’ Tasks", image: UIImage(systemName: "person.2"),
+                                      state: current == .bots ? .on : .off) { [weak self] _ in
                     self?.show(.bots)
-                })
+                }
+                if botsCount > 0 { action.accessibilityValue = "\(botsCount)" }
+                agentItems.append(action)
             }
             out.append(UIMenu(title: "Agents", options: .displayInline, children: agentItems))
         }
@@ -1642,14 +1647,16 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
         if store.fieldsSupported && current != .suggested && current != .goals {
             let priSubtitle = priorityFilter.map { TodoViews.priorityWord($0) }
             let priChoices: [(Int?, String)] = [(nil, "Any Priority"), (1, "High"), (2, "Medium"), (3, "Low")]
-            filters.append(UIMenu(title: "Priority", subtitle: priSubtitle, image: UIImage(systemName: "flag"),
-                                  options: .singleSelection, children: priChoices.map { level, title in
+            let priMenu = UIMenu(title: "Priority", image: UIImage(systemName: "flag"),
+                                 options: .singleSelection, children: priChoices.map { level, title in
                 UIAction(title: title, state: priorityFilter == level ? .on : .off) { [weak self] _ in
                     PagesHaptics.selection()
                     self?.priorityFilter = level
                     self?.reload(animated: true)
                 }
-            }))
+            })
+            priMenu.accessibilityValue = priSubtitle
+            filters.append(priMenu)
             let tags = TodoViews.allTags(in: store.tasks)
             if !tags.isEmpty || tagFilter != nil {
                 var tagActions = [UIAction(title: "All Tags", state: tagFilter == nil ? .on : .off) { [weak self] _ in
@@ -1664,8 +1671,10 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
                         self?.reload(animated: true)
                     }
                 }
-                filters.append(UIMenu(title: "Tag", subtitle: tagFilter.map { "#\($0)" }, image: UIImage(systemName: "tag"),
-                                      options: .singleSelection, children: tagActions))
+                let tagMenu = UIMenu(title: "Tag", image: UIImage(systemName: "tag"),
+                                     options: .singleSelection, children: tagActions)
+                tagMenu.accessibilityValue = tagFilter.map { "#\($0)" }
+                filters.append(tagMenu)
             }
         }
         var organize: [UIMenuElement] = []
@@ -1676,12 +1685,14 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             var sorts: [(String, String, String)] = [("smart", defaultTitle, "hand.draw"), ("due", "Due Date", "calendar"), ("added", "Date Added", "clock")]
             // [tasks-first] By priority, on an add-on that keeps one (0.9.53).
             if store.fieldsSupported || sort == "priority" { sorts.insert(("priority", "Priority", "flag"), at: 2) }
-            organize.append(UIMenu(title: "Sort By", subtitle: sorts.first { $0.0 == sort }?.1, image: UIImage(systemName: "arrow.up.arrow.down"),
-                                   options: .singleSelection, children: sorts.map { key, title, symbol in
+            let sortMenu = UIMenu(title: "Sort By", image: UIImage(systemName: "arrow.up.arrow.down"),
+                                  options: .singleSelection, children: sorts.map { key, title, symbol in
                 UIAction(title: title, image: UIImage(systemName: symbol), state: sort == key ? .on : .off) { [weak self] _ in
                     self?.setLayout(sort: key)
                 }
-            }))
+            })
+            sortMenu.accessibilityValue = sorts.first { $0.0 == sort }?.1
+            organize.append(sortMenu)
         }
         if current != .suggested && current != .goals {
             organize.append(UIAction(title: "Select Tasks", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in
@@ -3050,21 +3061,27 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             let keep = UIAction(title: "Keep", image: UIImage(systemName: "pin")) { [weak self] _ in self?.keep(id) }
             // [goals] Add to Goal, beside Move To (docs/goals.md "A task in a goal").
             let goalRow: [UIMenuElement] = GoalChoices.menu(for: id, store: self.store) { [weak self] goal in self?.openGoal(goal) }.map { [$0] } ?? []
-            var triage: [UIMenuElement] = [
-                UIMenu(title: "Schedule", subtitle: task.due.flatMap { _ in TodoWords.dueTile(task, now: Date()) },
-                       image: UIImage(systemName: "calendar"), children: self.scheduleChoices(for: [id])),
-            ]
+            let schedule = UIMenu(title: "Schedule",
+                                  image: UIImage(systemName: "calendar"), children: self.scheduleChoices(for: [id]))
+            schedule.accessibilityValue = task.due.flatMap { _ in TodoWords.dueTile(task, now: Date()) }
+            var triage: [UIMenuElement] = [schedule]
             if self.store.fieldsSupported {
-                triage.append(UIMenu(title: "Priority", subtitle: task.priority > 0 ? TodoViews.priorityWord(task.priority) : nil,
-                                     image: UIImage(systemName: "flag"), children: self.priorityChoices(for: [id])))
+                let priority = UIMenu(title: "Priority",
+                                      image: UIImage(systemName: "flag"), children: self.priorityChoices(for: [id]))
+                priority.accessibilityValue = task.priority > 0 ? TodoViews.priorityWord(task.priority) : nil
+                triage.append(priority)
             }
             let assignItems = self.assignChoices(for: task)
             if !assignItems.isEmpty {
-                triage.append(UIMenu(title: "Assign", subtitle: TodoViews.who(task, botName: self.botName),
-                                     image: UIImage(systemName: "person.2"), children: assignItems))
+                let assign = UIMenu(title: "Assign",
+                                    image: UIImage(systemName: "person.2"), children: assignItems)
+                assign.accessibilityValue = TodoViews.who(task, botName: self.botName)
+                triage.append(assign)
             }
-            triage.append(UIMenu(title: "Move To", subtitle: self.listName(task.section),
-                                 image: UIImage(systemName: "folder"), children: self.moveChoices(for: [id])))
+            let moveTo = UIMenu(title: "Move To",
+                                image: UIImage(systemName: "folder"), children: self.moveChoices(for: [id]))
+            moveTo.accessibilityValue = self.listName(task.section)
+            triage.append(moveTo)
             triage += goalRow
             return UIMenu(children: [
                 UIMenu(options: .displayInline, children: (stale ? [keep] : []) + [

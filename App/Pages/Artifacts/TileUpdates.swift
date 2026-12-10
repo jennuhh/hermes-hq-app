@@ -189,8 +189,9 @@ final class TileUpdates {
                          onOpenJob: ((CronJob) -> Void)?,
                          redraw: @escaping () -> Void) -> UIMenuElement {
         guard known else {
-            let unread = UIAction(title: "Couldn’t Read Updates", subtitle: "Can’t reach your gateway", image: UIImage(systemName: "clock"),
+            let unread = UIAction(title: "Couldn’t Read Updates", image: UIImage(systemName: "clock"),
                                   attributes: .disabled) { _ in }
+            unread.accessibilityHint = "Can’t reach your gateway"
             unread.accessibilityIdentifier = "tile.updates.unread"
             return UIMenu(options: .displayInline, children: [unread])
         }
@@ -204,13 +205,15 @@ final class TileUpdates {
                     action.accessibilityIdentifier = "tile.updates.attach-\(frequency.minutes)"
                     return action
                 }
-                let attach = UIMenu(title: "Keep Updated…", subtitle: "Ask \(botName) to schedule refreshes",
+                let attach = UIMenu(title: "Keep Updated…",
                                     image: UIImage(systemName: "clock.badge.plus"), children: choices)
+                attach.accessibilityHint = "Ask \(botName) to schedule refreshes"
                 attach.accessibilityIdentifier = "tile.updates.attach"
                 return UIMenu(options: .displayInline, children: [attach])
             }
-            let none = UIAction(title: "Not Kept Updated", subtitle: "No job rewrites this tile", image: UIImage(systemName: "clock"),
+            let none = UIAction(title: "Not Kept Updated", image: UIImage(systemName: "clock"),
                                 attributes: .disabled) { _ in }
+            none.accessibilityHint = "No job rewrites this tile"
             none.accessibilityIdentifier = "tile.updates.none"
             return UIMenu(options: .displayInline, children: [none])
         }
@@ -251,8 +254,9 @@ final class TileUpdates {
         // What runs it (a choice, [tile-models]) and, after a failed run, why it failed + one-tap recovery actions.
         var about: [UIMenuElement] = []
         if TileModels.isScriptOnly(job) {
-            let model = UIAction(title: TileJobs.modelWords(job, botName: botName, botModel: models.botModel), subtitle: "Updates this tile",
+            let model = UIAction(title: TileJobs.modelWords(job, botName: botName, botModel: models.botModel),
                                  image: UIImage(systemName: "terminal"), attributes: .disabled) { _ in }
+            model.accessibilityHint = "Updates this tile"
             model.accessibilityIdentifier = "tile.updates.model"
             about.append(model)
         } else {
@@ -260,8 +264,9 @@ final class TileUpdates {
                                    writable: writable))
         }
         if isFailed {
-            let failed = UIAction(title: "Last Update Failed", subtitle: failureReason.map { String($0.prefix(120)) },
+            let failed = UIAction(title: "Last Update Failed",
                                   image: UIImage(systemName: "exclamationmark.triangle"), attributes: .disabled) { _ in }
+            if let reason = failureReason { failed.accessibilityHint = String(reason.prefix(120)) }
             failed.accessibilityIdentifier = "tile.updates.failed"
             about.append(failed)
             if writable, let onFixFailed {
@@ -290,14 +295,15 @@ final class TileUpdates {
         // [tile-models] The model by name beside how often ("Updated 5 min ago · hourly · GPT-6.2 Astra").
         let subtitle = TileModels.updatesSubtitle(job, botModel: models.botModel)
         if inline { return UIMenu(title: subtitle, options: .displayInline, children: children) }
-        let menu = UIMenu(title: "Updates", subtitle: subtitle, image: UIImage(systemName: "clock.arrow.circlepath"),
+        let menu = UIMenu(title: "Updates", image: UIImage(systemName: "clock.arrow.circlepath"),
                           children: children)
+        menu.accessibilityValue = subtitle
         menu.accessibilityIdentifier = "tile.updates"
         return menu
     }
 
     /// [tile-models] Updates › Model: the tile default (ticked unless the tile has its own), a short list of the account's
-    /// models, and Other Model… (the app's chooser). Its line says what runs it now.
+    /// models, and Other Model… (the app's chooser).
     private func modelMenu(_ pin: ArtifactPin, job: CronJob, accountId: String, client: (any GatewayClient)?, host: UIViewController?,
                            botName: String, models: TileModelMenu, writable: Bool) -> UIMenuElement {
         let useDefault = UIAction(title: TileModels.useDefaultTitle(default: models.defaultModel, botName: botName, botModel: models.botModel),
@@ -307,10 +313,11 @@ final class TileUpdates {
         useDefault.accessibilityIdentifier = "tile.model.default"
         let picks: [UIMenuElement] = models.list.map { pick in
             let chosen = models.override.map { $0.model == pick.model && $0.provider.lowercased() == pick.provider.lowercased() } ?? false
-            let action = UIAction(title: TileModels.name(pick), subtitle: pick.provider.isEmpty ? nil : ModelNames.providerDisplayName(pick.provider),
+            let action = UIAction(title: TileModels.name(pick),
                                   state: chosen ? .on : .off) { [weak self, weak host] _ in
                 self?.setModel(pick, job: job, pin: pin, accountId: accountId, host: host)
             }
+            if !pick.provider.isEmpty { action.accessibilityHint = ModelNames.providerDisplayName(pick.provider) }
             action.accessibilityIdentifier = "tile.model.option.\(pick.model)"
             return action
         }
@@ -328,8 +335,9 @@ final class TileUpdates {
         if !writable {
             for case let action as UIAction in [useDefault, other] + picks { action.attributes = .disabled }
         }
-        let menu = UIMenu(title: "Model", subtitle: TileModels.modelSubtitle(job, botName: botName, botModel: models.botModel),
+        let menu = UIMenu(title: "Model",
                           image: UIImage(systemName: "cpu"), children: children)
+        menu.accessibilityValue = TileModels.modelSubtitle(job, botName: botName, botModel: models.botModel)
         menu.accessibilityIdentifier = "tile.updates.model"
         return menu
     }

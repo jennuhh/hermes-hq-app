@@ -1217,10 +1217,14 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
             UIAction(title: "Default Size", attributes: TerminalSettings.fontSize == TerminalSettings.defaultSize ? .disabled : []) { [weak self] _ in
                 self?.textSize(0)
             },
-            UIMenu(title: "Font", subtitle: TerminalSettings.face.title, image: UIImage(systemName: "textformat"),
-                   children: TerminalSettings.Face.allCases.map { face in
-                       UIAction(title: face.title, state: face == TerminalSettings.face ? .on : .off) { [weak self] _ in self?.setFace(face) }
-                   }),
+            {
+                let font = UIMenu(title: "Font", image: UIImage(systemName: "textformat"),
+                                  children: TerminalSettings.Face.allCases.map { face in
+                                      UIAction(title: face.title, state: face == TerminalSettings.face ? .on : .off) { [weak self] _ in self?.setFace(face) }
+                                  })
+                font.accessibilityValue = TerminalSettings.face.title
+                return font
+            }(),
         ])
         let lock = UIAction(title: "Require \(TerminalUnlock.name)", image: UIImage(systemName: TerminalUnlock.symbol),
                             state: TerminalSettings.requiresUnlock ? .on : .off) { [weak self] _ in

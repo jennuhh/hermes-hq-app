@@ -236,6 +236,7 @@ struct EnvKeyRow: View {
     var title: String? = nil
     /// [provider-add] Settings › Providers' API keys: a set key can be removed from the list (swipe, or the row's menu).
     var removable = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         // [mac] Mac polish #98: held while the switch it depends on is off (API Server's port with API Server off); the
@@ -255,19 +256,38 @@ struct EnvKeyRow: View {
             Button {
                 router.push(label, EnvKeyEditor(key: info.key, label: label, model: model))
             } label: {
-                HStack(spacing: dp(12)) {
-                    VStack(alignment: .leading, spacing: dp(2)) {
-                        // [mac] Held, the label in the secondary colour, as a held form row's (`MacFormRow`).
-                        Text(label).foregroundStyle(held && DeviceWord.isMac ? Color.hqLabel2 : Color.hqLabel).fixedSize(horizontal: false, vertical: true)
-                        Text(stateText).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
-                            .lineLimit(1)
+                let stacked = typeSize.isAccessibilitySize
+                let labelColor = held && DeviceWord.isMac ? Color.hqLabel2 : Color.hqLabel
+                if stacked {
+                    HStack(spacing: dp(12)) {
+                        VStack(alignment: .leading, spacing: dp(2)) {
+                            Text(label).foregroundStyle(labelColor).fixedSize(horizontal: false, vertical: true)
+                            Text(stateText).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
+                        }
+                        Spacer(minLength: 8)
+                        SettingsChevron()  // [mac] Stress test 2026-10-28 #51: no › on the Mac
                     }
-                    Spacer(minLength: 8)
-                    SettingsChevron()  // [mac] Stress test 2026-10-28 #51: no › on the Mac
+                    .contentShape(Rectangle())
+                } else {
+                    // Uniform 1-line key row: label leading, value/status trailing before chevron (matching ValueRow).
+                    HStack(spacing: 0) {
+                        Text(label)
+                            .foregroundStyle(labelColor)
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                        Spacer(minLength: 12)
+                        HStack(spacing: dp(4)) {
+                            Text(stateText)
+                                .foregroundStyle(Color.hqLabel2)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            SettingsChevron()  // [mac] Stress test 2026-10-28 #51: no › on the Mac
+                        }
+                    }
+                    .contentShape(Rectangle())
                 }
-                .hqRowPadding(4)   // [mac] Stress test 2026-10-28 round 9: the list's one room on the Mac
-                .contentShape(Rectangle())
             }
+            .hqMacFormRowHeight()
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("env-key.\(info.key)")
             // [provider-add] Owner 2026-11-04 ("i need to remove them"): Remove Key from the list, asked first as on
@@ -386,21 +406,21 @@ struct EnvSwitchRow: View {
     let info: EnvVarInfo
     let label: String
     let model: EnvKeysModel
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let state = model.switchState(info)
         let base = EnvKeys.switchDescription(info.description).trimmingCharacters(in: .whitespaces)
         if let state {
-            SwitchRow(title: label, subtitle: base.isEmpty ? nil : base, isOn: Binding(get: { state }, set: { on in
+            // Uniform 1-line switch row matching sibling key rows; description stays in accessibilityHint and Mac tooltip.
+            SwitchRow(title: label, isOn: Binding(get: { state }, set: { on in
                 Haptics.play(.selection)
                 model.setSwitch(info, on)
             }), disabled: model.busy.contains(info.key))
-            .padding(.vertical, base.isEmpty || DeviceWord.isMac ? 0 : dp(4))   // [mac] Stress test 2026-10-28 round 8: the form's row room
+            .accessibilityHint(base)
+            .help(base)
             .accessibilityIdentifier("env-switch.\(info.key)")
         } else {
-            // Stress test 2026-10-28 #84, round 2 (both): laid out as a switch row (title and note on the left, the
-            // control at the trailing edge), with a pop-up where the switch would be. The note was the Menu's own label,
-            // so its second line was centred and pushed in by a space; it is now a plain leading-aligned text.
             let note = EnvKeys.unknownNote(info, revealed: model.revealed[info.key])
             let text = [!base.isEmpty && !".!?".contains(base.last!) ? base + "." : base, note].filter { !$0.isEmpty }.joined(separator: " ")
             let word = info.isSet ? "Set" : EnvKeyRow.unsetWord   // [mac] #101: "None" on the Mac
@@ -408,35 +428,33 @@ struct EnvSwitchRow: View {
                 // [mac-audit] Owner 2026-11-02 (round-4 #13): the pop-up read "None", which isn't one of its items (Show
                 // Current Value, On, Off). Unset, the key is whatever Hermes does by default, and the pop-up says so.
                 let shown = info.isSet ? word : "Default"
-                // [mac] Stress test 2026-10-28 round 7: a form row: the bordered pop-up in the control column and the
-                // note under the label across the row (the borderless "None ⌃" sat at the trailing edge and the note
-                // wrapped short beside it).
-                MacFormRow(label: label, help: text.isEmpty ? nil : text) {
+                MacFormRow(label: label) {
                     unknownMenu(word: shown) { MacPopUpFace(text: shown) }
                         .menuStyle(.button)
                         .buttonStyle(HQPressStyle.popUp)   // [mac] Stress test 2026-10-28 round 8: no second fade
                 }
+                .accessibilityHint(text)
+                .help(text)
             } else {
-            HStack(alignment: .center, spacing: dp(12)) {
-                VStack(alignment: .leading, spacing: dp(2)) {
-                    Text(label).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
-                    if !text.isEmpty {
-                        Text(text).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
+                let stacked = typeSize.isAccessibilitySize
+                let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(4))) : AnyLayout(HStackLayout(spacing: 0))
+                layout {
+                    Text(label)
+                        .foregroundStyle(Color.hqLabel)
+                        .lineLimit(stacked ? nil : 1)
+                        .layoutPriority(1)
+                    if !stacked { Spacer(minLength: 12) }
+                    unknownMenu(word: word) {
+                        HStack(spacing: dp(4)) {
+                            Text(word).lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption, weight: .semibold))
+                                .accessibilityHidden(true)
+                        }
+                        .foregroundStyle(Color.hqLabel2)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                unknownMenu(word: word) {
-                    HStack(spacing: dp(4)) {
-                        Text(word)
-                        Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption, weight: .semibold))
-                            .accessibilityHidden(true)
-                    }
-                    .foregroundStyle(Color.hqLabel2)
-                }
-            }
-            .padding(.vertical, dp(4))
+                .accessibilityHint(text)
             }
         }
     }

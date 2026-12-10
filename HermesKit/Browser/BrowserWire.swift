@@ -774,12 +774,11 @@ nonisolated enum BrowserLinkRule {
     }
 }
 
-/// [presence] Chat ⋯ › Watch Browser (spec 3x-presence §9; R:src/phone-chat-menu.tsx:258): greyed with "Offline" under
-/// it while the link is not ready.
+/// [presence] Chat ⋯ › Watch Browser (spec 3x-presence §9): dimmed while the link is not ready.
 nonisolated enum BrowserMenuRule {
     static let title = "Watch Browser"
     static func chatItem(offline: Bool) -> (subtitle: String?, disabled: Bool) {
-        offline ? ("Offline", true) : (nil, false)
+        (nil, offline)
     }
 }
 

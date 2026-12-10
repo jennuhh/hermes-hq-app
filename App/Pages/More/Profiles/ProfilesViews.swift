@@ -111,36 +111,62 @@ struct ProfilesListView: View {
 struct ProfileRowView: View {
     var model: ProfilesModel
     var row: ProfileRow
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let content = model.rowContent(row)
+        let trailingDetail = [content.model, content.skills].compactMap { $0 }.joined(separator: " · ")
         HStack(spacing: 0) {
             Button {
                 model.open(row)
             } label: {
-                HStack(alignment: .center, spacing: dp(12)) {
-                    HeadImage(raw: model.bot(row)?.head, profile: row.name, size: HQFont.scaled(40))
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: dp(4)) {
-                        Text(content.title)
-                            .font(Font.hq(.body))
-                            .foregroundStyle(Color.hqLabel)
-                        if let model = content.model {
-                            Text(model)
-                                .font(Font.hq(.footnote))
-                                .foregroundStyle(Color.hqLabel2)
+                // Uniform row height and avatar size across Bot Profiles at standard sizes; stacks all rows together at AX sizes.
+                Group {
+                    if typeSize.isAccessibilitySize {
+                        HStack(alignment: .center, spacing: dp(12)) {
+                            HeadImage(raw: model.bot(row)?.head, profile: row.name, size: HQFont.scaled(40))
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: dp(4)) {
+                                Text(content.title)
+                                    .font(Font.hq(.body))
+                                    .foregroundStyle(Color.hqLabel)
+                                if let model = content.model {
+                                    Text(model)
+                                        .font(Font.hq(.footnote))
+                                        .foregroundStyle(Color.hqLabel2)
+                                }
+                                if let skills = content.skills {
+                                    Text(skills)
+                                        .font(Font.hq(.footnote))
+                                        .foregroundStyle(Color.hqLabel2)
+                                }
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .multilineTextAlignment(.leading)
                         }
-                        if let skills = content.skills {
-                            Text(skills)
-                                .font(Font.hq(.footnote))
-                                .foregroundStyle(Color.hqLabel2)
+                        .padding(.vertical, dp(12))
+                    } else {
+                        HStack(alignment: .center, spacing: dp(12)) {
+                            HeadImage(raw: model.bot(row)?.head, profile: row.name, size: HQFont.scaled(30))
+                                .accessibilityHidden(true)
+                            Text(content.title)
+                                .font(Font.hq(.body))
+                                .foregroundStyle(Color.hqLabel)
+                                .lineLimit(1)
+                                .layoutPriority(1)
+                            Spacer(minLength: 12)
+                            if !trailingDetail.isEmpty {
+                                Text(trailingDetail)
+                                    .font(Font.hq(.footnote))
+                                    .foregroundStyle(Color.hqLabel2)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
                         }
+                        .padding(.vertical, dp(8))
                     }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .multilineTextAlignment(.leading)
                 }
-                .padding(.vertical, dp(12))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

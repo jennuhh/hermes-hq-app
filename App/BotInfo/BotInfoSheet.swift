@@ -1180,7 +1180,8 @@ struct BotInfoConversations: View {
     var body: some View {
         let bot = model.bot
         Section {
-            action("Bot Chat", detail: "Your ongoing chat with \(bot.name)", id: "bot-info.bot-chat") { model.openBotChat() }
+            // Uniform 1-line rows across Conversations: keep contextual notes in VoiceOver instead of mixing 1- and 2-line rows.
+            action("Bot Chat", hint: "Your ongoing chat with \(bot.name)", id: "bot-info.bot-chat") { model.openBotChat() }
             ForEach(model.recent.prefix(3), id: \.id) { session in
                 Button { model.openRecent(session) } label: { recentLabel(session) }
                     .accessibilityIdentifier("bot-info.recent")
@@ -1188,7 +1189,7 @@ struct BotInfoConversations: View {
             // Three is all the sheet reads: with a full three there may be more, which Sessions lists with this bot's
             // chip picked (UX study #191). A hidden bot has no chip, so Sessions would drop the filter: no row.
             if model.recent.count >= 3 && !model.bot.hidden && BotsViewController.sessionsListed {   // [Mac UI check 2026-11-13]
-                action("All Chats with \(bot.name)", detail: BotInfoWords.allChatsSubtitle, id: "bot-info.all-chats") {
+                action("All Chats with \(bot.name)", spokenDetail: BotInfoWords.allChatsSubtitle, id: "bot-info.all-chats") {
                     model.openAllChats()
                 }
             }
@@ -1201,19 +1202,13 @@ struct BotInfoConversations: View {
         } header: { HQSectionLabel { Text("Conversations") } }
     }
 
-    /// [botinfo-chats] An action row: the title in the list's tint (no foregroundStyle, so it matches the read row and
-    /// Duplicate Bot in both looks and dims when disabled), with an optional plain subtitle under it.
-    private func action(_ title: String, detail: String? = nil, id: String, run: @escaping () -> Void) -> some View {
-        Button(action: run) {
-            VStack(alignment: .leading, spacing: dp(2)) {
-                Text(title)
-                if let detail {
-                    Text(detail).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
-                }
-            }
-            .padding(.vertical, detail == nil ? 0 : dp(4))
-        }
-        .accessibilityIdentifier(id)
+    /// [botinfo-chats] A 1-line action row in the list's tint, matching the read row and Duplicate Bot.
+    private func action(_ title: String, hint: String? = nil, spokenDetail: String? = nil, id: String, run: @escaping () -> Void) -> some View {
+        Button(title, action: run)
+            .accessibilityLabel(spokenDetail.map { "\(title), \($0)" } ?? title)
+            .accessibilityHint(hint ?? "")
+            .help(hint ?? spokenDetail ?? "")
+            .accessibilityIdentifier(id)
     }
 
     /// A recent chat: title and time on one line; at accessibility sizes the time goes under the title, since side by

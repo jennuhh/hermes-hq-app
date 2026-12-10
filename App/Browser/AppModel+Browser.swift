@@ -103,6 +103,7 @@ extension AppModel {
                 self.openBrowser(self.browserScope(for: screen.session), from: screen)
                 screen.refreshInAppBrowserButton()
             }
+            if rule.disabled { watch.accessibilityHint = "Offline" }
             watch.accessibilityIdentifier = "chat.more.browser"
             return [watch]
         }

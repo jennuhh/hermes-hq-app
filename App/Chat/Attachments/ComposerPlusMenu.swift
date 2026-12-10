@@ -203,11 +203,11 @@ import UniformTypeIdentifiers
         if full {
             for a in [cameraAction, photosAction, filesAction] {
                 a.attributes = .disabled
-                a.subtitle = limitNote
+                a.accessibilityHint = limitNote
             }
         } else if !hasCamera {
             cameraAction.attributes = .disabled
-            cameraAction.subtitle = "Unavailable"
+            cameraAction.accessibilityHint = "Unavailable"
         }
         let shown = DeviceWord.isMac && !hasCamera ? [photosAction, filesAction] : [cameraAction, photosAction, filesAction]
         let row = UIMenu(title: "", options: .displayInline, children: shown)
@@ -226,7 +226,7 @@ import UniformTypeIdentifiers
         guard UIPasteboard.general.hasImages else { return [] }
         let paste = UIAction(title: "Paste Image", image: UIImage(systemName: "doc.on.clipboard")) { _ in action() }
         paste.accessibilityIdentifier = "composer.plus.paste"
-        if !enabled { paste.attributes = .disabled; paste.subtitle = limitNote }
+        if !enabled { paste.attributes = .disabled; paste.accessibilityHint = limitNote }
         return [paste]
     }
 }
@@ -542,8 +542,8 @@ struct ComposerModelCard: Equatable {
                                 .frame(height: dp(148))
                                 .clipShape(RoundedRectangle(cornerRadius: dp(28), style: .continuous))
                                 .accessibilityIdentifier("composer.plus.recentPhotos")
-                        } else if let note = photos.subtitle {
-                            Text(note).font(Font(HQFont.style(.footnote))).foregroundStyle(Color.hqMuted)
+                        } else {
+                            Text(ComposerPlusMenu.limitNote).font(Font(HQFont.style(.footnote))).foregroundStyle(Color.hqMuted)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, dp(4))
                         }
                     }
@@ -732,7 +732,7 @@ struct ComposerModelCard: Equatable {
                     .buttonStyle(HQPressStyle(rest: cardFill, pressedFill: .hqFill3, radius: dp(24), edge: Content.cardEdge, disabled: 0.40))
                     .disabled(action.attributes.contains(.disabled))
                     .accessibilityLabel(action.title)
-                    .accessibilityHint(action.subtitle ?? "")
+                    .accessibilityHint(action.accessibilityHint ?? action.subtitle ?? "")
                     .accessibilityIdentifier(action.accessibilityIdentifier ?? "")
                     .background {
                         if action.accessibilityIdentifier == "composer.plus.camera" {

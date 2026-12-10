@@ -93,48 +93,42 @@ struct AboutView: View {
                 }
                 // Detailed Logging writes this device's own log (Diagnostics' Share Logs), whether or not anything is sent,
                 // so it is always here (it was hidden, and still on, while Send Performance Logs was off).
+                // Uniform 1-line rows in Troubleshooting: explanations live in the section footer and Mac tooltips.
+                let detailedHelp = "Every request, reply step and send, in this \(DeviceWord.name)’s log, so problems can be traced afterwards."
                 Toggle(isOn: Binding(get: { detailed }, set: { on in
                     Haptics.play(.selection)
                     detailed = on
                     AppLog.setDetailed(on)
                 })) {
-                    VStack(alignment: .leading, spacing: dp(2)) {
-                        Text("Detailed Logging").foregroundStyle(Color.hqLabel)
-                        Text("Every request, reply step and send, in this \(DeviceWord.name)’s log, so problems can be traced afterwards.")
-                            .font(Font.hqDetail).foregroundStyle(Color.hqDetail)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    Text("Detailed Logging").foregroundStyle(Color.hqLabel)
                 }
                 .padding(.vertical, DeviceWord.isMac ? 0 : dp(4))
-                .hqMacFormRowHeight(multiline: true)   // [mac] Stress test 2026-10-28 round 8
+                .hqMacFormRowHeight()
+                .accessibilityHint(detailedHelp)
+                .help(detailedHelp)
                 .accessibilityIdentifier("about.detailed-log")
                 .revealRow("about.detailed-log", revealed)
                 if perfLog, !isOpenClaw {
+                    let markHelp = "Flags this moment in the log on \(HostWord.phrase)."
                     if DeviceWord.isMac {
-                        // [mac] Stress test 2026-10-28 #51 (review): a push button with its help under it, not a row
-                        // drawn as a link.
-                        VStack(alignment: .leading, spacing: dp(4)) {
+                        HStack(spacing: dp(12)) {
+                            Text("Performance Log").foregroundStyle(Color.hqLabel)
+                            Spacer(minLength: 12)
                             Button(marked ? "Marked" : SettingsSearch.markLabel, action: markMoment)
                                 .hqMacBordered()   // [mac] Stress test 2026-10-28 #55 (round 6): the Mac push button
                                 .accessibilityIdentifier("about.mark")
-                                // [mac] Stress test 2026-10-28 round 9: the button's box stands into the row's room above
-                                // it, as a pop-up's does on a form row, so this row is nearer a two-line row (86 pt).
-                                .padding(.top, -MacForm.controlOverhang)
-                            Text("Flags this moment in the log on \(HostWord.phrase).")
-                                .font(MacType.footnoteFont).foregroundStyle(Color.hqLabel2)
-                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        .hqRowPadding(4)   // [mac] Stress test 2026-10-28 round 9: the list's one room on the Mac
+                        .hqMacFormRowHeight()
+                        .accessibilityHint(markHelp)
+                        .help(markHelp)
                         .revealRow("about.mark", revealed)
                     } else {
                         Button(action: markMoment) {
-                            VStack(alignment: .leading, spacing: dp(2)) {
-                                Text(marked ? "Marked" : SettingsSearch.markLabel).foregroundStyle(Color.hqTint)
-                                Text("Flags this moment in the log on \(HostWord.phrase).").font(Font.hqDetail).foregroundStyle(Color.hqDetail)
-                            }
-                            .hqRowPadding(4)   // [mac] Stress test 2026-10-28 round 9: the list's one room on the Mac
+                            Text(marked ? "Marked" : SettingsSearch.markLabel).foregroundStyle(Color.hqTint)
                         }
+                        .accessibilityHint(markHelp)
                         .accessibilityIdentifier("about.mark")
+                        .revealRow("about.mark", revealed)
                     }
                 }
             } header: { HQSectionLabel {
@@ -144,7 +138,8 @@ struct AboutView: View {
                 if isOpenClaw {
                     Text("Detailed logs stay on this \(DeviceWord.name) until you share them from Diagnostics.")
                 } else {
-                    Text("Timings and connection events go only to \(HostWord.phrase), never anyone else. No message content is included.")
+                    let base = "Timings and connection events go only to \(HostWord.phrase), never anyone else, with no message content. Detailed Logging records requests and replies in this \(DeviceWord.name)’s own log."
+                    Text(perfLog ? "\(base) Mark a Slow Moment flags this moment in the log." : base)
                 }
             } }
         }.hqMacSettingsRowInsets() }

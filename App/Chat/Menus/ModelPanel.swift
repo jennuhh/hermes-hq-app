@@ -630,7 +630,7 @@ final class ModelPanelView: UIView {
         }
         if groups.count == 1 { return groups[0].rows.map { menuAction($0, maker: false) } }
         return groups.map { group in
-            UIMenu(title: group.title, subtitle: group.rows.count == 1 ? "1 model" : "\(group.rows.count) models",
+            UIMenu(title: ModelNames.shortProviderName(group.title),
                    children: group.rows.map { menuAction($0, maker: false) })
         }
     }
@@ -649,8 +649,8 @@ final class ModelPanelView: UIView {
 
     private func menuAction(_ row: ModelPanelState.Row, maker: Bool) -> UIAction {
         let action = UIAction(title: [row.name, row.tag].compactMap { $0 }.joined(separator: " "),
-                              subtitle: maker ? ModelNames.shortProviderName(row.provider) : nil,
                               state: row.current ? .on : .off) { [weak self] _ in self?.switchTo(row) }
+        if maker { action.accessibilityHint = ModelNames.shortProviderName(row.provider) }
         action.accessibilityIdentifier = "model.panel.pick.\(row.model.provider)::\(row.model.id)"
         return action
     }

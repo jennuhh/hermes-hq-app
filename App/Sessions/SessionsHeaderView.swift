@@ -1465,7 +1465,7 @@ extension SessionsHeaderModel {
             func row(_ project: SessionProjectPill) -> UIAction {
                 let action = UIAction(title: project.label, image: UIImage(systemName: "folder"),
                                       state: one == project.key ? .on : .off) { [weak self] _ in self?.onPickProject(project.key) }
-                action.subtitle = Self.projectWords(project)
+                if let words = Self.projectWords(project) { action.accessibilityHint = words }
                 return action
             }
             let live = projects.filter { !$0.archived }.map(row)
@@ -1488,14 +1488,14 @@ extension SessionsHeaderModel {
         }
         var total: [SessionStatusChip: Int] = [:]
         for counts in botCounts.values { for (chip, count) in counts { total[chip, default: 0] += count } }
-        all.subtitle = Self.countWords(total)
+        if let words = Self.countWords(total) { all.accessibilityHint = words }
         let sortedBots = SessionsHeaderView.urgencySorted(bots, counts: botCounts)
         let rows: [UIMenuElement] = sortedBots.map { bot in
             let image = face(bot.id, 18, dark, scale)?.withRenderingMode(.alwaysOriginal)
             let action = UIAction(title: bot.name, image: image, state: picked == bot.id ? .on : .off) { [weak self] _ in
                 self?.onPick(bot.id)
             }
-            action.subtitle = Self.countWords(botCounts[bot.id] ?? [:])
+            if let words = Self.countWords(botCounts[bot.id] ?? [:]) { action.accessibilityHint = words }
             return action
         }
         return [all, UIMenu(options: .displayInline, children: rows)]

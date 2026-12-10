@@ -1802,12 +1802,13 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
                           before: ((@escaping () -> Void) -> Void)? = nil) -> UIAction {
         // [tiles] Its bot is changing it now: the menu shows that, and opens the chat (a second change would race the first).
         if let maker = TileMaker.working(on: pin.id, accountId: store.account.id), maker.isChange {
-            let open = UIAction(title: "Changing…", subtitle: "\(maker.bot.name) is working on it. Open Chat",
+            let open = UIAction(title: "Changing…",
                                 image: UIImage(systemName: "wand.and.sparkles")) { [weak self, weak maker] _ in
                 guard let self, let maker else { return }
                 let show: () -> Void = { [weak self, weak maker] in if let maker { self?.openTileChat(maker.chat) } }
                 if let before { before(show) } else { show() }
             }
+            open.accessibilityHint = "\(maker.bot.name) is working on it. Open Chat"
             open.accessibilityIdentifier = "tile.change.working"
             return open
         }
@@ -1858,7 +1859,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     func versionsAction(_ pin: ArtifactPin, presenter: (() -> UIViewController?)? = nil,
                         before: ((@escaping () -> Void) -> Void)? = nil) -> UIAction {
         let shown = pins.pins.first { $0.id == pin.id }?.version
-        let action = UIAction(title: "Versions", subtitle: shown.map { "Version \($0)" }, image: UIImage(systemName: "square.stack.3d.up")) {
+        let action = UIAction(title: "Versions", image: UIImage(systemName: "square.stack.3d.up")) {
             [weak self] _ in
             let show: () -> Void = { [weak self] in
                 guard let self else { return }
@@ -1866,6 +1867,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             }
             if let before { before(show) } else { show() }
         }
+        if let shown { action.accessibilityValue = "Version \(shown)" }
         action.accessibilityIdentifier = "tile.versions"
         if pin.gatewayPath == nil { action.attributes = .disabled }
         return action

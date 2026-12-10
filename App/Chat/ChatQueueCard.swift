@@ -383,8 +383,7 @@ final class ChatQueueCard: UIView {
         }
         if steers, editing == nil, !sending {
             let send = UIAction(title: "Send Now", image: UIImage(systemName: "arrow.up")) { [weak self] _ in self?.onSendNow?(item.id) }
-            // While a reply runs the two sends differ: say how.
-            if running { send.subtitle = "Adds it to the current reply" }
+            if running { send.accessibilityHint = "Adds it to the current reply" }
             children.append(send)
         }
         if running, editing == nil, !sending {
@@ -392,7 +391,7 @@ final class ChatQueueCard: UIView {
                 Haptics.play(.rigid)
                 self?.onStopAndSend?(item.id)
             }
-            stopAndSend.subtitle = "Stops the reply, then sends this"
+            stopAndSend.accessibilityHint = "Stops the reply, then sends this"
             children.append(stopAndSend)
         }
         if canEdit?(item) ?? false, editing != item.id {   // [activity] a goal continuation has no words of yours to edit

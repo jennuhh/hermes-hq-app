@@ -326,11 +326,12 @@ final class ChatMenus: NSObject, ModelSwitchUI {
     private func modelRow() -> UIAction? {
         guard !ComposerStyle.isCompact, let context, switcher != nil else { return nil }
         let node = ModelMenuModel.build(context.input())
-        let row = UIAction(title: node.title, subtitle: node.subtitle, image: UIImage(systemName: "cpu")) { [weak self] _ in
+        let row = UIAction(title: node.title, image: UIImage(systemName: "cpu")) { [weak self] _ in
             Haptics.play(.selection)
             // After the ⋯ has gone, so the bar grows into its two rows with nothing over it.
             DispatchQueue.main.async { self?.presentModelPanel() }
         }
+        if !node.subtitle.isEmpty { row.accessibilityHint = node.subtitle }
         row.accessibilityIdentifier = "chat.more.model"
         return row
     }
@@ -783,14 +784,15 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         guard live != nil, let context else { return [] }
         let options = context.options
         let current = context.current()
-        func row(_ id: String, _ title: String, _ subtitle: String?, _ symbol: String, needsGateway: Bool,
+        func row(_ id: String, _ title: String, _ hint: String?, _ symbol: String, needsGateway: Bool,
                  _ open: @escaping (ChatMenus) -> Void) -> UIAction {
             let off = needsGateway && offline
-            let action = UIAction(title: title, subtitle: off ? "Offline" : subtitle, image: UIImage(systemName: symbol),
+            let action = UIAction(title: title, image: UIImage(systemName: symbol),
                                   attributes: off ? .disabled : []) { [weak self] _ in
                 Haptics.play(.selection)
                 if let self { open(self) }
             }
+            if let note = off ? "Offline" : hint { action.accessibilityHint = note }
             action.accessibilityIdentifier = "chat.more.\(id)"
             return action
         }

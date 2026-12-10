@@ -45,7 +45,6 @@ import UIKit
             if let host { confirmDelete(key, services: services, from: host, source: source()) }
         }
         delete.identifier = "room.delete"
-        if !services.groupsWritable { delete.subtitle = "Your gateway is offline" }   // the reason, as New Group Chat gives it
         nodes.append(BotMenuNode(title: "", destructive: true, kind: .inline([delete])))
         return nodes
     }

@@ -849,16 +849,16 @@ final class TodoSheetHost: UIHostingController<HQScaledRoot<TodoSheetView>> {
 
         // Status: the five, as the page's capsule had them; Done is Mark Done (the page goes, the list offers Undo).
         let statuses = ["open", "working", "ready", "needs_you", "done"]
-        var details: [UIMenuElement] = [
-            UIMenu(title: "Status", subtitle: TodoWords.statusLabel(task.status), image: UIImage(systemName: TodoSheetView.statusSymbol(task.status)),
-                   children: [UIMenu(options: [.displayInline, .singleSelection], children: statuses.map { status in
-                       UIAction(title: TodoWords.statusLabel(status), image: UIImage(systemName: TodoSheetView.statusSymbol(status)),
-                                state: task.status == status ? .on : .off) { _ in
-                           guard status != task.status else { return }
-                           if status == "done" { model.markDone() } else { model.setStatus(status) }
-                       }
-                   })]),
-        ]
+        let statusMenu = UIMenu(title: "Status", image: UIImage(systemName: TodoSheetView.statusSymbol(task.status)),
+                                children: [UIMenu(options: [.displayInline, .singleSelection], children: statuses.map { status in
+                                    UIAction(title: TodoWords.statusLabel(status), image: UIImage(systemName: TodoSheetView.statusSymbol(status)),
+                                             state: task.status == status ? .on : .off) { _ in
+                                        guard status != task.status else { return }
+                                        if status == "done" { model.markDone() } else { model.setStatus(status) }
+                                    }
+                                })])
+        statusMenu.accessibilityValue = TodoWords.statusLabel(task.status)
+        var details: [UIMenuElement] = [statusMenu]
         // [tasks-first] Who does it, Repeat and the notes have their own rows on the page (one place for each).
         if task.whoKind != .me {
             let name = model.botName(task.helper)

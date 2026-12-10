@@ -133,13 +133,14 @@ struct ChatSections: View {
                     AppLog.note("settings", "File Changes set to \(value.rawValue)")
                 })
                 if DeviceWord.isMac {
-                    HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
-                        SettingsRowLabel(title: "File Changes", systemImage: "doc.badge.ellipsis", subtitle: ChatRowNotes.showFileChanges)
+                    HStack(spacing: dp(12)) {
+                        SettingsRowLabel(title: "File Changes", systemImage: "doc.badge.ellipsis")
                         Spacer(minLength: 16)
                         MacPopUp(label: "File Changes", selection: fileChanges, options: FileChangesLook.allCases) { $0.title }
                             .accessibilityIdentifier("settings.show-file-changes")
                             .hqMacSettingsControl()
                     }
+                    .help(ChatRowNotes.showFileChanges)
                     .revealRow(ChatSettingsRows.showFileChanges, revealed)
                 } else {
                     SettingsMenuRowFace(label: SettingsRowLabel(title: "File Changes", systemImage: "doc.badge.ellipsis"),
@@ -162,8 +163,9 @@ struct ChatSections: View {
                     model.messageReactions = on
                     MessageReactionsPref.isOn = on
                 })) {
-                    SettingsRowLabel(title: "Message Reactions", systemImage: "face.smiling", subtitle: notes ? ChatRowNotes.messageReactions : nil)
+                    SettingsRowLabel(title: "Message Reactions", systemImage: "face.smiling")
                 }
+                .help(ChatRowNotes.messageReactions)
                 .accessibilityIdentifier("settings.message-reactions")
                 .revealRow(ChatSettingsRows.messageReactions, revealed)
             }
@@ -188,14 +190,14 @@ struct ChatSections: View {
                 ComposerStyle.chosen = value
             })
             if DeviceWord.isMac {
-                HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
-                    SettingsRowLabel(title: SettingsSearch.composerStyleLabel, systemImage: "text.bubble",
-                                     subtitle: ChatRowNotes.composerStyle(mac: true))
+                HStack(spacing: dp(12)) {
+                    SettingsRowLabel(title: SettingsSearch.composerStyleLabel, systemImage: "text.bubble")
                     Spacer(minLength: 16)
                     MacPopUp(label: SettingsSearch.composerStyleLabel, selection: composerStyle, options: ComposerStyle.allCases) { $0.title }
                         .accessibilityIdentifier("settings.composer-style")
                         .hqMacSettingsControl()
                 }
+                .help(ChatRowNotes.composerStyle(mac: true))
                 .revealRow(ChatSettingsRows.composerStyle, revealed)
             } else {
                 SettingsMenuRowFace(label: SettingsRowLabel(title: SettingsSearch.composerStyleLabel, systemImage: "text.bubble"),
@@ -240,8 +242,8 @@ struct ChatSections: View {
             })
             let linkChoices = LinkOpener.choices(installed: model.linkBrowsers)
             if DeviceWord.isMac {
-                HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
-                    SettingsRowLabel(title: SettingsSearch.openLinksInLabel, systemImage: "safari", subtitle: ChatRowNotes.openLinksIn)
+                HStack(spacing: dp(12)) {
+                    SettingsRowLabel(title: SettingsSearch.openLinksInLabel, systemImage: "safari")
                     Spacer(minLength: 16)
                     MacPopUp(label: SettingsSearch.openLinksInLabel, selection: linkChoice, options: linkChoices) {
                         $0.title(installed: model.linkBrowsers)
@@ -293,14 +295,14 @@ struct ChatSections: View {
                 SendWhileBusy.chosen = value
             })
             if DeviceWord.isMac {
-                HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
-                    SettingsRowLabel(title: SettingsSearch.sendWhileBusyLabel, systemImage: "text.line.last.and.arrowtriangle.forward",
-                                     subtitle: ChatRowNotes.sendWhileBusy(mac: true))
+                HStack(spacing: dp(12)) {
+                    SettingsRowLabel(title: SettingsSearch.sendWhileBusyLabel, systemImage: "text.line.last.and.arrowtriangle.forward")
                     Spacer(minLength: 16)
                     MacPopUp(label: SettingsSearch.sendWhileBusyLabel, selection: sendWhileBusy, options: SendWhileBusy.allCases) { $0.title }
                         .accessibilityIdentifier("settings.send-while-busy")
                         .hqMacSettingsControl()
                 }
+                .help(ChatRowNotes.sendWhileBusy(mac: true))
                 .revealRow(ChatSettingsRows.sendWhileBusy, revealed)
             } else {
                 SettingsMenuRowFace(label: SettingsRowLabel(title: SettingsSearch.sendWhileBusyLabel, systemImage: "text.line.last.and.arrowtriangle.forward"),
@@ -324,8 +326,9 @@ struct ChatSections: View {
                     model.newChatAsksProject = on
                     NewChatProjectChoice.isOn = on
                 })) {
-                    SettingsRowLabel(title: "New Chat Asks for a Project", systemImage: "folder", subtitle: notes ? ChatRowNotes.newChatAsksProject : nil)
+                    SettingsRowLabel(title: "New Chat Asks for a Project", systemImage: "folder")
                 }
+                .help(ChatRowNotes.newChatAsksProject)
                 .accessibilityIdentifier("settings.new-chat-asks-project")
                 .revealRow(ChatSettingsRows.newChatAsksProject, revealed)
             }
@@ -352,9 +355,8 @@ struct ChatSections: View {
                 }
             }
             if DeviceWord.isMac {
-                HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
-                    SettingsRowLabel(title: "⌘N Opens", systemImage: "command",
-                                     subtitle: ChatRowNotes.newChatMode(botChat: model.newChatKeyMode == .botChat))
+                HStack(spacing: dp(12)) {
+                    SettingsRowLabel(title: "⌘N Opens", systemImage: "command")
                     Spacer(minLength: 16)
                     MacPopUp(label: "⌘N Opens", selection: Binding(get: { model.newChatKeyMode }, set: { mode in
                         NewChatKeyBot.mode = mode
@@ -363,6 +365,7 @@ struct ChatSections: View {
                         .accessibilityIdentifier("settings.new-chat-mode")
                         .hqMacSettingsControl()
                 }
+                .help(ChatRowNotes.newChatMode(botChat: model.newChatKeyMode == .botChat))
                 .revealRow(ChatSettingsRows.newChatMode, revealed)
                 HStack(spacing: dp(12)) {
                     SettingsRowLabel(title: "⌘N Bot", systemImage: "square.and.pencil")
@@ -431,15 +434,16 @@ struct ChatSections: View {
                         model.launchStartPage = on
                         LaunchStartPage.chosen = on
                     })) {
-                        SettingsRowLabel(title: "Open on a New Chat", systemImage: "square.and.pencil",
-                                         subtitle: "The app opens ready for a message. Off, it reopens the last chat if the switch below is on.")
+                        SettingsRowLabel(title: "Open on a New Chat", systemImage: "square.and.pencil")
                     }
+                    .help("The app opens ready for a message. Off, it reopens the last chat if the switch below is on.")
                     .accessibilityIdentifier("settings.launch-start-page")
                 }
                 if model.configStore != nil {
                     Toggle(isOn: Binding(get: { model.resumeLastSession }, set: { model.setResumeLastSession($0) })) {
-                        SettingsRowLabel(title: "Reopen Last Chat on Launch", systemImage: "arrow.counterclockwise", subtitle: notes ? ChatRowNotes.resumeLastChat : nil)
+                        SettingsRowLabel(title: "Reopen Last Chat on Launch", systemImage: "arrow.counterclockwise")
                     }
+                    .help(ChatRowNotes.resumeLastChat)
                     .disabled(DeviceWord.isMac && model.launchStartPage)
                     .accessibilityIdentifier("settings.resume-last-chat")
                     .revealRow(ChatSettingsRows.resumeLastChat, revealed)
@@ -454,12 +458,9 @@ struct ChatSections: View {
                 .accessibilityIdentifier("settings.tips")
                 .revealRow(ChatSettingsRows.tips, revealed)
                 #if targetEnvironment(macCatalyst)
-                HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
-                    SettingsRowLabel(
-                        title: "Share Menu",
-                        systemImage: "square.and.arrow.up",
-                        subtitle: "To send files, links and text to a bot from other apps' Share menus, switch on HQ in System Settings › General › Login Items & Extensions › Sharing."
-                    )
+                let shareHelp = "To send files, links and text to a bot from other apps' Share menus, switch on HQ in System Settings › General › Login Items & Extensions › Sharing."
+                HStack(spacing: dp(12)) {
+                    SettingsRowLabel(title: "Share Menu", systemImage: "square.and.arrow.up")
                     Spacer(minLength: 16)
                     Button("Open System Settings") {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.ExtensionsPreferences?extensionPointIdentifier=com.apple.share-services") {
@@ -470,6 +471,7 @@ struct ChatSections: View {
                     .fixedSize()
                     .accessibilityIdentifier("settings.share-menu")
                 }
+                .help(shareHelp)
                 .hqMacFormRowHeight()
                 .revealRow("row:share-menu", revealed)
                 #endif
@@ -484,14 +486,11 @@ struct ChatSections: View {
             .revealRow(ChatSettingsRows.waitForModels, revealed)
             #if targetEnvironment(macCatalyst)
             if !model.isOpenClaw {
-                HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
-                    SettingsRowLabel(
-                        title: "Sync with Hermes Desktop",
-                        systemImage: "arrow.triangle.2.circlepath",
-                        subtitle: model.desktopSyncFolder.map {
-                            "Syncing model lists and favorites with \($0) (and to your other HQ devices)."
-                        } ?? "Choose your ~/.hermes folder to sync model lists and favorites with Hermes Desktop on this Mac. Hermes Cloud and Webapp gateways sync automatically."
-                    )
+                let desktopSyncHelp = model.desktopSyncFolder.map {
+                    "Syncing model lists and favorites with \($0) (and to your other HQ devices)."
+                } ?? "Choose your ~/.hermes folder to sync model lists and favorites with Hermes Desktop on this Mac. Hermes Cloud and Webapp gateways sync automatically."
+                HStack(spacing: dp(12)) {
+                    SettingsRowLabel(title: "Sync with Hermes Desktop", systemImage: "arrow.triangle.2.circlepath")
                     Spacer(minLength: 16)
                     if model.desktopSyncFolder != nil {
                         Button("Disconnect") { actions.disconnectDesktopHermesFolder() }
@@ -504,6 +503,7 @@ struct ChatSections: View {
                         .fixedSize()
                         .accessibilityIdentifier("settings.desktop-model-sync.choose")
                 }
+                .help(desktopSyncHelp)
                 .hqMacFormRowHeight()
                 .revealRow(ChatSettingsRows.desktopModelSync, revealed)
             }

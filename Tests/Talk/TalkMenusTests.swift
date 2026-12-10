@@ -51,13 +51,15 @@ struct TalkMenusTests {
         let items = flat(TalkMenus.optionNodes(readsAloud: false, dictation: .speechToTextOff) { _ in })
         let dictate = items.first { $0.identifier == "voice.options.dictate" }
         #expect(dictate?.disabled == true)
-        #expect(dictate?.subtitle == "Speech to Text is off")
-        // The UIKit menu carries the subtitle and the disabled state.
+        #expect(dictate?.subtitle == nil)
+        #expect(dictate?.hint == "Speech to Text is off")
+        // The UIKit menu stays single-line while carrying the hint and disabled state.
         let menu = BotMenuNode.uiMenu(TalkMenus.optionNodes(readsAloud: true, dictation: .speechToTextOff) { _ in }, title: "Voice with Ivy").menu
         #expect(menu.title == "Voice with Ivy")
         let actions = menu.children.flatMap { ($0 as? UIMenu)?.children ?? [$0] }.compactMap { $0 as? UIAction }
         let action = actions.first { $0.accessibilityIdentifier == "voice.options.dictate" }
-        #expect(action?.subtitle == "Speech to Text is off")
+        #expect(action?.subtitle == nil)
+        #expect(action?.accessibilityHint == "Speech to Text is off")
         #expect(action?.attributes.contains(.disabled) == true)
         let read = actions.first { $0.accessibilityIdentifier == "voice.options.read-replies" }
         #expect(read?.state == .on)
@@ -124,7 +126,7 @@ struct TalkMenusTests {
         let row = ComposerPlusMenu.pickers(count: 0, camera: {}, photos: {}, files: {}, hasCamera: false)
         let camera = row.children.first as? UIAction
         #expect(row.children.count == 3)
-        #expect(camera?.title == "Camera" && camera?.subtitle == "Unavailable" && camera?.attributes.contains(.disabled) == true)
+        #expect(camera?.title == "Camera" && camera?.subtitle == nil && camera?.accessibilityHint == "Unavailable" && camera?.attributes.contains(.disabled) == true)
         #expect(ComposerPlusMenu.pickers(count: 0, camera: {}, photos: {}, files: {}, hasCamera: true).children.first?.title == "Camera")
     }
 }

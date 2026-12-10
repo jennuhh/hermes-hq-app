@@ -696,7 +696,7 @@ final class KanbanViewController: UIViewController, UICollectionViewDelegate, UI
                 let action = UIAction(title: KanbanModel.boardTitle(slug: meta.slug, name: meta.name), state: meta.slug == current ? .on : .off) { [weak self] _ in
                     self?.pickBoard(meta.slug)
                 }
-                if let total = meta.total { action.subtitle = "\(total) \(total == 1 ? "task" : "tasks")" }
+                if let total = meta.total { action.accessibilityHint = "\(total) \(total == 1 ? "task" : "tasks")" }
                 return action
             }
             // [kanban-boards] Owner 2026-11-22 ("There are some on there that I’d like to delete or rename and I can’t"):

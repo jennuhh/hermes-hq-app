@@ -397,7 +397,9 @@ extension SettingsEndToEndTests {
         tapMenu(app, "Manual")
         XCTAssertTrue(filter.waitForExistence(timeout: 3), "Filter stays")
         for _ in 0..<3 where !sortBy.exists { filter.tap(); _ = sortBy.waitForExistence(timeout: 2) }
-        XCTAssertTrue(sortBy.label.contains("Manual"), "Sort By says Manual (\(sortBy.label))")
+        sortBy.tap()
+        let manual = app.buttons["Manual"].firstMatch
+        XCTAssertTrue(manual.waitForExistence(timeout: 3) && manual.isSelected, "Sort By keeps Manual selected")
         shot(app, "L19-one-bot-sort-manual")
     }
 }

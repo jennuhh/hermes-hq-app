@@ -402,7 +402,10 @@ struct CommandCenterSystem: View {
     private func platformRow(_ platform: GatewayStatusReport.Platform, chevron: Bool) -> some View {
         VStack(alignment: .leading, spacing: dp(4)) {
             HStack(spacing: dp(12)) {
-                Text(platform.name).foregroundStyle(Color.hqLabel)
+                Text(platform.name)
+                    .foregroundStyle(Color.hqLabel)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    .layoutPriority(1)
                 Spacer(minLength: 8)
                 MoreStatusLine(text: platform.words, color: platform.isUp ? .green : (platform.isDown ? Color.hqRed : Color.hqLabel2))
                 SettingsChevron().opacity(chevron ? 1 : 0)
@@ -416,23 +419,20 @@ struct CommandCenterSystem: View {
 
     @ViewBuilder var restartRow: some View {
         if model.restart.phase == .idle, DeviceWord.isMac {
-            // [mac] Stress test 2026-10-28 #51: a push button at the row's trailing edge; it asks first, so "…".
-            // [mac] Stress test 2026-10-28 #10 (then Command Center): the button sat alone at the right of an empty row above
-            // Recent Logs. It is now a labelled row, "Gateway" leading with what a restart does, the button trailing.
+            // Uniform 1-line Gateway row matching Recent Logs below it; restart explanation lives in tooltip & hint.
+            let note = "Restarting stops replies for a moment."
             HStack(spacing: dp(12)) {
-                VStack(alignment: .leading, spacing: dp(2)) {
-                    Text("Gateway").foregroundStyle(Color.hqLabel)
-                    Text("Restarting stops replies for a moment.")
-                        .hqMacFont(MacType.footnoteFont)
-                        .foregroundStyle(Color.hqLabel2)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Text("Gateway").foregroundStyle(Color.hqLabel)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Restart Gateway…") { model.askRestart() }
                     .hqMacBordered()   // [mac] Stress test 2026-10-28 #55 (round 6): the Mac push button
                     .fixedSize()       // [mac] Mac polish 2026-11-06 #105: one line, as every other button; the words wrap
                     .disabled(!model.canStartAction)
+                    .help(note)
+                    .accessibilityHint(note)
                     .accessibilityIdentifier("command-center.restart")
             }
+            .hqMacFormRowHeight()
         } else if model.restart.phase == .idle {
             Button { model.askRestart() } label: {
                 HStack(spacing: dp(12)) {
@@ -465,7 +465,7 @@ struct CommandCenterSystem: View {
 
     @ViewBuilder private func updateSection(_ status: GatewayStatusReport) -> some View {
         Section {
-            updateRows
+            updateRows(stacked: typeSize.isAccessibilitySize)
         } header: { HQSectionLabel {
             Text("Hermes")
         } } footer: { HQSectionFooter {
@@ -480,7 +480,7 @@ struct CommandCenterSystem: View {
         return check.message
     }
 
-    @ViewBuilder var updateRows: some View {
+    @ViewBuilder func updateRows(stacked: Bool) -> some View {
         let check = model.update
         // [update-flow] An update shows whenever one is out: the sheet says when this gateway can't apply it itself
         // (and what to run instead), rather than the row hiding the button.
@@ -494,14 +494,14 @@ struct CommandCenterSystem: View {
                     HermesUpdateRow(run: run)
                 }
             } else if canUpdate {
-                Button { model.askUpdate() } label: { updateLabel(check, tint: true) }
+                Button { model.askUpdate() } label: { updateLabel(check, tint: true, stacked: stacked) }
                     .disabled(!model.canStartAction)
                     .accessibilityIdentifier("command-center.update")
             } else if DeviceWord.isMac, recheck {
                 // [mac] Stress test 2026-10-28 round 6: Check Again was a bare blue text row of its own under the status
                 // it rechecks. On the Mac it is a push button at the trailing end of that status's row.
                 HStack(spacing: dp(12)) {
-                    updateLabel(check, tint: false)
+                    updateLabel(check, tint: false, stacked: stacked)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("command-center.update")
                     // [mac] Stress test 2026-10-28 round 7: `.bordered` is the system's tinted capsule on iOS 26 and on the
@@ -512,7 +512,7 @@ struct CommandCenterSystem: View {
                         .accessibilityIdentifier("command-center.update.retry")
                 }
             } else {
-                updateLabel(check, tint: false)
+                updateLabel(check, tint: false, stacked: stacked)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("command-center.update")
             }
@@ -534,19 +534,42 @@ struct CommandCenterSystem: View {
         return release + " · " + (behind == 1 ? "1 change" : "\(behind) changes")
     }
 
-    private func updateLabel(_ check: HermesUpdateCheck?, tint: Bool) -> some View {
-        HStack(spacing: dp(12)) {
-            if !DeviceWord.isMac { MaintenanceMark(symbol: "arrow.up.circle", tint: tint) }
-            VStack(alignment: .leading, spacing: dp(4)) {
-                Text("Update Hermes")
-                    .foregroundStyle(tint ? Color.hqTint : Color.hqLabel)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(check.map(Self.updateWords) ?? (model.updateChecked ? "Couldn’t Check" : "Checking…"))
-                    .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+    private func updateLabel(_ check: HermesUpdateCheck?, tint: Bool, stacked: Bool) -> some View {
+        let status = check.map(Self.updateWords) ?? (model.updateChecked ? "Couldn’t Check" : "Checking…")
+        return Group {
+            if stacked {
+                HStack(spacing: dp(12)) {
+                    if !DeviceWord.isMac { MaintenanceMark(symbol: "arrow.up.circle", tint: tint) }
+                    VStack(alignment: .leading, spacing: dp(4)) {
+                        Text("Update Hermes")
+                            .foregroundStyle(tint ? Color.hqTint : Color.hqLabel)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(status)
+                            .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, dp(6))
+            } else {
+                // Uniform 1-line row matching Restart Gateway, Maintenance actions, and Recent Logs.
+                HStack(spacing: 0) {
+                    HStack(spacing: dp(12)) {
+                        if !DeviceWord.isMac { MaintenanceMark(symbol: "arrow.up.circle", tint: tint) }
+                        Text("Update Hermes")
+                            .foregroundStyle(tint ? Color.hqTint : Color.hqLabel)
+                            .lineLimit(1)
+                    }
+                    .layoutPriority(1)
+                    Spacer(minLength: 8)
+                    Text(status)
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, dp(6))
+        .hqMacFormRowHeight()
         .contentShape(Rectangle())
     }
 }
@@ -556,34 +579,34 @@ struct CommandCenterSystem: View {
 /// [status-page] The page's second part, under the status (it was the Maintenance tab).
 struct CommandCenterMaintenance: View {
     @Bindable var model: CommandCenterModel
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         // [status-tidy] On the iPhone and iPad: Restart Gateway and Update Hermes lead this list and Recent Logs ends
-        // it, every row with a mark, the names in the label's colour (they stood in three boxes in three styles: a
-        // grey title, a blue link, a blue title over small print).
+        // it, every row with a mark and one uniform 1-line height.
         let oneList = CommandCenterSystem.oneList(model) && model.status != nil
         let system = CommandCenterSystem(model: model)
         Section {
             if oneList {
                 system.restartRow
-                system.updateRows
+                system.updateRows(stacked: typeSize.isAccessibilitySize)
             }
             ForEach(MaintenanceAction.allCases) { action in
                 Button { model.run(action) } label: {
                     HStack(spacing: dp(12)) {
                         if !DeviceWord.isMac { MaintenanceMark(symbol: action.symbol) }
-                        VStack(alignment: .leading, spacing: dp(4)) {
-                            Text(action.title).foregroundStyle(DeviceWord.isMac ? Color.hqTint : Color.hqLabel)
-                            Text(action.detail).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(action.title)
+                            .foregroundStyle(DeviceWord.isMac ? Color.hqTint : Color.hqLabel)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         if model.maintenance.isBusy, model.maintenanceAction == action { ProgressView().controlSize(.small) }
                     }
-                    .padding(.vertical, DeviceWord.isMac ? dp(12) : 6)
                     .contentShape(Rectangle())
                 }
+                .hqMacFormRowHeight()
                 .disabled(!model.canStartMaintenance)
+                .accessibilityHint(action.detail)
+                .help(action.detail)
                 .accessibilityIdentifier("command-center.maintenance.\(action.rawValue)")
             }
             if oneList {
@@ -603,7 +626,11 @@ struct CommandCenterMaintenance: View {
         } } footer: { HQSectionFooter {
             VStack(alignment: .leading, spacing: dp(6)) {
                 if oneList, let message = system.updateFootnote { Text(message) }
-                if !model.online { Text(MorePages.offlineFooter) } else { Text("These run on \(HostWord.phrase). Nothing is sent anywhere else.") }
+                if !model.online {
+                    Text(MorePages.offlineFooter)
+                } else {
+                    Text("Run a health check, security audit, or backup on \(HostWord.phrase). Nothing is sent anywhere else.")
+                }
             }
         } }
         .onChange(of: model.updateRun?.end) { _, end in if oneList, end != nil { model.updateEnded() } }

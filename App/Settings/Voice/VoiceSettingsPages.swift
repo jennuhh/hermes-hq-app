@@ -250,10 +250,12 @@ struct VoiceConversationPage: View {
             } }
             LiveVoiceSection(engine: shownEngine, router: router)   // [voice picker]
             Section {
-                VoiceHintRow(title: "How Voice Works", hint: VoiceSettingsCatalog.howHint) {
+                ValueRow(title: "How Voice Works", value: nil) {
                     guard let presenter = router.presenter else { return }
                     TalkIntroSheet.present(.info, name: "your bot", from: presenter)
                 }
+                .accessibilityHint(VoiceSettingsCatalog.howHint)
+                .help(VoiceSettingsCatalog.howHint)
                 .accessibilityIdentifier("voice.settings.how")
             } header: { HQSectionLabel {
                 // Stress test 2026-10-28 #98, round 2 (both): every section on the page is named, not only the first.
@@ -263,7 +265,8 @@ struct VoiceConversationPage: View {
                 Text(VoiceSettingsCatalog.conversationNote).accessibilityIdentifier("voice.settings.note")
             } }
             Section {
-                SwitchRow(title: VoiceSettingsCatalog.liveWordsTitle, subtitle: VoiceSettingsCatalog.liveWordsHint, isOn: Binding(
+                // Uniform 1-line rows in Live Words: details live in the section footer, accessibility hints, and Mac tooltips.
+                SwitchRow(title: VoiceSettingsCatalog.liveWordsTitle, isOn: Binding(
                     get: { liveWords },
                     set: { on in
                         Haptics.play(.selection)
@@ -271,6 +274,8 @@ struct VoiceConversationPage: View {
                         UserDefaults.standard.set(on, forKey: LiveWords.settingKey)
                         LiveWords.prepare()
                     }))
+                    .accessibilityHint(VoiceSettingsCatalog.liveWordsHint)
+                    .help(VoiceSettingsCatalog.liveWordsHint)
                     .accessibilityIdentifier("voice.settings.live-words")
                 if liveWords {
                     // [words from Hermes] One row: this device, or Hermes' live speech to text.
@@ -309,13 +314,15 @@ struct VoiceConversationPage: View {
                     }
                 }
                 if liveWords, wordsFrom == .device {
-                    SwitchRow(title: VoiceSettingsCatalog.betterWordsTitle, subtitle: VoiceSettingsCatalog.betterWordsHint, isOn: Binding(
+                    SwitchRow(title: VoiceSettingsCatalog.betterWordsTitle, isOn: Binding(
                         get: { betterWords },
                         set: { on in
                             Haptics.play(.selection)
                             betterWords = on
                             ParakeetWords.setOn(on)
                         }))
+                        .accessibilityHint(VoiceSettingsCatalog.betterWordsHint)
+                        .help(VoiceSettingsCatalog.betterWordsHint)
                         .accessibilityIdentifier("voice.settings.better-words")
                 }
                 ValueRow(title: VoiceSettingsCatalog.wordFixesTitle, value: VoiceSettingsCatalog.wordFixesValue(wordFixes)) {
@@ -357,13 +364,16 @@ struct VoiceConversationPage: View {
                     .hqMenuPicker()
                     .accessibilityIdentifier("voice.settings.mic-button")
                 }
-                SwitchRow(title: VoiceSettingsCatalog.sendOnReleaseTitle, subtitle: VoiceSettingsCatalog.sendOnReleaseHint(mode: micButtonMode), isOn: Binding(
+                let sendHint = VoiceSettingsCatalog.sendOnReleaseHint(mode: micButtonMode)
+                SwitchRow(title: VoiceSettingsCatalog.sendOnReleaseTitle, isOn: Binding(
                     get: { sendOnRelease },
                     set: { on in
                         Haptics.play(.selection)
                         sendOnRelease = on
                         UserDefaults.standard.set(on, forKey: MemoController.sendOnReleaseKey)
                     }))
+                    .accessibilityHint(sendHint)
+                    .help(sendHint)
                     .accessibilityIdentifier("voice.settings.send-on-release")
             } header: { HQSectionLabel {
                 Text("Microphone")
@@ -372,12 +382,16 @@ struct VoiceConversationPage: View {
                     .accessibilityIdentifier("voice.settings.memo-note")
             } }
             Section {
-                VoiceHintRow(title: "Voice Diagnostics", hint: VoiceSettingsCatalog.diagnosticsHint) {
+                ValueRow(title: "Voice Diagnostics", value: nil) {
                     VoiceSettingsScreens.openDiagnostics(router: router)
                 }
+                .accessibilityHint(VoiceSettingsCatalog.diagnosticsHint)
+                .help(VoiceSettingsCatalog.diagnosticsHint)
                 .accessibilityIdentifier("voice.settings.diagnostics")
             } header: { HQSectionLabel {
                 Text("Diagnostics")
+            } } footer: { HQSectionFooter {
+                Text(VoiceSettingsCatalog.diagnosticsHint)
             } }
         }.hqMacSettingsRowInsets() }
         .settingsList().hqMacSettingsRows()
@@ -555,8 +569,8 @@ struct VoiceGatewayFields: View {
                     .accessibilityIdentifier("voice.settings.empty")
                 }
             }
-            // UX study #48: one inset list in a few sections (the provider and its fields together), not a card per
-            // field. A switch says what it does on its second line; another field's description ends its section.
+            // UX study #48 + row uniformity: grouped inset sections with uniform 1-line rows; field descriptions live in
+            // the section footer, accessibility hints, and Mac tooltips instead of inflating toggle rows to 3–4 lines.
             let sections = VoiceSettingsCatalog.sections(fields, key: \.key, closesSection: Self.hasFooter)
             ForEach(sections, id: \.first?.key) { section in
                 Section {
@@ -564,7 +578,8 @@ struct VoiceGatewayFields: View {
                 } header: {
                     if let firstHeader, section.first?.key == sections.first?.first?.key { HQSectionLabel { Text(firstHeader) } }
                 } footer: { HQSectionFooter {
-                    if let last = section.last, Self.hasFooter(last), let description = last.description { Text(description) }
+                    let notes = section.compactMap(\.description).filter { !$0.isEmpty }
+                    if !notes.isEmpty { Text(notes.joined(separator: " ")) }
                 } }
             }
         }
@@ -581,7 +596,9 @@ struct VoiceGatewayFields: View {
             }
             .accessibilityIdentifier("config-field.\(field.key)")
         } else {
-            ConfigFieldRow(field: field, store: store, router: router, subtitle: field.control == .toggle ? field.description : nil)
+            ConfigFieldRow(field: field, store: store, router: router, subtitle: nil)
+                .accessibilityHint(field.description ?? "")
+                .help(field.description ?? "")
         }
     }
 }

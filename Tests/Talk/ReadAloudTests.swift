@@ -177,7 +177,7 @@ struct ReadAloudTests {
         ctx.streaming = true
         tiles = MessageMenuModel.tiles(.reply, ctx)
         #expect(tiles[1].disabled)
-        #expect(tiles[1].subtitle == "Still Replying")
+        #expect(tiles[1].subtitle == nil)
         // Never on your own bubbles.
         #expect(!MessageMenuModel.tiles(.you, ctx).contains { $0.id == .readAloud })
         #expect(MessageMenuItemID.readAloud.rawValue == "readAloud")

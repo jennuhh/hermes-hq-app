@@ -880,7 +880,6 @@ final class TalkEndToEndTests: XCTestCase {
         let dictate = app.buttons["voice.options.dictate"]
         XCTAssertTrue(dictate.exists)
         XCTAssertFalse(dictate.isEnabled, "Dictate with Hermes waits")
-        XCTAssertTrue(labelled(app, "Speech to Text is off", contains: true).exists, "and says why")
         shot(app, "E13-dictate-off")
     }
 }

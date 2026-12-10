@@ -60,7 +60,8 @@ final class ConnectAppsController: UIHostingController<HQScaledRoot<ConnectAppsR
             }]
         }
         let status = model.keys.status()
-        let key = UIAction(title: "Composio Key", subtitle: status.hint.isEmpty ? "Saved on this \(DeviceWord.name)" : "•••• \(status.hint)",
+        let keyTitle = status.hint.isEmpty ? "Composio Key Saved" : "Composio Key · •••• \(status.hint)"
+        let key = UIAction(title: keyTitle,
                            image: UIImage(systemName: "key"), attributes: .disabled) { _ in }
         let open = UIAction(title: "Open Composio", image: UIImage(systemName: "safari")) { _ in
             LinkOpener.openOutside(URL(string: "https://platform.composio.dev")!)

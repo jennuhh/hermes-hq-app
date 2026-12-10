@@ -319,6 +319,7 @@ final class GroupInfoController: UIHostingController<HQScaledRoot<GroupInfoView>
 
 struct GroupInfoView: View {
     @Bindable var model: GroupInfoModel
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if let room = model.room {
@@ -550,12 +551,14 @@ struct GroupInfoView: View {
             HStack(spacing: dp(12)) {
                 HeadImage(raw: seat.head, profile: seat.name, size: dp(40))
                 VStack(alignment: .leading, spacing: dp(2)) {
-                    Text(seat.display).foregroundStyle(Color.hqLabel)
+                    Text(seat.display)
+                        .foregroundStyle(Color.hqLabel)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                     if let line {
                         Text(line)
                             .font(Font.hq(.subheadline))
                             .foregroundStyle(line == "Replying…" ? Color.hqTint : Color.hqLabel2)
-                            .lineLimit(2)
+                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                     }
                 }
                 Spacer(minLength: 0)

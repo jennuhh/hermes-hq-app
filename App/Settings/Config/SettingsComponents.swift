@@ -237,7 +237,8 @@ struct InfoRow: View {
     }
 }
 
-/// A row with a title, a value and a chevron that opens its editor. The title wraps; the value keeps one or two lines.
+/// A row with a title, a value and a chevron that opens its editor. Uniform 1-line at standard text sizes (title wins
+/// over value, matching `NavRow`); stacks cleanly at accessibility text sizes.
 struct ValueRow: View {
     var title: String
     var value: String?
@@ -246,25 +247,36 @@ struct ValueRow: View {
     /// Gateway page's Name row has none (Mac polish #96).
     var opensPrompt = false
     var action: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .center, spacing: dp(12)) {
-                if let systemImage {
-                    // [mac] Stress test 2026-10-28 #58: the icon column every Settings row uses (Mixture of Agents'
-                    // wide glyph sat off it). Owner 2026-11-01: on the iPhone too, the root's tiles, not blue glyphs.
-                    SettingsRowLabel(title: title, systemImage: systemImage).fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text(title).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
+            let hasValue = value.map { !$0.isEmpty } ?? false
+            let stacked = typeSize.isAccessibilitySize && hasValue
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(4))) : AnyLayout(HStackLayout(spacing: 0))
+            layout {
+                Group {
+                    if let systemImage {
+                        // [mac] Stress test 2026-10-28 #58: the icon column every Settings row uses (Mixture of Agents'
+                        // wide glyph sat off it). Owner 2026-11-01: on the iPhone too, the root's tiles, not blue glyphs.
+                        SettingsRowLabel(title: title, systemImage: systemImage)
+                    } else {
+                        Text(title).foregroundStyle(Color.hqLabel)
+                    }
                 }
-                Spacer(minLength: 12)
-                if let value, !value.isEmpty {
-                    Text(value)
-                        .foregroundStyle(Color.hqLabel2)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.trailing)
+                .lineLimit(stacked ? nil : 1)
+                .layoutPriority(1)
+                if !stacked { Spacer(minLength: 12) }
+                HStack(spacing: dp(4)) {
+                    if let value, !value.isEmpty {
+                        Text(value)
+                            .foregroundStyle(Color.hqLabel2)
+                            .lineLimit(stacked ? nil : 1)
+                            .truncationMode(.tail)
+                            .multilineTextAlignment(stacked ? .leading : .trailing)
+                    }
+                    if !(opensPrompt && DeviceWord.isMac) { SettingsChevron() }  // [mac] Stress test 2026-10-28 #51: no › on the Mac
                 }
-                if !(opensPrompt && DeviceWord.isMac) { SettingsChevron() }  // [mac] Stress test 2026-10-28 #51: no › on the Mac
             }
             .contentShape(Rectangle())
         }

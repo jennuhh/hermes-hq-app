@@ -34,13 +34,15 @@ struct ContextWindowView: View {
                 LoadingSection(text: "Loading settings…")
             } else {
                 Section {
-                    choice("Automatic", detail: own.map { "\(ContextWindow.label($0)), the model’s own" } ?? "The model’s own size",
+                    choice("Automatic",
+                           detail: own.map(ContextWindow.label) ?? "Model’s own",
+                           hint: own.map { "\(ContextWindow.label($0)), the model’s own" } ?? "The model’s own size",
                            selected: current == nil, id: "automatic") { set(nil) }
                     if gridded {
                         sizeGrid
                     } else {
                         ForEach(sizes, id: \.self) { size in
-                            choice(ContextWindow.label(size), detail: nil, selected: current == size, id: String(size)) { set(size) }
+                            choice(ContextWindow.label(size), detail: nil, hint: nil, selected: current == size, id: String(size)) { set(size) }
                         }
                     }
                     customRow
@@ -116,34 +118,58 @@ struct ContextWindowView: View {
     }
 
     /// One size: on the Mac a radio leads it, elsewhere a ✓ ends it (as every Settings choice list).
-    private func choice(_ title: String, detail: String?, selected: Bool, id: String, pick: @escaping () -> Void) -> some View {
-        Button {
+    /// Uniform 1-line at standard text sizes (Automatic's model window sits trailing before ✓); stacks at accessibility sizes.
+    private func choice(_ title: String, detail: String?, hint: String?, selected: Bool, id: String, pick: @escaping () -> Void) -> some View {
+        let stacked = typeSize.isAccessibilitySize && detail != nil
+        return Button {
             typing = false
             pick()
         } label: {
-            HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : 12) {
-                HQRadioMark(selected: selected)
-                VStack(alignment: .leading, spacing: dp(4)) {
-                    Text(title).foregroundStyle(Color.hqLabel)
-                        .font(Font.hq(.body))
-                    if let detail {
-                        Text(detail).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
-                            .fixedSize(horizontal: false, vertical: true)
+            if stacked {
+                HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : 12) {
+                    HQRadioMark(selected: selected)
+                    VStack(alignment: .leading, spacing: dp(4)) {
+                        Text(title).foregroundStyle(Color.hqLabel).font(Font.hq(.body))
+                        if let detail {
+                            Text(hint ?? detail).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
+                    Spacer(minLength: 0)
+                    HQCheckMark(selected: selected)
                 }
-                Spacer(minLength: 0)
-                HQCheckMark(selected: selected)
+                .hqRowPadding(4)
+                .frame(minHeight: DeviceWord.isMac ? nil : 44)
+                .contentShape(Rectangle())
+            } else {
+                HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : dp(8)) {
+                    HQRadioMark(selected: selected)
+                    Text(title)
+                        .foregroundStyle(Color.hqLabel)
+                        .font(Font.hq(.body))
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    Spacer(minLength: 12)
+                    if let detail {
+                        Text(detail)
+                            .foregroundStyle(Color.hqLabel2)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    HQCheckMark(selected: selected)
+                }
+                .frame(minHeight: DeviceWord.isMac ? nil : 44)
+                .contentShape(Rectangle())
             }
-            .hqRowPadding(detail == nil ? 0 : 4)
-            .frame(minHeight: DeviceWord.isMac ? nil : 44)
-            .contentShape(Rectangle())
         }
-        .modifier(OneLineRadio(oneLine: detail == nil))
+        .modifier(OneLineRadio(oneLine: !stacked))
         .hqRadioRow()
         .disabled(store.readOnly)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityHint(detail ?? "")
+        .accessibilityValue(detail ?? "")
+        .accessibilityHint(hint ?? detail ?? "")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("context-window.\(id)")
     }

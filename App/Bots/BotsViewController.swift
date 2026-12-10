@@ -1717,10 +1717,10 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         let choices = BotActivityFilter.allCases.map { choice in
             UIAction(title: choice.title, state: choice == activity ? .on : .off) { [weak self] _ in self?.setActivity(choice) }
         }
-        var items: [UIMenuElement] = [
-            UIMenu(title: "Activity", subtitle: activity.title, image: UIImage(systemName: "clock.arrow.circlepath"),
-                   options: .singleSelection, children: choices),
-        ]
+        let activityMenu = UIMenu(title: "Activity", image: UIImage(systemName: "clock.arrow.circlepath"),
+                                  options: .singleSelection, children: choices)
+        activityMenu.accessibilityValue = activity.title
+        var items: [UIMenuElement] = [activityMenu]
         if !isOpenClaw {
             items += arrangeMenus()
             items.append(chatsUnderMenu())   // [chats-under]
@@ -1730,7 +1730,9 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
                     action.accessibilityIdentifier = "filter.show.\(choice.rawValue)"
                     return action
                 }
-                items.insert(UIMenu(title: "Show", subtitle: kind.title, image: UIImage(systemName: "person.2"), options: .singleSelection, children: kinds), at: 0)
+                let showMenu = UIMenu(title: "Show", image: UIImage(systemName: "person.2"), options: .singleSelection, children: kinds)
+                showMenu.accessibilityValue = kind.title
+                items.insert(showMenu, at: 0)
             }
         }
         var tail: [UIMenuElement] = []
@@ -1779,8 +1781,10 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
                 action.accessibilityIdentifier = "filter.sort.\(choice.rawValue)"
                 return action
             }
-            items.append(UIMenu(title: "Sort By", subtitle: sortOrder.title, image: UIImage(systemName: "arrow.up.arrow.down"),
-                                options: .singleSelection, children: sorts))
+            let sortMenu = UIMenu(title: "Sort By", image: UIImage(systemName: "arrow.up.arrow.down"),
+                                  options: .singleSelection, children: sorts)
+            sortMenu.accessibilityValue = sortOrder.title
+            items.append(sortMenu)
         }
         // [bots-groupby] Group By › Sections, None (tester 2026-11-05).
         let groupings = BotGroupBy.allCases.map { choice in
@@ -1791,19 +1795,24 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
             action.accessibilityIdentifier = "filter.groupby.\(choice.rawValue)"
             return action
         }
-        items.append(UIMenu(title: "Group By", subtitle: groupBy.title, image: UIImage(systemName: "square.stack.3d.up"),
-                            options: .singleSelection, children: groupings))
+        let groupMenu = UIMenu(title: "Group By", image: UIImage(systemName: "square.stack.3d.up"),
+                               options: .singleSelection, children: groupings)
+        groupMenu.accessibilityValue = groupBy.title
+        items.append(groupMenu)
         // [pinned-rows] Pinned Bots › Faces, Rows (owner 2026-11-08).
         let looks = BotPinnedLook.allCases.map { choice in
-            let action = UIAction(title: choice.title, subtitle: choice.subtitle, state: choice == BotPinnedLook.saved ? .on : .off) { [weak self] _ in
+            let action = UIAction(title: choice.title, state: choice == BotPinnedLook.saved ? .on : .off) { [weak self] _ in
                 self?.setPinnedLook(choice)
                 changed()
             }
+            action.accessibilityHint = choice.subtitle
             action.accessibilityIdentifier = "filter.pinned.\(choice.rawValue)"
             return action
         }
-        items.append(UIMenu(title: "Pinned Bots", subtitle: BotPinnedLook.saved.title, image: UIImage(systemName: "pin"),
-                            options: .singleSelection, children: looks))
+        let pinnedMenu = UIMenu(title: "Pinned Bots", image: UIImage(systemName: "pin"),
+                                options: .singleSelection, children: looks)
+        pinnedMenu.accessibilityValue = BotPinnedLook.saved.title
+        items.append(pinnedMenu)
         return items
     }
 
@@ -1825,7 +1834,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         }
         let menu = UIMenu(title: "Chats Under Bots", image: UIImage(systemName: "bubble.left.and.bubble.right"),
                           children: UIMenuBuilderResult.elements(nodes))
-        menu.subtitle = all.summary
+        menu.accessibilityValue = all.summary
         return menu
     }
 
