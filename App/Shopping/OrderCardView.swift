@@ -20,6 +20,8 @@ nonisolated struct OrderCardGeometry: @unchecked Sendable {
     /// Tappable line items (multi-product or URL-backed order items) in row coordinates.
     var items: [ItemHit] = []
     var payTitle: String
+    /// [shopping] What VoiceOver reads for Pay when its title leaves the total out ("Approve $300.00 in Link").
+    var payLabel: String? = nil
     var font: UIFont
     var stacked: Bool
     var isShopPay: Bool = false
@@ -34,9 +36,20 @@ nonisolated enum OrderCardLayout {
 
     static func title(_ o: ShoppingCards.Order) -> String { "Order at \(o.store)" }
     static func payTitle(_ o: ShoppingCards.Order) -> String {
+        // [shopping] With an approval page the button is where you approve: "Approve in Link" (the total is above it).
+        if o.approveURL != nil { return o.approveService.map { "Approve in \($0)" } ?? "Approve" }
         let total = ShoppingCards.totalText(o)
         return o.isShopPay ? "Shop Pay \(total)" : "Pay \(total)"
     }
+
+    /// VoiceOver's words for Pay when they differ from its title: "Approve $300.00 in Link".
+    static func payLabel(_ o: ShoppingCards.Order) -> String? {
+        guard o.approveURL != nil else { return nil }
+        return "Approve \(ShoppingCards.totalText(o))" + (o.approveService.map { " in \($0)" } ?? "")
+    }
+
+    /// Shop Pay's purple only when the button pays there (an Approve opens another service's page).
+    static func wearsShopPay(_ o: ShoppingCards.Order) -> Bool { o.isShopPay && o.approveURL == nil }
 
     /// "−$5.00" for a discount, "$10.40" for a charge, "Free" for nothing.
     static func amount(_ value: Double, _ currency: String) -> String {
@@ -185,6 +198,7 @@ nonisolated enum OrderCardLayout {
             texts.append(PromptPlacedText(text: s, frame: CGRect(x: x + mark + 6, y: y + (first - lineH) / 2, width: s.size.width, height: s.size.height)))
             let approved = card.state == .approved
             let glyph = switch card.state {
+            case .approved where o.approveURL != nil: "arrow.up.forward.circle.fill"   // under way at the service
             case .approved: "checkmark.circle.fill"
             case .replaced: "arrow.triangle.2.circlepath.circle"
             case .expired: "clock"
@@ -197,7 +211,7 @@ nonisolated enum OrderCardLayout {
         } else {
             let order: [ShoppingCards.OrderAnswer] = [.cancel, .pay]
             let h = max(44, ceil(font.lineHeight) + MacIdiom.pt(16))
-            let shopPayIconAllowance: CGFloat = o.isShopPay ? 22 : 0
+            let shopPayIconAllowance: CGFloat = wearsShopPay(o) ? 22 : 0
             let widths = [
                 ceil((title(for: .cancel, pay: pay) as NSString).size(withAttributes: [.font: font]).width) + dp(32),
                 ceil((pay as NSString).size(withAttributes: [.font: font]).width) + dp(32) + shopPayIconAllowance,
@@ -222,8 +236,8 @@ nonisolated enum OrderCardLayout {
         }
         let cardFrame = CGRect(x: side, y: top, width: cardW, height: ceil(y + padV - top))
         let layout = PromptRowLayout(cardFrame: cardFrame, texts: texts, approval: nil, symbols: symbols, rules: rules,
-                                     shopping: .order(OrderCardGeometry(buttons: placed, items: itemHits, payTitle: pay, font: font, stacked: stacked,
-                                                                        isShopPay: o.isShopPay, enabled: !card.running)),
+                                     shopping: .order(OrderCardGeometry(buttons: placed, items: itemHits, payTitle: pay, payLabel: payLabel(o), font: font,
+                                                                        stacked: stacked, isShopPay: wearsShopPay(o), enabled: !card.running)),
                                      accessibility: spoken.joined(separator: ". "))
         return RowLayout(height: ceil(cardFrame.maxY + dp(6)), content: .prompt(layout))
     }
@@ -255,6 +269,7 @@ final class OrderCardButtons: UIView {
             button.isHidden = false
             button.frame = frame
             button.configuration = config(kind, title: OrderCardLayout.title(for: kind, pay: g.payTitle), font: g.font, isShopPay: g.isShopPay)
+            button.accessibilityLabel = kind == .pay ? g.payLabel : nil
             button.isEnabled = g.enabled
             shown.insert(kind)
             actionButtons.append(button)

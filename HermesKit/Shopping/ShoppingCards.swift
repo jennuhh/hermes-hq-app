@@ -117,6 +117,12 @@ nonisolated enum ShoppingCards {
         var payWith: String
         var arrives: String
         var note: String
+        /// [shopping] A payment service's page where you approve this payment (a Stripe Link spend request), from
+        /// `approve_url` (add-on 0.9.98): the card's Pay becomes Approve in Link, which opens it. Not part of the id.
+        var approveURL: URL? = nil
+
+        /// "Link", "PayPal", or nil for a page of another service.
+        var approveService: String? { approveURL.flatMap(PaymentApproval.service) }
 
         /// True when checkout runs through Shop Pay (e.g. `"Shop Pay · Visa ····4242"` or `"Shop Pay"`).
         var isShopPay: Bool {
@@ -221,7 +227,15 @@ nonisolated enum ShoppingCards {
         return Order(id: orderId(store: store, total: total, currency: code, items: kept), store: cut(store, 60),
                      site: https(trimmed(o["site"])), items: kept, charges: Array(charges.prefix(maxCharges)), total: total,
                      currency: code, shipName: text(ship["name"], 80), shipAddress: text(ship["address"], 200),
-                     payWith: text(o["pay_with"] ?? o["payWith"], 60), arrives: text(o["arrives"], 60), note: text(o["note"], 160))
+                     payWith: text(o["pay_with"] ?? o["payWith"], 60), arrives: text(o["arrives"], 60), note: text(o["note"], 160),
+                     approveURL: approvalPage(trimmed(o["approve_url"] ?? o["approveUrl"])))
+    }
+
+    /// An `approve_url` the card may open: a public https page (the guard every card link passes) with nothing a
+    /// link can't carry; anything else is left out and the card keeps a plain Pay.
+    static func approvalPage(_ text: String) -> URL? {
+        guard !text.contains(where: \.isWhitespace) else { return nil }
+        return https(text)
     }
 
     /// Every product shown by `show_products` across `messages` (newest last).
@@ -537,11 +551,20 @@ nonisolated enum ShoppingCards {
         }
     }
 
-    /// What Pay sends.
+    /// What Pay sends. With an approval page it is Approve's words: the same answer (the add-on lifts the pay block
+    /// on it), but the bot is told the approval is under way at the service, not to pay.
     static func payMessage(_ o: Order) -> String {
-        "[Hermes HQ order \(o.id): pay]\nPlace this order now: \(o.store), total \(totalText(o, locale: messageLocale)). "
-            + "Pay exactly this total. If the total on the page is different now, stop and show me a new order card."
+        let total = totalText(o, locale: messageLocale)
+        guard o.approveURL != nil else {
+            return "[Hermes HQ order \(o.id): pay]\nPlace this order now: \(o.store), total \(total). "
+                + "Pay exactly this total. If the total on the page is different now, stop and show me a new order card."
+        }
+        let at = o.approveService.map { " in \($0)" } ?? ""
+        return "[Hermes HQ order \(o.id): pay]\n\(approveLead)\(at): \(o.store), total \(total). "
+            + "I'm approving it\(at.isEmpty ? " now" : at + " now"). Once it says approved, place the order at exactly this total."
     }
+
+    private static let approveLead = "Approve this order"
 
     /// What Cancel sends.
     static func cancelMessage(_ o: Order) -> String {
@@ -584,6 +607,21 @@ nonisolated enum ShoppingCards {
         if let found = orderAnswer(in: text) {
             guard found.answer == .pay else { return "Cancel order" }
             let line = secondLine(text)
+            if line.hasPrefix(approveLead) {
+                // "Approve this order in Link: Example Outfitters, total $300.00. …" → "Approve in Link · $300.00".
+                var words = "Approve"
+                let rest = line.dropFirst(approveLead.count)
+                if rest.hasPrefix(" in "), let colon = rest.firstIndex(of: ":") {
+                    let service = rest[rest.index(rest.startIndex, offsetBy: 4)..<colon].trimmingCharacters(in: .whitespaces)
+                    if !service.isEmpty { words += " in \(service)" }
+                }
+                if let at = line.range(of: ", total ", options: .backwards) {
+                    let tail = line[at.upperBound...]
+                    let total = tail.range(of: ". ").map { String(tail[..<$0.lowerBound]) } ?? String(tail)
+                    if !total.isEmpty { words += " · \(total)" }
+                }
+                return words
+            }
             if let at = line.range(of: ", total ", options: .backwards) {
                 let rest = line[at.upperBound...]
                 let total = rest.range(of: ". Pay exactly").map { String(rest[..<$0.lowerBound]) } ?? String(rest)
@@ -705,6 +743,7 @@ nonisolated enum ShoppingCards {
     static func status(_ state: OrderState, _ o: Order, locale: Locale = .current, display: Bool = false) -> String? {
         switch state {
         case .waiting: nil
+        case .approved where o.approveURL != nil: "Approving " + (o.approveService.map { "in \($0)" } ?? "on the payment page")
         case .approved: "You approved \(totalText(o, locale: locale, display: display))"
         case .cancelled: "Cancelled. Nothing was charged."
         case .replaced: "A newer order replaced this one"
@@ -727,5 +766,33 @@ nonisolated enum ShoppingCards {
         if asks.contains(.buy) { return "Asked to buy" }
         if asks.contains(.watchStock) || asks.contains(.watchPrice) { return "Watching" }
         return nil
+    }
+}
+
+/// [shopping] A payment service's page where you approve a payment: the order card's `approve_url` (its button
+/// names the service) and, when a bot pastes one anyway, a raw approval link in a reply (it reads as one button).
+nonisolated enum PaymentApproval {
+    /// The service an approval page belongs to, by its host: link.com → "Link", paypal.com → "PayPal"; nil otherwise.
+    static func service(_ url: URL) -> String? {
+        guard var host = url.host?.lowercased() else { return nil }
+        while host.hasSuffix(".") { host.removeLast() }
+        func under(_ domain: String) -> Bool { host == domain || host.hasSuffix("." + domain) }
+        if under("link.com") { return "Link" }
+        if under("paypal.com") { return "PayPal" }
+        return nil
+    }
+
+    /// The words a raw approval link a bot pasted reads as ("Approve in Link"); nil for any other link. Only a Link
+    /// spend request's page for now (https://app.link.com/activity/approve/…).
+    static func linkTitle(_ url: URL) -> String? {
+        guard url.scheme?.lowercased() == "https", url.host?.lowercased() == "app.link.com", url.user == nil,
+              url.path.hasPrefix("/activity/approve/"), url.path.count > "/activity/approve/".count else { return nil }
+        return "Approve in Link"
+    }
+
+    /// `linkTitle` for a written address.
+    static func linkTitle(_ text: String) -> String? {
+        guard text.count <= 2048, !text.contains(where: \.isWhitespace), let url = URL(string: text) else { return nil }
+        return linkTitle(url)
     }
 }

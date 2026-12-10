@@ -675,4 +675,131 @@ struct ShoppingCardsTests {
         #expect(!CardFollowUps.shouldSend("Cheaper, in navy", now: t.addingTimeInterval(0.4)))
         #expect(CardFollowUps.shouldSend("Cheaper, in navy", now: t.addingTimeInterval(1.5)))
     }
+
+    // MARK: Approve at a payment service (approve_url, add-on 0.9.98)
+
+    static let approvePage = "https://app.link.com/activity/approve/lsrq_test123"
+
+    func approveArgs(_ url: JSONValue? = .string(approvePage)) -> [String: JSONValue] {
+        var args = orderArgs
+        args["approve_url"] = url
+        return args
+    }
+
+    func approveOrder(_ url: String = approvePage) throws -> ShoppingCards.Order {
+        try #require(ShoppingCards.order(orderCall(approveArgs(.string(url)))))
+    }
+
+    @Test func anApprovePageIsReadAndNamesItsService() throws {
+        let o = try approveOrder()
+        #expect(o.approveURL?.absoluteString == Self.approvePage)
+        #expect(o.approveService == "Link")
+        // The add-on's id leaves approve_url out: the same order is the same card, with or without it.
+        let plain = try order()
+        #expect(o.id == "o-4a928c2e" && o.id == plain.id)
+        #expect(try approveOrder("https://www.paypal.com/checkoutnow?token=EC-0000").approveService == "PayPal")
+        #expect(try approveOrder("https://link.com/approve/x").approveService == "Link")
+        let other = try approveOrder("https://pay.example.com/approve/req_0123")
+        #expect(other.approveURL != nil && other.approveService == nil)
+        #expect(try approveOrder("https://link.com.example/approve/x").approveService == nil)
+    }
+
+    @Test(arguments: [JSONValue.string("http://app.link.com/activity/approve/lsrq_test123"), .string("javascript:alert(1)"),
+                      .string("https://app.link.com/activity/approve/lsrq test123"), .string("app.link.com/activity/approve/x"),
+                      .string("https://localhost/approve"), .string("https://192.168.1.20/approve"), .string(""), .number(42), nil])
+    func aBadApprovePageLeavesAPlainPay(_ value: JSONValue?) throws {
+        let o = try #require(ShoppingCards.order(orderCall(approveArgs(value))))
+        #expect(o.approveURL == nil)
+        #expect(OrderCardLayout.payTitle(o) == "Pay $140.39")
+        #expect(ShoppingCards.payMessage(o).contains("Place this order now"))
+    }
+
+    @Test func approveAnswersTheCardAsPay() throws {
+        let o = try approveOrder()
+        let text = ShoppingCards.payMessage(o)
+        #expect(text.hasPrefix("[Hermes HQ order o-4a928c2e: pay]\n"))
+        #expect(ShoppingCards.orderAnswer(in: text)?.id == o.id && ShoppingCards.orderAnswer(in: text)?.answer == .pay)
+        #expect(text == "[Hermes HQ order o-4a928c2e: pay]\nApprove this order in Link: Example Outfitters, total $140.39. "
+            + "I'm approving it in Link now. Once it says approved, place the order at exactly this total.")
+        #expect(!text.contains("Place this order now") && !text.contains("lsrq_"), "not told to pay first, and the link isn't repeated")
+        #expect(ShoppingCards.bubbleWords(text) == "Approve in Link · $140.39")
+        #expect(RosterPreview.cardBubbleWords(text) == "Approve in Link · $140.39")
+        let generic = ShoppingCards.payMessage(try approveOrder("https://pay.example.com/approve/req_0123"))
+        #expect(generic.hasPrefix("[Hermes HQ order o-4a928c2e: pay]\nApprove this order: Example Outfitters, total $140.39. I'm approving it now."))
+        #expect(ShoppingCards.bubbleWords(generic) == "Approve · $140.39")
+        #expect(ChatQueueCard.rowText(QueuedMessage(id: "q1", text: text, display: text)).text == "Approve in Link · $140.39")
+    }
+
+    @Test func anApprovedCardReadsApprovingFromTheChat() throws {
+        let o = try approveOrder()
+        let card = bot([orderCall(approveArgs())])
+        #expect(ShoppingCards.answers([card]).orderStates == ["o1": .waiting])
+        #expect(ShoppingCards.answers([card, you(ShoppingCards.payMessage(o))]).orderStates == ["o1": .approved])
+        #expect(ShoppingCards.answers([card], queued: [ShoppingCards.payMessage(o)]).orderStates == ["o1": .approved])
+        #expect(ShoppingCards.status(.approved, o) == "Approving in Link")
+        #expect(ShoppingCards.status(.approved, try approveOrder("https://pay.example.com/a/1")) == "Approving on the payment page")
+        // P5's rules are unchanged: an old card expires (no Approve on it), a newer one replaces it.
+        let old = ChatMessage(id: "m1", role: .assistant, parts: [.tool(orderCall(approveArgs()))], timestamp: Date(timeIntervalSinceNow: -2 * ShoppingCards.lapse), rowId: 1)
+        #expect(ShoppingCards.answers([old]).orderStates == ["o1": .expired])
+        #expect(ShoppingCards.status(.expired, o) == "Expired · Ask for a fresh total.")
+        let (_, settled) = try #require(orderRow([card, you(ShoppingCards.payMessage(o))]))
+        guard case .prompt(let s) = OrderCardLayout.make(settled, gap: 6, width: 402, category: .large).content,
+              case .order(let sg)? = s.shopping else { Issue.record("settled"); return }
+        #expect(sg.buttons.isEmpty)
+        #expect(s.accessibility.hasSuffix("Approving in Link"))
+        let expired = OrderCardRow(order: o, rowId: "r", messageId: "m1", state: .expired)
+        guard case .prompt(let e) = OrderCardLayout.make(expired, gap: 6, width: 402, category: .large).content,
+              case .order(let eg)? = e.shopping else { Issue.record("expired"); return }
+        #expect(eg.buttons.isEmpty)
+    }
+
+    @Test func approvesButtonNamesTheService() throws {
+        var args = approveArgs()
+        args["pay_with"] = .string("Shop Pay · Visa ending 4242")   // the approval page, not Shop Pay, is where it is paid
+        let (_, card) = try #require(orderRow([bot([orderCall(args)])]))
+        guard case .prompt(let layout) = OrderCardLayout.make(card, gap: 6, width: 402, category: .large).content,
+              case .order(let g)? = layout.shopping else { Issue.record("layout"); return }
+        #expect(g.buttons.map(\.0) == [.pay, .cancel])
+        #expect(g.payTitle == "Approve in Link")
+        #expect(g.payLabel == "Approve $140.39 in Link")
+        #expect(!g.isShopPay)
+        #expect(OrderCardLayout.payTitle(try approveOrder("https://www.paypal.com/x")) == "Approve in PayPal")
+        #expect(OrderCardLayout.payTitle(try approveOrder("https://pay.example.com/x")) == "Approve")
+        #expect(OrderCardLayout.payLabel(try order()) == nil)
+    }
+
+    // MARK: A raw approval link in a reply reads as one button
+
+    @Test func aRawApprovalLinkReadsApproveInLink() {
+        #expect(PaymentApproval.linkTitle(Self.approvePage) == "Approve in Link")
+        #expect(PaymentApproval.linkTitle("https://app.link.com/activity") == nil)
+        #expect(PaymentApproval.linkTitle("https://example.com/activity/approve/x") == nil)
+        #expect(PaymentApproval.linkTitle("http://app.link.com/activity/approve/x") == nil)
+        #expect(PaymentApproval.linkTitle("https://app.link.com/activity/approve/") == nil)
+        #expect(PaymentApproval.linkTitle("https://evil.example/app.link.com/activity/approve/x") == nil)
+        let style = ChatStyleCache.shared.style(for: .large)
+        // Alone on its paragraph: the chip (titled Approve in Link by LinkChipView), never the long address.
+        let alone = MarkdownRenderer.render("Ready to approve.\n\n\(Self.approvePage)", style: style, linkChips: true).blocks
+        #expect(alone.contains { if case .linkChip(let url) = $0 { return url.absoluteString == Self.approvePage } else { return false } })
+        // Inside a sentence or a list: the words, linked to the page; selecting them copies the address.
+        for markdown in ["Approve it here: \(Self.approvePage).", "- Approve: \(Self.approvePage)", "Approve: <\(Self.approvePage)>"] {
+            let drawn = MarkdownRenderer.render(markdown, style: style, linkChips: true).blocks.compactMap { block -> NSAttributedString? in
+                if case .text(let t) = block { return t } else { return nil }
+            }
+            let text = drawn.map(\.string).joined()
+            #expect(text.contains("Approve in Link") && !text.contains("lsrq_test123"), "\(markdown)")
+            let whole = drawn.first { $0.string.contains("Approve in Link") }
+            #expect(whole != nil)
+            if let whole {
+                let at = (whole.string as NSString).range(of: "Approve in Link")
+                #expect((whole.attribute(.chatLink, at: at.location, effectiveRange: nil) as? URL)?.absoluteString == Self.approvePage)
+                #expect(SelectionText.plain(whole, range: at) == Self.approvePage)
+            }
+        }
+        // Any other address stays as written; Copy copies the message's own words (the address).
+        let plain = MarkdownRenderer.render("See https://example.com/activity/approve/x now.", style: style).blocks
+        #expect(plain.contains { if case .text(let t) = $0 { return t.string.contains("https://example.com/activity/approve/x") } else { return false } })
+        #expect(MarkdownRenderer.render("Approve: \(Self.approvePage)", style: style).plainText.contains(Self.approvePage))
+        #expect(SpokenMarkdown.plain("Approve it here: \(Self.approvePage).") == "Approve it here: Approve in Link.")
+    }
 }

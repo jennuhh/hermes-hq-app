@@ -79,8 +79,13 @@ extension ChatViewController {
         AppLog.trace("shopping", "order \(AppLog.tag(card.order.id)) \(answer.rawValue) \(logTag)")
         Haptics.play(answer == .pay ? .success : .selection)
         let text = answer == .pay ? ShoppingCards.payMessage(card.order) : ShoppingCards.cancelMessage(card.order)
-        sendFromCard(text, display: text)
+        let sent = sendFromCard(text, display: text)
         rebuildMessage(card.messageId)
+        // [shopping] Approve: the answer is out (Pay's, so the bot waits for the approval), then the service's page
+        // opens: its own app when it is installed (a universal link), the browser otherwise.
+        if answer == .pay, sent, let page = card.order.approveURL {
+            UIApplication.shared.open(page)
+        }
     }
 
     func orderCard(_ card: OrderCardRow, openedItem index: Int) {

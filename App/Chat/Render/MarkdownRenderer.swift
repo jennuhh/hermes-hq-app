@@ -1018,6 +1018,11 @@ nonisolated private struct BlockBuilder {
             if let dest = l.destination, dest.hasPrefix("#media:"), let ref = MarkdownMedia.ref(destination: dest, title: l.plainText, image: false) {
                 // [attachments] the glyph says what it is: "File: data.csv" reads "data.csv"
                 out.append(styled(MarkdownMedia.inlineTitle(l.plainText, ref: ref), c))
+            } else if let dest = l.destination, l.plainText == dest, let words = PaymentApproval.linkTitle(dest) {
+                // [shopping] An approval link written as its own words (`<https://…>`) reads as a bare one does.
+                var attrs = attributes(c)
+                attrs[.chatCopy] = dest
+                out.append(NSAttributedString(string: words, attributes: attrs))
             } else {
                 for child in l.children { inline(child, c, into: out) }
             }
@@ -1063,7 +1068,15 @@ nonisolated private struct BlockBuilder {
             let s = ns.substring(with: NSRange(location: m.range.location, length: length))
             var c = ctx
             c.link = URL(string: s)
-            out.append(styled(s, c))
+            if let words = PaymentApproval.linkTitle(s) {
+                // [shopping] A payment approval link inside a sentence or a list reads as what it does ("Approve in
+                // Link"), not a long address; selecting it copies the address, and a tap opens it as any link.
+                var attrs = attributes(c)
+                attrs[.chatCopy] = s
+                out.append(NSAttributedString(string: words, attributes: attrs))
+            } else {
+                out.append(styled(s, c))
+            }
             cursor = m.range.location + length
         }
         if cursor < ns.length { out.append(styled(ns.substring(from: cursor), ctx)) }

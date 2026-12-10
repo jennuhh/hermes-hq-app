@@ -232,7 +232,7 @@ nonisolated enum SpokenMarkdown {
     /// as a link chip, which VoiceOver reads as its own element, so by default the words leave it out.
     static func plain(_ markdown: String, keepsLoneLinks: Bool = false) -> String {
         // [transcript] F17: "Formula: " + its source; code blocks and tables read as their summaries (§1.1).
-        let markdown = summarizingBlocks(MathText.spoken(keepsLoneLinks ? markdown : withoutLoneLinks(markdown)))
+        let markdown = approvalLinks(summarizingBlocks(MathText.spoken(keepsLoneLinks ? markdown : withoutLoneLinks(markdown))))
         guard markdown.contains(where: { "*_`#[>~|-".contains($0) }) else { return markdown }
         var text = fence.replace(markdown, with: "")
         text = image.replace(text, with: "$1")
@@ -254,6 +254,21 @@ nonisolated enum SpokenMarkdown {
             }.joined(separator: "\n")
         }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// [shopping] A payment approval link the reply draws as "Approve in Link" is read that way too.
+    private static let webAddress = TRx(#"https://[^\s<>"'`*)\]]+"#)
+    static func approvalLinks(_ text: String) -> String {
+        guard text.contains("link.com/activity/approve/") else { return text }
+        let ns = text as NSString
+        var out = text
+        for m in webAddress.re.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed() {
+            var address = ns.substring(with: m.range)
+            while let last = address.last, ".,;:!?".contains(last) { address.removeLast() }
+            guard let words = PaymentApproval.linkTitle(address) else { continue }
+            out = (out as NSString).replacingCharacters(in: NSRange(location: m.range.location, length: (address as NSString).length), with: words)
+        }
+        return out
     }
 
     /// The characters of a code block read after its summary.
