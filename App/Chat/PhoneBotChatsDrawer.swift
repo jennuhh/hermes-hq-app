@@ -861,11 +861,12 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
     private let glass = UIVisualEffectView()
     private let veil = UIView()
     private let leadingEdgeLine = UIView()
-    /// Floats over the top of the list; the list scrolls under it behind a soft top dissolve.
+    /// Floats over the top of the list; mirrors HQ's chat bar (`[✕]` · centered glass pill · `[✎]`).
     private let header = UIView()
     private var headerTopConstraint: NSLayoutConstraint?
-    private let closeButton = DrawerHitButton(type: .system)
-    private let headView = HeadView(side: 36)
+    private let closeButton = SheetCloseButton(.close, action: nil)
+    private let titlePill = UIVisualEffectView()
+    private let headView = HeadView(side: 28)
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
     private let newChatButton = DrawerHitButton(type: .system)
@@ -946,44 +947,44 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         leadingEdgeLine.isUserInteractionEnabled = false
         panelView.addSubview(leadingEdgeLine)
 
-        // Header: circular back-to-chat button, bot face, name + chat count, and a round New Chat button.
-        var closeConfig = UIButton.Configuration.filled()
-        closeConfig.image = UIImage(systemName: isRTL ? "chevron.forward" : "chevron.backward",
-                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold))
-        closeConfig.cornerStyle = .capsule
-        closeConfig.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
-        closeButton.configuration = closeConfig
-        closeButton.accessibilityLabel = "Back to Chat"
+        // Header: mirrors HQ's chat bar — native Liquid Glass ✕ disc on the left, centered 44 pt glass pill with the
+        // bot face + count in the middle, and a matching 44 pt Liquid Glass New Chat disc on the right.
         closeButton.accessibilityIdentifier = "bot-chats-drawer.close"
-        closeButton.addAction(UIAction { [weak self] _ in self?.drawer?.close(animated: true) }, for: .touchUpInside)
+        closeButton.addAction(UIAction { [weak self] _ in self?.drawer?.close(animated: true) }, for: .primaryActionTriggered)
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         closeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
+        DesktopLayout.keepOwnLook(titlePill)
+        titlePill.cornerConfiguration = .capsule()
+        titlePill.minimumContentSizeCategory = SheetCloseDisc.smallest
+        titlePill.maximumContentSizeCategory = SheetCloseDisc.largest
+        titlePill.translatesAutoresizingMaskIntoConstraints = false
+
         headView.translatesAutoresizingMaskIntoConstraints = false
         headView.isAccessibilityElement = false
-        titleLabel.font = HQFont.preferred(.title3).pagesWeight(.semibold)
+        titleLabel.font = HQFont.preferred(.subheadline).pagesWeight(.semibold)
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.numberOfLines = 1
+        titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.accessibilityTraits = .header
 
-        subtitleLabel.font = HQFont.preferred(.subheadline)
+        subtitleLabel.font = HQFont.preferred(.caption2)
         subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.numberOfLines = 1
+        subtitleLabel.lineBreakMode = .byTruncatingTail
 
         let textStack = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
         textStack.axis = .vertical
-        textStack.spacing = 1
+        textStack.spacing = 0.5
         textStack.translatesAutoresizingMaskIntoConstraints = false
+        titlePill.contentView.addSubview(headView)
+        titlePill.contentView.addSubview(textStack)
 
-        var buttonConfig = UIButton.Configuration.tinted()
-        buttonConfig.image = UIImage(systemName: "square.and.pencil",
-                                     withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium))
-        buttonConfig.cornerStyle = .capsule
-        buttonConfig.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
-        newChatButton.configuration = buttonConfig
         newChatButton.accessibilityLabel = "New Chat"
         newChatButton.accessibilityIdentifier = "bot-chats-drawer.new"
-        newChatButton.addAction(UIAction { [weak self] _ in self?.drawer?.startNewChat() }, for: .touchUpInside)
+        newChatButton.minimumContentSizeCategory = SheetCloseDisc.smallest
+        newChatButton.maximumContentSizeCategory = SheetCloseDisc.largest
+        newChatButton.addAction(UIAction { [weak self] _ in self?.drawer?.startNewChat() }, for: .primaryActionTriggered)
         newChatButton.translatesAutoresizingMaskIntoConstraints = false
         newChatButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -1015,42 +1016,50 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         header.translatesAutoresizingMaskIntoConstraints = false
         header.backgroundColor = .clear
         header.addSubview(closeButton)
-        header.addSubview(headView)
-        header.addSubview(textStack)
+        header.addSubview(titlePill)
         header.addSubview(newChatButton)
         panelView.addSubview(header)
 
         let reserve = BotChatsDrawerRules.overscrollReserve
         let contentLeading: CGFloat = isRTL ? reserve : 0
         let contentTrailing: CGFloat = isRTL ? 0 : -reserve
-        let topConstraint = textStack.topAnchor.constraint(equalTo: header.topAnchor, constant: safeAreaInsets.top + 8)
+        let topConstraint = titlePill.topAnchor.constraint(equalTo: header.topAnchor, constant: safeAreaInsets.top + 6)
         headerTopConstraint = topConstraint
+        let pillCenterX = titlePill.centerXAnchor.constraint(equalTo: header.centerXAnchor)
+        pillCenterX.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: panelView.topAnchor),
             header.leadingAnchor.constraint(equalTo: panelView.leadingAnchor, constant: contentLeading),
             header.trailingAnchor.constraint(equalTo: panelView.trailingAnchor, constant: contentTrailing),
 
-            closeButton.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 16),
-            closeButton.centerYAnchor.constraint(equalTo: textStack.centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: 38),
-            closeButton.heightAnchor.constraint(equalToConstant: 38),
+            closeButton.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: SheetCloseDisc.inset),
+            closeButton.centerYAnchor.constraint(equalTo: titlePill.centerYAnchor),
+            closeButton.widthAnchor.constraint(equalToConstant: SheetCloseDisc.side),
+            closeButton.heightAnchor.constraint(equalToConstant: SheetCloseDisc.side),
 
-            headView.leadingAnchor.constraint(equalTo: closeButton.trailingAnchor, constant: 10),
-            headView.centerYAnchor.constraint(equalTo: textStack.centerYAnchor),
-            headView.widthAnchor.constraint(equalToConstant: 36),
-            headView.heightAnchor.constraint(equalToConstant: 36),
-
-            textStack.leadingAnchor.constraint(equalTo: headView.trailingAnchor, constant: 10),
             topConstraint,
-            textStack.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -10),
-            textStack.trailingAnchor.constraint(lessThanOrEqualTo: newChatButton.leadingAnchor, constant: -10),
-            textStack.heightAnchor.constraint(greaterThanOrEqualToConstant: 38),
+            pillCenterX,
+            titlePill.leadingAnchor.constraint(greaterThanOrEqualTo: closeButton.trailingAnchor, constant: 10),
+            titlePill.trailingAnchor.constraint(lessThanOrEqualTo: newChatButton.leadingAnchor, constant: -10),
+            titlePill.heightAnchor.constraint(greaterThanOrEqualToConstant: SheetCloseDisc.side),
+            titlePill.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -10),
 
-            newChatButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -16),
-            newChatButton.centerYAnchor.constraint(equalTo: textStack.centerYAnchor),
-            newChatButton.widthAnchor.constraint(equalToConstant: 38),
-            newChatButton.heightAnchor.constraint(equalToConstant: 38),
+            headView.leadingAnchor.constraint(equalTo: titlePill.contentView.leadingAnchor, constant: 10),
+            headView.centerYAnchor.constraint(equalTo: titlePill.contentView.centerYAnchor),
+            headView.widthAnchor.constraint(equalToConstant: 28),
+            headView.heightAnchor.constraint(equalToConstant: 28),
+
+            textStack.leadingAnchor.constraint(equalTo: headView.trailingAnchor, constant: 8),
+            textStack.trailingAnchor.constraint(equalTo: titlePill.contentView.trailingAnchor, constant: -16),
+            textStack.centerYAnchor.constraint(equalTo: titlePill.contentView.centerYAnchor),
+            textStack.topAnchor.constraint(greaterThanOrEqualTo: titlePill.contentView.topAnchor, constant: 5),
+            textStack.bottomAnchor.constraint(lessThanOrEqualTo: titlePill.contentView.bottomAnchor, constant: -5),
+
+            newChatButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -SheetCloseDisc.inset),
+            newChatButton.centerYAnchor.constraint(equalTo: titlePill.centerYAnchor),
+            newChatButton.widthAnchor.constraint(equalToConstant: SheetCloseDisc.side),
+            newChatButton.heightAnchor.constraint(equalToConstant: SheetCloseDisc.side),
 
             listClip.topAnchor.constraint(equalTo: panelView.topAnchor),
             listClip.leadingAnchor.constraint(equalTo: panelView.leadingAnchor, constant: contentLeading),
@@ -1088,16 +1097,28 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         leadingEdgeLine.backgroundColor = HQPalette.separator
         titleLabel.textColor = HQPalette.label
         subtitleLabel.textColor = HQPalette.label2
-        if var closeCfg = closeButton.configuration {
-            closeCfg.baseForegroundColor = HQPalette.label
-            closeCfg.baseBackgroundColor = HQPalette.label.withAlphaComponent(dark ? 0.12 : 0.07)
-            closeButton.configuration = closeCfg
+        closeButton.restyle()
+
+        let glassHeader = !Theme.isDesktop && !Theme.solidChrome && seeThrough
+        titlePill.clipsToBounds = !glassHeader
+        if glassHeader {
+            if !(titlePill.effect is UIGlassEffect) { titlePill.effect = UIGlassEffect(style: .regular) }
+            titlePill.backgroundColor = .clear
+            titlePill.layer.borderWidth = 0
+        } else {
+            titlePill.effect = nil
+            titlePill.backgroundColor = Theme.isDesktop ? .clear : HQPalette.barSurface
+            titlePill.layer.borderWidth = Theme.isDesktop ? 0 : HQShape.pixel(traitCollection.displayScale)
+            titlePill.layer.borderColor = HQPalette.stroke.resolvedColor(with: traitCollection).cgColor
         }
-        if var cfg = newChatButton.configuration {
-            cfg.baseForegroundColor = HQPalette.tint
-            cfg.baseBackgroundColor = HQPalette.tint
-            newChatButton.configuration = cfg
-        }
+
+        var composeConfig: UIButton.Configuration = Theme.isDesktop ? .plain() : .hqGlass()
+        composeConfig.image = UIImage(systemName: "square.and.pencil", withConfiguration: SheetCloseDisc.symbol)
+        composeConfig.baseForegroundColor = HQPalette.tint
+        composeConfig.cornerStyle = .capsule
+        composeConfig.contentInsets = .zero
+        if Theme.isDesktop { composeConfig.background.backgroundColor = .clear }
+        newChatButton.configuration = composeConfig
         setProgress(lastProgress)
         table.reloadData()
     }
@@ -1110,7 +1131,7 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
 
     private func syncHeaderTop() {
         let safeTop = max(safeAreaInsets.top, window?.safeAreaInsets.top ?? 0)
-        let target = safeTop + 8
+        let target = safeTop + 6
         if headerTopConstraint?.constant != target {
             headerTopConstraint?.constant = target
         }
