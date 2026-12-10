@@ -413,7 +413,12 @@ extension ChatMenus {
     /// message says so in the banner, and its send asks first, as Rewind to Here does (editing the latest loses nothing).
     private func beginEdit(_ messageId: String) {
         guard let screen, let message = session.messages.first(where: { $0.id == messageId }) else { return }
-        screen.cancelQueueEdit()  // [composer] a queued message's edit gives way (its draft comes back first)
+        // [composer] Any strip in progress gives way first (its draft comes back): a queued message's edit, a draft's
+        // edit, an ask's answer, whose Cancel clears what its card shows. [drafts] Not the busy-thread banner ("Use Main").
+        if let active = screen.composer.editBanner as? ComposerEditBanner,
+           active.accessibilityIdentifier != ComposerEditBanner.busyThreadIdentifier {
+            active.onCancel?()
+        }
         screen.replyQuote = nil   // Edit takes the banner from a reply
         let rawOriginal = ChatTranscript.messageText(message)
         let original = RosterPreview.cardBubbleWords(rawOriginal) ?? rawOriginal
@@ -537,6 +542,8 @@ extension ChatMenus {
 /// words need it at the largest text sizes (`ComposerView.editBannerHeight` measures it).
 final class ComposerEditBanner: UIView, ComposerFieldWatching {
     var onCancel: (() -> Void)?
+    /// [drafts] Leaving the chat with the strip up; nil is Cancel. A draft's edit keeps its words here.
+    var onLeave: (() -> Void)?
     /// [composer] A queued message's edit (spec 3x-composer §15.5) has Cancel and Save in words instead of ✕.
     var onSave: (() -> Void)?
     private var saveButton: UIButton?

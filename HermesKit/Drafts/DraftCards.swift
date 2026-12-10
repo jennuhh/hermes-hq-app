@@ -224,41 +224,28 @@ nonisolated enum DraftCards {
     /// [calm-chat] The row id of a draft call inside `message`, matching `PromptRows.draftRow`.
     static func rowId(messageId: String, callId: String) -> String { "\(messageId)|draft\(callId)" }
 
-    /// [calm-chat] Draft row ids superseded by a later draft to the same destination (`targetKey`), OR by a later
-    /// draft on the same app after an intervening human turn (e.g. a voice memo correcting the recipient). Only
-    /// waiting drafts are visually superseded (answered drafts keep their sent/skipped state).
+    /// [calm-chat] Draft row ids superseded by a later draft to the same destination (`targetKey`) in a later
+    /// assistant message (the bot revising itself). [drafts] Calls in one message never supersede each other (two
+    /// posts to one channel in a turn are both live), and a later draft to someone else on the same app leaves an
+    /// earlier one alone: a wrong-recipient card that stays live costs little, as it folds as unsent soon anyway.
+    /// Only waiting drafts are visually superseded (answered drafts keep their sent/skipped state).
     static func supersededRowIds(_ messages: [ChatMessage]) -> Set<String> {
-        var latestByTarget: [String: String] = [:]
-        var all: [(target: String, app: String, msgIndex: Int, rowId: String)] = []
-        var humanTurnsBefore: [Int] = Array(repeating: 0, count: messages.count)
-        var turns = 0
-        for (idx, message) in messages.enumerated() {
-            humanTurnsBefore[idx] = turns
-            if isNormalHumanTurn(message) { turns += 1 }
-            guard message.role == .assistant else { continue }
+        var latestByTarget: [String: (rowId: String, msgIndex: Int)] = [:]
+        var all: [(target: String, msgIndex: Int, rowId: String)] = []
+        for (idx, message) in messages.enumerated() where message.role == .assistant {
             for part in message.parts {
                 guard case .tool(let call) = part, call.name == tool, let draft = draft(call) else { continue }
                 let target = targetKey(draft)
-                let app = name(draft).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 let id = rowId(messageId: message.id, callId: call.id)
-                latestByTarget[target] = id
-                all.append((target, app, idx, id))
+                latestByTarget[target] = (id, idx)
+                all.append((target, idx, id))
             }
         }
         guard all.count > 1 else { return [] }
-        // Track the newest human-turn bucket seen for each app so a replacement draft on the same app after a
-        // correction turn supersedes an earlier wrong-recipient draft (without superseding sibling drafts sent in the same turn).
-        var latestAppTurn: [String: Int] = [:]
-        for entry in all where !entry.app.isEmpty {
-            latestAppTurn[entry.app] = max(latestAppTurn[entry.app] ?? -1, humanTurnsBefore[entry.msgIndex])
-        }
         var out = Set<String>()
         for entry in all {
-            if latestByTarget[entry.target] != entry.rowId {
-                out.insert(entry.rowId)
-            } else if !entry.app.isEmpty, let latest = latestAppTurn[entry.app], latest > humanTurnsBefore[entry.msgIndex] {
-                out.insert(entry.rowId)
-            }
+            guard let latest = latestByTarget[entry.target], latest.rowId != entry.rowId, latest.msgIndex != entry.msgIndex else { continue }
+            out.insert(entry.rowId)
         }
         return out
     }
@@ -301,7 +288,6 @@ nonisolated enum DraftCards {
     static func reach(from: Int, floor: Int, in messages: [ChatMessage]) -> Int {
         guard from > floor, from < messages.count else { return from }
         var targets = Set<String>()
-        var apps = Set<String>()
         var answeredIds = Set<String>()
         var sawHumanTurn = false
         for message in messages[from...] {
@@ -310,8 +296,6 @@ nonisolated enum DraftCards {
                 for part in message.parts {
                     guard case .tool(let call) = part, call.name == tool, let draft = draft(call) else { continue }
                     targets.insert(targetKey(draft))
-                    let app = name(draft).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                    if !app.isEmpty { apps.insert(app) }
                 }
             case .user:
                 if isNormalHumanTurn(message) { sawHumanTurn = true }
@@ -331,8 +315,7 @@ nonisolated enum DraftCards {
             if messages[i].role == .assistant {
                 for part in messages[i].parts {
                     guard case .tool(let call) = part, call.name == tool, let draft = draft(call) else { continue }
-                    let app = name(draft).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                    if sawHumanTurn || targets.contains(targetKey(draft)) || apps.contains(app) || answeredIds.contains(draft.id) {
+                    if sawHumanTurn || targets.contains(targetKey(draft)) || answeredIds.contains(draft.id) {
                         lowest = i
                         break
                     }
@@ -469,18 +452,31 @@ nonisolated enum DraftCards {
         }
     }
 
-    /// Every draft the chat's messages answer, by draft id (the newest answer wins).
+    /// [drafts] Every draft card the chat's messages answer, by the card's row id (`rowId`); the newest answer wins.
+    /// An id is made from a draft's words, so the same words drafted again (or redrafted with only a Cc added) share
+    /// it: an answer settles the newest card with its id drawn before the answer, never a card drawn after it.
     /// `queued`: answers of yours still waiting behind a running reply; they count too (they are newer).
-    static func answers(_ messages: [ChatMessage], queued: [String] = []) -> [String: Answer] {
+    static func answersByRow(_ messages: [ChatMessage], queued: [String] = []) -> [String: Answer] {
+        var newest: [String: String] = [:]   // draft id → the row id of the newest card with it so far
         var out: [String: Answer] = [:]
-        for message in messages where message.role == .user {
-            for part in message.parts {
-                guard case .text(let text) = part, let found = answer(in: text) else { continue }
-                out[found.id] = found.answer
+        for message in messages {
+            switch message.role {
+            case .assistant:
+                for part in message.parts {
+                    guard case .tool(let call) = part, call.name == tool, let draft = draft(call) else { continue }
+                    newest[draft.id] = rowId(messageId: message.id, callId: call.id)
+                }
+            case .user:
+                for part in message.parts {
+                    guard case .text(let text) = part, let found = answer(in: text), let row = newest[found.id] else { continue }
+                    out[row] = found.answer
+                }
+            case .system:
+                break
             }
         }
         for text in queued {
-            if let found = answer(in: text) { out[found.id] = found.answer }
+            if let found = answer(in: text), let row = newest[found.id] { out[row] = found.answer }
         }
         return out
     }

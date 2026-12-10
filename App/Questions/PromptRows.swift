@@ -1086,7 +1086,7 @@ nonisolated enum PromptLayout {
 
 /// What the chat screen hands the row builder about its draft cards (`ChatRowBuilder.Input.drafts`).
 nonisolated struct DraftRowsInput: Sendable, Equatable {
-    /// Draft id → your answer, read from the chat's own messages (`DraftCards.answers`).
+    /// Card row id → your answer, read from the chat's own messages (`DraftCards.answersByRow`).
     var answers: [String: DraftCards.Answer] = [:]
     /// Draft id → the words you changed it to, not sent yet.
     var edits: [String: String] = [:]
@@ -1117,6 +1117,9 @@ nonisolated struct DraftCardRow: Sendable, Equatable, Hashable {
 
     /// [calm-chat] Collapsed quiet one-line disclosure row (no heavy card chrome).
     var isQuietFolded: Bool { (state == .superseded || state == .skipped || state == .stale) && !expanded }
+    /// [drafts] Send, Edit and Don't Send still apply: waiting, or folded unsent (left, or a Don't Send taken back).
+    /// Only a revised draft is read-only.
+    var sendable: Bool { state == .waiting || state == .stale || state == .skipped }
 }
 
 nonisolated struct DraftCardLayout: @unchecked Sendable {
@@ -1152,8 +1155,9 @@ nonisolated struct DraftCardLayout: @unchecked Sendable {
 nonisolated extension PromptRows {
     /// The card shows this many lines of a draft until Show All.
     static let draftClampLines = 14
-    /// The preview of the conversation a draft answers: this many lines of words, over at most this many messages.
-    static let threadPreviewLines = 6, threadPreviewMessages = 4
+    /// [drafts] The preview of the conversation a draft answers: its newest message, this many lines of it (the
+    /// sheet holds the rest), so the draft itself leads the card.
+    static let threadPreviewLines = 2
 
     /// A `draft_message` tool part's row; nil when the call can't be read as a draft (it draws as the step it is).
     static func draftRow(_ call: ToolCall, message: ChatMessage, input: ChatRowBuilder.Input) -> ChatRow? {
@@ -1161,7 +1165,7 @@ nonisolated extension PromptRows {
         let id = DraftCards.rowId(messageId: message.id, callId: call.id)
         var card = DraftCardRow(draft: draft, rowId: id, messageId: message.id, body: draft.body, edited: false, state: .waiting,
                                 editing: input.drafts.editing == draft.id, expanded: input.expanded.contains(id))
-        switch input.drafts.answers[draft.id] {
+        switch input.drafts.answers[id] {   // [drafts] by card, not draft id: the same words drafted again start fresh
         case .send(let body):
             card.state = .sent
             if let body { card.body = body }
@@ -1174,12 +1178,11 @@ nonisolated extension PromptRows {
                 card.state = .superseded
             } else if stale.contains(id) {
                 card.state = .stale
-            } else if let edit = input.drafts.edits[draft.id] {
-                card.body = edit
             }
         }
+        if card.sendable, let edit = input.drafts.edits[draft.id] { card.body = edit }
         card.edited = card.body != draft.body
-        if card.state != .waiting { card.editing = false }
+        if !card.sendable { card.editing = false }
         return row(id: id, messageId: message.id, kind: .draft(card), scope: input.scope)
     }
 }
@@ -1223,16 +1226,19 @@ nonisolated extension PromptLayout {
         case .sent: d.edited ? "Approved to send, with your edits" : "Approved to send"
         case .skipped: "Not sent"
         case .superseded: "Revised below"
-        case .stale: "Left unsent"
+        case .stale: nil   // [drafts] it just sits unsent: the fold names the draft, nothing more
         }
     }
 
     /// [calm-chat] The draft card:
-    /// - `.superseded` / `.skipped` / `.stale`: quiet one-line disclosure row (no live buttons); tap expands read-only text.
+    /// - `.superseded` / `.skipped` / `.stale`: quiet one-line disclosure row (no live buttons). Tapping a revised
+    ///   draft expands read-only text; [drafts] an unsent one opens as the waiting card, Send and all (Show Less folds it).
     /// - `.sent`: compact two-line receipt card with a quoted preview stem; tap expands full text.
     /// - `.waiting`: clean single-surface card on the readable rail with left tint bar and trailing action row.
     static func draft(_ d: DraftCardRow, gap: CGFloat, width: CGFloat, category: UIContentSizeCategory) -> RowLayout {
         switch d.state {
+        case .skipped where d.expanded, .stale where d.expanded:
+            return draftWaiting(d, gap: gap, width: width, category: category)
         case .superseded, .skipped, .stale:
             return draftFolded(d, gap: gap, width: width, category: category)
         case .sent:
@@ -1246,7 +1252,7 @@ nonisolated extension PromptLayout {
     private static func draftFolded(_ d: DraftCardRow, gap: CGFloat, width: CGFloat, category: UIContentSizeCategory) -> RowLayout {
         let side = cardSide
         let cardW = cardWidth(for: width)
-        let status = draftStatus(d) ?? "Not sent"
+        let status = draftStatus(d)
         let font = PromptFonts.font(.footnote, category, cap: 22)
         let strongFont = PromptFonts.font(.footnote, category, weight: .semibold, cap: 22)
         let iconSide = ceil(min(22, max(15, font.pointSize * 1.1)))
@@ -1257,7 +1263,7 @@ nonisolated extension PromptLayout {
         let label = NSMutableAttributedString(attributedString: text(DraftCards.heading(d.draft), strongFont, ChatPalette.label2))
         var tail = ""
         if !d.draft.to.isEmpty { tail += " to \(d.draft.to)" }
-        tail += " · \(status)"
+        if let status { tail += " · \(status)" }
         label.append(text(tail, font, ChatPalette.label2))
 
         let textX = side + iconSide + dp(7)
@@ -1284,7 +1290,7 @@ nonisolated extension PromptLayout {
         var spoken = [DraftCards.heading(d.draft)]
         if !d.draft.to.isEmpty { spoken.append("To: \(d.draft.to)") }
         if d.expanded { spoken.append(d.body) }
-        spoken.append(status)
+        if let status { spoken.append(status) }
         let accessibility = spoken.joined(separator: ". ")
 
         guard d.expanded else {
@@ -1470,8 +1476,10 @@ nonisolated extension PromptLayout {
         let side = cardSide
         let cardW = cardWidth(for: width), innerW = cardW - 2 * notePadH
         let top = max(0, gap) + dp(8), x = side + notePadH
-        let title = DraftCards.heading(d.draft) + (d.edited ? " · Edited" : "")
+        let title = DraftCards.heading(d.draft) + (d.edited ? " · Edited" : "") + (draftStatus(d).map { " · \($0)" } ?? "")
         let fields = DraftCards.fields(d.draft)
+        // [drafts] An unsent draft opened from its fold: whole, with Show Less to fold it again.
+        let reopened = d.state != .waiting
 
         let headFont = PromptFonts.font(.subheadline, category, weight: .semibold, cap: 26)
         let hasBrand = AppBrandResolver.resolve(draft: d.draft) != nil
@@ -1491,8 +1499,9 @@ nonisolated extension PromptLayout {
         if fields.count == 1, fields[0].label == "To", !category.isAccessibilityCategory {
             let line = NSMutableAttributedString(attributedString: text(title, headFont, ChatPalette.label))
             line.append(text("  ·  To ", PromptFonts.font(.subheadline, category, cap: 26), ChatPalette.label2))
-            line.append(text(fields[0].value, PromptFonts.font(.subheadline, category, weight: .medium, cap: 26), ChatPalette.label))
-            let (headLayout, _) = clamped(line, width: max(60, innerW - (textX - x)), maxLines: 2)
+            // [drafts] People show whole here too (`shownPeople` keeps the list short enough to lay out whole).
+            line.append(text(DraftCards.shownPeople(fields[0].value), PromptFonts.font(.subheadline, category, weight: .medium, cap: 26), ChatPalette.label))
+            let headLayout = TextKitLayout(line, width: max(60, innerW - (textX - x)))
             let firstH = max(mark, headLayout.size.height)
             let markRect = CGRect(x: x, y: headTop + ((firstH - mark) / 2).rounded(), width: mark, height: mark)
             if hasBrand {
@@ -1539,36 +1548,28 @@ nonisolated extension PromptLayout {
             }
         }
 
-        // The conversation it answers: a short preview beside a bar, then a button that opens all of it in a sheet.
+        // The conversation it answers: [drafts] its newest message, two lines beside a bar, then a button that opens
+        // all of it in a sheet. Context, kept short so the draft and Send stay near the top.
         var threadFrame: CGRect?, quote: CGRect?
         var threadTitle = ""
         let thread = d.draft.thread
-        if !thread.isEmpty {
+        if let last = thread.last {
             let inset: CGFloat = 12, textW = innerW - inset
-            var left = PromptRows.threadPreviewLines, whole = true
-            var blocks: [(head: TextKitLayout?, words: TextKitLayout, message: DraftCards.Message)] = []
-            for message in thread.reversed() {
-                guard left > 0, blocks.count < PromptRows.threadPreviewMessages else { break }
-                let flat = DraftThreadText.flat(message.text)
-                let (words, wasCut) = clamped(text(flat.words, PromptFonts.font(.subheadline, category), ChatPalette.label2), width: textW, maxLines: left)
-                left -= max(1, lineCount(words))
-                whole = whole && !wasCut && flat.whole
-                let who = DraftThreadText.head(message, category: category)
-                blocks.insert((who.length > 0 ? TextKitLayout(who, width: textW) : nil, words, message), at: 0)
-            }
+            let flat = DraftThreadText.flat(last.text)
+            let (words, wasCut) = clamped(text(flat.words, PromptFonts.font(.subheadline, category), ChatPalette.label2), width: textW,
+                                          maxLines: PromptRows.threadPreviewLines)
             let quoteTop = y
-            for (i, block) in blocks.enumerated() {
-                if i > 0 { y += 8 }
-                if let head = block.head {
-                    texts.append(PromptPlacedText(text: head, frame: CGRect(x: x + inset, y: y, width: textW, height: head.size.height)))
-                    y += head.size.height + dp(2)
-                }
-                texts.append(PromptPlacedText(text: block.words, frame: CGRect(x: x + inset, y: y, width: textW, height: block.words.size.height)))
-                y += block.words.size.height
-                spoken.append([block.message.from, block.message.when, block.words.text.string].filter { !$0.isEmpty }.joined(separator: ", "))
+            let who = DraftThreadText.head(last, category: category)
+            if who.length > 0 {
+                let head = TextKitLayout(who, width: textW)
+                texts.append(PromptPlacedText(text: head, frame: CGRect(x: x + inset, y: y, width: textW, height: head.size.height)))
+                y += head.size.height + dp(2)
             }
+            texts.append(PromptPlacedText(text: words, frame: CGRect(x: x + inset, y: y, width: textW, height: words.size.height)))
+            y += words.size.height
+            spoken.append([last.from, last.when, words.text.string].filter { !$0.isEmpty }.joined(separator: ", "))
             quote = CGRect(x: x, y: quoteTop, width: dp(2.5), height: y - quoteTop)
-            if !whole || blocks.count < thread.count {
+            if wasCut || !flat.whole || thread.count > 1 {
                 y += 8
                 threadTitle = DraftCards.threadTitle(d.draft)
                 let link = TextKitLayout(text(threadTitle, PromptFonts.font(.subheadline, category, weight: .medium), ChatPalette.tintText), width: innerW)
@@ -1593,7 +1594,7 @@ nonisolated extension PromptLayout {
         spoken.append(d.body)
         var showAllFrame: CGRect?
         let showAllTitle = d.expanded ? "Show Less" : "Show All"
-        if cut || d.expanded && lineCount(body) > PromptRows.draftClampLines {
+        if cut || reopened || d.expanded && lineCount(body) > PromptRows.draftClampLines {
             let more = TextKitLayout(text(showAllTitle, PromptFonts.font(.footnote, category), ChatPalette.tintText), width: nil)
             let frame = CGRect(x: wx, y: y + 6, width: more.size.width, height: more.size.height)
             texts.append(PromptPlacedText(text: more, frame: frame))

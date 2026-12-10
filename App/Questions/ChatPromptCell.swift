@@ -698,7 +698,7 @@ final class ChatPromptCell: ChatBaseCell {
         let button = UIButton(type: .system).hqPad()
         button.accessibilityIdentifier = "draft.\(kind)"
         button.addAction(UIAction { [weak self] _ in
-            guard let self, let draft = self.draft, draft.state == .waiting, !draft.editing else { return }
+            guard let self, let draft = self.draft, draft.sendable, !draft.editing else { return }   // [drafts] unsent folds reopen live
             self.handler?.draftCard(draft, tapped: kind)
         }, for: .primaryActionTriggered)
         contentView.addSubview(button)
@@ -769,7 +769,41 @@ final class ChatPromptCell: ChatBaseCell {
 extension ChatPromptCell: UIContextMenuInteractionDelegate {
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                 configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-        guard !card.isHidden, card.frame.contains(location), let menu = askContextMenu() ?? alertContextMenu() else { return nil }
+        // The drawn row, not the card: a folded receipt or draft has no card and still has its menu.
+        guard contentView.bounds.contains(location),
+              let menu = askContextMenu() ?? alertContextMenu() ?? draftContextMenu() ?? approvalContextMenu() else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
+    }
+
+    /// One copy item with the row menus' feedback (ChatMenus `chatCellRowMenu`): a success tap and "Copied".
+    private func copyAction(_ title: String, _ text: String, id: String) -> UIAction {
+        let action = UIAction(title: title, image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+            UIPasteboard.general.string = text
+            Haptics.play(.success)
+            HQToast.copied(over: self?.window)
+        }
+        action.accessibilityIdentifier = id
+        return action
+    }
+
+    /// [drafts] A draft's words are drawn, not selectable: Copy Text (your saved edit when there is one, as the card
+    /// shows it) and, when it has one, Copy Subject.
+    private func draftContextMenu() -> UIMenu? {
+        guard let d = draft else { return nil }
+        var actions = [copyAction("Copy Text", d.body, id: "draft.copyText")]
+        if !d.draft.subject.isEmpty { actions.append(copyAction("Copy Subject", d.draft.subject, id: "draft.copySubject")) }
+        return UIMenu(children: actions)
+    }
+
+    /// [approvals] The command as it would run (the host of a network request, the path of a file access).
+    private func approvalContextMenu() -> UIMenu? {
+        guard let a = approval else { return nil }
+        let copy: (title: String, text: String) = switch a.kind {
+        case .network: ("Copy Host", a.host ?? a.command)
+        case .access: ("Copy Path", a.path ?? a.command)
+        case .command: ("Copy Command", a.command)
+        }
+        guard !copy.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return UIMenu(children: [copyAction(copy.title, copy.text, id: "approval.copyCommand")])
     }
 }
