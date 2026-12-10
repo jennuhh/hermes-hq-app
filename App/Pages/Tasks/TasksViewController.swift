@@ -1282,7 +1282,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             scopeItem.update(scope: scope, bots: bots, on: navigationItem, extra: [addItem], search: searchCapsule?.searchItem,
                              menuExtra: UIDeferredMenuElement.uncached { [weak self] done in
                                  MainActor.assumeIsolated { done(self?.menuItems() ?? []) }
-                             }, alone: moreItem, me: true)
+                             }, alone: moreItem, me: true, scopeInMenuExtra: nestsBotScope)
         }
         // [Mac AAA 2026-11-16] Waiting on an add-on update the page shows that one state and no list: nothing to filter,
         // search, sort, select or import, so the bar's Filter (or ⋯) and Search dim with + and the state's own Update
@@ -1622,6 +1622,10 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
 
     // MARK: Actions
 
+    private var nestsBotScope: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone && scopeItem.compact
+    }
+
     private func menuItems() -> [UIMenuElement] {
         if isOverviewRoot {
             var out: [UIMenuElement] = []
@@ -1644,6 +1648,7 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             return out
         }
         var filters: [UIMenuElement] = []
+        if nestsBotScope, bots.count >= 2 { filters.append(ScopeMenu.filter(scope: scope, bots: bots)) }
         if store.fieldsSupported && current != .suggested && current != .goals {
             let priSubtitle = priorityFilter.map { TodoViews.priorityWord($0) }
             let priChoices: [(Int?, String)] = [(nil, "Any Priority"), (1, "High"), (2, "Medium"), (3, "Low")]
