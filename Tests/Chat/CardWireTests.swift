@@ -5,7 +5,7 @@ import Foundation
 import Testing
 @testable import HermesHQNative
 
-private let pay = "[Hermes HQ order o-1a2b3c4d: pay]\nPlace this order now: Example Store, total $140.39. "
+nonisolated private let pay = "[Hermes HQ order o-1a2b3c4d: pay]\nPlace this order now: Example Store, total $140.39. "
     + "Pay exactly this total. If the total on the page is different now, stop and show me a new order card."
 
 @MainActor @Suite("Cards · answers are told apart from your words")
