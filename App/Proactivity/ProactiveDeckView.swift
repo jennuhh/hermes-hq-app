@@ -32,7 +32,8 @@ nonisolated struct ProactiveDeckGeometry: @unchecked Sendable {
     var undoFrame: CGRect? = nil
     var totalHeight: CGFloat
     /// [deck-polish] The header row: the badge's side, the row's height, and its words' font.
-    var headerFont: UIFont = .preferredFont(forTextStyle: .subheadline)
+    var headerFont: UIFont = HQFont.preferred(.subheadline)
+    var headerBoldFont: UIFont = HQFont.preferred(.subheadline)
     var markSide: CGFloat = 0
     var headerHeight: CGFloat = 0
     /// [deck-polish] Hide and Start inside the card (trailing, or stacked with Start first at accessibility sizes), and
@@ -113,6 +114,7 @@ nonisolated enum ProactiveDeckLayout {
 
         // [deck-polish] The header row: badge, where it came from, "1 of 3".
         let headerFont = PromptFonts.font(.subheadline, category, cap: 26)
+        let headerBoldFont = PromptFonts.font(.subheadline, category, weight: .semibold, cap: 26)
         let mark = ceil(min(28, max(22, headerFont.pointSize * 1.4)))
         let headerH = max(mark, ceil(headerFont.lineHeight))
         let innerW = cardW - 2 * padH
@@ -175,6 +177,7 @@ nonisolated enum ProactiveDeckLayout {
             undoFrame: undoFrame,
             totalHeight: deckFrame.maxY + dp(14),
             headerFont: headerFont,
+            headerBoldFont: headerBoldFont,
             markSide: mark,
             headerHeight: headerH,
             hideFrame: hideFrame,
@@ -185,8 +188,7 @@ nonisolated enum ProactiveDeckLayout {
 
     /// [deck-polish] The header's words: where the task came from ("Mail · Dec 9 6:43 PM", its first part in the
     /// label colour and semibold, as an ask card's "Slack · …"), or, without a source, the deck's intro.
-    static func headerText(_ task: ProactiveDeckCards.Task, intro: String, font: UIFont) -> NSAttributedString {
-        let bold = UIFont.systemFont(ofSize: font.pointSize, weight: .semibold)
+    static func headerText(_ task: ProactiveDeckCards.Task, intro: String, font: UIFont, bold: UIFont) -> NSAttributedString {
         guard let source = task.source?.trimmingCharacters(in: .whitespacesAndNewlines), !source.isEmpty else {
             var words = intro.trimmingCharacters(in: .whitespacesAndNewlines)
             if words.isEmpty { words = ProactiveDeckCards.defaultIntro }
@@ -594,7 +596,7 @@ nonisolated enum ProactiveDeckLayout {
 
         let headX = padH + mark + 9
         sourceLabel.isHidden = false
-        sourceLabel.attributedText = ProactiveDeckLayout.headerText(top, intro: row.deck.intro, font: g.headerFont)
+        sourceLabel.attributedText = ProactiveDeckLayout.headerText(top, intro: row.deck.intro, font: g.headerFont, bold: g.headerBoldFont)
         let headH = ceil(g.headerFont.lineHeight)
         sourceLabel.frame = CGRect(x: headX, y: (headerMid - headH / 2).rounded(), width: max(20, trailingX - 8 - headX), height: headH)
 
