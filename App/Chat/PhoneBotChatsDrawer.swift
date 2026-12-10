@@ -1748,7 +1748,7 @@ private final class DrawerEdgeGrabber: UIView {
         tab.addSubview(solidBack)
 
         statusDot.isUserInteractionEnabled = false
-        statusDot.layer.cornerRadius = 2.5
+        statusDot.layer.cornerRadius = 2.5   // scale-ok: half the 5pt status dot
         statusDot.isHidden = true
         statusDot.translatesAutoresizingMaskIntoConstraints = false
 
