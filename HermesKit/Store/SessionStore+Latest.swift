@@ -17,19 +17,23 @@ nonisolated struct SessionLatestMessage: Codable, Sendable, Hashable {
     var count: Int? = nil
     /// Render once on ingest, not on each rebuild of a potentially large list. Optional for old caches.
     var codingResult: String? = nil
+    /// Older previews may still contain the photo-only generated question; re-read them once after upgrading.
+    var projectionVersion: Int? = 1
 
     // Persist the source, not yesterday's display wording. Reopening an existing chat picks up copy changes.
-    private enum CodingKeys: String, CodingKey { case at, text, role, count }
+    private enum CodingKeys: String, CodingKey { case at, text, role, count, projectionVersion }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(at, forKey: .at); try c.encode(text, forKey: .text)
         try c.encodeIfPresent(role, forKey: .role); try c.encodeIfPresent(count, forKey: .count)
+        try c.encodeIfPresent(projectionVersion, forKey: .projectionVersion)
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(at: try c.decode(Double.self, forKey: .at), text: try c.decode(String.self, forKey: .text),
                   role: try c.decodeIfPresent(String.self, forKey: .role),
                   count: try c.decodeIfPresent(Int.self, forKey: .count))
+        projectionVersion = try c.decodeIfPresent(Int.self, forKey: .projectionVersion)
     }
 
     init(at: Double, text: String, role: String? = nil, count: Int? = nil) {
@@ -75,7 +79,18 @@ nonisolated enum SessionLatestRules {
                 }
             }
             var raw = words(source)
-            if role == "user" { raw = Hydration.strippingTurnContext(raw) }
+            if role == "user" {
+                raw = Hydration.strippingTurnContext(raw)
+                // The chat lifts these refs into media and hides its generated question. Do the same for the list,
+                // without decoding inline image bytes just to build a subtitle.
+                let lifted = AttachmentHydration.liftText(raw)
+                let hasPhoto = !AttachmentHydration.imageParts(source).isEmpty
+                    || lifted.attachments.contains { $0.kind == .image }
+                if hasPhoto {
+                    raw = ChatText.trimmed(lifted.text)
+                    if raw.isEmpty || raw == AttachmentSender.defaultQuestion { raw = "Photo" }
+                }
+            }
             if role == "user", TimelineNotes.isTaskSnapshot(raw) || TimelineNotes.isScheduledWake(raw) { continue }
             // [restated] Your request restated after a compaction repeats one already in the chat.
             if role == "user", let restated = TimelineNotes.restatedRequest(raw) { raw = restated.before }
@@ -140,7 +155,7 @@ extension SessionStore {
             let cached = device.latest[key]
             let stale = latestStale.contains(key)
             let sameCount = cached?.count == nil || row.messageCount == nil || cached?.count == row.messageCount
-            let current = !stale && cached?.at == row.recency && sameCount && cached?.role != nil
+            let current = !stale && cached?.projectionVersion == 1 && cached?.at == row.recency && sameCount && cached?.role != nil
                 && !TimelineNotes.isTaskSnapshot(cached?.text ?? "") && !TimelineNotes.isScheduledWake(cached?.text ?? "")
             if current || latestReads.contains(key) || latestQueue.contains(where: { $0.id == row.id && $0.profile == row.profile }) { continue }
             latestStale.remove(key)

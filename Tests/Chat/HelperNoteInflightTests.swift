@@ -122,6 +122,25 @@ struct HelperNoteInflightTests {
         #expect(h.lastUser?.id.hasPrefix("local-user-inflight-") == true)
     }
 
+    @Test func photoResumeUsesTheSameCleanTextAsHistory() throws {
+        for caption in [AttachmentSender.defaultQuestion, "Look at this"] {
+            for note in [
+                "(Hermes HQ: for websites use your own browser tools. Sign in yourself.)",
+                "(Hermes HQ: if you use your browser and meet a sign-in, sign in yourself: browser_vault fill a saved login.)",
+            ] {
+                let h = try ChatHarness()
+                let s = h.make()
+                let raw = caption + "\n\n[Image attached at: /tmp/a.jpg]\n[screenshot]\n"
+                    + "<memory-context>\nDemo memory\n</memory-context>\n\n" + note + "\n\n"
+                    + "[Proactivity]\nTask: Demo task · abc123"
+                s.graftInflight(["running": true, "inflight": ["user": .string(raw), "assistant": "", "streaming": true]])
+                let user = try #require(s.messages.last { $0.role == .user })
+                #expect(user.plainText == caption)
+                #expect(s.metaById[user.id]?.attachments.count == 1)
+            }
+        }
+    }
+
     @Test func anOlderGatewaysNoteWithNoKindIsANote() throws {
         let note = try #require(LiveChatSession.inflightNote(Self.note, [:]))
         #expect(note.message.role == .system)

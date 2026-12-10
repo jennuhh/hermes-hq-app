@@ -165,12 +165,24 @@ final class TodoSheetModel {
 
     func glimpse() -> Glimpse? {
         guard let session = chat?.session else { return nil }
+        let media = session as? any ChatAttachmentSending
+        func hasPhoto(_ message: ChatMessage) -> Bool {
+            media?.attachments(for: message.id).contains { $0.kind == .image } == true
+        }
         guard let message = session.messages.last(where: {
-            ($0.role == .user || $0.role == .assistant) && !ChatText.trimmed($0.plainText).isEmpty
+            ($0.role == .user || $0.role == .assistant) && (!ChatText.trimmed($0.plainText).isEmpty || hasPhoto($0))
         }) else { return nil }
-        let text = message.role == .user ? (TodoWords.askShown(message.plainText) ?? message.plainText) : message.plainText
+        let text = Self.glimpseText(message, hasPhoto: hasPhoto(message))
         let words = text.split(whereSeparator: \.isNewline).joined(separator: " ").replacingOccurrences(of: "**", with: "")
         return Glimpse(id: message.id, mine: message.role == .user, words: ChatText.trimmed(words), at: message.timestamp)
+    }
+
+    nonisolated static func glimpseText(_ message: ChatMessage, hasPhoto: Bool) -> String {
+        guard message.role == .user else { return message.plainText }
+        let clean = Hydration.strippingTurnContext(message.plainText)
+        let text = TodoWords.askShown(clean) ?? clean
+        if hasPhoto, ChatText.trimmed(text).isEmpty || ChatText.trimmed(text) == AttachmentSender.defaultQuestion { return "Photo" }
+        return text
     }
 
     /// The newest message you've seen (the chat on show, or already there when the task opened).
