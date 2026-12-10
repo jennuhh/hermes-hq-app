@@ -1482,6 +1482,8 @@ struct SettingsRootView: View {
                 // UX study #67: Safety keeps the shield; Keys already has "key".
                 NavRow(title: "Passwords", systemImage: "person.badge.key") { SettingsNavigator.openRoot("vault", router: router) }
                     .accessibilityIdentifier("settings.vault")
+                NavRow(title: "Shopping & Payments", systemImage: "bag") { SettingsNavigator.openRoot("shopping", router: router) }
+                    .accessibilityIdentifier("settings.shopping")
                 NavRow(title: "Providers", systemImage: "bolt") { SettingsNavigator.openRoot("providers", router: router) }
                     .accessibilityIdentifier("settings.providers")
                 NavRow(title: "Keys", systemImage: "key") { SettingsNavigator.openRoot("keys", router: router) }

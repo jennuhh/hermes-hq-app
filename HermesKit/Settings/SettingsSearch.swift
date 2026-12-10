@@ -219,7 +219,8 @@ nonisolated enum SettingsSearch {
                                     // [provider-manager] What its pages do: rename a provider or a model, show or hide models.
                                     "models", "rename model", "hide model", "show model", "model names", "custom provider"]),
         ("keys", "Keys", ["api keys", "tools", "tokens", "environment", "env"]),
-        ("vault", "Passwords", ["vault", "passwords", "logins", "cards", "addresses", "keychain", "1password", "bitwarden"]),
+        ("vault", "Passwords", ["vault", "passwords", "logins", "cards", "addresses", "keychain", "1password", "bitwarden", "stripe", "link", "wallet"]),
+        ("shopping", "Shopping & Payments", ["shopping", "payments", "checkout", "wallet", "stripe", "link", "stripe link", "shop pay", "shop", "shopify", "buy", "order", "orders", "cards", "credit card", "pay"]),
         ("billing", "Billing", ["balance", "credits", "plan", "nous portal", "usage"]),
         ("browser-use-cloud", "Browser Use Cloud", ["browser use", "cloud browser", "api key", "all bots", "watch", "take over"]),
         ("phone-calls", "Phone Calls (Beta)", ["phone", "calls", "samplehost", "voicemail", "voice calls"]),
@@ -266,7 +267,7 @@ nonisolated enum SettingsSearch {
     /// [cap-pages] Capabilities' four lists, each a page of its own under it (a result opens it over Capabilities).
     static let capabilitiesPages: [SettingsSearchEntry] = [
         ("skills", "Skills", ["skills"]), ("tools", "Tools", ["toolsets", "tools", "web search", "terminal"]),
-        ("connectors", "Connectors", ["mcp", "connectors", "servers"]),
+        ("connectors", "Connectors", ["mcp", "connectors", "servers", "shop pay", "shopify", "stripe link"]),
         ("plugins", "Plugins", ["plugins", "add-ons", "addons", "extensions", "find plugins", "install plugin", "catalog"]),   // [find-plugins]
     ].map { SettingsSearchEntry(id: "page:\($0.0)", label: $0.1, context: "Capabilities", keywords: $0.2, target: .root($0.0), isPage: true) }
 

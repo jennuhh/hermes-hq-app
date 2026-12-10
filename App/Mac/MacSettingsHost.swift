@@ -34,6 +34,7 @@ enum MacSettingsSection: Hashable, Identifiable {
     case capabilities
     // Accounts & Keys
     case passwords
+    case shopping
     case providers
     case keys
     case billing
@@ -57,6 +58,7 @@ enum MacSettingsSection: Hashable, Identifiable {
         case .config(let id): "config:\(id)"
         case .capabilities: "capabilities"
         case .passwords: "vault"
+        case .shopping: "shopping"
         case .providers: "providers"
         case .keys: "keys"
         case .billing: "billing"
@@ -87,6 +89,7 @@ enum MacSettingsSection: Hashable, Identifiable {
         case "proactivity-beta": self = .proactivity
         case "capabilities": self = .capabilities
         case "vault": self = .passwords
+        case "shopping": self = .shopping
         case "providers": self = .providers
         case "keys": self = .keys
         case "billing": self = .billing
@@ -101,7 +104,7 @@ enum MacSettingsSection: Hashable, Identifiable {
         case .gateway: nil
         case .appearance, .chat, .notifications, .sounds, .deviceAccess, .proactivity: .app
         case .config, .capabilities: .hermes
-        case .passwords, .providers, .keys, .billing: .accounts
+        case .passwords, .shopping, .providers, .keys, .billing: .accounts
         case .more: .channels
         case .backup, .about: .system
         }
@@ -120,6 +123,7 @@ enum MacSettingsSection: Hashable, Identifiable {
             ConfigCatalog.section(id).map { ConfigScreens.displayTitle(for: $0, services: services) } ?? id.capitalized
         case .capabilities: "Capabilities"
         case .passwords: "Passwords"
+        case .shopping: "Shopping & Payments"
         case .providers: "Providers"
         case .keys: "Keys"
         case .billing: "Billing"
@@ -141,6 +145,7 @@ enum MacSettingsSection: Hashable, Identifiable {
         case .config(let id): ConfigCatalog.section(id)?.symbol ?? "gearshape"
         case .capabilities: "square.grid.2x2"
         case .passwords: "person.badge.key"
+        case .shopping: "bag"
         case .providers: "bolt"
         case .keys: "key"
         case .billing: "creditcard"
@@ -172,7 +177,7 @@ enum MacSettingsSection: Hashable, Identifiable {
         case .appearance: .appearance
         case .chat: .chat
         case .gateway, .config, .backup: .gateway
-        case .passwords, .providers, .keys, .billing: .accounts
+        case .passwords, .shopping, .providers, .keys, .billing: .accounts
         case .capabilities, .more: .tools
         case .about: .about
         }
@@ -205,6 +210,7 @@ enum MacSettingsSection: Hashable, Identifiable {
         case "phone-calls": return .config("voice")
         case "capabilities", "skills", "connectors", "tools", "plugins", ComposioRow.id: return .capabilities
         case "vault": return .passwords
+        case "shopping": return .shopping
         case "providers": return .providers
         case "keys": return .keys
         case "billing": return .billing
@@ -983,6 +989,7 @@ final class MacSettingsController {
         case "proactivity-beta": return .proactivity
         case "capabilities": return .capabilities
         case "vault": return .passwords
+        case "shopping": return .shopping
         case "providers": return .providers
         case "keys": return .keys
         case "billing": return .billing
@@ -1021,6 +1028,8 @@ final class MacSettingsController {
             return CapabilitiesHubController(services: model.services, settingsPage: true, settingsModel: model, reveal: reveal)
         case .passwords:
             return PasswordsPageController(router: router)
+        case .shopping:
+            return ShoppingPaymentsPageController(router: router)
         case .providers:
             return SettingsPageController(title: "Providers", ProvidersPageView(router: router))
         case .keys:
@@ -1282,7 +1291,7 @@ private struct MacSettingsSidebarView: View {
         }
         // Accounts & Keys
         if model.configStore != nil, !model.isOpenClaw {
-            sectionGroup(.accounts, items: [.passwords, .providers, .keys, .billing])
+            sectionGroup(.accounts, items: [.passwords, .shopping, .providers, .keys, .billing])
         }
         // OpenClaw (grouped to match iOS Settings categories instead of one flat 26-row wall)
         if model.isOpenClaw, !state.moreRows.isEmpty {

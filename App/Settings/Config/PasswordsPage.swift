@@ -318,53 +318,20 @@ struct PasswordsPageView: View {
         }
     }
 
-    // MARK: 2b. Stripe Link wallet for bot shopping checkouts
+    // MARK: 2b. Shopping & Payments (Stripe Link + Shop Pay)
 
-    @ViewBuilder private var linkWalletSection: some View {
-        if linkWallet.supported {
-            Section {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 12) {
-                        SettingsRowLabel(title: "Stripe Link", systemImage: "creditcard.and.123")
-                            .lineLimit(1)
-                            .layoutPriority(1)
-                        Spacer(minLength: 8)
-                        Text(linkWallet.authenticated ? "Connected" : "Not Connected")
-                            .font(Font.hq(.subheadline))
-                            .foregroundStyle(linkWallet.authenticated ? Color.hqGreen : Color.hqLabel2)
-                            .lineLimit(1)
-                    }
-                    Text(linkWallet.summaryLine)
-                        .font(Font.hq(.subheadline))
-                        .foregroundStyle(Color.hqLabel2)
-                    if linkWallet.authenticated {
-                        HStack(spacing: 16) {
-                            Button("Manage Cards in Link…") {
-                                Task {
-                                    let url = await LinkWalletModel.addCardURL()
-                                    await UIApplication.shared.open(url)
-                                }
-                            }
-                            .accessibilityIdentifier("link-wallet.manage")
-                            Button("Disconnect…") { confirmDisconnectLink() }
-                                .accessibilityIdentifier("link-wallet.disconnect")
-                        }
-                        .buttonStyle(.borderless)
-                    } else {
-                        Button("Connect Stripe Link…") { openLinkSetup() }
-                            .buttonStyle(.borderless)
-                            .disabled(!linkWallet.cliInstalled && !linkWallet.canInstall)
-                            .accessibilityIdentifier("link-wallet.connect")
-                    }
-                }
-                .padding(.vertical, 2)
-                .accessibilityIdentifier("vault-source.link")
-            } header: { HQSectionLabel {
-                Text("Shopping Wallet")
-            } } footer: { HQSectionFooter {
-                Text("Connect Stripe Link so your bots can complete real-world shopping checkouts with your one-tap approval in Link. Card numbers never enter chat.")
-            } }
-        }
+    private var linkWalletSection: some View {
+        Section {
+            NavRow(title: "Shopping & Payments", systemImage: "bag",
+                   value: linkWallet.supported && linkWallet.authenticated ? "Link Connected" : nil) {
+                SettingsNavigator.openRoot("shopping", router: router)
+            }
+            .accessibilityIdentifier("vault.shopping-payments")
+        } header: { HQSectionLabel {
+            Text("Shopping Wallets")
+        } } footer: { HQSectionFooter {
+            Text("Connect Stripe Link and Shop Pay for one-tap bot checkouts without storing card numbers in chat.")
+        } }
     }
 
     // MARK: 3. Keys in Hermes's settings
@@ -440,31 +407,6 @@ struct PasswordsPageView: View {
                 await model.load()
             }
         }
-    }
-
-    private func confirmDisconnectLink() {
-        TextPrompt.confirm(
-            title: "Disconnect Stripe Link?",
-            message: "Your bots won’t be able to create Link checkout approvals until you connect again.",
-            action: "Disconnect",
-            from: router.presenter
-        ) {
-            Task {
-                if await LinkWalletModel.disconnect() {
-                    Haptics.play(.success)
-                } else {
-                    Haptics.play(.error)
-                }
-                linkWallet = await LinkWalletModel.status()
-            }
-        }
-    }
-
-    private func openLinkSetup() {
-        router.push("Stripe Link", LinkWalletSetupView(done: { [weak router] _ in
-            router?.navigation?.popViewController(animated: true)
-            Task { linkWallet = await LinkWalletModel.status() }
-        }))
     }
 
     private func confirmRemove(_ item: VaultItem) {
