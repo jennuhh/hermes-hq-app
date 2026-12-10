@@ -156,6 +156,33 @@ struct TodoListsTests {
         #expect(next?.tasks.map(\.id) == ["mine"])
     }
 
+    /// "Next in <List>" follows Sort By: a High-priority task last in your order still reaches the top three by
+    /// Priority, and My Order (the default) keeps your drag order.
+    @Test func nextFollowsSortBy() {
+        let tasks = (1...4).map { task("w\($0)", section: "work", position: Double($0)) }
+            + [task("urgent", section: "work", position: 9, more: ["priority": .number(1)])]
+        func next(_ sort: String) -> [String]? {
+            TodoViews.groups(tasks, view: .today, sections: lists, bots: ["default", "otto"], now: Self.now, sort: sort,
+                             calendar: Self.calendar).first { $0.kind == .next("work") }?.tasks.map(\.id)
+        }
+        #expect(next("smart") == ["w1", "w2", "w3"])
+        #expect(next("priority") == ["urgent", "w1", "w2"])
+        #expect(groups(tasks, .today).first { $0.kind == .next("work") }?.more == 2)
+    }
+
+    /// Upcoming stays grouped by day; Sort By orders each day (Priority: High first, then by time).
+    @Test func upcomingSortsInsideEachDay() {
+        let tasks = [task("early", due: "2026-11-16T09:00:00-06:00"),
+                     task("high", due: "2026-11-16T17:00:00-06:00", more: ["priority": .number(1)]),
+                     task("later", due: "2026-11-17T08:00:00-06:00", more: ["priority": .number(1)])]
+        func days(_ sort: String) -> [[String]] {
+            TodoViews.groups(tasks, view: .upcoming, sections: lists, bots: ["default", "otto"], now: Self.now, sort: sort,
+                             calendar: Self.calendar).map { $0.tasks.map(\.id) }
+        }
+        #expect(days("smart") == [["early", "high"], ["later"]])
+        #expect(days("priority") == [["high", "early"], ["later"]], "a High task never leaves its day")
+    }
+
     @Test func aNextGroupNamesItsList() {
         #expect(TodoViews.heading(.next("work"), now: Self.now, sections: lists, botName: name)?.title == "Next in Work")
         #expect(TodoViews.doneLine(4) == "Done today · 4")

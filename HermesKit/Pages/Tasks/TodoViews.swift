@@ -230,6 +230,21 @@ nonisolated enum TodoViews {
                 }
             }
         }
+        /// One Upcoming day in the Sort By order: Priority puts High first (by time inside a level), Date Added the
+        /// newest first; Default and Due Date keep it by time.
+        func byDay(_ items: [TodoTask]) -> [TodoTask] {
+            switch sort {
+            case "priority":
+                return items.sorted { a, b in
+                    if priorityRank(a) != priorityRank(b) { return priorityRank(a) < priorityRank(b) }
+                    return due(a) != due(b) ? due(a) < due(b) : (created(a), a.id) < (created(b), b.id)
+                }
+            case "added":
+                return items.sorted { (created($0), $0.id) > (created($1), $1.id) }
+            default:
+                return byDue(items)
+            }
+        }
         func newestDone(_ items: [TodoTask]) -> [TodoTask] { items.sorted { (finished($0), $0.id) > (finished($1), $1.id) } }
         var out: [TodoGroup] = []
         func add(_ kind: TodoGroupKind, _ items: [TodoTask]) { if !items.isEmpty { out.append(TodoGroup(kind: kind, tasks: items)) } }
@@ -261,7 +276,7 @@ nonisolated enum TodoViews {
                 let rest = TodoSections.ordered(mine.filter { task in
                     task.section == section.id && !botsOwn(task) && !shown.contains(task.id) && !waits(task)
                         && (dueDay(task).map { $0 <= today } ?? true) && !(task.goal.map(paused.contains) ?? false)
-                }, sort: "smart", calendar: calendar)
+                }, sort: sort, calendar: calendar)   // Sort By applies here too: My Order/Default is your drag order
                 guard !rest.isEmpty else { continue }
                 out.append(TodoGroup(kind: .next(section.id), tasks: Array(rest.prefix(nextCount)),
                                      more: max(0, rest.count - nextCount)))
@@ -277,7 +292,8 @@ nonisolated enum TodoViews {
             }
             let coming = open.filter { inYourDay($0, now: now, calendar: calendar) && day($0) != nil }
             let days = Dictionary(grouping: coming) { dayKey(day($0) ?? today, calendar: calendar) }
-            for key in days.keys.sorted() { add(.day(key), byDue(days[key] ?? [])) }
+            // Grouped by day always; Sort By orders each day (Default and Due Date: by time).
+            for key in days.keys.sorted() { add(.day(key), byDay(days[key] ?? [])) }
         case .inbox:
             // [task-lists] Dated or not: Inbox is what hasn't been filed.
             let loose = open.filter { !botsOwn($0) && list($0, known: known) == nil }

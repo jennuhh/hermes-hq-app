@@ -1683,20 +1683,24 @@ final class TasksViewController: UIViewController, UICollectionViewDelegate, UIS
             }
         }
         var organize: [UIMenuElement] = []
-        if currentList != nil || current == .today || current == .inbox {
+        if currentList != nil || current == .today || current == .inbox || current == .upcoming {
             // A list is in your order until you say otherwise; Today & Inbox also accept Due/Priority/Added.
+            // Upcoming stays grouped by day; Sort By orders the tasks inside each day.
             let sort = store.settings.sort
             let defaultTitle = currentList != nil ? "My Order" : "Default"
             var sorts: [(String, String, String)] = [("smart", defaultTitle, "hand.draw"), ("due", "Due Date", "calendar"), ("added", "Date Added", "clock")]
             // [tasks-first] By priority, on an add-on that keeps one (0.9.53).
             if store.fieldsSupported || sort == "priority" { sorts.insert(("priority", "Priority", "flag"), at: 2) }
+            // Upcoming is by date already, so no Due Date there; a Due Date picked elsewhere reads as Default (by time).
+            if current == .upcoming { sorts.removeAll { $0.0 == "due" } }
+            let shown = current == .upcoming && sort == "due" ? "smart" : sort
             let sortMenu = UIMenu(title: "Sort By", image: UIImage(systemName: "arrow.up.arrow.down"),
                                   options: .singleSelection, children: sorts.map { key, title, symbol in
-                UIAction(title: title, image: UIImage(systemName: symbol), state: sort == key ? .on : .off) { [weak self] _ in
+                UIAction(title: title, image: UIImage(systemName: symbol), state: shown == key ? .on : .off) { [weak self] _ in
                     self?.setLayout(sort: key)
                 }
             })
-            sortMenu.accessibilityValue = sorts.first { $0.0 == sort }?.1
+            sortMenu.accessibilityValue = sorts.first { $0.0 == shown }?.1
             organize.append(sortMenu)
         }
         if current != .suggested && current != .goals {
