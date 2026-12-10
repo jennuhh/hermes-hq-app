@@ -332,6 +332,12 @@ extension SessionStripRules {
             guard let screen, let app else { return nil }
             return BotChatsPanel(screen: screen, app: app)
         }
+        #else
+        // Right-edge slide-over drawer listing the bot's main chat and all eligible chats owned by this bot.
+        screen.makeBotChatsDrawer = { [weak screen, weak app] in
+            guard let screen, let app, screen.menus?.isTaskChat != true else { return nil }
+            return PhoneBotChatsDrawer.install(on: screen, app: app)
+        }
         #endif
     }
 

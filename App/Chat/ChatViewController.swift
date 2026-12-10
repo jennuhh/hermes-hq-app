@@ -2183,6 +2183,12 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             makeTopStrip = nil
             if topAccessory == nil, let strip = make() { setTopAccessory(strip) }
         }
+        #if !targetEnvironment(macCatalyst)
+        if let make = makeBotChatsDrawer {
+            makeBotChatsDrawer = nil
+            botChatsDrawer = make()
+        }
+        #endif
         ChatPerf.mark("chat.viewWillAppear")
         claimLandsNext()   // [notify] a kept screen, shown again for a tapped alert
         applyChatColour()   // [bot-colour] the face may have changed while this chat was covered
@@ -2204,6 +2210,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
         #endif
         super.viewWillDisappear(animated)
+        #if !targetEnvironment(macCatalyst)
+        botChatsDrawer?.dismissImmediately()
+        #endif
         if isMovingFromParent { fadeBottomBarWithTabBar(appearing: false) }
         #if targetEnvironment(macCatalyst)
         keepReadingSpot()   // [tab-memory]
@@ -2395,6 +2404,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         stopGlide()
         stopStreamGlide()
         stopComposerExpandAnimation(finish: true)
+        #if !targetEnvironment(macCatalyst)
+        botChatsDrawer?.dismissImmediately()
+        #endif
         throttledApply?.invalidate()
         throttledApply = nil
         trimTimer?.invalidate()
@@ -6635,6 +6647,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// [session-strip] The bot's other chats under the bar (SessionStrip.swift), offered as the screen is made and
     /// taken when it first appears, unless something else (a task's page) has put its own panel there by then.
     var makeTopStrip: (() -> UIViewController?)?
+    #if !targetEnvironment(macCatalyst)
+    /// Right-edge slide-over drawer showing the bot's chats (`PhoneBotChatsDrawer.swift`).
+    var makeBotChatsDrawer: (() -> PhoneBotChatsDrawer?)?
+    private(set) var botChatsDrawer: PhoneBotChatsDrawer?
+    #endif
     #if targetEnvironment(macCatalyst)
     /// [bot-chat-sessions] The Mac inspector's Chats tab for this chat (every chat of its bot's); nil for a chat with
     /// no bot of its own (a group room).
@@ -7137,6 +7154,7 @@ extension ChatViewController: TalkPillAnchoring {
 
     #if !targetEnvironment(macCatalyst)
     fileprivate func timestampPeekShouldBegin(_ pan: UIPanGestureRecognizer) -> Bool {
+        guard botChatsDrawer?.isPresented != true else { return false }
         let v = pan.velocity(in: view)
         // A left drag on an eligible own bubble quotes; elsewhere it reveals the transcript's timestamps.
         guard ReplySwipe.canPeek(velocity: v, claimsReply: false) else { return false }
