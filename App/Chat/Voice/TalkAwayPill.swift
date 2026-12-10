@@ -48,6 +48,18 @@ nonisolated enum TalkPillContent: Equatable, Sendable {
         guard let pill = current, pill.shown != nil, let window = pill.window else { return .null }
         return pill.capsule.convert(pill.capsule.bounds, to: window)
     }
+    /// Natural (unshifted) capsule frame in window coordinates for pairing with `JumpButton`.
+    static var naturalFrameInWindow: CGRect {
+        guard let pill = current, pill.shown != nil, let window = pill.window else { return .null }
+        let currentFrame = pill.capsule.convert(pill.capsule.bounds, to: window)
+        return currentFrame.offsetBy(dx: -pill.horizontalOffset, dy: 0)
+    }
+    /// Shifts the pill horizontally when paired beside `JumpButton` so the pair centres as one unit.
+    static func setHorizontalOffset(_ offset: CGFloat, animated: Bool) {
+        guard let pill = current, abs(pill.horizontalOffset - offset) > 0.25 else { return }
+        pill.horizontalOffset = offset
+        if pill.shown != nil { pill.place(animated: animated) }
+    }
 
     /// A screen's bottom chrome moved (a keyboard, a queue card): the pill follows inside the same layout pass.
     static func anchorChanged() {
@@ -82,6 +94,7 @@ nonisolated enum TalkPillContent: Equatable, Sendable {
     private var appear: Timer?
     private var watch: Timer?
     private var bottom: CGFloat = 0
+    private var horizontalOffset: CGFloat = 0
     private var observers: [any NSObjectProtocol] = []
 
     private init(root: UIViewController) {
@@ -352,7 +365,7 @@ nonisolated enum TalkPillContent: Equatable, Sendable {
         let fit = row.systemLayoutSizeFitting(CGSize(width: limit, height: Self.height), withHorizontalFittingPriority: .fittingSizeLevel,
                                               verticalFittingPriority: .required)
         let width = min(limit, max(160, ceil(fit.width)))
-        let frame = CGRect(x: ((bounds.width - width) / 2).rounded(), y: bottom - dp(8) - Self.height, width: width, height: Self.height)
+        let frame = CGRect(x: ((bounds.width - width) / 2 + horizontalOffset).rounded(), y: bottom - dp(8) - Self.height, width: width, height: Self.height)
         let transform = capsule.transform
         let apply = {
             self.capsule.transform = .identity

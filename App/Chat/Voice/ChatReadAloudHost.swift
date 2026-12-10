@@ -287,6 +287,7 @@ import UIKit
                 UIView.animate(withDuration: HQMotion.fade) {
                     screen.view.setNeedsLayout()
                     screen.view.layoutIfNeeded()
+                    if screen.placeJumpButton() { screen.view.layoutIfNeeded() }
                 }
             } else {
                 screen.view.setNeedsLayout()
@@ -313,12 +314,25 @@ import UIKit
         return strip.isHidden ? base : base - ReadAloudStrip.height - dp(8)
     }
 
+    /// Horizontal shift when paired with `JumpButton` so the pair centres as one unit.
+    var centerOffset: CGFloat = 0 {
+        didSet {
+            guard abs(centerOffset - oldValue) > 0.25, !strip.isHidden else { return }
+            layout()
+        }
+    }
+
+    /// The strip's natural (unshifted) frame in the chat view while visible.
+    var stripNaturalFrame: CGRect? {
+        guard let screen, !strip.isHidden, strip.frame.width > 1, strip.frame.height > 1 else { return nil }
+        return CGRect(x: ((screen.view.bounds.width - strip.frame.width) / 2).rounded(),
+                      y: strip.frame.minY, width: strip.frame.width, height: strip.frame.height)
+    }
+
     func layout() {
-        // [Mac UI check 2026-11-13] L8: the jump button stands above the strip while it shows (it sat on "Reading aloud").
-        screen?.activity.jumpLift = strip.isHidden ? 0 : ReadAloudStrip.height + dp(8)
         guard let screen, !strip.isHidden else { return }
         let width = min(screen.view.bounds.width - dp(32), strip.fittingWidth)
-        strip.frame = CGRect(x: ((screen.view.bounds.width - width) / 2).rounded(), y: stripBase - ReadAloudStrip.height - dp(4),
+        strip.frame = CGRect(x: ((screen.view.bounds.width - width) / 2 + centerOffset).rounded(), y: stripBase - ReadAloudStrip.height - dp(4),
                              width: width, height: ReadAloudStrip.height)
     }
 }

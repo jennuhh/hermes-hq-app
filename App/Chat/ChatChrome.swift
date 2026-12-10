@@ -49,6 +49,17 @@ final class JumpButton: UIView {
     /// circle now, with one faint line; "Approval needed" and "Question waiting" are the accent's own capsule.
     private let backing = UIView()
     private(set) var isShown = false
+    /// Called whenever `isShown` transitions, so paired centred bubbles can slide aside or re-centre smoothly.
+    var onShownChange: ((_ shown: Bool, _ animated: Bool) -> Void)?
+    /// When paired beside a centred pill, matches its visible height (e.g. 34 pt beside the folded activity pill,
+    /// 44 pt beside a prompt chip) while keeping the 44×44 touch target. Nil uses each look's default diameter.
+    var matchedVisualHeight: CGFloat? {
+        didSet {
+            guard matchedVisualHeight != oldValue else { return }
+            updateArrowSymbol()
+            setNeedsLayout()
+        }
+    }
     /// Capsule modes for the floating jump control: plain jump-to-latest circle, "Approval needed", or
     /// "Question waiting" when a live ask card is scrolled out of sight (no dot or badge count).
     enum Mode: Equatable {
@@ -133,8 +144,20 @@ final class JumpButton: UIView {
             flatArrow.isHidden = accent
             flatLabel.isHidden = !accent
         }
+        updateArrowSymbol()
         invalidateIntrinsicContentSize()
         setNeedsLayout()
+    }
+
+    private func updateArrowSymbol() {
+        let glassD = matchedVisualHeight ?? ChatMetrics.jumpSize
+        let glassSize: CGFloat = glassD <= MacIdiom.pt(36) ? MacIdiom.half(15) : MacIdiom.half(18)
+        chevron.image = UIImage(systemName: "arrow.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: glassSize, weight: .semibold))
+        if desktop {
+            let flatD = matchedVisualHeight ?? Self.desktopDiameter
+            let flatSize: CGFloat = flatD <= MacIdiom.pt(36) ? MacIdiom.half(15) : MacIdiom.half(17)
+            flatArrow.image = UIImage(systemName: "arrow.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: flatSize, weight: .semibold))
+        }
     }
 
     /// The tap area's height: 44 pt in both looks.
@@ -142,6 +165,9 @@ final class JumpButton: UIView {
 
     /// The look's circle, in the button's coordinates (tests).
     var flatCircleFrame: CGRect { circle.frame }
+
+    /// The visible glass/flat circle or capsule frame in the button's coordinates (tests).
+    var visibleShapeFrame: CGRect { desktop ? circle.frame : glass.frame }
 
     func setApproval(_ on: Bool) {
         setMode(on ? .approval : .latest)
@@ -200,8 +226,9 @@ final class JumpButton: UIView {
         countLabel.layer.masksToBounds = true
         countLabel.isHidden = true
         addSubview(countLabel)
+        // Tap on self so the entire 44×44 touch target stays tappable even when the drawn circle shrinks to match a 34 pt pill.
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
-        glass.addGestureRecognizer(tap)
+        addGestureRecognizer(tap)
         // [mac] Feel list B: the jump button lights under the pointer, in either look.
         PointerEffects.surface(glass, capsule: true, host: glass.contentView)
         PointerEffects.surface(flat, capsule: true, above: circle.backing, host: circle)
@@ -212,7 +239,6 @@ final class JumpButton: UIView {
         circle.addSubview(flatArrow)
         circle.addSubview(flatLabel)
         flat.addSubview(circle)
-        flat.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
         addSubview(flat)
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -238,11 +264,13 @@ final class JumpButton: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        glass.frame = bounds
-        backing.frame = bounds
+        let glassD = min(matchedVisualHeight ?? bounds.height, bounds.width, bounds.height)
+        let glassW = mode.isCapsule ? bounds.width : glassD
+        glass.frame = CGRect(x: ((bounds.width - glassW) / 2).rounded(), y: ((bounds.height - glassD) / 2).rounded(), width: glassW, height: glassD)
+        backing.frame = glass.frame
         backing.isHidden = desktop || !DeviceWord.isMac || glass.isHidden
         if !backing.isHidden {
-            MacFloatSurface.style(backing, radius: bounds.height / 2, traits: traitCollection)
+            MacFloatSurface.style(backing, radius: glass.frame.height / 2, traits: traitCollection)
             if mode.isCapsule {   // the accent's capsule under the white words: no line
                 backing.backgroundColor = ChatPalette.tint
                 backing.layer.borderWidth = 0
@@ -250,10 +278,10 @@ final class JumpButton: UIView {
         }
         if desktop {
             flat.frame = bounds
-            let d = min(Self.desktopDiameter, bounds.width, bounds.height)
-            // The plain jump is the 36 pt circle; an approval or waiting ask, a capsule as wide as the tap area.
+            let d = min(matchedVisualHeight ?? Self.desktopDiameter, bounds.width, bounds.height)
+            // The plain jump is the circle matching the paired pill (or 36 pt solo); an approval or waiting ask, a capsule.
             let w = mode.isCapsule ? max(d, bounds.width - (ChatMetrics.jumpSize - d)) : d
-            circle.frame = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - d) / 2, width: w, height: d)
+            circle.frame = CGRect(x: ((bounds.width - w) / 2).rounded(), y: ((bounds.height - d) / 2).rounded(), width: w, height: d)
             circle.layer.cornerRadius = d / 2
             flatArrow.frame = circle.bounds
             flatLabel.frame = circle.bounds.insetBy(dx: dp(8), dy: 0)
@@ -282,6 +310,7 @@ final class JumpButton: UIView {
     func setShown(_ shown: Bool, animated: Bool = true) {
         guard shown != isShown else { return }
         isShown = shown
+        onShownChange?(shown, animated)
         if shown {
             isHidden = false
             if animated && !HQMotion.reduced {
@@ -314,6 +343,124 @@ final class JumpButton: UIView {
     @objc private func tapped() { onTap?() }
 
     override func accessibilityActivate() -> Bool { onTap?(); return true }
+}
+
+/// Pure horizontal/vertical placement solver for `JumpButton`:
+/// - When no centred bubble is present, sits centred above the composer/dock.
+/// - When a centred bubble is present (folded activity pill, tucked prompt chip, read-aloud strip, group paused or
+///   continue capsule, away voice pill) and the combined `[ bubble ] + gap + [ jump ]` pair fits within the column
+///   margins, treats the bubble and jump button as one combined centred entity: matches the jump circle's visible
+///   height to the pill's height, shifts the bubble left when `jumpShown` is true (leaving it dead-centred when
+///   hidden), and places the jump button immediately to its right.
+/// - If the pair doesn't fit on one line, steps above all bubbles, centred.
+struct JumpButtonLayout {
+    enum BubbleID: Hashable {
+        case activityShelf
+        case promptChip
+        case readAloudStrip
+        case roomPaused
+        case roomContinue
+        case talkAwayPill
+    }
+
+    struct Bubble: Equatable {
+        let id: BubbleID
+        /// Natural (unshifted) horizontal centre in `chat.view` coordinates.
+        let naturalCenterX: CGFloat
+        /// Visible horizontal width of the bubble.
+        let width: CGFloat
+        /// Distance of the bubble's full frame bottom edge above `memoNotice.topAnchor`.
+        let bottomAboveNotice: CGFloat
+        /// Full frame height (e.g. 44 pt touch target).
+        let height: CGFloat
+        /// Visible glass/pill height (e.g. 34 pt for folded activity pill, 44 pt for prompt chip).
+        let visualHeight: CGFloat
+        /// Top edge above `memoNotice.topAnchor` (used if jump button must step above it).
+        let topAboveNotice: CGFloat
+    }
+
+    struct Result: Equatable {
+        /// Horizontal offset of `jumpButton` from `columnCenterX` (0 = centred).
+        let centerXOffset: CGFloat
+        /// Positive distance of `jumpButton.bottomAnchor` above `memoNotice.topAnchor`.
+        let bottomAboveNotice: CGFloat
+        /// Which bubble the jump button is paired beside, or nil when solo or stacked above.
+        let pairedBubbleID: BubbleID?
+        /// Horizontal shift applied to `pairedBubbleID` when `jumpShown` is true (negative = left); 0 when hidden.
+        let pairedBubbleShiftX: CGFloat
+        /// Target visible height for `jumpButton`'s drawn circle/capsule when paired, or nil for default size.
+        let matchedVisualHeight: CGFloat?
+    }
+
+    static func solve(
+        columnCenterX: CGFloat,
+        minLeadingX: CGFloat,
+        maxTrailingX: CGFloat,
+        jumpWidth: CGFloat,
+        jumpHeight: CGFloat,
+        defaultCircleInset: CGFloat,
+        isCapsule: Bool,
+        jumpShown: Bool,
+        soloBottomGap: CGFloat,
+        aboveBubbleGap: CGFloat,
+        bubbleHorizontalGap: CGFloat = ChatMetrics.jumpBubbleGap,
+        minBottomMargin: CGFloat = 4,
+        floorAboveNotice: CGFloat,
+        bubbles: [Bubble]
+    ) -> Result {
+        let active = bubbles
+            .filter { $0.topAboveNotice > floorAboveNotice + 0.5 }
+            .sorted { $0.bottomAboveNotice < $1.bottomAboveNotice }
+
+        guard !active.isEmpty else {
+            return Result(centerXOffset: 0, bottomAboveNotice: floorAboveNotice + soloBottomGap,
+                          pairedBubbleID: nil, pairedBubbleShiftX: 0, matchedVisualHeight: nil)
+        }
+
+        let minBottom = floorAboveNotice + minBottomMargin
+
+        for candidate in active {
+            let matchedHeight = min(jumpHeight, max(MacIdiom.pt(32), candidate.visualHeight.rounded()))
+            let visualJumpW = isCapsule ? max(matchedHeight, jumpWidth - 2 * defaultCircleInset) : matchedHeight
+            let pairWidth = candidate.width + bubbleHorizontalGap + visualJumpW
+            let pairMinX = (columnCenterX - pairWidth / 2).rounded()
+            let pairMaxX = pairMinX + pairWidth
+            guard pairMinX >= minLeadingX - 0.5 && pairMaxX <= maxTrailingX + 0.5 else { continue }
+
+            let bubbleTargetCenterX = pairMinX + candidate.width / 2
+            let bubbleShiftX = (bubbleTargetCenterX - candidate.naturalCenterX).rounded()
+            let jumpTargetCenterX = pairMaxX - visualJumpW / 2
+            let jumpLeading = jumpTargetCenterX - visualJumpW / 2
+            let jumpTrailing = jumpTargetCenterX + visualJumpW / 2
+
+            let midY = candidate.bottomAboveNotice + candidate.height / 2
+            let bottom = max(minBottom, (midY - jumpHeight / 2).rounded())
+            let visualBottom = bottom + (jumpHeight - matchedHeight) / 2
+            let visualTop = visualBottom + matchedHeight
+
+            let collides = active.contains { other in
+                guard other.id != candidate.id else { return false }
+                let otherMinX = other.naturalCenterX - other.width / 2
+                let otherMaxX = other.naturalCenterX + other.width / 2
+                let hOverlap = jumpLeading < otherMaxX - 0.5 && jumpTrailing > otherMinX + 0.5
+                let vOverlap = visualBottom < other.topAboveNotice - 0.5 && visualTop > other.bottomAboveNotice + 0.5
+                return hOverlap && vOverlap
+            }
+            if !collides {
+                return Result(
+                    centerXOffset: (jumpTargetCenterX - columnCenterX).rounded(),
+                    bottomAboveNotice: bottom,
+                    pairedBubbleID: candidate.id,
+                    pairedBubbleShiftX: jumpShown ? bubbleShiftX : 0,
+                    matchedVisualHeight: matchedHeight
+                )
+            }
+        }
+
+        let highestTop = active.map(\.topAboveNotice).max() ?? floorAboveNotice
+        return Result(centerXOffset: 0, bottomAboveNotice: highestTop + aboveBubbleGap,
+                      pairedBubbleID: nil, pairedBubbleShiftX: 0, matchedVisualHeight: nil)
+    }
 }
 
 /// A chat's project identity shown in the header subtitle for a project chat.

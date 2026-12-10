@@ -128,8 +128,10 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private(set) var drawer: ComposerDrawerController?
     private let jumpButton = JumpButton()
     private lazy var jumpWidth = jumpButton.widthAnchor.constraint(equalToConstant: ChatMetrics.jumpSize)
-    /// [Mac UI check 2026-11-13] V8: the Mac's arrow, from the composer's trailing edge to the box's (`placeMacJump`).
-    private lazy var macJumpTrailing = jumpButton.trailingAnchor.constraint(equalTo: composer.trailingAnchor, constant: -dp(28))
+    /// Horizontal offset of `jumpButton` from `columnGuide.centerXAnchor`: 0 when centred alone, or shifted right of
+    /// a centred floating bubble (`placeJumpButton`).
+    private lazy var jumpCenterX = jumpButton.centerXAnchor.constraint(equalTo: columnGuide.centerXAnchor)
+    private var jumpBottom: NSLayoutConstraint?
     private lazy var statusPillTop = statusPill.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor,
                                                                      constant: ChatMetrics.statusPillTop)
     private lazy var jumpHeight = jumpButton.heightAnchor.constraint(equalToConstant: ChatMetrics.jumpSize)
@@ -542,6 +544,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// "Waiting for your reply").
     private var promptStackTop: NSLayoutConstraint?
     private weak var promptChip: UIView?
+    private var promptChipCenterX: NSLayoutConstraint?
     private var promptGapPending = false
     /// Message id for which the user already sent or dismissed the inline verification-code AutoFill bar.
     private var dismissedCodeMessageId: String?
@@ -1239,8 +1242,22 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             guard let self else { return }
             self.jumpWidth.constant = self.jumpButton.preferredWidth
             self.jumpHeight.constant = self.jumpButton.preferredHeight
-            self.activity.jumpWidthChanged(self.jumpButton.preferredWidth)   // [activity] the capsule may crowd a chip
+            self.placeJumpButton()
             self.view.setNeedsLayout()
+        }
+        jumpButton.onShownChange = { [weak self] _, animated in
+            guard let self else { return }
+            let apply = {
+                if self.placeJumpButton() {
+                    self.view.layoutIfNeeded()
+                    self.activity.shelf.layoutIfNeeded()
+                }
+            }
+            if animated && self.view.window != nil && !HQMotion.reduced {
+                UIView.animate(withDuration: HQMotion.fade, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: apply)
+            } else {
+                apply()
+            }
         }
         view.addSubview(jumpButton)
         view.addSubview(statusPill)
@@ -1293,6 +1310,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // at a tie a tall shelf + queue card + keyboard let the button's top limit squash the composer and the queue
         // card instead (verify round 1: the field dropped half under the keys while Stop stayed put).
         jumpAboveQueue.priority = UILayoutPriority(UILayoutPriority.defaultHigh.rawValue - 10)
+        jumpBottom = jumpAboveQueue
         for docked in [composer, queueCard, progressCard, approvalCard, memoNotice, composerNotices] as [UIView] {
             docked.setContentCompressionResistancePriority(UILayoutPriority(UILayoutPriority.defaultHigh.rawValue + 10), for: .vertical)
         }
@@ -1327,11 +1345,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             composer.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor, constant: -ChatMetrics.composerBottomDown),
             jumpWidth,
             jumpHeight,
-            // [Mac UI check 2026-11-13] V8, owner ("Put it on the right … remove the background behind it"): on the Mac
-            // the arrow floats just above the message box's top-right corner, its edge on the box's right edge
-            // (`placeMacJump` sets the distance each layout pass); the iPhone keeps the column's trailing margin.
-            DeviceWord.isMac ? macJumpTrailing
-                : jumpButton.trailingAnchor.constraint(equalTo: columnGuide.trailingAnchor, constant: -ChatMetrics.jumpTrailing),
+            // Centred in the readable column when alone; shifts to the right of centred floating bubbles (`placeJumpButton`).
+            jumpCenterX,
             queueGap, queueCollapsed,
             progressGap, progressCollapsed,   // [openclaw-look]
             approvalGap, approvalCollapsed,   // [openclaw-look]
@@ -1464,7 +1479,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
 
         // [activity] The shelf (subagents, goal, previous tasks) above the queue card and the memo notice. Before the
         // prompts: a tucked prompt's chip sits over the shelf.
-        activity.install(queueCard: queueCard, jumpBottom: jumpAboveQueue, statusAnchor: view.safeAreaLayoutGuide.topAnchor,
+        activity.install(queueCard: queueCard, statusAnchor: view.safeAreaLayoutGuide.topAnchor,
                          shelfBase: voice.notice)
         // [questions] Approvals, questions and password prompts (spec 1x §4).
         if let prompting = session as? ChatPrompting {
@@ -1923,7 +1938,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// [Mac AAA 2026-11-17] How far the arrow's drawn circle sits inside its 44 pt tap area (the Desktop Look's 36 pt
     /// circle): the arrow's visible gap to the box is the activity pill's.
     var jumpCircleInset: CGFloat {
-        jumpButton.desktop && !jumpButton.approvalMode ? (ChatMetrics.jumpSize - JumpButton.desktopDiameter) / 2 : 0
+        jumpButton.desktop && !jumpButton.mode.isCapsule ? (ChatMetrics.jumpSize - JumpButton.desktopDiameter) / 2 : 0
     }
 
     /// Clip only the scrolling rows. The header, composer and floating controls keep their own backgrounds.
@@ -2122,7 +2137,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         #if targetEnvironment(macCatalyst)
         keepHeaderTips()   // [Mac UI check 2026-11-13] V24
         pinBarStyle()      // [Mac AAA 2026-11-17]
-        placeMacJump()     // [Mac UI check 2026-11-13] V8
         if pendingReadingSpot != nil { goToReadingSpot() }   // [tab-memory] held on its row while rows settle
         // [Mac AAA 2026-11-16] The title's room follows the window (`ChatTitleView.maxWidth`): measured before the chat
         // was in a window it kept the phone's width, and a resize never measured it again.
@@ -2194,6 +2208,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         if promptDock != nil { updateJumpButton() }   // [questions] a dock that grew may leave it no room
         voice.layout()   // VOICE: the recorder's circle rides the keyboard
         TalkAwayPill.anchorChanged()   // [talk] the pill rides whatever sits above the composer
+        placeJumpButton()
         // [perf] A hidden placeholder isn't resized: each size change re-runs its stack's fitting pass, and the keyboard
         // moves the dock on every frame of a swipe-down. It takes the current frame as it un-hides.
         if !placeholder.isHidden { updatePlaceholderFrame() }
@@ -2251,6 +2266,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
         #endif
         super.viewWillDisappear(animated)
+        TalkAwayPill.setHorizontalOffset(0, animated: false)
         #if !targetEnvironment(macCatalyst)
         botChatsDrawer?.dismissImmediately()
         #endif
@@ -2620,6 +2636,201 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
     }
 
+    /// Places `jumpButton` horizontally centred above the composer/dock when nothing occupies the centre space, or
+    /// paired beside the lowest centred bubble that fits on one line — matching its visible height and centring the
+    /// `[ bubble ] + gap + [ jump ]` pair as one combined entity while `jumpButton.isShown` is true (leaving the bubble
+    /// dead-centred when the jump button is hidden). Steps above all bubbles centred if the pair doesn't fit.
+    @discardableResult
+    func placeJumpButton() -> Bool {
+        guard isViewLoaded, let jumpBottom else { return false }
+        let safe = view.bounds.inset(by: view.safeAreaInsets)
+        let column = columnGuide.layoutFrame.width > 1 ? columnGuide.layoutFrame : safe
+        guard column.width > 1 else { return false }
+        let centerX = column.midX
+        let minLeadingX: CGFloat
+        let maxTrailingX: CGFloat
+        if DeviceWord.isMac, let box = composer.macBoxFrame {
+            let boxInView = composer.convert(box, to: view)
+            minLeadingX = boxInView.minX
+            maxTrailingX = boxInView.maxX
+        } else {
+            minLeadingX = column.minX + ChatMetrics.jumpTrailing
+            maxTrailingX = column.maxX - ChatMetrics.jumpTrailing
+        }
+        let memoTop = voice.notice.frame.minY > 0 ? voice.notice.frame.minY : bottomChromeTop
+        let circleInset = jumpCircleInset
+        let jumpW = jumpButton.preferredWidth
+        let jumpH = jumpButton.preferredHeight
+
+        var floorAboveNotice: CGFloat = 0
+        var bubbles: [JumpButtonLayout.Bubble] = []
+
+        if let roomTop = roomChrome?.fullWidthDockTop(in: view), memoTop > 0 {
+            floorAboveNotice = max(floorAboveNotice, max(0, memoTop - roomTop))
+        }
+        if let paused = roomChrome?.pausedCapsuleFrame(in: view), memoTop > 0 {
+            bubbles.append(JumpButtonLayout.Bubble(
+                id: .roomPaused,
+                naturalCenterX: paused.midX,
+                width: paused.width,
+                bottomAboveNotice: max(0, memoTop - paused.maxY),
+                height: paused.height,
+                visualHeight: paused.height,
+                topAboveNotice: max(0, memoTop - paused.minY)
+            ))
+        }
+        if let cont = roomChrome?.continueCapsuleFrame(in: view), memoTop > 0 {
+            bubbles.append(JumpButtonLayout.Bubble(
+                id: .roomContinue,
+                naturalCenterX: cont.midX,
+                width: cont.width,
+                bottomAboveNotice: max(0, memoTop - cont.maxY),
+                height: cont.height,
+                visualHeight: cont.height,
+                topAboveNotice: max(0, memoTop - cont.minY)
+            ))
+        }
+
+        let shelfH = activity.shelfHeightValue
+        let shelfGap = activity.currentShelfGap
+        if activity.shelf.hasActivity, shelfH > 0.5 {
+            if activity.shelf.expanded || activity.shelf.showsCallNotice {
+                floorAboveNotice = max(floorAboveNotice, shelfGap + shelfH)
+            } else {
+                let shelfW = activity.currentShelfWidth
+                let pillW = activity.shelf.collapsedWidth(for: shelfW)
+                let shelfCenterX = activity.shelf.frame.width > 1 ? activity.shelf.frame.midX : centerX
+                let pillVisualH = max(dp(32), shelfH - 2 * ActivityShelfView.pillMargin)
+                let topOffset = shelfGap + shelfH - (DeviceWord.isMac ? ActivityShelfView.pillMargin : 0)
+                bubbles.append(JumpButtonLayout.Bubble(
+                    id: .activityShelf,
+                    naturalCenterX: shelfCenterX,
+                    width: pillW,
+                    bottomAboveNotice: shelfGap,
+                    height: shelfH,
+                    visualHeight: pillVisualH,
+                    topAboveNotice: topOffset
+                ))
+            }
+        }
+
+        if let chip = promptChip, !chip.isHidden, chip.alpha > 0.01 {
+            let chipW: CGFloat
+            let chipH: CGFloat
+            let bottomOffset: CGFloat
+            if chip.frame.width > 1, chip.frame.height > 1 {
+                chipW = chip.frame.width
+                chipH = chip.frame.height
+                bottomOffset = memoTop > 0 ? max(0, memoTop - chip.frame.maxY) : (shelfH > 0.5 ? shelfGap + shelfH + (dp(8) - ActivityShelfView.gap) : dp(8))
+            } else {
+                let fit = chip.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+                chipW = min(dp(256), min(max(0, view.bounds.width - dp(32)), ceil(fit.width)))
+                chipH = max(dp(34), ceil(fit.height))
+                bottomOffset = shelfH > 0.5 ? shelfGap + shelfH + (dp(8) - ActivityShelfView.gap) : dp(8)
+            }
+            bubbles.append(JumpButtonLayout.Bubble(
+                id: .promptChip,
+                naturalCenterX: view.bounds.midX,
+                width: chipW,
+                bottomAboveNotice: bottomOffset,
+                height: chipH,
+                visualHeight: chipH,
+                topAboveNotice: bottomOffset + chipH
+            ))
+        }
+
+        if let strip = voice.readAloudStripFrame, memoTop > 0 {
+            bubbles.append(JumpButtonLayout.Bubble(
+                id: .readAloudStrip,
+                naturalCenterX: strip.midX,
+                width: strip.width,
+                bottomAboveNotice: max(0, memoTop - strip.maxY),
+                height: strip.height,
+                visualHeight: strip.height,
+                topAboveNotice: max(0, memoTop - strip.minY)
+            ))
+        }
+
+        if TalkAwayPill.isShowing, view.window != nil, memoTop > 0 {
+            let pillInWindow = TalkAwayPill.naturalFrameInWindow
+            if !pillInWindow.isNull {
+                let pill = view.convert(pillInWindow, from: nil)
+                if pill.maxX > centerX - jumpW / 2 - dp(8), pill.minX < centerX + jumpW / 2 + dp(8), pill.maxY <= memoTop + 2 {
+                    bubbles.append(JumpButtonLayout.Bubble(
+                        id: .talkAwayPill,
+                        naturalCenterX: pill.midX,
+                        width: pill.width,
+                        bottomAboveNotice: max(0, memoTop - pill.maxY),
+                        height: pill.height,
+                        visualHeight: pill.height,
+                        topAboveNotice: max(0, memoTop - pill.minY)
+                    ))
+                }
+            }
+        }
+
+        if let caption = voice.talkCaptionFrame, memoTop > 0, bubbles.isEmpty {
+            floorAboveNotice = max(floorAboveNotice, max(0, memoTop - caption.minY))
+        }
+
+        let soloGap: CGFloat = DeviceWord.isMac ? ChatMetrics.macFloatGap - circleInset : ChatMetrics.jumpAboveComposer
+        let aboveBubbleGap: CGFloat = DeviceWord.isMac ? ChatMetrics.macFloatGap - circleInset : dp(8)
+        let minBottomMargin: CGFloat = DeviceWord.isMac ? 2 : 4
+
+        let result = JumpButtonLayout.solve(
+            columnCenterX: centerX,
+            minLeadingX: minLeadingX,
+            maxTrailingX: maxTrailingX,
+            jumpWidth: jumpW,
+            jumpHeight: jumpH,
+            defaultCircleInset: circleInset,
+            isCapsule: jumpButton.mode.isCapsule,
+            jumpShown: jumpButton.isShown,
+            soloBottomGap: soloGap,
+            aboveBubbleGap: aboveBubbleGap,
+            minBottomMargin: minBottomMargin,
+            floorAboveNotice: floorAboveNotice,
+            bubbles: bubbles
+        )
+
+        var changed = false
+        if jumpButton.matchedVisualHeight != result.matchedVisualHeight {
+            jumpButton.matchedVisualHeight = result.matchedVisualHeight
+            changed = true
+        }
+        if abs(jumpCenterX.constant - result.centerXOffset) > 0.5 {
+            jumpCenterX.constant = result.centerXOffset
+            changed = true
+        }
+        let bottomConstant = -result.bottomAboveNotice
+        if abs(jumpBottom.constant - bottomConstant) > 0.5 {
+            jumpBottom.constant = bottomConstant
+            changed = true
+        }
+
+        let shelfShift: CGFloat = result.pairedBubbleID == .activityShelf ? result.pairedBubbleShiftX : 0
+        if abs(activity.shelf.pillCenterOffset - shelfShift) > 0.25 {
+            activity.shelf.pillCenterOffset = shelfShift
+            changed = true
+        }
+        let chipShift: CGFloat = result.pairedBubbleID == .promptChip ? result.pairedBubbleShiftX : 0
+        if let promptChipCenterX, abs(promptChipCenterX.constant - chipShift) > 0.25 {
+            promptChipCenterX.constant = chipShift
+            changed = true
+        }
+        let readAloudShift: CGFloat = result.pairedBubbleID == .readAloudStrip ? result.pairedBubbleShiftX : 0
+        voice.setReadAloudCenterOffset(readAloudShift)
+        let pausedShift: CGFloat = result.pairedBubbleID == .roomPaused ? result.pairedBubbleShiftX : 0
+        let continueShift: CGFloat = result.pairedBubbleID == .roomContinue ? result.pairedBubbleShiftX : 0
+        roomChrome?.setCapsuleOffsets(paused: pausedShift, continue: continueShift)
+        let talkPillShift: CGFloat = result.pairedBubbleID == .talkAwayPill ? result.pairedBubbleShiftX : 0
+        if TalkAwayPill.isShowing {
+            TalkAwayPill.setHorizontalOffset(talkPillShift, animated: UIView.inheritedAnimationDuration > 0)
+        }
+
+        return changed
+    }
+
     #if targetEnvironment(macCatalyst)
     // MARK: [Mac UI check 2026-11-13] Tool tips in the header (V24)
 
@@ -2640,16 +2851,6 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
                 return
             }
         }
-    }
-
-    /// [Mac UI check 2026-11-13] V8: the arrow's visible right edge on the message box's right edge (the Desktop Look's
-    /// 36 pt circle sits inside its 44 pt tap area; the glass circle fills it).
-    private func placeMacJump() {
-        guard DeviceWord.isMac else { return }
-        let boxRight = composer.macBoxFrame?.maxX ?? (composer.bounds.width - composer.currentSideInset)
-        let inset = jumpButton.desktop && !jumpButton.approvalMode ? (ChatMetrics.jumpSize - JumpButton.desktopDiameter) / 2 : 0
-        let constant = (boxRight - composer.bounds.width + inset).rounded()
-        if abs(macJumpTrailing.constant - constant) > 0.5 { macJumpTrailing.constant = constant }
     }
 
     /// The bar's trailing buttons, from the edge in (the bar's own private button views).
@@ -3061,7 +3262,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         jumpButton.applyLook()
         jumpWidth.constant = jumpButton.preferredWidth
         jumpHeight.constant = jumpButton.preferredHeight
-        activity.jumpWidthChanged(jumpButton.preferredWidth)
+        placeJumpButton()
         statusPillTop.constant = ChatMetrics.statusPillTop + macTitleOverhang
         updateTopEdgeReach()
         var clear: UINavigationBarAppearance? = desktop ? ThemeChrome.solidBar() : nil
@@ -6216,6 +6417,15 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     #if DEBUG
     /// [desktop-frost] Layout tests: the jump's frame and the visible frames docked over the composer it must not meet.
     var jumpFrameForTests: CGRect { jumpButton.frame }
+    var jumpVisibleFrameForTests: CGRect { jumpButton.convert(jumpButton.visibleShapeFrame, to: view) }
+    func setJumpShownForTests(_ shown: Bool) {
+        loadViewIfNeeded()
+        view.layoutIfNeeded()
+        jumpButton.setShown(shown, animated: false)
+        placeJumpButton()
+        view.layoutIfNeeded()
+        activity.shelf.layoutIfNeeded()
+    }
     var isAtBottomForTests: Bool { isAtBottom }
     var followingForTests: Bool { following }
     var distanceFromBottomForTests: CGFloat { tableView.contentOffset.y - minOffset }
@@ -6228,7 +6438,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         if !progressCard.isHidden, progressCard.frame.height > 0 { out["progress"] = progressCard.frame }
         if !approvalCard.isHidden, approvalCard.frame.height > 0 { out["approval"] = approvalCard.frame }
         if !voice.notice.isHidden, voice.notice.frame.height > 0 { out["memo"] = voice.notice.frame }
-        if !activity.shelf.isHidden, activity.shelf.frame.height > 0 { out["shelf"] = activity.shelf.frame }
+        if !activity.shelf.isHidden, activity.shelf.frame.height > 0 {
+            out["shelf"] = activity.shelf.expanded || activity.shelf.showsCallNotice
+                ? activity.shelf.frame
+                : activity.shelf.convert(activity.shelf.summaryHeader.frame, to: view)
+        }
         out["composer"] = composer.frame
         return out
     }
@@ -6284,6 +6498,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         guard isViewLoaded else { return }
         view.setNeedsLayout()
         view.layoutIfNeeded()
+        if placeJumpButton() { view.layoutIfNeeded() }
     }
 
     private func closePromptGap(_ growth: CGFloat) {
@@ -6301,10 +6516,12 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         promptChip = chip
         chip.translatesAutoresizingMaskIntoConstraints = false
         view.insertSubview(chip, belowSubview: noticeToast)
+        let chipCenterX = chip.centerXAnchor.constraint(equalTo: view.centerXAnchor)
+        promptChipCenterX = chipCenterX
         let chipAboveNotice = chip.bottomAnchor.constraint(equalTo: voice.notice.topAnchor, constant: -dp(8))   // VOICE: over the memo notice too
         chipAboveNotice.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            chip.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            chipCenterX,
             chipAboveNotice,
             // [activity] and over the shelf when it shows (an empty shelf's top is 6 pt above the notice's)
             chip.bottomAnchor.constraint(lessThanOrEqualTo: activity.shelf.topAnchor, constant: ActivityShelfView.gap - dp(8)),
@@ -6340,7 +6557,11 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     func roomChromeChanged(animated: Bool) {
         guard isViewLoaded else { return }
         applyState()
-        let changes = { self.view.layoutIfNeeded(); self.updateInsets() }
+        let changes = {
+            self.view.layoutIfNeeded()
+            if self.placeJumpButton() { self.view.layoutIfNeeded() }
+            self.updateInsets()
+        }
         if animated, view.window != nil, !HQMotion.reduced, UIView.areAnimationsEnabled {
             UIView.animate(withDuration: HQMotion.pane, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: changes)
         } else {

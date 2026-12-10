@@ -14,7 +14,7 @@ final class ActivityShelfView: UIView {
         didSet { if summaryIcon?.name != oldValue?.name || summaryIcon?.tint != oldValue?.tint { setNeedsLayout() } }
     }
     private let callNotice = UIView()
-    private var showsCallNotice: Bool { !expanded && summaryIcon != nil }
+    var showsCallNotice: Bool { !expanded && summaryIcon != nil }
     private let overview = UIScrollView()
     private(set) var pieces: [ShelfPieceKind: ShelfPieceView] = [:]
     var onToggle: (() -> Void)?
@@ -25,6 +25,8 @@ final class ActivityShelfView: UIView {
     var summary = ActivityPill(entries: [])
     var maxCardHeight: CGFloat = 300 { didSet { if maxCardHeight != oldValue { setNeedsLayout() } } }
     var maxHeight: CGFloat = .greatestFiniteMagnitude { didSet { if maxHeight != oldValue { setNeedsLayout() } } }
+    /// Horizontal offset applied to the folded pill when paired beside `JumpButton` so the pair centres as one unit.
+    var pillCenterOffset: CGFloat = 0 { didSet { if abs(pillCenterOffset - oldValue) > 0.25 { setNeedsLayout() } } }
     static let gap: CGFloat = MacIdiom.pt(6)
     /// The folded pill's glass inside its 44 pt tap area, above and below (34 pt of glass).
     static let pillMargin: CGFloat = MacIdiom.half(5)
@@ -298,7 +300,8 @@ final class ActivityShelfView: UIView {
         prepareHeader(width: w)
         let headerH = headerHeight(width: w)
         let actualW = expanded || direct ? w : min(w, summaryHeader.fittingWidth)
-        let x = ((bounds.width - actualW) / 2).rounded()
+        let shift = (expanded || direct) ? 0 : pillCenterOffset
+        let x = ((bounds.width - actualW) / 2 + shift).rounded()
         let margin: CGFloat = expanded ? 0 : Self.pillMargin
         glass.frame = CGRect(x: x, y: margin, width: actualW, height: max(0, bounds.height - 2 * margin))
         summaryHeader.frame = CGRect(x: x, y: 0, width: actualW, height: headerH)

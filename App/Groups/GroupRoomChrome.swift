@@ -60,7 +60,6 @@ import UIKit
         if DeviceWord.isMac { chat.followsDockSides(sides) }
         NSLayoutConstraint.activate(sides + [
             dock.bottomAnchor.constraint(equalTo: chat.composer.topAnchor, constant: -8 - chat.composer.boxRise),   // [macpass-chat] 8 pt clear of the Mac's box, as the / drawer
-            jumpButton.bottomAnchor.constraint(lessThanOrEqualTo: dock.topAnchor, constant: -dp(8)),
         ])
         pausedCapsule.onResume = { [weak self] in
             Haptics.play(.light)
@@ -90,6 +89,39 @@ import UIKit
     var dockTop: CGFloat? {
         guard !dock.isHidden, dock.arrangedSubviews.contains(where: { !$0.isHidden }), dock.frame.height > 1 else { return nil }
         return dock.frame.minY - dp(4)
+    }
+
+    /// The centred paused capsule's natural (unshifted) frame in `view` while visible.
+    func pausedCapsuleFrame(in view: UIView) -> CGRect? {
+        guard !dock.isHidden, !pausedCapsule.isHidden, pausedCapsule.bounds.width > 1, pausedCapsule.bounds.height > 1 else { return nil }
+        let frame = pausedCapsule.convert(pausedCapsule.bounds, to: view)
+        return frame.offsetBy(dx: -pausedCapsule.transform.tx, dy: 0)
+    }
+
+    /// The centred continue capsule's natural (unshifted) frame in `view` while visible.
+    func continueCapsuleFrame(in view: UIView) -> CGRect? {
+        guard !dock.isHidden, !continueCapsule.isHidden, continueCapsule.bounds.width > 1, continueCapsule.bounds.height > 1 else { return nil }
+        let frame = continueCapsule.convert(continueCapsule.bounds, to: view)
+        return frame.offsetBy(dx: -continueCapsule.transform.tx, dy: 0)
+    }
+
+    /// Shifts a centred room capsule horizontally when paired beside `JumpButton` so the pair centres as one unit.
+    func setCapsuleOffsets(paused: CGFloat, continue continueOffset: CGFloat) {
+        let pausedTarget: CGAffineTransform = abs(paused) > 0.25 ? CGAffineTransform(translationX: paused, y: 0) : .identity
+        if pausedCapsule.transform != pausedTarget { pausedCapsule.transform = pausedTarget }
+        let continueTarget: CGAffineTransform = abs(continueOffset) > 0.25 ? CGAffineTransform(translationX: continueOffset, y: 0) : .identity
+        if continueCapsule.transform != continueTarget { continueCapsule.transform = continueTarget }
+    }
+
+    /// The top edge in `view` of any full-width room dock item (hosted approval card or @ mentions), nil when none is shown.
+    func fullWidthDockTop(in view: UIView) -> CGFloat? {
+        guard !dock.isHidden else { return nil }
+        var top: CGFloat?
+        for item in [hostedApprovalCard, mentions] as [UIView] where !item.isHidden && item.bounds.height > 1 {
+            let minY = item.convert(item.bounds, to: view).minY
+            top = top.map { min($0, minY) } ?? minY
+        }
+        return top
     }
 
     // MARK: State

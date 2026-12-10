@@ -321,6 +321,8 @@ nonisolated enum ChatMetrics {
     static let jumpSize: CGFloat = MacIdiom.pt(44)
     static let jumpTrailing: CGFloat = MacIdiom.pt(16)
     static let jumpAboveComposer: CGFloat = MacIdiom.pt(16)
+    /// Visual horizontal gap between a centred floating bubble and the jump button beside it.
+    static let jumpBubbleGap: CGFloat = MacIdiom.pt(8)
     /// [Mac AAA 2026-11-17] On the Mac, what floats over the message box (the activity pill or its card, the arrow, a
     /// reply or edit banner) stands this far clear of the box's line, as the Commands panel and the / list do.
     static let macFloatGap: CGFloat = MacIdiom.pt(8)

@@ -198,6 +198,7 @@ import UIKit
         UIView.animate(withDuration: HQMotion.pane) {
             screen.view.setNeedsLayout()
             screen.view.layoutIfNeeded()
+            if screen.placeJumpButton() { screen.view.layoutIfNeeded() }
         }
     }
 
@@ -312,6 +313,12 @@ import UIKit
     }
 
     private static let captionHeight: CGFloat = MacIdiom.pt(26)
+
+    /// The "Voice chat ended" caption's frame in the chat view while visible.
+    var captionFrame: CGRect? {
+        guard !caption.isHidden, caption.frame.height > 1 else { return nil }
+        return caption.frame
+    }
 
     func layout() {
         guard let screen, !caption.isHidden else { return }

@@ -261,6 +261,9 @@ import UIKit
     func talkIntro() -> ChatPlaceholderView.Intro { isAvailable ? talk.intro() : ChatPlaceholderView.Intro() }
     func talkShowBotInfo() { if isAvailable { talk.showBotInfo() } }
     func talkPillTop(base: CGFloat) -> CGFloat { isAvailable ? talk.pillTop(base: base) : base }
+    var readAloudStripFrame: CGRect? { isAvailable ? reader.stripNaturalFrame : nil }
+    func setReadAloudCenterOffset(_ offset: CGFloat) { if isAvailable { reader.centerOffset = offset } }
+    var talkCaptionFrame: CGRect? { isAvailable ? talk.captionFrame : nil }
     /// From the composer up: the Talk tip, the Read Aloud strip, the "Voice chat ended" caption.
     func talkCaptionTop(base: CGFloat) -> CGFloat {
         // [threads] A tip that shows where voice is not offered (the thread tip needs no voice) still docks on the box.
