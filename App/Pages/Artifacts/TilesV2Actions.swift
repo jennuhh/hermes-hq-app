@@ -61,7 +61,7 @@ extension ArtifactsViewController {
 
     func shareTileAsImage(_ pin: ArtifactPin, anchor: UIView? = nil, presenter: UIViewController? = nil) {
         let host = presenter ?? self
-        if let image = currentPicture(pin) ?? pinPictures.shown(pin) {
+        if let image = currentPicture(pin) ?? pinPictures.shown(pin, traits: traitCollection) {
             presentImageShare(image, name: pins.name(pin), from: host, anchor: anchor)
             return
         }

@@ -3200,7 +3200,7 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
             }
             // [tiles] The sheet opens in the page's own colour, read off the tile's picture: no black sheet with white bar
             // words before a white page draws (Mac pass 2026-11-14).
-            tile.backdrop = pinPictures.shown(pin).flatMap(PinPictures.edgeColor)
+            tile.backdrop = pinPictures.shown(pin, traits: traitCollection).flatMap(PinPictures.edgeColor)
             // [tiles] At once, from the copy the Tiles page drew; read again behind it (HTMLPageSheet.openTile).
             HTMLPageSheet.openTile(path: path, name: pin.label, context: context, tile: tile, from: self)
             return

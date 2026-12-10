@@ -422,8 +422,8 @@ final class PinPictures {
     private var diskAsked: Set<String> = []
     /// The theme + shape keys each pin's page was asked in this run.
     private var keysAsked: [String: Set<String>] = [:]
-    /// Each pin's newest page picture in any shape: it stands in (fitted) while a new size's picture draws.
-    private var latest: [String: UIImage] = [:]
+    /// Each pin's newest page picture and its visual theme: another shape may stand in, never another theme.
+    private var latest: [String: (themeKey: String, image: UIImage)] = [:]
     /// A pin's picture landed (its id).
     var onUpdate: ((String) -> Void)?
 
@@ -461,7 +461,7 @@ final class PinPictures {
             if !thumbs.pageIsCurrent(account, key, generation: generation) {
                 thumbs.keepPage(hit, account, key, generation: generation, askedAt: .distantPast)
             }
-            latest[pin.id] = hit
+            latest[pin.id] = (themeKey, hit)
             return hit
         }
         let kept = thumbs.page(account, key)
@@ -480,7 +480,7 @@ final class PinPictures {
                 switch result {
                 case .image(let image):
                     self.thumbs.keepPage(image, self.account, key, generation: generation, askedAt: askedAt)
-                    self.latest[pin.id] = image
+                    self.latest[pin.id] = (themeKey, image)
                     self.onUpdate?(pin.id)
                 case .failed:
                     // Not drawable at this generation: a page that fails isn't asked again at once.
@@ -491,11 +491,10 @@ final class PinPictures {
                 }
             }
         }
-        // The last picture stays up while a newer one draws.
-        if let kept { latest[pin.id] = kept }
-        let oppTraits = Self.oppositeTraits(traits)
-        let oppKey = pageKey(pin, themeKey: HTMLPageSheet.themeKey(oppTraits), shape: shape)
-        return kept ?? thumbs.page(account, oppKey) ?? latest[pin.id]
+        // Keep stale content or another size only in the requested visual theme. A light picture here can outlive
+        // a mode change while draws queue, then appear again whenever a capped live view gives way to its picture.
+        if let kept { latest[pin.id] = (themeKey, kept) }
+        return kept ?? shown(pin, traits: traits)
     }
 
     private static func oppositeTraits(_ traits: UITraitCollection) -> UITraitCollection {
@@ -543,8 +542,11 @@ final class PinPictures {
         }
     }
 
-    /// [tiles] The picture the tile shows now (the last one drawn), if any.
-    func shown(_ pin: ArtifactPin) -> UIImage? { latest[pin.id] }
+    /// The last picture drawn in this theme (it may be another size).
+    func shown(_ pin: ArtifactPin, traits: UITraitCollection) -> UIImage? {
+        guard let last = latest[pin.id], last.themeKey == HTMLPageSheet.themeKey(traits) else { return nil }
+        return last.image
+    }
 
     /// Pages whose head was asked for this run (`readHead`).
     private var headsAsked: Set<String> = []
