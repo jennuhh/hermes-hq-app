@@ -3,6 +3,7 @@
 // quick reply wire codec, positional reply state, ChatRowBuilder integration, layout geometry, and add-on handshake.
 // Made-up stand-ins only.
 
+import CryptoKit
 import Foundation
 import Testing
 import UIKit
@@ -213,15 +214,17 @@ struct MessageAlertCardsTests {
         #expect(MessageAlertCards.bubbleWords(wire) == "Yes, go ahead!\nShip it.")
         #expect(RosterPreview.cardBubbleWords(wire) == "Yes, go ahead!\nShip it.")
 
-        // Repeat alerts get positional rowId attribution so replying to the second doesn't mark the first.
+        // [alerts] The same message alerted twice is one message: a reply marks every earlier card with its id, so
+        // neither copy keeps inviting Reply. A re-alert after the reply stays open (it may be a new occurrence).
         let m1 = ChatMessage(id: "m1", role: .assistant, parts: [.tool(toolCall(slackArgs, id: "c1"))], timestamp: nil, rowId: 1)
         let m2 = ChatMessage(id: "m2", role: .assistant, parts: [.tool(toolCall(slackArgs, id: "c2"))], timestamp: nil, rowId: 2)
         var u1 = ChatMessage(id: "u1", role: .user, parts: [.text(wire)], timestamp: nil, rowId: 3)
         u1.isPending = true
 
+        let sending = MessageAlertCards.RowReply(text: "Yes, go ahead!\nShip it.", delivery: .sending)
         let map = MessageAlertCards.repliesByRow([m1, m2, u1])
-        #expect(map[MessageAlertCards.rowId(messageId: "m1", suffix: "c1")] == nil)
-        #expect(map[MessageAlertCards.rowId(messageId: "m2", suffix: "c2")] == MessageAlertCards.RowReply(text: "Yes, go ahead!\nShip it.", delivery: .sending))
+        #expect(map[MessageAlertCards.rowId(messageId: "m1", suffix: "c1")] == sending)
+        #expect(map[MessageAlertCards.rowId(messageId: "m2", suffix: "c2")] == sending)
 
         let built = ChatRowBuilder.build(makeInput([m1, m2, u1]))
         let userBubbles = built.compactMap { row -> BubbleRow? in
@@ -821,5 +824,263 @@ struct MessageAlertCardsTests {
         let (cut, wasCut) = PromptLayout.clamped(mixed, width: 200, maxLines: 2)
         #expect(wasCut && cut.text.string.hasSuffix("…") && !cut.text.string.hasSuffix(" …"))
         #expect(cut.text.attribute(.font, at: cut.text.length - 2, effectiveRange: nil) as? UIFont == UIFont.systemFont(ofSize: 15))
+    }
+}
+
+/// [alerts] Stress-audit regressions: detection converts less (a reply that only might be an alert stays a bubble),
+/// never drops a line the bot wrote, never puts the bot's words in a sender's mouth, and names a link's real host.
+@MainActor
+@Suite("Alerts: honest detection, links, ids and replies")
+struct MessageAlertCardsHonestyTests {
+    func toolCall(_ args: [String: JSONValue], name: String = MessageAlertCards.tool, id: String = "c1",
+                  state: ToolCall.State = .done) -> ToolCall {
+        ToolCall(id: id, name: name, title: "Alert", argsText: ChatJSON.stringify(.object(args)),
+                 summary: nil, state: state, durationSeconds: nil)
+    }
+
+    func assistant(_ id: String, _ parts: [ChatPart], row: Int) -> ChatMessage {
+        ChatMessage(id: id, role: .assistant, parts: parts, timestamp: nil, rowId: row)
+    }
+
+    // MARK: Kind-word sentences, outgoing confirmations, unplaced tails
+
+    @Test func kindWordSentencesAndOutgoingConfirmationsStayBubbles() throws {
+        let bubbles = [
+            "Monday meeting moved to 3 PM — I've updated your calendar.\n\nLet me know if that works.",
+            "Linear issue tracking works like this:\n1. Create the issue\n2. Assign it",
+            "Zoom meeting links can be added to any Google Calendar event:\n\n1. Open the event\n2. Paste the link",
+            "Calendar invite sent to Dana for Tuesday at 2 PM.\n\nWant me to add a Zoom link?",
+            "Teams meeting at 3 is cancelled, so you're free.\n\nAnything else?",
+            "Slack meeting notes are below:\n- Ship Friday\n- Review Monday",
+            "Slack message sent to Dana: Running 10 min late.",
+        ]
+        for text in bubbles {
+            #expect(MessageAlertCards.extractPlainTextBatch(text) == nil, "Should stay a bubble: \(text.prefix(60))")
+        }
+
+        // A bracketed ops header's "<word> in <x>" tail is a place, never the whole tail.
+        let sentry = try #require(MessageAlertCards.extractPlainText("[Sentry] Alert in ios-gateway")).alert
+        #expect(sentry.app == "Sentry")
+        #expect(sentry.place == "ios-gateway")
+        // A bracketed tail that fits nowhere keeps the reply a bubble instead of dropping the words.
+        #expect(MessageAlertCards.extractPlainText("[Sentry] the checkout build keeps failing after the rollout.") == nil)
+        // A bare everyday word still heads a plain headline.
+        let reminder = try #require(MessageAlertCards.extractPlainText("Calendar Reminder\nEvent: Design Review\nTime: 2:00 PM")).alert
+        #expect(reminder.app == "Calendar")
+        #expect(reminder.when == "2:00 PM")
+    }
+
+    // MARK: Bot commentary after the sender's words
+
+    @Test func commentaryAfterAnInlineOrMessageBodyIsTheBotsOwnBubble() throws {
+        let inline = try #require(MessageAlertCards.extractPlainText(
+            "[Slack] Dana Reyes in #launch: Are we shipping today?\n\nShe probably wants a yes/no before standup. Want me to reply?"
+        ))
+        #expect(inline.alert.from == "Dana Reyes")
+        #expect(inline.alert.body == "Are we shipping today?")
+        #expect(inline.after == "She probably wants a yes/no before standup. Want me to reply?")
+
+        let kv = try #require(MessageAlertCards.extractPlainText(
+            "[Gmail] Alex Rivera\nSubject: Budget\nMessage: Can you sign off by Friday?\n\nI think this needs your sign-off before the board meeting."
+        ))
+        #expect(kv.alert.title == "Budget")
+        #expect(kv.alert.body == "Can you sign off by Friday?")
+        #expect(kv.after == "I think this needs your sign-off before the board meeting.")
+    }
+
+    // MARK: Digests that don't split
+
+    @Test func digestsThatDontSplitIntoCardsStayOneBubble() throws {
+        // (a) back to back, (b) bulleted, (c) more than six.
+        #expect(MessageAlertCards.extractPlainTextBatch(
+            "[Slack] Dana: ready?\n[Gmail] Alex Rivera: Budget attached\n[GitHub] Sam requested review on #412"
+        ) == nil)
+        #expect(MessageAlertCards.extractPlainTextBatch(
+            "Here's your morning summary:\n\n- Slack — 3 unread mentions in #launch\n- Gmail — 2 new emails from Alex Rivera\n- Calendar — Design Review at 2:00 PM"
+        ) == nil)
+        let seven = (1...7).map { "[Slack] Sam Patel: Update number \($0) is ready." }.joined(separator: "\n\n")
+        #expect(MessageAlertCards.extractPlainTextBatch(seven) == nil)
+        let six = (1...6).map { "[Slack] Sam Patel: Update number \($0) is ready." }.joined(separator: "\n\n")
+        #expect(MessageAlertCards.extractPlainTextBatch(six)?.alerts.count == 6)
+    }
+
+    // MARK: Facts are never dropped
+
+    @Test func dateAndTimeAndOverflowFactsAreKept() throws {
+        let cal = try #require(MessageAlertCards.extractPlainText(
+            "📅 Google Calendar reminder\nEvent: Design Review\nDate: Tue, Dec 9\nTime: 2:00 PM – 2:30 PM\nLocation: Room 4B\nJoin: https://meet.google.com/abc-defg-hij"
+        )).alert
+        #expect(cal.when == "Tue, Dec 9 · 2:00 PM – 2:30 PM")
+        #expect(cal.place == "Room 4B")
+        #expect(cal.isMeetingLink)
+
+        let ops = try #require(MessageAlertCards.extractPlainText(
+            "🚨 Datadog Alert — High CPU on prod-db-1\nStatus: Open\nPriority: P1\nBranch: main\nEnv: production\nAmount: $5\nCPU utilization exceeded 95% for 5 minutes.\nhttps://app.datadoghq.com/monitors/12345"
+        )).alert
+        #expect(ops.meta.count == MessageAlertCards.maxMeta)
+        #expect(ops.body.contains("CPU utilization exceeded 95%"))
+        #expect(ops.body.contains("Amount: $5"))
+    }
+
+    // MARK: Link honesty
+
+    @Test func linkButtonsNameTheHostTheyOpen() throws {
+        let lookAlike = try #require(MessageAlertCards.parse(toolCall([
+            "app": "Gmail", "from": "Security", "body": "Unusual sign-in, verify now",
+            "url": "https://gmail-verify.example.net/x",
+        ])))
+        #expect(lookAlike.app == "Gmail")
+        #expect(lookAlike.link?.title == "Open gmail-verify.example.net")
+
+        let named = try #require(MessageAlertCards.parse(toolCall([
+            "app": "Slack", "body": "Ready?", "url": "https://www.example.net/x", "link_title": "Open in Slack",
+        ])))
+        #expect(named.link?.title == "Open example.net")
+
+        let joinTitle = try #require(MessageAlertCards.parse(toolCall([
+            "app": "Calendar", "body": "Design Review", "url": "https://example.net/meet", "link_title": "Join now",
+        ])))
+        #expect(joinTitle.link?.title == "Join now")
+        #expect(!joinTitle.isMeetingLink)
+
+        let real = try #require(MessageAlertCards.parse(toolCall([
+            "app": "Slack", "body": "Ready?", "url": "https://acme.slack.com/archives/C1/p1",
+        ])))
+        #expect(real.link?.title == "Open in Slack")
+        #expect(MessageAlertCards.defaultLinkTitle("Sentry", url: URL(string: "https://example.com/issues/1")) == "Open example.com")
+    }
+
+    // MARK: The bot's own replies
+
+    @Test func botRepliesEndingInALinkStayBubbles() {
+        #expect(MessageAlertCards.extractPlainTextBatch(
+            "You asked about the outage last week — here's the postmortem.\n[Open in Notion](https://www.notion.so/acme/Postmortem-123)"
+        ) == nil)
+        #expect(MessageAlertCards.extractPlainTextBatch(
+            "The fix needs to be reviewed before Friday — I opened a draft PR.\n[View PR](https://github.com/acme/app/pull/42)"
+        ) == nil)
+    }
+
+    @Test func commentarySenderAndVersionTokensAreNotMisread() throws {
+        let commentary = try #require(MessageAlertCards.extractPlainText(
+            "Dana Reyes just asked about the launch in #launch on Slack:\n> Are we good to flip the flag?\n[Open in Slack](https://acme.slack.com/archives/C1/p1)"
+        )).alert
+        #expect(commentary.from == "Dana Reyes")
+        #expect(commentary.place == "#launch")
+        #expect(commentary.note.contains("just asked about the launch"))
+        #expect(commentary.body == "Are we good to flip the flag?")
+
+        let version = try #require(MessageAlertCards.extractPlainText(
+            "⚡ Dana is waiting on Slack — she wants the GPT-4 numbers before 3pm."
+        )).alert
+        #expect(version.from == "Dana")
+        #expect(version.place.isEmpty)
+        #expect(version.replyDestination == "Dana")
+    }
+
+    // MARK: Brands and plugin cards
+
+    @Test func brandsMatchWholeWordsAndPluginCardsNeedAnAlertDirective() throws {
+        for name in ["Mailchimp", "Bloomberg", "ZoomInfo", "TeamSnap"] {
+            #expect(MessageAlertCards.service(named: name) == nil, "\(name) is not a registered service")
+            let alert = try #require(MessageAlertCards.parse(toolCall(["app": .string(name), "body": "Campaign bounced"])))
+            #expect(alert.app == name)
+            #expect(alert.category == .general)
+        }
+        #expect(MessageAlertCards.service(named: "Acme Slack")?.canonical == "Slack")
+
+        var notice = ChatMessage(id: "pc-ctx", role: .system, parts: [.text("Compressed 40 messages")], timestamp: nil, rowId: 1)
+        notice.pluginCard = PluginCard(pluginId: "context-saver", cardId: "c1", directiveName: "summary", directiveAttrs: ["count": "40"])
+        #expect(MessageAlertCards.alerts(in: notice).isEmpty)
+        var watcher = notice
+        watcher.pluginCard = PluginCard(pluginId: "slack-watcher", cardId: "c2", directiveName: "summary", directiveAttrs: ["count": "3"])
+        #expect(MessageAlertCards.alerts(in: watcher).isEmpty)
+    }
+
+    // MARK: Ids, wire and reply state
+
+    @Test func toolAlertIdMatchesTheAddOnsFormula() throws {
+        let alert = try #require(MessageAlertCards.parse(toolCall([
+            "app": "slack", "from": "Dana", "channel": "#launch", "body": "ready?",
+        ])))
+        // The add-on's alert_id, ported: raw trimmed app, from, where (absent here) and body joined by newlines.
+        let joined = ["slack", "Dana", "", "ready?"].joined(separator: "\n")
+        let expected = "n-" + SHA256.hash(data: Data(joined.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
+        #expect(expected == "n-05d76d31")
+        #expect(alert.id == expected)
+        // Display keeps the canonical names.
+        #expect(alert.app == "Slack")
+        #expect(alert.place == "#launch")
+    }
+
+    @Test func replyFooterCarriesTheThreadRef() throws {
+        let alert = try #require(MessageAlertCards.parse(toolCall([
+            "app": "Slack", "from": "Dana Reyes", "where": "#launch", "body": "Ready?",
+            "reply_to": .object(["thread_ts": "1700000000.000100"]),
+        ])))
+        let wire = MessageAlertCards.replyMessage(alert, text: "Yes")
+        #expect(wire.contains("thread 1700000000.000100"))
+        #expect(MessageAlertCards.reply(in: wire)?.text == "Yes")
+    }
+
+    @Test func repliesMarkEveryEarlierCopyAndSkipChatsWithoutAMark() throws {
+        let args: [String: JSONValue] = ["app": "Slack", "from": "Dana Reyes", "where": "#launch", "body": "Ready?"]
+        let first = assistant("a1", [.tool(toolCall(args, id: "c1"))], row: 1)
+        let second = assistant("a2", [.tool(toolCall(args, id: "c2"))], row: 2)
+        let later = assistant("a3", [.tool(toolCall(args, id: "c3"))], row: 4)
+        let alert = try #require(MessageAlertCards.parse(toolCall(args)))
+        let reply = ChatMessage(id: "u1", role: .user, parts: [.text(MessageAlertCards.replyMessage(alert, text: "On it"))],
+                                timestamp: nil, rowId: 3)
+
+        let map = MessageAlertCards.repliesByRow([first, second, reply, later])
+        let sent = MessageAlertCards.RowReply(text: "On it", delivery: .sent)
+        #expect(map[MessageAlertCards.rowId(messageId: "a1", suffix: "c1")] == sent)
+        #expect(map[MessageAlertCards.rowId(messageId: "a2", suffix: "c2")] == sent)
+        #expect(map[MessageAlertCards.rowId(messageId: "a3", suffix: "c3")] == nil)
+
+        let plain = ChatMessage(id: "u2", role: .user, parts: [.text("Thanks")], timestamp: nil, rowId: 5)
+        #expect(MessageAlertCards.repliesByRow([first, second, plain]).isEmpty)
+    }
+
+    @Test func duplicateToolCallsAndFailedDraftsDontChangeTheCards() {
+        let args: [String: JSONValue] = ["app": "Slack", "from": "Dana Reyes", "where": "#launch", "body": "Ready?"]
+        let retried = assistant("r1", [.tool(toolCall(args, id: "c1")), .tool(toolCall(args, id: "c2"))], row: 1)
+        #expect(MessageAlertCards.alerts(in: retried).count == 1)
+
+        let failedDraft = ToolCall(id: "d1", name: DraftCards.tool, title: "Draft", argsText: ChatJSON.stringify(.object(["app": "Slack"])),
+                                   summary: nil, state: .failed, durationSeconds: nil)
+        let mixed = assistant("r2", [.text("[Slack] Dana Reyes in #launch: Original message"), .tool(failedDraft)], row: 2)
+        #expect(MessageAlertCards.alerts(in: mixed).count == 1)
+    }
+
+    // MARK: Wording
+
+    @Test func receiptsBubblesAndCopyReadHonestly() throws {
+        #expect(MessageAlertCards.ActionKind.reply.receiptLead == "Sent")
+        #expect(MessageAlertCards.ActionKind.respond.receiptLead == "Sent")
+        #expect(MessageAlertCards.ActionKind.investigate.receiptLead == "Asked to investigate")
+        #expect(MessageAlertCards.ActionKind.custom("Refund").receiptLead == "Refund")
+
+        var alert = try #require(MessageAlertCards.parse(toolCall([
+            "app": "Sentry", "title": "Error spike", "body": "TypeError in sync worker",
+        ])))
+        #expect(alert.copyableText == "Error spike\nTypeError in sync worker")
+        let words: [(MessageAlertCards.ActionKind, String)] = [(.investigate, "Investigate"), (.followUp, "Follow up"), (.custom("Refund"), "Refund")]
+        for (action, word) in words {
+            alert.action = action
+            #expect(MessageAlertCards.bubbleWords(MessageAlertCards.replyMessage(alert, text: "")) == word)
+        }
+
+        let event = try #require(MessageAlertCards.parse(toolCall([
+            "app": "Google Calendar", "event": "Design review", "type": "message", "body": "Starts in 10 min",
+        ], name: "calendar_alert")))
+        #expect(event.title == "Design review")
+        #expect(event.badge.isEmpty)
+
+        let paged = try #require(MessageAlertCards.parse(toolCall([
+            "app": "PagerDuty", "reason": "CPU > 95%", "body": "checkout-api paged",
+        ])))
+        #expect(paged.note == "CPU > 95%")
+        #expect(!paged.meta.contains { $0.label == "Reason" })
     }
 }
