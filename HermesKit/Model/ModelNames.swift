@@ -282,8 +282,10 @@ nonisolated enum ModelNames {
         // A GPT model with a name of its own leads with it, the way Claude's do: the provider logo beside the badge
         // already says GPT, and the name is the part that tells one model from the next (a tester, 2026-12-09:
         // "gpt-6.2-sol" read "GPT 6.2", "gpt-6-luna" read "GPT 6"). "GPT 6.2 Sol" → "Sol 6.2".
-        if words.count > 2, words[0].lowercased() == "gpt", Rx.matches(headerVersionWord, words[1]),
-           Rx.matches(headerNameWord, words[2]), !Rx.matches(headerTierWord, words[2]), !Rx.matches(headerRoleWord, words[2]) {
+        // Gemini's named models read the same way ("gemini-4-neon" → "Neon 4", "gemini-4-carbon" → "Carbon 4").
+        if words.count > 2, ["gpt", "gemini"].contains(words[0].lowercased()), Rx.matches(headerVersionWord, words[1]),
+           Rx.matches(headerNameWord, words[2]), !Rx.matches(headerTierWord, words[2]), !Rx.matches(headerRoleWord, words[2]),
+           !Rx.matches(geminiLineWord, words[2]) {
             words = [words[2], words[1]] + words.dropFirst(3)
         }
 

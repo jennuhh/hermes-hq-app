@@ -524,6 +524,10 @@ import UIKit
         #expect(ModelNames.headerBadgeName("gemini-2.5-flash-lite", provider: "gemini") == "Flash Lite 2.5")
         #expect(ModelNames.headerBadgeName("gemini-2.5-pro-preview-tts", provider: "gemini") == "Pro 2.5")
         #expect(ModelNames.headerBadgeName("gemini-3", provider: "gemini") == "Gemini 3")
+        #expect(ModelNames.headerBadgeName("gemini-4-neon", provider: "gemini") == "Neon 4")
+        #expect(ModelNames.headerBadgeName("gemini-4-carbon", provider: "gemini") == "Carbon 4")
+        #expect(ModelNames.headerBadgeName("google/gemini-4-argon-preview", provider: "openrouter") == "Argon 4")
+        #expect(ModelNames.headerBadgeName("gemini-4.5-neon-fast", provider: "gemini") == "Neon 4.5")
         #expect(ModelNames.headerBadgeName("gemini-flash-latest", provider: "gemini") == "Gemini Flash")
         // A GPT model with its own name shows the name, not just "GPT 6": the logo beside it already says GPT.
         #expect(ModelNames.headerBadgeName("gpt-6.2-sol", provider: "openai-codex") == "Sol 6.2")
