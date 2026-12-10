@@ -149,15 +149,15 @@ struct MarkdownRendererTests {
         #expect((h?.pointSize ?? 0) > style.body.pointSize)
     }
 
-    @Test func nativeLookTypographyKeepsLighterLargerProseAndRichHierarchy() throws {
+    @Test func nativeLookTypographyKeepsStandardProseAndRichHierarchy() throws {
         func weight(_ font: UIFont) -> CGFloat {
             let traits = font.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any]
             return (traits?[.weight] as? CGFloat) ?? 0
         }
         try ThemeTable.$testSet.withValue(ThemeResolver.resolve(.default)) {
             let s = ChatStyle.make(category: .large, bold: false)
-            #expect(s.body.pointSize > s.chromeBody)
-            #expect(weight(s.body) < UIFont.Weight.regular.rawValue)
+            #expect(s.body.pointSize == (DeviceWord.isMac ? (s.chromeBody * CGFloat(ThemeState.chatText)).rounded() : s.chromeBody))
+            #expect(abs(weight(s.body) - UIFont.Weight.regular.rawValue) < 0.05)
             #expect(weight(s.bodyBold) >= UIFont.Weight.bold.rawValue)
             #expect(s.headings[0].pointSize > s.headings[1].pointSize)
             #expect(s.headings[1].pointSize > s.headings[2].pointSize)

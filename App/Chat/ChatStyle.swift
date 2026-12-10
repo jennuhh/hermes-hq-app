@@ -128,20 +128,9 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         let uiBody = font(.body)
         chromeBody = uiBody.pointSize
         let nativeChat = !ThemeTable.desktopLook
-        let baseBody = chatFont(uiBody)
-        let body: UIFont
-        if nativeChat {
-            // Larger, lighter-weight chat prose in Native Look (18 pt on iOS/iPad, 16 pt on Mac at default scale),
-            // scaling with Dynamic Type and UI Scale; Accessibility Bold Text and monospaced skins keep their weight.
-            let scale: CGFloat = DeviceWord.isMac ? (16.0 / 15.0) : (18.0 / 17.0)
-            let size = MacTypeSteps.whole((baseBody.pointSize * scale * 2).rounded() / 2)
-            let usesLight = !sansBold && !HQAccessibility.systemBoldsFonts && !ThemeTable.current.state.skin.usesMonospacedUI
-            body = usesLight ? HQFont.face(ofSize: size, weight: .light) : baseBody.withSize(size)
-        } else {
-            body = baseBody
-        }
+        let body = chatFont(uiBody)
         self.body = body
-        // Strong bold emphasis in Native Look so rich formatting pops against lighter prose; Portal/Desktop Look keep
+        // Strong bold emphasis in Native Look so rich formatting pops against regular prose; Portal/Desktop Look keep
         // semibold. Bold Text (`sansBold`) keeps heavy.
         let emphasisWeight: UIFont.Weight = nativeChat ? .bold : .semibold
         bodyBold = sansBold ? HQFont.face(ofSize: body.pointSize, weight: .heavy) : Self.weighted(body, emphasisWeight)
@@ -179,7 +168,7 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         // [portal] Never under the face's own line: Mona Sans is taller than the pitches tuned on the system font.
         tableLineHeight = max((cellSize * (portal ? PortalTranscript.tableLeading : 1.4)).rounded(.up),
                               portal ? table.lineHeight.rounded(.up) : 0)
-        // Native Look keeps distinct bold heading hierarchy (1.25× / 1.125× / 1.0625×) over lighter prose;
+        // Native Look keeps distinct bold heading hierarchy (1.25× / 1.125× / 1.0625×) over regular prose;
         // Portal / Desktop Look keep their flatter semibold heading steps.
         let headingScales: [CGFloat] = nativeChat ? [1.25, 1.125, 1.0625] : [1.18, 1.08, 1.0]
         let headingWeight: UIFont.Weight = nativeChat ? .bold : .semibold
