@@ -574,6 +574,41 @@ struct ProactiveDeckCardsTests {
 
     // MARK: Layout and rows
 
+    @Test("a swipe uncovers a labeled lane behind the card: Start on the left, Hide on the right, never over the card")
+    @MainActor func swipeRevealsLabeledLane() throws {
+        let deck = Deck.Deck(id: "d1", intro: Deck.defaultIntro, tasks: [task("pt-1111111111", agenda), task("pt-2222222222", quotes)])
+        let row = ProactiveDeckRow(deck: deck, rowId: "r1", messageId: "m1", startedIds: [], hiddenIds: [])
+        let g = ProactiveDeckLayout.geometry(row, gap: 8, width: 390, category: .large)
+        let view = ProactiveDeckView(frame: CGRect(x: 0, y: 0, width: 390, height: g.totalHeight))
+        view.configure(row, g)
+        let lane = try #require(find("proactive.deck.reveal", in: view))
+        let label = try #require(find("proactive.deck.reveal.label", in: view) as? UILabel)
+        #expect(lane.alpha == 0)
+        #expect(lane.frame == find("proactive.deck.card", in: view)?.frame)
+
+        let far = ProactiveDeckView.swipeDistance + 30
+        view.updateReveal(dx: far)
+        #expect(label.text == "Start")
+        #expect(lane.alpha == 1 && label.alpha == 1)
+        #expect(label.frame.minX >= 0 && label.frame.maxX <= far)   // in the space the card left, not on it
+        view.updateReveal(dx: -far)
+        #expect(label.text == "Hide")
+        #expect(label.frame.minX >= lane.bounds.width - far && label.frame.maxX <= lane.bounds.width)
+        // Short of the distance that counts, the lane is faint; past it, solid.
+        view.updateReveal(dx: ProactiveDeckView.swipeDistance - 20)
+        let fill = try #require(lane.subviews.first)
+        let faint = fill.backgroundColor?.cgColor.alpha ?? 1
+        view.updateReveal(dx: far)
+        #expect(faint < (fill.backgroundColor?.cgColor.alpha ?? 0))
+        #expect(lane.backgroundColor?.cgColor.alpha == 1)   // opaque base: the peeking cards never show through
+        // A sliver: the words wait until there is room for them.
+        view.updateReveal(dx: 14)
+        #expect(label.alpha < 0.2)
+        // The one-time nudge never runs under tests, and stays short of a real swipe.
+        #expect(!ProactiveDeckView.swipeHintDue)
+        #expect(ProactiveDeckView.nudgeDistance < ProactiveDeckView.swipeDistance)
+    }
+
     @Test("layout transitions cleanly from stacked deck to compact settled pill")
     @MainActor func layoutDeckAndSettled() {
         let t1 = task("pt-1111111111", agenda), t2 = task("pt-2222222222", quotes)

@@ -7,8 +7,11 @@ import UIKit
 //     from and "1 of 3"; the bold imperative title and the pitch; a hairline; trailing Hide and Start.
 //   [deck-polish] No intro bubble of its own (the bot's words lead into it, and its intro is still spoken), no badge
 //   on a row by itself, no half-width buttons and no drop shadow (owner, 2026-12-10: "This card isn't optimized").
-//   - Horizontal swipe right (green Start overlay + play icon) or swipe left (muted Hide overlay),
-//     spring fly-out animation that pops the next card forward cleanly while yielding to vertical scroll.
+//   - [deck-swipe] Swipe as a shortcut for the buttons, the way Mail's rows swipe: the card slides aside (no tilt) and
+//     uncovers a labeled lane behind it (Start with a play icon on the left, Hide with an eye on the right), never
+//     drawn over the card. The lane firms up with a tick once the swipe is far enough to count. The first deck ever
+//     shown nudges once each way so the swipe is discoverable (owner, 2026-12-10: "nothing indicates you should
+//     swipe", "swiping to the left doesn't indicate what it's going to do", the Start overlay "is not legible").
 //   - Once every card is handled, collapses cleanly into a compact settled pill.
 
 // MARK: - Layout
@@ -342,11 +345,14 @@ nonisolated enum ProactiveDeckLayout {
     private let hideButton = UIButton(type: .system).hqPad()
     private let startButton = UIButton(type: .system).hqPad()
 
-    // Swipe feedback overlay (green Start / muted Hide)
-    private let swipeOverlay = UIView()
-    private let swipeIconCircle = UIView()
-    private let swipeIconView = UIImageView()
-    private let swipeTextLabel = UILabel()
+    // [deck-swipe] The lane the card uncovers as it slides: Start on the left, Hide on the right.
+    private let revealLane = UIView()
+    /// The lane's colour over an opaque card-coloured base, so the peeking cards never show through a faint lane.
+    private let revealFill = UIView()
+    private let revealIcon = UIImageView()
+    private let revealLabel = UILabel()
+    /// Past the distance that counts: the lane is solid and a tick was felt. Back under it: faint again.
+    private var revealArmed = false
 
     private lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
 
@@ -453,18 +459,22 @@ nonisolated enum ProactiveDeckLayout {
         PointerEffects.button(startButton)
         #endif
 
-        // Swipe overlay inside front card (clipped independently so frontCard keeps its drop shadow)
-        swipeOverlay.isUserInteractionEnabled = false
-        swipeOverlay.alpha = 0
-        swipeOverlay.layer.cornerCurve = .continuous
-        swipeOverlay.clipsToBounds = true
-        swipeIconCircle.layer.cornerCurve = .continuous
-        swipeIconView.contentMode = .scaleAspectFit
-        swipeIconCircle.addSubview(swipeIconView)
-        swipeTextLabel.font = HQFont.scaled(18, weight: .semibold, like: .headline, cap: 20)
-        swipeOverlay.addSubview(swipeIconCircle)
-        swipeOverlay.addSubview(swipeTextLabel)
-        frontCard.addSubview(swipeOverlay)
+        // [deck-swipe] The lane behind the top card (above the peeking cards), uncovered as it slides.
+        revealLane.isUserInteractionEnabled = false
+        revealLane.alpha = 0
+        revealLane.layer.cornerCurve = .continuous
+        revealLane.clipsToBounds = true
+        revealLane.isAccessibilityElement = false
+        revealLane.accessibilityIdentifier = "proactive.deck.reveal"
+        revealLabel.accessibilityIdentifier = "proactive.deck.reveal.label"
+        revealIcon.contentMode = .scaleAspectFit
+        revealLabel.font = HQFont.scaled(15, weight: .semibold, like: .subheadline, cap: 20)
+        revealLabel.textAlignment = .center
+        revealFill.isUserInteractionEnabled = false
+        revealLane.addSubview(revealFill)
+        revealLane.addSubview(revealIcon)
+        revealLane.addSubview(revealLabel)
+        deckHost.insertSubview(revealLane, belowSubview: frontCard)
 
         pan.delegate = self
         frontCard.addGestureRecognizer(pan)
@@ -483,6 +493,55 @@ nonisolated enum ProactiveDeckLayout {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil, row?.undoId != nil { ProactiveDeckStore.shared.closeHideOffers() }
+        if window != nil { nudgeIfFirstDeck() }
+    }
+
+    // MARK: [deck-swipe] One nudge, the first time a deck shows
+
+    /// Remembered once the nudge has run (In-App Tips off: never runs).
+    nonisolated static let swipeHintKey = "hqn.tip.deckSwipe"
+    /// How far the nudge slides the card: short of `swipeDistance`, so the lane stays faint ("keep going").
+    nonisolated static let nudgeDistance: CGFloat = MacIdiom.pt(72)
+
+    static var swipeHintDue: Bool {
+        InAppTips.isOn && !UserDefaults.standard.bool(forKey: swipeHintKey)
+            && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+    }
+
+    /// The first deck ever shown slides its top card a little right (Start shows behind it), back, a little left
+    /// (Hide), and back: once, so the swipe is found without a line of instructions. Not with Reduce Motion or
+    /// VoiceOver (they use the buttons), and it stops the moment the card is touched or the row changes.
+    private func nudgeIfFirstDeck() {
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "HQDemoDeckPeek") != nil { return }   // a held peek for screenshots
+        #endif
+        guard Self.swipeHintDue, window != nil, !HQMotion.reduced, !HQAccessibility.voiceOver,
+              flight == nil, !animatingOut, !deckHost.isHidden, let deckId = row?.deck.id,
+              row?.pendingTasks.isEmpty == false else { return }
+        UserDefaults.standard.set(true, forKey: Self.swipeHintKey)
+        let still = { [weak self] () -> Bool in
+            guard let self else { return false }
+            return self.row?.deck.id == deckId && self.flight == nil && !self.animatingOut && self.pan.state == .possible
+        }
+        let d = Self.nudgeDistance
+        func peek(_ dx: CGFloat, delay: TimeInterval, then: @escaping () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, still() else { return }
+                self.updateReveal(dx: dx)
+                UIView.animate(withDuration: 0.34, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0,   // motion-ok: skipped under Reduce Motion
+                               options: [.allowUserInteraction]) {
+                    self.frontCard.transform = CGAffineTransform(translationX: dx, y: 0)
+                } completion: { _ in
+                    UIView.animate(withDuration: 0.3, delay: 0.45, options: [.allowUserInteraction, .curveEaseInOut]) {   // motion-ok
+                        if still() { self.frontCard.transform = .identity }
+                    } completion: { _ in
+                        if still() { self.revealLane.alpha = 0 }
+                        then()
+                    }
+                }
+            }
+        }
+        peek(d, delay: 0.8) { peek(-d, delay: 0.15) {} }
     }
 
     /// The deck at rest: nothing in the air, the top card in the middle. A flight under way is dropped first, so its
@@ -496,7 +555,8 @@ nonisolated enum ProactiveDeckLayout {
         frontCard.alpha = 1
         backCard1.transform = .identity
         backCard1.alpha = 0.88
-        swipeOverlay.alpha = 0
+        revealLane.alpha = 0
+        revealArmed = false
     }
 
     func configure(_ row: ProactiveDeckRow, _ g: ProactiveDeckGeometry) {
@@ -622,12 +682,8 @@ nonisolated enum ProactiveDeckLayout {
         configureButtons(font: g.buttonFont)
 
         // Swipe overlay layout
-        swipeOverlay.frame = frontCard.bounds
-        swipeOverlay.layer.cornerRadius = cardRadius
-        swipeIconCircle.frame = CGRect(x: dp(20), y: dp(20), width: dp(42), height: dp(42))
-        swipeIconCircle.layer.cornerRadius = dp(22)
-        swipeIconView.frame = swipeIconCircle.bounds.insetBy(dx: dp(10), dy: dp(10))
-        swipeTextLabel.frame = CGRect(x: dp(22), y: swipeIconCircle.frame.maxY + dp(10), width: dp(120), height: dp(24))
+        revealLane.frame = frontCard.frame
+        revealLane.layer.cornerRadius = cardRadius
 
         applyColors()
 
@@ -648,6 +704,16 @@ nonisolated enum ProactiveDeckLayout {
         spokenElements.append(contentsOf: [titleLabel, hideButton, startButton])
         accessibilityElements = spokenElements
         announceIfActed(titleLabel, sameCard: sameCard)
+        #if DEBUG
+        // `-HQDemoDeckPeek <points>`: hold the top card slid that far (negative: left), for screenshots of the lane.
+        if let peek = UserDefaults.standard.string(forKey: "HQDemoDeckPeek"),
+           let dx = peek.hasPrefix("L") ? Double(peek.dropFirst()).map({ -$0 }) : Double(peek), dx != 0 {
+            frontCard.transform = CGAffineTransform(translationX: dx, y: 0)
+            updateReveal(dx: dx)
+            return
+        }
+        #endif
+        nudgeIfFirstDeck()
     }
 
     /// [deck-undo] The "Hidden · Fewer like this" pill right after a Hide, with a tinted Undo when the plugin can take
@@ -777,9 +843,8 @@ nonisolated enum ProactiveDeckLayout {
 
         switch Self.swipe(g.state, translationX: t.x, velocityX: v.x) {
         case .follow:
-            let angle = (t.x / 2400.0)
-            frontCard.transform = CGAffineTransform(translationX: t.x, y: abs(t.x) * 0.04).rotated(by: angle)
-            updateSwipeOverlay(start: t.x >= 0, progress: progress)
+            frontCard.transform = CGAffineTransform(translationX: t.x, y: 0)
+            updateReveal(dx: t.x)
             // Smoothly lift and expand the peeking card behind to frontCard's size as the top card moves away.
             if !backCard1.isHidden {
                 let w = max(1, deckHost.bounds.width)
@@ -803,36 +868,62 @@ nonisolated enum ProactiveDeckLayout {
         guard !HQMotion.reduced else { rest(); return }
         UIView.animate(withDuration: 0.28, delay: 0, usingSpringWithDamping: 0.78, initialSpringVelocity: 0.4, options: [.allowUserInteraction]) {
             self.frontCard.transform = .identity
-            self.swipeOverlay.alpha = 0
             self.backCard1.transform = .identity
             self.backCard1.alpha = 0.88
+        } completion: { [weak self] _ in
+            guard let self, self.flight == nil, self.frontCard.transform == .identity else { return }
+            self.revealLane.alpha = 0
+            self.revealArmed = false
         }
     }
 
-    private func updateSwipeOverlay(start: Bool, progress: CGFloat) {
-        let w = frontCard.bounds.width
-        if start {
-            swipeOverlay.backgroundColor = UIColor.systemGreen.withAlphaComponent(0.24)
-            swipeIconCircle.backgroundColor = UIColor.systemGreen
-            swipeIconCircle.frame = CGRect(x: dp(20), y: dp(20), width: dp(42), height: dp(42))
-            swipeIconView.image = UIImage(systemName: "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(17), weight: .bold))
-            swipeIconView.tintColor = .white
-            swipeTextLabel.text = "Start"
-            swipeTextLabel.textAlignment = .left
-            swipeTextLabel.textColor = UIColor.systemGreen.resolvedColor(with: traitCollection)
-            swipeTextLabel.frame = CGRect(x: dp(22), y: swipeIconCircle.frame.maxY + dp(10), width: dp(120), height: dp(24))
-        } else {
-            swipeOverlay.backgroundColor = ChatPalette.fill3.withAlphaComponent(0.8)
-            swipeIconCircle.backgroundColor = ChatPalette.label3
-            swipeIconCircle.frame = CGRect(x: max(20, w - 62), y: dp(20), width: dp(42), height: dp(42))
-            swipeIconView.image = UIImage(systemName: "eye.slash.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(16), weight: .bold))
-            swipeIconView.tintColor = ChatPalette.page
-            swipeTextLabel.text = "Hide"
-            swipeTextLabel.textAlignment = .right
-            swipeTextLabel.textColor = ChatPalette.label2
-            swipeTextLabel.frame = CGRect(x: max(20, w - 142), y: swipeIconCircle.frame.maxY + dp(10), width: dp(120), height: dp(24))
+    /// [deck-swipe] What the lane says for a card slid `dx` points: Start (tinted, play icon) in the space uncovered on
+    /// the left when it moves right, Hide (grey, eye) on the right when it moves left. The words sit in that open
+    /// space, centred in it once there is room, never over the card. Faint until the swipe would count, then solid
+    /// with a tick.
+    func updateReveal(dx: CGFloat) {
+        let w = revealLane.bounds.width, h = revealLane.bounds.height
+        guard w > 0, dx != 0 else { revealLane.alpha = 0; return }
+        let start = dx > 0
+        let open = abs(dx)
+        let armed = open >= Self.swipeDistance
+        if armed != revealArmed {
+            revealArmed = armed
+            if armed { Haptics.play(.selection) }
         }
-        swipeOverlay.alpha = min(1.0, progress * 1.15)
+        // Mail's grey for Hide (not a delete), the app's tint for Start; white or on-tint words on either.
+        let fill = start ? ChatPalette.tintFill : UIColor.systemGray
+        revealLane.backgroundColor = ChatPalette.decisionCard
+        revealFill.frame = revealLane.bounds
+        revealFill.backgroundColor = fill.withAlphaComponent(armed ? 1 : 0.55)
+        let ink = start ? ChatPalette.onTintFill : UIColor.white
+        let cfg = UIImage.SymbolConfiguration(pointSize: MacIdiom.half(18), weight: .semibold)
+        revealIcon.image = UIImage(systemName: start ? "play.fill" : "eye.slash.fill", withConfiguration: cfg)
+        revealIcon.tintColor = ink
+        revealLabel.text = start ? "Start" : "Hide"
+        revealLabel.textColor = ink
+
+        // Icon over the word, as Mail's swipe actions; centred in the open strip, held 16 pt in from the edge until
+        // the strip is wide enough.
+        let labelSize = revealLabel.sizeThatFits(CGSize(width: 120, height: 40))
+        let contentW = max(dp(28), ceil(labelSize.width))
+        let iconSide = dp(24)
+        let blockH = iconSide + dp(4) + ceil(labelSize.height)
+        let inset = dp(16)
+        let centerX: CGFloat
+        if start {
+            centerX = max(inset + contentW / 2, open / 2)
+        } else {
+            centerX = min(w - inset - contentW / 2, w - open / 2)
+        }
+        let top = ((h - blockH) / 2).rounded()
+        revealIcon.frame = CGRect(x: (centerX - iconSide / 2).rounded(), y: top, width: iconSide, height: iconSide)
+        revealLabel.frame = CGRect(x: (centerX - contentW / 2).rounded(), y: top + iconSide + dp(4), width: contentW, height: ceil(labelSize.height))
+        // The words fade in as the strip opens wide enough to hold them.
+        revealLane.alpha = 1
+        let room = min(1, max(0, (open - dp(12)) / (contentW + inset)))
+        revealIcon.alpha = room
+        revealLabel.alpha = room
     }
 
     /// Start or Hide the top card, as its buttons do. Not on a card that came up a moment ago (the tap was for the one
@@ -863,16 +954,20 @@ nonisolated enum ProactiveDeckLayout {
         guard !HQMotion.reduced else {
             UIView.animate(withDuration: HQMotion.fade, delay: 0, options: [.curveEaseOut]) {
                 self.frontCard.alpha = 0
-                self.swipeOverlay.alpha = 0
+                self.revealLane.alpha = 0
             } completion: { [weak self] finished in
                 self?.land(leaving, finished: finished)
             }
             return
         }
-        updateSwipeOverlay(start: start, progress: 1.0)
+        // [deck-swipe] The lane says what is happening as the card leaves (a button tap shows it too), then goes.
+        let already = frontCard.transform.tx
+        if already * dir < Self.swipeDistance { revealArmed = true }   // no second tick for a button tap
+        updateReveal(dx: dir * max(abs(already), Self.swipeDistance))
         UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseIn]) {   // motion-ok: Reduce Motion took the crossfade above
-            self.frontCard.transform = CGAffineTransform(translationX: targetX, y: 18).rotated(by: dir * 0.14)
+            self.frontCard.transform = CGAffineTransform(translationX: targetX, y: 0)
             self.frontCard.alpha = 0
+            self.revealLane.alpha = 0
             if !self.backCard1.isHidden {
                 self.backCard1.transform = CGAffineTransform(translationX: 0, y: -7).scaledBy(x: scale, y: 1.0)
                 self.backCard1.alpha = 1.0
