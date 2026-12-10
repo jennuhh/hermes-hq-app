@@ -30,6 +30,8 @@ public sealed partial class ChatPage : Page
     private string? _dismissedCodeMessageId; // verification-code banner dismissed/sent for this assistant message id
     private ChatProjectBadge? _projectBadge;
     private bool _wasViewOnly;
+    private bool _glassActive;
+    private bool _composerFocused;
 
     private readonly Features.Composer.DirectComposerFit _composerFit;
 
@@ -38,7 +40,8 @@ public sealed partial class ChatPage : Page
         InitializeComponent();
         SessionStripRules.Store ??= Features.Transcript.FilePreferences.Shared;
         _composerFit = new(ComposerRow, ComposerMetrics, Composer, ComposerModel);
-        Composer.GotFocus += (_, _) => App.Window?.DismissToolTips();
+        Composer.GotFocus += (_, _) => { App.Window?.DismissToolTips(); _composerFocused = true; UpdateComposerFocusBorder(); };
+        Composer.LostFocus += (_, _) => { _composerFocused = false; UpdateComposerFocusBorder(); };
         SessionTabs.OpenAllChatsRequested += OpenInspectorChats;
         SessionTabs.NewChatRequested += StartNewChatFromStrip;
         CodeBanner.SendRequested += OnVerificationCodeSend;
@@ -70,6 +73,7 @@ public sealed partial class ChatPage : Page
             && !GlassShell.SystemReduceTransparency
             && state.AppliedBubbleStyle == BubbleStyle.Glass
             && hasChatBackdrop;
+        _glassActive = glass;
 
         if (glass)
         {
@@ -79,11 +83,12 @@ public sealed partial class ChatPage : Page
             TitleText.Foreground = new SolidColorBrush(Features.Settings.ThemeService.ToColor(
                 dark ? Rgba.Hex(0xF0E9FA) : Rgba.Hex(0x342A4A)));
 
+            Composer.UseSystemFocusVisuals = false;
+            _composerFocused = Composer.FocusState != FocusState.Unfocused;
             ComposerBox.CornerRadius = new CornerRadius(26);
             ComposerBox.Padding = new Thickness(12, 7, 10, 7);
-            ComposerBox.BorderThickness = new Thickness(1.1);
             ComposerBox.Background = LiquidGlass.BackdropBrush(LiquidGlassKind.Composer, dark);
-            ComposerBox.BorderBrush = LiquidGlass.PrismaticRimBrush(dark, accent: true);
+            UpdateComposerFocusBorder();
             ComposerBox.Shadow = new ThemeShadow();
             ComposerBox.Translation = new System.Numerics.Vector3(0, 0, 22);
 
@@ -119,6 +124,7 @@ public sealed partial class ChatPage : Page
             HeaderBar.BorderBrush = ThemeBrushes.Get("CardStrokeColorDefaultBrush");
             TitleText.ClearValue(TextBlock.ForegroundProperty);
 
+            Composer.UseSystemFocusVisuals = true;
             ComposerBox.CornerRadius = new CornerRadius(state.DesktopLook
                 ? state.ShapeRadius(ShapeRole.Field, 18)
                 : 20);
@@ -152,6 +158,16 @@ public sealed partial class ChatPage : Page
         Background = Features.Settings.BackdropPainter.CreateBrush(BackdropPlace.Chats)
             ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         UpdateProjectSubtitle(force: true);
+    }
+
+    private void UpdateComposerFocusBorder()
+    {
+        if (!_glassActive) return;
+        var dark = Features.Settings.ThemeService.Dark;
+        ComposerBox.BorderBrush = _composerFocused
+            ? LiquidGlass.FocusRimBrush(dark)
+            : LiquidGlass.PrismaticRimBrush(dark, accent: true);
+        ComposerBox.BorderThickness = new Thickness(_composerFocused ? 1.35 : 1.1);
     }
 
     private void ComposerModel_Click(object sender, RoutedEventArgs e) => _context?.OpenModelPicker?.Invoke();

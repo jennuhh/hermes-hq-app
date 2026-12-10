@@ -157,6 +157,28 @@ public static class LiquidGlass
         return rim;
     }
 
+    public static LinearGradientBrush FocusRimBrush(bool dark)
+    {
+        var rim = new LinearGradientBrush
+        {
+            StartPoint = new global::Windows.Foundation.Point(0.5, 0.0),
+            EndPoint = new global::Windows.Foundation.Point(0.5, 1.0),
+        };
+        if (dark)
+        {
+            rim.GradientStops.Add(new GradientStop { Offset = 0.00, Color = ThemeService.ToColor(Rgba.Hex(0xDECFFF, 0.62)) });
+            rim.GradientStops.Add(new GradientStop { Offset = 0.45, Color = ThemeService.ToColor(Rgba.Hex(0xA88BE6, 0.45)) });
+            rim.GradientStops.Add(new GradientStop { Offset = 1.00, Color = ThemeService.ToColor(Rgba.Hex(0x6B50AD, 0.56)) });
+        }
+        else
+        {
+            rim.GradientStops.Add(new GradientStop { Offset = 0.00, Color = ThemeService.ToColor(Rgba.White.Alpha(0.90)) });
+            rim.GradientStops.Add(new GradientStop { Offset = 0.45, Color = ThemeService.ToColor(Rgba.Hex(0xBBA2F2, 0.72)) });
+            rim.GradientStops.Add(new GradientStop { Offset = 1.00, Color = ThemeService.ToColor(Rgba.Hex(0x9C7CE0, 0.76)) });
+        }
+        return rim;
+    }
+
     public static LinearGradientBrush BubbleRimBrush(bool dark, bool mine)
     {
         var rim = new LinearGradientBrush
