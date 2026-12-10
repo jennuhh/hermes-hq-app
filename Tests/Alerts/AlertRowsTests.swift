@@ -89,7 +89,7 @@ struct AlertRowsTests {
     }
 
     @Test func aDraftsTileComesFromItsSenderNotItsRecipient() throws {
-        let draft = try #require(DraftCards.draft(call(["app": .string("Email"), "to": .string("juno@example.com"),
+        let draft = try #require(DraftCards.draft(call(["app": .string("Email"), "to": .string("juno@gmail.com"), // leak-check: ok (a Gmail recipient must not brand the tile)
                                                         "body": .string("See you at noon.")],
                                                        name: DraftCards.tool, id: "d1")))
         #expect(AppBrandResolver.resolve(draft: draft) == .firstParty(symbol: "envelope.fill", bgHex: 0x007AFF, fgHex: 0xFFFFFF))
