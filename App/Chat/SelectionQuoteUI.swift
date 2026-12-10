@@ -37,23 +37,23 @@ final class SelectionQuoteBar: UIView, UITextViewDelegate, UIGestureRecognizerDe
         // Like Find in Chat, back the system glass with the page surface: even a translucent
         // veil can let transcript glyphs compete with the reply field. Keep the glass rim and sheen.
         backgroundColor = ChatPalette.page
-        layer.cornerRadius = 17
+        layer.cornerRadius = 16
         layer.cornerCurve = .continuous
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowOpacity = 0.16
         layer.shadowRadius = 8
         layer.shadowOffset = CGSize(width: 0, height: 3)
-        glass.cornerConfiguration = .corners(radius: .fixed(17))
+        glass.cornerConfiguration = .corners(radius: .fixed(16))
         addSubview(glass)
         fieldHighlight.isUserInteractionEnabled = false
         fieldHighlight.accessibilityIdentifier = "selection.field-highlight"
-        fieldHighlight.layer.cornerRadius = 11
+        fieldHighlight.layer.cornerRadius = 10
         glass.contentView.addSubview(fieldHighlight)
         field.backgroundColor = .clear
         #if targetEnvironment(macCatalyst)
-        let font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 13))
+        let font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: HQFont.system(ofSize: 13))
         #else
-        let font = UIFont.preferredFont(forTextStyle: .subheadline)
+        let font = HQFont.preferred(.subheadline)
         #endif
         field.font = font
         field.adjustsFontForContentSizeCategory = true
@@ -87,7 +87,7 @@ final class SelectionQuoteBar: UIView, UITextViewDelegate, UIGestureRecognizerDe
             attributes.font = font
             return attributes
         }
-        configuration.background.cornerRadius = 11
+        configuration.background.cornerRadius = 10
         configuration.baseForegroundColor = ChatPalette.label.withAlphaComponent(0.8)
         quote.configuration = configuration
         quote.configurationUpdateHandler = { button in
@@ -98,8 +98,8 @@ final class SelectionQuoteBar: UIView, UITextViewDelegate, UIGestureRecognizerDe
         }
         // This floating bar is added after the screen's pointer scan. Register its surfaces explicitly,
         // as the composer's glass controls do, instead of asking the Mac-style UIButton to paint a background.
-        PointerEffects.surface(quote, radius: 11)
-        PointerEffects.surface(field, radius: 11, host: fieldHighlight)
+        PointerEffects.surface(quote, radius: 10)
+        PointerEffects.surface(field, radius: 10, host: fieldHighlight)
         quote.accessibilityIdentifier = "selection.quote"
         quote.addTarget(self, action: #selector(addQuote), for: .touchUpInside)
         updateSend()

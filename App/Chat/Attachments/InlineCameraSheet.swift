@@ -699,7 +699,7 @@ nonisolated enum InlineCameraLogic {
             UIColor.systemYellow.setFill()
             context.cgContext.fillEllipse(in: CGRect(x: 180, y: 240, width: 840, height: 840))
             ("DEMO PHOTO" as NSString).draw(at: CGPoint(x: 180, y: 1180), withAttributes: [
-                .font: UIFont.systemFont(ofSize: 110, weight: .bold), .foregroundColor: UIColor.white,
+                .font: HQFont.system(ofSize: 110, weight: .bold), .foregroundColor: UIColor.white,
             ])
         }
     }
