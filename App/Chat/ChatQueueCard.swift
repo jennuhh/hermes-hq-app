@@ -377,7 +377,7 @@ final class ChatQueueCard: UIView {
                 Haptics.play(.selection)
                 self?.onSendInThread?(item.id)
             }
-            thread.subtitle = "Starts a new thread with this message"
+            thread.accessibilityHint = "Starts a new thread with this message"
             thread.accessibilityIdentifier = "queue.thread"
             children.append(thread)
         }

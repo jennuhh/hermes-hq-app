@@ -1135,9 +1135,10 @@ struct OpenClawProfileActivityView: View {
             OCRows {
                 OCRow("Gateway", value: model.account.baseURL.absoluteString, monoValue: true)
                 OCRow("Person", value: model.profileId.isEmpty ? "Not identified" : "Current person")
-                OCRow("Scope",
-                      subtitle: "Sign-in saves an account for this person on this Gateway. System and agent credentials are unchanged.",
-                      value: "Personal")
+                let scopeHelp = "Sign-in saves an account for this person on this Gateway. System and agent credentials are unchanged."
+                OCRow("Scope", value: "Personal")
+                    .accessibilityHint(scopeHelp)
+                    .help(scopeHelp)
                 ForEach(model.modelAccounts) { account in accountRow(account) }
                 if !model.modelAccounts.contains(where: \.selected) {
                     ProfileCardLine(text: "No personal default selected. New chats use the gateway's default account.", tone: .neutral)

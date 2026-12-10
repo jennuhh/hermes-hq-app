@@ -1585,23 +1585,34 @@ private struct OpenClawPairingApproveSheet: View {
                     OCRow("Channel", value: request.channelLabel, monoValue: true)
                     OCRow("Account", value: request.accountLabel ?? request.accountId, monoValue: true)
                 }
-                OCRows {
-                    if request.notifySupported {
-                        OCToggleRow("Notify the requester after approval", isOn: $model.approveNotify)
-                    } else {
-                        OCRow("Notify the requester after approval",
-                              subtitle: "This channel does not support approval notifications.")
-                            .opacity(0.56)
-                    }
-                    if !model.commandOwnerConfigured {
-                        if model.isAdmin {
-                            OCToggleRow("Also make this sender the first command owner",
-                                        subtitle: "Command owners can run privileged commands and approve dangerous actions. This option is only available while no owner is configured.",
-                                        isOn: $model.approveBootstrapOwner)
+                let ownerHelp = model.isAdmin
+                    ? "Command owners can run privileged commands and approve dangerous actions. This option is only available while no owner is configured."
+                    : "No command owner is configured. This connection needs operator.admin to assign the first owner."
+                let notifyHelp = "This channel does not support approval notifications."
+                OCSection(hint: [
+                    request.notifySupported ? nil : notifyHelp,
+                    !model.commandOwnerConfigured ? ownerHelp : nil,
+                ].compactMap { $0 }.joined(separator: " ").nilIfEmpty) {
+                    OCRows {
+                        if request.notifySupported {
+                            OCToggleRow("Notify the requester after approval", isOn: $model.approveNotify)
                         } else {
-                            OCRow("Also make this sender the first command owner",
-                                  subtitle: "No command owner is configured. This connection needs operator.admin to assign the first owner.")
+                            OCRow("Notify the requester after approval", value: "Unavailable")
                                 .opacity(0.56)
+                                .accessibilityHint(notifyHelp)
+                                .help(notifyHelp)
+                        }
+                        if !model.commandOwnerConfigured {
+                            if model.isAdmin {
+                                OCToggleRow("Also make this sender the first command owner", isOn: $model.approveBootstrapOwner)
+                                    .accessibilityHint(ownerHelp)
+                                    .help(ownerHelp)
+                            } else {
+                                OCRow("Also make this sender the first command owner", value: "Admin only")
+                                    .opacity(0.56)
+                                    .accessibilityHint(ownerHelp)
+                                    .help(ownerHelp)
+                            }
                         }
                     }
                 }

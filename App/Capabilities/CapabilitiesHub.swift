@@ -131,9 +131,10 @@ struct CapabilitiesHubView: View {
         let busy = update.busy && update.pluginRun
         Section {
             Toggle(isOn: Binding(get: { model.autoPluginUpdateChecks }, set: { model.setAutoPluginUpdateChecks($0) })) {
-                SettingsRowLabel(title: "Check Automatically", systemImage: "arrow.triangle.2.circlepath",
-                                 subtitle: PluginUpdateReminder.autoCheckFooter)
+                SettingsRowLabel(title: "Check Automatically", systemImage: "arrow.triangle.2.circlepath")
             }
+            .accessibilityHint(PluginUpdateReminder.autoCheckFooter)
+            .help(PluginUpdateReminder.autoCheckFooter)
             .accessibilityIdentifier("settings.plugin-update-checks")
             .revealRow("row:plugin-update-checks", revealed)
             Button {
@@ -154,6 +155,8 @@ struct CapabilitiesHubView: View {
             .revealRow("row:check-plugin-updates", revealed)
         } header: { HQSectionLabel {
             Text("Plugin Updates")
+        } } footer: { HQSectionFooter {
+            Text(PluginUpdateReminder.autoCheckFooter)
         } }
     }
     #endif

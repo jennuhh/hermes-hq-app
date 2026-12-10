@@ -665,6 +665,7 @@ struct ProactivityBetaView: View {
             ProactivityHeaderRow(model: model)
 
             if case .ready(let status) = model.phase {
+                let enableHelp = "Turn on to track open items and check in."
                 Toggle(isOn: Binding(
                     get: { status.enabled },
                     set: { next in
@@ -674,16 +675,20 @@ struct ProactivityBetaView: View {
                 )) {
                     SettingsRowLabel(
                         title: "Proactivity for \(model.botName)",
-                        systemImage: ProactivityBeta.symbol,
-                        subtitle: status.enabled ? nil : "Turn on to track open items and check in."
+                        systemImage: ProactivityBeta.symbol
                     )
                 }
+                .accessibilityHint(status.enabled ? "" : enableHelp)
+                .help(enableHelp)
                 .accessibilityIdentifier("proactivity.enable-toggle")
             }
         } footer: {
             if case .ready(let status) = model.phase {
                 ProactivitySectionFooter(model: model, place: .main) {
                     VStack(alignment: .leading, spacing: dp(6)) {
+                        if !status.enabled {
+                            HQSectionFooter { Text("Turn on to track open items and check in.") }
+                        }
                         if let problem = ProactivityBeta.scheduleProblem(status) {
                             HQSectionFooter {
                                 Label {
@@ -878,8 +883,7 @@ struct ProactivityBetaView: View {
                 } label: {
                     HStack(spacing: dp(12)) {
                         SettingsRowLabel(title: updating ? "Updating Proactivity…" : ProactivityBeta.updateProactivityTitle,
-                                         systemImage: "arrow.down.circle",
-                                         subtitle: "\(model.botName) has version \(status.version).")
+                                         systemImage: "arrow.down.circle")
                         Spacer(minLength: 16)
                         if updating { ProgressView().controlSize(.small) }
                     }
@@ -892,7 +896,7 @@ struct ProactivityBetaView: View {
             }
         } footer: {
             HQSectionFooter {
-                Text("These settings need Proactivity \(ProactivityBeta.minimumVersion) or newer. Until then, use its own page.")
+                Text("\(model.botName) has version \(status.version). These settings need Proactivity \(ProactivityBeta.minimumVersion) or newer. Until then, use its own page.")
             }
         }
     }
@@ -902,17 +906,17 @@ struct ProactivityBetaView: View {
         pitchSection(header: "What It Does")
 
         Section {
-            openItemsRow(subtitle: "Past items and check-in history")
+            openItemsRow(hint: "Past items and check-in history")
         } footer: {
             versionFooter(status)
         }
     }
 
-    private func openItemsRow(subtitle: String) -> some View {
+    private func openItemsRow(hint: String) -> some View {
         ProactivityNavRow(
             title: ProactivityBeta.openItemsHistoryTitle,
             systemImage: "rectangle.stack",
-            subtitle: subtitle
+            hint: hint
         ) {
             openDashboard()
         }
@@ -923,6 +927,7 @@ struct ProactivityBetaView: View {
 
     private func todaySection(_ status: ProactivityBeta.Status) -> some View {
         let checking = model.isPending("checkin") || status.checkingInNow
+        let checkInHelp = "Post a check-in in \(model.botName)’s chat right away"
 
         return Section {
             ProactivityMetricsStrip(status: status)
@@ -934,8 +939,7 @@ struct ProactivityBetaView: View {
                 HStack(spacing: dp(12)) {
                     SettingsRowLabel(
                         title: checking ? "Checking In…" : ProactivityBeta.checkInNowTitle,
-                        systemImage: "bolt",
-                        subtitle: "Post a check-in in \(model.botName)’s chat right away"
+                        systemImage: "bolt"
                     )
                     Spacer(minLength: 12)
                     if checking { ProgressView().controlSize(.small) }
@@ -946,9 +950,11 @@ struct ProactivityBetaView: View {
             .hqMacFormRowHeight()
             .hqMacRowHover()
             .disabled(checking)
+            .accessibilityHint(checkInHelp)
+            .help(checkInHelp)
             .accessibilityIdentifier("proactivity.checkin-now")
 
-            openItemsRow(subtitle: "Cards, open items and check-in history")
+            openItemsRow(hint: "Cards, open items and check-in history")
         } header: {
             HQSectionLabel { Text(ProactivityBeta.SectionTitle.today) }
         } footer: {
@@ -966,6 +972,7 @@ struct ProactivityBetaView: View {
     private func whenSection(_ status: ProactivityBeta.Status) -> some View {
         let speaking = !status.isObserveOnly
         let clashes = ProactivityBeta.quietClashes(status)
+        let speakUpHelp = ProactivityBeta.speakUpSubtitle(status, botName: model.botName)
 
         return Section {
             Toggle(isOn: Binding(
@@ -977,10 +984,11 @@ struct ProactivityBetaView: View {
             )) {
                 SettingsRowLabel(
                     title: ProactivityBeta.speakUpTitle,
-                    systemImage: "text.bubble",
-                    subtitle: ProactivityBeta.speakUpSubtitle(status, botName: model.botName)
+                    systemImage: "text.bubble"
                 )
             }
+            .accessibilityHint(speakUpHelp)
+            .help(speakUpHelp)
             .accessibilityIdentifier("proactivity.speak-up")
 
             if speaking {
@@ -993,9 +1001,7 @@ struct ProactivityBetaView: View {
             ProactivityNavRow(
                 title: "Quiet Hours",
                 systemImage: "moon",
-                subtitle: status.quietHoursActive
-                    ? "Active until \(ProactivityBeta.clockWords(status.quietEnd))"
-                    : nil,
+                hint: status.quietHoursActive ? "Active until \(ProactivityBeta.clockWords(status.quietEnd))" : nil,
                 value: ProactivityBeta.quietHoursSummary(status),
                 valueTint: clashes.any ? Color.hqOrange : nil
             ) {
@@ -1007,12 +1013,27 @@ struct ProactivityBetaView: View {
             HQSectionLabel { Text(ProactivityBeta.SectionTitle.when) }
         } footer: {
             ProactivitySectionFooter(model: model, place: .schedule) {
-                HQSectionFooter {
-                    Text(speaking
-                         ? "\(ProactivityBeta.clockZoneNote(status)) Nothing arrives during quiet hours."
-                         : ProactivityBeta.speakUpOffFooter)
+                VStack(alignment: .leading, spacing: dp(6)) {
+                    if speaking, clashes.any {
+                        let clashLines = [
+                            clashes.morning ? ProactivityBeta.quietClashWords(status, slot: "morning") : nil,
+                            clashes.midday ? ProactivityBeta.quietClashWords(status, slot: "midday") : nil,
+                            clashes.evening ? ProactivityBeta.quietClashWords(status, slot: "evening") : nil,
+                        ].compactMap { $0 }.joined(separator: " ")
+                        if !clashLines.isEmpty {
+                            HQSectionFooter { Text(clashLines).foregroundStyle(Color.hqOrange) }
+                        }
+                    }
+                    if status.quietHoursActive {
+                        HQSectionFooter { Text("Quiet hours are active until \(ProactivityBeta.clockWords(status.quietEnd)).") }
+                    }
+                    HQSectionFooter {
+                        Text(speaking
+                             ? "\(ProactivityBeta.clockZoneNote(status)) Nothing arrives during quiet hours."
+                             : ProactivityBeta.speakUpOffFooter)
+                    }
+                    .accessibilityIdentifier(speaking ? "proactivity.when-footer" : "proactivity.speak-up-off")
                 }
-                .accessibilityIdentifier(speaking ? "proactivity.when-footer" : "proactivity.speak-up-off")
             }
         }
     }
@@ -1042,13 +1063,13 @@ struct ProactivityBetaView: View {
             .hqMacFormRowHeight()
             .accessibilityIdentifier("proactivity.paused")
         } else {
+            let pauseHelp = "Keeps track, posts nothing until midnight"
             Button {
                 Haptics.play(.selection)
                 model.pauseUntilTomorrow()
             } label: {
                 HStack(spacing: dp(12)) {
-                    SettingsRowLabel(title: ProactivityBeta.pauseUntilTomorrowTitle, systemImage: "pause.circle",
-                                     subtitle: "Keeps track, posts nothing until midnight")
+                    SettingsRowLabel(title: ProactivityBeta.pauseUntilTomorrowTitle, systemImage: "pause.circle")
                     Spacer(minLength: 8)
                     if busy { ProgressView().controlSize(.small) }
                 }
@@ -1058,6 +1079,8 @@ struct ProactivityBetaView: View {
             .hqMacFormRowHeight()
             .hqMacRowHover()
             .disabled(busy)
+            .accessibilityHint(pauseHelp)
+            .help(pauseHelp)
             .accessibilityIdentifier("proactivity.pause")
         }
     }
@@ -1070,7 +1093,7 @@ struct ProactivityBetaView: View {
         ProactivityChoiceRow(
             label: "Pace",
             symbol: "sparkles",
-            subtitle: currentPace.detail,
+            hint: currentPace.detail,
             id: "proactivity.pace",
             selection: currentPace,
             options: paceOptions,
@@ -1082,7 +1105,7 @@ struct ProactivityBetaView: View {
         ProactivityNavRow(
             title: "Morning Check-In",
             systemImage: ProactivityBeta.symbol,
-            subtitle: clashes.morning ? ProactivityBeta.quietClashWords(status, slot: "morning") : nil,
+            hint: clashes.morning ? ProactivityBeta.quietClashWords(status, slot: "morning") : nil,
             value: ProactivityBeta.morningSummary(status),
             valueTint: clashes.morning ? Color.hqOrange : nil
         ) {
@@ -1094,7 +1117,7 @@ struct ProactivityBetaView: View {
         ProactivitySwitchTimeRow(
             title: "Midday Check-In",
             symbol: "sun.max",
-            subtitle: clashes.midday ? ProactivityBeta.quietClashWords(status, slot: "midday") : nil,
+            hint: clashes.midday ? ProactivityBeta.quietClashWords(status, slot: "midday") : nil,
             isOn: status.middayCheckin,
             time: status.middayTime,
             timeTint: clashes.midday ? Color.hqOrange : nil,
@@ -1107,7 +1130,7 @@ struct ProactivityBetaView: View {
             ProactivitySwitchTimeRow(
                 title: ProactivityBeta.nightBeforeTitle,
                 symbol: "moon.stars",
-                subtitle: clashes.evening ? ProactivityBeta.quietClashWords(status, slot: "evening") : "Only when something early tomorrow needs it",
+                hint: clashes.evening ? ProactivityBeta.quietClashWords(status, slot: "evening") : "Only when something early tomorrow needs it",
                 isOn: status.eveningLookahead,
                 time: status.eveningTime,
                 timeTint: clashes.evening ? Color.hqOrange : nil,
@@ -1121,7 +1144,7 @@ struct ProactivityBetaView: View {
             ProactivityNavRow(
                 title: ProactivityBeta.daytimeHeadsUpsTitle,
                 systemImage: "eye",
-                subtitle: "Needs Connected Apps",
+                hint: "Needs Connected Apps",
                 value: "Off"
             ) {
                 Haptics.play(.light)
@@ -1133,7 +1156,7 @@ struct ProactivityBetaView: View {
             ProactivityChoiceRow(
                 label: ProactivityBeta.daytimeHeadsUpsTitle,
                 symbol: "eye",
-                subtitle: held ? ProactivityBeta.pausedUntilTomorrowWords : "Between check-ins",
+                hint: held ? ProactivityBeta.pausedUntilTomorrowWords : "Between check-ins",
                 id: "proactivity.daytime-looks",
                 selection: status.liveRadarHours,
                 options: ProactivityBeta.lookChoices.map(\.value),
@@ -1146,7 +1169,7 @@ struct ProactivityBetaView: View {
         ProactivityChoiceRow(
             label: ProactivityBeta.activeDaysTitle,
             symbol: "calendar",
-            subtitle: "For every check-in and heads-up",
+            hint: "For every check-in and heads-up",
             id: "proactivity.checkin-days",
             selection: status.checkinDays,
             options: ProactivityBeta.dayChoices.map(\.value),
@@ -1159,12 +1182,12 @@ struct ProactivityBetaView: View {
     // MARK: 3. How It Reaches You
 
     private func reachSection(_ status: ProactivityBeta.Status) -> some View {
-        Section {
+        let deliveryNote = model.isPending("finds_go_to") ? nil : ProactivityBeta.deliveryNote(status)
+        return Section {
             ProactivityNavRow(
                 title: "Where It Tells You",
                 systemImage: "bubble.left.and.text.bubble.right",
-                // [proactivity-080] What really happens, when it isn't the pick (and not while a change is saving).
-                subtitle: model.isPending("finds_go_to") ? nil : ProactivityBeta.deliveryNote(status),
+                hint: deliveryNote,
                 value: ProactivityBeta.placeWords(status.findsGoTo, botName: model.botName)
             ) {
                 Haptics.play(.light)
@@ -1182,8 +1205,7 @@ struct ProactivityBetaView: View {
                 HStack(spacing: dp(10)) {
                     SettingsRowLabel(
                         title: ProactivityBeta.extraNudgesTitle,
-                        systemImage: "message",
-                        subtitle: ProactivityBeta.extraNudgesSubtitle
+                        systemImage: "message"
                     )
                     Spacer(minLength: 8)
                     Text(ProactivityBeta.messagesADayWords(status.messagesLimit24h))
@@ -1192,12 +1214,19 @@ struct ProactivityBetaView: View {
                         .accessibilityIdentifier("proactivity.messages-a-day.value")
                 }
             }
-            .hqRowPadding(4)
+            .hqMacFormRowHeight()
+            .accessibilityHint(ProactivityBeta.extraNudgesSubtitle)
+            .help(ProactivityBeta.extraNudgesSubtitle)
             .accessibilityIdentifier("proactivity.messages-a-day")
         } header: {
             HQSectionLabel { Text(ProactivityBeta.SectionTitle.reach) }
         } footer: {
-            ProactivitySectionFooter(model: model, place: .limits) { EmptyView() }
+            ProactivitySectionFooter(model: model, place: .limits) {
+                VStack(alignment: .leading, spacing: dp(6)) {
+                    if let deliveryNote { HQSectionFooter { Text(deliveryNote) } }
+                    HQSectionFooter { Text(ProactivityBeta.extraNudgesSubtitle) }
+                }
+            }
         }
     }
 
@@ -1208,7 +1237,7 @@ struct ProactivityBetaView: View {
             ProactivityNavRow(
                 title: "What It May Read",
                 systemImage: "doc.text.magnifyingglass",
-                subtitle: ProactivityBeta.sourcesList(status, isMainBot: model.isMainBot),
+                hint: ProactivityBeta.sourcesList(status, isMainBot: model.isMainBot),
                 value: ProactivityBeta.sourcesSummary(status, isMainBot: model.isMainBot)
             ) {
                 Haptics.play(.light)
@@ -1219,7 +1248,7 @@ struct ProactivityBetaView: View {
             ProactivityNavRow(
                 title: "Watch For & Leave Alone",
                 systemImage: "list.bullet.clipboard",
-                subtitle: ProactivityBeta.guidanceSubtitle(status, botName: model.botName)
+                hint: ProactivityBeta.guidanceSubtitle(status, botName: model.botName)
             ) {
                 Haptics.play(.light)
                 router.push("Watch For & Leave Alone", ProactivityGuidancePage(model: model))
@@ -1245,7 +1274,7 @@ struct ProactivityBetaView: View {
             ProactivityNavRow(
                 title: "Advanced",
                 systemImage: "gearshape.2",
-                subtitle: "Overdue items, the hourly chat check, reading tools"
+                hint: "Overdue items, the hourly chat check, reading tools"
             ) {
                 Haptics.play(.light)
                 router.push("Advanced", ProactivityAdvancedPage(model: model))

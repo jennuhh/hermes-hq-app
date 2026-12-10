@@ -1636,11 +1636,16 @@ final class PreviewTabController: UIViewController, WKNavigationDelegate, WKUIDe
             let loginActions = state.logins.map { login in
                 let detail = [login.identifier, login.backendDisplayName]
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-                return UIAction(title: login.label, subtitle: detail.isEmpty ? nil : detail,
-                                image: UIImage(systemName: "key.fill")) { [weak self, weak tab] _ in
+                // Keep saved login rows uniformly 1-line alongside Unlock/Manage rows; disambiguate inline when needed.
+                let id = login.identifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let title = (!id.isEmpty && id.caseInsensitiveCompare(login.label) != .orderedSame)
+                    ? "\(login.label) (\(id))" : login.label
+                let action = UIAction(title: title, image: UIImage(systemName: "key.fill")) { [weak self, weak tab] _ in
                     guard let self, let tab else { return }
                     Task { await self.fillSavedLogin(login, in: tab) }
                 }
+                if !detail.isEmpty { action.accessibilityHint = detail }
+                return action
             }
             sections.append(UIMenu(title: "Fill for \(PreviewTabController.site(URL(string: state.origin) ?? URL(string: "https://example.com")!))",
                                    options: .displayInline, children: loginActions))

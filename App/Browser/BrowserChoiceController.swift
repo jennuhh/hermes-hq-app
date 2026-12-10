@@ -337,11 +337,11 @@ struct BrowserChoiceView: View {
 
     @ViewBuilder private func profileSection(_ choice: BrowserChoice) -> some View {
         Section {
-            row(title: "Its Own Profile", subtitle: "Signed in only where \(model.bot.name) signed in", selected: choice.copy == nil && !choice.cloud,
+            row(title: "Its Own Profile", value: nil, hint: "Signed in only where \(model.bot.name) signed in", selected: choice.copy == nil && !choice.cloud,
                 enabled: choice.changeable || choice.cloud, id: "browser.choice.own") { if choice.copy != nil || choice.cloud { model.apply(.own) } }
             if !choice.cloud, let profiles = model.profiles, profiles.supported {
                 ForEach(profiles.profiles) { profile in
-                    row(title: "Copy of \(profile.name)", subtitle: profile.account, selected: choice.copy?.dir == profile.dir,
+                    row(title: "Copy of \(profile.name)", value: profile.account, hint: profile.account, selected: choice.copy?.dir == profile.dir,
                         enabled: choice.changeable, id: "browser.choice.profile.\(profile.dir)") {
                         if choice.copy?.dir != profile.dir { model.confirming = profile }
                     }
@@ -371,7 +371,7 @@ struct BrowserChoiceView: View {
     /// [cloud-hosted] On Hermes Cloud a bot has no Chrome of its own: the first choice is the browser Hermes Cloud gives it.
     @ViewBuilder private func hostedSection(_ choice: BrowserChoice) -> some View {
         Section {
-            row(title: "Hermes Cloud’s Browser", subtitle: "The cloud browser Hermes Cloud sets up", selected: !choice.cloud,
+            row(title: "Hermes Cloud’s Browser", value: nil, hint: "The cloud browser Hermes Cloud sets up", selected: !choice.cloud,
                 enabled: choice.cloud, id: "browser.choice.hosted") { if choice.cloud { model.apply(.own) } }
         } header: { HQSectionLabel {
             Text("Browser")
@@ -386,7 +386,7 @@ struct BrowserChoiceView: View {
     @ViewBuilder private func cloudSection(_ choice: BrowserChoice) -> some View {
         let offered = choice.cloud || !["off", "no_browser"].contains(choice.blocked ?? "")
         Section {
-            row(title: "Browser Use Cloud", subtitle: "A cloud browser on your Browser Use account", selected: choice.cloud,
+            row(title: "Browser Use Cloud", value: nil, hint: "A cloud browser on your Browser Use account", selected: choice.cloud,
                 enabled: offered, id: "browser.choice.cloud") { model.chooseCloud() }
                 .disabled(!offered)
             Button {
@@ -428,20 +428,30 @@ struct BrowserChoiceView: View {
     }
 
     /// `enabled` false greys the title (an explicit primary colour wouldn't dim with the section's `.disabled`).
-    private func row(title: String, subtitle: String?, selected: Bool, enabled: Bool, id: String,
+    /// Uniform 1-line choice rows matching sibling API Key / Refresh rows; optional account sits trailing before ✓.
+    private func row(title: String, value: String?, hint: String?, selected: Bool, enabled: Bool, id: String,
                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack {
-                VStack(alignment: .leading, spacing: dp(2)) {
-                    Text(title).foregroundStyle(enabled ? Color.hqLabel : Color.hqLabel2)
-                    if let subtitle, !subtitle.isEmpty { Text(subtitle).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2) }
+            HStack(spacing: dp(8)) {
+                Text(title)
+                    .foregroundStyle(enabled ? Color.hqLabel : Color.hqLabel2)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                Spacer(minLength: 12)
+                if let value, !value.isEmpty {
+                    Text(value)
+                        .font(Font.hq(.subheadline))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
-                .padding(.vertical, dp(4))
-                Spacer()
                 if selected { Image(systemName: "checkmark").foregroundStyle(.tint).fontWeight(.semibold) }
             }
             .contentShape(Rectangle())
         }
+        .hqMacFormRowHeight()
+        .accessibilityHint(hint ?? "")
+        .help(hint ?? "")
         .accessibilityIdentifier(id)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

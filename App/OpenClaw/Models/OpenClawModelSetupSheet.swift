@@ -294,7 +294,7 @@ struct OpenClawGuidedSetupContent: View {
             Button {
                 Task { await setup.verify() }
             } label: {
-                OCRow(setup.busy ? "Verifying…" : "Verify active inference route", subtitle: setup.verifySummary, leading: {
+                OCRow(setup.busy ? "Verifying…" : "Verify active inference route", value: setup.verifySummary, leading: {
                     OCRowIcon(systemName: "checkmark.seal")
                 })
             }

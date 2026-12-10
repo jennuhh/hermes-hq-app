@@ -260,10 +260,13 @@ struct OpenClawAboutView: View {
                         .padding(.vertical, dp(12))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    OCRow("Copy diagnostics summary", subtitle: "Versions, host, sign-in method and scopes as plain text.", trailing: {
+                    let copyHelp = "Versions, host, sign-in method and scopes as plain text."
+                    OCRow("Copy diagnostics summary", trailing: {
                         Button { model.copyDiagnosticsSummary() } label: { Label("Copy", systemImage: "doc.on.doc") }
                             .ocButton()
                             .accessibilityLabel("Copy diagnostics summary")
+                            .accessibilityHint(copyHelp)
+                            .help(copyHelp)
                             .accessibilityIdentifier("openclaw.about.copy-diagnostics")
                     })
                 }

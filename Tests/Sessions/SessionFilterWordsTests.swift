@@ -365,5 +365,15 @@ import UIKit
         #expect(submenus.count == 6)
         #expect(submenus.allSatisfy { $0.subtitle == nil }, "filter submenus render single-line alongside All Bots")
         #expect(submenus.first { $0.identifier.rawValue == "sessions.filter.sort" }?.accessibilityValue == "Updated")
+        var openClaw = state()
+        openClaw.openClaw = true
+        openClaw.manageSessions = true
+        let ocElements = SessionFilterMenu.elements(SessionFilterMenuModel.nodes(openClaw)) { _, _ in }
+        let ocActions = ocElements.compactMap { $0 as? UIMenu }.flatMap(\.children).compactMap { $0 as? UIAction }
+            + ocElements.compactMap { $0 as? UIAction }
+        let manage = ocActions.first { $0.identifier.rawValue == "sessions.filter.manage" }
+        #expect(manage != nil)
+        #expect(manage?.subtitle == nil, "Manage Sessions… stays single-line with the rest of the filter menu")
+        #expect(manage?.accessibilityHint == SessionFilterMenuModel.manageSessionsSubtitle)
     }
 }

@@ -196,10 +196,11 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         out += bySlot[.phone] ?? []   // [phone-calls] Phone Call, with a connected samplehost key
         // Always offer the bot's full chat list in a bot chat, regardless of whether the top strip is turned on.
         if let botChats = botChatsEntry() {
-            let chats = UIAction(title: botChats.item.title, subtitle: botChats.item.subtitle,
+            let chats = UIAction(title: botChats.item.title,
                                  image: UIImage(systemName: "bubble.left.and.bubble.right")) { _ in
                 botChats.open()
             }
+            if let detail = botChats.item.subtitle, !detail.isEmpty { chats.accessibilityHint = detail }
             chats.accessibilityIdentifier = "chat.more.bot-chats"
             out.append(chats)
         }
@@ -243,7 +244,7 @@ final class ChatMenus: NSObject, ModelSwitchUI {
     private func openClawRows() -> [UIMenuElement] {
         guard let live, live.client.account.isOpenClaw, !isTaskChat, !(session is ChatRoomSurface) else { return [] }
         var out: [UIMenuElement] = []
-        let side = UIAction(title: "Side Chat", subtitle: "Ask without interrupting (/btw)",
+        let side = UIAction(title: "Side Chat",
                             image: UIImage(systemName: "bubble.left.and.text.bubble.right")) { [weak live] _ in
             guard let live else { return }
             let key = live.readSessionId ?? live.storedSessionId ?? live.runtimeSessionId ?? ""
@@ -251,6 +252,7 @@ final class ChatMenus: NSObject, ModelSwitchUI {
             NotificationCenter.default.post(name: .hqOpenClawOpenSideChat, object: nil,
                                             userInfo: ["sessionKey": key, "title": live.title])
         }
+        side.accessibilityHint = "Ask without interrupting (/btw)"
         side.accessibilityIdentifier = "chat.more.sideChat"
         out.append(side)
         if live.openClawParentId != nil, let screen, let app = host as? AppModel {

@@ -1350,10 +1350,13 @@ private struct OpenClawAgentOverviewTab: View {
                 Button {
                     model.tab = .files
                 } label: {
-                    OCRow("Workspace", subtitle: model.workspaceRoot.isEmpty ? nil : model.workspaceRoot, value: "Open Files tab",
-                          chevron: true, titleTone: .accent)
+                    let hasRoot = !model.workspaceRoot.isEmpty
+                    OCRow("Workspace", value: hasRoot ? model.workspaceRoot : "Open Files tab",
+                          monoValue: hasRoot, chevron: true, titleTone: .accent)
                 }
                 .ocPress()
+                .accessibilityHint("Open Files tab")
+                .help(model.workspaceRoot.isEmpty ? "Open Files tab" : model.workspaceRoot)
                 OCRow("Primary Model", value: agent.model ?? "Gateway default", monoValue: true)
                 OCRow("Agent ID", value: agent.id, monoValue: true)
                 OCRow("Default agent", value: agent.isDefault ? "Yes" : "No")

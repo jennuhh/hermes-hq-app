@@ -303,8 +303,11 @@ struct OpenClawMemoryOverviewCards: View {
             OCRows {
                 switch model.memoryStatus {
                 case .builtIn(let builtIn):
-                    OCRow("Provider", subtitle: healthFacts(builtIn),
-                          value: builtIn.provider.isEmpty ? "Unknown" : builtIn.provider, monoValue: true)
+                    OCRow("Provider", value: builtIn.provider.isEmpty ? "Unknown" : builtIn.provider, monoValue: true)
+                    OCRow("Engine slot", value: model.memorySlot.pluginId ?? "off", monoValue: true)
+                    if let runtime = builtIn.embeddingRuntime, !runtime.summaryLine.isEmpty {
+                        OCRow("Embedding runtime", value: runtime.summaryLine, monoValue: true)
+                    }
                     embeddingsRow(builtIn)
                 case .providerRuntime(let runtime):
                     OCRow("Provider", value: runtime.provider.isEmpty ? "Provider runtime" : runtime.provider, monoValue: true)
@@ -323,15 +326,6 @@ struct OpenClawMemoryOverviewCards: View {
         }
     }
 
-    /// HQ's extra facts under Provider: the engine slot and the embedding runtime's line.
-    private func healthFacts(_ builtIn: OpenClawMemoryStatus.BuiltIn) -> String? {
-        var lines = ["Engine slot: \(model.memorySlot.pluginId ?? "off")"]
-        if let runtime = builtIn.embeddingRuntime, !runtime.summaryLine.isEmpty {
-            lines.append("Embedding runtime: \(runtime.summaryLine)")
-        }
-        return lines.joined(separator: "\n")
-    }
-
     private func stateMark(_ text: String, tone: OCTone) -> some View {
         HStack(spacing: dp(6)) {
             OCDot(tone)
@@ -344,13 +338,13 @@ struct OpenClawMemoryOverviewCards: View {
     }
 
     private func embeddingsRow(_ builtIn: OpenClawMemoryStatus.BuiltIn) -> some View {
-        let state: (text: String, note: String?, tone: OCTone) = {
-            if !builtIn.embeddingChecked { return ("Not checked", "Embedding readiness has not been checked yet.", .neutral) }
-            if builtIn.embeddingOK == true { return ("Ready", builtIn.embeddingCached ? "Cached result." : nil, .ok) }
-            return ("Unavailable", builtIn.embeddingError, .warn)
+        let state: (text: String, note: String?, error: String?, tone: OCTone) = {
+            if !builtIn.embeddingChecked { return ("Not checked", "Embedding readiness has not been checked yet.", nil, .neutral) }
+            if builtIn.embeddingOK == true { return ("Ready", builtIn.embeddingCached ? "Cached result." : nil, nil, .ok) }
+            return ("Unavailable", builtIn.embeddingError, builtIn.embeddingError, .warn)
         }()
         // Only built-in engines honour the probe; a provider runtime ignores it.
-        return OCRow("Embeddings", subtitle: state.note, trailing: {
+        return OCRow("Embeddings", subtitle: state.error, trailing: {
             stateMark(state.text, tone: state.tone)
             Button(model.probing ? "Testing…" : "Test") {
                 Task { await model.probeEmbeddings() }
@@ -359,6 +353,8 @@ struct OpenClawMemoryOverviewCards: View {
             .disabled(model.probing || model.loading)
             .accessibilityLabel("Test embeddings")
         })
+        .accessibilityHint(state.note ?? "")
+        .help(state.note ?? "")
     }
 
     // MARK: Explore memory

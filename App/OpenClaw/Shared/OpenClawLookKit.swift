@@ -361,6 +361,7 @@ struct OCRow<Leading: View, Trailing: View>: View {
     var titleWeight: Font.Weight = .regular
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(_ title: String, subtitle: String? = nil, value: String? = nil, monoValue: Bool = false, chevron: Bool = false,
          titleTone: OCTone? = nil, @ViewBuilder leading: () -> Leading, @ViewBuilder trailing: () -> Trailing) {
@@ -375,26 +376,31 @@ struct OCRow<Leading: View, Trailing: View>: View {
     }
 
     var body: some View {
+        let isAX = typeSize.isAccessibilitySize
         HStack(alignment: .center, spacing: dp(12)) {
             leading
             VStack(alignment: .leading, spacing: dp(2)) {
                 Text(title)
                     .font(OCLook.rowTitle.weight(titleWeight))
                     .foregroundStyle(titleTone?.color ?? Color.hqLabel)
+                    .lineLimit(isAX ? nil : 1)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(OCLook.rowNote)
                         .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(isAX ? nil : 2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .layoutPriority(1)
             .frame(maxWidth: .infinity, alignment: .leading)
             if let value, !value.isEmpty {
                 Text(value)
                     .font(monoValue ? OCLook.mono : Font.hq(.subheadline))
                     .foregroundStyle(Color.hqLabel2)
                     .multilineTextAlignment(.trailing)
-                    .lineLimit(2)
+                    .lineLimit(isAX ? 2 : 1)
+                    .truncationMode(.tail)
                     .textSelection(.enabled)
             }
             trailing
@@ -455,6 +461,7 @@ struct OCToggleRow: View {
     var title: String
     var subtitle: String?
     @Binding var isOn: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(_ title: String, subtitle: String? = nil, isOn: Binding<Bool>) {
         self.title = title
@@ -463,11 +470,16 @@ struct OCToggleRow: View {
     }
 
     var body: some View {
+        let isAX = typeSize.isAccessibilitySize
         Toggle(isOn: $isOn) {
             VStack(alignment: .leading, spacing: dp(2)) {
-                Text(title).font(OCLook.rowTitle).foregroundStyle(Color.hqLabel)
+                Text(title)
+                    .font(OCLook.rowTitle)
+                    .foregroundStyle(Color.hqLabel)
+                    .lineLimit(isAX ? nil : 1)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle).font(OCLook.rowNote).foregroundStyle(Color.hqLabel2)
+                        .lineLimit(isAX ? nil : 2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

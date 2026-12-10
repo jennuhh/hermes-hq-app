@@ -58,11 +58,11 @@ import UniformTypeIdentifiers
         let iconSize: CGFloat = dp(18)
         func makeFavoriteAction(_ fav: ComposerModelCard.Favorite) -> UIAction {
             let logo = ProviderLogo.image(provider: fav.model.provider, modelId: fav.model.id, size: iconSize, traits: traits)
-            let action = UIAction(title: fav.label, subtitle: fav.provider.isEmpty ? nil : fav.provider,
-                                  image: logo, state: fav.current ? .on : .off) { _ in
+            let action = UIAction(title: fav.label, image: logo, state: fav.current ? .on : .off) { _ in
                 guard !fav.current else { return }
                 pick(fav.model)
             }
+            if !fav.provider.isEmpty { action.accessibilityHint = fav.provider }
             action.accessibilityIdentifier = "composer.plus.favorite"
             return action
         }
@@ -87,16 +87,16 @@ import UniformTypeIdentifiers
         guard let favoritesSection = favoriteSectionMenu(card: card, inlineLimit: inlineLimit, traits: traits, pick: pick) else {
             let logo = card.offline ? UIImage(systemName: "cpu")
                 : ProviderLogo.image(provider: card.providerSlug, modelId: card.modelId, size: dp(18), traits: traits)
-            let item = UIAction(title: card.name, subtitle: card.subtitleText.isEmpty ? nil : card.subtitleText,
-                                image: logo) { _ in openPanel() }
+            let item = UIAction(title: card.name, image: logo) { _ in openPanel() }
+            if !card.subtitleText.isEmpty { item.accessibilityHint = card.subtitleText }
             item.accessibilityIdentifier = "composer.plus.model"
             return [item]
         }
 
         let summary = card.compactStatusSummary
         let openAll = UIAction(title: "All Models & Thinking…",
-                               subtitle: summary.isEmpty ? nil : summary,
                                image: UIImage(systemName: "slider.horizontal.3")) { _ in openPanel() }
+        if !summary.isEmpty { openAll.accessibilityHint = summary }
         openAll.accessibilityIdentifier = "composer.plus.model"
         return [favoritesSection, openAll]
     }
@@ -125,7 +125,7 @@ import UniformTypeIdentifiers
 
     /// [compact-composer] Builds the iOS/iPad top header pill's native glass menu: 1-tap Favorite Models (with proper
     /// provider logos) + All Models… (direct 2-tap catalog search), followed by Chats with <Bot> (in bot chats),
-    /// Thinking & Controls…, and Bot/Chat Info.
+    /// Thinking & Controls…, and Bot/Chat Info. Every row is strictly 1-line; summaries live in accessibility hints.
     static func titleMenuItems(card: ComposerModelCard?,
                                infoTitle: String,
                                botChats: BotChatsItem? = nil,
@@ -139,8 +139,8 @@ import UniformTypeIdentifiers
         var sections: [UIMenuElement] = []
         if let card {
             let allModelsAction = UIAction(title: "All Models…",
-                                           subtitle: "Browse & search every provider",
                                            image: UIImage(systemName: "magnifyingglass")) { _ in openAllModels() }
+            allModelsAction.accessibilityHint = "Browse & search every provider"
             allModelsAction.accessibilityIdentifier = "chat.title.allModels"
             if let favoritesSection = favoriteSectionMenu(card: card, inlineLimit: inlineLimit, traits: traits, pick: pick) {
                 sections.append(UIMenu(title: favoritesSection.title, options: .displayInline,
@@ -152,16 +152,16 @@ import UniformTypeIdentifiers
         var footer: [UIMenuElement] = []
         if let botChats, let openBotChats {
             let chatsAction = UIAction(title: botChats.title,
-                                       subtitle: botChats.subtitle,
                                        image: UIImage(systemName: "bubble.left.and.bubble.right")) { _ in openBotChats() }
+            if let detail = botChats.subtitle, !detail.isEmpty { chatsAction.accessibilityHint = detail }
             chatsAction.accessibilityIdentifier = "chat.title.botChats"
             footer.append(chatsAction)
         }
         if let card {
             let summary = card.controlsSummary
             let modelAction = UIAction(title: "Thinking & Controls…",
-                                       subtitle: summary.isEmpty ? nil : summary,
                                        image: UIImage(systemName: "slider.horizontal.3")) { _ in openModel() }
+            if !summary.isEmpty { modelAction.accessibilityHint = summary }
             modelAction.accessibilityIdentifier = "chat.title.model"
             footer.append(modelAction)
         }

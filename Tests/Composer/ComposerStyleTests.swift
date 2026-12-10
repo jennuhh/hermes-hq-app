@@ -336,7 +336,9 @@ import UIKit
 
         let allRow = try #require(items[1] as? UIAction)
         #expect(allRow.title == "All Models & Thinking…")
-        #expect(allRow.subtitle == "Model 8 · Medium · Fast")
+        #expect(allRow.subtitle == nil)
+        #expect(allRow.accessibilityHint == "Model 8 · Medium · Fast")
+        #expect(topActions.allSatisfy { $0.subtitle == nil })
     }
 
     @Test func everyHermesProviderResolvesAndRendersAVectorLogo() {
@@ -407,7 +409,9 @@ import UIKit
 
         let allModelsAction = favGroupActions[3]
         #expect(allModelsAction.title == "All Models…")
-        #expect(allModelsAction.subtitle == "Browse & search every provider")
+        #expect(allModelsAction.subtitle == nil)
+        #expect(allModelsAction.accessibilityHint == "Browse & search every provider")
+        #expect(favActions.allSatisfy { $0.subtitle == nil })
         #expect(allModelsAction.image != nil)
         #expect(allModelsAction.accessibilityIdentifier == "chat.title.allModels")
         let trigger = UIButton(type: .system)
@@ -418,7 +422,8 @@ import UIKit
         let footer = try #require(items[1] as? UIMenu)
         let footerActions = footer.children.compactMap { $0 as? UIAction }
         #expect(footerActions.map(\.title) == ["Thinking & Controls…", "Bot Info"])
-        #expect(footerActions[0].subtitle == "High · YOLO · 18% context")
+        #expect(footerActions.allSatisfy { $0.subtitle == nil })
+        #expect(footerActions[0].accessibilityHint == "High · YOLO · 18% context")
         #expect(footerActions[0].image != nil)
         #expect(footerActions[0].accessibilityIdentifier == "chat.title.model")
 
@@ -472,7 +477,8 @@ import UIKit
         let botFooter = try #require(botItems[1] as? UIMenu)
         let botFooterActions = botFooter.children.compactMap { $0 as? UIAction }
         #expect(botFooterActions.map(\.title) == ["Chats with Otto", "Thinking & Controls…", "Bot Info"])
-        #expect(botFooterActions[0].subtitle == "1 needs input · 1 working · 1 unread · 4 chats")
+        #expect(botFooterActions.allSatisfy { $0.subtitle == nil })
+        #expect(botFooterActions[0].accessibilityHint == "1 needs input · 1 working · 1 unread · 4 chats")
         #expect(botFooterActions[0].accessibilityIdentifier == "chat.title.botChats")
         let chatsTrigger = UIButton(type: .system)
         chatsTrigger.addAction(botFooterActions[0], for: .touchUpInside)
