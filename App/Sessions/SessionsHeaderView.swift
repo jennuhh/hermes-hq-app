@@ -1552,34 +1552,42 @@ struct SessionsPillsSwitch: View {
     /// iPhone.
     private var macBody: some View {
         let inner = SessionsMacControl.radius - dp(2)
-        return HStack(spacing: 0) {
-            ForEach([SessionPills.bots, .projects], id: \.self) { view in
-                let here = model.switchShows(view)
-                Button { model.onSwitch(view) } label: {
-                    HStack(spacing: dp(4)) {
-                        if macIcons {
-                            Image(systemName: model.switchSymbol(view)).font(Font.hqSystem(size: HQFont.scaled(11), weight: .medium))
-                        }
-                        Text(model.switchWord(view)).lineLimit(1).fixedSize()
-                    }
-                    .font(SessionsMacControl.font)
-                    .foregroundStyle(here ? Color.hqLabel : Color.hqLabel2)
-                    .padding(.horizontal, macIcons ? dp(8) : dp(8))
-                    .frame(maxHeight: .infinity)
-                    .background {
-                        if here { RoundedRectangle(cornerRadius: inner, style: .continuous).fill(Color.hqLabel.opacity(0.12)) }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(here ? model.switchWord(view) + ": back to the top" : "Show " + model.switchWord(view))
-                .modifier(SwitchSideAccessibility(word: model.switchWord(view), identifier: model.switchIdentifier(view), here: here))
-            }
+        let selectedIndex = model.switchShows(.projects) ? 1 : 0
+        return SegmentedThumbLayout(selectedIndex: selectedIndex) {
+            RoundedRectangle(cornerRadius: inner, style: .continuous)
+                .fill(Color.hqLabel.opacity(0.12))
+            macSwitchButton(.bots)
+            macSwitchButton(.projects)
         }
+        .animation(HQMotion.swiftUI(Self.switchSpring), value: selectedIndex)
         .padding(dp(2))
         .frame(height: SessionsMacControl.height)
         .background(Color.hqFill3, in: RoundedRectangle(cornerRadius: SessionsMacControl.radius, style: .continuous))
     }
+
+    private func macSwitchButton(_ view: SessionPills) -> some View {
+        let here = model.switchShows(view)
+        return Button { model.onSwitch(view) } label: {
+            HStack(spacing: dp(4)) {
+                if macIcons {
+                    Image(systemName: model.switchSymbol(view)).font(Font.hqSystem(size: HQFont.scaled(11), weight: .medium))
+                }
+                Text(model.switchWord(view)).lineLimit(1).fixedSize()
+            }
+            .font(SessionsMacControl.font)
+            .foregroundStyle(here ? Color.hqLabel : Color.hqLabel2)
+            .padding(.horizontal, dp(8))
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(here ? model.switchWord(view) + ": back to the top" : "Show " + model.switchWord(view))
+        .modifier(SwitchSideAccessibility(word: model.switchWord(view), identifier: model.switchIdentifier(view), here: here))
+    }
+
+    /// Fluid spring for the sliding selection pill: matches the 0.36 s list pager slide with a gentle cushion
+    /// (~0.5 pt overshoot, staying well inside the 2 pt track inset). Always wrapped in `HQMotion.swiftUI(...)`.
+    private static let switchSpring: Animation = .spring(duration: 0.36, bounce: 0.14)
 
     /// Joined Liquid Glass toggle (`[Chats | Projects]`) styled to match the app-wide `SessionPill` chrome on Tiles,
     /// Tasks, and Favorites: clear untinted Liquid Glass track (matching `[All Bots ⌄]` and unselected page pills) with
@@ -1614,17 +1622,42 @@ struct SessionsPillsSwitch: View {
             let reach = max(0, 44 - half - 2)
             let touch: CGFloat = dp(44)
             let views: [SessionPills] = [.bots, .projects]
-            HStack(spacing: 0) {
-                ForEach(views, id: \.self) { view in
-                    let here = model.switchShows(view)
-                    switchSide(view, here: here, half: half, side: side)
-                        .background {
-                            if here {
-                                thumbBackground(fill: thumbFill)
+            let selectedIndex = model.switchShows(.projects) ? 1 : 0
+            let opaqueThumb = !quiet && paper != .soft
+            Group {
+                if opaqueThumb {
+                    // Single persistent blue pill sliding smoothly across the track, with the selected white ink
+                    // masked to the exact sliding pill so every pixel inside the pill stays crisp white mid-flight.
+                    SegmentedThumbLayout(selectedIndex: selectedIndex) {
+                        thumbBackground(fill: thumbFill)
+                            .zIndex(1)
+                        switchSide(.bots, here: false, half: half, side: side)
+                            .zIndex(0)
+                        switchSide(.projects, here: false, half: half, side: side)
+                            .zIndex(0)
+                    }
+                    .overlay {
+                        HStack(spacing: 0) {
+                            switchSide(.bots, here: true, half: half, side: side)
+                            switchSide(.projects, here: true, half: half, side: side)
+                        }
+                        .mask {
+                            SegmentedThumbLayout(selectedIndex: selectedIndex) {
+                                thumbBackground(fill: .black)
+                                switchSide(.bots, here: false, half: half, side: side).hidden()
+                                switchSide(.projects, here: false, half: half, side: side).hidden()
                             }
                         }
+                    }
+                } else {
+                    SegmentedThumbLayout(selectedIndex: selectedIndex) {
+                        thumbBackground(fill: thumbFill)
+                        switchSide(.bots, here: selectedIndex == 0, half: half, side: side)
+                        switchSide(.projects, here: selectedIndex == 1, half: half, side: side)
+                    }
                 }
             }
+            .animation(HQMotion.swiftUI(Self.switchSpring), value: selectedIndex)
             .padding(quiet ? dp(3) : dp(2))   // scale-ok: chats.html .sw padding
             .background {
                 if quiet {
@@ -1656,8 +1689,6 @@ struct SessionsPillsSwitch: View {
                 }
                 .fixedSize()
             }
-            .animation(HQMotion.reduced ? nil : .snappy(duration: 0.2), value: model.pills)
-            .animation(HQMotion.reduced ? nil : .snappy(duration: 0.2), value: model.archiveSwitch && model.status == .done)
         }
     }
 
@@ -1702,6 +1733,44 @@ struct SessionsPillsSwitch: View {
         .frame(minWidth: half, minHeight: side, maxHeight: side)
     }
 
+}
+
+/// [chats-switch] Places two horizontal segments side by side and a single persistent thumb view aligned to the
+/// selected segment. Changing `selectedIndex` smoothly animates both the thumb's x-origin and width across the track
+/// without tearing down or crossfading the thumb, preserving spring velocity on rapid toggles.
+private struct SegmentedThumbLayout: Layout {
+    var selectedIndex: Int
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count >= 3 else { return .zero }
+        let first = subviews[1].sizeThatFits(ProposedViewSize(width: nil, height: proposal.height))
+        let second = subviews[2].sizeThatFits(ProposedViewSize(width: nil, height: proposal.height))
+        return CGSize(width: first.width + second.width, height: max(first.height, second.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count >= 3 else { return }
+        let first = subviews[1].sizeThatFits(ProposedViewSize(width: nil, height: bounds.height))
+        let second = subviews[2].sizeThatFits(ProposedViewSize(width: nil, height: bounds.height))
+        let height = bounds.height
+        let thumbX = selectedIndex == 0 ? bounds.minX : bounds.minX + first.width
+        let thumbWidth = selectedIndex == 0 ? first.width : second.width
+        subviews[0].place(
+            at: CGPoint(x: thumbX, y: bounds.minY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: thumbWidth, height: height)
+        )
+        subviews[1].place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: first.width, height: height)
+        )
+        subviews[2].place(
+            at: CGPoint(x: bounds.minX + first.width, y: bounds.minY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: second.width, height: height)
+        )
+    }
 }
 
 /// [projects-tidy] The scope menu's name, never narrower than `least` (or than itself, when shorter): "All Projects"
