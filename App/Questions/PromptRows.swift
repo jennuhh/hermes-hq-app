@@ -56,7 +56,7 @@ nonisolated struct SettledClarifyCard: Sendable, Equatable, Hashable {
 
 nonisolated struct ApprovalCardRow: Sendable, Equatable, Hashable {
     var id: String
-    var stackExpired: Bool                 // "Approval expired" (every approval in the stack expired)
+    var stackExpired: Bool                 // every approval in the stack expired (the title reads this card's `expired`)
     var command: String
     var description: String
     var showsDescription: Bool
@@ -137,14 +137,14 @@ nonisolated struct ApprovalReceiptRow: Sendable, Equatable, Hashable {
     /// "Allowed Once · rm -rf build/"; the lead alone when nothing was named.
     var text: String { subject.isEmpty ? title : title + " · " + subject }
 
-    /// The glyph in front of it: a tick for an allow, a cross for a denial, a clock for an expiry.
+    /// The glyph in front of it: a tick for an allow, a cross for a denial, a clock for an expiry. Answered elsewhere
+    /// is neutral, never a tick: the gateway doesn't say which button was pressed, and a prune or cancel lands there too.
     var glyph: String {
         switch outcome {
         case .once, .session, .always: "checkmark.circle.fill"
         case .denied: "xmark.circle"
         case .expired: "clock"
-        case .elsewhere: "checkmark.circle"
-        case .closed: "minus.circle"
+        case .elsewhere, .closed: "minus.circle"
         }
     }
 
@@ -166,6 +166,13 @@ nonisolated enum ApprovalReceipts {
         if let choice { return ApprovalReceiptRow.outcome(choice) }
         if expired { return .expired }
         return turnRunning ? .elsewhere : .closed
+    }
+
+    /// The line a card that went leaves, or none: one the gateway timed out already has the chat's "Approval timed
+    /// out" notice, its one record (whatever this app sent for it never ran).
+    static func line(choice: ApprovalChoice?, expired: Bool, timedOut: Bool, turnRunning: Bool) -> ApprovalReceiptRow.Outcome? {
+        if timedOut { return nil }
+        return outcome(choice: choice, expired: expired, turnRunning: turnRunning)
     }
 }
 
@@ -554,7 +561,7 @@ nonisolated enum PromptLayout {
     // MARK: Approval card (§4.2)
 
     static func approvalTitle(_ a: ApprovalCardRow) -> String {
-        if a.stackExpired { return "Approval expired" }
+        if a.expired { return "Approval expired" }   // this card's own time, as its note and Dismiss (the dock's title too)
         switch a.kind {
         case .access:
             if let asker = a.asker, !asker.isEmpty { return "\(asker) needs folder access" }
@@ -594,7 +601,13 @@ nonisolated enum PromptLayout {
         }
     }
 
+    /// What the card shows of it, hidden characters made visible (`PromptText.revealingHidden`): what is read is
+    /// what runs.
     static func approvalDetails(_ a: ApprovalCardRow) -> String {
+        PromptText.revealingHidden(rawApprovalDetails(a))
+    }
+
+    private static func rawApprovalDetails(_ a: ApprovalCardRow) -> String {
         switch a.kind {
         case .access:
             return (a.path ?? a.description).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -625,6 +638,13 @@ nonisolated enum PromptLayout {
         case .always: "Always Allow…"
         case .run: approvalKind == .command ? "Run" : "Allow"
         }
+    }
+
+    /// A button's natural width: its title, insets 14 + 14, a little slack for the configuration's own rounding, and
+    /// More…'s chevron with its padding. The docked card stacks its buttons by the same measure.
+    static func buttonWidth(_ b: ApprovalButton, approvalKind: ApprovalKind, font: UIFont) -> CGFloat {
+        let titleW = ceil((buttonTitle(b, approvalKind: approvalKind) as NSString).size(withAttributes: [.font: font]).width)
+        return titleW + 32 + (b == .more ? 8 + ceil(font.pointSize * 1.05) : 0)
     }
 
     static func buttons(_ a: ApprovalCardRow) -> [ApprovalButton] {
@@ -721,12 +741,7 @@ nonisolated enum PromptLayout {
         let font = PromptFonts.button(category)
         let order = buttons(a)
         let h = max(44, ceil(font.lineHeight) + MacIdiom.pt(16))
-        func titleWidth(_ b: ApprovalButton) -> CGFloat {
-            let titleW = ceil((buttonTitle(b, approvalKind: a.kind) as NSString).size(withAttributes: [.font: font]).width)
-            // Insets 14 + 14, a little slack for the configuration's own rounding, the chevron and its padding.
-            return titleW + 32 + (b == .more ? 8 + ceil(font.pointSize * 1.05) : 0)
-        }
-        let widths = order.map(titleWidth)
+        let widths = order.map { buttonWidth($0, approvalKind: a.kind, font: font) }
         let rowW = widths.reduce(0, +) + CGFloat(max(0, order.count - 1)) * 8
         let stacked = category.isAccessibilityCategory || rowW > innerW
         cy += 12
@@ -936,7 +951,9 @@ nonisolated enum PromptLayout {
         let backingFrame = CGRect(x: side - dp(8), y: top + ((rowH - pillH) / 2).rounded(), width: rowWidth + dp(16), height: pillH)
 
         let spokenLead: String = {
-            if allSkipped { return card.rows.count == 1 ? "Question skipped" : "\(card.rows.count) questions skipped" }
+            if allSkipped {
+                return answersTitle(card.rows.map { ($0.question, "", $0.unanswered) }).title
+            }
             return card.rows.count == 1 ? "Answered question" : "Answered \(answeredRows.count) questions"
         }()
         let spoken = card.rows.map { r -> String in
@@ -987,9 +1004,13 @@ nonisolated enum PromptLayout {
             symbols: [head.symbol], accessibility: "\(title). \(detail)")))
     }
 
-    /// The header for the answers: "Your answer(s)", or, when none was given, "Question skipped" / "N questions skipped".
+    /// The header for the answers: "Your answer(s)", or, when none was given, "Question skipped" / "N questions skipped";
+    /// "No answer" / "N questions not answered" when nobody skipped them (the bot stopped waiting).
     static func answersTitle(_ rows: [(question: String, answer: String, unanswered: Bool)]) -> (title: String, glyph: String) {
         if !rows.isEmpty, rows.allSatisfy({ $0.answer.isEmpty }) {
+            if rows.allSatisfy({ $0.unanswered }) {
+                return (rows.count == 1 ? "No answer" : "\(rows.count) questions not answered", "minus.circle.fill")
+            }
             return (rows.count == 1 ? "Question skipped" : "\(rows.count) questions skipped", "minus.circle.fill")
         }
         return (rows.count == 1 ? "Your answer" : "Your answers", "questionmark.circle.fill")

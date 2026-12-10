@@ -370,6 +370,7 @@ final class ChatPromptCell: ChatBaseCell {
         PointerEffects.outlineDidLayout(showAll)
         var shown = Set<ApprovalButton>()
         var ordered: [UIButton] = []
+        ApprovalTapGuard.shown(a.id)   // the next card in a stack takes taps only after a moment
         for (kind, frame) in al.buttons {
             let button = buttons[kind] ?? makeButton(kind)
             buttons[kind] = button
@@ -564,20 +565,28 @@ final class ChatPromptCell: ChatBaseCell {
     }
 
     private func moreMenu(_ a: ApprovalCardRow) -> UIMenu {
-        // No Reject in the menu on touch (fe-convo-gates.ts:483).
+        // No Reject in the menu on touch (fe-convo-gates.ts:483). The menu answers the card it opened on: the row is
+        // the same while a stack moves on, so a choice picked after its card went must not answer the next one.
         var items: [UIMenuElement] = []
+        let id = a.id
         if a.allowSession {
-            items.append(UIAction(title: PromptLayout.buttonTitle(.session)) { [weak self] _ in self?.tapped(.session) })
+            items.append(UIAction(title: PromptLayout.buttonTitle(.session)) { [weak self] _ in self?.approvalTap(id, .session) })
         }
         if a.allowAlways {
-            items.append(UIAction(title: PromptLayout.buttonTitle(.always)) { [weak self] _ in self?.tapped(.always) })
+            items.append(UIAction(title: PromptLayout.buttonTitle(.always)) { [weak self] _ in self?.approvalTap(id, .always) })
         }
         return UIMenu(children: items)
     }
 
     private func tapped(_ kind: ApprovalButton) {
-        guard let a = approval, a.answering == nil, !a.leaving else { return }
-        handler?.promptCard(a.id, tapped: kind)
+        guard let a = approval else { return }
+        approvalTap(a.id, kind)
+    }
+
+    /// Only while card `id` is the one shown, open, and past its first moment on screen (as the docked card does).
+    private func approvalTap(_ id: String, _ kind: ApprovalButton) {
+        guard let a = approval, a.id == id, a.answering == nil, !a.leaving, ApprovalTapGuard.ready(id) else { return }
+        handler?.promptCard(id, tapped: kind)
     }
 
     @objc private func showAllTapped() {

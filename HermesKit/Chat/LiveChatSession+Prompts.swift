@@ -41,8 +41,30 @@ extension LiveChatSession: ChatPrompting {
         }
     }
 
-    /// Header words while a request waits (§3.6), after the link states and before "Working…".
-    var promptStatusText: String? { promptLink?.prompts.needsInput?.statusText }
+    /// Header words while a request waits (§3.6), after the link states and before "Working…"; else, while nothing
+    /// runs, a card of the newest reply that waits on you ("Order waiting for you").
+    var promptStatusText: String? { promptLink?.prompts.needsInput?.statusText ?? waitingCardText }
+
+    /// [waiting-cards] The newest reply's card that waits on you, as `refreshWaitingCard` last read it.
+    var waitingCardText: String? { promptLink?.waitingCard }
+
+    /// [waiting-cards] Reads whether the newest reply holds a card that waits on you and tells the centre when that
+    /// changed (the Bots row and Needs You show it once the chat is left). Nothing waits while a turn runs: an answer
+    /// just sent, or the bot still at work. Cheap when nothing changed (keyed on the newest message's revision).
+    func refreshWaitingCard() {
+        guard let link = promptLink, let runtime = runtimeSessionId else { return }
+        let busy = turn.busy || externalWork != nil
+        let key = busy ? "busy|\(runtime)" : "\(runtime)|\(messages.count)|\(messages.last?.id ?? "")|\(messages.last?.revision ?? 0)"
+        guard key != link.waitingCardKey else { return }
+        link.waitingCardKey = key
+        let detail = busy ? nil : WaitingCards.detail(in: messages)
+        guard detail != link.waitingCard else { return }
+        link.waitingCard = detail
+        // After this frame's delivery: the centre's fan-out reaches the chat screen, which must not rebuild mid-delivery.
+        DispatchQueue.main.async { [weak center = link.center] in
+            MainActor.assumeIsolated { center?.noteWaitingCard(session: runtime, detail: detail) }
+        }
+    }
 
     /// `replay` false: a reconnect is about to confirm the runtime and replays the approvals itself (`approvalsConfirmed`).
     func promptsObserving(_ on: Bool, replay: Bool = true) {
@@ -71,17 +93,24 @@ extension LiveChatSession: ChatPrompting {
         promptLink?.screenOnChange?()
     }
 
-    /// `request.cancel {reason: timeout}` for one of this chat's approvals: a local notice, never cached (§4.2).
+    /// `request.cancel {reason: timeout}` for one of this chat's approvals: a local notice, never cached (§4.2). It is
+    /// the one record of that card (no receipt line repeats it), and names whom to ask as the card did.
     func appendApprovalTimedOutNotice() {
         localCounter += 1
         let id = "local-notice-approval-\(localCounter)"
-        let text = "Approval timed out — the command was not run. Ask Hermes to try again."
+        let text = Self.approvalTimedOutNotice(botName: botName)
         appendMessage(ChatMessage(id: id, role: .system, parts: [.text(text)], timestamp: Date(), rowId: nil))
         var meta = MessageMeta()
         meta.systemNotice = true
         meta.serverRowSpan = 0
         metaById[id] = meta
         scheduleFlush()
+    }
+
+    /// "Approval timed out — the command was not run. Ask otto to try again."
+    nonisolated static func approvalTimedOutNotice(botName: String?) -> String {
+        let who = botName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return "Approval timed out — the command was not run. Ask \(who?.isEmpty == false ? who! : "the bot") to try again."
     }
 
     // MARK: ChatPrompting

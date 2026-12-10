@@ -204,11 +204,19 @@ import UIKit
         for gone in previous.approvals where !open.contains(gone.id) {
             let place = receiptAnchors.removeValue(forKey: gone.id)
             let choice = receiptChoices.removeValue(forKey: gone.id) ?? gone.answering
-            let outcome = ApprovalReceipts.outcome(choice: choice, expired: expired.contains(gone.id),
-                                                   turnRunning: chat?.session.isRunning ?? false)
+            // Timed out by the gateway: the chat's notice is its one record, so no line here. A room shows no notice
+            // (`GroupRoomSession`): there its line says it expired, whatever was sent for it.
+            let timedOut = prompts.timedOut.contains(gone.id)
+            let noticed = timedOut && prompting is LiveChatSession
+            guard let outcome = ApprovalReceipts.line(choice: timedOut ? nil : choice, expired: expired.contains(gone.id) || timedOut,
+                                                      timedOut: noticed, turnRunning: chat?.session.isRunning ?? false) else {
+                AppLog.note("chat", "approval \(AppLog.tag(gone.id)) timed out: the notice stands for it, no receipt")
+                continue
+            }
+            // A website's line names the host that was reached (the label is only what the bot called it).
             let subject = gone.kind == .command
                 ? (gone.showsDescription ? gone.description : gone.command)
-                : gone.kind == .access ? (gone.path ?? gone.description) : (gone.label ?? gone.host ?? "")
+                : gone.kind == .access ? (gone.path ?? gone.description) : (gone.host ?? gone.label ?? "")
             let line = ApprovalReceiptRow(id: gone.id, outcome: outcome, kind: gone.kind, subject: subject,
                                           anchor: place?.anchor, seen: place?.seen ?? gone.firstSeen)
             AppLog.note("chat", "approval \(AppLog.tag(gone.id)) folded to its receipt (\(outcome.rawValue))")
@@ -232,6 +240,10 @@ import UIKit
             if lastDisplayedApprovalId != first.id {
                 lastDisplayedApprovalId = first.id
                 prompting.approvalDisplayed(first.id)
+                // VoiceOver hears a new card in the transcript (the docked one moves focus itself).
+                if chat?.docksLiveApprovals != true, let words = approvalAnnouncement(first) {
+                    UIAccessibility.post(notification: .announcement, argument: words)
+                }
             }
         } else {
             lastDisplayedApprovalId = nil
@@ -246,6 +258,18 @@ import UIKit
     }
 
     // MARK: Approval card
+
+    /// "otto needs approval to run a command" (a room names the member who asks).
+    private func approvalAnnouncement(_ approval: ApprovalPrompt) -> String? {
+        guard let chat else { return nil }
+        let asker = (prompting as? ChatRoomSurface)?.promptAsker?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let who = asker?.isEmpty == false ? asker! : chat.botName
+        switch approval.kind {
+        case .command: return "\(who) needs approval to run a command"
+        case .access: return "\(who) needs folder access"
+        case .network: return "\(who) needs website access"
+        }
+    }
 
     private func updateTicker() {
         let needed = !prompts.approvals.isEmpty
@@ -427,7 +451,8 @@ import UIKit
     func showAll(_ id: String) {
         guard let chat, let approval = prompts.approvals.first(where: { $0.id == id }) else { return }
         if approval.showsDescription {
-            let blocks = ChatBlocksViewController(heading: nil, blocks: [.init(label: "Command details", text: approval.description)])
+            let blocks = ChatBlocksViewController(heading: nil, blocks: [.init(label: "Command details",
+                                                                               text: PromptText.revealingHidden(approval.description))])
             chat.present(ChatSheet.wrap(blocks, title: "Command"), animated: true)
         } else {
             chat.present(PromptCommandBlock.wholeCommandSheet(approval.command), animated: true)
@@ -501,13 +526,18 @@ import UIKit
         let multi = Set(questions.filter(\.multiSelect).map { ClarifyLate.flat($0.question) })
         late = SettledClarifyCard(rows: rows, key: key, messageId: "", multi: multi, answerable: true, answeredLater: false)
         let typing = gone.isEditingText
-        let view = QuestionDockView(prompt: ClarifyPrompt(id: "late|\(key)", questions: questions), draft: gone.draft, later: true)
+        // The card says the bot went on without the answers, and what Send now does (a tester typed on, unaware).
+        let asker = (prompting as? ChatRoomSurface)?.promptAsker?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = QuestionDockView.stoppedWaitingNote(asker?.isEmpty == false ? asker! : chat.botName)
+        let view = QuestionDockView(prompt: ClarifyPrompt(id: "late|\(key)", questions: questions), draft: gone.draft, later: true,
+                                    note: note)
         adopt(view)
         dock = view
         AppLog.trace("questions", "clarify \(AppLog.tag(gone.prompt.id)) ended unsent with answers typed: kept as Answer Now")
         // Mid-typing, the keyboard stays up on the same question.
         showQuestionDock(view, animated: false)
         if typing, !gone.draft.minimized { view.focusShownField() }
+        UIAccessibility.post(notification: .announcement, argument: note)
         return true
     }
 

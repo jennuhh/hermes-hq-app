@@ -117,6 +117,11 @@ import Synchronization
     /// [v0.23.4] `(sessionId:requestId)` keys for which `approval.received` has been sent so its timeout clock starts.
     private var approvalReceivedSent: Set<String> = []
     private var stackSize: [String: Int] = [:]
+    /// Approvals the gateway timed out, by session, newest last (a few each): their chat shows the notice, not a receipt.
+    private var timedOut: [String: [String]] = [:]
+    /// [waiting-cards] A card in a chat's newest reply waits on you (a draft, an ask, an order): its words, by session.
+    /// The card tools end the turn, so no request is open; this keeps the Bots row and Needs You honest.
+    private var waitingCards: [String: String] = [:]
     private var sent: [String: SentClarify] = [:]
     private var undelivered: Set<String> = []
     private var liveTurns: Set<String> = []
@@ -212,10 +217,12 @@ import Synchronization
         staleTask?.cancel(); staleTask = nil
         (Array(probeTasks.values) + Array(clarifyWatch.values) + Array(approvalWatch.values) + Array(leavingTasks.values)).forEach { $0.cancel() }
         probeTasks = [:]; clarifyWatch = [:]; approvalWatch = [:]; leavingTasks = [:]
-        let sessions = Set(entries.map(\.sessionId)).union(sent.keys).union(undelivered)
+        let sessions = Set(entries.map(\.sessionId)).union(sent.keys).union(undelivered).union(waitingCards.keys)
         entries = []
         drafts = [:]
         sent = [:]
+        timedOut = [:]
+        waitingCards = [:]
         undelivered = []
         recentlyAnswered = []
         approvalReceivedSent = []
@@ -276,6 +283,12 @@ import Synchronization
                 undelivered.remove(previous)
                 changed(previous)
             }
+            // [waiting-cards] The chat's waiting card goes with it to the new runtime.
+            if let card = waitingCards.removeValue(forKey: previous) {
+                waitingCards[runtime] = card
+                changed(previous)
+            }
+            timedOut[previous] = nil
         }
         changed(runtime)
     }
@@ -326,6 +339,7 @@ import Synchronization
         }
         for session in sessions {
             out.approvalStackTotal = max(out.approvalStackTotal, stackSize[session] ?? 0)
+            out.timedOut.formUnion(timedOut[session] ?? [])
             if out.sentClarify == nil { out.sentClarify = sent[session] }
             if undelivered.contains(session) && out.clarify == nil { out.clarifyUndelivered = true }
         }
@@ -781,6 +795,9 @@ import Synchronization
         if entry.kind == .approval {
             bumpApprovals(entry.sessionId)
             if event.payload["reason"]?.string == "timeout" {
+                // Before `changed`: the card's chat folds it knowing why it went (the notice, never "Answered Elsewhere").
+                timedOut[entry.sessionId, default: []].append(id)
+                if let ids = timedOut[entry.sessionId], ids.count > 16 { timedOut[entry.sessionId] = Array(ids.suffix(16)) }
                 for link in links(for: entry.sessionId) { link.approvalTimedOut() }
             }
         }
@@ -1440,12 +1457,21 @@ import Synchronization
 
     // MARK: Change fan-out
 
+    /// [waiting-cards] A chat's newest reply holds a card that waits on you (`WaitingCards.detail`), or no longer does.
+    func noteWaitingCard(session: String, detail: String?) {
+        guard waitingCards[session] != detail else { return }
+        waitingCards[session] = detail
+        changed(session)
+    }
+
     private func changed(_ session: String) {
         for link in links(for: session) { link.promptsChanged() }
-        let state = prompts(for: [session]), needs = state.needsInput
+        let state = prompts(for: [session])
+        let waiting = waitingCards[session]
+        let needs = state.needsInput ?? (waiting != nil ? .reply : nil)
         if let runtime = runtimes[session] {
             let told = toldNeeds[session]
-            let detail = needs == nil ? nil : CodingSessionSubtitle.prompt(state)
+            let detail = needs == nil ? nil : (state.needsInput != nil ? CodingSessionSubtitle.prompt(state) : nil) ?? waiting
             if told?.kind != needs || told?.detail != detail || (needs != nil && told?.storedId != runtime.storedId) {
                 toldNeeds[session] = needs.map { ($0, runtime.storedId, detail) }
                 onNeedsInput?(session, runtime.profile, runtime.storedId, needs, detail)
@@ -1475,6 +1501,10 @@ import Synchronization
     var interruptedProbe: (() -> Bool)?
     var onChange: (() -> Void)?
     var onTimedOut: (() -> Void)?
+    /// [waiting-cards] What the chat last told the centre (`LiveChatSession.refreshWaitingCard`): the words, and the
+    /// transcript state they were read from (nothing is read again until it changes).
+    var waitingCard: String?
+    var waitingCardKey: String?
     /// A login the bot had stopped waiting for went to its Passwords & Logins: the chat tells the bot (the site's name).
     var onLoginSavedLate: ((String) -> Void)?
     /// The chat screen's own listener (`ChatPrompting.onPromptsChange`).

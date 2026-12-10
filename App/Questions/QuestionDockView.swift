@@ -85,11 +85,20 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
     /// [questions] A question that went unanswered, answered from its card: Skip reads Cancel (it only closes the dock)
     /// and Send puts the answers in the chat as a message.
     let later: Bool
+    /// [questions] A later dock the bot stopped waiting on: the step line says so in place of "2 of 3" (the bars keep
+    /// the place), so Send's message is no surprise.
+    let note: String?
 
-    init(prompt: ClarifyPrompt, draft: ClarifyDraft, later: Bool = false) {
+    /// "otto stopped waiting · your answers will be sent as a message"
+    static func stoppedWaitingNote(_ who: String) -> String {
+        "\(who) stopped waiting · your answers will be sent as a message"
+    }
+
+    init(prompt: ClarifyPrompt, draft: ClarifyDraft, later: Bool = false, note: String? = nil) {
         self.prompt = prompt
         self.draft = draft
         self.later = later
+        self.note = note
         super.init(frame: .zero)
         build()
         showPage(draft.page, focus: false)
@@ -627,6 +636,10 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
         // The bars say "question"; the words are the place. VoiceOver and the tests still hear "Question 2 of 3".
         stepLabel.text = count > 1 ? (stepBars.shows ? "\(draft.page + 1) of \(count)" : "Question \(draft.page + 1) of \(count)") : "Question"
         stepLabel.accessibilityLabel = count > 1 ? "Question \(draft.page + 1) of \(count)" : "Question"
+        if let note {
+            stepLabel.text = note
+            stepLabel.accessibilityLabel = count > 1 ? "\(note). Question \(draft.page + 1) of \(count)" : note
+        }
         stepBars.current = draft.page
         updateFoot()
         backButton.isHidden = draft.page == 0

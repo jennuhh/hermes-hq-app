@@ -2491,6 +2491,7 @@ final class LiveChatSession: ChatSessionModel {
         activityFrame()              // [activity] reasoning timing, Stop mirror
         // [external-turn] A turn of ours started: its own state says what runs from here.
         if externalWork != nil, turn.busy, turn.waitingForOwner == nil { endExternalWork("a turn of ours started") }
+        refreshWaitingCard()         // [waiting-cards] a turn settled or history came in: does a card wait on you?
         // [transcript] A word that only says "wait" shows after a grace period (§6.4), so a short blip shows nothing.
         let now = ContinuousClock.Instant.now
         let graced = statusGrace.next(raw: computeStatus(), now: now)

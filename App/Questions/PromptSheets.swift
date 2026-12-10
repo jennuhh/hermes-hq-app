@@ -697,11 +697,48 @@ final class PromptCommandBlock: UIView {
     var debugText: String { text.string }
     #endif
 
-    /// The whole command, in the shared blocks sheet (20,000 characters at most, as the step sheet pages it).
+    /// The whole command, in the shared blocks sheet, hidden characters shown. Past 20,000 characters its head and its
+    /// end (what decides what runs) with the count left out between them (`PromptText.headAndTail`).
     static func wholeCommandSheet(_ command: String) -> UIViewController {
-        var text = command
-        if text.utf16.count > 20_000 { text = String(text.prefix(20_000)) + "\n…" }
+        let text = PromptText.headAndTail(PromptText.revealingHidden(command))
         return ChatSheet.wrap(ChatBlocksViewController(heading: nil, blocks: [.init(label: "Command", text: text)]), title: "Command")
+    }
+}
+
+/// How an approval's words are shown (never what is copied or sent: Copy Command keeps the raw text).
+nonisolated enum PromptText {
+    /// Bidi controls (U+202A–202E, U+2066–2069), zero-width and direction marks (U+200B–200F, U+2060) and the BOM.
+    private static func isHidden(_ v: UInt32) -> Bool {
+        (0x202A...0x202E).contains(v) || (0x2066...0x2069).contains(v) || (0x200B...0x200F).contains(v) || v == 0x2060 || v == 0xFEFF
+    }
+
+    /// `text` with each hidden or direction-changing character written out as "⟨U+202E⟩", so the card can't show
+    /// something other than what runs.
+    static func revealingHidden(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { isHidden($0.value) }) else { return text }
+        var out = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            if isHidden(scalar.value) {
+                out.append(contentsOf: "⟨U+\(String(format: "%04X", scalar.value))⟩".unicodeScalars)
+            } else {
+                out.append(scalar)
+            }
+        }
+        return String(out)
+    }
+
+    static let headUnits = 15_000, tailUnits = 4_000, wholeUnits = 20_000
+
+    /// Up to `wholeUnits` UTF-16 units, `text` whole; past it the first `headUnits` and the last `tailUnits`, with
+    /// "— 6,000 characters not shown —" between them. Counted in UTF-16 throughout, cut between whole characters.
+    static func headAndTail(_ text: String) -> String {
+        let ns = text as NSString
+        guard ns.length > wholeUnits else { return text }
+        let headEnd = ns.rangeOfComposedCharacterSequence(at: headUnits).location
+        let tailStart = ns.rangeOfComposedCharacterSequence(at: ns.length - tailUnits).location
+        guard tailStart > headEnd else { return text }
+        let hidden = tailStart - headEnd
+        return ns.substring(to: headEnd) + "\n\n— \(hidden.formatted()) characters not shown —\n\n" + ns.substring(from: tailStart)
     }
 }
 

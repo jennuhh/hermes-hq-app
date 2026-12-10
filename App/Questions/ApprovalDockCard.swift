@@ -17,6 +17,25 @@ private nonisolated enum ApprovalDockFill {
     }
 }
 
+/// [approvals] A card that just took another's place ignores taps for half a second: a second tap meant for the card
+/// that went must not answer the one that came (system security prompts do the same). Kept by approval id, from when
+/// it first showed on either card (the transcript's or the docked one), so scrolling back to it doesn't start it again.
+@MainActor enum ApprovalTapGuard {
+    static let settle: TimeInterval = 0.5
+    private static var firstShown: [String: Date] = [:]
+
+    static func shown(_ id: String, now: Date = Date()) {
+        guard firstShown[id] == nil else { return }
+        if firstShown.count >= 64 { firstShown = firstShown.filter { now.timeIntervalSince($0.value) < settle } }
+        firstShown[id] = now
+    }
+
+    static func ready(_ id: String, now: Date = Date()) -> Bool {
+        guard let at = firstShown[id] else { return true }
+        return now.timeIntervalSince(at) >= settle
+    }
+}
+
 final class ApprovalDockCard: UIView {
     /// A button of the card (the same taps the transcript's card sends).
     var onButton: ((_ id: String, _ button: ApprovalButton) -> Void)?
@@ -39,13 +58,21 @@ final class ApprovalDockCard: UIView {
     private let expiry = UILabel()
     private let lineLabel = UILabel()
     private let paper = UIControl()
+    private let paperStack = UIStackView()
     private let commandLabel = UILabel()
+    /// Under a command cut short, as the transcript's card draws it: more is there, and the paper shows it.
+    private let showAllLabel = UILabel()
     private let reasonLabel = UILabel()
     private let buttonRow = UIStackView()
     private var buttons: [ApprovalButton: UIButton] = [:]
     private var ticker: Timer?
     private var themeWatch: NSObjectProtocol?
     private static let commandLines = 6
+    /// What the width decides (measured as the transcript's card measures): the command is cut (Show All), and the
+    /// buttons don't fit side by side (one under another).
+    private struct Fit: Equatable { var cut = false, stacked = false }
+    private var shownFit: Fit?
+    private var fitMemo: (key: String, fit: Fit)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -86,10 +113,19 @@ final class ApprovalDockCard: UIView {
 
         commandLabel.numberOfLines = Self.commandLines
         commandLabel.lineBreakMode = .byTruncatingTail
-        commandLabel.translatesAutoresizingMaskIntoConstraints = false
         commandLabel.isUserInteractionEnabled = false
+        showAllLabel.text = "Show All"
+        showAllLabel.isHidden = true
+        showAllLabel.isAccessibilityElement = false   // the paper reads as one button ("Shows all of it")
+        showAllLabel.accessibilityIdentifier = "chat.approval.dock.showAll"
+        paperStack.axis = .vertical
+        paperStack.spacing = dp(4)
+        paperStack.isUserInteractionEnabled = false   // the paper takes the tap
+        paperStack.translatesAutoresizingMaskIntoConstraints = false
+        paperStack.addArrangedSubview(commandLabel)
+        paperStack.addArrangedSubview(showAllLabel)
         paper.layer.cornerCurve = .continuous
-        paper.addSubview(commandLabel)
+        paper.addSubview(paperStack)
         paper.addAction(UIAction { [weak self] _ in
             guard let self, let approval = self.approval else { return }
             self.onShowAll?(approval.id)
@@ -119,10 +155,10 @@ final class ApprovalDockCard: UIView {
             top, bottom,
             stack.leadingAnchor.constraint(equalTo: box.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: box.trailingAnchor),
-            commandLabel.topAnchor.constraint(equalTo: paper.topAnchor, constant: dp(8)),
-            commandLabel.bottomAnchor.constraint(equalTo: paper.bottomAnchor, constant: -dp(8)),
-            commandLabel.leadingAnchor.constraint(equalTo: paper.leadingAnchor, constant: dp(10)),
-            commandLabel.trailingAnchor.constraint(equalTo: paper.trailingAnchor, constant: -dp(10)),
+            paperStack.topAnchor.constraint(equalTo: paper.topAnchor, constant: dp(8)),
+            paperStack.bottomAnchor.constraint(equalTo: paper.bottomAnchor, constant: -dp(8)),
+            paperStack.leadingAnchor.constraint(equalTo: paper.leadingAnchor, constant: dp(10)),
+            paperStack.trailingAnchor.constraint(equalTo: paper.trailingAnchor, constant: -dp(10)),
             icon.widthAnchor.constraint(equalToConstant: dp(18)),
         ])
         applyLook()
@@ -199,10 +235,54 @@ final class ApprovalDockCard: UIView {
         return label.replacingOccurrences(of: "Expires within ", with: "expires in ")
     }
 
+    /// The command's width and the buttons' row at the card's width `width` (the stack's 12 pt margins, the paper's
+    /// 10 pt insets), read before the nested views have laid out.
+    private func fit(_ a: ApprovalCardRow, width: CGFloat) -> Fit {
+        let category = traitCollection.preferredContentSizeCategory
+        guard width > 0 else { return Fit(cut: false, stacked: category.isAccessibilityCategory) }
+        let key = "\(a.id)|\(a.expired)|\(width)|\(category.rawValue)"
+        if let fitMemo, fitMemo.key == key { return fitMemo.fit }
+        let rowW = width - dp(24)
+        var out = Fit()
+        let details = PromptLayout.approvalDetails(a)
+        if !details.isEmpty {
+            let font = Self.commandFont(a, category)
+            out.cut = PromptLayout.clamped(PromptLayout.text(details, font, ChatPalette.label), width: rowW - dp(20),
+                                           maxLines: Self.commandLines).1
+        }
+        // Side by side, the buttons are as wide as each other: the widest title has to fit its share of the row (the
+        // transcript card's measure, less the 16 pt its wider insets add over this card's 6 + 6).
+        let order = PromptLayout.buttons(a)
+        let font = PromptFonts.button(category)
+        let widest = order.map { PromptLayout.buttonWidth($0, approvalKind: a.kind, font: font) - 16 }.max() ?? 0
+        let needed = widest * CGFloat(order.count) + buttonRow.spacing * CGFloat(max(0, order.count - 1))
+        out.stacked = category.isAccessibilityCategory || needed > rowW
+        fitMemo = (key, out)
+        return out
+    }
+
+    private static func commandFont(_ a: ApprovalCardRow, _ category: UIContentSizeCategory) -> UIFont {
+        (a.showsDescription || a.kind == .network) ? HQFont.preferred(.footnote) : PromptFonts.mono(category)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let a = approval, bounds.width > 0, fit(a, width: bounds.width) != shownFit else { return }
+        // A width that cuts the command or crowds the buttons: drawn again, then the screen lays the dock out again.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.approval != nil else { return }
+            self.rebuild()
+            self.onResize?()
+        }
+    }
+
     private func rebuild() {
         applyLook()
         guard let a = approval else { return }
         let category = traitCollection.preferredContentSizeCategory
+        let shape = fit(a, width: bounds.width)
+        shownFit = shape
+        ApprovalTapGuard.shown(a.id)   // the next card in a stack takes taps only after a moment
         icon.image = UIImage(systemName: a.expired ? "clock" : "checkmark.shield",
                              withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(15), weight: .medium))
         icon.tintColor = a.expired ? ChatPalette.label3 : ChatPalette.tint
@@ -222,9 +302,12 @@ final class ApprovalDockCard: UIView {
 
         let details = PromptLayout.approvalDetails(a)
         paper.isHidden = details.isEmpty
-        commandLabel.font = (a.showsDescription || a.kind == .network) ? HQFont.preferred(.footnote) : PromptFonts.mono(category)
+        commandLabel.font = Self.commandFont(a, category)
         commandLabel.textColor = ChatPalette.label
         commandLabel.text = details
+        showAllLabel.font = HQFont.preferred(.footnote)
+        showAllLabel.textColor = ChatPalette.tintText
+        showAllLabel.isHidden = !shape.cut
         paper.accessibilityLabel = "\(PromptLayout.approvalMetaLabel(a)): \(details)"
         paper.accessibilityHint = "Shows all of it"
         paper.accessibilityTraits = .button
@@ -236,13 +319,14 @@ final class ApprovalDockCard: UIView {
         reasonLabel.textColor = ChatPalette.label2
         reasonLabel.text = showsReason ? reason : nil
 
-        // Reject | Always Allow… | Run, as wide as each other; one under another (Run first) at the largest text sizes.
+        // Reject | Always Allow… | Run, as wide as each other; one under another (Run first) at the largest text sizes
+        // or when their titles don't fit side by side (the transcript card's rule). 44 pt tall on touch.
         let order = PromptLayout.buttons(a)
-        let stacked = category.isAccessibilityCategory
+        let stacked = shape.stacked
         buttonRow.axis = stacked ? .vertical : .horizontal
         buttonRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let font = PromptFonts.button(category)
-        let height = max(dp(DeviceWord.isMac ? 30 : 36), ceil(font.lineHeight) + MacIdiom.pt(12))
+        let height = max(DeviceWord.isMac ? dp(30) : 44, ceil(font.lineHeight) + MacIdiom.pt(12))
         for kind in stacked ? order.reversed() : order {
             let button = buttons[kind] ?? makeButton(kind)
             buttons[kind] = button
@@ -279,8 +363,8 @@ final class ApprovalDockCard: UIView {
             button.showsMenuAsPrimaryAction = true
         } else {
             button.addAction(UIAction { [weak self] _ in
-                guard let self, let a = self.approval, a.answering == nil, !a.leaving else { return }
-                self.onButton?(a.id, kind)
+                guard let self, let a = self.approval else { return }
+                self.tapped(a.id, kind)
             }, for: .primaryActionTriggered)
         }
         #if targetEnvironment(macCatalyst)
@@ -328,12 +412,18 @@ final class ApprovalDockCard: UIView {
         var items: [UIMenuElement] = []
         let id = a.id
         if a.allowSession {
-            items.append(UIAction(title: PromptLayout.buttonTitle(.session)) { [weak self] _ in self?.onButton?(id, .session) })
+            items.append(UIAction(title: PromptLayout.buttonTitle(.session)) { [weak self] _ in self?.tapped(id, .session) })
         }
         if a.allowAlways {
-            items.append(UIAction(title: PromptLayout.buttonTitle(.always)) { [weak self] _ in self?.onButton?(id, .always) })
+            items.append(UIAction(title: PromptLayout.buttonTitle(.always)) { [weak self] _ in self?.tapped(id, .always) })
         }
         return UIMenu(children: items)
+    }
+
+    /// Only while card `id` is the one shown, open, and past its first moment on screen.
+    private func tapped(_ id: String, _ kind: ApprovalButton) {
+        guard let a = approval, a.id == id, a.answering == nil, !a.leaving, ApprovalTapGuard.ready(id) else { return }
+        onButton?(id, kind)
     }
 
     // MARK: Look
