@@ -1399,8 +1399,9 @@ final class LiveChatSession: ChatSessionModel {
             return
         }
         // [threads] §9 proactive routing: when this chat is already known to be unavailable (external run or latched
-        // busy thread), send directly into the thread with zero wait and no main-chat bubble teleport.
-        if !toQueue, !defersForLink, !turn.busy, queuedMessages.isEmpty || isQueueParked,
+        // busy thread), send directly into the thread with zero wait and no main-chat bubble teleport. [cards] A card's
+        // answer stays with its card: it queues or sends here.
+        if !toQueue, !defersForLink, !turn.busy, queuedMessages.isEmpty || isQueueParked, !CardWire.isAnswer(text),
            shouldRouteToBusyThread?() == true,
            deliverToBusyThread(BusyThreadPayload(text: text, display: display, attachments: attachments, localId: nil,
                                                  reason: externalWorking ? .backgroundTask : nil, proactive: true)) {
@@ -1534,7 +1535,7 @@ final class LiveChatSession: ChatSessionModel {
             let hasHandler = onBusyThreadSend != nil || (!isMemo && onBusyThread != nil && attachments.isEmpty && draft == text)
             return hasHandler && (!queued || allowBusyThread) && !interrupted && !voiceHold
                 && voiceLiveSends[localId] == nil && rewindParams(for: localId) == nil
-                && !VoiceChatRecord.isRecord(text)
+                && !VoiceChatRecord.isRecord(text) && !CardWire.isAnswer(text)   // [cards] refused in its own chat
         }
         func threadTakes(reason: OwnerWait?) -> Bool {
             guard stopEpoch == epoch, threadable() else { return false }
@@ -2016,6 +2017,7 @@ final class LiveChatSession: ChatSessionModel {
 
     func refuseSend(localId: String, text: String, reason: String, queued: Bool,   // VOICE: internal
                     attachments: [DraftAttachment] = []) {
+        let isCard = CardWire.isAnswer(text)   // [cards] read before the memo remap below
         AppLog.note("send", "send \(AppLog.tag(localId)) refused in \(logIds): \(AppLog.scrub(String((reason.split(separator: "\n").first ?? "").prefix(100)))); queued=\(queued), attachments=\(attachments.count), \(observing ? "on screen" : "off screen"), queue parked (\(queuedMessages.count))")
         // MENUS: a refused rewind puts the transcript back as it was and says why (no error card, no draft).
         if rewindRefused(localId: localId, reason: reason) { return }
@@ -2034,12 +2036,16 @@ final class LiveChatSession: ChatSessionModel {
         // [transcript] §6.3 DECISION: one failure, one place. The refusal is said in the "Couldn’t Send" card at the
         // composer (as on the web), not in an error card in the transcript as well. The state lives on the session, so
         // a send refused while the chat was off screen shows its card when the chat is next on screen.
-        sendFailure = SendFailure.make(reason: reason)
+        // [cards] A card's answer never comes back to the field: sent from there, its wire words would answer the card
+        // again. The card above is live once more (the bubble is gone), so a notice says to tap it again, and there is
+        // no "Couldn’t Send" card, whose words say the message is still in the box.
+        if !isCard { sendFailure = SendFailure.make(reason: reason) }
         settleFlags()
         changes.markState()
         scheduleFlush()
-        if !attachments.isEmpty { returnAttachments(attachments, text: text, refused: true) }                  // [attachments]
-        else { returnWordsToDraft(text) }   // verify round 3: refused off screen (a queue drained away)
+        if !attachments.isEmpty { returnAttachments(attachments, text: isCard ? nil : text, refused: true) }   // [attachments]
+        else if !isCard { returnWordsToDraft(text) }   // verify round 3: refused off screen (a queue drained away)
+        if isCard { onDraftReturned?("", CardWire.refusedNotice(reason)); return }
         onDraftReturned?(text, reason.isEmpty ? "Your message wasn’t sent." : reason)
     }
 

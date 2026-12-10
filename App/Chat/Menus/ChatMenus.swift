@@ -1152,7 +1152,9 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         ctx.running = session.isRunning
         ctx.offline = offline
         if you {
-            ctx.canEdit = actions?.canRewind(messageId) ?? false
+            // [cards] A card's answer has no Edit or Rewind to Here: rerun, it would answer the card again (a second Pay).
+            let cardAnswer = CardWire.isAnswer(ChatTranscript.messageText(message))
+            ctx.canEdit = !cardAnswer && (actions?.canRewind(messageId) ?? false)
             ctx.canRewind = ctx.canEdit
             ctx.undelivered = actions != nil && message.error != nil && !message.isPending
         } else {
@@ -1303,12 +1305,14 @@ final class ChatMenus: NSObject, ModelSwitchUI {
 
     /// What Copy, Share and Select Text take from a message: its Markdown; for your voice memo, the words said and
     /// anything typed with it, never the `MEDIA:` directive and the gateway's file path (M1's Copy, ChatRow.swift).
-    /// A reply's hidden thinking (`<think>…</think>` written into its words) is never copied or shared.
+    /// A reply's hidden thinking (`<think>…</think>` written into its words) is never copied or shared. [cards] Your
+    /// answer to a card is what its bubble says ("Pay $140.39"), never its wire text.
     static func copyText(_ message: ChatMessage) -> String {
         let markdown = ChatTranscript.messageText(message)
         if message.role == .assistant { return ReasoningTags.strip(markdown) }
-        guard message.role == .user, let memo = VoiceMemo.parse(markdown) else { return markdown }
-        return memo.copyText
+        guard message.role == .user else { return markdown }
+        if let memo = VoiceMemo.parse(markdown) { return memo.copyText }
+        return RosterPreview.cardBubbleWords(markdown) ?? markdown
     }
 
     func shareMessage(_ markdown: String, from source: UIView?) {

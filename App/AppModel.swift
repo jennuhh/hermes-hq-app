@@ -1878,10 +1878,15 @@ final class AppModel: AppServices {
             live.onDraftReturned = { [weak screen, weak live] text, reason in
                 guard let screen else { return }
                 // [transcript] §6.3: typing done meanwhile is never overwritten; the returned words go before it.
+                // [cards] Nothing comes back for a card's answer (empty words, or its wire words after a Stop): the card
+                // is live again, and the field is left as it is.
                 let typed = screen.composer.text
-                if typed.isEmpty { screen.composer.text = text }
-                else if !text.isEmpty, typed != text, !typed.hasPrefix(text + "\n") { screen.composer.text = text + "\n" + typed }
-                // A refused send says why in the "Couldn’t Send" card; only a send Stop withdrew says so in a notice.
+                if !text.isEmpty, !CardWire.isAnswer(text) {
+                    if typed.isEmpty { screen.composer.text = text }
+                    else if typed != text, !typed.hasPrefix(text + "\n") { screen.composer.text = text + "\n" + typed }
+                }
+                // A refused send says why in the "Couldn’t Send" card; only a send Stop withdrew, or a card's refused
+                // answer (no card), says so in a notice.
                 if live?.sendFailure == nil { screen.showNotice(reason) }
             }
             live.onNotice = { [weak screen] text in screen?.showNotice(text) }

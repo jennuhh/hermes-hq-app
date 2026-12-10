@@ -77,6 +77,7 @@ extension LiveChatSession {
     /// chat opens), never lost (04 §2.4.1).
     func returnWordsToDraft(_ text: String) {
         guard !observing, !ChatText.trimmed(text).isEmpty else { return }
+        guard !CardWire.isAnswer(text) else { return }   // [cards] never a card's wire words: sent, they'd answer it again
         AppLog.trace("send", "refused send's words saved to \(logIds)'s draft (off screen)")
         AttachmentCenter.existing(account.id)?.returnToDraft(draftScope, profile: profile, text: text, attachments: [], setTextIfEmpty: true)
     }
