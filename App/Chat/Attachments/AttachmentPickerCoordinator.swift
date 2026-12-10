@@ -134,6 +134,9 @@ import UniformTypeIdentifiers
         let picker = UIImagePickerController()
         picker.sourceType = .camera
         picker.mediaTypes = [UTType.image.identifier]
+        if UIImagePickerController.isFlashAvailable(for: picker.cameraDevice) {
+            picker.cameraFlashMode = CameraPreferences.openingFlash().pickerFlashMode
+        }
         picker.modalPresentationStyle = .fullScreen
         picker.delegate = self
         presenter?.present(picker, animated: true)

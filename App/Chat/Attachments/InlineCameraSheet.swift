@@ -83,6 +83,7 @@ nonisolated enum InlineCameraLogic {
     private let onCaptured: (UIImage) -> Void
     private let onOpenFullCamera: () -> Void
     private let onError: (String) -> Void
+    private let defaults: UserDefaults
     private let onBack: (() -> Void)?
 
     private let sessionQueue = DispatchQueue(label: "ai.hermes.hqnative.inline-camera", qos: .userInitiated)
@@ -92,7 +93,7 @@ nonisolated enum InlineCameraLogic {
     nonisolated(unsafe) private var activeDevice: AVCaptureDevice?
 
     private var position: AVCaptureDevice.Position = .back
-    private var flashMode: InlineCameraLogic.FlashMode = .auto
+    private var flashMode: InlineCameraLogic.FlashMode
     private var showGrid = false
     private var isCapturing = false
     private var zoomPresets: [InlineCameraLogic.ZoomPreset] = []
@@ -120,10 +121,13 @@ nonisolated enum InlineCameraLogic {
     init(onCaptured: @escaping (UIImage) -> Void,
          onOpenFullCamera: @escaping () -> Void,
          onError: @escaping (String) -> Void,
-         onBack: (() -> Void)? = nil) {
+         onBack: (() -> Void)? = nil,
+         defaults: UserDefaults = .standard) {
         self.onCaptured = onCaptured
         self.onOpenFullCamera = onOpenFullCamera
         self.onError = onError
+        self.defaults = defaults
+        self.flashMode = CameraPreferences.openingFlash(in: defaults)
         self.onBack = onBack
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .pageSheet
@@ -622,6 +626,7 @@ nonisolated enum InlineCameraLogic {
     @objc private func flashTapped() {
         Haptics.play(.selection)
         flashMode = flashMode.next
+        CameraPreferences.remember(flashMode, in: defaults)
         updateControls()
     }
 
