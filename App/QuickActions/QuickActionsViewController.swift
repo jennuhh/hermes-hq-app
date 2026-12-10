@@ -171,7 +171,8 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
 
         if !inSheet {
             ListBarAppearance.pinTitle(in: self, grouped: true, softEdgeAround: collectionView)
-            PageBackdrop.install(in: self, clearing: [collectionView])
+            let backdrop = PageBackdrop.install(in: self, clearing: [collectionView])
+            backdrop.onCardsChange = { [weak self] in self?.reload() }
         }
 
         let tileCell = UICollectionView.CellRegistration<QuickTileCell, String> { [weak self] cell, _, id in
@@ -1765,7 +1766,7 @@ final class QuickActionsViewController: UIViewController, UICollectionViewDelega
 
 /// One tile: its face (a hosted SwiftUI view), its card, and Edit's − badge, resize handle and wiggle.
 final class QuickTileCell: UICollectionViewCell {
-    static let radius: CGFloat = MacIdiom.pt(18)
+    static var radius: CGFloat { EditorialCard.Tier.card.radius }
     var onRemove: (() -> Void)? { didSet { badge.isHidden = onRemove == nil } }
     var badgeLabel: String? { didSet { badge.accessibilityLabel = badgeLabel } }
     var onResize: (() -> Void)? { didSet { resize.isHidden = onResize == nil } }
@@ -1774,6 +1775,7 @@ final class QuickTileCell: UICollectionViewCell {
     private let badge = UIButton(type: .system).hqPad()
     private let resize = UIButton(type: .system).hqPad()
     private let dash = CAShapeLayer()
+    private var cardStyle: (inSheet: Bool, dashed: Bool, dimmed: Bool, bare: Bool, radius: CGFloat)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1835,17 +1837,8 @@ final class QuickTileCell: UICollectionViewCell {
 
     func style(inSheet: Bool, dashed: Bool, dimmed: Bool, bare: Bool = false,
                radius: CGFloat = QuickTileCell.radius, ownsHover: Bool = false) {
-        var background = UIBackgroundConfiguration.clear()
-        background.cornerRadius = radius
-        if !dashed, !bare {
-            let card = inSheet ? HQPalette.sheetCard : HQPalette.card
-            background.backgroundColor = dimmed ? card.withAlphaComponent(0.56) : card
-            if Theme.isDesktop {
-                background.strokeColor = HQPalette.cardEdge
-                background.strokeWidth = 1
-            }
-        }
-        backgroundConfiguration = background
+        cardStyle = (inSheet, dashed, dimmed, bare, radius)
+        applyCardSurface()
         contentView.clipsToBounds = !bare
         contentView.layer.cornerRadius = bare ? 0 : radius
         contentView.layer.cornerCurve = .continuous
@@ -1864,15 +1857,34 @@ final class QuickTileCell: UICollectionViewCell {
         setNeedsLayout()
     }
 
+    private func applyCardSurface() {
+        guard let cardStyle else { return }
+        if cardStyle.dashed || cardStyle.bare {
+            var background = UIBackgroundConfiguration.clear()
+            background.cornerRadius = cardStyle.radius
+            backgroundConfiguration = background
+            layer.shadowOpacity = 0
+            layer.shadowPath = nil
+        } else {
+            EditorialCard.styleCell(self, radius: cardStyle.radius, inSheet: cardStyle.inSheet,
+                                    dimmed: cardStyle.dimmed, softOverBackdrop: true)
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        let r = cardStyle?.radius ?? Self.radius
         dash.frame = bounds
-        dash.path = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), cornerRadius: Self.radius).cgPath
+        dash.path = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), cornerRadius: r).cgPath
+        if layer.shadowOpacity > 0, bounds.width > 0, bounds.height > 0 {
+            layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: r).cgPath
+        }
     }
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
         dash.strokeColor = HQPalette.tint.resolvedColor(with: traitCollection).cgColor
+        applyCardSurface()
     }
 
     func setWiggling(_ on: Bool) {
@@ -1940,11 +1952,7 @@ private struct FavoriteTopBannerView: View {
                     }
                     .padding(.horizontal, dp(12))
                     .padding(.vertical, dp(10))
-                    .background(
-                        RoundedRectangle(cornerRadius: dp(14), style: .continuous)
-                            .fill(Color(uiColor: HQPalette.card))
-                            .overlay(RoundedRectangle(cornerRadius: dp(14), style: .continuous).stroke(Color.hqTint.opacity(0.24), lineWidth: 1))
-                    )
+                    .hqEditorialCard(.card, softOverBackdrop: true)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1991,11 +1999,7 @@ private struct FavoriteTopBannerView: View {
                 }
                 .padding(.horizontal, dp(12))
                 .padding(.vertical, dp(10))
-                .background(
-                    RoundedRectangle(cornerRadius: dp(14), style: .continuous)
-                        .fill(Color(uiColor: HQPalette.card))
-                        .overlay(RoundedRectangle(cornerRadius: dp(14), style: .continuous).stroke(Color.hqStroke, lineWidth: 1))
-                )
+                .hqEditorialCard(.card, softOverBackdrop: true)
                 .padding(.horizontal, dp(16))
                 .padding(.top, dp(8))
                 .padding(.bottom, dp(2))

@@ -120,8 +120,8 @@ enum ProjectCardSlice {
     /// The folder's box on the page (a closed project): a small piece of card. On a soft card, a shade of the ink.
     static var boxOnPage: UIColor { soft ? SoftCard.rowPressed : fill }
     static var line: UIColor { HQPalette.separator }
-    /// Whisper-quiet Sand hairline border on open project cards in standard look; full stroke in Desktop Look.
-    static var edge: UIColor? { Theme.isDesktop ? HQPalette.stroke : (soft ? nil : ChatPalette.strokeSecondary) }
+    /// [editorial-cards] Crisp hairline border aligned with `EditorialCard.edge` in standard look; full stroke in Desktop Look.
+    static var edge: UIColor? { Theme.isDesktop ? HQPalette.stroke : (soft ? nil : EditorialCard.edge) }
     static let edgeWidth: CGFloat = 1
 
     /// The piece of card behind a cell: the card's fill (the press's while pressed), its corners where the slice has them.

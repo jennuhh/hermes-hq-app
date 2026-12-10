@@ -80,7 +80,7 @@ struct GoalCard: View {
     private var faceSize: CGFloat { HQFont.scaled(textFace) }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: EditorialCard.Tier.card.radius, style: .continuous)
         // [goals step 2] At the accessibility sizes the ring stands over the words, so the name has the card's width
         // (beside the ring it ran to a word a line).
         let head = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(8))) : AnyLayout(HStackLayout(alignment: .center, spacing: dp(12)))
@@ -149,15 +149,7 @@ struct GoalCard: View {
             }
         }
         .padding(.horizontal, dp(14))
-        .background {
-            if model.quiet {
-                shape.fill(Color.hqLabel.opacity(0.04))
-                    .overlay { if Theme.isDesktop { shape.strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline) } }
-            } else {
-                shape.fill(Color(uiColor: ProjectPageHeader.fill))
-                    .overlay { if Theme.isDesktop { shape.strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline) } }
-            }
-        }
+        .hqEditorialCard(.card, softOverBackdrop: true, quiet: model.quiet)
         .hqPointerFill(shape)
         .contentShape(shape)
         .padding(.horizontal, dp(16))

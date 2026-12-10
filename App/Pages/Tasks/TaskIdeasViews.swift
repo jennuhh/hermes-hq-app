@@ -18,17 +18,10 @@ struct TaskIdeaCardModel: Hashable {
 /// capsule in the iOS look and the accent in the others; the bot starting is grey in the iOS look and outlined in the
 /// others, each in its look's shape.
 
-/// The card's fill, as the Add a task field had it: a faint wash in the iOS look, the look's outlined card otherwise.
+/// [editorial-cards] Shared Editorial Layered card backing for suggested task cards.
 private struct IdeaCardBackground: ViewModifier {
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : 14, style: .continuous)
-        content.background {
-            if Theme.isDesktop {
-                shape.fill(Color.hqGroupedCard).overlay { shape.strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline) }
-            } else {
-                shape.fill(Color.hqLabel.opacity(0.06))
-            }
-        }
+        content.hqEditorialCard(.card, softOverBackdrop: true)
     }
 }
 

@@ -821,15 +821,7 @@ struct QuickActionSetupView: View {
             }
             .frame(maxWidth: width ?? .infinity)
             .frame(height: height)
-            .clipShape(RoundedRectangle(cornerRadius: QuickTileCell.radius, style: .continuous))
-            .background(RoundedRectangle(cornerRadius: QuickTileCell.radius, style: .continuous)
-                .fill(Color(uiColor: HQPalette.sheetCard)))
-            .overlay {
-                if Theme.isDesktop {
-                    RoundedRectangle(cornerRadius: QuickTileCell.radius, style: .continuous)
-                        .stroke(Color(uiColor: HQPalette.cardEdge), lineWidth: 1)
-                }
-            }
+            .hqEditorialCard(.card, inSheet: true)
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)
@@ -854,14 +846,7 @@ struct QuickActionSetupView: View {
                         .frame(maxWidth: tile.wide || typeSize >= .accessibility3 ? .infinity : HQFont.scaled(176))
                 }
             }
-            .background(RoundedRectangle(cornerRadius: QuickTileCell.radius, style: .continuous)
-                .fill(Color(uiColor: HQPalette.sheetCard)))
-            .overlay {
-                if Theme.isDesktop {
-                    RoundedRectangle(cornerRadius: QuickTileCell.radius, style: .continuous)
-                        .stroke(Color(uiColor: HQPalette.cardEdge), lineWidth: 1)
-                }
-            }
+            .hqEditorialCard(.card, inSheet: true)
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)

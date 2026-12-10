@@ -144,7 +144,7 @@ struct ProjectPageHeader: View {
     static var cardPad: CGFloat { Theme.isDesktop ? 10 : 12 }
     /// Room inside the card over the name and under the counts.
     static var cardPadV: CGFloat { Theme.isDesktop ? 8 : 10 }
-    static var cardRadius: CGFloat { HQShape.radius(18, .card) }
+    static var cardRadius: CGFloat { EditorialCard.Tier.card.radius }
     /// The least contrast (WCAG ratio) between the card and its page: about what iOS's own grouped card has on a white
     /// page (#F2F2F7, 1.11), a little under it.
     nonisolated static let cardLeast = 1.08
@@ -191,17 +191,14 @@ struct ProjectPageHeader: View {
 
     @ViewBuilder private var card: some View {
         if carded {
-            let shape = RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous)
-            shape
-                .fill(Color(uiColor: Self.fill))
-                .overlay { if Theme.isDesktop { shape.strokeBorder(Color(uiColor: HQPalette.stroke), lineWidth: HQShape.hairline) } }
+            Color.clear
+                .hqEditorialCard(.card)
                 .accessibilityHidden(true)
         }
     }
 
-    /// A count's capsule: on the card, a step off it (the page's colour in light, a raised grey in dark, as a project's
-    /// folder box on its card); off it, the list's grey.
-    private var chipFill: Color { Color(uiColor: carded ? ProjectCard.box : HQPalette.fill3) }
+    /// A count's capsule: on the card, a recessed editorial well; off it, the list's grey.
+    private var chipFill: Color { Color(uiColor: carded ? EditorialCard.wellFill : HQPalette.fill3) }
 
     var body: some View {
         let place = Self.meta(folder: folder, branch: branch, bots: bots)

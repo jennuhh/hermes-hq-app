@@ -14,19 +14,21 @@ extension TodoListColor {
     /// The colour as drawn: the system's own, so it follows light, dark and Increase Contrast. [theme review M11]
     /// Yellow, orange and green are deeper shades in light (the system's read at 1.5 to 2.2:1 on a white card, about
     /// 4.5:1 now), and the system's own in dark.
-    var ink: Color {
+    var uiInk: UIColor {
         switch self {
-        case .blue: return Color(uiColor: .systemBlue)
-        case .green: return Color(uiColor: Self.lightShade(0x248A3D, dark: .systemGreen))
-        case .orange: return Color(uiColor: Self.lightShade(0xB85400, dark: .systemOrange))
-        case .red: return Color(uiColor: .systemRed)
-        case .purple: return Color(uiColor: .systemPurple)
-        case .pink: return Color(uiColor: .systemPink)
-        case .teal: return Color(uiColor: .systemTeal)
-        case .yellow: return Color(uiColor: Self.lightShade(0x9A6700, dark: .systemYellow))
-        case .gray: return Color(uiColor: .systemGray)
+        case .blue: return .systemBlue
+        case .green: return Self.lightShade(0x248A3D, dark: .systemGreen)
+        case .orange: return Self.lightShade(0xB85400, dark: .systemOrange)
+        case .red: return .systemRed
+        case .purple: return .systemPurple
+        case .pink: return .systemPink
+        case .teal: return .systemTeal
+        case .yellow: return Self.lightShade(0x9A6700, dark: .systemYellow)
+        case .gray: return .systemGray
         }
     }
+
+    var ink: Color { Color(uiColor: uiInk) }
 
     private static func lightShade(_ light: UInt32, dark: UIColor) -> UIColor {
         UIColor { @Sendable traits in traits.userInterfaceStyle == .dark ? dark.resolvedColor(with: traits) : UIColor(hex: light) }
@@ -117,11 +119,7 @@ enum TaskCardButtons {
 /// A card's fill and crisp border on the Tasks & Goal pages (offer cards): always stands out from the page.
 struct TaskCardBackground: ViewModifier {
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : 14, style: .continuous)
-        content.background {
-            shape.fill(Color(uiColor: ChatPalette.promptCard))
-                .overlay { shape.strokeBorder(Color(uiColor: ChatPalette.promptEdge), lineWidth: HQShape.hairline) }
-        }
+        content.hqEditorialCard(.card, softOverBackdrop: true)
     }
 }
 

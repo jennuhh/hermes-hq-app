@@ -142,7 +142,7 @@ struct GoalShelfCardView: View {
     private var ringSize: CGFloat { HQFont.scaled(textRing) }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: EditorialCard.Tier.card.radius, style: .continuous)
         let wraps = typeSize.isAccessibilitySize
         Button(action: open) {
             VStack(alignment: .leading, spacing: dp(8)) {
@@ -182,10 +182,7 @@ struct GoalShelfCardView: View {
             .padding(.vertical, dp(12))
             .frame(width: width, alignment: .leading)
             .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
-            .background {
-                shape.fill(Color(uiColor: ProjectPageHeader.fill))
-                    .overlay { if Theme.isDesktop { shape.strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline) } }
-            }
+            .hqEditorialCard(.card, softOverBackdrop: true)
             .hqPointerFill(shape)
             .contentShape(shape)
         }

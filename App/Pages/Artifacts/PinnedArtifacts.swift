@@ -44,12 +44,12 @@ struct PinCardView: View {
     }
 
     var body: some View {
-        let desktop = Theme.isDesktop
-        let radius = HQShape.radius(14, .card)
+        let radius = EditorialCard.Tier.card.radius
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         VStack(spacing: 0) {
             // The picture lies over a flexible area and is cut to it: a filled image never sizes the card.
             Rectangle()
-                .fill(picture.flatMap { fills ? nil : PinPictures.edgeColor($0) }.map { Color(uiColor: $0) } ?? Color.hqFill3)
+                .fill(picture.flatMap { fills ? nil : PinPictures.edgeColor($0) }.map { Color(uiColor: $0) } ?? Color(uiColor: EditorialCard.wellFill))
                 .overlay {
                     if let picture {
                         if fills {
@@ -60,21 +60,23 @@ struct PinCardView: View {
                     } else if busy {
                         ProgressView()
                     } else {
-                        Image(systemName: failed ? Self.goneGlyph(pin) : Self.glyph(pin)).hqSymbolFont(30, weight: .light, cap: 44)
-                            .foregroundStyle(Color.hqLabel3)
+                        EditorialIconWell(symbol: failed ? Self.goneGlyph(pin) : Self.glyph(pin),
+                                          color: failed ? HQPalette.label3 : HQPalette.tint,
+                                          side: HQFont.scaled(44), weight: .regular)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay { if let working { TileChangingVeil(words: working) } }
                 .clipped()
-            .overlay(alignment: .bottom) { Rectangle().fill(Color.hqStroke).frame(height: HQShape.line(0.5)) }
+            .overlay(alignment: .bottom) { Rectangle().fill(Color(uiColor: EditorialCard.wellEdge)).frame(height: HQShape.hairline) }
             .overlay(alignment: .topTrailing) { TileHealthMark(health: health).padding(dp(8)) }
             HStack(spacing: dp(8)) {
                 // At the accessibility sizes the name has the row (the picture above says what it is).
                 if !typeSize.isAccessibilitySize {
                     // Mac polish #46: a picture that's gone wears the broken mark here too, in grey, not the blue photo.
-                    Image(systemName: failed ? Self.goneGlyph(pin) : pin.isPage ? "safari" : Self.glyph(pin))
-                        .hqSymbolFont(15, cap: 22).foregroundStyle(failed ? Color.hqLabel3 : Color.hqTint)
+                    EditorialIconWell(symbol: failed ? Self.goneGlyph(pin) : pin.isPage ? "safari" : Self.glyph(pin),
+                                      color: failed ? HQPalette.label3 : HQPalette.tint,
+                                      side: HQFont.scaled(26), weight: .medium)
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(pin.name)
@@ -96,17 +98,10 @@ struct PinCardView: View {
             .padding(.vertical, typeSize.isAccessibilitySize ? dp(10) : dp(7))
             .fixedSize(horizontal: false, vertical: true)
         }
-        .background(Color(uiColor: ProjectPageHeader.fill))
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .overlay { PinHoverFill(hover: hover, shape: RoundedRectangle(cornerRadius: radius, style: .continuous)) }
-        .overlay {
-            if desktop {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline)
-            }
-        }
-        .overlay { if ringed { TileChangedRing().clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous)) } }
-        .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .hqEditorialCard(.card)
+        .overlay { PinHoverFill(hover: hover, shape: shape) }
+        .overlay { if ringed { TileChangedRing().clipShape(shape) } }
+        .contentShape(shape)
     }
 }
 
@@ -189,9 +184,8 @@ struct PinTileView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tilted = false
 
-    /// [tile-soft] Owner 2026-11-17 (another app's home page: "I like the art direction"): a tile is a soft card with
-    /// big round corners (it was 18), as the kit's Soft look draws its page.
-    static var radius: CGFloat { HQShape.radius(26, .card) }
+    /// [editorial-cards] Shared dashboard tile radius (`EditorialCard.Tier.tile`, 22 pt on Native, aligned with `ProjectCard.radius`).
+    static var radius: CGFloat { EditorialCard.Tier.tile.radius }
 
     /// The handle's box in the tile's bottom-right corner (the page starts a resize from a touch inside it).
     static let handleBox: CGFloat = MacIdiom.pt(44)
@@ -208,7 +202,7 @@ struct PinTileView: View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         VStack(spacing: dp(6)) {
             Rectangle()
-                .fill(picture.flatMap { fills ? nil : PinPictures.edgeColor($0) }.map { Color(uiColor: $0) } ?? Color(uiColor: ProjectPageHeader.fill))
+                .fill(picture.flatMap { fills ? nil : PinPictures.edgeColor($0) }.map { Color(uiColor: $0) } ?? Color(uiColor: EditorialCard.surface))
                 .overlay {
                     if let picture {
                         if fills {
@@ -219,12 +213,13 @@ struct PinTileView: View {
                     } else if busy {
                         ProgressView()
                     } else {
-                        VStack(spacing: dp(8)) {
-                            Image(systemName: failed ? PinCardView.goneGlyph(pin) : PinCardView.glyph(pin)).hqSymbolFont(26, weight: .light, cap: 40)
-                                .foregroundStyle(failed ? Color.hqLabel3 : Color.hqTint)
+                        VStack(spacing: dp(10)) {
+                            EditorialIconWell(symbol: failed ? PinCardView.goneGlyph(pin) : PinCardView.glyph(pin),
+                                              color: failed ? HQPalette.label3 : HQPalette.tint,
+                                              side: HQFont.scaled(44), weight: .medium)
                             if !showsName && (failed || !pin.isPage && pin.kind != .image) {
                                 Text(pin.name)
-                                    .font(Font.hqWeighted(Self.nameFont, .medium))
+                                    .font(Font.hqWeighted(Self.nameFont, .semibold))
                                     .foregroundStyle(Color.hqLabel)
                                     .multilineTextAlignment(.center)
                                     .lineLimit(3).truncationMode(.middle)
@@ -239,9 +234,8 @@ struct PinTileView: View {
                 .overlay { if let working { TileChangingVeil(words: working) } }   // [tiles]
                 .overlay { if ringed { TileChangedRing() } }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipShape(shape)
+                .hqEditorialTileFrame(radius: radius)
                 .overlay { PinHoverFill(hover: hover, shape: shape) }
-                .overlay { if Theme.isDesktop { shape.strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline) } }
                 .overlay(alignment: .topLeading) {
                     if editing, let unpin {
                         Button(action: unpin) {

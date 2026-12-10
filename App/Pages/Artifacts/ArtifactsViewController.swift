@@ -1351,6 +1351,8 @@ final class ArtifactsViewController: UIViewController, UICollectionViewDelegate,
     #endif
 
     private func configurePin(_ cell: UICollectionViewCell, _ kept: ArtifactPin) {
+        cell.clipsToBounds = false
+        cell.contentView.clipsToBounds = false
         let pin = pins.shown(kept)   // Mac polish #45: its name as every list shows it
         let traits = traitCollection
         let grid = ArtifactPins.view == .grid
