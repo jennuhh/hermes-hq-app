@@ -2,9 +2,11 @@ import UIKit
 
 // [proactive-deck] Tactile swipeable "Tasks I could help with:" stacked card deck inside chat.
 // Mirrors the calm, high-contrast Chief-of-Staff flow:
-//   - Soft left-aligned intro bubble ("Tasks I could help with:")
 //   - Stacked card deck showing peeking edges of upcoming cards behind the top card
-//   - Top card: icon badge, bold imperative title, grounded 2-3 line pitch, Hide + Start pill buttons
+//   - Top card, laid out like the other chat cards (drafts, asks): a header row with a small badge, where the task came
+//     from and "1 of 3"; the bold imperative title and the pitch; a hairline; trailing Hide and Start.
+//   [deck-polish] No intro bubble of its own (the bot's words lead into it, and its intro is still spoken), no badge
+//   on a row by itself, no half-width buttons and no drop shadow (owner, 2026-12-10: "This card isn't optimized").
 //   - Horizontal swipe right (green Start overlay + play icon) or swipe left (muted Hide overlay),
 //     spring fly-out animation that pops the next card forward cleanly while yielding to vertical scroll.
 //   - Once every card is handled, collapses cleanly into a compact settled pill.
@@ -29,18 +31,29 @@ nonisolated struct ProactiveDeckGeometry: @unchecked Sendable {
     /// settled pill's place once nothing is left.
     var undoFrame: CGRect? = nil
     var totalHeight: CGFloat
+    /// [deck-polish] The header row: the badge's side, the row's height, and its words' font.
+    var headerFont: UIFont = .preferredFont(forTextStyle: .subheadline)
+    var markSide: CGFloat = 0
+    var headerHeight: CGFloat = 0
+    /// [deck-polish] Hide and Start inside the card (trailing, or stacked with Start first at accessibility sizes), and
+    /// the hairline above them.
+    var hideFrame: CGRect = .zero
+    var startFrame: CGRect = .zero
+    var dividerY: CGFloat = 0
 }
 
 nonisolated enum ProactiveDeckLayout {
-    static let side: CGFloat = MacIdiom.pt(16)
-    static let maxCardWidth: CGFloat = MacIdiom.pt(460)
-    static let padH: CGFloat = MacIdiom.pt(18)
-    static let padV: CGFloat = MacIdiom.pt(18)
-    static let iconBox: CGFloat = MacIdiom.pt(38)
-    static let buttonHeight: CGFloat = MacIdiom.pt(46)
-    static let buttonGap: CGFloat = MacIdiom.pt(10)
-    /// Between a card's pitch and its source caption.
-    static let sourceGap: CGFloat = MacIdiom.pt(6)
+    // [deck-polish] The other cards' measures (PromptLayout: side, width, padding, the action row).
+    static let side: CGFloat = PromptLayout.cardSide
+    static let padH: CGFloat = 14
+    static let padV: CGFloat = 12
+    static let buttonGap: CGFloat = 8
+    /// Header row to title, title to pitch.
+    static let headerGap: CGFloat = 10
+    static let titleGap: CGFloat = 4
+    /// Above and below the hairline over the buttons (as a draft's).
+    static let aboveDivider: CGFloat = 13
+    static let belowDivider: CGFloat = 11
 
     static func make(_ row: ProactiveDeckRow, gap: CGFloat, width: CGFloat, category: UIContentSizeCategory) -> RowLayout {
         let g = geometry(row, gap: gap, width: width, category: category)
@@ -70,7 +83,7 @@ nonisolated enum ProactiveDeckLayout {
         let sourceFont = PromptFonts.font(.caption1, category, cap: 18)
         let settledFont = PromptFonts.font(.footnote, category, weight: .medium, cap: 20)
 
-        let cardW = min(maxCardWidth, max(220, width - 2 * side))
+        let cardW = max(220, PromptLayout.cardWidth(for: width))
         let top = gap + dp(4)
 
         // All cards handled: compact single-line settled pill.
@@ -98,37 +111,56 @@ nonisolated enum ProactiveDeckLayout {
             )
         }
 
-        // Intro bubble pill ("Tasks I could help with:")
-        let introPadH: CGFloat = dp(14)
-        let introPadV: CGFloat = dp(9)
-        let introMeasured = TextKitLayout(PromptLayout.text(row.deck.intro, introFont, ChatPalette.label), width: cardW - 2 * introPadH)
-        let introW = min(cardW, ceil(introMeasured.size.width) + 2 * introPadH)
-        let introH = ceil(introMeasured.size.height) + 2 * introPadV
-        let introFrame = CGRect(x: side, y: top, width: introW, height: introH)
+        // [deck-polish] The header row: badge, where it came from, "1 of 3".
+        let headerFont = PromptFonts.font(.subheadline, category, cap: 26)
+        let mark = ceil(min(28, max(22, headerFont.pointSize * 1.4)))
+        let headerH = max(mark, ceil(headerFont.lineHeight))
+        let innerW = cardW - 2 * padH
+
+        // The action row: Hide and Start trailing, as a draft's Don't Send and Send; stacked full width (Start first)
+        // when they don't fit on one line.
+        let buttonH = max(44, ceil(buttonFont.lineHeight) + MacIdiom.pt(16))
+        let hideW = ceil(("Hide" as NSString).size(withAttributes: [.font: buttonFont]).width) + dp(32)
+        let startW = ceil(("Start" as NSString).size(withAttributes: [.font: buttonFont]).width) + dp(32)
+        let stacked = category.isAccessibilityCategory || hideW + buttonGap + startW > innerW
+        let buttonsH = stacked ? 2 * buttonH + buttonGap : buttonH
+        let footerH = aboveDivider + belowDivider + buttonsH
 
         // Size the card tall enough for the tallest remaining task so the deck never jumps awkwardly as cards pop.
-        let innerW = cardW - 2 * padH
         var maxContentH: CGFloat = 0
         for task in row.pendingTasks {
             let (tLayout, _) = PromptLayout.clamped(PromptLayout.text(task.title, titleFont, ChatPalette.label), width: innerW, maxLines: 2)
             // The whole pitch (the plugin caps it at 320 characters): it is what the user agrees to.
             let pLayout = TextKitLayout(PromptLayout.text(task.pitch, pitchFont, ChatPalette.label2), width: innerW)
-            let caption = task.source == nil ? 0 : sourceGap + sourceHeight(sourceFont)
-            let h = padV + iconBox + 14 + ceil(tLayout.size.height) + dp(8) + ceil(pLayout.size.height) + caption + 20 + buttonHeight + padV
+            let h = padV + headerH + headerGap + ceil(tLayout.size.height) + titleGap + ceil(pLayout.size.height) + footerH + padV
             maxContentH = max(maxContentH, h)
         }
-        let cardH = max(210, maxContentH)
+        let cardH = ceil(maxContentH)
         let peek: CGFloat = row.pendingTasks.count >= 3 ? 12 : (row.pendingTasks.count == 2 ? 7 : 0)
-        // [deck-undo] "Hidden · Fewer like this" takes the intro's place, so the deck stays put when it comes and goes.
+        let deckFrame = CGRect(x: side, y: top, width: cardW, height: cardH + peek)
+
+        let buttonsTop = cardH - padV - buttonsH
+        let startFrame: CGRect, hideFrame: CGRect
+        if stacked {
+            startFrame = CGRect(x: padH, y: buttonsTop, width: innerW, height: buttonH)
+            hideFrame = CGRect(x: padH, y: startFrame.maxY + buttonGap, width: innerW, height: buttonH)
+        } else {
+            startFrame = CGRect(x: padH + innerW - startW, y: buttonsTop, width: startW, height: buttonH)
+            hideFrame = CGRect(x: startFrame.minX - buttonGap - hideW, y: buttonsTop, width: hideW, height: buttonH)
+        }
+
+        // [deck-undo] "Hidden · Fewer like this · Undo" sits at the trailing end of the header row, in "1 of 3"'s
+        // place, so the deck stays put when it comes and goes.
         var undoFrame: CGRect?
         if row.undoId != nil {
             let measured = TextKitLayout(PromptLayout.text(undoLabel(row), settledFont, ChatPalette.label2), width: cardW - 44)
-            undoFrame = CGRect(x: side, y: top, width: min(cardW, ceil(measured.size.width) + dp(50)), height: pillH)
+            let w = min(innerW - mark - dp(40), ceil(measured.size.width) + dp(50))
+            undoFrame = CGRect(x: deckFrame.maxX - padH - w + dp(6), y: top + padV + ((headerH - pillH) / 2).rounded(),
+                               width: w, height: pillH)
         }
-        let deckFrame = CGRect(x: side, y: top + max(introH, pillH) + dp(10), width: cardW, height: cardH + peek)
 
         return ProactiveDeckGeometry(
-            introFrame: introFrame,
+            introFrame: .zero,
             introFont: introFont,
             deckFrame: deckFrame,
             cardHeight: cardH,
@@ -141,12 +173,33 @@ nonisolated enum ProactiveDeckLayout {
             settledFrame: nil,
             settledFont: settledFont,
             undoFrame: undoFrame,
-            totalHeight: deckFrame.maxY + dp(14)
+            totalHeight: deckFrame.maxY + dp(14),
+            headerFont: headerFont,
+            markSide: mark,
+            headerHeight: headerH,
+            hideFrame: hideFrame,
+            startFrame: startFrame,
+            dividerY: buttonsTop - belowDivider
         )
     }
 
-    /// One line of the source caption.
-    static func sourceHeight(_ font: UIFont) -> CGFloat { ceil(font.lineHeight) }
+    /// [deck-polish] The header's words: where the task came from ("Mail · Dec 9 6:43 PM", its first part in the
+    /// label colour and semibold, as an ask card's "Slack · …"), or, without a source, the deck's intro.
+    static func headerText(_ task: ProactiveDeckCards.Task, intro: String, font: UIFont) -> NSAttributedString {
+        let bold = UIFont.systemFont(ofSize: font.pointSize, weight: .semibold)
+        guard let source = task.source?.trimmingCharacters(in: .whitespacesAndNewlines), !source.isEmpty else {
+            var words = intro.trimmingCharacters(in: .whitespacesAndNewlines)
+            if words.isEmpty { words = ProactiveDeckCards.defaultIntro }
+            while words.hasSuffix(":") { words.removeLast() }
+            return PromptLayout.text(words, bold, ChatPalette.label)
+        }
+        let parts = source.components(separatedBy: " · ")
+        let out = NSMutableAttributedString(attributedString: PromptLayout.text(parts[0], bold, ChatPalette.label))
+        if parts.count > 1 {
+            out.append(PromptLayout.text(" · " + parts.dropFirst().joined(separator: " · "), font, ChatPalette.label2))
+        }
+        return out
+    }
 
     /// [deck-undo] The pill shown right after a Hide: "Hidden · Fewer like this · Undo" (ProactivityBeta's words, as on
     /// the Favorites card), or without Undo when the plugin can't take a Hide back.
@@ -282,6 +335,8 @@ nonisolated enum ProactiveDeckLayout {
     private let titleLabel = UILabel()
     private let pitchLabel = UILabel()
     private let sourceLabel = UILabel()
+    /// [deck-polish] The hairline over Hide and Start.
+    private let dividerLine = UIView()
     private let hideButton = UIButton(type: .system).hqPad()
     private let startButton = UIButton(type: .system).hqPad()
 
@@ -379,6 +434,9 @@ nonisolated enum ProactiveDeckLayout {
         sourceLabel.lineBreakMode = .byTruncatingTail
         sourceLabel.accessibilityIdentifier = "proactive.deck.source"
         frontCard.addSubview(sourceLabel)
+
+        dividerLine.isUserInteractionEnabled = false
+        frontCard.addSubview(dividerLine)
 
         hideButton.accessibilityIdentifier = "proactive.deck.hide"
         hideButton.addAction(UIAction { [weak self] _ in self?.triggerAction(start: false) }, for: .primaryActionTriggered)
@@ -481,15 +539,8 @@ nonisolated enum ProactiveDeckLayout {
         }
 
         settledPill.isHidden = true
-        introPill.isHidden = g.undoFrame != nil   // [deck-undo] the Undo pill stands in its place
+        introPill.isHidden = true   // [deck-polish] the bot's words lead in; the intro is spoken with the card
         deckHost.isHidden = false
-
-        // Intro bubble
-        introPill.frame = g.introFrame
-        introPill.layer.cornerRadius = Theme.isDesktop ? HQShape.radius(8, .card) : min(18, g.introFrame.height / 2)
-        introLabel.font = g.introFont
-        introLabel.text = row.deck.intro
-        introLabel.frame = introPill.bounds.insetBy(dx: dp(14), dy: dp(8))
 
         // Deck container & peeking stack
         deckHost.frame = g.deckFrame
@@ -517,51 +568,54 @@ nonisolated enum ProactiveDeckLayout {
         let padV = ProactiveDeckLayout.padV
         let innerW = w - 2 * padH
 
-        // Icon badge
-        let box = ProactiveDeckLayout.iconBox
-        iconBadge.frame = CGRect(x: padH, y: padV, width: box, height: box)
-        iconBadge.layer.cornerRadius = Theme.isDesktop ? 6 : 11
-        let symCfg = UIImage.SymbolConfiguration(pointSize: MacIdiom.half(18), weight: .semibold)
+        // [deck-polish] Header row: a small badge, where the task came from, and "1 of 3" (or the Undo pill) trailing.
+        let mark = g.markSide
+        let headerMid = padV + g.headerHeight / 2
+        iconBadge.frame = CGRect(x: padH, y: (headerMid - mark / 2).rounded(), width: mark, height: mark)
+        iconBadge.layer.cornerRadius = Theme.isDesktop ? 6 : (mark * 0.26).rounded()
+        let symCfg = UIImage.SymbolConfiguration(pointSize: (mark * 0.5).rounded(), weight: .semibold)
         iconGlyph.image = UIImage(systemName: ProactiveDeckCards.glyph(for: top.icon), withConfiguration: symCfg)
-        iconGlyph.frame = iconBadge.bounds.insetBy(dx: dp(8), dy: dp(8))
+        iconGlyph.frame = iconBadge.bounds.insetBy(dx: (mark * 0.2).rounded(), dy: (mark * 0.2).rounded())
 
-        // Subtle deck counter ("1 of 3")
-        if remaining > 1 {
+        var trailingX = padH + innerW
+        if remaining > 1, g.undoFrame == nil {
             countLabel.isHidden = false
             countLabel.font = g.countFont
             let handled = row.deck.tasks.count - remaining
             countLabel.text = "\(handled + 1) of \(row.deck.tasks.count)"
-            countLabel.frame = CGRect(x: w - padH - 80, y: padV + (box - 20) / 2, width: dp(80), height: dp(20))
+            let size = countLabel.sizeThatFits(CGSize(width: dp(120), height: g.headerHeight))
+            let cw = ceil(size.width)
+            countLabel.frame = CGRect(x: padH + innerW - cw, y: (headerMid - ceil(size.height) / 2).rounded(), width: cw, height: ceil(size.height))
+            trailingX = countLabel.frame.minX
         } else {
             countLabel.isHidden = true
         }
+        if let undo = g.undoFrame { trailingX = undo.minX - g.deckFrame.minX }
+
+        let headX = padH + mark + 9
+        sourceLabel.isHidden = false
+        sourceLabel.attributedText = ProactiveDeckLayout.headerText(top, intro: row.deck.intro, font: g.headerFont)
+        let headH = ceil(g.headerFont.lineHeight)
+        sourceLabel.frame = CGRect(x: headX, y: (headerMid - headH / 2).rounded(), width: max(20, trailingX - 8 - headX), height: headH)
 
         // Title & pitch
         titleLabel.font = g.titleFont
         titleLabel.text = top.title
-        let titleY = padV + box + 14
+        let titleY = padV + g.headerHeight + ProactiveDeckLayout.headerGap
         let titleSize = titleLabel.sizeThatFits(CGSize(width: innerW, height: dp(80)))
         titleLabel.frame = CGRect(x: padH, y: titleY, width: innerW, height: ceil(titleSize.height))
 
         pitchLabel.font = g.pitchFont
         pitchLabel.text = top.pitch
-        let pitchY = titleLabel.frame.maxY + dp(8)
-        let btnY = h - padV - ProactiveDeckLayout.buttonHeight
-        let sourceH = top.source == nil ? 0 : ProactiveDeckLayout.sourceHeight(g.sourceFont)
-        let maxPitchH = max(24, btnY - pitchY - 14 - (top.source == nil ? 0 : sourceH + ProactiveDeckLayout.sourceGap))
+        let pitchY = titleLabel.frame.maxY + ProactiveDeckLayout.titleGap
+        let maxPitchH = max(24, g.dividerY - ProactiveDeckLayout.aboveDivider - pitchY)
         let pitchSize = pitchLabel.sizeThatFits(CGSize(width: innerW, height: maxPitchH))
         pitchLabel.frame = CGRect(x: padH, y: pitchY, width: innerW, height: min(maxPitchH, ceil(pitchSize.height)))
 
-        // Where it came from ("Calendar · Thu 10:00"), quiet under the pitch; no line at all without one.
-        sourceLabel.isHidden = top.source == nil
-        sourceLabel.font = g.sourceFont
-        sourceLabel.text = top.source
-        sourceLabel.frame = CGRect(x: padH, y: pitchLabel.frame.maxY + ProactiveDeckLayout.sourceGap, width: innerW, height: sourceH)
-
-        // Hide & Start capsule buttons side by side
-        let btnW = floor((innerW - ProactiveDeckLayout.buttonGap) / 2)
-        hideButton.frame = CGRect(x: padH, y: btnY, width: btnW, height: ProactiveDeckLayout.buttonHeight)
-        startButton.frame = CGRect(x: hideButton.frame.maxX + ProactiveDeckLayout.buttonGap, y: btnY, width: innerW - btnW - ProactiveDeckLayout.buttonGap, height: ProactiveDeckLayout.buttonHeight)
+        // The hairline over the action row, and Hide & Start trailing (as a draft's Don't Send and Send).
+        dividerLine.frame = CGRect(x: padH, y: g.dividerY, width: innerW, height: max(HQShape.pixel(traitCollection.displayScale), 0.5))
+        hideButton.frame = g.hideFrame
+        startButton.frame = g.startFrame
 
         configureButtons(font: g.buttonFont)
 
@@ -661,12 +715,9 @@ nonisolated enum ProactiveDeckLayout {
     private func applyColors() {
         let hair = max(HQShape.pixel(traitCollection.displayScale), 1)
         let isDark = traitCollection.userInterfaceStyle == .dark
-        let highContrast = traitCollection.accessibilityContrast == .high || HQAccessibility.overrides.contrast
         let edge = ChatPalette.decisionEdge.resolvedColor(with: traitCollection)
         let fallbackEdge = ChatPalette.separator.resolvedColor(with: traitCollection).withAlphaComponent(0.32)
         let strokeColor = edge.cgColor.alpha > 0 ? edge.cgColor : fallbackEdge.cgColor
-        let cardRadius = ChatMetrics.insetCardRadius
-        let badgeRadius: CGFloat = Theme.isDesktop ? 6 : 11
 
         introPill.backgroundColor = ChatPalette.botBubble
         introLabel.textColor = ChatPalette.label
@@ -678,17 +729,10 @@ nonisolated enum ProactiveDeckLayout {
         frontCard.layer.borderColor = strokeColor
         frontCard.layer.borderWidth = hair
 
-        let showElevation = !deckHost.isHidden && !Theme.isDesktop && !highContrast
-        if showElevation, !frontCard.bounds.isEmpty {
-            frontCard.layer.shadowColor = (isDark ? UIColor.black : UIColor(hex: 0x1F2328)).cgColor
-            frontCard.layer.shadowOpacity = isDark ? 0.36 : 0.11
-            frontCard.layer.shadowRadius = 14
-            frontCard.layer.shadowOffset = CGSize(width: 0, height: dp(6))
-            frontCard.layer.shadowPath = UIBezierPath(roundedRect: frontCard.bounds, cornerRadius: cardRadius).cgPath
-        } else {
-            frontCard.layer.shadowOpacity = 0
-            frontCard.layer.shadowPath = nil
-        }
+        // [deck-polish] Flat, as the other chat cards: no drop shadow (the peeking cards behind show it is a stack).
+        frontCard.layer.shadowOpacity = 0
+        frontCard.layer.shadowPath = nil
+        dividerLine.backgroundColor = ChatPalette.separator
 
         backCard1.backgroundColor = ChatPalette.decisionCard
         backCard1.layer.borderColor = strokeColor
@@ -703,21 +747,12 @@ nonisolated enum ProactiveDeckLayout {
         let amber = Self.badgeAmber.resolvedColor(with: traitCollection)
         iconBadge.backgroundColor = amber
         iconGlyph.tintColor = isDark ? ChatPalette.decisionCard : .white
-        if showElevation, !iconBadge.bounds.isEmpty {
-            iconBadge.layer.shadowColor = amber.cgColor
-            iconBadge.layer.shadowOpacity = isDark ? 0.34 : 0.42
-            iconBadge.layer.shadowRadius = 7
-            iconBadge.layer.shadowOffset = CGSize(width: 0, height: dp(3))
-            iconBadge.layer.shadowPath = UIBezierPath(roundedRect: iconBadge.bounds, cornerRadius: badgeRadius).cgPath
-        } else {
-            iconBadge.layer.shadowOpacity = 0
-            iconBadge.layer.shadowPath = nil
-        }
+        iconBadge.layer.shadowOpacity = 0
+        iconBadge.layer.shadowPath = nil
 
         countLabel.textColor = ChatPalette.label3
         titleLabel.textColor = ChatPalette.label
         pitchLabel.textColor = ChatPalette.label2
-        sourceLabel.textColor = ChatPalette.label3
 
         if let font = geometry?.buttonFont {
             configureButtons(font: font)

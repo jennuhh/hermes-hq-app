@@ -306,7 +306,7 @@ struct ProactiveDeckCardsTests {
         #expect(old.tasks[0].source == "Notes · Monday")
     }
 
-    @Test("the card shows a quiet source caption, and no line for a card without one")
+    @Test("the card's header says where the task came from, or the deck's intro without one, at the same height")
     @MainActor func sourceCaptionOnTheCard() throws {
         let with = Deck.Deck(id: "d1", intro: Deck.defaultIntro, tasks: [task("pt-1111111111", agenda, source: "Calendar · Thu 10:00")])
         let without = Deck.Deck(id: "d2", intro: Deck.defaultIntro, tasks: [task("pt-1111111111", agenda)])
@@ -320,17 +320,20 @@ struct ProactiveDeckCardsTests {
         }
         let gWith = ProactiveDeckLayout.geometry(tall(rowWith), gap: 8, width: 390, category: .large)
         let gWithout = ProactiveDeckLayout.geometry(tall(rowWithout), gap: 8, width: 390, category: .large)
-        let line = ProactiveDeckLayout.sourceGap + ProactiveDeckLayout.sourceHeight(gWith.sourceFont)
-        #expect(abs((gWith.cardHeight - gWithout.cardHeight) - line) < 0.5)
+        // [deck-polish] The source sits in the header row, so a card without one is no shorter.
+        #expect(gWith.cardHeight == gWithout.cardHeight)
 
         let view = ProactiveDeckView(frame: CGRect(x: 0, y: 0, width: 390, height: gWith.totalHeight))
         view.configure(tall(rowWith), gWith)
         let caption = try #require(find("proactive.deck.source", in: view) as? UILabel)
         #expect(!caption.isHidden)
         #expect(caption.text == "Calendar · Thu 10:00")
-        #expect(caption.font.pointSize < gWith.pitchFont.pointSize)
-        let start = try #require(find("proactive.deck.start", in: view))
-        #expect(caption.frame.maxY <= start.frame.minY)
+        let bare = ProactiveDeckView(frame: CGRect(x: 0, y: 0, width: 390, height: gWithout.totalHeight))
+        bare.configure(tall(rowWithout), gWithout)
+        #expect((find("proactive.deck.source", in: bare) as? UILabel)?.text == "Tasks I could help with")
+        // [deck-polish] In the header row, above the title, beside the badge.
+        let title = try #require(find("proactive.deck.card", in: view)?.subviews.compactMap { $0 as? UILabel }.first { $0.text == agenda.title })
+        #expect(caption.frame.maxY <= title.frame.minY)
         #expect(caption.frame.height > 0)
         // The spoken card says where it came from.
         guard case .prompt(let layout) = ProactiveDeckLayout.make(rowWith, gap: 8, width: 390, category: .large).content else {
@@ -339,8 +342,7 @@ struct ProactiveDeckCardsTests {
         #expect(layout.accessibility.contains("Calendar · Thu 10:00"))
 
         view.configure(tall(rowWithout), gWithout)
-        #expect(caption.isHidden)
-        #expect(caption.text == nil)
+        #expect(caption.text == "Tasks I could help with")
     }
 
     // MARK: The deferred-tool bridge (`tool_call`)
@@ -582,7 +584,18 @@ struct ProactiveDeckCardsTests {
         let activeGeom = ProactiveDeckLayout.geometry(activeRow, gap: 8, width: 390, category: .large)
         #expect(activeGeom.settledFrame == nil)
         #expect(activeGeom.stackPeekHeight > 0)
-        #expect(activeGeom.cardHeight >= 210)
+        // [deck-polish] Laid out as the other cards: no intro bubble, Start trailing with Hide before it, under a
+        // hairline, inside the card.
+        #expect(activeGeom.introFrame == .zero)
+        #expect(activeGeom.startFrame.maxX == activeGeom.deckFrame.width - ProactiveDeckLayout.padH)
+        #expect(activeGeom.hideFrame.maxX < activeGeom.startFrame.minX)
+        #expect(activeGeom.hideFrame.minY == activeGeom.startFrame.minY)
+        #expect(activeGeom.dividerY < activeGeom.startFrame.minY)
+        #expect(activeGeom.startFrame.maxY == activeGeom.cardHeight - ProactiveDeckLayout.padV)
+        #expect(activeGeom.startFrame.height >= 44)
+        // At accessibility sizes they stack, Start first, full width.
+        let big = ProactiveDeckLayout.geometry(activeRow, gap: 8, width: 390, category: .accessibilityExtraExtraLarge)
+        #expect(big.startFrame.width == big.hideFrame.width && big.startFrame.maxY < big.hideFrame.minY)
 
         let settledRow = ProactiveDeckRow(deck: deck, rowId: "r1", messageId: "m1", startedIds: ["pt-1111111111"], hiddenIds: ["pt-2222222222"])
         #expect(settledRow.allHandled)
@@ -627,7 +640,7 @@ struct ProactiveDeckCardsTests {
             Issue.record("expected a prompt layout"); return
         }
         #expect(heldLayout.accessibility == "Hidden · Fewer like this · Undo")
-        // With cards left, the Undo takes the intro's place: the deck doesn't move when it comes or goes.
+        // With cards left, the Undo sits at the end of the card's header row: the deck doesn't move when it comes or goes.
         var active = ProactiveDeckRow(deck: three, rowId: "r", messageId: "m", startedIds: [], hiddenIds: [t1.id])
         let plain = ProactiveDeckLayout.geometry(active, gap: 8, width: 390, category: .large)
         #expect(plain.undoFrame == nil)
@@ -635,9 +648,10 @@ struct ProactiveDeckCardsTests {
         let withUndo = ProactiveDeckLayout.geometry(active, gap: 8, width: 390, category: .large)
         let undo = withUndo.undoFrame
         #expect(undo != nil)
-        #expect(undo?.minY == withUndo.introFrame.minY)
         #expect(withUndo.deckFrame == plain.deckFrame)
-        #expect(withUndo.deckFrame.minY >= (undo?.maxY ?? .infinity))
+        #expect((undo?.minY ?? -1) >= withUndo.deckFrame.minY)
+        #expect((undo?.maxY ?? .infinity) < withUndo.deckFrame.minY + ProactiveDeckLayout.padV + withUndo.headerHeight + 6)
+        #expect((undo?.maxX ?? .infinity) <= withUndo.deckFrame.maxX)
         #expect(withUndo.totalHeight == plain.totalHeight)
     }
 
@@ -715,12 +729,9 @@ struct ProactiveDeckCardsTests {
         #expect(badge != nil && !badge!.frame.isEmpty)
         #expect(card?.clipsToBounds == false)
         #expect(badge?.clipsToBounds == false)
-        if !Theme.isDesktop && !HQAccessibility.overrides.contrast {
-            #expect((card?.layer.shadowOpacity ?? 0) > 0)
-            #expect(card?.layer.shadowPath != nil)
-            #expect((badge?.layer.shadowOpacity ?? 0) > 0)
-            #expect(badge?.layer.shadowPath != nil)
-        }
+        // [deck-polish] Flat, as the other chat cards.
+        #expect(card?.layer.shadowOpacity == 0)
+        #expect(badge?.layer.shadowOpacity == 0)
         #expect(hideBtn != nil && startBtn != nil)
         #expect(hideBtn!.frame.intersects(startBtn!.frame) == false)
 
