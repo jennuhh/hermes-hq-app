@@ -5,13 +5,12 @@ import Testing
 
 @Suite("Bot chats right-edge drawer rules")
 struct BotChatsDrawerTests {
-    @Test("Drawer width scales proportionally on iPhone and caps cleanly on wide iPad panes")
+    @Test("Drawer fills the chat container full-width across iPhone and iPad panes")
     func drawerWidth() {
-        #expect(BotChatsDrawerRules.drawerWidth(containerWidth: 393) == 346)
-        #expect(BotChatsDrawerRules.drawerWidth(containerWidth: 430) == 376)
-        #expect(BotChatsDrawerRules.drawerWidth(containerWidth: 768) == 376)
-        // Narrow containers still leave at least a 44 pt tap-to-dismiss strip.
-        #expect(BotChatsDrawerRules.drawerWidth(containerWidth: 320) == 276)
+        #expect(BotChatsDrawerRules.drawerWidth(containerWidth: 393) == 393)
+        #expect(BotChatsDrawerRules.drawerWidth(containerWidth: 430) == 430)
+        #expect(BotChatsDrawerRules.drawerWidth(containerWidth: 768) == 768)
+        #expect(BotChatsDrawerRules.drawerWidth(containerWidth: 320) == 320)
     }
 
     @Test("Progress tracks 1:1 from 0 to 1, clamps at 0, and softly rubber-bands past 1")
@@ -62,21 +61,19 @@ struct BotChatsDrawerTests {
         #expect(BotChatsDrawerRules.subtitle(otherChatCount: 7) == "7 other chats")
     }
 
-    @Test("The card floats inset from the screen edges and its frame maps back to the same progress")
+    @Test("The panel slides edge-to-edge full-screen and its frame maps back to the same progress")
     func cardGeometry() {
         let size = CGSize(width: 393, height: 852)
         let width = BotChatsDrawerRules.drawerWidth(containerWidth: size.width)
-        let inset = BotChatsDrawerRules.edgeInset
-        // LTR open: the card's trailing edge sits one inset in from the screen's right; top and bottom inset too.
+        // LTR open: full-screen edge-to-edge.
         let open = BotChatsDrawerRules.cardFrame(progress: 1, containerSize: size, drawerWidth: width, isRTL: false)
-        #expect(open.maxX == size.width - inset)
-        #expect(open.minY == inset && open.maxY == size.height - inset)
-        // Closed: fully off-screen.
+        #expect(open == CGRect(origin: .zero, size: size))
+        // Closed: fully off the trailing edge.
         let closed = BotChatsDrawerRules.cardFrame(progress: 0, containerSize: size, drawerWidth: width, isRTL: false)
         #expect(closed.minX >= size.width)
-        // RTL open mirrors it on the left.
+        // RTL open mirrors it full-screen.
         let rtl = BotChatsDrawerRules.cardFrame(progress: 1, containerSize: size, drawerWidth: width, isRTL: true)
-        #expect(rtl.minX == inset)
+        #expect(rtl == CGRect(origin: .zero, size: size))
         let rtlClosed = BotChatsDrawerRules.cardFrame(progress: 0, containerSize: size, drawerWidth: width, isRTL: true)
         #expect(rtlClosed.maxX <= 0)
         // The inverse recovers progress in both directions, including rubber-band past open.

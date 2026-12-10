@@ -275,8 +275,7 @@ struct ChatSections: View {
 
     private var swipeLeftSection: some View {
         Section {
-            ChatSwipeLeftPicker()
-                .revealRow(ChatSettingsRows.swipeLeft, revealed)
+            ChatSwipeLeftPicker(revealed: revealed == ChatSettingsRows.swipeLeft)
         } header: {
             HQSectionLabel { Text(SettingsSearch.swipeLeftLabel) }
         } footer: {
@@ -529,133 +528,45 @@ struct ChatSections: View {
     }
 }
 
-/// [swipe-left] Settings › Chat › Swipe Left in a Bot's Chat: a row of small pictures of what the swipe brings in.
+/// [swipe-left] Settings › Chat › Swipe Left in a Bot's Chat: native checkmark rows matching the rest of the page.
 struct ChatSwipeLeftPicker: View {
+    var revealed = false
     @State private var chosen = ChatSwipeLeft.chosen
 
     var body: some View {
-        HStack(alignment: .top, spacing: dp(6)) {
-            ForEach(ChatSwipeLeft.allCases) { option in
-                tile(option)
-            }
+        ForEach(ChatSwipeLeft.allCases) { option in
+            row(option)
         }
-        .hqRowPadding(6)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("settings.swipe-left")
         .onReceive(NotificationCenter.default.publisher(for: ChatSwipeLeft.didChange)) { _ in chosen = ChatSwipeLeft.chosen }
     }
 
-    private func tile(_ option: ChatSwipeLeft) -> some View {
+    private func row(_ option: ChatSwipeLeft) -> some View {
         let selected = option == chosen
         return Button {
             Haptics.play(.selection)
             chosen = option
             ChatSwipeLeft.chosen = option
         } label: {
-            VStack(spacing: dp(6)) {
-                ChatSwipeLeftPicture(option: option)
-                    .frame(height: dp(46))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: dp(10), style: .continuous)
-                            .strokeBorder(selected ? Color.hqTint : Color.hqStroke, lineWidth: selected ? dp(2) : HQShape.hairline)
-                    )
-                Text(option.title)
-                    .font(Font.hq(.footnote))
-                    .foregroundStyle(Color.hqLabel)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.85)
-                    .fixedSize(horizontal: false, vertical: true)
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(Font.hq(.body))
-                    .foregroundStyle(selected ? Color.hqTint : Color.hqLabel3)
+            HStack(spacing: dp(12)) {
+                SettingsRowLabel(title: option.title, systemImage: option.symbol, subtitle: option.subtitle)
+                Spacer(minLength: dp(8))
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(Font.hq(.body, weight: .semibold))
+                        .foregroundStyle(Color.hqTint)
+                        .accessibilityHidden(true)
+                }
             }
-            .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)   // several buttons in one List row: each takes its own taps
+        .buttonStyle(.plain)
+        .modifier(RevealMark(on: revealed && option == .chats))
+        .id(option == .chats ? ChatSettingsRows.swipeLeft : "swipe-left.\(option.rawValue)")
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(option.title)
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .accessibilityHint(option.subtitle)
         .accessibilityValue(selected ? "Selected" : "")
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("settings.swipe-left.\(option.rawValue)")
-    }
-}
-
-/// A tiny chat with what slides in over its right side.
-private struct ChatSwipeLeftPicture: View {
-    let option: ChatSwipeLeft
-
-    var body: some View {
-        GeometryReader { box in
-            let w = box.size.width, h = box.size.height
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqGroupedCard)
-                // The chat underneath: two bot lines and one of yours.
-                VStack(alignment: .leading, spacing: dp(4)) {
-                    line(w * (option == .off ? 0.5 : 0.3), Color.hqLabel3)
-                    HStack { Spacer(minLength: 0); line(w * 0.28, Color.hqTint.opacity(0.68)) }
-                        .frame(width: option == .off ? w * 0.8 : w * 0.42)
-                    line(w * (option == .off ? 0.4 : 0.24), Color.hqLabel3)
-                }
-                .padding(.leading, dp(6))
-                if option != .off {
-                    panel(w: w, h: h)
-                        .frame(width: w * 0.5, height: h - dp(6))
-                        .offset(x: w * 0.5 - dp(3))
-                }
-            }
-        }
-    }
-
-    private func line(_ width: CGFloat, _ color: Color) -> some View {
-        Capsule().fill(color).frame(width: width, height: dp(3.5))
-    }
-
-    @ViewBuilder private func panel(w: CGFloat, h: CGFloat) -> some View {
-        let card = RoundedRectangle(cornerRadius: dp(8), style: .continuous)
-        ZStack(alignment: .topLeading) {
-            card.fill(Color.hqLabel.opacity(0.08))
-                .overlay(card.strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
-            switch option {
-            case .chats:
-                VStack(alignment: .leading, spacing: dp(4)) {
-                    ForEach(0..<3, id: \.self) { i in
-                        HStack(spacing: dp(2)) {
-                            Circle().fill(i == 0 ? Color.hqTint : .clear).frame(width: dp(3), height: dp(3))
-                            line(w * (i == 0 ? 0.26 : 0.2), Color.hqLabel2.opacity(0.68))
-                        }
-                    }
-                }
-                .padding(dp(6))
-            case .threads:
-                HStack(alignment: .top, spacing: dp(4)) {
-                    Capsule().fill(Color.hqTint.opacity(0.68)).frame(width: dp(2), height: h * 0.55)
-                    VStack(alignment: .leading, spacing: dp(4)) {
-                        line(w * 0.22, Color.hqLabel2.opacity(0.68))
-                        line(w * 0.16, Color.hqLabel3)
-                        line(w * 0.2, Color.hqLabel2.opacity(0.68))
-                    }
-                }
-                .padding(dp(6))
-            case .sideQuestion:
-                VStack(alignment: .trailing, spacing: dp(4)) {
-                    Text("?").font(Font.hq(.caption2, weight: .bold)).foregroundStyle(Color.hqTint)
-                        .frame(width: dp(14), height: dp(12))
-                        .background(Capsule().fill(Color.hqTint.opacity(0.18)))
-                    line(w * 0.24, Color.hqLabel2.opacity(0.68))
-                    line(w * 0.18, Color.hqLabel3)
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(dp(6))
-            case .browser:
-                VStack(spacing: dp(4)) {
-                    Capsule().fill(Color.hqLabel3).frame(height: dp(4))
-                    RoundedRectangle(cornerRadius: dp(4), style: .continuous).fill(Color.hqLabel3.opacity(0.56))
-                }
-                .padding(dp(6))
-            case .off:
-                EmptyView()
-            }
-        }
     }
 }

@@ -2234,6 +2234,8 @@ extension SettingsRowLabel {
         "cpu": ("cpu.fill", Tile.teal),
         "rectangle.3.group": ("rectangle.3.group.fill", Tile.indigo),
         "bubble.left.and.text.bubble.right": ("bubble.left.and.text.bubble.right.fill", Tile.green),
+        "questionmark.bubble": ("questionmark.bubble.fill", Tile.indigo),
+        "minus.circle": ("minus.circle.fill", Tile.grey),
         "bubble.left": ("bubble.left.fill", Tile.green),
         "photo": ("photo.fill", Tile.sky),
         "terminal": ("terminal.fill", Tile.graphite),

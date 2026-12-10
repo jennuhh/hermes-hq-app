@@ -2,38 +2,29 @@ import UIKit
 
 /// Pure geometry, physics, and row-decision rules for the iOS right-edge bot chats drawer.
 nonisolated enum BotChatsDrawerRules {
-    /// Width of the slide-over panel for a given container width.
+    /// Width of the full-screen slide-over panel (fills the chat pane edge-to-edge).
     static func drawerWidth(containerWidth: CGFloat) -> CGFloat {
-        guard containerWidth > 0 else { return 336 }
-        let proportional = (containerWidth * 0.88).rounded()
-        let clamped = min(376, max(280, proportional))
-        // Always leave at least a slim tap-to-dismiss peek strip on very narrow containers.
-        return min(clamped, max(220, containerWidth - 44))
+        containerWidth > 0 ? containerWidth : 393
     }
 
-    /// The card floats this far in from the screen's top, bottom and trailing edges, so its rounded corners sit
-    /// concentric with the display's instead of running into it.
-    static let edgeInset: CGFloat = 8
-
-    /// The card's corners follow the display's (`containerConcentric`), never tighter than this.
-    static let minimumCornerRadius: CGFloat = 28
+    /// Extra trailing width behind the panel so rubber-banding past open never exposes a gap on the trailing edge.
+    static let overscrollReserve: CGFloat = 28
 
     /// Below the floating header, the strip over which rows fade back in as they scroll up and away.
-    static let listFadeHeight: CGFloat = 24
+    static let listFadeHeight: CGFloat = 14
 
-    /// The card's frame at `progress` (0 closed, 1 open, past 1 rubber-banding further in). `drawerWidth` is the
-    /// whole strip it claims, the trailing gap included.
+    /// The full-screen panel's frame at `progress` (0 closed, 1 open, past 1 rubber-banding further in).
     static func cardFrame(progress: CGFloat, containerSize: CGSize, drawerWidth: CGFloat, isRTL: Bool) -> CGRect {
-        let cardWidth = max(0, drawerWidth - edgeInset)
-        let height = max(0, containerSize.height - edgeInset * 2)
-        let x = isRTL ? (-drawerWidth + progress * drawerWidth + edgeInset) : (containerSize.width - progress * drawerWidth)
-        return CGRect(x: x, y: edgeInset, width: cardWidth, height: height)
+        let width = max(0, drawerWidth)
+        let height = max(0, containerSize.height)
+        let x = isRTL ? (-width + progress * width) : (containerSize.width - progress * width)
+        return CGRect(x: x, y: 0, width: width, height: height)
     }
 
-    /// The inverse of `cardFrame`: how far open a card drawn at `cardFrame` is (used to catch a running animation).
+    /// The inverse of `cardFrame`: how far open a panel drawn at `cardFrame` is (used to catch a running animation).
     static func progress(cardFrame: CGRect, containerWidth: CGFloat, drawerWidth: CGFloat, isRTL: Bool) -> CGFloat {
         let width = max(1, drawerWidth)
-        let raw = isRTL ? (cardFrame.minX - edgeInset + width) / width : (containerWidth - cardFrame.minX) / width
+        let raw = isRTL ? (cardFrame.minX + width) / width : (containerWidth - cardFrame.minX) / width
         return max(0, raw)
     }
 
@@ -167,9 +158,6 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
     private(set) var progress: CGFloat = 0
     /// Whether the drawer is currently open (settled or dragging).
     var isPresented: Bool { overlay != nil }
-    /// The chat hides the status bar while this is set (`ChatViewController.prefersStatusBarHidden`): the clock would
-    /// otherwise straddle the card's top corner.
-    private(set) var hidesStatusBar = false
 
     private var dragStartProgress: CGFloat = 0
     private var dragStartedOpen = false
@@ -640,7 +628,6 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
         grabber?.setCardProgress(0)
         haptics = BotChatsDrawerHaptics()
         holdSwipeBack(false)
-        setStatusBarHidden(false)
         app?.setChatList(self, shown: false)
         let after = pendingAfterClose
         pendingAfterClose = []
@@ -668,19 +655,6 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
             heldSwipes.append((recognizer, recognizer.isEnabled))
             recognizer.isEnabled = false
         }
-    }
-
-    /// Only on a phone whose status bar sits beside the sensor housing: there the safe area doesn't move when it
-    /// hides. On a phone with the old 20 pt bar the whole chat would jump.
-    private func setStatusBarHidden(_ hidden: Bool) {
-        guard hidden != hidesStatusBar, let screen else { return }
-        if hidden, (screen.view.window?.safeAreaInsets.top ?? 0) <= 24 { return }
-        hidesStatusBar = hidden
-        let update = {
-            screen.setNeedsStatusBarAppearanceUpdate()
-            screen.view.window?.rootViewController?.setNeedsStatusBarAppearanceUpdate()
-        }
-        if HQMotion.reduced { update() } else { UIView.animate(withDuration: 0.25, animations: update) }
     }
 
     private func startObserving() {
@@ -721,7 +695,6 @@ nonisolated struct BotChatsDrawerHaptics: Equatable {
             return
         }
         let closing = target <= 0.001
-        setStatusBarHidden(!closing)
         if !animated {
             applyProgress(target)
             if closing { teardownOverlay() } else { didSettleOpen() }
@@ -883,14 +856,16 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
 
     private let scrim = UIView()
     private let shadowHost = UIView()
-    /// The card itself: Liquid Glass with a light veil of the page so rows stay readable over a busy chat, or the
-    /// solid page with Reduce Transparency. Its corners follow the screen's own (concentric with the display).
-    let panelView = UIView()
+    /// Full-screen translucent frosted surface so the bot chat stays softly felt underneath.
+    let panelView = DrawerPanelView()
     private let glass = UIVisualEffectView()
     private let veil = UIView()
-    /// Floats over the top of the list; the list scrolls under it behind the system's soft top edge.
+    private let leadingEdgeLine = UIView()
+    /// Floats over the top of the list; the list scrolls under it behind a soft top dissolve.
     private let header = UIView()
-    private let headView = HeadView(side: 40)
+    private var headerTopConstraint: NSLayoutConstraint?
+    private let closeButton = DrawerHitButton(type: .system)
+    private let headView = HeadView(side: 36)
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
     private let newChatButton = DrawerHitButton(type: .system)
@@ -949,14 +924,14 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
 
         shadowHost.backgroundColor = .clear
         shadowHost.layer.shadowColor = UIColor.black.cgColor
-        shadowHost.layer.shadowRadius = 30
-        shadowHost.layer.shadowOffset = CGSize(width: isRTL ? 6 : -6, height: 10)
+        shadowHost.layer.shadowRadius = 24
+        shadowHost.layer.shadowOffset = CGSize(width: isRTL ? 6 : -6, height: 0)
         shadowHost.layer.shadowOpacity = 0
         addSubview(shadowHost)
 
         panelView.clipsToBounds = true
-        panelView.cornerConfiguration = .uniformCorners(radius: .containerConcentric(minimum: BotChatsDrawerRules.minimumCornerRadius))
         panelView.accessibilityIdentifier = "bot-chats-drawer.panel"
+        panelView.onLayout = { [weak self] in self?.syncHeaderInsets() }
         shadowHost.addSubview(panelView)
 
         glass.frame = panelView.bounds
@@ -968,7 +943,22 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         veil.isUserInteractionEnabled = false
         panelView.addSubview(veil)
 
-        // Header: the bot's face, its name and chat count, and a round New Chat button.
+        leadingEdgeLine.isUserInteractionEnabled = false
+        panelView.addSubview(leadingEdgeLine)
+
+        // Header: circular back-to-chat button, bot face, name + chat count, and a round New Chat button.
+        var closeConfig = UIButton.Configuration.filled()
+        closeConfig.image = UIImage(systemName: isRTL ? "chevron.forward" : "chevron.backward",
+                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold))
+        closeConfig.cornerStyle = .capsule
+        closeConfig.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
+        closeButton.configuration = closeConfig
+        closeButton.accessibilityLabel = "Back to Chat"
+        closeButton.accessibilityIdentifier = "bot-chats-drawer.close"
+        closeButton.addAction(UIAction { [weak self] _ in self?.drawer?.close(animated: true) }, for: .touchUpInside)
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        closeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
         headView.translatesAutoresizingMaskIntoConstraints = false
         headView.isAccessibilityElement = false
         titleLabel.font = HQFont.preferred(.title3).pagesWeight(.semibold)
@@ -1024,35 +1014,47 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
 
         header.translatesAutoresizingMaskIntoConstraints = false
         header.backgroundColor = .clear
+        header.addSubview(closeButton)
         header.addSubview(headView)
         header.addSubview(textStack)
         header.addSubview(newChatButton)
         panelView.addSubview(header)
 
+        let reserve = BotChatsDrawerRules.overscrollReserve
+        let contentLeading: CGFloat = isRTL ? reserve : 0
+        let contentTrailing: CGFloat = isRTL ? 0 : -reserve
+        let topConstraint = textStack.topAnchor.constraint(equalTo: header.topAnchor, constant: safeAreaInsets.top + 8)
+        headerTopConstraint = topConstraint
+
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: panelView.topAnchor),
-            header.leadingAnchor.constraint(equalTo: panelView.leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: panelView.trailingAnchor),
+            header.leadingAnchor.constraint(equalTo: panelView.leadingAnchor, constant: contentLeading),
+            header.trailingAnchor.constraint(equalTo: panelView.trailingAnchor, constant: contentTrailing),
 
-            headView.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: DrawerRowCell.contentInset),
+            closeButton.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 16),
+            closeButton.centerYAnchor.constraint(equalTo: textStack.centerYAnchor),
+            closeButton.widthAnchor.constraint(equalToConstant: 38),
+            closeButton.heightAnchor.constraint(equalToConstant: 38),
+
+            headView.leadingAnchor.constraint(equalTo: closeButton.trailingAnchor, constant: 10),
             headView.centerYAnchor.constraint(equalTo: textStack.centerYAnchor),
-            headView.widthAnchor.constraint(equalToConstant: 40),
-            headView.heightAnchor.constraint(equalToConstant: 40),
+            headView.widthAnchor.constraint(equalToConstant: 36),
+            headView.heightAnchor.constraint(equalToConstant: 36),
 
-            textStack.leadingAnchor.constraint(equalTo: headView.trailingAnchor, constant: 12),
-            textStack.topAnchor.constraint(equalTo: panelView.safeAreaLayoutGuide.topAnchor, constant: 10),
-            textStack.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -12),
-            textStack.trailingAnchor.constraint(lessThanOrEqualTo: newChatButton.leadingAnchor, constant: -12),
-            textStack.heightAnchor.constraint(greaterThanOrEqualToConstant: 40),
+            textStack.leadingAnchor.constraint(equalTo: headView.trailingAnchor, constant: 10),
+            topConstraint,
+            textStack.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -10),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: newChatButton.leadingAnchor, constant: -10),
+            textStack.heightAnchor.constraint(greaterThanOrEqualToConstant: 38),
 
-            newChatButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -DrawerRowCell.contentInset + 4),
+            newChatButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -16),
             newChatButton.centerYAnchor.constraint(equalTo: textStack.centerYAnchor),
-            newChatButton.widthAnchor.constraint(equalToConstant: 40),
-            newChatButton.heightAnchor.constraint(equalToConstant: 40),
+            newChatButton.widthAnchor.constraint(equalToConstant: 38),
+            newChatButton.heightAnchor.constraint(equalToConstant: 38),
 
             listClip.topAnchor.constraint(equalTo: panelView.topAnchor),
-            listClip.leadingAnchor.constraint(equalTo: panelView.leadingAnchor),
-            listClip.trailingAnchor.constraint(equalTo: panelView.trailingAnchor),
+            listClip.leadingAnchor.constraint(equalTo: panelView.leadingAnchor, constant: contentLeading),
+            listClip.trailingAnchor.constraint(equalTo: panelView.trailingAnchor, constant: contentTrailing),
             listClip.bottomAnchor.constraint(equalTo: panelView.bottomAnchor),
             table.topAnchor.constraint(equalTo: listClip.topAnchor),
             table.leadingAnchor.constraint(equalTo: listClip.leadingAnchor),
@@ -1072,18 +1074,25 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
     func applyLook() {
         let dark = traitCollection.userInterfaceStyle == .dark
         if seeThrough {
-            glass.effect = UIGlassEffect(style: .regular)
+            // Soft frosted translucency so the bot chat stays gently visible underneath while keeping rows crisp.
+            glass.effect = UIBlurEffect(style: .systemThinMaterial)
             glass.isHidden = false
             panelView.backgroundColor = .clear
-            veil.backgroundColor = HQPalette.plainPage.withAlphaComponent(dark ? 0.3 : 0.38)
+            veil.backgroundColor = HQPalette.plainPage.withAlphaComponent(dark ? 0.34 : 0.42)
         } else {
             glass.effect = nil
             glass.isHidden = true
             panelView.backgroundColor = HQPalette.plainPage
             veil.backgroundColor = .clear
         }
+        leadingEdgeLine.backgroundColor = HQPalette.separator
         titleLabel.textColor = HQPalette.label
         subtitleLabel.textColor = HQPalette.label2
+        if var closeCfg = closeButton.configuration {
+            closeCfg.baseForegroundColor = HQPalette.label
+            closeCfg.baseBackgroundColor = HQPalette.label.withAlphaComponent(dark ? 0.12 : 0.07)
+            closeButton.configuration = closeCfg
+        }
         if var cfg = newChatButton.configuration {
             cfg.baseForegroundColor = HQPalette.tint
             cfg.baseBackgroundColor = HQPalette.tint
@@ -1093,25 +1102,46 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         table.reloadData()
     }
 
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        syncHeaderTop()
+        setNeedsLayout()
+    }
+
+    private func syncHeaderTop() {
+        let safeTop = max(safeAreaInsets.top, window?.safeAreaInsets.top ?? 0)
+        let target = safeTop + 8
+        if headerTopConstraint?.constant != target {
+            headerTopConstraint?.constant = target
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         scrim.frame = bounds
+        syncHeaderTop()
         if bounds.size != lastBoundsSize {
             lastBoundsSize = bounds.size
             positionPanel(progress: lastProgress)
         }
-        // The list starts under the floating header and ends above the home indicator, scrolling behind both.
         panelView.layoutIfNeeded()
+        syncHeaderInsets()
+    }
+
+    private func syncHeaderInsets() {
+        // The list starts cleanly under the floating header and ends above the home indicator, scrolling behind both.
         let headerBottom = header.frame.maxY
+        guard headerBottom > 0 else { return }
+        let safeBottom = max(safeAreaInsets.bottom, window?.safeAreaInsets.bottom ?? 0)
         let top = headerBottom + BotChatsDrawerRules.listFadeHeight
-        let bottom = panelView.safeAreaInsets.bottom + 16
+        let bottom = safeBottom + 16
         if table.contentInset.top != top || table.contentInset.bottom != bottom {
             let atTop = table.contentOffset.y <= -table.contentInset.top + 0.5
             table.contentInset = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
-            table.verticalScrollIndicatorInsets = UIEdgeInsets(top: top, left: 0, bottom: panelView.safeAreaInsets.bottom, right: 0)
+            table.verticalScrollIndicatorInsets = UIEdgeInsets(top: top, left: 0, bottom: safeBottom, right: 0)
             if atTop { table.contentOffset.y = -top }
         }
-        updateListFade(headerBottom: headerBottom, bottomInset: panelView.safeAreaInsets.bottom)
+        updateListFade(headerBottom: headerBottom, bottomInset: safeBottom)
     }
 
     /// Clear behind the whole header, fading in over the strip just below it (where the list rests, so the first row
@@ -1155,26 +1185,35 @@ private final class DrawerOverlayView: UIView, UITableViewDataSource, UITableVie
         lastProgress = progress
         let clamped = min(1, max(0, progress))
         let dark = traitCollection.userInterfaceStyle == .dark
-        // A light dim only: the chat should stay visible beside and through the card.
-        let maxScrim: CGFloat = seeThrough ? (dark ? 0.32 : 0.14) : (dark ? 0.55 : 0.28)
+        // Light dim while sliding across; fades seamlessly with progress.
+        let maxScrim: CGFloat = seeThrough ? (dark ? 0.28 : 0.12) : (dark ? 0.48 : 0.24)
         scrim.alpha = clamped * maxScrim
-        shadowHost.layer.shadowOpacity = Float(clamped * (dark ? 0.45 : 0.16))
+        // Edge shadow and hairline show while gliding across the chat, then melt away cleanly once full-screen.
+        let edgeFactor = min(1, max(0, sin(clamped * .pi)))
+        shadowHost.layer.shadowOpacity = Float(edgeFactor * (dark ? 0.38 : 0.16))
+        leadingEdgeLine.alpha = edgeFactor
         positionPanel(progress: progress)
     }
 
     func currentVisualProgress() -> CGFloat {
         let width = max(1, drawerWidth)
         let frame = shadowHost.layer.presentation()?.frame ?? shadowHost.frame
-        return BotChatsDrawerRules.progress(cardFrame: frame, containerWidth: bounds.width, drawerWidth: width, isRTL: isRTL)
+        let logicalMinX = isRTL ? frame.minX + BotChatsDrawerRules.overscrollReserve : frame.minX
+        let logical = CGRect(x: logicalMinX, y: frame.minY, width: width, height: frame.height)
+        return BotChatsDrawerRules.progress(cardFrame: logical, containerWidth: bounds.width, drawerWidth: width, isRTL: isRTL)
     }
 
     private func positionPanel(progress: CGFloat) {
-        let frame = BotChatsDrawerRules.cardFrame(progress: progress, containerSize: bounds.size,
-                                                  drawerWidth: drawerWidth, isRTL: isRTL)
-        shadowHost.frame = frame
+        let logical = BotChatsDrawerRules.cardFrame(progress: progress, containerSize: bounds.size,
+                                                    drawerWidth: drawerWidth, isRTL: isRTL)
+        let reserve = BotChatsDrawerRules.overscrollReserve
+        let hostX = isRTL ? logical.minX - reserve : logical.minX
+        shadowHost.frame = CGRect(x: hostX, y: logical.minY, width: logical.width + reserve, height: logical.height)
         panelView.frame = shadowHost.bounds
-        let radius = max(BotChatsDrawerRules.minimumCornerRadius, panelView.effectiveRadius(corner: .topLeft))
-        shadowHost.layer.shadowPath = UIBezierPath(roundedRect: shadowHost.bounds, cornerRadius: radius).cgPath
+        let lineWidth = HQShape.pixel(traitCollection.displayScale)
+        let lineX = isRTL ? (panelView.bounds.width - lineWidth) : 0
+        leadingEdgeLine.frame = CGRect(x: lineX, y: 0, width: lineWidth, height: panelView.bounds.height)
+        shadowHost.layer.shadowPath = UIBezierPath(rect: shadowHost.bounds).cgPath
     }
 
     func reload() {
@@ -1677,6 +1716,15 @@ private final class DrawerRowCell: UITableViewCell {
 }
 
 /// A round button drawn at 40 pt that still takes a full 44 pt touch.
+/// `panelView` subclass that notifies the overlay whenever Auto Layout repositions the header.
+private final class DrawerPanelView: UIView {
+    var onLayout: (() -> Void)?
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onLayout?()
+    }
+}
+
 private final class DrawerHitButton: UIButton {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         bounds.insetBy(dx: min(0, (bounds.width - 44) / 2), dy: min(0, (bounds.height - 44) / 2)).contains(point)

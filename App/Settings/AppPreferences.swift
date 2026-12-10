@@ -334,6 +334,28 @@ enum ChatSwipeLeft: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Short description shown under each choice in Settings › Chat.
+    var subtitle: String {
+        switch self {
+        case .chats: "Other chats with this bot"
+        case .sideQuestion: "Ask a side question without interrupting"
+        case .threads: "This chat's threads"
+        case .browser: "Watch this chat's browser"
+        case .off: "Turn off the edge swipe and tab"
+        }
+    }
+
+    /// SF Symbol used for the Settings row's icon tile.
+    var symbol: String {
+        switch self {
+        case .chats: "bubble.left.and.text.bubble.right"
+        case .sideQuestion: "questionmark.bubble"
+        case .threads: "arrow.turn.down.right"
+        case .browser: "safari"
+        case .off: "minus.circle"
+        }
+    }
+
     /// The edge tab's VoiceOver hint.
     var hint: String {
         switch self {
