@@ -34,6 +34,7 @@ public static class PluginUpdateReminder
         public Dictionary<string, List<Item>> Items { get; set; } = new(StringComparer.Ordinal);
         public Dictionary<string, long> ReadMs { get; set; } = new(StringComparer.Ordinal);
         public Dictionary<string, string> Computer { get; set; } = new(StringComparer.Ordinal);
+        public Dictionary<string, Dictionary<string, string>> ConfirmedCurrent { get; set; } = new(StringComparer.Ordinal);
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -205,7 +206,6 @@ public static class PluginUpdateReminder
     {
         if (string.IsNullOrEmpty(account) || string.IsNullOrEmpty(profile)) return;
         var all = list as IList<PluginInfo> ?? list.ToList();
-        var items = all.Where(Counts).Select(p => new Item(p.Name, p.Version, p.NewVersion)).ToList();
         var fire = false;
         lock (Gate)
         {
@@ -215,6 +215,23 @@ public static class PluginUpdateReminder
                 _saved = LoadStateLocked(account);
             }
             var before = ComputeNamesLocked(_saved);
+            if (_saved.ConfirmedCurrent.TryGetValue(profile, out var byPlugin))
+            {
+                var present = all.Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+                foreach (var name in byPlugin.Keys.Where(k => !present.Contains(k)).ToList())
+                    byPlugin.Remove(name);
+                foreach (var p in all)
+                {
+                    if (!byPlugin.TryGetValue(p.Name, out var held)) continue;
+                    if (!p.UpdateAvailable || !string.Equals(held, p.NewVersion ?? "", StringComparison.Ordinal))
+                        byPlugin.Remove(p.Name);
+                }
+                if (byPlugin.Count == 0) _saved.ConfirmedCurrent.Remove(profile);
+            }
+            var items = all
+                .Where(p => Counts(p) && !IsConfirmedCurrentLocked(_saved, profile, p.Name, p.NewVersion))
+                .Select(p => new Item(p.Name, p.Version, p.NewVersion))
+                .ToList();
             if (items.Count == 0) _saved.Items.Remove(profile);
             else _saved.Items[profile] = items;
             _saved.ReadMs[profile] = _now().ToUnixTimeMilliseconds();
@@ -248,6 +265,11 @@ public static class PluginUpdateReminder
             foreach (var key in _saved.ReadMs.Keys.Where(k => !known.Contains(k)).ToList())
             {
                 _saved.ReadMs.Remove(key);
+                removed = true;
+            }
+            foreach (var key in _saved.ConfirmedCurrent.Keys.Where(k => !known.Contains(k)).ToList())
+            {
+                _saved.ConfirmedCurrent.Remove(key);
                 removed = true;
             }
             if (!removed) return;
@@ -320,6 +342,63 @@ public static class PluginUpdateReminder
         }
         if (fire) Changed?.Invoke();
     }
+
+    /// Records that Hermes confirmed `name` on `profile` is already at the latest revision (`unchanged: true`) for
+    /// target `to`, suppressing stale `update_available` markers for that same target until Hermes clears the flag or
+    /// reports a different target version/SHA.
+    public static void NoteConfirmedCurrent(string account, string profile, string name, string? to) =>
+        NoteConfirmedCurrent(account, [(profile, name, to)]);
+
+    public static void NoteConfirmedCurrent(string account, IEnumerable<(string Profile, string Name, string? To)> entries)
+    {
+        if (string.IsNullOrEmpty(account)) return;
+        var list = entries.Where(e => !string.IsNullOrEmpty(e.Profile) && !string.IsNullOrEmpty(e.Name)).ToList();
+        if (list.Count == 0) return;
+        var fire = false;
+        lock (Gate)
+        {
+            if (account != _account)
+            {
+                _account = account;
+                _saved = LoadStateLocked(account);
+            }
+            var before = ComputeNamesLocked(_saved);
+            foreach (var (profile, name, to) in list)
+            {
+                var target = to ?? "";
+                if (!_saved.ConfirmedCurrent.TryGetValue(profile, out var byPlugin))
+                {
+                    byPlugin = new Dictionary<string, string>(StringComparer.Ordinal);
+                    _saved.ConfirmedCurrent[profile] = byPlugin;
+                }
+                byPlugin[name] = target;
+                if (_saved.Items.TryGetValue(profile, out var items))
+                {
+                    items.RemoveAll(i => string.Equals(i.Name, name, StringComparison.Ordinal)
+                                         && string.Equals(i.To ?? "", target, StringComparison.Ordinal));
+                    if (items.Count == 0) _saved.Items.Remove(profile);
+                }
+            }
+            SaveStateLocked(account, _saved);
+            var after = ComputeNamesLocked(_saved);
+            fire = !before.SequenceEqual(after, StringComparer.Ordinal);
+        }
+        if (fire) Changed?.Invoke();
+    }
+
+    public static bool IsConfirmedCurrent(string profile, string name, string? to)
+    {
+        lock (Gate)
+            return IsConfirmedCurrentLocked(_saved, profile, name, to);
+    }
+
+    public static bool ShowsUpdate(string profile, PluginInfo plugin) =>
+        plugin.UpdateAvailable && !IsConfirmedCurrent(profile, plugin.Name, plugin.NewVersion);
+
+    private static bool IsConfirmedCurrentLocked(SavedState state, string profile, string name, string? to) =>
+        state.ConfirmedCurrent.TryGetValue(profile, out var byPlugin)
+        && byPlugin.TryGetValue(name, out var held)
+        && string.Equals(held, to ?? "", StringComparison.Ordinal);
 
     /// True if `profile` was read within `Keep` (timestamps ahead of the clock count as stale).
     public static bool IsFresh(string profile)
@@ -437,11 +516,13 @@ public static class PluginUpdateReminder
     private static List<string> ComputeNamesLocked(SavedState state)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var items in state.Items.Values)
+        foreach (var (profile, items) in state.Items)
         {
             foreach (var item in items)
             {
                 if (state.Computer.TryGetValue(item.Name, out var held) && string.Equals(held, item.To ?? "", StringComparison.Ordinal))
+                    continue;
+                if (IsConfirmedCurrentLocked(state, profile, item.Name, item.To))
                     continue;
                 seen.Add(item.Name);
             }
@@ -460,6 +541,7 @@ public static class PluginUpdateReminder
                 loaded.Items ??= new Dictionary<string, List<Item>>(StringComparer.Ordinal);
                 loaded.ReadMs ??= new Dictionary<string, long>(StringComparer.Ordinal);
                 loaded.Computer ??= new Dictionary<string, string>(StringComparer.Ordinal);
+                loaded.ConfirmedCurrent ??= new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
                 return loaded;
             }
         }

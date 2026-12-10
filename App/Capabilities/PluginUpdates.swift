@@ -33,6 +33,11 @@ import UIKit
         /// [plugin-update-run] Plugin → the version Hermes would only take on its computer (it adds Python packages):
         /// not counted, since there is nothing to tap here for it, until a newer version is out.
         var computer: [String: String]? = nil
+        /// [plugin-updates] Profile → (Plugin → target version/SHA) where Hermes's `plugins.manage update`
+        /// confirmed the copy is already at the latest revision (`unchanged: true`) while `plugins.manage list`
+        /// still reported a stale `update_available` marker for that same target. Cleared automatically once
+        /// `update_available` turns false, the plugin is removed, or a different target version/SHA appears.
+        var confirmedCurrent: [String: [String: String]]? = nil
     }
 
     /// An update found `name`'s new version (`to`) is one only Hermes's computer can approve.
@@ -64,6 +69,68 @@ import UIKit
         }
         var next = saved
         next.computer = all.isEmpty ? nil : all
+        guard next != saved else { return }
+        store(next, account)
+        show(next)
+    }
+
+    /// Records that Hermes confirmed `name` on `profile` is already at the latest revision (`unchanged: true`) for
+    /// target `to`, suppressing stale `update_available` markers for that same target until Hermes clears the flag or
+    /// reports a different target version/SHA.
+    func noteConfirmedCurrent(account: String, profile: String, name: String, to: String?) {
+        noteConfirmedCurrent(account: account, entries: [(profile, name, to)])
+    }
+
+    func noteConfirmedCurrent(account: String, entries: [(profile: String, name: String, to: String?)]) {
+        guard !account.isEmpty, !entries.isEmpty else { return }
+        use(account: account)
+        var next = saved
+        var confirmed = next.confirmedCurrent ?? [:]
+        for entry in entries {
+            guard !entry.profile.isEmpty, !entry.name.isEmpty else { continue }
+            let target = entry.to ?? ""
+            var byPlugin = confirmed[entry.profile] ?? [:]
+            byPlugin[entry.name] = target
+            confirmed[entry.profile] = byPlugin
+            if var list = next.items[entry.profile] {
+                list.removeAll { $0.name == entry.name && ($0.to ?? "") == target }
+                next.items[entry.profile] = list.isEmpty ? nil : list
+            }
+        }
+        next.confirmedCurrent = confirmed.isEmpty ? nil : confirmed
+        guard next != saved else { return }
+        store(next, account)
+        show(next)
+    }
+
+    /// True when Hermes already confirmed `name` on `profile` is at the latest revision for target `to`.
+    func isConfirmedCurrent(profile: String, name: String, to: String?) -> Bool {
+        Self.isConfirmedCurrent(profile: profile, name: name, to: to, in: saved)
+    }
+
+    private nonisolated static func isConfirmedCurrent(profile: String, name: String, to: String?, in saved: Saved) -> Bool {
+        guard let held = saved.confirmedCurrent?[profile]?[name] else { return false }
+        return held == (to ?? "")
+    }
+
+    /// True when `plugin` on `profile` should show as having an available update in plugin lists and detail pages.
+    func showsUpdate(profile: String, plugin: PluginInfo) -> Bool {
+        plugin.updateAvailable && !isConfirmedCurrent(profile: profile, name: plugin.name, to: plugin.newVersion)
+    }
+
+    /// Clears cached reminder entries for updated copies on profiles whose post-update list read failed, marking those
+    /// profiles stale so the next check re-reads them live rather than leaving a pre-update badge stuck.
+    func clearUpdatedUnread(account: String, targets: [PluginUpdateFlow.Target]) {
+        guard !account.isEmpty, !targets.isEmpty else { return }
+        use(account: account)
+        var next = saved
+        for target in targets {
+            if var list = next.items[target.profile] {
+                list.removeAll { $0.name == target.name }
+                next.items[target.profile] = list.isEmpty ? nil : list
+            }
+            next.read[target.profile] = nil
+        }
         guard next != saved else { return }
         store(next, account)
         show(next)
@@ -111,7 +178,21 @@ import UIKit
         guard !account.isEmpty else { return }
         use(account: account)
         var next = saved
-        let items = list.filter(Self.counts).map { Item(name: $0.name, from: $0.version, to: $0.newVersion) }
+        if var confirmed = next.confirmedCurrent, var byPlugin = confirmed[profile] {
+            let present = Set(list.map(\.name))
+            byPlugin = byPlugin.filter { present.contains($0.key) }
+            for plugin in list {
+                guard let held = byPlugin[plugin.name] else { continue }
+                if !plugin.updateAvailable || held != (plugin.newVersion ?? "") {
+                    byPlugin[plugin.name] = nil
+                }
+            }
+            confirmed[profile] = byPlugin.isEmpty ? nil : byPlugin
+            next.confirmedCurrent = confirmed.isEmpty ? nil : confirmed
+        }
+        let items = list.filter {
+            Self.counts($0) && !Self.isConfirmedCurrent(profile: profile, name: $0.name, to: $0.newVersion, in: next)
+        }.map { Item(name: $0.name, from: $0.version, to: $0.newVersion) }
         next.items[profile] = items.isEmpty ? nil : items
         next.read[profile] = now().timeIntervalSince1970
         if var computer = next.computer {
@@ -129,6 +210,10 @@ import UIKit
         let known = Set(profiles)
         next.items = next.items.filter { known.contains($0.key) }
         next.read = next.read.filter { known.contains($0.key) }
+        if var confirmed = next.confirmedCurrent {
+            confirmed = confirmed.filter { known.contains($0.key) }
+            next.confirmedCurrent = confirmed.isEmpty ? nil : confirmed
+        }
         guard next != saved else { return }
         store(next, account)
         show(next)
@@ -180,7 +265,9 @@ import UIKit
 
     /// The plugins with an update, each once (a plugin three bots have is one update), A to Z.
     var names: [String] {
-        Array(Set(saved.items.values.flatMap { $0.filter { !needsComputer($0.name, to: $0.to) }.map(\.name) })).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        Array(Set(saved.items.flatMap { profile, list in
+            list.filter { !needsComputer($0.name, to: $0.to) && !isConfirmedCurrent(profile: profile, name: $0.name, to: $0.to) }.map(\.name)
+        })).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
     var count: Int { names.count }
@@ -558,6 +645,10 @@ nonisolated enum PluginUpdateWords {
         }
         let names = Dictionary(model.bots.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         let profiles = target.map { [$0.profile] } ?? (model.bots.isEmpty ? ["default"] : model.bots.map(\.id))
+        if target == nil, let account = model.account?.id, !model.bots.isEmpty {
+            PluginUpdateReminder.shared.use(account: account)
+            PluginUpdateReminder.shared.keep(account: account, profiles: profiles)
+        }
 
         // If the gateway is momentarily connecting/reconnecting (e.g. just woke from background), wait briefly so
         // tapping Update Plugins doesn't immediately flash "Couldn't Reach Hermes".
@@ -581,9 +672,10 @@ nonisolated enum PluginUpdateWords {
                 (lists[profile] ?? []).filter {
                     guard PluginUpdateReminder.counts($0) else { return false }
                     // A plugin's own page tries it whatever was found before; an update of them all leaves out the ones
-                    // Hermes sent to its computer (until a newer version is out).
+                    // Hermes sent to its computer or already confirmed unchanged at this target (until a newer version is out).
                     if let target { return $0.name == target.name }
                     return !PluginUpdateReminder.shared.needsComputer($0.name, to: $0.newVersion)
+                        && !PluginUpdateReminder.shared.isConfirmedCurrent(profile: profile, name: $0.name, to: $0.newVersion)
                 }
                     .map { Item(profile: profile, bot: names[profile] ?? profile, plugin: $0) }
             }
@@ -727,10 +819,17 @@ nonisolated enum PluginUpdateWords {
         let unchangedTargets = Set(doneOutcomes.filter(\.unchanged).map { Target(profile: $0.item.profile, name: $0.item.plugin.name) })
         let restart = outcomes.contains { $0.result == .doneNeedsRestart }
         let tally = Tally(outcomes, plugins: plugins)
-        // Clear stale computer-only holds for updated plugins; record holds only for plugins genuinely stuck on computer.
+        // Clear stale computer-only holds for updated plugins; suppress stale cadence targets Hermes confirmed
+        // unchanged; record holds only for plugins genuinely stuck on computer.
         if let account = model.account?.id {
             if !done.isEmpty {
                 PluginUpdateReminder.shared.clearNeedsComputer(account: account, names: Self.distinct(done.map(\.plugin.name)))
+            }
+            let unchangedEntries = doneOutcomes.filter(\.unchanged).map {
+                (profile: $0.item.profile, name: $0.item.plugin.name, to: $0.item.plugin.newVersion)
+            }
+            if !unchangedEntries.isEmpty {
+                PluginUpdateReminder.shared.noteConfirmedCurrent(account: account, entries: unchangedEntries)
             }
             for name in tally.computer {
                 PluginUpdateReminder.shared.noteNeedsComputer(account: account, name: name, to: items.first { $0.plugin.name == name }?.plugin.newVersion)
@@ -873,12 +972,19 @@ nonisolated enum PluginUpdateWords {
         }
     }
 
-    /// "Check it's on": each updated copy's list is read again. Retries once on post-restart lag and ignores copies
-    /// Hermes already confirmed were unchanged so stale cadence markers never cause a false failure.
-    private func finish(done: [Item], unchanged: Set<Target>, failureTitle: String?, failure: String?,
-                        handsOn: Bool = false, bot: String?, store: CapabilitiesStore, model: AppModel?) async {
-        let update = AddOnUpdate.shared
-        if let model { _ = await Self.linkReady(model) }
+    /// Re-reads updated profiles, retries once on post-restart lag (for both still-behind and unreadable profiles),
+    /// runs one quiet recovery attempt when needed, and reconciles `PluginUpdateReminder` so copies Hermes confirmed
+    /// unchanged never leave a stuck update badge behind. Returns any copies still behind.
+    static func verifyUpdated(
+        done: [Item],
+        unchanged: Set<Target>,
+        store: CapabilitiesStore,
+        reminder: PluginUpdateReminder = .shared,
+        account: String? = nil,
+        settleDelay: Duration = .seconds(2),
+        waitReady: @escaping () async -> Bool = { true }
+    ) async -> [Item] {
+        let accountId = account ?? store.client.account.id
         var knownUnchanged = unchanged
         var lists = await Self.readLists(store: store, profiles: Self.distinct(done.map(\.profile)), concurrent: true)
         func stillBehind(in lists: [String: [PluginInfo]]) -> [Item] {
@@ -889,10 +995,11 @@ nonisolated enum PluginUpdateWords {
             }
         }
         var behind = stillBehind(in: lists)
-        if !behind.isEmpty {
-            // Post-restart settle: wait briefly and re-read only the profiles still reporting an update.
-            try? await Task.sleep(for: .seconds(2))
-            let profilesToRecheck = Self.distinct(behind.map(\.profile))
+        let unread = Self.distinct(done.map(\.profile)).filter { lists[$0] == nil }
+        if !behind.isEmpty || !unread.isEmpty {
+            // Post-restart settle: wait briefly and re-read profiles still reporting an update or unreadable.
+            if settleDelay > .zero { try? await Task.sleep(for: settleDelay) }
+            let profilesToRecheck = Self.distinct(behind.map(\.profile) + unread)
             for profile in profilesToRecheck {
                 store.invalidatePluginListFlight(profile)
                 store.pluginLists.forget(account: store.client.account, profile: profile)
@@ -905,7 +1012,7 @@ nonisolated enum PluginUpdateWords {
             // One quiet recovery attempt for any copy that didn't stick on the first pass.
             for item in behind {
                 let recovered = await Self.updateOneOutcome(item, accept: true, force: true, store: store, attempts: 2,
-                                                            waitReady: { if let model { await Self.linkReady(model) } else { true } })
+                                                            waitReady: waitReady)
                 if recovered.unchanged { knownUnchanged.insert(Target(profile: item.profile, name: item.plugin.name)) }
             }
             let profilesToRecheck = Self.distinct(behind.map(\.profile))
@@ -913,6 +1020,46 @@ nonisolated enum PluginUpdateWords {
             lists.merge(refreshed) { _, fresh in fresh }
             behind = stillBehind(in: lists)
         }
+        if !accountId.isEmpty {
+            var staleConfirmed: [(profile: String, name: String, to: String?)] = []
+            var unreadUpdated: [Target] = []
+            for item in done {
+                let target = Target(profile: item.profile, name: item.plugin.name)
+                if let list = lists[item.profile] {
+                    if knownUnchanged.contains(target),
+                       let fresh = list.first(where: { $0.name == item.plugin.name }),
+                       fresh.updateAvailable {
+                        staleConfirmed.append((item.profile, item.plugin.name, fresh.newVersion ?? item.plugin.newVersion))
+                    }
+                } else if knownUnchanged.contains(target) {
+                    staleConfirmed.append((item.profile, item.plugin.name, item.plugin.newVersion))
+                } else {
+                    unreadUpdated.append(target)
+                }
+            }
+            if !staleConfirmed.isEmpty {
+                reminder.noteConfirmedCurrent(account: accountId, entries: staleConfirmed)
+            }
+            if !unreadUpdated.isEmpty {
+                reminder.clearUpdatedUnread(account: accountId, targets: unreadUpdated)
+            }
+        }
+        return behind
+    }
+
+    /// "Check it's on": each updated copy's list is read again. Retries once on post-restart lag and ignores copies
+    /// Hermes already confirmed were unchanged so stale cadence markers never cause a false failure.
+    private func finish(done: [Item], unchanged: Set<Target>, failureTitle: String?, failure: String?,
+                        handsOn: Bool = false, bot: String?, store: CapabilitiesStore, model: AppModel?) async {
+        let update = AddOnUpdate.shared
+        if let model { _ = await Self.linkReady(model) }
+        let behind = await Self.verifyUpdated(
+            done: done,
+            unchanged: unchanged,
+            store: store,
+            account: model?.account?.id ?? store.client.account.id,
+            waitReady: { if let model { await Self.linkReady(model) } else { true } }
+        )
         NotificationCenter.default.post(name: Self.didChange, object: nil)
         if !behind.isEmpty {
             AppLog.note("plugins", "update: \(behind.count) cop\(behind.count == 1 ? "y" : "ies") still behind")

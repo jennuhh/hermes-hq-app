@@ -71,6 +71,8 @@ internal static class PluginUpdateFlow
         {
             case PluginUpdateCopyResult.Done:
                 PluginUpdateReminder.ClearNeedsComputer(api.Session.Account.Key, [plugin.Name]);
+                if (copy.Unchanged)
+                    PluginUpdateReminder.NoteConfirmedCurrent(api.Session.Account.Key, profile, plugin.Name, plugin.NewVersion);
                 model.PluginNotice = copy.Unchanged ? $"{plugin.Title} is up to date." : $"{plugin.Title} updated.";
                 await model.ReloadPlugins();
                 break;
@@ -95,6 +97,11 @@ internal static class PluginUpdateFlow
         var bots = CapabilitiesServices.Bots();
         var profiles = bots.Count > 0 ? bots.Select(b => b.Name).ToList() : [model.Profile];
         if (!profiles.Contains(model.Profile)) profiles.Insert(0, model.Profile);
+        if (bots.Count > 0)
+        {
+            PluginUpdateReminder.Use(api.Session.Account.Key);
+            PluginUpdateReminder.KeepProfiles(api.Session.Account.Key, profiles);
+        }
 
         var lists = new Dictionary<string, List<PluginInfo>>(StringComparer.Ordinal);
         Exception? firstError = null;
@@ -142,6 +149,8 @@ internal static class PluginUpdateFlow
             {
                 if (!p.UpdateAvailable) continue;
                 if (!AddOnChanges.IsHQPlugin(p.Name) && PluginUpdateReminder.NeedsComputer(p.Name, p.NewVersion))
+                    continue;
+                if (PluginUpdateReminder.IsConfirmedCurrent(profile, p.Name, p.NewVersion))
                     continue;
                 outdated.Add((profile, p));
             }
@@ -287,6 +296,12 @@ internal static class PluginUpdateFlow
             PluginUpdateReminder.ClearNeedsComputer(
                 api.Session.Account.Key,
                 PluginUpdateWords.Distinct(done.Select(d => d.Plugin.Name)));
+            var unchangedEntries = done
+                .Where(d => d.Outcome.Unchanged)
+                .Select(d => (d.Profile, d.Plugin.Name, d.Plugin.NewVersion))
+                .ToList();
+            if (unchangedEntries.Count > 0)
+                PluginUpdateReminder.NoteConfirmedCurrent(api.Session.Account.Key, unchangedEntries);
             var updatedNames = PluginUpdateWords.Distinct(done.Select(d => d.Plugin.Name));
             var label = updatedNames.Count == 1 ? AddOnChanges.DisplayTitle(updatedNames[0]) : $"{updatedNames.Count} plugins";
             model.PluginNotice = needsRestart

@@ -634,6 +634,64 @@ public class CapabilitiesAndPluginUpdatesParityTests
         }
     }
 
+    [Fact]
+    public void PluginUpdateReminderConfirmedCurrentSuppressesStaleTargetUntilNewVersionOrClear()
+    {
+        var store = new MemoryStore();
+        PluginUpdateReminder.ResetForTests(store);
+        try
+        {
+            var stale = new PluginInfo("next-prompt", "git:next-prompt", "0.5.0", "", "git", true, true, [], true, null, null, [])
+            {
+                UpdateTarget = "75ad1f0a9c8b7d6e5f4a3b2c1d0e9f8a7b6c5d4e",
+            };
+            PluginUpdateReminder.Report("acct", "delfinio", [stale]);
+            PluginUpdateReminder.Report("acct", "lake-city", [stale]);
+            Assert.Equal(1, PluginUpdateReminder.AvailableCount);
+            Assert.True(PluginUpdateReminder.ShowsUpdate("delfinio", stale));
+            Assert.True(PluginUpdateReminder.ShowsUpdate("lake-city", stale));
+
+            // Confirming one profile keeps the other profile's update visible.
+            PluginUpdateReminder.NoteConfirmedCurrent("acct", "delfinio", "next-prompt", stale.NewVersion);
+            Assert.Equal(1, PluginUpdateReminder.AvailableCount);
+            Assert.False(PluginUpdateReminder.ShowsUpdate("delfinio", stale));
+            Assert.True(PluginUpdateReminder.ShowsUpdate("lake-city", stale));
+
+            // Confirming the second clears the reminder and survives repeated stale reports + reload from store.
+            PluginUpdateReminder.NoteConfirmedCurrent("acct", "lake-city", "next-prompt", stale.NewVersion);
+            Assert.Equal(0, PluginUpdateReminder.AvailableCount);
+            PluginUpdateReminder.Report("acct", "delfinio", [stale]);
+            PluginUpdateReminder.Report("acct", "lake-city", [stale]);
+            Assert.Equal(0, PluginUpdateReminder.AvailableCount);
+
+            PluginUpdateReminder.ResetForTests(store);
+            PluginUpdateReminder.Use("acct");
+            Assert.Equal(0, PluginUpdateReminder.AvailableCount);
+            Assert.False(PluginUpdateReminder.ShowsUpdate("delfinio", stale));
+
+            // Newer commit SHA immediately re-badges.
+            var newer = stale with { UpdateTarget = "99bc2e1a9c8b7d6e5f4a3b2c1d0e9f8a7b6c5d4e" };
+            PluginUpdateReminder.Report("acct", "delfinio", [newer]);
+            Assert.Equal(1, PluginUpdateReminder.AvailableCount);
+            Assert.True(PluginUpdateReminder.ShowsUpdate("delfinio", newer));
+
+            // Clearing update_available resets suppression for that profile.
+            PluginUpdateReminder.Report("acct", "lake-city", [stale with { UpdateAvailable = false, UpdateTarget = null }]);
+            Assert.False(PluginUpdateReminder.IsConfirmedCurrent("lake-city", "next-prompt", stale.NewVersion));
+            PluginUpdateReminder.Report("acct", "lake-city", [stale]);
+            Assert.True(PluginUpdateReminder.ShowsUpdate("lake-city", stale));
+
+            // KeepProfiles prunes deleted profiles from confirmedCurrent.
+            PluginUpdateReminder.NoteConfirmedCurrent("acct", "gone", "next-prompt", "75ad1f0");
+            PluginUpdateReminder.KeepProfiles("acct", ["delfinio", "lake-city"]);
+            Assert.False(PluginUpdateReminder.IsConfirmedCurrent("gone", "next-prompt", "75ad1f0"));
+        }
+        finally
+        {
+            PluginUpdateReminder.ResetForTests();
+        }
+    }
+
     // ---------------------------------------------------------------- RevealEnvAsync & AddOnToolLevelsAsync
 
     [Fact]

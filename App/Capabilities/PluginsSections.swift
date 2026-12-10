@@ -58,6 +58,7 @@ struct PluginsSections: View {
                     }
                     ForEach(shown) { plugin in
                         PluginRow(plugin: plugin, busy: model.pluginBusy.contains(plugin.name), readOnly: model.readOnly,
+                                  updateAvailable: PluginUpdateReminder.shared.showsUpdate(profile: model.profile, plugin: plugin),
                                   warnings: model.pluginWarnings[plugin.name] ?? [],
                                   toggle: { model.setPlugin(plugin, enabled: $0) },
                                   open: { router.push(PluginPageController(model: model, plugin: plugin, router: router)) },
@@ -176,6 +177,7 @@ struct PluginRow: View {
     let plugin: PluginInfo
     let busy: Bool
     let readOnly: Bool
+    var updateAvailable: Bool? = nil
     let warnings: [String]
     let toggle: (Bool) -> Void
     let open: () -> Void
@@ -196,7 +198,7 @@ struct PluginRow: View {
                         ForEach(plugin.servers.compactMap(\.words), id: \.self) { words in
                             Text(words).font(Font.hq(.caption)).foregroundStyle(Color.hqOrange).fixedSize(horizontal: false, vertical: true)
                         }
-                        if plugin.updateAvailable { Text("Update Available").font(Font.hq(.caption)).foregroundStyle(Color.hqTint) }
+                        if updateAvailable ?? plugin.updateAvailable { Text("Update Available").font(Font.hq(.caption)).foregroundStyle(Color.hqTint) }
                         if plugin.key == nil {
                             Text("Update Hermes on \(HostWord.updateTarget) to turn this plugin on or off here.").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -496,9 +498,10 @@ struct PluginPageView: View {
                 if let notice = page.notice {
                     Section { NoticeRow(text: notice, symbol: "checkmark.circle.fill").accessibilityIdentifier("plugin.notice") }
                 }
-                if !page.readOnly, plugin.updateAvailable || plugin.canUninstall {
+                let hasUpdate = PluginUpdateReminder.shared.showsUpdate(profile: page.profile, plugin: plugin)
+                if !page.readOnly, hasUpdate || plugin.canUninstall {
                     Section {
-                        if plugin.updateAvailable {
+                        if hasUpdate {
                             // [plugin-updates] While its update runs a tap brings the sheet back.
                             let isOwnAddOn = PluginUpdateReminder.ownAddOns.contains(plugin.name)
                             let updating = AddOnUpdate.shared.busy && (isOwnAddOn ? !AddOnUpdate.shared.pluginRun : AddOnUpdate.shared.pluginRun)

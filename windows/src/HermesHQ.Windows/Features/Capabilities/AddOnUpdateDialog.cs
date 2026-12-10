@@ -453,7 +453,10 @@ public static class AddOnUpdateDialog
                 if (loadedVersion == null)
                 {
                     var list = await api.PluginsAsync("default", cts.Token);
-                    loadedVersion = list.FirstOrDefault(p => string.Equals(p.Name, pluginName, StringComparison.OrdinalIgnoreCase))?.Version;
+                    var copy = list.FirstOrDefault(p => string.Equals(p.Name, pluginName, StringComparison.OrdinalIgnoreCase));
+                    loadedVersion = copy?.Version;
+                    if (wasUnchanged && copy != null && copy.UpdateAvailable)
+                        PluginUpdateReminder.NoteConfirmedCurrent(client.AccountId, "default", copy.Name, copy.NewVersion);
                 }
                 if (pluginName == AddOnChanges.PushPluginName)
                 {
