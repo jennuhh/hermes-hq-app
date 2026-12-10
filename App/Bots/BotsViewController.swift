@@ -479,14 +479,14 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         let lane = BackdropCards.on(self) ? 0 : ScrollBarLane.listTrailing
         let width = environment.container.effectiveContentSize.width - lane
         let side: CGFloat = DeviceWord.isMac ? ListGutter.side : 8
-        let gap: CGFloat = DeviceWord.isMac ? MacSpacing.md : 4
-        let maxColumns = DeviceWord.isMac ? max(3, Int(floor((width - 2 * side + gap) / 104))) : 3
+        let gap: CGFloat = DeviceWord.isMac ? MacSpacing.xs : 4
+        let maxColumns = DeviceWord.isMac ? max(4, min(6, Int(floor((width - 2 * side + gap) / 76)))) : 3
         let tile = floor((width - 2 * side - CGFloat(maxColumns - 1) * gap) / CGFloat(maxColumns))
         let columns = max(1, min(maxColumns, count))
         let groupWidth = CGFloat(columns) * tile + CGFloat(columns - 1) * gap
-        let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .absolute(tile), heightDimension: .estimated(124)))
+        let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .absolute(tile), heightDimension: .estimated(DeviceWord.isMac ? 78 : 124)))
         let group = NSCollectionLayoutGroup.horizontal(
-            layoutSize: .init(widthDimension: .absolute(groupWidth), heightDimension: .estimated(124)),
+            layoutSize: .init(widthDimension: .absolute(groupWidth), heightDimension: .estimated(DeviceWord.isMac ? 78 : 124)),
             repeatingSubitem: item, count: columns)
         group.interItemSpacing = .fixed(gap)
         let section = NSCollectionLayoutSection(group: group)

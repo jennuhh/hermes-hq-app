@@ -130,6 +130,8 @@ final class SessionsHeaderModel {
     /// When true on Mac (no Projects switch shown), the scope picker lives inline in the navigation bar beside Filter
     /// and Search instead of occupying a mostly-empty sub-row beneath the bar.
     var macBarHoldsScope = false
+    /// Unread chat count shown as a quiet count pill next to the `Chats` underline tab on Mac.
+    var macUnreadCount: Int = 0
     /// Option 3B hides the header rail on iPhone Project Page (reclaiming ~86pt); Mac keeps its compact 1-row queue
     /// triage bar off a Project Page (`1A`).
     var hasRail: Bool {
@@ -274,13 +276,20 @@ struct SessionsHeaderView: View {
         if DeviceWord.isMac { macRow } else { pillRail }
     }
 
-    /// [1A] Mac 3-column Sessions Queue header: crisp 1-row triage bar (`[◆ N Needs] [◌ N Work] [● N New] [Done]`)
-    /// plus a compact bot scope menu when multiple bots exist, fitting cleanly down to 320pt with zero clipping.
+    /// Mac Sessions sub-header beneath the `Chats | Projects` underline tabs bar:
+    /// - On `Projects`: crisp horizontal project filter chips (`All` + each project) + optional bot scope.
+    /// - On `Chats`: calm 1-row triage strip (`Needs`, `Work`, `New`, `Done`) + compact `[All Bots ⌄]` scope menu.
     private var macRow: some View {
-        ViewThatFits(in: .horizontal) {
-            macTriageRow(words: true, showScope: !model.bots.isEmpty)
-            macTriageRow(words: false, showScope: !model.bots.isEmpty)
-            macTriageRow(words: false, showScope: false)
+        Group {
+            if model.pills == .projects && !model.projects.isEmpty {
+                macProjectsChipRow
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    macTriageRow(words: true, showScope: !model.bots.isEmpty)
+                    macTriageRow(words: false, showScope: !model.bots.isEmpty)
+                    macTriageRow(words: false, showScope: false)
+                }
+            }
         }
         .frame(height: SessionsMacControl.height)
         .padding(.leading, ProjectCard.lead + model.macLeadingPad)
@@ -288,6 +297,63 @@ struct SessionsHeaderView: View {
         .padding(.top, Theme.isDesktop ? dp(6) : dp(4))
         .padding(.bottom, dp(8))
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var macProjectsChipRow: some View {
+        HStack(spacing: dp(6)) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: dp(6)) {
+                    let allPicked = model.pickedProjects.isEmpty
+                    Button { model.onPickProject(nil) } label: {
+                        Text("All")
+                            .font(Font.hq(.footnote, weight: allPicked ? .semibold : .medium))
+                            .foregroundStyle(allPicked ? Color.hqTintText : Color.hqLabel2)
+                            .padding(.horizontal, dp(8))
+                            .frame(height: SessionsMacControl.height - dp(2))
+                            .background {
+                                Capsule()
+                                    .fill(allPicked ? Color.hqTint.opacity(0.18) : Color.clear)
+                                    .overlay {
+                                        Capsule().strokeBorder(allPicked ? Color.hqTint.opacity(0.40) : Color.hqStroke.opacity(0.56), lineWidth: HQShape.hairline)
+                                    }
+                            }
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("sessions.mac.project.all")
+
+                    ForEach(model.shownProjects, id: \.key) { project in
+                        let picked = model.pickedProjects.contains(project.key)
+                        Button { model.onPickProject(project.key) } label: {
+                            HStack(spacing: dp(4)) {
+                                if let emoji = model.projectLooks[project.key]?.emoji, !emoji.isEmpty {
+                                    Text(emoji).font(Font.hqSystem(size: HQFont.scaled(11)))
+                                }
+                                Text(project.label)
+                                    .lineLimit(1)
+                            }
+                            .font(Font.hq(.footnote, weight: picked ? .semibold : .medium))
+                            .foregroundStyle(picked ? Color.hqTintText : Color.hqLabel2)
+                            .padding(.horizontal, dp(8))
+                            .frame(height: SessionsMacControl.height - dp(2))
+                            .background {
+                                Capsule()
+                                    .fill(picked ? Color.hqTint.opacity(0.18) : Color.clear)
+                                    .overlay {
+                                        Capsule().strokeBorder(picked ? Color.hqTint.opacity(0.40) : Color.hqStroke.opacity(0.56), lineWidth: HQShape.hairline)
+                                    }
+                            }
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("sessions.mac.project.\(project.key)")
+                    }
+                }
+            }
+            if !model.bots.isEmpty {
+                macBotScopeButton(compact: true)
+            }
+        }
     }
 
     private func macTriageRow(words: Bool, showScope: Bool) -> some View {
@@ -1882,5 +1948,64 @@ private struct OCPillCapsule: View {
         Capsule()
             .fill(picked ? Color.hqTint.opacity(HQAlpha.border) : OCColor.glass)
             .overlay(Capsule().strokeBorder(picked ? Color.hqTint.opacity(HQAlpha.borderStrong) : OCColor.glassEdge, lineWidth: 1))
+    }
+}
+
+/// Minimal underline tabs (`Chats [N]` | `Projects`) mounted in the Mac Sessions navigation bar.
+struct MacChatsProjectsTabView: View {
+    var model: SessionsHeaderModel
+    @Namespace private var underlineNS
+    @State private var hovered: SessionPills?
+
+    var body: some View {
+        let showProjects = !model.archiveSwitch && (model.showsSwitch || model.pills == .projects)
+        HStack(spacing: dp(16)) {
+            tab(.bots, title: "Chats", count: model.macUnreadCount)
+            if showProjects {
+                tab(.projects, title: "Projects", count: 0)
+            }
+        }
+        .frame(height: dp(32))
+        .fixedSize()
+        .animation(HQMotion.swiftUI(.spring(duration: 0.24, bounce: 0.12)), value: model.pills)
+    }
+
+    private func tab(_ side: SessionPills, title: String, count: Int) -> some View {
+        let active = model.pills == side
+        let isHovered = hovered == side
+        return Button { model.onSwitch(side) } label: {
+            VStack(spacing: dp(4)) {
+                HStack(spacing: dp(4)) {
+                    Text(title)
+                        .font(Font.hq(.subheadline, weight: active ? .semibold : .medium))
+                        .foregroundStyle(active ? Color.hqLabel : (isHovered ? Color.hqLabel.opacity(0.80) : Color.hqLabel2))
+                    if count > 0 {
+                        Text("\(count)")
+                            .font(Font.hq(.caption2, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.hqTintText)
+                            .padding(.horizontal, dp(6))
+                            .padding(.vertical, dp(1))
+                            .background(Color.hqTint.opacity(0.18), in: Capsule())
+                    }
+                }
+                ZStack {
+                    Color.clear.frame(height: dp(2))
+                    if active {
+                        Capsule()
+                            .fill(Color.hqTint)
+                            .frame(height: dp(2))
+                            .matchedGeometryEffect(id: "mac.chats.underline", in: underlineNS)
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { over in hovered = over ? side : (hovered == side ? nil : hovered) }
+        .help(active ? "\(title): back to top" : "Show \(title)")
+        .accessibilityLabel(count > 0 ? "\(title), \(count) unread" : title)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier("sessions.mac.tab.\(side.rawValue)")
     }
 }

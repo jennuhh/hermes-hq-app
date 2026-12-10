@@ -420,6 +420,22 @@ struct SessionRowView: View {
                         .foregroundStyle(Color.hqLabel3)
                         .lineLimit(1)
                 }
+                if DeviceWord.isMac, session.openClawHelpers > 0 {
+                    HStack(spacing: dp(4)) {
+                        Image(systemName: "arrow.turn.down.right")
+                            .font(Font.hqSystem(size: HQFont.scaled(10), weight: .semibold))
+                            .foregroundStyle(Color.hqLabel3)
+                        ProgressView()
+                            .controlSize(.mini)
+                            .scaleEffect(0.75)
+                            .frame(width: dp(10), height: dp(10))
+                        Text(session.openClawHelpers == 1 ? "1 helper working" : "\(session.openClawHelpers) helpers working")
+                            .font(Font.hq(.caption, weight: .medium))
+                            .foregroundStyle(Color.hqTintText)
+                            .lineLimit(1)
+                    }
+                    .padding(.top, dp(2))
+                }
             }
         }
         .padding(.top, grokNested ? nestedTopPad : fresh == .pinned ? (desk ? dp(4) : Self.macTight(8, 4, mac: 6)) : (desk ? dp(6) : Self.macTight(10, 6, mac: 6)))

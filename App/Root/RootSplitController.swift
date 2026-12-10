@@ -867,7 +867,10 @@ final class RootSplitController: UIViewController {
 
     /// Manual list collapse on Mac (workspace bar list toggle, ⇧⌘L, or clicking the active Sessions/Bots rail icon),
     /// persisted across launches via `HQMacListHidden`.
-    private(set) var macListHidden: Bool = UserDefaults.standard.bool(forKey: RootSplitController.listHiddenKey)
+    private(set) var macListHidden: Bool = {
+        MacSidebar.ensureSlimRailDefaults()
+        return UserDefaults.standard.bool(forKey: RootSplitController.listHiddenKey)
+    }()
 
     /// True when the active tab has a middle list column that can be collapsed or expanded beside the open detail pane.
     var canToggleList: Bool {

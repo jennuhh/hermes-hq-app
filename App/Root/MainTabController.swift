@@ -207,7 +207,7 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         bots.tabBarItem = UITabBarItem(title: "Bots", image: TabIcons.bot, tag: 0)
         bots.tabBarItem.accessibilityIdentifier = "tab-bots"
         let sessions = Self.navigation(sessionsViewController)
-        sessions.tabBarItem = UITabBarItem(title: "Sessions", image: TabIcons.barSymbol("bubble.left.and.bubble.right"), tag: 1)
+        sessions.tabBarItem = UITabBarItem(title: DeviceWord.isMac ? "Chats" : "Sessions", image: TabIcons.barSymbol("bubble.left.and.bubble.right"), tag: 1)
         sessions.tabBarItem.accessibilityIdentifier = "tab-sessions"
         // [m2/pages] Jobs, Kanban/Artifacts and More follow Bots and Sessions; cold launch reopens the last tab. A gateway
         // switch makes them again for the new account (the old PagesTabs cancels its work when released).
