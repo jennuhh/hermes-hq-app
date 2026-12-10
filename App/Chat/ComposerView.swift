@@ -645,14 +645,26 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// in Compact mode the model selector lives inside the + sheet).
     let modelChip = ModelChip()
     var modelChipTitle: (() -> ModelChip.Title?)? { didSet { refreshModelChip() } }
+    /// Whether the Mac's one-box composer shows and reserves trailing room for the inline model chip.
+    nonisolated static func showsMacBoxChip(mac: Bool, oneBox: Bool, portalCard: Bool, compactBar: Bool,
+                                            hasRecorder: Bool, hasMemoChip: Bool) -> Bool {
+        mac && oneBox && !hasRecorder && !hasMemoChip
+            && PortalComposer.namesModel(card: portalCard, mac: mac, compactBar: compactBar)
+    }
+
     private var modelChipShown: Bool {
         PortalComposer.namesModel(card: Self.portalCard, mac: DeviceWord.isMac, compactBar: ComposerStyle.isCompact)
             && (expanded || macBoxChip) && modelChip.title != nil
     }
     /// [mac] Owner 2026-11-08 ("work in the model selector and have the pop up function the same in Mac as it does iOS"):
     /// in the Mac's one box the model's name sits at the box's trailing end, before the mic (or the circle), and opens
-    /// the same model panel as the iPhone's bubble. Not while the recorder or a draft memo has the box.
-    private var macBoxChip: Bool { DeviceWord.isMac && Self.oneBox && recorderContent == nil && memoChip == nil }
+    /// the same model panel as the iPhone's bubble. Not while the recorder or a draft memo has the box, and not while
+    /// Compact mode hides the chip inside + (otherwise `macChipWidth` would still reserve empty space past the text).
+    private var macBoxChip: Bool {
+        Self.showsMacBoxChip(mac: DeviceWord.isMac, oneBox: Self.oneBox, portalCard: Self.portalCard,
+                             compactBar: ComposerStyle.isCompact, hasRecorder: recorderContent != nil,
+                             hasMemoChip: memoChip != nil)
+    }
     /// [portal] The desktop's model pill is 32 pt in its 36 pt row (`PortalComposer.pillHeight`).
     private static var macChipHeight: CGFloat {
         portalCard ? ChatMetrics.portalPoints(PortalComposer.pillHeight) : MacIdiom.pt(28)
@@ -1509,6 +1521,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     @objc private func backdropChanged() { setNeedsLayout() }
 
     @objc private func composerStyleChanged() {
+        macChipWidthCache = nil
         refitForRows(animated: true)
         updateMic()
         updatePrimary(animated: false)

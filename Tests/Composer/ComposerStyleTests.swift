@@ -100,6 +100,28 @@ import UIKit
         #expect(!composer.modelChip.isHidden, "Classic bar shows the model chip")
     }
 
+    @Test func macCompactBoxDoesNotReserveHiddenModelChipWidth() {
+        // Compact mode hides the inline model chip into + outside Portal, so Mac's one-box text span must not
+        // reserve trailing width for it.
+        #expect(!ComposerView.showsMacBoxChip(mac: true, oneBox: true, portalCard: false, compactBar: true,
+                                              hasRecorder: false, hasMemoChip: false))
+        // Portal card on Mac keeps its inline model pill in Compact and Classic alike.
+        #expect(ComposerView.showsMacBoxChip(mac: true, oneBox: true, portalCard: true, compactBar: true,
+                                             hasRecorder: false, hasMemoChip: false))
+        // Classic mode on Mac keeps the inline model chip across looks.
+        #expect(ComposerView.showsMacBoxChip(mac: true, oneBox: true, portalCard: false, compactBar: false,
+                                             hasRecorder: false, hasMemoChip: false))
+        #expect(ComposerView.showsMacBoxChip(mac: true, oneBox: true, portalCard: true, compactBar: false,
+                                             hasRecorder: false, hasMemoChip: false))
+        // Active recorder, draft memo chip, or non-Mac never reserves Mac box chip width.
+        #expect(!ComposerView.showsMacBoxChip(mac: true, oneBox: true, portalCard: false, compactBar: false,
+                                              hasRecorder: true, hasMemoChip: false))
+        #expect(!ComposerView.showsMacBoxChip(mac: true, oneBox: true, portalCard: false, compactBar: false,
+                                              hasRecorder: false, hasMemoChip: true))
+        #expect(!ComposerView.showsMacBoxChip(mac: false, oneBox: true, portalCard: false, compactBar: false,
+                                              hasRecorder: false, hasMemoChip: false))
+    }
+
     @Test func plusMenuDeduplicatesVoiceInCompactAndPreservesClassicOrder() {
         let menu = ComposerPlusMenu()
         menu.register(.pickers) {
