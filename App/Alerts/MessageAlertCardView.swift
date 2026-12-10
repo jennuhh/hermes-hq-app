@@ -335,19 +335,20 @@ nonisolated enum MessageAlertCardLayout {
             let m = ceil(min(20, max(14, statusFont.pointSize * 1.1)))
             let firstH = max(ceil(statusFont.lineHeight), m)
 
-            let retryHint = a.action == .none ? "Not sent" : "Not sent — tap \(a.action.buttonTitle) to try again"
             let statusMeta: (icon: String, style: PromptSymbol.Style, color: UIColor, lead: String) = {
                 switch reply.delivery {
                 // [alerts] Sent to the bot, not yet done by it: a plain arrow, never a green check.
                 case .sent: ("arrow.up.circle", .quiet, ChatPalette.label2, a.action.receiptLead)
                 case .sending: ("clock", .quiet, ChatPalette.label2, a.action.sendingLead)
                 case .queued: ("clock", .quiet, ChatPalette.label2, a.action.queuedLead)
-                case .failed: ("exclamationmark.circle", .dim, ChatPalette.red, retryHint)
+                // [alerts] On a live chat a reply kept with an error mark may well have gone (a refused one is
+                // removed), so it reads as the ask cards do, never as a retry.
+                case .failed: ("exclamationmark.circle", .quiet, ChatPalette.label2, "Delivery unconfirmed")
                 }
             }()
 
             let statusAttr = NSMutableAttributedString(attributedString: PromptLayout.text(statusMeta.lead, statusFont, statusMeta.color))
-            if reply.delivery != .failed && !reply.text.isEmpty {
+            if !reply.text.isEmpty {
                 let preview = reply.text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
                 statusAttr.append(PromptLayout.text(" · " + preview, quietFont, ChatPalette.label2))
             }
@@ -363,7 +364,7 @@ nonisolated enum MessageAlertCardLayout {
                 name: statusMeta.icon, style: statusMeta.style
             ))
             y += firstH
-            spoken.append(reply.delivery == .failed ? statusMeta.lead : "\(statusMeta.lead): \(reply.text)")
+            spoken.append(reply.text.isEmpty ? statusMeta.lead : "\(statusMeta.lead): \(reply.text)")
         }
 
         // 6. Action line, words on small soft pills: Reply / Respond / Investigate, Thread, More … Open / Join at the trailing edge.

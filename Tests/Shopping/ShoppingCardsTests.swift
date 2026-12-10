@@ -570,13 +570,13 @@ struct ShoppingCardsTests {
         // An answered card keeps its answer however old it is.
         let paid = you(ShoppingCards.payMessage(try order()))
         #expect(ShoppingCards.answers([card(hoursAgo: 25), paid], now: now).orderStates == ["o1": .approved])
-        #expect(ShoppingCards.status(.expired, try order()) == "Expired · Ask for a fresh total.")
+        #expect(ShoppingCards.status(.expired, try order()) == "Expired. Ask for a fresh total.")
         // Drawn with no buttons and no line to open.
         let row = OrderCardRow(order: try order(), rowId: "r", messageId: "m1", state: .expired, openableItems: [0, 1])
         guard case .prompt(let layout) = OrderCardLayout.make(row, gap: 6, width: 402, category: .large).content,
               case .order(let g)? = layout.shopping else { Issue.record("layout"); return }
         #expect(g.buttons.isEmpty && g.items.isEmpty)
-        #expect(layout.accessibility.hasSuffix("Expired · Ask for a fresh total."))
+        #expect(layout.accessibility.hasSuffix("Expired. Ask for a fresh total."))
     }
 
     /// While the order_card call still runs, its Cancel and Pay are there but can't be tapped.
@@ -699,9 +699,12 @@ struct ShoppingCardsTests {
         #expect(o.id == "o-4a928c2e" && o.id == plain.id)
         #expect(try approveOrder("https://www.paypal.com/checkoutnow?token=EC-0000").approveService == "PayPal")
         #expect(try approveOrder("https://link.com/approve/x").approveService == "Link")
+        // Any other host leaves a plain Pay: the card's payment button opens only a service it can name.
         let other = try approveOrder("https://pay.example.com/approve/req_0123")
-        #expect(other.approveURL != nil && other.approveService == nil)
-        #expect(try approveOrder("https://link.com.example/approve/x").approveService == nil)
+        #expect(other.approveURL == nil && other.approveService == nil)
+        #expect(OrderCardLayout.payTitle(other) == "Pay $140.39")
+        #expect(try approveOrder("https://link.com.example/approve/x").approveURL == nil)
+        #expect(try approveOrder("https://link-approve.example/activity/approve/lsrq_test123").approveURL == nil)
     }
 
     @Test(arguments: [JSONValue.string("http://app.link.com/activity/approve/lsrq_test123"), .string("javascript:alert(1)"),
@@ -725,28 +728,28 @@ struct ShoppingCardsTests {
         #expect(ShoppingCards.bubbleWords(text) == "Approve in Link · $140.39")
         #expect(RosterPreview.cardBubbleWords(text) == "Approve in Link · $140.39")
         let generic = ShoppingCards.payMessage(try approveOrder("https://pay.example.com/approve/req_0123"))
-        #expect(generic.hasPrefix("[Hermes HQ order o-4a928c2e: pay]\nApprove this order: Example Outfitters, total $140.39. I'm approving it now."))
-        #expect(ShoppingCards.bubbleWords(generic) == "Approve · $140.39")
+        #expect(generic.contains("Place this order now"))
+        #expect(ShoppingCards.bubbleWords(generic) == "Pay $140.39")
         #expect(ChatQueueCard.rowText(QueuedMessage(id: "q1", text: text, display: text)).text == "Approve in Link · $140.39")
     }
 
-    @Test func anApprovedCardReadsApprovingFromTheChat() throws {
+    @Test func anApprovedCardReadsSentForApprovalFromTheChat() throws {
         let o = try approveOrder()
         let card = bot([orderCall(approveArgs())])
         #expect(ShoppingCards.answers([card]).orderStates == ["o1": .waiting])
         #expect(ShoppingCards.answers([card, you(ShoppingCards.payMessage(o))]).orderStates == ["o1": .approved])
         #expect(ShoppingCards.answers([card], queued: [ShoppingCards.payMessage(o)]).orderStates == ["o1": .approved])
-        #expect(ShoppingCards.status(.approved, o) == "Approving in Link")
-        #expect(ShoppingCards.status(.approved, try approveOrder("https://pay.example.com/a/1")) == "Approving on the payment page")
+        #expect(ShoppingCards.status(.approved, o) == "Sent to Link for approval")
+        #expect(ShoppingCards.status(.approved, try approveOrder("https://pay.example.com/a/1")) == "You approved $140.39")
         // P5's rules are unchanged: an old card expires (no Approve on it), a newer one replaces it.
         let old = ChatMessage(id: "m1", role: .assistant, parts: [.tool(orderCall(approveArgs()))], timestamp: Date(timeIntervalSinceNow: -2 * ShoppingCards.lapse), rowId: 1)
         #expect(ShoppingCards.answers([old]).orderStates == ["o1": .expired])
-        #expect(ShoppingCards.status(.expired, o) == "Expired · Ask for a fresh total.")
+        #expect(ShoppingCards.status(.expired, o) == "Expired. Ask for a fresh total.")
         let (_, settled) = try #require(orderRow([card, you(ShoppingCards.payMessage(o))]))
         guard case .prompt(let s) = OrderCardLayout.make(settled, gap: 6, width: 402, category: .large).content,
               case .order(let sg)? = s.shopping else { Issue.record("settled"); return }
         #expect(sg.buttons.isEmpty)
-        #expect(s.accessibility.hasSuffix("Approving in Link"))
+        #expect(s.accessibility.hasSuffix("Sent to Link for approval"))
         let expired = OrderCardRow(order: o, rowId: "r", messageId: "m1", state: .expired)
         guard case .prompt(let e) = OrderCardLayout.make(expired, gap: 6, width: 402, category: .large).content,
               case .order(let eg)? = e.shopping else { Issue.record("expired"); return }
@@ -764,7 +767,7 @@ struct ShoppingCardsTests {
         #expect(g.payLabel == "Approve $140.39 in Link")
         #expect(!g.isShopPay)
         #expect(OrderCardLayout.payTitle(try approveOrder("https://www.paypal.com/x")) == "Approve in PayPal")
-        #expect(OrderCardLayout.payTitle(try approveOrder("https://pay.example.com/x")) == "Approve")
+        #expect(OrderCardLayout.payTitle(try approveOrder("https://pay.example.com/x")) == "Pay $140.39")
         #expect(OrderCardLayout.payLabel(try order()) == nil)
     }
 

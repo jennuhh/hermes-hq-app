@@ -37,7 +37,7 @@ nonisolated enum OrderCardLayout {
     static func title(_ o: ShoppingCards.Order) -> String { "Order at \(o.store)" }
     static func payTitle(_ o: ShoppingCards.Order) -> String {
         // [shopping] With an approval page the button is where you approve: "Approve in Link" (the total is above it).
-        if o.approveURL != nil { return o.approveService.map { "Approve in \($0)" } ?? "Approve" }
+        if o.approveURL != nil, let service = o.approveService { return "Approve in \(service)" }
         let total = ShoppingCards.totalText(o)
         return o.isShopPay ? "Shop Pay \(total)" : "Pay \(total)"
     }
@@ -196,9 +196,10 @@ nonisolated enum OrderCardLayout {
             y += 10
             let s = TextKitLayout(PromptLayout.text(status, statusFont, ChatPalette.label2), width: innerW - mark - 6)
             texts.append(PromptPlacedText(text: s, frame: CGRect(x: x + mark + 6, y: y + (first - lineH) / 2, width: s.size.width, height: s.size.height)))
-            let approved = card.state == .approved
+            // [shopping] Sent on to the service: a plain arrow, not the check of a payment made.
+            let approved = card.state == .approved && o.approveURL == nil
             let glyph = switch card.state {
-            case .approved where o.approveURL != nil: "arrow.up.forward.circle.fill"   // under way at the service
+            case .approved where o.approveURL != nil: "arrow.up.forward.circle"
             case .approved: "checkmark.circle.fill"
             case .replaced: "arrow.triangle.2.circlepath.circle"
             case .expired: "clock"

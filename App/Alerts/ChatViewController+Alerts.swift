@@ -131,12 +131,8 @@ extension ChatViewController {
             close(self, typed)
         }
         composer.editBanner = banner
-        // [alerts] After "Not sent — tap Reply to try again", the words that failed come back, not the suggestion.
-        if let failed = card.reply, failed.delivery == .failed, !failed.text.isEmpty {
-            composer.text = failed.text
-        } else {
-            composer.text = card.alert.suggestedReply
-        }
+        composer.text = card.alert.suggestedReply
+        banner.startWords = composer.text
         sendOverride = { [weak self] text in
             guard let self else { return true }
             let words = text.trimmingCharacters(in: .whitespacesAndNewlines)

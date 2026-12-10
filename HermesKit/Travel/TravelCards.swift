@@ -72,8 +72,6 @@ nonisolated enum TravelCards {
         /// [rich-cards] The trip in the bot's words ("SFO → JFK · Fri Mar 6 – Mon Mar 9 · Round trip · 2 adults"):
         /// the card's one-line header, and part of a Book or Watch message.
         var trip: String = ""
-        /// Live step indicator such as "Searching flights" or "Checking the fare".
-        var step: String
         /// Filters relaxed when no exact flights matched (e.g., ["Nonstop only", "Morning departure"]).
         var relaxedFilters: [String]
         var flights: [Flight]
@@ -112,7 +110,6 @@ nonisolated enum TravelCards {
 
     struct Hotels: Hashable, Sendable {
         var note: String
-        var step: String
         var location: String
         var checkIn: String
         var checkOut: String
@@ -155,7 +152,6 @@ nonisolated enum TravelCards {
         return Flights(
             note: text(args["note"], 200),
             trip: text(args["trip"], 120),
-            step: text(args["step"] ?? args["status"], 60),
             relaxedFilters: relaxed,
             flights: Array(list.prefix(maxFlights)),
             followUps: follow
@@ -233,7 +229,6 @@ nonisolated enum TravelCards {
         let follow = strings(args["follow_ups"] ?? args["followUps"], max: maxFollowUps, length: 60)
         return Hotels(
             note: text(args["note"], 200),
-            step: text(args["step"] ?? args["status"], 60),
             location: text(args["location"], 80),
             checkIn: text(args["check_in"] ?? args["checkIn"], 40),
             checkOut: text(args["check_out"] ?? args["checkOut"], 40),

@@ -469,7 +469,7 @@ struct MessageAlertCardsStressTests {
         failedReply.error = "Offline"
         let failedCards = alertRows(in: [msg, failedReply])
         #expect(failedCards[3].1.reply?.delivery == .failed)
-        #expect(!failedCards[3].1.hasReplied)
+        #expect(failedCards[3].1.hasReplied, "unconfirmed: it may have gone, so the card never sends it again")
 
         // Reach lookback finds alert message when a later user reply arrives
         let spacer = ChatMessage(id: "sp", role: .assistant, parts: [.text("Noted.")], timestamp: Date(), rowId: 53)

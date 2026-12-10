@@ -34,17 +34,9 @@ extension ChatPromptCell {
     func alertContextMenu() -> UIMenu? {
         guard let row = alertViews.row else { return nil }
         let alert = row.alert
-        var actions: [UIAction] = [
-            UIAction(title: "Copy Message", image: UIImage(systemName: "doc.on.doc")) { _ in
-                UIPasteboard.general.string = alert.copyableText
-                Haptics.play(.light)
-            },
-        ]
+        var actions: [UIAction] = [copyAction("Copy Message", alert.copyableText, id: "alert.copyMessage")]
         if !alert.note.isEmpty && !alert.body.isEmpty {
-            actions.append(UIAction(title: "Copy Bot Note", image: UIImage(systemName: "text.bubble")) { _ in
-                UIPasteboard.general.string = alert.note
-                Haptics.play(.light)
-            })
+            actions.append(copyAction("Copy Bot Note", alert.note, id: "alert.copyNote", image: "text.bubble"))
         }
         if alert.action != .none && !alert.action.buttonTitle.isEmpty {
             let symbol = alert.action.symbolName.isEmpty ? "arrowshape.turn.up.left" : alert.action.symbolName
@@ -57,10 +49,7 @@ extension ChatPromptCell {
             actions.append(UIAction(title: link.title, image: UIImage(systemName: icon)) { [weak self] _ in
                 self?.handler?.alertCardOpen(row)
             })
-            actions.append(UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { _ in
-                UIPasteboard.general.string = link.url.absoluteString
-                Haptics.play(.light)
-            })
+            actions.append(copyAction("Copy Link", link.url.absoluteString, id: "alert.copyLink", image: "link"))
         }
         // [alerts] A card read from the bot's plain text can be wrong; this puts the bot's own words back.
         if let key = MessageAlertRowsInput.originalKey(rowId: row.rowId, messageId: row.messageId) {

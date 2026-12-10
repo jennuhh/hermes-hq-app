@@ -126,7 +126,6 @@ import UIKit
         let parsed = TravelCards.flights(call)
         #expect(parsed != nil)
         #expect(parsed?.flights.count == 2, "http URL flight dropped")
-        #expect(parsed?.step == "Checking the fare")
         #expect(parsed?.relaxedFilters == ["Nonstop only"])
         #expect(parsed?.flights[0].routeLabel == "SFO → JFK")
         #expect(parsed?.flights[0].stopsLabel == "Nonstop")

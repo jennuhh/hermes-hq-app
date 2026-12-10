@@ -222,10 +222,12 @@ final class PhoneResultCell: ChatBaseCell, UIContextMenuInteractionDelegate {
             let open = UIAction(title: "Open", image: UIImage(systemName: "phone")) { _ in self?.card.open?() }
             let summary = UIAction(title: "Copy Summary", image: UIImage(systemName: "doc.on.doc")) { _ in
                 UIPasteboard.general.string = result.summary.flatMap { $0.isEmpty ? nil : $0 } ?? result.display
+                Haptics.play(.success)
                 HQToast.copied(over: self)   // [toast] the one "Copied"
             }
             let number = UIAction(title: "Copy Number", image: UIImage(systemName: "number")) { _ in
                 UIPasteboard.general.string = result.number   // the full number, ready to dial
+                Haptics.play(.success)
                 HQToast.copied(over: self)
             }
             return UIMenu(children: [open, summary, number])

@@ -428,6 +428,7 @@ extension ChatMenus {
         }
         screen.composer.editBanner = banner
         screen.composer.text = original
+        banner.startWords = screen.composer.text
         screen.sendOverride = { [weak self, weak screen] text in
             guard let self, let screen, self.session is ChatSessionMoreActions else { return false }
             guard self.hasLaterMessages(after: messageId) else {
@@ -541,6 +542,9 @@ final class ComposerEditBanner: UIView, ComposerFieldWatching {
     var onCancel: (() -> Void)?
     /// [drafts] Leaving the chat with the strip up; nil is Cancel. A draft's edit keeps its words here.
     var onLeave: (() -> Void)?
+    /// [composer] The words the strip put in the field (an alert's suggested reply, the message being edited). Leaving
+    /// the chat keeps what you typed in a strip with no `onLeave`, but not these words left as they were.
+    var startWords = ""
     /// [composer] A queued message's edit (spec 3x-composer §15.5) has Cancel and Save in words instead of ✕.
     var onSave: (() -> Void)?
     private var saveButton: UIButton?
@@ -568,8 +572,10 @@ final class ComposerEditBanner: UIView, ComposerFieldWatching {
     /// while the field is blank).
     static func editingQueued() -> ComposerEditBanner {
         ComposerEditBanner(title: "Editing Queued Message", symbol: "pencil", note: nil, cancelLabel: "Cancel",
-                           identifier: "composer.editingQueued", saves: true)
+                           identifier: editingQueuedIdentifier, saves: true)
     }
+
+    static let editingQueuedIdentifier = "composer.editingQueued"
 
     /// The composer's words changed: Save is off while they are blank.
     func composerTextChanged(_ text: String) {

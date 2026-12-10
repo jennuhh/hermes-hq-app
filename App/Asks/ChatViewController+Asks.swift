@@ -164,6 +164,12 @@ extension ChatViewController {
             Haptics.play(.selection)
             save(text)
         }
+        // Leaving the chat mid-edit keeps your words on the card, as a draft's edit does; a blank field changes nothing.
+        banner.onLeave = { [weak self] in
+            guard let self else { return }
+            let text = ComposerKeyboard.sendText(self.composer.text)
+            if text.isEmpty { close(self) } else { save(text) }
+        }
         composer.editBanner = banner
         composer.editingQueued = true
         composer.text = reply

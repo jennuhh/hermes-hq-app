@@ -2417,8 +2417,9 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         }
         if unseen > 0 { AppLog.note("chat", "left with \(unseen) new message(s) below the screen") }   // [diagnostics]
         AppLog.trace("chatui", "close \(logTag): \(rows.count) rows, \(unseen) unseen, following=\(following)")
-        // [composer] Leaving the chat ends a strip: a queued message's edit is Cancel (spec §15.5), as is an ask's answer
-        // (its card would stay held otherwise); [drafts] a draft's edit keeps its words (`onLeave`).
+        // [composer] Leaving the chat ends a strip: a queued message's edit is Cancel (spec §15.5); any other strip closes
+        // (an ask's card would stay held otherwise) and what you typed in it stays in the field; [drafts] a draft's or
+        // an ask reply's edit keeps its words on the card (`onLeave`).
         endEditStrip(leaving: true)
         session.stopObserving()
         activity.setAttached(false)      // [activity]

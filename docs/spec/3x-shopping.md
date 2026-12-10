@@ -98,8 +98,9 @@ A product's id: `"p-" +` first 8 hex of SHA-256 over `title\nstore\nurl` (each t
 
 `approve_url` (add-on 0.9.98): the page where the person approves this payment at a payment service (a Stripe Link
 spend request). The app keeps it only when it is a public https link (the guard every card link passes) with no
-spaces, ≤ 2048 characters; otherwise the card keeps a plain Pay. The button then reads **Approve in Link** (link.com),
-**Approve in PayPal** (paypal.com) or **Approve** (VoiceOver: "Approve $140.39 in Link"); a tap sends Pay's answer
+spaces, ≤ 2048 characters, on link.com or paypal.com; otherwise the card keeps a plain Pay (the bot writes the link
+while it reads store pages, so the app's payment button never opens another host). The button then reads **Approve in
+Link** or **Approve in PayPal** (VoiceOver: "Approve $140.39 in Link"); a tap sends Pay's answer
 (§2.3, Approve's words), then opens the page (the service's app when it is installed). It is not part of the order id.
 
 Answer at once: `{"order": "waiting", "id": "o-xxxxxxxx", "note": WAITING_NOTE}`. The bot ends its reply with one
@@ -125,7 +126,7 @@ total needs a new card; never call it for something the person did not ask to bu
 
 The card's state is read back from the transcript (as `DraftCards.answers` does), so it is the same after a relaunch
 and on another device: an order card is **waiting** until a later user message opens with its `[Hermes HQ order
-<id>: pay|cancel]`, then **approved** ("You approved $140.39"; "Approving in Link" for an order with `approve_url`) or **cancelled** ("Cancelled. Nothing was charged.").
+<id>: pay|cancel]`, then **approved** ("You approved $140.39"; "Sent to Link for approval" for an order with `approve_url`, kept only for a Link or PayPal page) or **cancelled** ("Cancelled. Nothing was charged.").
 An older waiting order card with a newer `order_card` call after it in the chat is **replaced** ("A newer order
 replaced this one"), with no buttons. A bare Link approval address in a reply
 (`https://app.link.com/activity/approve/…`) reads as "Approve in Link": a chip alone on its paragraph, the linked words

@@ -63,6 +63,32 @@ import UIKit
         store()
     }
 
+    /// [drafts] Forgets each edit whose Send is in the chat for good: acknowledged, with no error mark, and after the
+    /// newest card with that id (the same words drafted again are a new card). Until then it stays, so a Send that is
+    /// refused or taken back from the queue leaves the card live again with your words.
+    func forgetSent(_ messages: [ChatMessage], scope: String) {
+        let lead = scope + "|"
+        guard texts.contains(where: { $0.key.hasPrefix(lead) }) else { return }
+        var sent: Set<String> = []
+        for message in messages {
+            switch message.role {
+            case .assistant:
+                for case .tool(let call) in message.parts where call.name == DraftCards.tool {
+                    if let draft = DraftCards.draft(call) { sent.remove(lead + draft.id) }
+                }
+            case .user where !message.isPending && message.error == nil:
+                for case .text(let text) in message.parts {
+                    if let found = DraftCards.answer(in: text), case .send = found.answer { sent.insert(lead + found.id) }
+                }
+            default:
+                break
+            }
+        }
+        guard texts.contains(where: { sent.contains($0.key) }) else { return }
+        texts.removeAll { sent.contains($0.key) }
+        store()
+    }
+
     func setEditing(_ id: String?, row: String? = nil, scope: String) {
         editing = id.map { key(scope, $0) }
         editingRow = id == nil ? nil : row
@@ -79,6 +105,7 @@ extension ChatViewController {
     /// the queue going out or a queued answer taken back) is drawn again. Returns the messages to rebuild.
     func draftMessagesToRebuild() -> [String] {
         let messages = session.messages
+        DraftEdits.shared.forgetSent(messages, scope: scope)
         let now = DraftCards.answersByRow(messages, queued: draftQueuedTexts)
         guard now != draftAnswersShown else { return [] }
         let changed = Set(now.keys).union(draftAnswersShown.keys).filter { now[$0] != draftAnswersShown[$0] }
@@ -108,8 +135,8 @@ extension ChatViewController {
                 return
             }
             Haptics.play(.selection)
-            // [drafts] Only Send settles your edit: a Don't Send keeps it, so the fold reopens with your words.
-            DraftEdits.shared.set(nil, scope: scope, draft: card.draft)
+            // [drafts] Only Send settles your edit, and only once it is in the chat (`forgetSent`): a Don't Send keeps
+            // it, so the fold reopens with your words, and so does a Send that is refused or taken back.
             answerDraft(card, DraftCards.sendMessage(card.draft, body: card.body))
             if card.expanded, card.state != .waiting { chatCellToggle(rowId: card.rowId) }   // the short receipt, not the open fold
         case .skip:

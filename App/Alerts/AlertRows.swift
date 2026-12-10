@@ -40,10 +40,9 @@ nonisolated struct MessageAlertCardRow: Sendable, Hashable {
     /// Long message body is expanded ("More" / "Show less").
     var bodyExpanded: Bool = false
 
-    var hasReplied: Bool {
-        guard let reply else { return false }
-        return reply.delivery != .failed
-    }
+    /// [alerts] Any reply counts, an unconfirmed one too: it may have gone, so the card never sends it again (the
+    /// bubble's own Check and retry are the way to resend it).
+    var hasReplied: Bool { reply != nil }
 
     private static let relativeWhenRx = TRx(
         #"(\bago\b|just now|\bin \d+\s*(m|min|mins|minutes|h|hr|hours?)\b|starts in)"#, .caseInsensitive

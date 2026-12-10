@@ -788,9 +788,10 @@ extension ChatPromptCell: UIContextMenuInteractionDelegate {
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
     }
 
-    /// One copy item with the row menus' feedback (ChatMenus `chatCellRowMenu`): a success tap and "Copied".
-    private func copyAction(_ title: String, _ text: String, id: String) -> UIAction {
-        let action = UIAction(title: title, image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+    /// One copy item with the row menus' feedback (ChatMenus `chatCellRowMenu`): a success tap and "Copied". Every
+    /// card's menu copies through it (drafts, approvals, asks, alerts), so each says it worked the same way.
+    func copyAction(_ title: String, _ text: String, id: String, image: String = "doc.on.doc") -> UIAction {
+        let action = UIAction(title: title, image: UIImage(systemName: image)) { [weak self] _ in
             UIPasteboard.general.string = text
             Haptics.play(.success)
             HQToast.copied(over: self?.window)

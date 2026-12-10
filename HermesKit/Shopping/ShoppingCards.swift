@@ -121,7 +121,7 @@ nonisolated enum ShoppingCards {
         /// `approve_url` (add-on 0.9.98): the card's Pay becomes Approve in Link, which opens it. Not part of the id.
         var approveURL: URL? = nil
 
-        /// "Link", "PayPal", or nil for a page of another service.
+        /// "Link" or "PayPal" (an `approveURL` is only ever kept for a service it names).
         var approveService: String? { approveURL.flatMap(PaymentApproval.service) }
 
         /// True when checkout runs through Shop Pay (e.g. `"Shop Pay · Visa ····4242"` or `"Shop Pay"`).
@@ -231,11 +231,12 @@ nonisolated enum ShoppingCards {
                      approveURL: approvalPage(trimmed(o["approve_url"] ?? o["approveUrl"])))
     }
 
-    /// An `approve_url` the card may open: a public https page (the guard every card link passes) with nothing a
-    /// link can't carry; anything else is left out and the card keeps a plain Pay.
+    /// An `approve_url` the card may open: a public https page (the guard every card link passes) of a service the
+    /// card can name (Link, PayPal). The bot writes it while it reads store pages, so any other host is left out and
+    /// the card keeps a plain Pay: the app's own payment button never opens a page nobody vetted.
     static func approvalPage(_ text: String) -> URL? {
-        guard !text.contains(where: \.isWhitespace) else { return nil }
-        return https(text)
+        guard !text.contains(where: \.isWhitespace), let url = https(text), PaymentApproval.service(url) != nil else { return nil }
+        return url
     }
 
     /// Every product shown by `show_products` across `messages` (newest last).
@@ -741,13 +742,14 @@ nonisolated enum ShoppingCards {
 
     /// The line a settled order card shows.
     static func status(_ state: OrderState, _ o: Order, locale: Locale = .current, display: Bool = false) -> String? {
-        switch state {
+        // [shopping] Settled, as every status is: nothing here learns when the service approves it.
+        if state == .approved, let service = o.approveService { return "Sent to \(service) for approval" }
+        return switch state {
         case .waiting: nil
-        case .approved where o.approveURL != nil: "Approving " + (o.approveService.map { "in \($0)" } ?? "on the payment page")
         case .approved: "You approved \(totalText(o, locale: locale, display: display))"
         case .cancelled: "Cancelled. Nothing was charged."
         case .replaced: "A newer order replaced this one"
-        case .expired: "Expired · Ask for a fresh total."
+        case .expired: "Expired. Ask for a fresh total."
         }
     }
 

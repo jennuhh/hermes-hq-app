@@ -637,7 +637,8 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
         stepLabel.text = count > 1 ? (stepBars.shows ? "\(draft.page + 1) of \(count)" : "Question \(draft.page + 1) of \(count)") : "Question"
         stepLabel.accessibilityLabel = count > 1 ? "Question \(draft.page + 1) of \(count)" : "Question"
         if let note {
-            stepLabel.text = note
+            // The bars keep the place beside the note; with too many questions for bars the words keep it.
+            stepLabel.text = count > 1 && !stepBars.shows ? "Question \(draft.page + 1) of \(count) · \(note)" : note
             stepLabel.accessibilityLabel = count > 1 ? "\(note). Question \(draft.page + 1) of \(count)" : note
         }
         stepBars.current = draft.page

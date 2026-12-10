@@ -704,4 +704,39 @@ struct DraftCardsTests {
         #expect(back.rowsInput([], scope: "s1").edits == [draft.id: "words 1"])
         #expect(back.rowsInput([], scope: "s\(DraftEdits.maxKept)").edits == [draft.id: "words \(DraftEdits.maxKept)"])
     }
+
+    /// Send settles your edit only once it is in the chat for good: a refused or taken-back Send leaves the card live
+    /// again, and it must still hold your words.
+    @Test func anEditIsForgottenOnceItsSendIsInTheChat() throws {
+        let suite = "hq.tests.draftEdits.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let c = call()
+        let draft = try #require(DraftCards.draft(c))
+        let edits = DraftEdits(defaults: defaults)
+        edits.set("Friday at 3?", scope: "t", draft: draft)
+        let send = DraftCards.sendMessage(draft, body: "Friday at 3?")
+        func kept() -> Bool { edits.rowsInput([], scope: "t").edits == [draft.id: "Friday at 3?"] }
+        edits.forgetSent([bot(c)], scope: "t")
+        #expect(kept(), "not sent yet (or taken back from the queue)")
+        var pending = you(send)
+        pending.isPending = true
+        edits.forgetSent([bot(c), pending], scope: "t")
+        #expect(kept(), "not acknowledged: it may still be refused")
+        var marked = you(send)
+        marked.error = "Delivery unconfirmed"
+        edits.forgetSent([bot(c), marked], scope: "t")
+        #expect(kept())
+        edits.forgetSent([bot(c), you(DraftCards.skipMessage(draft))], scope: "t")
+        #expect(kept(), "Don't Send keeps it")
+        // The same words drafted again are a new card: an earlier Send doesn't settle its edit.
+        let again = ChatMessage(id: "m3", role: .assistant, parts: [.tool(c)], timestamp: nil, rowId: 3)
+        edits.forgetSent([bot(c), you(send), again], scope: "t")
+        #expect(kept())
+        edits.forgetSent([bot(c), you(send)], scope: "other")
+        #expect(kept(), "another chat's Send")
+        edits.forgetSent([bot(c), you(send)], scope: "t")
+        #expect(edits.rowsInput([], scope: "t").edits.isEmpty)
+        #expect(DraftEdits(defaults: defaults).rowsInput([], scope: "t").edits.isEmpty)
+    }
 }
