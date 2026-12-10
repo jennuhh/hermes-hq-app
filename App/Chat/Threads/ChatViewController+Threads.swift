@@ -188,6 +188,7 @@ extension ChatViewController {
         guard let message = session.messages.last(where: { $0.id == messageId }), canThread(under: message) else { return }
         if sendOverride != nil { (composer.editBanner as? ComposerEditBanner)?.onCancel?() }
         replyQuote = nil
+        composer.replyBanner = nil
         let excerpt = ChatTranscript.readableText(ChatTranscript.blocks(message))
             .split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         let banner = ComposerEditBanner.threading(excerpt: excerpt)

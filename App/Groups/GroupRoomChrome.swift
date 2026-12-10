@@ -21,7 +21,6 @@ import UIKit
     private weak var chat: ChatViewController?
     private let room: any ChatRoomSurface
     private let dock = UIStackView()
-    private let replyChip = RoomReplyChip()
     private let pausedCapsule = RoomPausedCapsule()
     private let continueCapsule = RoomContinueCapsule()
     private let hostedApprovalCard = RoomHostedApprovalCard()
@@ -48,12 +47,11 @@ import UIKit
         dock.translatesAutoresizingMaskIntoConstraints = false
         dock.accessibilityIdentifier = "room.dock"
         chat.view.insertSubview(dock, belowSubview: jumpButton)
-        for view in [hostedApprovalCard, continueCapsule, replyChip, pausedCapsule, mentions] as [UIView] {
+        for view in [hostedApprovalCard, continueCapsule, pausedCapsule, mentions] as [UIView] {
             view.isHidden = true
             dock.addArrangedSubview(view)
         }
         hostedApprovalCard.widthAnchor.constraint(equalTo: dock.widthAnchor).isActive = true
-        replyChip.widthAnchor.constraint(equalTo: dock.widthAnchor).isActive = true
         mentions.widthAnchor.constraint(equalTo: dock.widthAnchor).isActive = true
         let sides = [dock.leadingAnchor.constraint(equalTo: chat.view.safeAreaLayoutGuide.leadingAnchor, constant: dp(12)),
                      chat.view.safeAreaLayoutGuide.trailingAnchor.constraint(equalTo: dock.trailingAnchor, constant: dp(12))]
@@ -64,7 +62,6 @@ import UIKit
             dock.bottomAnchor.constraint(equalTo: chat.composer.topAnchor, constant: -8 - chat.composer.boxRise),   // [macpass-chat] 8 pt clear of the Mac's box, as the / drawer
             jumpButton.bottomAnchor.constraint(lessThanOrEqualTo: dock.topAnchor, constant: -dp(8)),
         ])
-        replyChip.onClose = { [weak self] in self?.room.replyTarget = nil }
         pausedCapsule.onResume = { [weak self] in
             Haptics.play(.light)
             self?.room.resumeAll()
@@ -112,10 +109,20 @@ import UIKit
         if let target = room.replyTarget {
             let line = target.text.trimmingCharacters(in: .whitespacesAndNewlines)
             let flat = line.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-            if replyChip.set(header: room.replyHeader(target), text: flat.isEmpty ? "Thread reply" : flat) { changed = true }
-            show(replyChip, true)
-        } else {
-            show(replyChip, false)
+            let header = room.replyHeader(target)
+            let excerpt = flat.isEmpty ? "Thread reply" : flat
+            if let existing = chat.composer.replyBanner, existing.accessibilityIdentifier == "room.reply" {
+                if existing.update(title: header, excerpt: excerpt) { changed = true }
+            } else {
+                let inline = ComposerInlineReplyView(title: header, excerpt: excerpt,
+                                                     cancelLabel: "Cancel thread reply", identifier: "room.reply")
+                inline.onCancel = { [weak self] in self?.room.replyTarget = nil }
+                chat.composer.replyBanner = inline
+                changed = true
+            }
+        } else if chat.composer.replyBanner?.accessibilityIdentifier == "room.reply" {
+            chat.composer.replyBanner = nil
+            changed = true
         }
         let paused = room.paused
         if !paused.isEmpty, pausedCapsule.set(GroupRowWords.paused(paused), count: paused.count) { changed = true }

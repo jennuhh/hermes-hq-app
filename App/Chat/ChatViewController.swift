@@ -2854,7 +2854,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// memo recording):
     /// Task progress keeps to its one line, as drawn on the mockup's three iPhones.
     private var progressHeld: Bool {
-        promptDock != nil || composer.editBanner != nil || composer.recorderContent != nil || approvalCard.hasContent
+        promptDock != nil || composer.editBanner != nil || composer.replyBanner != nil || composer.recorderContent != nil || approvalCard.hasContent
     }
 
     private func syncProgressHeld() {
@@ -5622,7 +5622,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     private func takeReplyQuote(into text: String) -> String {
         guard let quote = replyQuote else { return text }
         replyQuote = nil
-        composer.editBanner = nil
+        composer.replyBanner = nil
         return text.isEmpty ? quote : quote + "\n\n" + text
     }
 

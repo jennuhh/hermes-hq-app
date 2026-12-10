@@ -137,13 +137,57 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             setNeedsLayout()
         }
     }
-    /// A view above the row that moves with it (the attachment tray); `topAccessoryHeight` is its height (0 = none).
+    /// A view hosted inside the top of the composer bubble (the attachment tray); `topAccessoryHeight` is its height (0 = none).
     var topAccessory: UIView? {
         didSet {
             oldValue?.removeFromSuperview()
-            if let topAccessory { insertSubview(topAccessory, at: 0) }
+            if let topAccessory {
+                inlineHeaderHost.addSubview(topAccessory)
+                topAccessory.isHidden = topAccessoryHeight <= 0
+            }
+            recomputeHeight(notify: window != nil)
             setNeedsLayout()
         }
+    }
+    /// Swipe to Reply's quoted message snippet, hosted inside the top of the composer bubble (nil = not replying).
+    var replyBanner: ComposerInlineReplyView? {
+        didSet {
+            guard replyBanner !== oldValue else { return }
+            oldValue?.removeFromSuperview()
+            if let replyBanner { inlineHeaderHost.addSubview(replyBanner) }
+            recomputeHeight(notify: window != nil)
+            setNeedsLayout()
+        }
+    }
+    /// Where inline bubble headers (reply snippet and attachments) live: inside `field`'s glass surface in `barMode`,
+    /// or spanning `desktopBox`'s full width in `glassContainer.contentView` in `oneBox`.
+    private var inlineHeaderHost: UIView { Self.oneBox ? glassContainer.contentView : field.contentView }
+    private var hasInlineHeader: Bool { replyBanner != nil || (topAccessory != nil && topAccessoryHeight > 0) }
+    private var inlineSidePad: CGFloat { barMode ? barScaled(10) : dp(10) }
+    private var inlineTopPad: CGFloat { barMode ? barScaled(10) : dp(10) }
+    private var inlineItemGap: CGFloat { dp(8) }
+    private var inlineBottomGap: CGFloat {
+        guard hasInlineHeader else { return 0 }
+        if expanded { return 0 }
+        return barMode ? barScaled(2) : dp(4)
+    }
+    private func inlineTopHeight(forBubbleWidth bubbleW: CGFloat) -> CGFloat {
+        let hasReply = replyBanner != nil
+        let hasTray = topAccessory != nil && topAccessoryHeight > 0
+        guard hasReply || hasTray else { return 0 }
+        var h: CGFloat = inlineTopPad
+        if let replyBanner {
+            let contentW = max(80, bubbleW - 2 * inlineSidePad)
+            h += replyBanner.height(for: contentW)
+        }
+        if hasReply && hasTray { h += inlineItemGap }
+        if hasTray { h += topAccessoryHeight }
+        h += inlineBottomGap
+        return h
+    }
+    private func bubbleWidth(rowWidth: CGFloat, side: CGFloat, fieldW: CGFloat) -> CGFloat {
+        if Self.oneBox { return max(0, rowWidth - 2 * side + 2 * boxOutset) }
+        return fieldW
     }
     /// [composer] A queued message's words are in the field for an edit: the circle is Save (`choosePrimary`).
     var editingQueued = false { didSet { if editingQueued != oldValue { updatePrimary(animated: true); updateMic() } } }
@@ -175,7 +219,13 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         editBanner == nil ? 0 : reservedBannerHeight + (DeviceWord.isMac ? ChatMetrics.macFloatGap + boxRise : 8)
     }
     var topAccessoryHeight: CGFloat = 0 {
-        didSet { if topAccessoryHeight != oldValue { invalidateIntrinsicContentSize(); onHeightChange?(); setNeedsLayout() } }
+        didSet {
+            if topAccessoryHeight != oldValue {
+                topAccessory?.isHidden = topAccessoryHeight <= 0
+                recomputeHeight(notify: window != nil)
+                setNeedsLayout()
+            }
+        }
     }
     /// Attachments in the tray: Send works without text; none may still be preparing.
     var attachmentCount = 0 { didSet { if attachmentCount != oldValue { updatePrimary(animated: true); updateMic() } } }
@@ -452,7 +502,10 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             // In place before it fades in: it rides up with the top of the growing bar, never out of a zero frame.
             heardView.alpha = 0
             heardView.isHidden = false
-            UIView.performWithoutAnimation { heardView.frame = heardFrame(fieldW: field.bounds.width, fieldX: fieldFrame.minX) }
+            let side = window == nil ? ChatMetrics.composerSideDown : sideInset.rounded()
+            let bubbleW = bubbleWidth(rowWidth: bounds.width, side: side, fieldW: field.bounds.width)
+            let inlineTop = inlineTopHeight(forBubbleWidth: bubbleW)
+            UIView.performWithoutAnimation { heardView.frame = heardFrame(fieldW: field.bounds.width, fieldX: fieldFrame.minX, inlineTop: inlineTop) }
         }
         HQMotion.animate(shown ? 0.2 : 0.12, options: [.beginFromCurrentState, .allowUserInteraction]) {
             self.heardView.alpha = shown ? 1 : 0
@@ -463,12 +516,12 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     /// The words' frame in a field `fieldW` wide whose leading edge is at `fieldX` (in this view): where typed words
     /// start, above the recorder's row.
-    private func heardFrame(fieldW: CGFloat, fieldX: CGFloat) -> CGRect {
+    private func heardFrame(fieldW: CGFloat, fieldX: CGFloat, inlineTop: CGFloat = 0) -> CGRect {
         let lead = barMode ? barScaled(16) : ChatMetrics.fieldPadH
         var right = fieldW - lead
         if let heardLimitX { right = min(right, heardLimitX - fieldX) }
         let width = max(60, right - lead)
-        return CGRect(x: lead, y: heardTop, width: width, height: heardView.height(for: width))
+        return CGRect(x: lead, y: inlineTop + heardTop, width: width, height: heardView.height(for: width))
     }
 
     /// Above the words: as far as typed words sit from the top of the two-row bar (the one-line inset in the Desktop
@@ -902,9 +955,9 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         set { textView.text = newValue; textChanged() }
     }
 
-    // [attachments] + the tray; VOICE: + the draft chip
+    // [attachments] + [reply] live inside `fieldHeight`; VOICE: + the draft chip; MENUS: + Edit's banner
     override var intrinsicContentSize: CGSize {
-        CGSize(width: UIView.noIntrinsicMetric, height: fieldHeight + chipExtra + topAccessoryHeight + editExtra)   // MENUS: + Edit's banner
+        CGSize(width: UIView.noIntrinsicMetric, height: fieldHeight + chipExtra + editExtra)
     }
 
     // MARK: Layout
@@ -943,7 +996,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     /// the text's 56 while the buttons stand on the 54 at its foot, and the circle sat 13 px under the box's top edge
     /// and 11 px over its bottom one.
     var boxTrim: CGFloat {
-        guard Self.macPlainBox, !expanded else { return 0 }
+        guard Self.macPlainBox, !expanded, !hasInlineHeader else { return 0 }
         let inset = compactTextInsets
         let font = textView.font ?? HQFont.preferred(.body)
         let key = "\(font.fontName)-\(font.pointSize)-\(inset.top)-\(inset.bottom)"
@@ -1003,14 +1056,16 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         // On the very first layout (`measuredWidth < 0`), update intrinsic height quietly without scheduling an animated
         // bounce on the next turn of the run loop.
         let wasMeasured = measuredWidth >= 0
-        if abs(measureWidth(fieldW: fieldW, fieldX: lead) - measuredWidth) > 0.5 {
+        let bubbleW = bubbleWidth(rowWidth: bounds.width, side: side, fieldW: fieldW)
+        let currentInlineTop = inlineTopHeight(forBubbleWidth: bubbleW)
+        if abs(measureWidth(fieldW: fieldW, fieldX: lead) - measuredWidth) > 0.5 || abs(currentInlineTop - measuredInlineTop) > 0.5 {
             recomputeHeight(notify: wasMeasured && window != nil && UIView.areAnimationsEnabled, fromLayout: true)
             if !wasMeasured { superview?.setNeedsLayout() }
         }
-        // [attachments] the tray above the row; ☰ and + at the row's leading end. VOICE: the draft chip between them.
+        // [attachments] + [reply] sit inside the top of the bubble; ☰ and + at the row's leading end. VOICE: the draft chip above the field.
         let chip = chipExtra
         let rowTop = max(0, bounds.height - fieldHeight - chip)
-        topAccessory?.frame = CGRect(x: 0, y: editExtra, width: bounds.width, height: max(0, rowTop - editExtra))
+        let inlineTop = inlineTopHeight(forBubbleWidth: bubbleW)
         // MENUS. [Mac AAA 2026-11-16] Edge to edge with the one box under it (it stood 4 pt inside the box's edges).
         let bannerSide = side - bannerOutset
         if editBanner != nil {
@@ -1060,11 +1115,11 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         // VOICE: the text's trailing inset makes room for the mic while it shows.
         let text = textSpan(fieldW: fieldW)
         let bottomControls = max(toolbarHeight, macExpandedToolbarHeight)
-        textView.frame = CGRect(x: text.lead, y: 0, width: text.width, height: max(0, fieldHeight - bottomControls))
+        textView.frame = CGRect(x: text.lead, y: inlineTop, width: text.width, height: max(0, fieldHeight - inlineTop - bottomControls))
         let inset = textInsets
         // [portal] The placeholder stands 4 pt past the caret, as the desktop's (`PortalComposer.placeholderLead`).
         let hint = card ? ChatMetrics.portalPoints(PortalComposer.placeholderLead) : 0
-        placeholderLabel.frame = CGRect(x: text.lead + hint, y: inset.top, width: max(0, text.width - hint), height: ceil(textView.font?.lineHeight ?? 20))
+        placeholderLabel.frame = CGRect(x: text.lead + hint, y: inlineTop + inset.top, width: max(0, text.width - hint), height: ceil(textView.font?.lineHeight ?? 20))
         let shown = Self.shownPlaceholder(placeholder, font: placeholderLabel.font, width: placeholderLabel.bounds.width)
         if placeholderLabel.text != shown { placeholderLabel.text = shown }
         if abs(textView.textContainerInset.top - inset.top) > 0.1 || abs(textView.textContainerInset.bottom - inset.bottom) > 0.1 {
@@ -1121,13 +1176,59 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let recorderLead: CGFloat = barMode && keepsPlusInRecorder ? pad + leadingStep : 0
         let recorderTrail = barMode ? c + pad + barScaled(2) : 0
         // [live words] Under the words the recorder has the bar's bottom row, where it sat before the bar grew.
-        let recorderHeight = heardShown ? c : field.bounds.height
-        let recorderY = heardShown ? field.bounds.height - recorderHeight - pad : 0
+        let recorderHeight = heardShown ? c : max(c, field.bounds.height - inlineTop)
+        let recorderY = heardShown ? field.bounds.height - recorderHeight - pad : inlineTop
         recorderContent?.frame = CGRect(x: recorderLead, y: recorderY,
                                         width: max(0, field.bounds.width - recorderLead - recorderTrail), height: recorderHeight)
-        if heardShown { heardView.frame = heardFrame(fieldW: fieldW, fieldX: lead) }
+        if heardShown { heardView.frame = heardFrame(fieldW: fieldW, fieldX: lead, inlineTop: inlineTop) }
         applySurfaces(side: side, rowTop: rowTop + chip)
-        layoutMacExpandControls(side: side, rowTop: rowTop + chip)
+        layoutInlineHeader(side: side, chip: chip, bubbleW: bubbleW)
+        layoutMacExpandControls(side: side, rowTop: rowTop + chip, inlineTop: inlineTop)
+    }
+
+    private func layoutInlineHeader(side: CGFloat, chip: CGFloat, bubbleW: CGFloat) {
+        let host = inlineHeaderHost
+        if let replyBanner, replyBanner.superview !== host { host.addSubview(replyBanner) }
+        if let topAccessory, topAccessory.superview !== host { host.addSubview(topAccessory) }
+        let hasReply = replyBanner != nil
+        let hasTray = topAccessory != nil && topAccessoryHeight > 0
+        guard hasReply || hasTray else {
+            topAccessory?.isHidden = true
+            topAccessory?.frame = .zero
+            return
+        }
+        let oneBox = Self.oneBox
+        let outerRadius: CGFloat = oneBox
+            ? (Theme.isDesktop ? min(ChatMetrics.composerRadius, (fieldHeight + dp(6)) / 2)
+                : (ComposerStyle.isCompact ? min((fieldHeight + dp(6)) / 2, dp(32)) : Self.macBoxRadius))
+            : barRadius
+        let sidePad = inlineSidePad
+        let innerRadius = max(dp(8), min(dp(16), outerRadius - sidePad))
+        let originX: CGFloat = oneBox ? (side - boxOutset) : 0
+        let originY: CGFloat = oneBox ? (chip - dp(3)) : 0
+        var y = originY + inlineTopPad
+        if let replyBanner {
+            let replyW = max(0, bubbleW - 2 * sidePad)
+            let replyH = replyBanner.height(for: replyW)
+            replyBanner.cornerRadius = innerRadius
+            replyBanner.frame = CGRect(x: originX + sidePad, y: y, width: replyW, height: replyH)
+            y += replyH
+            if hasTray { y += inlineItemGap }
+        }
+        if let topAccessory {
+            if hasTray {
+                topAccessory.isHidden = false
+                let borderInset: CGFloat = oneBox ? HQShape.pixel(traitCollection.displayScale) : 0
+                if let tray = topAccessory as? AttachmentTrayView {
+                    tray.inlineSideInset = max(0, sidePad - borderInset)
+                    tray.tileCornerRadius = max(dp(10), min(dp(14), innerRadius))
+                }
+                topAccessory.frame = CGRect(x: originX + borderInset, y: y, width: max(0, bubbleW - 2 * borderInset), height: topAccessoryHeight)
+            } else {
+                topAccessory.isHidden = true
+                topAccessory.frame = .zero
+            }
+        }
     }
 
     // MARK: [composer-bar] One surface. Look off: ☰, +, the field, the mic and the circle share one glass bar, round at
@@ -1509,7 +1610,8 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         if drop > 0 { return UIEdgeInsets(top: v + drop, left: 0, bottom: v - drop, right: 0) }
         // [composer-expand] Two rows: the buttons' row below keeps its own room.
         // Owner 2026-10-31 ("it feels cluttered"): 16 pt above the text and 12 pt between it and the discs.
-        return UIEdgeInsets(top: expanded ? barScaled(16) : v, left: 0, bottom: expanded ? barScaled(12) : v, right: 0)
+        let topPad = expanded ? (hasInlineHeader ? barScaled(10) : barScaled(16)) : v
+        return UIEdgeInsets(top: topPad, left: 0, bottom: expanded ? barScaled(12) : v, right: 0)
     }
 
     private var textInsets: UIEdgeInsets {
@@ -1545,6 +1647,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     /// The text width the field's height was last measured at.
     private var measuredWidth: CGFloat = -1
+    private var measuredInlineTop: CGFloat = 0
     private var lastOverflowWidth: CGFloat = -1
     private var lastOverflowUTF16Count: Int = .max
     private var dragCachedExpandedFit: CGFloat?
@@ -1559,9 +1662,12 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let rowWidth = bounds.width > 0 ? bounds.width : (superview?.bounds.width ?? window?.bounds.width ?? 0)
         let side = window == nil ? ChatMetrics.composerSideDown : sideInset.rounded()
         let geometry = rowGeometry(width: rowWidth, side: side)
+        let bubbleW = rowWidth > 0 ? bubbleWidth(rowWidth: rowWidth, side: side, fieldW: geometry.fieldW) : 320
+        let inlineTop = inlineTopHeight(forBubbleWidth: bubbleW)
+        measuredInlineTop = inlineTop
         if heardShown, rowWidth > 0 {
             // [live words] The words, then the recorder's one-row height under them.
-            let words = heardFrame(fieldW: geometry.fieldW, fieldX: geometry.lead)
+            let words = heardFrame(fieldW: geometry.fieldW, fieldX: geometry.lead, inlineTop: inlineTop)
             measuredWidth = bounds.width > 0 ? words.width : -1
             lastOverflowUTF16Count = .max
             setFieldHeight(words.maxY + heardGap + ChatMetrics.control + controlPad, notify: notify, fromLayout: fromLayout, style: style)
@@ -1578,7 +1684,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         if !macBoxExpanded, textView.isScrollEnabled, style == .line,
            abs(width - lastOverflowWidth) < 0.25, utf16Count >= lastOverflowUTF16Count {
             let maxH = compactMaxH
-            let h = max(expanded ? 0 : minFieldHeight, maxH) + toolbarHeight
+            let h = inlineTop + max(expanded ? 0 : minFieldHeight, maxH) + toolbarHeight
             if DeviceWord.isMac && Self.oneBox {
                 updateMacExpandOffered(viewOnlyReason == nil && !recorderTakesRow)
             }
@@ -1592,8 +1698,8 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let fitting = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         if macBoxExpanded {
             lastOverflowUTF16Count = .max
-            let heightBounds = macHeightBounds(compactMaxH: compactMaxH)
-            let result = MacComposerExpandRules.expandedFieldHeight(textFitting: fitting, toolbarHeight: macExpandedToolbarHeight,
+            let heightBounds = macHeightBounds(compactMaxH: compactMaxH + inlineTop)
+            let result = MacComposerExpandRules.expandedFieldHeight(textFitting: fitting, toolbarHeight: macExpandedToolbarHeight + inlineTop,
                                                                     customHeight: macCustomExpandedHeight, bounds: heightBounds)
             updateMacExpandOffered(true)
             applyScrollEnabled(result.scrolls, showIndicator: result.scrolls)
@@ -1603,7 +1709,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let maxH = compactMaxH
         // [composer-expand] Two rows: the text's row is as tall as its lines (no 44 pt floor), so one short line doesn't
         // leave an empty band above the buttons.
-        let h = max(expanded ? 0 : minFieldHeight, min(ceil(fitting), maxH)) + toolbarHeight
+        let h = inlineTop + max(expanded ? 0 : minFieldHeight, min(ceil(fitting), maxH)) + toolbarHeight
         let scrolls = fitting > maxH + 0.5
         if scrolls {
             lastOverflowWidth = width
@@ -1735,7 +1841,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
     private func macHeightBounds(compactMaxH: CGFloat) -> MacComposerExpandRules.HeightBounds {
         let room = macAvailableHeight?() ?? max(dp(360), (superview?.bounds.height ?? window?.bounds.height ?? 720) - dp(100))
-        return MacComposerExpandRules.heightBounds(availableRoom: room, extraHeight: chipExtra + topAccessoryHeight + editExtra,
+        return MacComposerExpandRules.heightBounds(availableRoom: room, extraHeight: chipExtra + editExtra,
                                                    compactMaxHeight: compactMaxH, controlHeight: ChatMetrics.control)
     }
 
@@ -1778,7 +1884,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         #endif
     }
 
-    private func layoutMacExpandControls(side: CGFloat, rowTop: CGFloat) {
+    private func layoutMacExpandControls(side: CGFloat, rowTop: CGFloat, inlineTop: CGFloat = 0) {
         #if targetEnvironment(macCatalyst)
         guard DeviceWord.isMac, Self.oneBox, !recorderTakesRow, viewOnlyReason == nil else {
             macExpandButton.isHidden = true
@@ -1788,7 +1894,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let boxTop = rowTop - dp(3) + boxTrim
         let btnSize = dp(30)
         let bx = (primaryButton.frame.midX - btnSize / 2).rounded()
-        let by = (boxTop + dp(10)).rounded()
+        let by = (inlineTop > 0 ? rowTop + inlineTop + dp(4) : boxTop + dp(10)).rounded()
         macExpandButton.frame = CGRect(x: bx, y: by, width: btnSize, height: btnSize)
         let gripLead = side - boxOutset + dp(24)
         let gripTrail = macExpandButton.frame.minX - dp(10)
@@ -1846,7 +1952,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let geometry = rowGeometry(width: rowWidth, side: side)
         let newTextW = rowWidth > 0 ? textWidth(fieldW: geometry.fieldW) : 280 - 2 * ChatMetrics.fieldPadH
         let newContentH = textView.sizeThatFits(CGSize(width: newTextW, height: .greatestFiniteMagnitude)).height
-        let newViewportH = max(1, fieldHeight - max(toolbarHeight, macExpandedToolbarHeight))
+        let newViewportH = max(1, fieldHeight - measuredInlineTop - max(toolbarHeight, macExpandedToolbarHeight))
         let newMaxOffset = max(0, newContentH - newViewportH)
         let caretRect = textView.selectedTextRange.map { textView.caretRect(for: $0.end) }
         let approxOffset = widthChanging ? oldRatio * newMaxOffset : oldOffset
@@ -1905,7 +2011,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
                 context: nil
             ).height
             let fit = max(line, ceil(measured)) + compactInset.top + compactInset.bottom
-            dragCompactHeight = max(minFieldHeight, min(ceil(fit), compactMaxH))
+            dragCompactHeight = measuredInlineTop + max(minFieldHeight, min(ceil(fit), compactMaxH))
             let geo = rowGeometry(width: rowWidth, side: side)
             dragCachedExpandedFit = textView.sizeThatFits(CGSize(width: textWidth(fieldW: geo.fieldW), height: .greatestFiniteMagnitude)).height
         } else {
@@ -1917,7 +2023,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let line = textView.font?.lineHeight ?? 20
         let compactInset = compactTextInsets
         let compactMaxH = ceil(line * CGFloat(maxLines) + compactInset.top + compactInset.bottom)
-        let heightBounds = macHeightBounds(compactMaxH: compactMaxH)
+        let heightBounds = macHeightBounds(compactMaxH: compactMaxH + measuredInlineTop)
         let desired = dragStartHeight + deltaUp
 
         if !isMacExpanded {
@@ -1940,7 +2046,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
 
         let clamped = floor(max(dragCompactHeight, min(heightBounds.maxDrag, desired)))
         macCustomExpandedHeight = clamped
-        let textArea = max(0, clamped - macExpandedToolbarHeight)
+        let textArea = max(0, clamped - measuredInlineTop - macExpandedToolbarHeight)
         let fit: CGFloat
         if let cached = dragCachedExpandedFit {
             fit = cached
@@ -1960,7 +2066,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         let line = textView.font?.lineHeight ?? 20
         let compactInset = compactTextInsets
         let compactMaxH = ceil(line * CGFloat(maxLines) + compactInset.top + compactInset.bottom)
-        let heightBounds = macHeightBounds(compactMaxH: compactMaxH)
+        let heightBounds = macHeightBounds(compactMaxH: compactMaxH + measuredInlineTop)
         let outcome = MacComposerExpandRules.dragOutcome(height: fieldHeight, velocityY: velocityY,
                                                          compactHeight: dragCompactHeight,
                                                          startedExpanded: dragStartedExpanded, bounds: heightBounds)
@@ -1975,7 +2081,7 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
             if isMacExpanded {
                 let target = customHeight ?? MacComposerExpandRules.expandedFieldHeight(
                     textFitting: textView.sizeThatFits(CGSize(width: max(40, textView.bounds.width), height: .greatestFiniteMagnitude)).height,
-                    toolbarHeight: macExpandedToolbarHeight, customHeight: nil, bounds: heightBounds
+                    toolbarHeight: macExpandedToolbarHeight + measuredInlineTop, customHeight: nil, bounds: heightBounds
                 ).height
                 macCustomExpandedHeight = customHeight
                 if abs(target - fieldHeight) > 0.5 {
@@ -2790,5 +2896,143 @@ final class ComposerPullGate: NSObject, UIGestureRecognizerDelegate {
         glass.isInteractive = interactive
         glass.tintColor = tint(traits)
         return glass
+    }
+}
+
+/// Swipe to Reply's quoted message snippet hosted directly inside the composer bubble: a soft tinted card with a
+/// leading accent bar, "Replying to <sender>", one line of the quoted message, and a trailing ✕ button.
+final class ComposerInlineReplyView: UIView {
+    var onCancel: (() -> Void)?
+    var cornerRadius: CGFloat = 14 {
+        didSet {
+            guard abs(cornerRadius - oldValue) > 0.25 else { return }
+            layer.cornerRadius = cornerRadius
+        }
+    }
+
+    private let accentBar = UIView()
+    private let titleLabel = UILabel()
+    private let excerptLabel = UILabel()
+    private let cancelButton = UIButton(type: .custom).hqPad()
+
+    static func replying(to sender: String, excerpt: String) -> ComposerInlineReplyView {
+        ComposerInlineReplyView(title: "Replying to \(sender)", excerpt: excerpt,
+                                cancelLabel: "Cancel Reply", identifier: "composer.replying")
+    }
+
+    init(title: String, excerpt: String, cancelLabel: String, identifier: String) {
+        super.init(frame: .zero)
+        accessibilityIdentifier = identifier
+        clipsToBounds = true
+        layer.cornerCurve = .continuous
+        layer.cornerRadius = cornerRadius
+
+        accentBar.backgroundColor = ChatPalette.tint
+        accentBar.layer.cornerCurve = .continuous
+        accentBar.isUserInteractionEnabled = false
+        addSubview(accentBar)
+
+        titleLabel.text = title
+        titleLabel.font = .menusFont(.footnote, weight: .semibold)
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = ChatPalette.tintText
+        titleLabel.numberOfLines = 1
+        titleLabel.lineBreakMode = .byTruncatingTail
+        addSubview(titleLabel)
+
+        excerptLabel.text = excerpt
+        excerptLabel.font = HQFont.preferred(.footnote)
+        excerptLabel.adjustsFontForContentSizeCategory = true
+        excerptLabel.textColor = ChatPalette.label2
+        excerptLabel.numberOfLines = 1
+        excerptLabel.lineBreakMode = .byTruncatingTail
+        excerptLabel.accessibilityIdentifier = "\(identifier).note"
+        addSubview(excerptLabel)
+
+        var config = UIButton.Configuration.plain()
+        config.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(12), weight: .semibold))
+        config.baseForegroundColor = ChatPalette.label2
+        config.contentInsets = .zero
+        cancelButton.configuration = config
+        cancelButton.accessibilityLabel = cancelLabel
+        cancelButton.accessibilityIdentifier = "\(identifier).cancel"
+        cancelButton.addAction(UIAction { [weak self] _ in
+            Haptics.play(.selection)
+            self?.onCancel?()
+        }, for: .primaryActionTriggered)
+        PointerEffects.outline(cancelButton) { [weak cancelButton] in
+            guard let cancelButton else { return nil }
+            let box = cancelButton.bounds.insetBy(dx: dp(7), dy: dp(7))
+            guard box.width > 0, box.height > 0 else { return nil }
+            return PointerEffects.Outline(rect: box, radius: box.height / 2, overlay: true)
+        }
+        addSubview(cancelButton)
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitAccessibilityContrast.self]) { (view: ComposerInlineReplyView, _) in
+            view.applyColors()
+        }
+        applyColors()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    @discardableResult
+    func update(title: String, excerpt: String) -> Bool {
+        guard titleLabel.text != title || excerptLabel.text != excerpt else { return false }
+        titleLabel.text = title
+        excerptLabel.text = excerpt
+        setNeedsLayout()
+        return true
+    }
+
+    func height(for width: CGFloat) -> CGFloat {
+        let titleH = ceil(titleLabel.font.lineHeight)
+        let hasExcerpt = !(excerptLabel.text ?? "").isEmpty
+        let excerptH = hasExcerpt ? dp(2) + ceil(excerptLabel.font.lineHeight) : 0
+        return max(dp(44), titleH + excerptH + dp(14))
+    }
+
+    private func applyColors() {
+        let t = traitCollection
+        let high = t.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+        let dark = t.userInterfaceStyle == .dark
+        let alpha: CGFloat = dark ? (high ? HQAlpha.pressed : 0.10) : (high ? HQAlpha.border : HQAlpha.hover)
+        backgroundColor = ChatPalette.label.resolvedColor(with: t).withAlphaComponent(alpha)
+        layer.borderWidth = high ? HQShape.line(0.75) : 0
+        layer.borderColor = high ? ChatPalette.separator.resolvedColor(with: t).cgColor : nil
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let h = bounds.height
+        let w = bounds.width
+        let barW = dp(3)
+        let barX = dp(10)
+        let barPadY = dp(8)
+        accentBar.frame = CGRect(x: barX, y: barPadY, width: barW, height: max(0, h - 2 * barPadY))
+        accentBar.layer.cornerRadius = barW / 2
+
+        let closeSize = min(dp(40), h)
+        let closeX = max(barX + barW + dp(8), w - closeSize - dp(2))
+        cancelButton.frame = CGRect(x: closeX, y: ((h - closeSize) / 2).rounded(), width: closeSize, height: closeSize)
+
+        let textX = barX + barW + dp(8)
+        let textW = max(0, cancelButton.frame.minX - textX - dp(4))
+        let titleH = ceil(titleLabel.font.lineHeight)
+        let hasExcerpt = !(excerptLabel.text ?? "").isEmpty
+        if hasExcerpt {
+            let excerptH = ceil(excerptLabel.font.lineHeight)
+            let gap = dp(2)
+            let totalH = titleH + gap + excerptH
+            let top = ((h - totalH) / 2).rounded()
+            titleLabel.frame = CGRect(x: textX, y: top, width: textW, height: titleH)
+            excerptLabel.isHidden = false
+            excerptLabel.frame = CGRect(x: textX, y: top + titleH + gap, width: textW, height: excerptH)
+        } else {
+            titleLabel.frame = CGRect(x: textX, y: ((h - titleH) / 2).rounded(), width: textW, height: titleH)
+            excerptLabel.isHidden = true
+            excerptLabel.frame = .zero
+        }
+        PointerEffects.outlineDidLayout(cancelButton)
     }
 }

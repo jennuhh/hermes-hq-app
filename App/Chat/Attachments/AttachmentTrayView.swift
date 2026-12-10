@@ -17,77 +17,49 @@ import UIKit
 
 final class AttachmentTrayView: UIView {
     static let tileHeight: CGFloat = MacIdiom.pt(64)
-    /// Room above the tiles for the remove buttons: the ✕ sits 6 pt outside the tile's corner and its 44 pt target
-    /// reaches 17 pt above the tile, all of it inside the tray (which clips, so it stays opaque over the transcript).
-    static let topRoom: CGFloat = MacIdiom.pt(17)
-    /// Space between the band and the composer row.
-    static let gapBelow: CGFloat = MacIdiom.pt(8)
-    /// [glass-phone] The glass card's padding around the tiles (iOS look); its corners are the file tile's 14 pt plus
-    /// this, concentric with the tiles.
-    static let glassPad: CGFloat = MacIdiom.pt(10)
-    static var glassRadius: CGFloat { 14 + glassPad }
-    /// The tray's height: the glass card's padding sits under the tiles in the iOS look; the look's strip has none.
-    @MainActor static var height: CGFloat { topRoom + tileHeight + (ComposerView.oneBox ? 0 : glassPad) + gapBelow }
+    /// The tray's height inside the composer bubble: just the tile row itself; the bubble provides surrounding padding.
+    @MainActor static var height: CGFloat { tileHeight }
 
     weak var delegate: AttachmentTrayDelegate?
-    /// Where the first tile starts (the field's leading edge).
-    var leadingInset: CGFloat = 26 { didSet { if leadingInset != oldValue { setNeedsLayout() } } }
+    /// Horizontal inset from the bubble's edges to the first and last tiles (set by `ComposerView`).
+    var inlineSideInset: CGFloat = 10 { didSet { if abs(inlineSideInset - oldValue) > 0.25 { setNeedsLayout() } } }
+    /// Concentric corner radius applied to tiles inside the composer bubble (set by `ComposerView`).
+    var tileCornerRadius: CGFloat = 14 {
+        didSet {
+            guard abs(tileCornerRadius - oldValue) > 0.25 else { return }
+            for tile in tiles.values { tile.tileCornerRadius = tileCornerRadius }
+        }
+    }
+    /// Kept for callers that sync with the field's leading edge.
+    var leadingInset: CGFloat = 26
 
-    /// The look changed (the tray's height with it): the owner sets the composer's room for it again.
+    /// Kept for callers observing look changes.
     var onLookChange: (() -> Void)?
 
-    /// [glass-phone] The band: a glass card off the Desktop Look, the page-colour strip in it (`applyLook`).
-    private let panel = UIVisualEffectView()
     private let scroll = UIScrollView()
     private var tiles: [String: TrayTileView] = [:]
     private var order: [String] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        DesktopLayout.keepOwnLook(panel)
-        addSubview(panel)
+        backgroundColor = .clear
         scroll.showsHorizontalScrollIndicator = false
         scroll.alwaysBounceHorizontal = true
-        // A tile scrolled past the card's side is cut at the card's rounded edge, never drawn over the transcript.
         scroll.clipsToBounds = true
+        scroll.backgroundColor = .clear
         scroll.accessibilityIdentifier = "composer.tray"
-        panel.contentView.addSubview(scroll)
+        addSubview(scroll)
         clipsToBounds = true
-        applyLook()
         registerForTraitChanges([ThemeGenerationTrait.self]) { (tray: AttachmentTrayView, _) in
-            let was = tray.desktop
-            tray.applyLook()
-            if was != tray.desktop { tray.onLookChange?() }
+            tray.setNeedsLayout()
+            tray.onLookChange?()
         }
     }
 
-    private var desktop = false
-
-    /// Glass (untinted, not interactive: the tiles are the controls), or the Desktop Look's opaque strip.
-    private func applyLook() {
-        desktop = ComposerView.oneBox   // [mac] the opaque strip over the Mac's box, not glass
-        if desktop {
-            if panel.effect != nil { panel.effect = nil }
-            // [refine 2026-12-08] Owner: "full width backgrounds behind bubbles that pop up that shouldn't have any
-            // background at all much less take up the full width of the chat". On the Mac the tiles stand above the
-            // box with no band behind them: each tile is opaque already (its own page-coloured card), which is what
-            // keeps the transcript from reading through it. The iPhone's Desktop text box keeps its strip.
-            panel.backgroundColor = DeviceWord.isMac ? nil : ChatPalette.page
-            panel.cornerConfiguration = .corners(radius: .fixed(0))
-            scroll.cornerConfiguration = .corners(radius: .fixed(0))
-        } else {
-            if !(panel.effect is UIGlassEffect) { panel.effect = UIGlassEffect(style: .regular) }
-            panel.backgroundColor = nil
-            panel.cornerConfiguration = .corners(radius: .fixed(Self.glassRadius))
-            scroll.cornerConfiguration = .corners(radius: .fixed(Self.glassRadius))
-        }
-        setNeedsLayout()
-    }
-
-    /// The band's frame in the tray (tests).
-    var panelFrame: CGRect { panel.frame }
-    /// Whether the band is glass now (tests).
-    var isGlass: Bool { panel.effect is UIGlassEffect }
+    /// The scroll container's frame in the tray (tests).
+    var panelFrame: CGRect { scroll.frame }
+    /// Whether the tray renders its own separate glass card (false: it lives inside the composer bubble).
+    var isGlass: Bool { false }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -113,6 +85,7 @@ final class AttachmentTrayView: UIView {
             } else {
                 let tile = TrayTileView()
                 tile.delegate = delegate
+                tile.tileCornerRadius = tileCornerRadius
                 tile.update(a, staging: staging)
                 tiles[a.id] = tile
                 scroll.addSubview(tile)
@@ -142,7 +115,7 @@ final class AttachmentTrayView: UIView {
     /// The tiles on screen, in window coordinates (nil when none): where a send with attachments lifts from.
     func liftBox() -> CGRect? {
         guard window != nil, !order.isEmpty, bounds.height > 0 else { return nil }
-        let visible = panel.convert(panel.bounds, to: nil)
+        let visible = scroll.convert(scroll.bounds, to: nil)
         var box = CGRect.null
         for id in order {
             guard let tile = tiles[id] else { continue }
@@ -154,42 +127,14 @@ final class AttachmentTrayView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if desktop {
-            panel.frame = bounds
-        } else {
-            // On the composer row's edges (26 pt resting, 8 pt over the keys), as the queue card above it.
-            let side = (superview as? ComposerView)?.currentSideInset ?? ChatMetrics.composerSideDown
-            panel.frame = CGRect(x: side, y: Self.topRoom - Self.glassPad, width: max(0, bounds.width - 2 * side),
-                                 height: Self.tileHeight + 2 * Self.glassPad)
-        }
-        scroll.frame = panel.bounds
+        scroll.frame = bounds
         layoutTiles(placing: [])
     }
 
     private func layoutTiles(placing: [TrayTileView]) {
-        // The first tile lines up with the field while the tiles fit beside it; when they don't, the tray starts at the
-        // screen's side margin (where ☰ sits) and only scrolls once even that is too narrow (verify round 1: a scrolled
-        // tray left its first tile at 67 pt, lined up with nothing, or cut at the screen's edge at accessibility sizes).
-        // [glass-phone] Inside the glass card the margin is the card's padding, and the field's edge is measured from
-        // the card's.
-        var margin = desktop ? ChatMetrics.composerSideDown : Self.glassPad
-        var lineUp = leadingInset - panel.frame.minX
-        /// The room kept past the last tile (the scroll to the newest one must not push the first one off).
-        var trailing = margin
-        // [Mac UI check 2026-11-13] V35: over the look's one box the tiles start at the box's own leading edge; lined up
-        // with the field (after ☰ and +) they sat off the box's edge, belonging to neither. The box's edge is measured in
-        // the panel's own space, and the first tile's hairline sits just inside it, never on the scroll's clipped edge.
-        if desktop, let composer = superview as? ComposerView {
-            let edge = composer.convert(CGPoint(x: composer.currentSideInset - composer.boxOutset, y: 0), to: panel).x
-            lineUp = max(2, edge.rounded() + 1)
-            margin = lineUp
-            trailing = max(trailing, lineUp)
-        }
-        let width = panel.bounds.width
-        let tilesWidth = order.compactMap { tiles[$0]?.preferredWidth }.reduce(0) { $0 + $1 + 8 } - 8
-        var x = max(lineUp, margin)
-        if x > margin, x + tilesWidth + margin > width { x = margin }
-        let y = desktop ? Self.topRoom : Self.glassPad
+        let margin = inlineSideInset
+        var x = margin
+        let y = max(0, ((bounds.height - Self.tileHeight) / 2).rounded())
         for id in order {
             guard let tile = tiles[id] else { continue }
             let w = tile.preferredWidth
@@ -202,10 +147,7 @@ final class AttachmentTrayView: UIView {
             }
             x += w + 8
         }
-        // Integration: the end keeps the screen's side margin, not the field's leading edge (with ☰ and + before the
-        // field that was 118 pt of empty room, and the scroll to the newest tile cut the first one at the left edge).
-        scroll.contentSize = CGSize(width: x - 8 + trailing, height: panel.bounds.height)
-        // All of it fits: nothing is scrolled, so the first tile is never cut at the strip's leading edge.
+        scroll.contentSize = CGSize(width: max(bounds.width, x - 8 + margin), height: bounds.height)
         if scroll.contentSize.width <= scroll.bounds.width + 0.5, scroll.contentOffset.x != 0 { scroll.contentOffset.x = 0 }
     }
 }
@@ -214,6 +156,7 @@ final class AttachmentTrayView: UIView {
 final class TrayTileView: UIView {
     weak var delegate: AttachmentTrayDelegate?
     var index = 0 { didSet { identify() } }
+    var tileCornerRadius: CGFloat = 14 { didSet { card.layer.cornerRadius = tileCornerRadius } }
 
     private(set) var attachment: DraftAttachment?
     private let card = UIView()
@@ -293,11 +236,13 @@ final class TrayTileView: UIView {
             return PointerEffects.Outline(rect: box, radius: self.card.layer.cornerRadius, strong: false, overlay: true)
         }
         addSubview(tapControl)
-        let x = UIImage(systemName: "xmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(22), weight: .regular)
-            .applying(UIImage.SymbolConfiguration(hierarchicalColor: ChatPalette.label2)))
+        let x = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(10), weight: .bold))
         removeButton.setImage(x, for: .normal)
+        removeButton.tintColor = .white
         removeButton.addTarget(self, action: #selector(removeTapped), for: .touchUpInside)
-        removeDisc.backgroundColor = ChatPalette.page
+        removeDisc.backgroundColor = UIColor(white: 0, alpha: 0.68)
+        removeDisc.layer.borderWidth = HQShape.line(0.5)
+        removeDisc.layer.borderColor = UIColor.white.withAlphaComponent(HQAlpha.borderStrong).cgColor
         removeDisc.isUserInteractionEnabled = false
         removeButton.insertSubview(removeDisc, at: 0)
         PointerEffects.outline(removeButton) { [weak self] in
@@ -333,9 +278,8 @@ final class TrayTileView: UIView {
         return min(240, max(160, 12 + 40 + 10 + max(nameW + Self.nameTrailing - dp(12), detailW) + 12))
     }
 
-    /// [Mac full pass 2026-11-14] Room after the name: on the Mac's one box the ✕ sits inside the tile's top corner
-    /// (22 pt, 4 pt in), over the name's line, and covered its last letters ("example.com/pos").
-    private static var nameTrailing: CGFloat { ComposerView.oneBox ? 22 + 4 + 6 : 12 }
+    /// Room after the name for the tucked-in ✕ badge at the tile's top-trailing corner (20 pt, 4 pt in).
+    private static var nameTrailing: CGFloat { dp(20) + dp(4) + dp(6) }
 
     private var detailText: String {
         guard let a = attachment else { return "" }
@@ -350,7 +294,7 @@ final class TrayTileView: UIView {
         let firstTime = attachment?.id != a.id
         attachment = a
         let isPhoto = a.kind == .image
-        card.layer.cornerRadius = isPhoto ? 10 : 14
+        card.layer.cornerRadius = tileCornerRadius
         thumb.isHidden = !isPhoto
         iconBox.isHidden = isPhoto
         name.isHidden = isPhoto
@@ -484,14 +428,16 @@ final class TrayTileView: UIView {
             ? CGRect(x: dp(4), y: bounds.height - dp(20), width: dp(16), height: dp(16))
             : CGRect(x: iconBox.frame.maxX - dp(12), y: iconBox.frame.maxY - dp(12), width: dp(16), height: dp(16))
         tapControl.frame = bounds
-        // 22 pt glyph at the top-trailing corner, offset (−6, −6) outward; a 44 pt target.
-        // [Mac UI check 2026-11-13] V35: over the Mac's one box the ✕ sits inside the tile's corner (4 pt in), where a
-        // pointer finds it; outside the corner it hung over the strip's edge.
-        let inside = ComposerView.oneBox
-        removeButton.frame = inside ? CGRect(x: bounds.width - dp(22) - dp(4) - dp(11), y: 4 - 11, width: dp(44), height: dp(44))
-            : CGRect(x: bounds.width - dp(22) + dp(6) - dp(11), y: -6 - 11, width: dp(44), height: dp(44))
-        removeDisc.frame = CGRect(x: dp(11), y: dp(11), width: dp(22), height: dp(22))
-        removeDisc.layer.cornerRadius = dp(12)
+        // Tucked inside the top-trailing corner of the tile so tiles sit flush inside the composer bubble without
+        // clipping or wasting vertical space above them; keeps a generous 36 pt hit target centered on the 20 pt badge.
+        let badge = dp(20)
+        let hit = dp(36)
+        let inset = dp(4)
+        let cx = bounds.width - inset - badge / 2
+        let cy = inset + badge / 2
+        removeButton.frame = CGRect(x: (cx - hit / 2).rounded(), y: (cy - hit / 2).rounded(), width: hit, height: hit)
+        removeDisc.frame = CGRect(x: ((hit - badge) / 2).rounded(), y: ((hit - badge) / 2).rounded(), width: badge, height: badge)
+        removeDisc.layer.cornerRadius = badge / 2
         removeButton.sendSubviewToBack(removeDisc)
         PointerEffects.outlineDidLayout(tapControl)
         PointerEffects.outlineDidLayout(removeButton)

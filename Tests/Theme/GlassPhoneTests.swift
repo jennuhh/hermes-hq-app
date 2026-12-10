@@ -89,31 +89,28 @@ private let prompt = ClarifyPrompt(id: "p", questions: [
         }
     }
 
-    @Test func theTrayIsAGlassCardOffTheLookAndTheStripInIt() {
+    @Test func theTrayLivesInsideTheComposerBubbleAcrossLooks() {
         ThemeTable.$testSet.withValue(set(look: false)) {
             let tray = AttachmentTrayView()
             let window = host(tray)
-            tray.frame = CGRect(x: 0, y: 400, width: 402, height: AttachmentTrayView.height)
+            tray.frame = CGRect(x: 0, y: 400, width: 350, height: AttachmentTrayView.height)
             tray.layoutIfNeeded()
-            #expect(tray.isGlass)
-            #expect(AttachmentTrayView.height == AttachmentTrayView.topRoom + AttachmentTrayView.tileHeight
-                    + AttachmentTrayView.glassPad + AttachmentTrayView.gapBelow)
-            #expect(tray.panelFrame.minY == AttachmentTrayView.topRoom - AttachmentTrayView.glassPad)
-            #expect(tray.panelFrame.height == AttachmentTrayView.tileHeight + 2 * AttachmentTrayView.glassPad)
+            #expect(!tray.isGlass, "inline tray shares the composer bubble instead of drawing a second glass slab")
+            #expect(AttachmentTrayView.height == AttachmentTrayView.tileHeight)
+            #expect(tray.panelFrame == tray.bounds)
             var changed = 0
             tray.onLookChange = { changed += 1 }
             ThemeTable.$testSet.withValue(set(look: true)) {
                 bump(window)
                 tray.layoutIfNeeded()
                 #expect(!tray.isGlass)
-                #expect(tray.panelFrame == tray.bounds, "the look's strip fills the band, as before")
-                #expect(changed == 1, "the composer is told to resize the tray")
+                #expect(tray.panelFrame == tray.bounds)
+                #expect(changed == 1)
             }
-            // [desktop-composer] The look's default text box is the glass bar: its tray stays a glass card.
             ThemeTable.$testSet.withValue(set(look: true, composer: .glass)) {
                 bump(window)
                 tray.layoutIfNeeded()
-                #expect(tray.isGlass)
+                #expect(!tray.isGlass)
             }
         }
     }
