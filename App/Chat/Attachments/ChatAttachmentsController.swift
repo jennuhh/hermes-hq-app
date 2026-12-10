@@ -74,10 +74,11 @@ private extension AttachmentPrepareError {
         let parts = plusMenu.makeSheetParts(compact: compact)
         let modelCard = compact ? screen.menus?.composerModelCard() : nil
         let sheet = ComposerContextSheet(tiles: parts.tiles, rows: parts.rows, canAttach: canAttach,
-                                         compact: compact, modelCard: modelCard) { [weak self] provider in
+                                         compact: compact, modelCard: modelCard,
+                                         remaining: AttachmentStaging.maxPerMessage - count) { [weak self] providers in
             guard let self, self.canAttach else { return }
-            let movie = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
-            self.importSources([.library(provider, movie: movie)])
+            let remaining = AttachmentStaging.maxPerMessage - self.count
+            self.importSources(providers.prefix(remaining).map { .library($0, movie: false) })
         }
         sheet.bridge.modelCardProvider = { [weak screen] in screen?.menus?.composerModelCard() }
         sheet.bridge.onSetEffort = { [weak screen] level in

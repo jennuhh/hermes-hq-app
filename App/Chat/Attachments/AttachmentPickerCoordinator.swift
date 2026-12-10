@@ -36,6 +36,7 @@ import UniformTypeIdentifiers
         guard remaining > 0 else { onError?(AttachmentPrepareError.limitReached.errorDescription ?? ""); return }
         var config = PHPickerConfiguration()
         config.selectionLimit = min(AttachmentStaging.maxPerPick, remaining)
+        config.selection = .ordered
         config.filter = .any(of: [.images, .videos])
         config.preferredAssetRepresentationMode = .current
         let picker = PHPickerViewController(configuration: config)

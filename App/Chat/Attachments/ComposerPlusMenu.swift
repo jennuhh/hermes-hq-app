@@ -335,11 +335,13 @@ struct ComposerModelCard: Equatable {
 
     init(tiles: [UIMenuElement], rows: [UIMenuElement], canAttach: Bool,
          compact: Bool = ComposerStyle.isCompact, modelCard: ComposerModelCard? = nil,
-         onPhoto: @escaping (NSItemProvider) -> Void) {
+         remaining: Int = AttachmentStaging.maxPerPick,
+         onPhoto: @escaping ([NSItemProvider]) -> Void) {
         let bridge = Bridge()
         bridge.setInitialModelCard(modelCard)
         self.bridge = bridge
-        super.init(rootView: Content(tiles: tiles, rows: rows, canAttach: canAttach, compact: compact, bridge: bridge, onPhoto: onPhoto))
+        super.init(rootView: Content(tiles: tiles, rows: rows, canAttach: canAttach, compact: compact, bridge: bridge, onPhoto: onPhoto,
+                                    selection: PhotoSelection(remaining: remaining)))
         bridge.controller = self
         modalPresentationStyle = .pageSheet
         if let sheet = sheetPresentationController {
@@ -470,7 +472,20 @@ struct ComposerModelCard: Equatable {
             Haptics.play(.selection)
             onAllModels?()
         }
-        /// The sheet sizes to its content (up to the large detent), so nothing sits under its bottom edge.
+        @ObservationIgnored private(set) var contentHeight: CGFloat = 0
+        @ObservationIgnored private(set) var attachmentHeight: CGFloat = 0
+
+        func fitContent(_ height: CGFloat) {
+            contentHeight = height
+            fit(contentHeight + attachmentHeight)
+        }
+
+        func fitAttachment(_ height: CGFloat) {
+            attachmentHeight = height
+            fit(contentHeight + attachmentHeight)
+        }
+
+        /// Include the bottom accessory in the detent; when capped, the content scrolls above it.
         func fit(_ height: CGFloat) {
             guard height > 0 else { return }
             fittedHeight = height
@@ -497,8 +512,8 @@ struct ComposerModelCard: Equatable {
                 control.sendActions(for: .touchUpInside)
             }
         }
-        func select(_ provider: NSItemProvider, callback: @escaping (NSItemProvider) -> Void) {
-            controller?.dismiss(animated: true) { callback(provider) }
+        func select(_ providers: [NSItemProvider], callback: @escaping ([NSItemProvider]) -> Void) {
+            (controller?.navigationController ?? controller)?.dismiss(animated: true) { callback(providers) }
         }
         func close() { (controller?.navigationController ?? controller)?.dismiss(animated: true) }
     }
@@ -509,8 +524,24 @@ struct ComposerModelCard: Equatable {
         let canAttach: Bool
         let compact: Bool
         let bridge: Bridge
-        let onPhoto: (NSItemProvider) -> Void
+        let onPhoto: ([NSItemProvider]) -> Void
+        @State var selection: PhotoSelection
+        @State private var selectedProviders: [NSItemProvider] = []
+        @State private var attaching = false
         @State private var submenu: UIMenu?
+
+        init(tiles: [UIMenuElement], rows: [UIMenuElement], canAttach: Bool, compact: Bool,
+             bridge: Bridge, onPhoto: @escaping ([NSItemProvider]) -> Void,
+             selection: PhotoSelection, selectedProviders: [NSItemProvider] = []) {
+            self.tiles = tiles
+            self.rows = rows
+            self.canAttach = canAttach
+            self.compact = compact
+            self.bridge = bridge
+            self.onPhoto = onPhoto
+            _selection = State(initialValue: selection)
+            _selectedProviders = State(initialValue: selectedProviders)
+        }
 
         /// The tiles' and the card's fill and thin edge: the sheets' frosted card (`HQPalette.sheetCard`, `glassEdge`), as
         /// Commands' rows ([popup-consistency] owner 2026-11-19: every pop-up the lighter grey glass of Commands).
@@ -530,7 +561,32 @@ struct ComposerModelCard: Equatable {
             return find(tiles)
         }
 
+        static func usesScrollingConfirmation(for idiom: UIUserInterfaceIdiom) -> Bool { idiom == .phone }
+
         var body: some View {
+            Group {
+                if Self.usesScrollingConfirmation(for: UIDevice.current.userInterfaceIdiom) {
+                    VStack(spacing: 0) {
+                        ScrollView {
+                            sheetContent
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        attachmentConfirmation
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bridge.fitAttachment($0) }
+                    }
+                    .frame(maxHeight: .infinity, alignment: .top)
+                } else {
+                    // Preserve the existing iPad sheet; Mac continues to use its native menu.
+                    sheetContent
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .overlay(alignment: .bottom) { attachmentConfirmation }
+                }
+            }
+            .clipped()
+            .hqGlassSheetPage()
+        }
+
+        private var sheetContent: some View {
             VStack(spacing: dp(14)) {
                 header.padding(.bottom, dp(2))
                 if let submenu {
@@ -538,7 +594,13 @@ struct ComposerModelCard: Equatable {
                 } else {
                     if let photos {
                         if canAttach {
-                            ComposerRecentPhotosView { provider in bridge.select(provider, callback: onPhoto) }
+                            ComposerRecentPhotosView(limit: selection.limit) { identifiers, providers in
+                                withAnimation(HQMotion.reduced ? nil : .snappy) {
+                                    selection.reconcile(identifiers)
+                                    selectedProviders = providers
+                                }
+                                Haptics.play(.selection)
+                            }
                                 .frame(height: dp(148))
                                 .clipShape(RoundedRectangle(cornerRadius: dp(28), style: .continuous))
                                 .accessibilityIdentifier("composer.plus.recentPhotos")
@@ -564,9 +626,41 @@ struct ComposerModelCard: Equatable {
             .padding(.top, SheetCloseDisc.inset)
             .padding(.bottom, dp(20))
             .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bridge.fit($0) }
-            .frame(maxHeight: .infinity, alignment: .top)
-            .hqGlassSheetPage()   // [glass-audit] the fitted (half-height) sheet sits on the app's glass
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bridge.fitContent($0) }
+        }
+
+        /// A layout sibling, never an overlay: its full measured height reduces the scroll viewport.
+        private var attachmentConfirmation: some View {
+            VStack(spacing: 0) {
+                if !selectedProviders.isEmpty {
+                    VStack(spacing: dp(6)) {
+                        if selection.identifiers.count == selection.limit {
+                            Text("Up to \(selection.limit) photos at a time")
+                                .font(Font(HQFont.style(.footnote)))
+                                .foregroundStyle(Color.hqMuted)
+                        }
+                        Button {
+                            guard !attaching else { return }
+                            attaching = true
+                            bridge.select(selectedProviders, callback: onPhoto)
+                        } label: {
+                            Text(selection.buttonTitle)
+                                .font(Font(HQFont.style(.headline)))
+                                .frame(maxWidth: .infinity, minHeight: dp(44))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.capsule)
+                        .disabled(attaching)
+                        .accessibilityLabel(selection.buttonTitle)
+                        .accessibilityIdentifier("composer.plus.attachPhotos")
+                    }
+                    .padding(.horizontal, SheetCloseDisc.inset)
+                    .padding(.vertical, dp(12))
+                    .background { Color(uiColor: HQPalette.sheetCard).ignoresSafeArea(edges: .bottom) }
+                    .transition(HQMotion.reduced ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
 
         /// [compact-composer] Model card at the foot of the + sheet: header row pairs the bot face, model name (and

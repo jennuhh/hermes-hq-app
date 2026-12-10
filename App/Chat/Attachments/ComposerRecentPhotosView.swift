@@ -1,51 +1,52 @@
 import SwiftUI
 @preconcurrency import PhotosUI
 
-/// An out-of-process, single-row Photos picker. Only selected item providers leave the picker;
-/// embedding it does not require Photos library authorization.
+/// An out-of-process, single-row Photos picker. The system owns the numbered selection
+/// badges and VoiceOver selection announcements, without requesting library authorization.
 struct ComposerRecentPhotosView: UIViewControllerRepresentable {
-    let onSelect: (NSItemProvider) -> Void
+    let limit: Int
+    let onSelectionChange: ([String], [NSItemProvider]) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(onSelect: onSelect) }
+    func makeCoordinator() -> Coordinator { Coordinator(limit: limit, onSelectionChange: onSelectionChange) }
 
     func makeUIViewController(context: Context) -> PHPickerViewController {
-        // Specifying the library supplies identifiers for tracking selection changes, without
-        // requesting library access or fetching assets ourselves.
-        var configuration = PHPickerConfiguration(photoLibrary: .shared())
-        configuration.mode = .compact
-        configuration.selection = .continuousAndOrdered
-        configuration.selectionLimit = 0
-        configuration.filter = .any(of: [.images, .videos])
-        configuration.preferredAssetRepresentationMode = .current
-        configuration.edgesWithoutContentMargins = .all
-        configuration.disabledCapabilities = [.search, .collectionNavigation, .stagingArea, .selectionActions]
-        let picker = PHPickerViewController(configuration: configuration)
+        let picker = PHPickerViewController(configuration: Self.configuration(limit: limit))
         picker.delegate = context.coordinator
         return picker
     }
 
+    static func configuration(limit: Int) -> PHPickerConfiguration {
+        // Specifying the library supplies identifiers without fetching assets ourselves.
+        var configuration = PHPickerConfiguration(photoLibrary: .shared())
+        configuration.mode = .compact
+        configuration.selection = .continuousAndOrdered
+        configuration.selectionLimit = max(1, limit) // zero means unlimited, not disabled
+        configuration.filter = .images
+        configuration.preferredAssetRepresentationMode = .current
+        configuration.edgesWithoutContentMargins = .all
+        configuration.disabledCapabilities = [.search, .collectionNavigation, .stagingArea, .selectionActions]
+        return configuration
+    }
+
     func updateUIViewController(_ picker: PHPickerViewController, context: Context) {
-        context.coordinator.onSelect = onSelect
+        context.coordinator.onSelectionChange = onSelectionChange
     }
 
     @MainActor final class Coordinator: NSObject, PHPickerViewControllerDelegate {
-        var onSelect: (NSItemProvider) -> Void
-        private var selectedIdentifiers: Set<String> = []
+        var onSelectionChange: ([String], [NSItemProvider]) -> Void
+        private var selection: PhotoSelection
 
-        init(onSelect: @escaping (NSItemProvider) -> Void) {
-            self.onSelect = onSelect
+        init(limit: Int, onSelectionChange: @escaping ([String], [NSItemProvider]) -> Void) {
+            selection = PhotoSelection(remaining: limit)
+            self.onSelectionChange = onSelectionChange
         }
 
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-            // Continuous callbacks contain the whole selection, not just the latest tap.
-            // Remember identifiers so unchanged items are not imported again; removing and
-            // reselecting an item is a new selection.
-            let previous = selectedIdentifiers
-            selectedIdentifiers = Set(results.compactMap(\.assetIdentifier))
-            for result in results {
-                guard let identifier = result.assetIdentifier, !previous.contains(identifier) else { continue }
-                onSelect(result.itemProvider)
+            selection.reconcile(results.compactMap(\.assetIdentifier))
+            let providers = selection.identifiers.compactMap { identifier in
+                results.first { $0.assetIdentifier == identifier }?.itemProvider
             }
+            onSelectionChange(selection.identifiers, providers)
         }
     }
 }
