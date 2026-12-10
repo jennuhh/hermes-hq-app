@@ -441,8 +441,10 @@ nonisolated private struct BlockBuilder {
             ctx.bold = true
             let text = inlineText(h.children, ctx)
             if text.length == 0 { return }
-            // Optical heading tracking: gentle tightening so headings breathe cleanly across iOS, iPad, and Mac.
-            let trackingFactor: CGFloat = level == 1 ? -0.005 : level == 2 ? -0.002 : 0
+            // Optical heading tracking: tighter display tracking on bold Native Look headings; gentler in Desktop Look.
+            let trackingFactor: CGFloat = ThemeTable.desktopLook
+                ? (level == 1 ? -0.005 : level == 2 ? -0.002 : 0)
+                : (level == 1 ? -0.015 : level == 2 ? -0.012 : -0.008)
             if trackingFactor != 0 {
                 text.addAttribute(.kern, value: font.pointSize * trackingFactor, range: NSRange(location: 0, length: text.length))
             }
@@ -606,7 +608,9 @@ nonisolated private struct BlockBuilder {
                     // the app's 23 pt line and 4 pt gap made 27.
                     let itemGap: CGFloat = ThemeTable.portalFillsColumn
                         ? PortalTranscript.listPitchGap(bodySize: style.body.pointSize, lineHeight: style.bodyLineHeight)
-                        : max(2, (style.paragraphGap * (depth == 0 ? 0.4 : 0.25)).rounded())
+                        : ThemeTable.desktopLook
+                            ? max(2, (style.paragraphGap * (depth == 0 ? 0.4 : 0.25)).rounded())
+                            : max(3, (style.paragraphGap * (depth == 0 ? 0.5 : 0.3)).rounded())
                     let gap: CGFloat = (first && firstPara) ? gapBefore(depth == 0 ? style.paragraphGap : 4) : itemGap
                     if firstPara {
                         let line = NSMutableAttributedString(string: marker + "\t", attributes: [
@@ -1016,14 +1020,16 @@ nonisolated private struct BlockBuilder {
             let pad = "\u{202F}"
             var padAttrs = attrs
             if ThemeTable.portalDesktop {
-                // [portal] The desktop's chip (`PortalTranscript.chipPad`): each pad is tightened to 4 px of the
-                // code's size, where a monospaced space's whole advance left a gap before the next full stop. A
-                // reply's takes the code card's fill and the desktop's own ink.
+                // [portal] A reply's inline code takes the code card's fill and the desktop's own ink.
                 if theme.variant == 0 {
                     attrs[.backgroundColor] = ChatPalette.codeFill
                     if linked.link == nil { attrs[.foregroundColor] = ChatPalette.portalInlineCode }
                     padAttrs = attrs
                 }
+            }
+            if ThemeTable.portalDesktop || !ThemeTable.desktopLook {
+                // Tighten each monospaced narrow no-break space to a compact proportional chip pad (~4–5 pt) instead
+                // of a full monospace character width, preventing bloated pills and stranded trailing punctuation.
                 let advance = ceil((pad as NSString).size(withAttributes: [.font: codeFont]).width * 100) / 100
                 padAttrs[.kern] = PortalTranscript.chipKern(advance: advance, codeSize: codeFont.pointSize)
             }
@@ -1147,8 +1153,8 @@ nonisolated private struct BlockBuilder {
         } else {
             // A set font (headings, table cells) still takes bold and italic from the markup.
             let weight = (font.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any])?[.weight] as? CGFloat ?? 0
-            // [type] Calm emphasis: matches `ChatStyle.bodyBold` (medium on Mac, semibold on iOS).
-            let targetWeight: UIFont.Weight = DeviceWord.isMac ? .medium : .semibold
+            // Emphasis matches `ChatStyle.bodyBold` (bold in Native Look, semibold in Portal / Desktop Look).
+            let targetWeight: UIFont.Weight = ThemeTable.desktopLook ? .semibold : .bold
             // [portal] Mona Sans is compared on its own axis: its regular is 500, which reads as medium by its trait.
             let lighter = HQFont.portalWeight(of: font).map { $0 < HQFont.portalWeight(targetWeight) } ?? (weight < targetWeight.rawValue)
             if ctx.bold && lighter { font = ChatStyle.weighted(font, targetWeight) }

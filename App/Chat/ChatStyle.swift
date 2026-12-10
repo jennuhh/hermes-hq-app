@@ -127,11 +127,23 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         }
         let uiBody = font(.body)
         chromeBody = uiBody.pointSize
-        let body = chatFont(uiBody)
+        let nativeChat = !ThemeTable.desktopLook
+        let baseBody = chatFont(uiBody)
+        let body: UIFont
+        if nativeChat {
+            // Larger, lighter-weight chat prose in Native Look (18 pt on iOS/iPad, 16 pt on Mac at default scale),
+            // scaling with Dynamic Type and UI Scale; Accessibility Bold Text and monospaced skins keep their weight.
+            let scale: CGFloat = DeviceWord.isMac ? (16.0 / 15.0) : (18.0 / 17.0)
+            let size = MacTypeSteps.whole((baseBody.pointSize * scale * 2).rounded() / 2)
+            let usesLight = !sansBold && !HQAccessibility.systemBoldsFonts && !ThemeTable.current.state.skin.usesMonospacedUI
+            body = usesLight ? HQFont.face(ofSize: size, weight: .light) : baseBody.withSize(size)
+        } else {
+            body = baseBody
+        }
         self.body = body
-        // [type] Emphasis is semibold everywhere; Bold Text (`bold`) keeps heavy. [mac-polish-1209] The Mac drew it medium,
-        // only about a fifth more ink than prose, so bold words were hard to spot; now as the iPhone.
-        let emphasisWeight: UIFont.Weight = .semibold
+        // Strong bold emphasis in Native Look so rich formatting pops against lighter prose; Portal/Desktop Look keep
+        // semibold. Bold Text (`sansBold`) keeps heavy.
+        let emphasisWeight: UIFont.Weight = nativeChat ? .bold : .semibold
         bodyBold = sansBold ? HQFont.face(ofSize: body.pointSize, weight: .heavy) : Self.weighted(body, emphasisWeight)
         bodyItalic = withTraits(body, .traitItalic)
         bodyBoldItalic = sansBold ? withTraits(bodyBold, .traitItalic) : Self.weighted(bodyItalic, emphasisWeight)
@@ -167,9 +179,11 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         // [portal] Never under the face's own line: Mona Sans is taller than the pitches tuned on the system font.
         tableLineHeight = max((cellSize * (portal ? PortalTranscript.tableLeading : 1.4)).rounded(.up),
                               portal ? table.lineHeight.rounded(.up) : 0)
-        // [type] Flatter headings across iOS, iPad, and Mac (1.18× / 1.08× / 1.0×): semibold anchors headings cleanly
-        // without dominating prose.
-        headings = [1.18, 1.08, 1.0].map { HQFont.face(ofSize: (body.pointSize * $0).rounded(), weight: ws(.semibold)) }
+        // Native Look keeps distinct bold heading hierarchy (1.25× / 1.125× / 1.0625×) over lighter prose;
+        // Portal / Desktop Look keep their flatter semibold heading steps.
+        let headingScales: [CGFloat] = nativeChat ? [1.25, 1.125, 1.0625] : [1.18, 1.08, 1.0]
+        let headingWeight: UIFont.Weight = nativeChat ? .bold : .semibold
+        headings = headingScales.map { HQFont.face(ofSize: (body.pointSize * $0).rounded(), weight: ws(headingWeight)) }
         time = capped(.caption2, 20, tabular: true)
         timeBold = capped(.caption2, 20, weight: .semibold)
         timeLineHeight = max((time.pointSize * 1.15).rounded(.up), portal ? time.lineHeight.rounded(.up) : 0)   // [portal] as the table's
@@ -184,10 +198,8 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         errorTitle = font(.headline)
         errorBody = font(.subheadline)
         paragraphGap = (11.2 * body.pointSize / 17).rounded()
-        // [type] 1.25 em (21 pt at Large, 19 on the Mac; was the web's 1.625 em, 28 pt): on the iPhone the wider
-        // indent pushed a short item's last word onto a line of its own. A marker wider than this ("10.") still
-        // widens its own list.
-        listIndent = (1.25 * body.pointSize).rounded()
+        // Native Look uses a clearer 1.45 em list indent; Portal / Desktop Look keep their tighter indent.
+        listIndent = ((nativeChat ? 1.45 : 1.25) * body.pointSize).rounded()
     }
 
     /// Footnote-scaled copy for Markdown inside an extension slash command's output row (spec 1x §8.4): prose, bold,

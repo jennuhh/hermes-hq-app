@@ -149,6 +149,36 @@ struct MarkdownRendererTests {
         #expect((h?.pointSize ?? 0) > style.body.pointSize)
     }
 
+    @Test func nativeLookTypographyKeepsLighterLargerProseAndRichHierarchy() throws {
+        func weight(_ font: UIFont) -> CGFloat {
+            let traits = font.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any]
+            return (traits?[.weight] as? CGFloat) ?? 0
+        }
+        try ThemeTable.$testSet.withValue(ThemeResolver.resolve(.default)) {
+            let s = ChatStyle.make(category: .large, bold: false)
+            #expect(s.body.pointSize > s.chromeBody)
+            #expect(weight(s.body) < UIFont.Weight.regular.rawValue)
+            #expect(weight(s.bodyBold) >= UIFont.Weight.bold.rawValue)
+            #expect(s.headings[0].pointSize > s.headings[1].pointSize)
+            #expect(s.headings[1].pointSize > s.headings[2].pointSize)
+            #expect(s.headings[2].pointSize > s.body.pointSize)
+            #expect(weight(s.headings[0]) >= UIFont.Weight.bold.rawValue)
+
+            let rendered = MarkdownRenderer.render("Visit (`sub.example.com`) today.", style: s)
+            guard case .text(let text)? = rendered.blocks.first else {
+                Issue.record("expected prose block")
+                return
+            }
+            let ns = text.string as NSString
+            let start = ns.range(of: "\u{202F}").location
+            let end = ns.range(of: "\u{202F}", options: .backwards).location
+            try #require(start != NSNotFound && end > start)
+            let leadKern = try #require(text.attribute(.kern, at: start, effectiveRange: nil) as? CGFloat)
+            let trailKern = try #require(text.attribute(.kern, at: end, effectiveRange: nil) as? CGFloat)
+            #expect(leadKern < 0 && trailKern < 0, "inline code pads tighten in Native Look")
+        }
+    }
+
     @Test func thematicBreakIsSpace() {
         let r = MarkdownRenderer.render("a\n\n---\n\nb", style: style)
         #expect(r.blocks.count == 3)
