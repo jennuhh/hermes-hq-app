@@ -22,6 +22,9 @@ struct BotAvatar: View {
         // [working-ring] The working state only: the ring's own gate reads Working Ring, so it follows the switch live.
         let arc = faceArc && BotList.showsArc(bot, ring: true)
         HeadImage(raw: bot.head, profile: bot.id, size: size, working: bot.isWorking, moods: true)
+            // [mac-polish-1209] On the Mac the badge's ring is cut out of the face, so the row behind (chosen, hovered,
+            // the panel) shows through; a ring painted in one fixed colour read as a sticker on a chosen row.
+            .modifier(BadgeCutout(spot: DeviceWord.isMac ? badgeSpot : nil))
             .workingArc(arc, shape: arc ? WorkingArc.faceShape(raw: bot.head, profile: bot.id, size: size) : .circle,
                         lineWidth: WorkingArc.faceLine, outset: WorkingArc.faceOutset)
             .overlay(alignment: .bottomTrailing) {
@@ -34,7 +37,9 @@ struct BotAvatar: View {
                 } else if status == .waking {
                     ProgressView().controlSize(.small)
                         .frame(width: Self.badgeSize(size), height: Self.badgeSize(size))
-                        .background(Circle().fill(ring ?? Color.hqPage).padding(-dp(2)))
+                        // [mac-polish-1209] On the Mac the ring is cut out of the face (`BadgeCutout`), not painted:
+                        // this read the outer `ring`, so the spinner kept a page-coloured disc on a chosen row.
+                        .background(Circle().fill(DeviceWord.isMac ? Color.clear : (ring ?? Color.hqPage)).padding(-dp(2)))
                         .offset(x: dp(2), y: 2)
                         .accessibilityHidden(true)
                 } else if status == .needsInput {
@@ -51,6 +56,21 @@ struct BotAvatar: View {
                     }
                 }
             }
+            .environment(\.hqBadgeRing, DeviceWord.isMac ? Color.clear : ring)   // [mac-polish-1209] cut out, not painted
+    }
+
+    /// [mac-polish-1209] Where the overlay's badge sits (as the branches above choose it), for `BadgeCutout`.
+    private var badgeSpot: BadgeSpot? {
+        let status = tile ? BotList.rowStatus(bot) : .idle
+        if status == .attention && !BotList.tileShowsWorkingOverProblem(bot, status: status, ringOn: ringOn) {
+            return BadgeSpot(side: Self.badgeSize(size), x: dp(2), y: 2)
+        }
+        if status == .waking { return BadgeSpot(side: Self.badgeSize(size), x: dp(2), y: 2) }
+        if status == .needsInput { return BadgeSpot(side: Self.presenceSize(size) + 2, x: 1, y: 1) }
+        switch BotList.rowBadge(bot) {
+        case .working, .computer: return BadgeSpot(side: Self.badgeSize(size), x: dp(2), y: 2)
+        case nil: return presence && bot.unread ? BadgeSpot(side: Self.presenceSize(size), x: 1, y: 1) : nil
+        }
     }
 
     /// `clamp(14, 0.36 × head, 22)`: 20 pt on a 56 pt head.
@@ -255,6 +275,37 @@ struct ComputerBadge: View {
     }
 }
 
+/// [mac-polish-1209] A face badge's circle: its side and its offset from the face's bottom-trailing corner.
+struct BadgeSpot: Equatable {
+    var side: CGFloat
+    var x: CGFloat
+    var y: CGFloat
+}
+
+/// [mac-polish-1209] Cuts a badge's ring out of the face under it (a reverse mask), so whatever is behind the face
+/// shows round the badge: the badges' own rings were painted in one fixed colour and read as stickers on a chosen or
+/// hovered Mac row. The ring is a whole point wide. No spot: the face as it is.
+struct BadgeCutout: ViewModifier {
+    var spot: BadgeSpot?
+    func body(content: Content) -> some View {
+        if let spot {
+            let ring = MacIdiom.pt(2)
+            content.mask {
+                Rectangle()
+                    .overlay(alignment: .bottomTrailing) {
+                        Circle()
+                            .frame(width: spot.side + 2 * ring, height: spot.side + 2 * ring)
+                            .offset(x: spot.x + ring, y: spot.y + ring)
+                            .blendMode(.destinationOut)
+                    }
+                    .compositingGroup()
+            }
+        } else {
+            content
+        }
+    }
+}
+
 private struct BadgeRingKey: EnvironmentKey {
     static let defaultValue: Color? = nil
 }
@@ -320,6 +371,9 @@ struct BotRowView: View {
     private var glyph: CGFloat { DeviceWord.isMac ? MacGlyph.accessorySize : rawGlyph }
 
     private var large: Bool { typeSize.isAccessibilitySize }
+    /// [mac-polish-1209] The name's weight. On the Mac a resting row is regular and an unread or working one medium
+    /// (every row was semibold, so nothing stood out); the iPhone keeps semibold.
+    private var nameWeight: Font.Weight { DeviceWord.isMac ? (bot.unread || bot.isWorking ? .medium : .regular) : .semibold }
     /// The live mute, so VoiceOver reads a timed one's end ("Muted until 6:30 PM").
     private var muteForVoiceOver: BotMute? { muted ? BotMuteCenter.shared.mute(of: bot.id) : nil }
 
@@ -338,7 +392,7 @@ struct BotRowView: View {
                     HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                         HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                             Text(bot.name)
-                                .font(Font.hq(DesktopRows.titleStyle).weight(.semibold))
+                                .font(Font.hq(DesktopRows.titleStyle).weight(nameWeight))
                                 .foregroundStyle(Color.hqLabel)
                                 .lineLimit(1)
                             if bot.hidden {
@@ -417,7 +471,7 @@ struct BotRowView: View {
         HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
             HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                 Text(bot.name)
-                    .font(Font.hq(Density.compact ? .callout : .body).weight(.semibold))
+                    .font(Font.hq(Density.compact ? .callout : .body).weight(nameWeight))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(large ? nil : 1)
                 if bot.hidden {

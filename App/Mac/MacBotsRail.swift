@@ -34,7 +34,9 @@ enum MacBotsRail {
     /// names, 26 pt faces, 34 pt rows on the screen: 19.5 / 34 / 44 here at 77 %), and their chats the standard one
     /// (13 pt titles in 28 pt rows, what the places below use). Before: 13 pt names, and chat titles at 11.5 pt with
     /// 9.6 pt times, under the Mac's own body size. Compact keeps a step under each.
-    static var rowFace: CGFloat { ((MacSidebar.tidy ? (Density.compact ? MacSidebar.scheme.faceCompact : MacSidebar.scheme.face) : (Density.compact ? 22 : 28)) * MacSidebar.chrome).rounded() }
+    /// [mac-polish-1209] An even side, centred on the even icon column (`MacSidebar.iconColumn`): the face starts and
+    /// ends on whole pixels in both looks (an odd side left a half-strength rim on a 1x screen).
+    static var rowFace: CGFloat { ((MacSidebar.tidy ? (Density.compact ? MacSidebar.scheme.faceCompact : MacSidebar.scheme.face) : (Density.compact ? 22 : 28)) * MacSidebar.chrome / 2).rounded() * 2 }
     /// [sidebar-feel] 43.5, not 44: with the 2 pt between rows a bot row then takes 45.5 pt, which is a whole 35 px on
     /// the screen (the Mac draws this app at 77 %). At 46 pt the rows fell 35.4 px apart, so each row's face and name
     /// landed on a different part of a pixel and no two were drawn quite alike (`MacSidebar.openRowHeight`).
@@ -344,13 +346,18 @@ final class MacRailHead: UIControl {
             view = AnyView(BotAvatar(bot: bot, size: size, tile: true, faceArc: true, presence: true))
         case .room(let room):
             view = AnyView(GroupAvatar(image: room.image, faces: room.faces, size: size)
+                .modifier(BadgeCutout(spot: room.running ? BadgeSpot(side: BotAvatar.badgeSize(size), x: dp(2), y: 2)
+                                          : room.unread ? BadgeSpot(side: BotAvatar.presenceSize(size), x: 1, y: 1) : nil))
                 .overlay(alignment: .bottomTrailing) {
                     if room.running {
                         WorkingBadge(height: BotAvatar.badgeSize(size)).offset(x: dp(2), y: 2)
                     } else if room.unread {
                         PresenceDot(height: BotAvatar.presenceSize(size)).offset(x: 1, y: 1)
                     }
-                })
+                }
+                // [mac-polish-1209] The badge's ring cut out of the face (`BadgeCutout`), not painted in the panel's
+                // colour, which showed as a sticker on a chosen or hovered row.
+                .environment(\.hqBadgeRing, Color.clear))
         }
         // Mac polish #55: the badges ringed in the sidebar panel's colour, not the page's.
         return UIHostingConfiguration { view.frame(maxWidth: .infinity, maxHeight: .infinity).environment(\.hqBadgeRing, Color(uiColor: MacSidebar.panelColor)) }.hqMargins()
@@ -620,7 +627,7 @@ final class MacRailAdd: UIButton {
 
     func recolor() {
         if titled {
-            plus.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14 * MacSidebar.chrome, weight: .regular))
+            plus.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacSidebar.glyphPoints(14 * MacSidebar.chrome), weight: .regular))   // [mac-polish-1209] whole point
             plus.tintColor = HQPalette.label2
             words.font = MacSidebar.font(MacSidebar.placeSize)
             words.textColor = HQPalette.label2
@@ -628,7 +635,7 @@ final class MacRailAdd: UIButton {
             return
         }
         var config = UIButton.Configuration.plain()
-        config.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17 * MacSidebar.chrome, weight: .regular))
+        config.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacSidebar.glyphPoints(17 * MacSidebar.chrome), weight: .regular))   // [mac-polish-1209] whole point
         config.baseForegroundColor = HQPalette.label2
         configuration = config
         fill()
@@ -638,6 +645,9 @@ final class MacRailAdd: UIButton {
 /// The faint line between the rail's groups (and above its foot).
 final class MacRailLine: UIView {
     private let line = UIView()
+    /// [mac-polish-1209] A wide line's inset, the same at both ends (the faces' left edge, on a whole point): it ran
+    /// from the faces' edge to the chevrons' (18 and 20 px in), and the sidebar's foot rule (`MacSidebar`) shares it.
+    static var wideInset: CGFloat { MacSidebar.contentLeading.rounded() }
 
     /// `wide`: across the open sidebar (its rows' width, a little in), where a short centred dash read as a stray mark.
     init(wide: Bool = false) {
@@ -653,8 +663,8 @@ final class MacRailLine: UIView {
         ])
         // [sidebar-feel] Wide: from the faces' left edge to where the chevrons end, the lines the headings keep.
         NSLayoutConstraint.activate(wide
-            ? [line.leadingAnchor.constraint(equalTo: leadingAnchor, constant: MacSidebar.contentLeading),
-               line.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -MacSidebar.edgeInset)]
+            ? [line.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.wideInset),
+               line.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.wideInset)]   // [mac-polish-1209] symmetric
             : [line.centerXAnchor.constraint(equalTo: centerXAnchor),
                line.widthAnchor.constraint(equalToConstant: (28 * MacSidebar.chrome).rounded())])
     }
@@ -1046,7 +1056,7 @@ private struct MacSidebarChatContent: View {
                     Image(systemName: "pin.fill").font(Font(MacSidebar.font(MacSidebar.tidy ? 12 : 10.5) as CTFont)).foregroundStyle(Color.hqLabel3)
                 }
                 Text(SessionRowView.title(session))   // [Mac AAA 2026-11-16] never a blank title
-                    .font(Font(MacSidebar.font(MacSidebarChat.titleSize, weight: session.unread ? .semibold : .regular) as CTFont))
+                    .font(Font(MacSidebar.font(MacSidebarChat.titleSize, weight: session.unread ? .medium : .regular) as CTFont))   // [mac-polish-1209] unread medium, not semibold
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)

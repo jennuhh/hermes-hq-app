@@ -69,6 +69,26 @@ nonisolated enum HQShape {
         #endif
     }
 
+    /// [mac-polish-1209] A one-pixel horizontal rule centred on `y` (in its own view's points). On the Mac its top is
+    /// snapped to a whole screen pixel of that view, so it draws as one sharp row: placed at `y - pixel / 2` it
+    /// straddled two rows at half strength on a 1x screen (table and list row lines). iPhone and iPad: unchanged.
+    /// `view`: the view whose coordinates `y` is in. Given, the top snaps through the window's coordinates (as the
+    /// message box does, `pixelNudge`), so a view whose own origin sits between pixels still gets one sharp row;
+    /// without it, its own coordinates.
+    @MainActor static func rule(x: CGFloat, y: CGFloat, width: CGFloat, scale: CGFloat, in view: UIView? = nil) -> CGRect {
+        let hairline = pixel(scale)
+        var top = y - hairline / 2
+        #if targetEnvironment(macCatalyst)
+        if let view, view.window != nil {
+            top += pixelNudge(view.convert(CGPoint(x: x, y: top), to: nil).y)
+        } else {
+            let perPoint = MacTypeSteps.catalyst * macBacking
+            top = (top * perPoint).rounded() / perPoint
+        }
+        #endif
+        return CGRect(x: x, y: top, width: width, height: hairline)
+    }
+
     #if targetEnvironment(macCatalyst)
     /// [Mac AAA 2026-11-16] How far to move a line whose edge is at `at` (window points) so it starts on a whole screen
     /// pixel: a point position lands at `at × 0.77 × backing` screen pixels, so a one-pixel line placed on UIKit's own
@@ -79,40 +99,59 @@ nonisolated enum HQShape {
         return (pixels.rounded() - pixels) / perPoint
     }
 
+    // [mac-polish-1209] `dp()`, `MacIdiom.half` and every hairline read this thousands of times per layout, so the
+    // read is a plain load with no lock: the value is written only by `refreshMacBacking` (first use, and the screen /
+    // backing notifications), and a whole CGFloat load or store is a single aligned 8-byte access. The lock serialises
+    // the rare refresh only. It is no longer cleared on every app activation (the key window's screen moved it back and
+    // forth mid-session).
+    // Multi-display caveat: a Mac with a 1x and a Retina display can still change the value when a window moves between
+    // them (NSWindowDidChangeBackingProperties). Sizes worked out after that use the new screen's pixels, while values
+    // already frozen (static lets, constraint constants) keep the old ones until they are rebuilt or the app restarts;
+    // at worst some edges land on half points on the 1x screen, as before this change. One display: never changes.
     nonisolated(unsafe) private static var cachedMacBacking: CGFloat = 0
     nonisolated(unsafe) private static var macBackingObserved = false
     private static let macBackingLock = NSLock()
 
-    /// Screen pixels per Mac point where the app's key window is (1 on a 1080p display, 2 on a Retina one).
-    /// Cached and invalidated on display-parameter / backing-property changes so hot layout paths never invoke
-    /// `NSClassFromString` + KVC on every hairline or pixel nudge.
+    /// Screen pixels per Mac point where the app's windows are (1 on a 1080p display, 2 on a Retina one). Lock-free
+    /// read of the cached value; computed once, refreshed only when the screens or a window's backing change.
     static var macBacking: CGFloat {
-        macBackingLock.lock()
         let cached = cachedMacBacking
-        let observed = macBackingObserved
-        if !observed { macBackingObserved = true }
-        macBackingLock.unlock()
-        if !observed {
-            let names = [
-                Notification.Name("NSApplicationDidChangeScreenParametersNotification"),
-                Notification.Name("NSWindowDidChangeBackingPropertiesNotification"),
-                UIApplication.didBecomeActiveNotification,
-            ]
-            for name in names {
-                NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
-                    macBackingLock.lock()
-                    cachedMacBacking = 0
-                    macBackingLock.unlock()
-                }
-            }
-        }
         if cached > 0 { return cached }
-        let screens = NSClassFromString("NSScreen") as? NSObject.Type
-        let screen = (screens?.value(forKey: "mainScreen") as? NSObject) ?? (screens?.value(forKey: "screens") as? [NSObject])?.first
-        let scale = max(1, (screen?.value(forKey: "backingScaleFactor") as? NSNumber).map { CGFloat($0.doubleValue) } ?? 2)
+        return refreshMacBacking(window: nil)
+    }
+
+    /// [mac-polish-1209] Works out pixels per point (from `window`'s backing when a notification names one, else the
+    /// main screen), stores it, and on first use installs the notifications that call it again.
+    @discardableResult private static func refreshMacBacking(window: NSObject?) -> CGFloat {
         macBackingLock.lock()
+        defer { macBackingLock.unlock() }
+        if !macBackingObserved {
+            macBackingObserved = true
+            NotificationCenter.default.addObserver(
+                forName: Notification.Name("NSApplicationDidChangeScreenParametersNotification"), object: nil,
+                queue: nil) { _ in refreshMacBacking(window: nil) }
+            NotificationCenter.default.addObserver(
+                forName: Notification.Name("NSWindowDidChangeBackingPropertiesNotification"), object: nil,
+                queue: nil) { note in refreshMacBacking(window: note.object as? NSObject) }
+        }
+        #if DEBUG
+        // [mac-polish-1209] -HQDebugMacBacking 1: lay out for a 1x screen on a Retina one, so a capture shows the 1x
+        // layout's half-point edges as odd pixel rows (checks on a machine without a 1x display).
+        let forced = UserDefaults.standard.double(forKey: "HQDebugMacBacking")
+        if forced >= 1 {
+            cachedMacBacking = forced
+            return forced
+        }
+        #endif
+        var factor = (window?.value(forKey: "backingScaleFactor") as? NSNumber).map { CGFloat($0.doubleValue) }
+        if factor == nil {
+            let screens = NSClassFromString("NSScreen") as? NSObject.Type
+            let screen = (screens?.value(forKey: "mainScreen") as? NSObject)
+                ?? (screens?.value(forKey: "screens") as? [NSObject])?.first
+            factor = (screen?.value(forKey: "backingScaleFactor") as? NSNumber).map { CGFloat($0.doubleValue) }
+        }
+        let scale = max(1, factor ?? 2)
         cachedMacBacking = scale
-        macBackingLock.unlock()
         return scale
     }
     #endif

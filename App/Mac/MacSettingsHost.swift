@@ -311,7 +311,7 @@ final class MacSettingsNavigationController: UINavigationController {
     }
 }
 
-/// Forwards `paneStack` delegate callbacks to `PushedPageTitles.shared` while keeping a consistent circular `✕` close
+/// Forwards `paneStack` delegate callbacks to `PushedPageTitles.shared` while keeping a consistent "Done" close
 /// button in the top-right corner of every root and pushed Settings page inside the modal sheet.
 @MainActor
 private final class MacSettingsPaneDelegate: NSObject, UINavigationControllerDelegate {
@@ -338,14 +338,14 @@ private final class MacSettingsPaneDelegate: NSObject, UINavigationControllerDel
     private func installCloseButton(on page: UIViewController) {
         let existing = page.navigationItem.rightBarButtonItems ?? []
         if existing.contains(where: { $0.accessibilityIdentifier == Self.closeID }) { return }
-        let side = dp(28)
-        let button = UIButton(type: .system).hqPad()
-        button.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: dp(11.5), weight: .semibold)), for: .normal)
-        button.tintColor = HQPalette.label2
-        button.backgroundColor = HQPalette.fill3
-        button.layer.cornerRadius = side / 2
-        button.layer.cornerCurve = .continuous
-        button.clipsToBounds = true
+        // [mac-polish-1209] A plain "Done" where a grey ✕ disc stood: Mac sheets close with a word (docs/mac.md,
+        // "Controls drawn the Mac way"). Unconfigured, so the Mac draws bare words, no push-button bezel.
+        // Custom, not system: a system button took the window's dimmed tint and drew the word mid-grey (112 on 13).
+        let button = UIButton(type: .custom).hqPad()
+        button.setTitle("Done", for: .normal)
+        button.titleLabel?.font = MacSidebar.font(MacSidebar.placeSize, weight: .medium)
+        button.setTitleColor(HQPalette.tintText, for: .normal)
+        button.setTitleColor(HQPalette.tintText.withAlphaComponent(0.56), for: .highlighted)
         button.isPointerInteractionEnabled = true
         button.accessibilityIdentifier = Self.closeID
         button.accessibilityLabel = "Close Settings"
@@ -353,13 +353,16 @@ private final class MacSettingsPaneDelegate: NSObject, UINavigationControllerDel
         let closeAction = onClose
         button.addAction(UIAction { _ in closeAction?() }, for: .touchUpInside)
         button.translatesAutoresizingMaskIntoConstraints = false
-        let box = UIView(frame: CGRect(x: 0, y: 0, width: side, height: side))
+        // Whole points, so the word's box lands on whole pixels at 1x.
+        let fit = button.intrinsicContentSize
+        let width = (fit.width + dp(8)).rounded(.up), height = max(dp(28), fit.height).rounded(.up)
+        let box = UIView(frame: CGRect(x: 0, y: 0, width: width, height: height))
         box.addSubview(button)
         NSLayoutConstraint.activate([
-            box.widthAnchor.constraint(equalToConstant: side),
-            box.heightAnchor.constraint(equalToConstant: side),
-            button.widthAnchor.constraint(equalToConstant: side),
-            button.heightAnchor.constraint(equalToConstant: side),
+            box.widthAnchor.constraint(equalToConstant: width),
+            box.heightAnchor.constraint(equalToConstant: height),
+            button.widthAnchor.constraint(equalToConstant: width),
+            button.heightAnchor.constraint(equalToConstant: height),
             button.centerXAnchor.constraint(equalTo: box.centerXAnchor),
             button.centerYAnchor.constraint(equalTo: box.centerYAnchor),
         ])
@@ -1037,7 +1040,6 @@ private struct MacSettingsSidebarView: View {
 
     private var isSearching: Bool { !model.query.trimmingCharacters(in: .whitespaces).isEmpty }
 
-    private var headingInk: Color { Color.hqLabel.opacity(scheme == .dark ? 0.68 : 0.62) }
     private var subtitleInk: Color { Color.hqLabel.opacity(scheme == .dark ? 0.72 : 0.66) }
     private var rowMinHeight: CGFloat { max(MacSidebar.openRowHeight, (38 * MacSidebar.chrome).rounded()) }
 
@@ -1293,9 +1295,11 @@ private struct MacSettingsSidebarView: View {
 
     private func sectionGroup(_ group: MacSettingsGroup, title: String? = nil, items: [MacSettingsSection]) -> some View {
         VStack(alignment: .leading, spacing: dp(4)) {
+            // [mac-polish-1209] The main sidebar's group heading (`MacSidebarHeading`: 11 medium, label 2): at 15.5
+            // semibold it outweighed the rows under it.
             Text(title ?? group.title)
-                .font(Font(MacSidebar.font(15.5, weight: .semibold)))
-                .foregroundStyle(headingInk)
+                .font(Font(MacSidebar.font(MacSidebar.sized(13.5, MacSidebar.scheme.heading), weight: .medium)))
+                .foregroundStyle(Color.hqLabel2)
                 .padding(.horizontal, MacSidebar.iconLeading)
                 .padding(.top, dp(16))
                 .padding(.bottom, dp(6))
@@ -1314,7 +1318,8 @@ private struct MacSettingsSidebarView: View {
             HStack(spacing: dp(10)) {
                 sidebarIcon(symbol: symbol, selected: on)
                 Text(title)
-                    .font(Font(MacSidebar.font(MacSidebar.placeSize, weight: on ? .semibold : .medium)))
+                    // [mac-polish-1209] Regular at rest, medium when chosen (was medium/semibold): one step, as the main sidebar.
+                    .font(Font(MacSidebar.font(MacSidebar.placeSize, weight: on ? .medium : .regular)))
                     .foregroundStyle(on && !Theme.isDesktop ? Color.hqTintText : Color.hqLabel)
                     .lineLimit(1)
                     .minimumScaleFactor(0.88)

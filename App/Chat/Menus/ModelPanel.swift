@@ -2934,11 +2934,11 @@ final class PanelGroup: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         var y: CGFloat = 0
-        let hair = HQShape.pixel(traitCollection.displayScale)
         for (i, row) in rows.enumerated() {
             let h = row.sizeThatFits(bounds.size).height
             row.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
-            if i > 0 { lines[i - 1].frame = CGRect(x: 14 + 26 + 12, y: y - hair / 2, width: bounds.width - 52, height: hair) }
+            // [mac-polish-1209] One whole screen pixel on the Mac (was half a pixel off, two soft rows at 1x).
+            if i > 0 { lines[i - 1].frame = HQShape.rule(x: 14 + 26 + 12, y: y, width: bounds.width - 52, scale: traitCollection.displayScale, in: self) }
             y += h
         }
     }

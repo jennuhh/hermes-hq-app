@@ -157,7 +157,11 @@ private final class KeyShortcutsList: UITableViewController {
     override func tableView(_ tableView: UITableView, willDisplayHeaderView view: UIView, forSection section: Int) {
         guard let header = view as? UITableViewHeaderFooterView else { return }
         let title = sections[section].title
-        header.contentConfiguration = HQSectionHeaderStyle.content(title)   // [design-study step 2] the one section header
+        var content = HQSectionHeaderStyle.content(title)   // [design-study step 2] the one section header
+        // [mac-polish-1209] In line with the rows' words (both looks): the header's own 16 pt sat 11 px right of them.
+        content.directionalLayoutMargins.leading = Self.inner
+        content.directionalLayoutMargins.trailing = Self.inner
+        header.contentConfiguration = content
         header.accessibilityLabel = title
     }
 
@@ -179,6 +183,10 @@ private final class KeyShortcutsList: UITableViewController {
         footer.contentConfiguration = content
     }
 
+    /// [mac-polish-1209] The room between a box's edge and its words, at either side: 12 pt, as the Settings cards. The
+    /// value cell's own Mac margin had the names 4-5 px from the edge and the keys 5-6 px from the other.
+    private static let inner: CGFloat = 12
+
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "key", for: indexPath)
         let row = sections[indexPath.section].rows[indexPath.row]
@@ -186,9 +194,20 @@ private final class KeyShortcutsList: UITableViewController {
         content.text = row.title
         content.textProperties.font = HQFont.preferred(.body)
         content.textProperties.color = HQPalette.label
-        content.secondaryText = row.keys.joined(separator: "   ")
         content.secondaryTextProperties.font = HQFont.preferred(.body)
         content.secondaryTextProperties.color = HQPalette.label2
+        // [mac-polish-1209] Alternative keys joined by a quiet "or": three spaces read as a typo ("⌘↓   ↓").
+        let keys = NSMutableAttributedString()
+        let keyAttributes: [NSAttributedString.Key: Any] = [.font: HQFont.preferred(.body), .foregroundColor: HQPalette.label2]
+        let orAttributes: [NSAttributedString.Key: Any] = [.font: HQFont.preferred(.footnote), .foregroundColor: HQPalette.label3]
+        for (index, key) in row.keys.enumerated() {
+            if index > 0 { keys.append(NSAttributedString(string: "  or  ", attributes: orAttributes)) }
+            keys.append(NSAttributedString(string: key, attributes: keyAttributes))
+        }
+        content.secondaryAttributedText = keys
+        // [mac-polish-1209] 12 pt in from the box at both sides (both looks), and 6 pt above and below: rows were 25 px
+        // tall for 15 pt words, about 30 now.
+        content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 6, leading: Self.inner, bottom: 6, trailing: Self.inner)
         cell.contentConfiguration = content
         cell.accessibilityLabel = row.title
         // [Mac AAA 2026-11-16] VoiceOver read the command's name only, never its key: the key is the row's value, in words.

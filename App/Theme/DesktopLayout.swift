@@ -218,14 +218,15 @@ struct DesktopSegmentStrip<Value: Hashable>: View {
         let stripRadius = min(cornerRadius ?? DesktopRows.radius, 16)
         HStack(spacing: 0) {
             ForEach(Array(options.enumerated()), id: \.offset) { index, option in
-                if index > 0 { HQHairline(axis: .vertical, color: .hqStroke) }
+                // [mac-polish-1209] The Mac's track draws no outlines, so no dividers either (as HQSegmentedControl's).
+                if index > 0, !DeviceWord.isMac { HQHairline(axis: .vertical, color: .hqStroke) }
                 let first = index == 0, last = index == options.count - 1, radius = stripRadius
                 Button {
                     if ticks, selection != option.value { Haptics.play(.selection) }
                     selection = option.value
                 } label: {
                     Text(option.title)
-                        .font(Font.hq(.footnote).weight(selection == option.value && !DeviceWord.isMac ? .semibold : .regular))   // [type] Mac: the fill shows the choice
+                        .font(Font.hq(.footnote).weight(selection == option.value ? .semibold : .regular))   // [mac-polish-1209] chosen semibold on the Mac too, as the UIKit strip
                         .foregroundStyle(selection == option.value ? Color.hqLabel : Color.hqLabel2)
                         .lineLimit(1)
                         .minimumScaleFactor(wholeLabels ? 1 : (DeviceWord.isMac ? 0.72 : 1))
@@ -235,10 +236,13 @@ struct DesktopSegmentStrip<Value: Hashable>: View {
                         .padding(.horizontal, wholeLabels ? 10 : (DeviceWord.isMac ? dp(3) : 0))
                         .frame(maxWidth: .infinity, minHeight: dp(32))
                         // The fill's own corners (the strip isn't clipped: a clip would cut the taller hit area below).
-                        .background(selection == option.value ? Color(uiColor: HQPalette.cellPressed) : Color.clear,
+                        // [mac-polish-1209] Mac: the chosen cell is a real thumb (HQSegmentedControl's colours) with a
+                        // hairline in light; the press tint read about 1.05:1 against the rest in dark.
+                        .background(selection == option.value ? Self.chosenFill : Color.clear,
                                     in: UnevenRoundedRectangle(topLeadingRadius: first ? radius : 0, bottomLeadingRadius: first ? radius : 0,
                                                                bottomTrailingRadius: last ? radius : 0, topTrailingRadius: last ? radius : 0,
                                                                style: .continuous))
+                        .overlay { if DeviceWord.isMac, selection == option.value { Self.thumbEdge(first: first, last: last, radius: radius) } }   // [mac-polish-1209] the light thumb's edge
                         // [mac] Feel list B: a segment that isn't the chosen one lights under the pointer.
                         .hqPointerFill(UnevenRoundedRectangle(topLeadingRadius: first ? radius : 0, bottomLeadingRadius: first ? radius : 0,
                                                               bottomTrailingRadius: last ? radius : 0, topTrailingRadius: last ? radius : 0,
@@ -254,8 +258,20 @@ struct DesktopSegmentStrip<Value: Hashable>: View {
                 .accessibilityIdentifier(segmentIdentifier?(option.value) ?? "")
             }
         }
-        .overlay(RoundedRectangle(cornerRadius: stripRadius, style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
+        .background { if DeviceWord.isMac { RoundedRectangle(cornerRadius: stripRadius, style: .continuous).fill(Self.track) } }
+        .overlay { if !DeviceWord.isMac { RoundedRectangle(cornerRadius: stripRadius, style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline) } }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// [mac-polish-1209] The Mac's soft track and thumb, the same colours as `HQSegmentStyle`'s Desktop images.
+    private static var track: Color { Color(uiColor: HQSegmentStyle.desktopTrack) }
+    private static func thumbEdge(first: Bool, last: Bool, radius: CGFloat) -> some View {
+        UnevenRoundedRectangle(topLeadingRadius: first ? radius : 0, bottomLeadingRadius: first ? radius : 0,
+                               bottomTrailingRadius: last ? radius : 0, topTrailingRadius: last ? radius : 0, style: .continuous)
+            .strokeBorder(Color(uiColor: HQSegmentStyle.desktopThumbEdge), lineWidth: HQShape.hairline)
+    }
+    private static var chosenFill: Color {
+        DeviceWord.isMac ? Color(uiColor: HQSegmentStyle.desktopThumb) : Color(uiColor: HQPalette.cellPressed)
     }
 }
 

@@ -357,7 +357,9 @@ final class ActivityShelfView: UIView {
             rule.isHidden = index >= rows.count
             if index < rows.count {
                 overview.bringSubviewToFront(rule)
-                rule.frame = CGRect(x: 14, y: rows[rows.startIndex + index] - hair / 2, width: max(0, actualW - 28), height: hair)
+                // [mac-polish-1209] One whole screen pixel on the Mac (was half a pixel off, two soft rows at 1x).
+                rule.frame = HQShape.rule(x: 14, y: rows[rows.startIndex + index], width: max(0, actualW - 28),
+                                          scale: traitCollection.displayScale, in: overview)
             }
         }
         let contentH = detail == nil ? frames.values.map(\.maxY).max() ?? 0 : 0

@@ -781,7 +781,15 @@ final class ChatTitleView: UIView {
     private var faceSide: CGFloat {
         min((28 * Self.macChrome).rounded(), Self.rowHeight - dp(6))
     }
-    private var desktopFaceSide: CGFloat { (22 * Self.macChrome).rounded() }
+    private var desktopFaceSide: CGFloat {
+        #if targetEnvironment(macCatalyst)
+        // [mac-polish-1209] An even 20 pt on the Mac (26 design points at 77 %): 22 × 0.77 drew a 17 pt face whose
+        // odd side put its edges between pixels, a soft fringe on a 1x screen.
+        return (26 * Self.macChrome / 2).rounded() * 2
+        #else
+        return (22 * Self.macChrome).rounded()
+        #endif
+    }
     #if targetEnvironment(macCatalyst)
     private let islandChevron = UIImageView()
     private var islandHovered = false
@@ -959,7 +967,9 @@ final class ChatTitleView: UIView {
         accessory?.isHidden = !showsAccessory
         if let accessory, showsAccessory {
             let side = desktopFaceSide
-            accessory.frame = CGRect(x: x, y: (bounds.height - side) / 2, width: side, height: side)
+            // [mac-polish-1209] On the Mac the face's corner on a whole point, so its edges land on whole pixels.
+            let faceX = MacIdiom.on ? x.rounded() : x, faceY = MacIdiom.on ? ((bounds.height - side) / 2).rounded() : (bounds.height - side) / 2
+            accessory.frame = CGRect(x: faceX, y: faceY, width: side, height: side)
             x += side + dp(7)
         }
         let width = max(0, bounds.width - x - 10)

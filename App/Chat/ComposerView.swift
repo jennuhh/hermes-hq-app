@@ -1142,6 +1142,18 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     private var lastShadowBounds: CGRect = .zero
     private var lastShadowRadius: CGFloat = -1
 
+    #if targetEnvironment(macCatalyst)
+    /// [mac-polish-1209] `rect` (in `host`'s points) with each edge moved to the nearest whole screen pixel, measured
+    /// where it lands in the window, so a one-pixel border draws as one sharp row and column.
+    private static func macPixelSnapped(_ rect: CGRect, in host: UIView) -> CGRect {
+        let onWindow = host.convert(rect, to: nil)
+        let left = HQShape.pixelNudge(onWindow.minX), right = HQShape.pixelNudge(onWindow.maxX)
+        let top = HQShape.pixelNudge(onWindow.minY), bottom = HQShape.pixelNudge(onWindow.maxY)
+        return CGRect(x: rect.minX + left, y: rect.minY + top,
+                      width: max(0, rect.width - left + right), height: max(0, rect.height - top + bottom))
+    }
+    #endif
+
     private func applySurfaces(side: CGFloat, rowTop: CGFloat) {
         let desktop = Self.oneBox
         if desktop {
@@ -1169,7 +1181,12 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         if desktop {
             flatten(field)
             let trim = boxTrim
-            let box = CGRect(x: side - boxOutset, y: rowTop - dp(3) + trim, width: bounds.width - 2 * side + 2 * boxOutset, height: fieldHeight + dp(6) - trim)
+            var box = CGRect(x: side - boxOutset, y: rowTop - dp(3) + trim, width: bounds.width - 2 * side + 2 * boxOutset, height: fieldHeight + dp(6) - trim)
+            #if targetEnvironment(macCatalyst)
+            // [mac-polish-1209] Both looks: every edge of the box on a whole screen pixel. Its top landed half a pixel
+            // down and its one-pixel line smeared over two rows at half strength on a 1x screen.
+            box = Self.macPixelSnapped(box, in: self)
+            #endif
             desktopBox.frame = box
             let plainBox = Self.macPlainBox
             let fill = plainBox ? MacMessageBox.fill : ChatPalette.editor

@@ -97,7 +97,8 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         #if targetEnvironment(macCatalyst)
         guard let item = navigationItem.rightBarButtonItems?.first(where: { $0.accessibilityIdentifier == "chat.in-app-browser" }) else { return }
         let open = isInAppBrowserOpen?() == true
-        item.tintColor = open ? ChatPalette.tint : nil
+        // [mac-polish-1209] Closed, it keeps the header glyphs' quiet ink (nil put back the bar's full white/black).
+        item.tintColor = open ? ChatPalette.tint : Self.headerInk
         #endif
     }
     /// MENUS: Find in chat, made on first use (App/Chat/Find/ChatFindController.swift).
@@ -2500,14 +2501,21 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// [chat-header-flat] The chat header's trailing glyphs. On the Mac they are plain bar glyphs (no capsule: owner
     /// 2026-12-07, "need to not have that weird background … should be more flat"), a size under the bar's own so they
     /// read lighter than the bot's name; they still follow UI Scale. The iPhone keeps `barImage`.
+    /// [mac-polish-1209] `15 * max(1, macChrome)` threw away the Mac idiom's 0.77, so at 100 % the ⋯ and ◨ drew a
+    /// size over the bar's other glyphs (about 23 × 18 px, louder than the bot's name). They take the one chrome glyph
+    /// size (`MacGlyph.bar`, a whole 14 pt at 100 %, following UI Scale) at the medium scale, in both looks.
     static func headerImage(_ name: String) -> UIImage? {
         #if targetEnvironment(macCatalyst)
-        let side = (15 * max(1, ChatTitleView.macChrome)).rounded()
-        return UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: side, weight: .regular))
+        let config = MacGlyph.bar(weight: .regular).applying(UIImage.SymbolConfiguration(scale: .medium))
+        return UIImage(systemName: name, withConfiguration: config)
         #else
         return barImage(name)
         #endif
     }
+    #if targetEnvironment(macCatalyst)
+    /// [mac-polish-1209] The chat header's glyph ink on the Mac, both looks: the theme's secondary label.
+    static var headerInk: UIColor { HQPalette.label2 }
+    #endif
     /// The UI Scale the bar's buttons were made at (`themeWatch` makes them again when it changes).
     private var barButtonsChrome: CGFloat = 1
 
@@ -2529,7 +2537,14 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
             #if targetEnvironment(macCatalyst)
             readAloudButtonShown = showsReadAloudButton
             let browserItem = onToggleInAppBrowser != nil ? [makeInAppBrowserButton()] : []
-            navigationItem.rightBarButtonItems = [makeInspectorButton()] + browserItem + items + ocTrailing + (readAloudButtonShown ? [makeReadAloudButton()] : [])
+            let readAloudItem = readAloudButtonShown ? [makeReadAloudButton()] : []
+            let headerItems = [makeInspectorButton()] + browserItem + items + readAloudItem
+            // [mac-polish-1209] The header's own glyphs read in the secondary ink in both looks (the iOS look drew
+            // them in full white, louder than the bot's name; only the Desktop Look's bar tint quietened them). Set
+            // before they join the bar, so the Desktop Look's resize leaves them at `headerImage`'s size. An item
+            // with its own tint (the open Browser's accent) keeps it. Still flat glyphs, no plate.
+            for headerItem in headerItems where headerItem.tintColor == nil { headerItem.tintColor = Self.headerInk }
+            navigationItem.rightBarButtonItems = [headerItems[0]] + browserItem + items + ocTrailing + readAloudItem
             tipHeader()
             #else
             navigationItem.rightBarButtonItems = items + ocTrailing

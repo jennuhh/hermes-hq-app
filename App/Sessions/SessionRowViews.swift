@@ -596,7 +596,7 @@ struct SessionRowView: View {
                         .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
                 }
                 Text(displayTitle)
-                    .font(desk ? Font.hq(DesktopRows.titleStyle).weight(.semibold) : titleFont)
+                    .font(desk ? deskTitleFont : titleFont)
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
                 if let color = session.color {
@@ -624,7 +624,7 @@ struct SessionRowView: View {
                                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
                             }
                             Text(displayTitle)
-                                .font(desk ? Font.hq(DesktopRows.titleStyle).weight(.semibold) : titleFont)
+                                .font(desk ? deskTitleFont : titleFont)
                                 .foregroundStyle(Color.hqLabel)
                                 .lineLimit(large ? 3 : titleLines)
                             if let color = session.color {
@@ -810,6 +810,18 @@ struct SessionRowView: View {
                 }
             }
             .padding(.top, large ? dp(2) : 0)
+    }
+
+    /// The title in the Desktop Look. [mac-polish-1209] Mac: regular at rest, medium only when unread, waiting for input
+    /// or the main chat (as `titleFont`), so the list isn't all bold and read and unread rows differ; the iPhone keeps semibold.
+    private var deskTitleFont: Font {
+        let base = Font.hq(DesktopRows.titleStyle)
+        guard DeviceWord.isMac else { return base.weight(.semibold) }
+        if codingProject {
+            let bucket = CodingPipeline.bucket(for: session)
+            return (session.unread || session.status == .needsInput || bucket == .ready || bucket == .needsYou) ? base.weight(.medium) : base
+        }
+        return (session.isMainChat || session.unread || session.status == .needsInput) ? base.weight(.medium) : base
     }
 
     /// The title in the iOS look. [mac] Stress test 2026-10-28 #68: the scaled body, as the Bots row's name (the plain

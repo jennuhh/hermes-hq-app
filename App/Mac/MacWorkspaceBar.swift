@@ -121,7 +121,10 @@ final class MacWorkspaceBar: UIView {
 
         strip.axis = .horizontal
         strip.alignment = .center
-        strip.spacing = dp(4)
+        // [mac-polish-1209] dp(24), was dp(4): the chips' pads are equal now (12 each side, was 12 / 30 with room kept
+        // for a hidden ✕), so the gap between chips takes the room the trailing pad gave up. From one name's end to the
+        // next tab's mark is 48 design points (46 in 1547, the next step on the scale): the quiet chips' room to breathe.
+        strip.spacing = dp(24)
         strip.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(strip)
 
@@ -230,12 +233,157 @@ final class MacWorkspaceBar: UIView {
         let addFrame = CGRect(x: bounds.width - trailingPad - btnSize, y: (midY - btnSize / 2).rounded(), width: btnSize, height: btnSize)
         addButton.frame = addFrame
 
-        let stripHeight = min(h - dp(4), max(dp(36), (34 * chrome).rounded() + dp(4)))
+        var stripHeight = min(h - dp(4), max(dp(36), (34 * chrome).rounded() + dp(4)))
+        // [mac-polish-1209] The strip shares the buttons' middle exactly: its height differs from theirs by an even
+        // number of screen pixels (29 against 26 left the tabs' glyphs half a pixel to two pixels under the arrows' at 1x),
+        // and it stands centred on the buttons' own rounded box rather than rounding its own.
+        // [mac-polish-1209] The screen's pixels (`MacIdiom.backing`), not UIKit's displayScale, which says 2 at 1x too.
+        let pixelPair = 2 / MacIdiom.backing   // two screen pixels: half of it is one pixel
+        stripHeight = btnSize + ((stripHeight - btnSize) / pixelPair).rounded(.down) * pixelPair
+        let buttonTop = (midY - btnSize / 2).rounded()
         let scrollWidth = max(0, addFrame.minX - MacSpacing.md - x)
-        scrollHost.frame = CGRect(x: x, y: (midY - stripHeight / 2).rounded(), width: scrollWidth, height: stripHeight)
+        scrollHost.frame = CGRect(x: x, y: buttonTop + (btnSize - stripHeight) / 2, width: scrollWidth, height: stripHeight)
         scroll.frame = scrollHost.bounds
         scroll.layoutIfNeeded()   // the strip's width (the content size) before the fade reads it
+        updateTabStopInset()
+        // [mac-polish-1209] The first layout (and a rebuilt strip) rests on a whole tab too, unless a scroll is
+        // under way: it is snapped when it ends.
+        if snapWork == nil, !isSnapScrolling, !scroll.isTracking, !scroll.isDragging, !scroll.isDecelerating {
+            snapToWholeTab(animated: false)
+        }
         updateScrollFade()
+    }
+
+    // MARK: [mac-polish-1209] Whole tabs at the strip's leading edge
+
+    // The strip's leading fade went on 2026-12-08, but its offset was never snapped, so a tab scrolled half out of
+    // view stood cut mid-word beside the forward arrow ("eek"), in every window. The strip now always rests with a
+    // whole tab at its leading edge: after a scroll the app makes, when a drag or a fling ends, after a mouse wheel
+    // stops, and at layout. Its trailing end may run under the fade, as before.
+
+    /// A scroll the strip started itself (`setContentOffset(_:animated: true)`); nothing snaps until it lands.
+    private var isSnapScrolling = false
+    /// A snap waiting for a mouse wheel's (or another non-drag) scroll to stop.
+    private var snapWork: DispatchWorkItem?
+
+    private func onPixel(_ value: CGFloat) -> CGFloat {
+        let scale = MacIdiom.backing   // [mac-polish-1209] the screen's pixels, not UIKit's displayScale (2 at 1x too)
+        return (value * scale).rounded() / scale
+    }
+
+    /// Where a tab starts, in the strip's content: the offsets the strip may rest on, first to last.
+    private func tabStarts() -> [CGFloat] {
+        var starts: [CGFloat] = [0]
+        for view in tabViews where view.superview === strip && !view.isHidden {
+            let start = onPixel(strip.frame.minX + view.center.x - view.bounds.width / 2)
+            if start > 0.5 { starts.append(start) }
+        }
+        return starts.sorted()
+    }
+
+    /// [mac-polish-1209] A tab's frame in the strip's content.
+    private func contentFrame(of tab: UIView) -> CGRect {
+        tab.convert(tab.bounds, to: strip).offsetBy(dx: strip.frame.minX, dy: 0)
+    }
+
+    private var activeTab: WorkspaceTabButton? {
+        tabViews.first(where: { $0.item.isActive && $0.superview === strip && !$0.isHidden })
+    }
+
+    /// [mac-polish-1209] The whole-tab offset that shows `tab` whole and the most of the strip with it: the smallest
+    /// tab start at which it fits (0 when everything up to it fits), so the strip never hides a tab on the left that
+    /// it has room for. A tab wider than the strip starts at the leading edge.
+    private func bestStop(for tab: UIView, _ starts: [CGFloat]) -> CGFloat {
+        let frame = contentFrame(of: tab)
+        let needed = frame.maxX - scroll.bounds.width
+        if let fit = starts.first(where: { $0 >= needed - 0.5 && $0 <= frame.minX + 0.5 }) { return fit }
+        return starts.last(where: { $0 <= frame.minX + 0.5 }) ?? 0
+    }
+
+    /// The farthest the strip scrolls. [mac-polish-1209] The last tab start at or before the plain end, so no empty
+    /// room shows after the last tab while one is hidden on the left (it used to run on to the first start past the
+    /// end, leaving up to a tab's width blank). Only when the chosen tab can stand whole no other way (it is the last
+    /// one) does it reach the first start past the end, with that little room after it, as a browser's tab row has.
+    private func lastTabStop(_ starts: [CGFloat]) -> CGFloat {
+        let plainMax = max(0, scroll.contentSize.width - scroll.bounds.width)
+        guard plainMax > 0.5 else { return 0 }
+        let within = starts.last(where: { $0 <= plainMax + 0.5 }) ?? 0
+        if let active = activeTab { return max(within, bestStop(for: active, starts)) }
+        return within
+    }
+
+    /// The room after the content that lets the strip reach `lastTabStop`.
+    private func updateTabStopInset() {
+        let plainMax = max(0, scroll.contentSize.width - scroll.bounds.width)
+        let extra = max(0, lastTabStop(tabStarts()) - plainMax)
+        if abs(scroll.contentInset.right - extra) > 0.25 {
+            scroll.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: extra)
+        }
+    }
+
+    /// The whole-tab offset nearest `x`.
+    private func nearestTabStop(to x: CGFloat) -> CGFloat {
+        let starts = tabStarts()
+        let last = lastTabStop(starts)
+        let stops = starts.filter { $0 <= last + 0.5 }
+        return stops.min(by: { abs($0 - x) < abs($1 - x) }) ?? 0
+    }
+
+    private func moveStrip(to x: CGFloat, animated: Bool) {
+        guard abs(scroll.contentOffset.x - x) > 0.25 else { return }
+        let animate = animated && !HQMotion.reduced && window != nil
+        if animate { isSnapScrolling = true }
+        scroll.setContentOffset(CGPoint(x: x, y: scroll.contentOffset.y), animated: animate)
+        if !animate {
+            isSnapScrolling = false   // a jump ends any slide still under way
+            updateScrollFade()
+        }
+    }
+
+    /// Rests the strip on the whole tab nearest where it stands now.
+    private func snapToWholeTab(animated: Bool) {
+        snapWork?.cancel()
+        snapWork = nil
+        guard dragState == nil, !settlingDrag, scroll.bounds.width > 0 else { return }
+        var target = nearestTabStop(to: scroll.contentOffset.x)
+        // [mac-polish-1209] A stop that leaves room after the last tab (the strip grew, or a tab closed) gives way to
+        // the chosen tab's best stop: the most shown, nothing hidden on the left that fits.
+        let plainMax = max(0, scroll.contentSize.width - scroll.bounds.width)
+        if target > plainMax + 0.5 || plainMax <= 0.5 {
+            let starts = tabStarts()
+            target = activeTab.map { bestStop(for: $0, starts) } ?? 0
+            if plainMax <= 0.5 { target = 0 }
+        }
+        moveStrip(to: target, animated: animated)
+    }
+
+    /// Shows `tab` whole, with a whole tab at the leading edge. Was `scrollRectToVisible`, which stopped wherever the
+    /// tab's edge (plus a 12 pt margin) fell, often mid-way through its neighbour.
+    private func revealTab(_ tab: UIView, animated: Bool) {
+        guard scroll.bounds.width > 0 else { return }
+        updateTabStopInset()
+        let frame = contentFrame(of: tab)
+        let offset = scroll.contentOffset.x
+        let width = scroll.bounds.width
+        var target = nearestTabStop(to: offset)
+        // [mac-polish-1209] Out of view either way: the stop that shows it whole and the most with it (`bestStop`).
+        if frame.minX < offset + 0.5 || frame.maxX > offset + width - 0.5 {
+            target = bestStop(for: tab, tabStarts())
+        }
+        moveStrip(to: target, animated: animated)
+    }
+
+    /// A scroll that isn't a drag (a mouse wheel's steps) is snapped once it has been still a moment.
+    private func scheduleWholeTabSnap() {
+        snapWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.snapWork = nil
+            guard !self.scroll.isTracking, !self.scroll.isDragging, !self.scroll.isDecelerating else { return }
+            self.snapToWholeTab(animated: true)
+        }
+        snapWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
     }
 
     /// Tabs that run past the trailing edge fade out there instead of being cut mid-word by the + button.
@@ -590,8 +738,7 @@ final class MacWorkspaceBar: UIView {
         DispatchQueue.main.async { [weak self, weak active] in
             guard let self, self.dragState == nil, !self.settlingDrag, let active, active.superview != nil else { return }
             self.scroll.layoutIfNeeded()
-            let rect = active.convert(active.bounds, to: self.scroll).insetBy(dx: -dp(12), dy: 0)
-            self.scroll.scrollRectToVisible(rect, animated: !HQMotion.reduced)
+            self.revealTab(active, animated: true)   // [mac-polish-1209] a whole tab at the leading edge
         }
     }
 
@@ -1019,6 +1166,8 @@ final class MacWorkspaceBar: UIView {
                     self.updateScrollFade()
                 }
             }
+            // [mac-polish-1209] A drag's edge scroll stops anywhere: the next layout rests the strip on a whole tab.
+            self.setNeedsLayout()
         }
 
         if HQMotion.reduced || window == nil {
@@ -1098,8 +1247,7 @@ final class MacWorkspaceBar: UIView {
             scroll.layoutIfNeeded()
         }
         if let movedView = tabView(for: id) {
-            let rect = movedView.convert(movedView.bounds, to: scroll).insetBy(dx: -dp(12), dy: 0)
-            scroll.scrollRectToVisible(rect, animated: !HQMotion.reduced)
+            revealTab(movedView, animated: true)   // [mac-polish-1209] a whole tab at the leading edge
         }
         if let movedTitle { HQAnnounce.say("\(movedTitle), moved") }
         AppLog.note("mac", "workspace bar: moved tab \(id) by \(offset)")
@@ -1181,7 +1329,41 @@ final class MacWorkspaceBar: UIView {
 }
 
 extension MacWorkspaceBar: UIScrollViewDelegate {
-    func scrollViewDidScroll(_ scrollView: UIScrollView) { updateScrollFade() }
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        updateScrollFade()
+        // [mac-polish-1209] A scroll with no drag to end it (a mouse wheel's steps) snaps once it is still.
+        if !isSnapScrolling, dragState == nil, !settlingDrag,
+           !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating {
+            scheduleWholeTabSnap()
+        }
+    }
+
+    // [mac-polish-1209] A drag or a trackpad fling comes to rest on a whole tab at the leading edge.
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        guard dragState == nil, !settlingDrag else { return }
+        targetContentOffset.pointee.x = nearestTabStop(to: targetContentOffset.pointee.x)
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        // A drag takes over from a snap still sliding (its end callback may never come).
+        isSnapScrolling = false
+        snapWork?.cancel()
+        snapWork = nil
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { snapToWholeTab(animated: true) }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        snapToWholeTab(animated: true)
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        isSnapScrolling = false
+        updateScrollFade()
+    }
 }
 
 extension MacWorkspaceBar: UIGestureRecognizerDelegate {
@@ -1339,6 +1521,11 @@ private final class WorkspaceTabButton: UIControl {
     private let titleLabel = UILabel()
     private let closeButton = UIButton(type: .system).hqPad()
     private var hovered = false
+    /// [mac-polish-1209] The room after the name, the same as before the icon. On hover the ✕ shows over the end of
+    /// the chip; the name keeps its width and its last letters fade out under the ✕ (`titleFade`) rather than
+    /// re-truncating to "…" each time the pointer passes, so nothing in the chip or beside it moves.
+    private let restPad: CGFloat = dp(12)
+    private let titleFade = CAGradientLayer()
 
     init(item: MacWorkspaceBar.TabItem) {
         self.item = item
@@ -1374,7 +1561,9 @@ private final class WorkspaceTabButton: UIControl {
         spinner.heightAnchor.constraint(equalToConstant: dp(14)).isActive = true
 
         let chrome = MacSidebar.chrome
-        let iconSide = (20 * chrome).rounded()
+        // [mac-polish-1209] An even box (16 at 100 %, was 15): its middle, and the glyph centred in it, land on a whole
+        // pixel at 1x, level with the bar buttons' glyphs.
+        let iconSide = ((20 * chrome) / 2).rounded() * 2
         iconView.contentMode = .center
         iconView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: (16 * chrome).rounded(), weight: .regular)
         iconView.translatesAutoresizingMaskIntoConstraints = false
@@ -1413,7 +1602,12 @@ private final class WorkspaceTabButton: UIControl {
         MacTitleBarClick.markInteractive(closeButton)
         addSubview(closeButton)
 
-        let trailingPad: CGFloat = item.closable ? dp(30) : dp(12)
+        // [mac-polish-1209] The same pad after the name as before the icon (was dp(30) for a closable tab, kept for its
+        // hidden ✕: 10 px before the icon, 24 after the name). The ✕ shows over the end on hover (`updateCloseRoom`).
+        let trailing = stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -restPad)
+        titleFade.startPoint = CGPoint(x: 0, y: 0.5)
+        titleFade.endPoint = CGPoint(x: 1, y: 0.5)
+        titleFade.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor, UIColor.clear.cgColor]
         // [breathing-room] 264 (was 224): a chat's name was cut short ("Fix the login redir…") beside free room.
         let maxW: CGFloat = ((item.closable ? 264 : 164) * chrome).rounded()
         let minW: CGFloat = (96 * chrome).rounded()
@@ -1436,7 +1630,7 @@ private final class WorkspaceTabButton: UIControl {
             bg.leadingAnchor.constraint(equalTo: leadingAnchor),
             bg.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(12)),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -trailingPad),
+            trailing,
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
             closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(2)),
             closeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -1458,8 +1652,38 @@ private final class WorkspaceTabButton: UIControl {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// [mac-polish-1209] While the ✕ shows, the name's letters that would run under it fade out just before it (no
+    /// layout change, no "…"). A name that ends short of the ✕ is left whole. At rest there is no fade.
+    private func updateCloseRoom() {
+        let showsClose = item.closable && hovered && !isDragging
+        guard showsClose, titleLabel.bounds.width > 0 else {
+            if titleLabel.layer.mask != nil { titleLabel.layer.mask = nil }
+            return
+        }
+        stack.layoutIfNeeded()   // the name's frame inside the chip as this layout leaves it
+        let glyphWidth = closeButton.configuration?.image?.size.width ?? dp(10)
+        let glyphStart = closeButton.frame.midX - glyphWidth / 2
+        let label = titleLabel.convert(titleLabel.bounds, to: self)
+        let textEnd = label.minX + min(label.width, titleLabel.intrinsicContentSize.width)
+        let clearAt = glyphStart - dp(3)
+        guard textEnd > clearAt else {
+            if titleLabel.layer.mask != nil { titleLabel.layer.mask = nil }
+            return
+        }
+        let width = titleLabel.bounds.width
+        let end = max(0, min(1, (clearAt - label.minX) / width))
+        let start = max(0, end - dp(16) / width)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        titleFade.frame = titleLabel.bounds
+        titleFade.locations = [0, NSNumber(value: Double(start)), NSNumber(value: Double(end)), 1]
+        if titleLabel.layer.mask !== titleFade { titleLabel.layer.mask = titleFade }
+        CATransaction.commit()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        updateCloseRoom()
         if isDragging, !bg.bounds.isEmpty {
             bg.layer.shadowPath = UIBezierPath(roundedRect: bg.bounds, cornerRadius: dp(10)).cgPath
         }
@@ -1553,6 +1777,7 @@ private final class WorkspaceTabButton: UIControl {
         dot.backgroundColor = item.isWorking ? HQPalette.tint : (item.isUnread ? HQPalette.tint : .clear)
         closeButton.tintColor = HQPalette.label2
         closeButton.alpha = (item.closable && hovered && !isDragging) ? 0.85 : 0
+        updateCloseRoom()
 
         let customSkin = !ThemeTable.set(generation: traitCollection[ThemeGenerationTrait.self]).isDefaultSkin
         if isDragging {

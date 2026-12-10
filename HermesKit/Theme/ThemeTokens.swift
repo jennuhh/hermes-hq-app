@@ -127,6 +127,17 @@ nonisolated struct ThemeSet: Sendable, Hashable {
 }
 
 nonisolated enum ThemeResolver {
+    /// [mac-polish-1209] Owner, choice A (Mac only): on the default skins (Nous, iOS System), the Desktop Look's lines
+    /// and neutral fills are built from plain grey ink, as the iOS look's `base` does, instead of mixing in the accent;
+    /// your message box loses its accent outline; the Desktop bar takes the page colour, a neutral hairline and is
+    /// opaque (`HQPalette.barSurface`, `ListBarAppearance`, `DesktopFrost.barTintAlpha`). Named skins keep their tint.
+    /// It changes the Desktop Look's tokens (`desktop(...)`) only; the iOS look draws from `base`, which it leaves alone.
+    #if targetEnvironment(macCatalyst)
+    static let neutralStrokes = true
+    #else
+    static let neutralStrokes = false
+    #endif
+
     static func resolve(_ state: ThemeState) -> ThemeSet {
         let skin = state.skin
         func tokens(_ wantsDark: Bool, contrast: Bool) -> ThemeTokens {
@@ -560,16 +571,30 @@ nonisolated enum ThemeResolver {
         let textPrimary = ink.alpha(0.94), textSecondary = ink.alpha(0.74), textTertiary = ink.alpha(0.54)
         let textQuaternary = ink.alpha(0.36)
         func tinted(_ accentShare: Double, _ inkShare: Double) -> RGBA { accent.mix(accentShare, ink.faded(inkShare)) }
+        // [mac-polish-1209] Choice A (Mac, `neutralStrokes`): the default skins' lines and neutral fills in plain
+        // grey ink (`base`'s ramp), so no navy or periwinkle cast sits on the grey page. High Contrast keeps its own.
+        let neutralGrey = neutralStrokes && !contrast
+            && (skinID == SkinCatalog.defaultID || skinID == SkinCatalog.iosID)
+        let neutralInk = dark ? RGBA(hex: 0xF5F5F5) : RGBA(hex: 0x1C1C1C)
+        func neutral(_ darkAlpha: Double, _ lightAlpha: Double) -> RGBA { neutralInk.alpha(dark ? darkAlpha : lightAlpha) }
+        // [mac-polish-1209] Choice A's code cards, message box and reply cards (`editor`): grey ink over the chat's own
+        // neutral canvas (22 dark, white light), opaque so a folded code card's fade still covers its last line, not the
+        // skin's navy card (25,28,34 on that 22 in dark).
+        if neutralGrey { editor = neutral(0.06, 0.04).over(dark ? RGBA(hex: 0x161616) : .white) }
         var strokePrimary = tinted(24, 10), strokeSecondary = tinted(16, 7), strokeTertiary = tinted(10, 5)
+        if neutralGrey {
+            strokePrimary = neutral(0.22, 0.24); strokeSecondary = neutral(0.10, 0.12); strokeTertiary = neutral(0.06, 0.08)
+        }
         if !contrast, strokeSecondary.over(pageGround).contrast(with: pageGround) < 1.24 {
             strokeSecondary = boostStroke(strokeSecondary, on: pageGround, targetContrast: 1.26)
             if strokePrimary.over(pageGround).contrast(with: pageGround) < 1.38 {
                 strokePrimary = boostStroke(strokePrimary, on: pageGround, targetContrast: 1.40)
             }
         }
-        let bgTertiary = tinted(8, 5), bgQuaternary = tinted(5, 4)
-        var bgCard = tinted(4, 4)
-        var rowActive = tinted(8, 5)
+        let bgTertiary = neutralGrey ? neutral(0.08, 0.07) : tinted(8, 5)
+        let bgQuaternary = neutralGrey ? neutral(0.05, 0.05) : tinted(5, 4)
+        var bgCard = neutralGrey ? neutral(0.04, 0.04) : tinted(4, 4)
+        var rowActive = neutralGrey ? neutral(0.08, 0.07) : tinted(8, 5)
         var meBubble = dark ? (seeds.userBubble ?? seeds.popover).mix(46, neutralCard) : (seeds.userBubble ?? seeds.popover)
         var meBorder = seeds.userBubbleBorder ?? seeds.border
         // On default Dark Hermes Look, give user messages a subtle tinted fill matching Hermes Light's visual weight
@@ -583,6 +608,13 @@ nonisolated enum ThemeResolver {
         if meBorder.over(pageGround).contrast(with: pageGround) < 1.15 &&
            meBorder.over(bubbleGround).contrast(with: bubbleGround) < 1.15 {
             meBorder = strokePrimary
+        }
+        // [mac-polish-1209] Choice A: your messages are fill only (no accent outline: they read as buttons).
+        // In dark the fill is the filled blue bubble the iOS look draws (`base`), with white words, not the 16 % accent
+        // tint, which without its outline read as a dim navy slab on the grey page. Light keeps its pale blue.
+        if neutralGrey {
+            meBorder = RGBA(unit: 0, 0, 0, 0)
+            if dark { meBubble = RGBA(hex: 0x116DD2) }
         }
         var separator = strokeSecondary
         var fill1 = bgQuaternary

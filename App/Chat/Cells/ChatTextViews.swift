@@ -1135,10 +1135,11 @@ final class TableGridView: UIView {
         let width = bounds.width
         ChatPalette.tableHead.resolvedColor(with: traitCollection).setFill()
         ctx.fill(CGRect(x: 0, y: grid.rows[0], width: width, height: grid.rows[1] - grid.rows[0]))
-        let hairline = HQShape.pixel(traitCollection.displayScale)
+        let scale = traitCollection.displayScale
         ChatPalette.separator.resolvedColor(with: traitCollection).setFill()
         for y in grid.rows.dropFirst().dropLast() {
-            ctx.fill(CGRect(x: 0, y: y - hairline / 2, width: width, height: hairline))
+            // [mac-polish-1209] One whole screen pixel on the Mac (was a two-row half-strength band at 1x).
+            ctx.fill(HQShape.rule(x: 0, y: y, width: width, scale: scale, in: self))
         }
     }
 }

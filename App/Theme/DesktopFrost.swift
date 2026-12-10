@@ -15,6 +15,10 @@ enum DesktopFrost {
     /// diffuses behind the bar while preserving the skin's chrome surface and crisp bottom hairline.
     static var barTintAlpha: CGFloat {
         #if targetEnvironment(macCatalyst)
+        // [mac-polish-1209] Owner, choice A: the bar is the page itself (`HQPalette.barSurface`, opaque): at 0.88 the
+        // material and the wallpaper behind the canvas still showed through it, 24,27,33 over the 22 page in dark
+        // (`ThemeResolver.neutralStrokes`).
+        if ThemeResolver.neutralStrokes { return 1 }
         return 0.55
         #else
         #if DEBUG

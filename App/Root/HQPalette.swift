@@ -55,6 +55,15 @@ nonisolated enum HQPalette {
     /// Hermes / Desktop Look chrome surface shared by top navigation bars and the docked bottom bar:
     /// crisp bright card glass in light mode (over softly tinted grouped pages) and lifted `elevated` in dark mode.
     static let barSurface = UIColor { @Sendable traits in
+        #if targetEnvironment(macCatalyst)
+        // [mac-polish-1209] Owner, choice A: on the default skins the Desktop bar is the chat canvas's own
+        // colour (22 dark, white light; `MacGlassShell.canvasBaseColor`), so the header band is not a second, bluer
+        // grey. It was the skin's `page`, darker and bluer (15,17,21 over the 22 canvas in dark). Named skins keep theirs.
+        if ThemeResolver.neutralStrokes,
+           ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self], { $0.state.desktopLook && $0.isDefaultSkin }) {
+            return MacGlassShell.canvasBaseColor.resolvedColor(with: traits)
+        }
+        #endif
         let dark = traits.userInterfaceStyle == .dark
         return (dark ? ChatPalette.elevated : HQPalette.card).resolvedColor(with: traits)
     }
@@ -228,8 +237,10 @@ enum ListBarAppearance {
                 }
             }
             #else
+            // [mac-polish-1209] Owner, choice A: the neutral pane divider grey for the bar's rule.
+            let hairline: UIColor = ThemeResolver.neutralStrokes ? HQPalette.paneLine : ChatPalette.strokeSecondary
             for bar in [rest, scrolled] {
-                DesktopFrost.barAppearance(bar, color: HQPalette.barSurface, hairline: ChatPalette.strokeSecondary)
+                DesktopFrost.barAppearance(bar, color: HQPalette.barSurface, hairline: hairline)
             }
             #endif
             // [mac] Stress test 2026-10-28 #57: the right pane's bars are the look's frost (`ThemeChrome.apply`) and the

@@ -110,9 +110,9 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         chromeBody = uiBody.pointSize
         let body = chatFont(uiBody)
         self.body = body
-        // [type] Calm emphasis: on Mac, medium sits cleanly one gentle step above regular prose without feeling heavy;
-        // iOS keeps semibold. Bold Text (`bold`) keeps heavy.
-        let emphasisWeight: UIFont.Weight = DeviceWord.isMac ? .medium : .semibold
+        // [type] Emphasis is semibold everywhere; Bold Text (`bold`) keeps heavy. [mac-polish-1209] The Mac drew it medium,
+        // only about a fifth more ink than prose, so bold words were hard to spot; now as the iPhone.
+        let emphasisWeight: UIFont.Weight = .semibold
         bodyBold = bold ? HQFont.face(ofSize: body.pointSize, weight: .heavy) : Self.weighted(body, emphasisWeight)
         bodyItalic = withTraits(body, .traitItalic)
         bodyBoldItalic = bold ? withTraits(bodyBold, .traitItalic) : Self.weighted(bodyItalic, emphasisWeight)
@@ -128,7 +128,8 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         // [tables] Figures of one width (owner 2026-12-07, "it just needs to be better"): a column of numbers lines up
         // digit under digit.
         table = HQFont.monoDigitFace(ofSize: chatFootnote.pointSize, weight: w(.regular))
-        tableBold = HQFont.monoDigitFace(ofSize: chatFootnote.pointSize, weight: w(DeviceWord.isMac ? .medium : .semibold))
+        // [mac-polish-1209] Header cells semibold on the Mac too (medium barely stood out from the cells under them).
+        tableBold = HQFont.monoDigitFace(ofSize: chatFootnote.pointSize, weight: w(.semibold))
         tableLineHeight = (chatFootnote.pointSize * 1.4).rounded(.up)
         // [type] Flatter headings across iOS, iPad, and Mac (1.18× / 1.08× / 1.0×): semibold anchors headings cleanly
         // without dominating prose.

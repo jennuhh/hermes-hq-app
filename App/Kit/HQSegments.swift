@@ -237,7 +237,10 @@ private struct HQSegmentsControl: UIViewRepresentable {
             // the segments (the inspector's Info | Steps | Files | Helpers, Preview | Source) came out at 11.5 pt,
             // smaller than the same control in the look the owner uses least (2026-11-16).
             let size = 13 * 1.3 * MacIdiom.design / max(ThemeState.macBase(desktopLook: Theme.isDesktop), 0.01)   // [mac-idiom] 13 pt on the screen in both idioms
-            attributes[.font] = HQFont.system(ofSize: size, weight: .regular)
+            // [mac-polish-1209] The Desktop Look's chosen title semibold: its old one-weight titles left the choice to a
+            // thumb nobody could see (about 1.05:1 in dark). The iOS look keeps the system's thumb and one weight.
+            let weight: UIFont.Weight = Theme.isDesktop && state == .selected ? .semibold : .regular
+            attributes[.font] = HQFont.system(ofSize: size, weight: weight)
             if Theme.isDesktop {
                 let current = attributes[.foregroundColor] as? UIColor
                 if current == nil || current === HQPalette.label || current === HQPalette.label2 {
@@ -284,21 +287,58 @@ private struct HQSegmentsControl: UIViewRepresentable {
 
     private static func images(_ desktop: Bool) -> [(image: UIImage?, state: UIControl.State)] {
         guard desktop else { return [(nil, .normal), (nil, .selected), (nil, .highlighted)] }
+        #if targetEnvironment(macCatalyst)
+        // [mac-polish-1209] The Mac's Desktop Look: a soft track with no outline on every cell, and a real thumb for the
+        // chosen one. The press tint it had read about 1.05:1 against the rest in dark (UI Scale's 100 %), the strip a
+        // row of empty outlined boxes. The iPhone keeps the outlined strip.
+        return [(box(fill: desktopTrack, stroke: nil), .normal),
+                (box(fill: desktopThumb, stroke: desktopThumbEdge), .selected),
+                (box(fill: desktopTrackPressed, stroke: nil), .highlighted)]
+        #else
         return [(box(fill: .clear), .normal), (box(fill: HQPalette.cellPressed), .selected), (box(fill: HQPalette.cellPressed), .highlighted)]
+        #endif
+    }
+
+    /// [mac-polish-1209] The Desktop Look's segment track: the ink at 6 % in dark, 15 % in light (over a white card about
+    /// 217 grey, so the white thumb stands about 1.4:1 off it, as AppKit's light segments). Also for `DesktopSegmentStrip`.
+    static let desktopTrack = UIColor { @Sendable traits in
+        HQPalette.label.resolvedColor(with: traits).withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.06 : 0.15)
+    }
+    /// A pressed segment that isn't the chosen one: a step deeper than the track.
+    static let desktopTrackPressed = UIColor { @Sendable traits in
+        HQPalette.label.resolvedColor(with: traits).withAlphaComponent(traits.userInterfaceStyle == .dark ? 0.11 : 0.22)
+    }
+    /// The chosen segment: the ink at 24 % in dark (about 1.7:1 off the track on the dark card), the card itself in light
+    /// (white on the grey track).
+    static let desktopThumb = UIColor { @Sendable traits in
+        traits.userInterfaceStyle == .dark
+            ? HQPalette.label.resolvedColor(with: traits).withAlphaComponent(0.24)
+            : HQPalette.card.resolvedColor(with: traits)
+    }
+    /// The light thumb's one hairline, so white on light grey keeps a crisp edge; none in dark, where the fill shows it.
+    static let desktopThumbEdge = UIColor { @Sendable traits in
+        traits.userInterfaceStyle == .dark ? .clear : ChatPalette.strokeSecondary.resolvedColor(with: traits)
     }
 
     /// A resizable outlined box, light and dark variants in one asset. Size and cap insets grow with `DesktopRows.radius`
     /// so corners above 4 pt never distort inside a 32 pt segmented control.
-    static func box(fill: UIColor, height: CGFloat = 11) -> UIImage {
+    /// [mac-polish-1209] `stroke` nil (or clear) draws the fill alone, to the image's whole-pixel edges (the Mac's segment track).
+    static func box(fill: UIColor, stroke: UIColor? = ChatPalette.strokeSecondary, height: CGFloat = 11) -> UIImage {
         let radius = min(DesktopRows.radius, 14)
         let cap = max(5, ceil(radius) + 1)
         let side = max(height, cap * 2 + 1)
         return dynamic { traits in
             let size = CGSize(width: side, height: side)
             return UIGraphicsImageRenderer(size: size).image { _ in
-                let path = UIBezierPath(roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5), cornerRadius: radius)
+                // A clear edge (the dark thumb's) counts as none, so its fill isn't pulled half a pixel in.
+                let edge = stroke?.resolvedColor(with: traits)
+                let drawn = edge.flatMap { $0.cgColor.alpha > 0 ? $0 : nil }
+                let inset: CGFloat = drawn == nil ? 0 : 0.5
+                let path = UIBezierPath(roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset), cornerRadius: radius)
                 fill.resolvedColor(with: traits).setFill(); path.fill()
-                ChatPalette.strokeSecondary.resolvedColor(with: traits).setStroke(); path.lineWidth = HQShape.hairline; path.stroke()
+                if let drawn {
+                    drawn.setStroke(); path.lineWidth = HQShape.hairline; path.stroke()
+                }
             }.resizableImage(withCapInsets: UIEdgeInsets(top: cap, left: cap, bottom: cap, right: cap), resizingMode: .stretch)
         }
     }

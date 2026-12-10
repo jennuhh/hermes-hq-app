@@ -175,12 +175,15 @@ final class MacSidebar: UIView {
     /// The tab icons: 16 pt beside their names (Mail's). [mac] Owner 2026-10-29 on 452: "when the sidebar is minimized,
     /// the icons are too small": folded, the icon is all the row has, so it is drawn at the size of the bars' own
     /// buttons (22 pt) in a taller row.
-    static func iconSize(folded: Bool) -> CGFloat { (folded ? 22 : sized(16, scheme.icon)) * chrome }   // [sidebar-size] beside 15 pt names
+    /// [mac-polish-1209] On a whole point: 18 × 0.77 drew the icons at 13.86 pt, their strokes split over two pixels.
+    static func iconSize(folded: Bool) -> CGFloat { glyphPoints((folded ? 22 : sized(16, scheme.icon)) * chrome) }   // [sidebar-size] beside 15 pt names
     /// [mac] Mac polish #53: the open sidebar's icon column and where its names start after it, which the bots' rows
     /// share (`MacRailHead`): the bots' names started about 4 pt further in than the places' below them.
     /// [breathing-room] 12 inside the row (was 10): a face sat 6 pt inside the selected row's pill on the screen.
     static let iconLeading: CGFloat = MacCanvas.selectionInset
-    static var iconColumn: CGFloat { (iconSize(folded: false) * 1.5).rounded() }
+    /// [mac-polish-1209] An even width, so the column's centre (where the faces and icons centre) is a whole point: at
+    /// 21 a 26 pt face started half a pixel in and every face had a soft rim on a 1x screen.
+    static var iconColumn: CGFloat { (iconSize(folded: false) * 1.5 / 2).rounded() * 2 }
     static var labelLeading: CGFloat { iconLeading + iconColumn + 10 }
     /// [sidebar-feel] Owner 2026-11-13: the sidebar "feels off … I can't put my finger on it". Measured on the screen,
     /// its left edges nearly lined up and didn't: faces at 13 px, group headings at 15, the places' icons at 16 to 19,
@@ -193,8 +196,19 @@ final class MacSidebar: UIView {
     /// past `iconLeading`, rather than `MacBotsRail.nameLeading`) so folder and project names keep generous room.
     static var projectRowIndent: CGFloat { (iconLeading + iconColumn / 2).rounded() }
     static let edgeInset: CGFloat = MacCanvas.selectionInset   // [breathing-room] as the leading side
-    /// The nearest half point, the finest step UIKit lays out on here.
-    static func half(_ value: CGFloat) -> CGFloat { (value * 2).rounded() / 2 }
+    /// The nearest whole device pixel. [mac-polish-1209] It was the nearest half point, which is half a pixel on a 1x
+    /// screen: an edge there is smeared over two rows. Half points still on a Retina screen.
+    static func half(_ value: CGFloat) -> CGFloat { (value * pixelScale).rounded() / pixelScale }
+    /// [mac-polish-1209] The screen's pixels per point (1 on a non-Retina screen, 2 on Retina): the same cached
+    /// value `dp()` steps on, so the sidebar and everything else agree.
+    static var pixelScale: CGFloat { MacIdiom.backing }
+    /// [mac-polish-1209] A symbol's point size on a whole point (× 0.77 left them at 11.55 and 13.86, strokes split
+    /// over two pixels).
+    static func glyphPoints(_ value: CGFloat) -> CGFloat { max(1, value.rounded()) }
+    /// [mac-polish-1209] The gap between two rows: 2 whole points on every screen. It was dp(2), 1.5 pt before dp()
+    /// followed the screen (a half point at 1x, so rows stepped 37, 38, 37 px down the sidebar); dp(2) is now 2 at 1x
+    /// but still 1.5 on Retina, so this fixes it at 2 for both (Retina rows sit 0.5 pt further apart than before).
+    nonisolated static var rowGap: CGFloat { max(1, (2 * MacIdiom.design).rounded()) }
     /// [Mac AAA 2026-11-16] The sidebar's quietest words and marks (the ⌘K hint, a heading's chevron at rest, an empty
     /// section's hint). Label 3 measured 2.1:1 on the iOS look's light panel (2.6:1 dark), short of the owner's "well
     /// above 2:1" for the sidebar's dim text; half the label's ink is about 3.3:1 light and 3.9:1 dark, still a clear
@@ -218,7 +232,11 @@ final class MacSidebar: UIView {
     /// point each (`openRowHeight`): the sidebar is no taller than it was.
     /// [sidebar-intent] And one step more (5 px): a heading sat as far from the group above it as two rows sit from
     /// each other, so "Tools" read as one more row of the places, not as the name of what follows.
-    static var aboveHeading: CGFloat { ((headingHeight + dp(2)) / gridStep).rounded(.up) * gridStep - headingHeight + sectionBreak }
+    /// [mac-polish-1209] And about 12 pt more (`headingRoom`): 17 px over a heading against 14 under it, the groups ran
+    /// together (Finder's sidebar keeps about 28 over, 13 under).
+    static var aboveHeading: CGFloat { ((headingHeight + rowGap) / gridStep).rounded(.up) * gridStep - headingHeight + sectionBreak + headingRoom }
+    /// [mac-polish-1209] The room over a group's heading beyond `sectionBreak`, a whole number of points.
+    static var headingRoom: CGFloat { (12 / MacIdiom.design * chrome).rounded() }
     /// [sidebar-intent] Owner 2026-11-13: "make it all feel more intentional". What a break between two parts of the
     /// sidebar adds over the gap between two rows, the same everywhere: over a group's heading, and over the bar at
     /// the foot (the gateway's name sat a row's pitch under the last Tool, as if it were one).
@@ -235,7 +253,7 @@ final class MacSidebar: UIView {
         if image === TabIcons.bot { return (TabIcons.bot(pointSize: size, line: 0.07), size) }
         let drawn = TabIcons.redrawn(image, pointSize: size) ?? image
         let scale = TabIcons.symbolName(of: drawn).flatMap { opticalScale[$0] } ?? 1
-        return (drawn, size * scale)
+        return (drawn, glyphPoints(size * scale))   // [mac-polish-1209] whole point (× 0.88 left 12.32)
     }
     private static let opticalScale: [String: CGFloat] = ["bubble.left.and.bubble.right": 0.88, "rectangle.3.group": 0.9]
     /// [mac-ui-audit 2026-12-04] The weight a row's symbol is drawn at. Jobs' calendar (its grid of dots) and Artifacts'
@@ -316,7 +334,7 @@ final class MacSidebar: UIView {
     private let sessionsProjectsStack: UIStackView = {
         let stack = UIStackView()
         stack.axis = .vertical
-        stack.spacing = dp(2)
+        stack.spacing = MacSidebar.rowGap   // [mac-polish-1209] a whole pixel, as the other rows
         return stack
     }()
     private var sessionsProjectRows: [MacSidebarProjectRow] = []
@@ -437,7 +455,7 @@ final class MacSidebar: UIView {
         accessibilityTraits = .tabBar
         accessibilityContainerType = .semanticGroup
         stack.axis = .vertical
-        stack.spacing = dp(2)
+        stack.spacing = Self.rowGap   // [mac-polish-1209] 2 whole points on every screen (see `rowGap`)
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.showsHorizontalScrollIndicator = false
@@ -459,10 +477,10 @@ final class MacSidebar: UIView {
             list.observe(\.contentSize, options: []) { [weak self] _, _ in MainActor.assumeIsolated { self?.placeFade() } },
         ] }
         botsStack.axis = .vertical
-        botsStack.spacing = dp(2)
+        botsStack.spacing = Self.rowGap   // [mac-polish-1209]
         botsStack.accessibilityIdentifier = "mac-sidebar.bots"
         foot.axis = .vertical
-        foot.spacing = dp(2)
+        foot.spacing = Self.rowGap   // [mac-polish-1209]
         foot.translatesAutoresizingMaskIntoConstraints = false
         foot.accessibilityIdentifier = "mac-sidebar.foot"
         footScroll.translatesAutoresizingMaskIntoConstraints = false
@@ -577,8 +595,10 @@ final class MacSidebar: UIView {
         gatewayLeading = gatewayLine.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.contentInset + MacBotsRail.nameLeading)
         gatewayLeading.priority = .required - 1
         NSLayoutConstraint.activate([
-            footerBarRule.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.contentInset + dp(2)),
-            footerBarRule.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(Self.contentInset + dp(2))),
+            // [mac-polish-1209] The same inset both sides as the line over the foot's places (`MacRailLine`, wide):
+            // the two rules ran 12 to 219 and 18 to 211 px in the Desktop Look.
+            footerBarRule.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.contentInset + MacRailLine.wideInset),
+            footerBarRule.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(Self.contentInset + MacRailLine.wideInset)),
             footerBarRule.bottomAnchor.constraint(equalTo: toggle.topAnchor, constant: -dp(6)),
             footerBarRuleHeight,
             gatewayDot.widthAnchor.constraint(equalToConstant: dp(7)), gatewayDot.heightAnchor.constraint(equalToConstant: dp(7)),
@@ -1645,7 +1665,7 @@ final class MacSidebar: UIView {
         gatewayName.isAccessibilityElement = !switcher
         guard switcher else { return }
         gatewayArrows.image = UIImage(systemName: "chevron.up.chevron.down",
-                                      withConfiguration: UIImage.SymbolConfiguration(pointSize: Self.sized(14, Self.scheme.gatewayName) * 0.72 * Self.chrome, weight: .semibold))
+                                      withConfiguration: UIImage.SymbolConfiguration(pointSize: Self.glyphPoints(Self.sized(14, Self.scheme.gatewayName) * 0.72 * Self.chrome), weight: .semibold))   // [mac-polish-1209] whole point
         gatewayArrows.tintColor = gatewayName.textColor
         gatewayNews.backgroundColor = HQPalette.tint
         gatewayButton.isEnabled = switching == nil
@@ -1931,7 +1951,8 @@ final class MacSidebar: UIView {
         let folded = Self.isCollapsed
         let size = ((folded ? 38 : 32) * Self.chrome).rounded()
         toggle.setImage(UIImage(systemName: "sidebar.left"), for: .normal)
-        toggle.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: (folded ? 19 : 15) * Self.chrome, weight: .regular), forImageIn: .normal)
+        // [mac-polish-1209] Symbol sizes on whole points (15 × 0.77 was 11.55 pt: soft strokes).
+        toggle.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: Self.glyphPoints((folded ? 19 : 15) * Self.chrome), weight: .regular), forImageIn: .normal)
         toggle.accessibilityLabel = folded ? "Show Sidebar" : "Hide Sidebar"
         toggle.toolTip = KeyCommands.tooltip(folded ? "Show Sidebar" : "Hide Sidebar", for: KeyCommands.toggleSidebar)
         NSLayoutConstraint.deactivate(toggleSize + [toggleLeading, toggleCentre])
@@ -1940,14 +1961,14 @@ final class MacSidebar: UIView {
         // [mac-sidebar] The + across the foot from the toggle, at its size; folded, the rail keeps the toggle alone (a
         // right click on it still offers Add to Sidebar ▸).
         addButton.setImage(UIImage(systemName: "plus"), for: .normal)
-        addButton.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: 15 * Self.chrome, weight: .regular), forImageIn: .normal)
+        addButton.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: Self.glyphPoints(15 * Self.chrome), weight: .regular), forImageIn: .normal)
         addButton.isHidden = folded
         NSLayoutConstraint.deactivate(addSize)
         addSize = [addButton.widthAnchor.constraint(equalToConstant: size), addButton.heightAnchor.constraint(equalToConstant: size)]
         NSLayoutConstraint.activate(addSize)
         // The gear at the toggle's size and weight: beside the + open, above the toggle on the folded rail.
         settingsButton.setImage(UIImage(systemName: "gearshape"), for: .normal)
-        settingsButton.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: (folded ? 19 : 15) * Self.chrome, weight: .regular), forImageIn: .normal)
+        settingsButton.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: Self.glyphPoints((folded ? 19 : 15) * Self.chrome), weight: .regular), forImageIn: .normal)
         NSLayoutConstraint.deactivate(settingsSize + settingsBesideAdd + settingsAboveToggle + [footBottom, footAboveSettings])
         settingsSize = [settingsButton.widthAnchor.constraint(equalToConstant: size), settingsButton.heightAnchor.constraint(equalToConstant: size)]
         NSLayoutConstraint.activate(settingsSize + (folded ? settingsAboveToggle + [footAboveSettings] : settingsBesideAdd + [footBottom]))
@@ -2999,7 +3020,7 @@ private final class Row: UIControl {
             disclosureButton = b
             return b
         }()
-        let cfg = UIImage.SymbolConfiguration(pointSize: dp(10), weight: .semibold)
+        let cfg = UIImage.SymbolConfiguration(pointSize: MacSidebar.glyphPoints(dp(10)), weight: .semibold)   // [mac-polish-1209] 7.5 → whole
         button.setImage(UIImage(systemName: open ? "chevron.down" : "chevron.right", withConfiguration: cfg), for: .normal)
         button.tintColor = MacSidebar.quietInk
         button.isHidden = hidden

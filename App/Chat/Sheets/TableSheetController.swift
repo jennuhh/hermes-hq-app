@@ -991,10 +991,11 @@ final class TableSheetRowsView: UIView {
             ChatPalette.tint.resolvedColor(with: traitCollection).withAlphaComponent(0.12).setFill()
             ctx.fill(CGRect(x: 0, y: start, width: bounds.width, height: lines[marked] - start))
         }
-        let hairline = HQShape.pixel(traitCollection.displayScale)
+        let scale = traitCollection.displayScale
         ChatPalette.separator.resolvedColor(with: traitCollection).setFill()
         for y in lines.dropLast() {
-            ctx.fill(CGRect(x: 0, y: y - hairline / 2, width: bounds.width, height: hairline))
+            // [mac-polish-1209] One whole screen pixel on the Mac (was a two-row half-strength band at 1x).
+            ctx.fill(HQShape.rule(x: 0, y: y, width: bounds.width, scale: scale, in: self))
         }
     }
 }
