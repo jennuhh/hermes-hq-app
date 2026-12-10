@@ -86,7 +86,9 @@ settings:
       STRIP_INSTALLED_PRODUCT: YES
       STRIP_STYLE: all
       ASSETCATALOG_COMPILER_OPTIMIZATION: space
-      OTHER_LDFLAGS: $(inherited) -Wl,-dead_strip_dylibs -Wl,-merge_zero_fill_sections
+      # [ssh] Dropped -Wl,-merge_zero_fill_sections: ld-prime crashes with
+      # `_tlvStartAddress != emptyTlvStartAddress` when linking SwiftNIO/BoringSSL TLV sections in Release.
+      OTHER_LDFLAGS: $(inherited) -Wl,-dead_strip_dylibs
 packages:
   WallpaperArt:
     path: Packages/WallpaperArt
