@@ -348,6 +348,14 @@ import UIKit
             #expect(lightImg.size == CGSize(width: 14, height: 14))
             #expect(darkImg.size == CGSize(width: 14, height: 14))
         }
+        // Every brand but Mixture of Agents and custom draws its real mark from the asset catalog in both modes.
+        for brand in ProviderBrand.allCases {
+            guard let asset = brand.assetName else { continue }
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                #expect(UIImage(named: "ProviderLogos/\(asset)", in: .main, compatibleWith: UITraitCollection(userInterfaceStyle: style)) != nil,
+                        "Missing ProviderLogos/\(asset) asset")
+            }
+        }
         // Fallback inference when provider slug is empty.
         #expect(ProviderBrand.resolve(provider: "", modelId: "claude-opus-5-5") == .anthropic)
         #expect(ProviderBrand.resolve(provider: "", modelId: "gpt-5.4") == .openai)

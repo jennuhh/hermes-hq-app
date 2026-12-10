@@ -1,5 +1,7 @@
-// [provider-logos] Proper vector brand marks for every Hermes model provider (ModelNames.hermesProviderNames), rendered
-// crisply from 24-unit SVG paths for the chat header pill, top-pill native menu, + sheet favorite pills, and Mac + menu.
+// [provider-logos] Real brand marks for every Hermes model provider (ModelNames.hermesProviderNames), drawn from the
+// vector LobeHub Icons in Assets.xcassets/ProviderLogos (scripts/import-provider-logos.py, docs/third-party/lobe-icons.md)
+// for the chat header pill, top-pill native menu, + sheet favorite pills, and Mac + menu. Brands without an official
+// mark at pill size (Xiaomi, Mixture of Agents, custom) fall back to the 24-unit SVG path specs below.
 
 import SwiftUI
 import UIKit
@@ -115,6 +117,15 @@ nonisolated enum ProviderBrand: String, CaseIterable, Sendable, Hashable {
         if model.contains("minimax") { return .minimax }
         if model.contains("hermes") { return .nous }
         return .custom
+    }
+
+    /// Vector asset in Assets.xcassets/ProviderLogos, or nil to draw `spec`.
+    var assetName: String? {
+        switch self {
+        // No usable square mark: LobeHub has only a MiMo wordmark, illegible at pill size.
+        case .xiaomi, .moa, .custom: nil
+        default: rawValue
+        }
     }
 
     struct VectorSpec: Sendable {
@@ -409,8 +420,8 @@ nonisolated enum ProviderBrand: String, CaseIterable, Sendable, Hashable {
     private static var cache: [CacheKey: UIImage] = [:]
 
     /// Renders a crisp vector `UIImage` for `provider` (with `modelId` fallback) at `size` points.
-    /// Brand-colored logos use `.alwaysOriginal` so UIMenu and NSTextAttachment preserve their brand color; monochrome
-    /// brands (xAI, Ollama, Vercel, Custom) resolve against `traits` for crisp contrast in Light and Dark mode.
+    /// Brand-colored logos use `.alwaysOriginal` so UIMenu and NSTextAttachment preserve their brand color; black-ink
+    /// marks (OpenAI, Grok, Ollama, Vercel, …) pick their Light or Dark asset from `traits` for contrast in both modes.
     static func image(provider: String, modelId: String = "", size: CGFloat,
                       traits: UITraitCollection = UITraitCollection.current,
                       monochrome: Bool = false) -> UIImage {
@@ -426,6 +437,20 @@ nonisolated enum ProviderBrand: String, CaseIterable, Sendable, Hashable {
         let brand = ProviderBrand.resolve(provider: provider, modelId: modelId)
         let key = CacheKey(brand: brand, sizeTenths: Int((size * 10).rounded()), dark: dark, monochrome: monochrome)
         if let hit = cache[key] { return hit }
+
+        if let asset = brand.assetName,
+           let mark = UIImage(named: "ProviderLogos/\(asset)", in: .main,
+                              compatibleWith: UITraitCollection(userInterfaceStyle: dark ? .dark : .light)) {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = max(2, displayScale)
+            format.opaque = false
+            let rendered = UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format).image { _ in
+                mark.draw(in: CGRect(x: 0, y: 0, width: size, height: size))
+            }.withRenderingMode(monochrome ? .alwaysTemplate : .alwaysOriginal)
+            if cache.count >= 256 { cache.removeAll(keepingCapacity: true) }
+            cache[key] = rendered
+            return rendered
+        }
 
         let spec = brand.spec
         let color: UIColor = if monochrome || spec.rgb == nil {
