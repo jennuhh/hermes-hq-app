@@ -225,6 +225,7 @@ nonisolated enum ModelNames {
         #"^(?:vision|audio|realtime|search|transcribe|tts|image|omni|chat|api|deep|research|high|medium|low|oss)$"#,
         .caseInsensitive
     )
+    private static let geminiLineWord = rx(#"^(?:pro|flash|lite|ultra|nano)$"#, .caseInsensitive)
     private static let redundantVendorPairs: [(String, Set<String>)] = [
         ("meta", ["llama"]),
         ("nvidia", ["llama", "nemotron"]),
@@ -251,7 +252,7 @@ nonisolated enum ModelNames {
     /// Examples: "deepseek-v4.1-flash-0731-abliterated" → "DeepSeek V4.1",
     /// "Qwen/Qwen3-235B-A22B-Instruct-2507-FP8" → "Qwen3 235B",
     /// "nvidia/Llama-3.1-Nemotron-Ultra-253B-Instruct-Abliterated" → "Nemotron Ultra",
-    /// "gemini-2.5-pro" → "Gemini 2.5 Pro", "claude-opus-4-6[1m]" → "Opus 4.6", "gpt-6.2-sol" → "Sol 6.2".
+    /// "gemini-2.5-pro" → "Pro 2.5", "claude-opus-4-6[1m]" → "Opus 4.6", "gpt-6.2-sol" → "Sol 6.2".
     static func headerBadgeName(_ model: String, provider: String = "") -> String {
         if let own = ProviderPrefs.active.modelName(provider: provider, model: model)
             ?? ProviderPrefs.active.modelName(anyProvider: model) {
@@ -284,6 +285,15 @@ nonisolated enum ModelNames {
         if words.count > 2, words[0].lowercased() == "gpt", Rx.matches(headerVersionWord, words[1]),
            Rx.matches(headerNameWord, words[2]), !Rx.matches(headerTierWord, words[2]), !Rx.matches(headerRoleWord, words[2]) {
             words = [words[2], words[1]] + words.dropFirst(3)
+        }
+
+        // Gemini's lines lead the same way ("gemini-2.5-flash" → "Flash 2.5", "gemini-3-pro-preview" → "Pro 3"): the
+        // logo says Gemini, and the line is what was being cut (owner, 2026-12-09). A trailing "-flash" is read off as
+        // a variant tag before the name is made, so it comes back from there.
+        if words.count >= 2, words[0].lowercased() == "gemini", Rx.matches(headerVersionWord, words[1]) {
+            var line = Array(words.dropFirst(2).prefix { Rx.matches(geminiLineWord, $0) })
+            if line.isEmpty, modelVariantTag(model) == "Flash" { line = ["Flash"] }
+            if !line.isEmpty { return (line + [words[1]]).joined(separator: " ") }
         }
 
         // Promote a well-known derivative brand embedded after its base model ("Llama 3.1 Nemotron Ultra 253B" → "Nemotron Ultra").
