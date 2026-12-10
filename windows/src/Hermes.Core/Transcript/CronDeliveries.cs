@@ -1,4 +1,5 @@
 using System.Globalization;
+using Hermes.Core.Model;
 
 namespace Hermes.Core.Transcripts;
 
@@ -42,20 +43,21 @@ public static class CronDeliveries
     }
 
     /// True when the assistant's immediate reply after `messages[index]` already repeats the questions in the chat.
-    public static bool ReplyRepeatsQuestions(string body, IReadOnlyList<Chat.ChatMessage> messages, int index)
+    public static bool ReplyRepeatsQuestions(string body, IReadOnlyList<ChatMessage> messages, int index)
     {
+        if (index < 0) return false;
         var bodyQ = WithoutUrls(body).Count(c => c == '?');
         if (bodyQ < 1) return false;
         for (var i = index + 1; i < messages.Count; i++)
         {
             var next = messages[i];
-            if (next.Role == Chat.Role.User) return false;
-            if (next.Role == Chat.Role.System)
+            if (next.Role == Role.User) return false;
+            if (next.Role == Role.System)
             {
                 if (next.Job != null) return false;
                 continue;
             }
-            if (next.Role == Chat.Role.Assistant)
+            if (next.Role == Role.Assistant)
             {
                 if (next.IsStreaming) return false;
                 var trimmed = next.Text.Trim();
@@ -68,7 +70,7 @@ public static class CronDeliveries
     }
 
     /// Whether a cron delivery should appear as an incoming chat bubble instead of folding into a clock pill.
-    public static bool SurfacesAsBubble(string job, string body, IReadOnlyList<Chat.ChatMessage> messages, int index) =>
+    public static bool SurfacesAsBubble(string job, string body, IReadOnlyList<ChatMessage> messages, int index) =>
         AsksUserQuestions(job, body) && !ReplyRepeatsQuestions(body, messages, index);
 
     private static bool SameWords(string a, string b) =>

@@ -657,7 +657,7 @@ public class ThreadsBotExchangesAndFallbackTests
             Msg("c1", Role.User, cron),
             Msg("a1", Role.Assistant, "You can skip #2. We already have a folder for weekly notes."),
         };
-        var sideNoteRows = new UpdateGroups.Rows(new UpdateGroups.Input(sideNoteMsgs, "Hermes"));
+        var sideNoteRows = new UpdateGroups.Rows(new UpdateGroups.Input { Messages = sideNoteMsgs, BotName = "Hermes" });
         Assert.Equal(UpdateRowKind.Bubble, sideNoteRows.At(0)[0].Kind);
         Assert.Equal(questions, sideNoteRows.At(0)[0].Text);
         Assert.Equal(UpdateRowKind.Bubble, sideNoteRows.At(1)[0].Kind);
@@ -668,7 +668,7 @@ public class ThreadsBotExchangesAndFallbackTests
             Msg("c2", Role.User, cron),
             Msg("a2", Role.Assistant, "[SILENT]"),
         };
-        var silentRows = new UpdateGroups.Rows(new UpdateGroups.Input(silentMsgs, "Hermes"));
+        var silentRows = new UpdateGroups.Rows(new UpdateGroups.Input { Messages = silentMsgs, BotName = "Hermes" });
         Assert.Equal(UpdateRowKind.Bubble, silentRows.At(0)[0].Kind);
 
         // Reply repeats the questions: cron hand-off stays a pill to avoid duplicates.
@@ -677,7 +677,7 @@ public class ThreadsBotExchangesAndFallbackTests
             Msg("c3", Role.User, cron),
             Msg("a3", Role.Assistant, questions),
         };
-        var repeatedRows = new UpdateGroups.Rows(new UpdateGroups.Input(repeatedMsgs, "Hermes"));
+        var repeatedRows = new UpdateGroups.Rows(new UpdateGroups.Input { Messages = repeatedMsgs, BotName = "Hermes" });
         Assert.Equal(UpdateRowKind.BackgroundResult, repeatedRows.At(0)[0].Kind);
         Assert.Equal(UpdateRowKind.Bubble, repeatedRows.At(1)[0].Kind);
     }

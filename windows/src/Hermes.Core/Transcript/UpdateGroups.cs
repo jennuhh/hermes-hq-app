@@ -155,7 +155,7 @@ public static class UpdateGroups
         public IReadOnlyList<UpdateRow> At(int index)
         {
             if (_made.TryGetValue(index, out var cached)) return cached;
-            var built = BuildMessageRows(Input.Messages[index], Input);
+            var built = BuildMessageRows(Input.Messages[index], Input, index);
             _made[index] = built;
             return built;
         }
@@ -360,7 +360,7 @@ public static class UpdateGroups
     }
 
     /// Converts one `ChatMessage` into the `UpdateRow`s `UpdateGroups` classifies.
-    public static IReadOnlyList<UpdateRow> BuildMessageRows(ChatMessage m, Input input)
+    public static IReadOnlyList<UpdateRow> BuildMessageRows(ChatMessage m, Input input, int index = -1)
     {
         var list = new List<UpdateRow>();
         if (m.Role == Role.System)
