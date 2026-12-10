@@ -331,6 +331,7 @@ nonisolated enum BotChatsDrawerRules {
         let normalizedVelocity = min(14, max(0, directedVelocity / distance))
         let timing = UISpringTimingParameters(dampingRatio: 0.94,
                                               initialVelocity: CGVector(dx: normalizedVelocity, dy: 0))
+        // motion-ok: Reduce Motion took the cross-fade branch above (`HQMotion.reduced`); this is the full slide.
         let anim = UIViewPropertyAnimator(duration: closing ? 0.24 : 0.34, timingParameters: timing)
         anim.isUserInteractionEnabled = true
         anim.addAnimations { [weak self] in
@@ -1103,6 +1104,7 @@ private final class DrawerRowCell: UITableViewCell {
     override func setHighlighted(_ highlighted: Bool, animated: Bool) {
         super.setHighlighted(highlighted, animated: animated)
         let paint = { self.paintPill(pressed: highlighted) }
+        // motion-ok: a colour fade on release, no movement (allowed under Reduce Motion).
         if animated && !highlighted { UIView.animate(withDuration: 0.2, animations: paint) } else { paint() }
     }
 
