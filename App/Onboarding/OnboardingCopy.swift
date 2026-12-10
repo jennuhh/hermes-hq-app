@@ -350,6 +350,66 @@ static let after = "After you install it, come back here and \(DeviceWord.tap) *
         static let text = "Nous runs it for you. Just sign in."
     }
 
+    // MARK: Over SSH (native only: not in the web's build 240)
+
+    /// [ssh] For a Hermes on a computer the person already reaches with SSH (owner 2026-12-09: "an ssh only option",
+    /// beside the Tailscale ones, not in their place). Nothing is set up on that computer: Hermes keeps listening on
+    /// its own loopback, and the app reaches it through an SSH connection it opens itself (HermesKit/Net/SSH/). The
+    /// row is on "Where is your Hermes?"; the screen is App/Onboarding/SSHSetupView.swift.
+    enum SSH {
+        static let id = "ssh"
+        static let symbol = "terminal"
+        static let title = "Over SSH"
+        static let text = "For a computer you already SSH into. No Tailscale needed."
+        /// The first run's quiet line under its cards (beside "Behind Cloudflare Access?").
+        static let quiet = "Connect over SSH?"
+        static let heading = "Connect over SSH."
+        static let lead = "Hermes HQ opens an SSH connection to the computer running Hermes and reaches Hermes through it. There’s nothing to install or set up there: Hermes only has to be running."
+        static let hostLabel = "Computer"
+        static let hostPlaceholder = "server.example.com"
+        static let userLabel = "User Name"
+        static let userPlaceholder = "The name you SSH in with"
+        static let passwordLabel = "Password"
+        static let passwordPlaceholder = "Only needed the first time"
+        static let passwordNote = "Hermes HQ signs in with it once and adds this \(device)’s own key on that computer, so it never needs the password again. The password isn’t saved."
+        static let keyTitle = "Add this \(device)’s key yourself instead"
+        static let keyLead = "Add this line to the file ~/.ssh/authorized_keys on that computer, then leave the password empty."
+        static let copyKey = "Copy Key"
+        static let keyCopied = "Copied. Paste it as a new line in ~/.ssh/authorized_keys on that computer."
+        static let keyNotCopied = "Couldn’t copy. Select the key above instead."
+        static let keyUnavailable = "This \(device)’s key couldn’t be read. Unlock your \(device), then open this screen again."
+        static let more = "More Options"
+        static let portLabel = "SSH Port"
+        static let portPlaceholder = "22"
+        static let remotePortLabel = "Hermes Port"
+        static let remotePortPlaceholder = "9119"
+        static let remotePortNote = "The port Hermes listens on, on that computer. It’s 9119 unless you changed it."
+        static let connect = "Connect"
+        static let checking = "Checking…"
+        static let connecting = "Connecting…"
+        static let footnote = "Hermes has to be running on that computer: start it there with `hermes serve`. Keep that computer on, as Hermes HQ reaches Hermes only while it is."
+        static let trustTitle = "Connect to This Computer?"
+        /// Shown once per computer, before anything but the handshake is sent to it.
+        static func trustMessage(host: String, kind: String, fingerprint: String) -> String {
+            "\(host) identifies itself with this \(kind) key:\n\n\(fingerprint)\n\nHermes HQ will remember it and refuse any other key from this computer."
+        }
+        static let trust = "Connect"
+        static let cancel = "Cancel"
+        static let hostInvalid = "Enter the computer’s name or address, like server.example.com."
+        static let userInvalid = "Enter the user name you SSH in with."
+        static let portInvalid = "Enter the SSH port as a number, like 22."
+        static let remotePortInvalid = "Enter Hermes’s port as a number, like 9119."
+
+        static func problem(_ problem: SSHTarget.Problem) -> String {
+            switch problem {
+            case .host: hostInvalid
+            case .user: userInvalid
+            case .port: portInvalid
+            case .remotePort: remotePortInvalid
+            }
+        }
+    }
+
     // MARK: Windows, two steps (`:158-170`)
 
     enum Windows {
@@ -463,7 +523,9 @@ static let after = "After you install it, come back here and \(DeviceWord.tap) *
 /// The web's `Step` (`W:src/connection-onboarding.ts:6`).
 nonisolated enum OnboardingStep: String, CaseIterable, Sendable {
     case welcome, start, getHermes, hermes, `where`, mac1, mac2, mac3, linux1, linux2, linux3, other1, other2, manual, connect
+    /// [ssh] "Connect over SSH." (native only).
+    case ssh
 
     /// The screens of the connection guide (everything but the welcome and the form).
-    static let guide: [OnboardingStep] = [.start, .getHermes, .hermes, .where, .mac1, .mac2, .mac3, .linux1, .linux2, .linux3, .other1, .other2, .manual]
+    static let guide: [OnboardingStep] = [.start, .getHermes, .hermes, .where, .mac1, .mac2, .mac3, .linux1, .linux2, .linux3, .other1, .other2, .manual, .ssh]
 }

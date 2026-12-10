@@ -10,6 +10,8 @@ nonisolated enum GatewayNaming {
     static let nousAccountName = "Nous account"
     /// [own-login] Signed in on the gateway's own sign-in page (self-hosted OIDC), not with Nous.
     static let ownLoginAccountName = "Single sign-on"
+    /// [ssh] A Hermes reached through an SSH tunnel has no account of its own to name.
+    static let sshAccountName = "SSH"
 
     private static let localSuffix = JSRegex(#"\.(?:local|lan|home|localdomain)$"#, "i")
     private static let ipv4 = JSRegex(#"^\d{1,3}(?:\.\d{1,3}){3}$"#)
@@ -69,7 +71,9 @@ nonisolated enum GatewayNaming {
     static func accountName(_ account: GatewayAccount) -> String {
         switch account.kind {
         case .openclaw: return openClawAccountName
-        case .nous: return account.usesOwnLogin ? ownLoginAccountName : nousAccountName
+        case .nous:
+            if account.provider == LoopbackSession.provider { return sshAccountName }   // [ssh] no account: the tunnel is the way in
+            return account.usesOwnLogin ? ownLoginAccountName : nousAccountName
         case .password: return account.username ?? ""
         }
     }
@@ -81,7 +85,9 @@ nonisolated enum GatewayNaming {
         var address = host(url, port: true)
         if address.isEmpty { address = url.absoluteString }
         let named = friendly != unnamed
-        let subtitle = [named ? address : "", accountName, hasSession ? "" : "Signed Out"].filter { !$0.isEmpty }
+        // [ssh] The address of a gateway reached over SSH is this device's own loopback: it says nothing to a person.
+        let shown = named && accountName != sshAccountName
+        let subtitle = [shown ? address : "", accountName, hasSession ? "" : "Signed Out"].filter { !$0.isEmpty }
             .joined(separator: " · ")
         return (named ? friendly : address, subtitle)
     }

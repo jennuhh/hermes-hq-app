@@ -439,6 +439,8 @@ actor GatewayAuth {
     private func refreshNous() async throws -> String {
         await adoptLatestInProcess()
         guard var tokens = stored.nous else { throw GatewayFailure.signedOut }
+        // [ssh] A Hermes without a sign-in gate: its token changed because it restarted. Read the new one.
+        if LoopbackSession.isLoopback(tokens) { return try await rereadLoopback(tokens) }
         // [own-login] No refresh token (a self-hosted login without offline_access): the session is over.
         guard tokens.canRenew else { throw GatewayFailure.sessionEnded }
         // [n20 B1] Sign-out after updating: a renewal while the sign-in item can't be read can't save the successor,
@@ -521,6 +523,21 @@ actor GatewayAuth {
             }
         }
         throw GatewayFailure.sessionEnded
+    }
+
+    /// [ssh] The loopback session's "renewal" (`LoopbackSession`): Hermes's page again, for the token of its current
+    /// run. A page without one means its sign-in gate is on now: this session is over. The same token as the one
+    /// refused is no answer either way; the session is kept and the caller's ladder asks again.
+    private func rereadLoopback(_ tokens: NousTokens) async throws -> String {
+        guard let token = try await LoopbackSession.read(base: base, transport: transport, timeout: Self.refreshTimeout) else {
+            throw GatewayFailure.sessionEnded
+        }
+        if closed { throw GatewayFailure.connectionChanged }
+        guard token != tokens.accessToken else { throw GatewayFailure.unavailable }
+        let renewed = LoopbackSession.tokens(token)
+        if persisted { _ = vault.renewNous(key, sent: tokens, renewed: renewed) }
+        stored.nous = renewed
+        return "read the restarted Hermes's token"
     }
 
     /// The Keychain's pair for this account when another client or process rotated `tokens` and saved the successor
@@ -661,6 +678,18 @@ actor GatewayAuth {
     /// unreachable gateway (Hermes restarting) is an answer for the back-off ladder, not a reason to wait for
     /// connectivity until the 15 s resource limit (verification round 3: every restart cost ~16 s of "Reconnecting").
     func mintTicket(timeout: Duration) async throws -> String {
+        // [ssh] A Hermes without a sign-in gate mints no tickets: its sockets take the token itself. The session
+        // check a minted ticket would have been is one `/api/auth/me` (a refused token is read again first).
+        if LoopbackSession.isLoopback(stored.nous) {
+            do { try await checkMe(retry: true, timeout: Double(timeout.components.seconds)) }
+            catch let failure as GatewayFailure where failure.isRejection {
+                reject(.sessionEnded)
+                throw GatewayFailure.sessionEnded
+            }
+            guard let token = stored.nous?.accessToken else { throw GatewayFailure.signedOut }
+            verified = true
+            return LoopbackSession.ticket(token)
+        }
         let url = try GatewayAddress.endpoint(base: base, path: "/api/auth/ws-ticket")
         var request = URLRequest(url: url, timeoutInterval: Double(timeout.components.seconds))
         request.httpMethod = "POST"

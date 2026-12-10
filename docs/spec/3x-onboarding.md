@@ -1837,3 +1837,59 @@ The web's build 240 has none of this. The parity tests still pin every other scr
 checked one way only (what it says is the web's; what it no longer says moved, as above). `-HQDebugGuideStep <step>`
 opens a first run on a guide screen for screenshots. Proof: `SimpleStartCopyTests`, `OnboardingFlowTests`
 (`helpLinkGoesToTheQuestionOrBackToTheMessage`), UI tests O01, O03, O09, O27.
+
+## 20. Over SSH (9 December, native only)
+
+The owner asked for "an ssh only option" in onboarding, **beside** the Tailscale paths, not in their place. It is
+for a Hermes on a computer the person already reaches with SSH (a server, a home machine behind their own VPN or
+port forward) who does not want Tailscale on it. Every path before this one put Tailscale on the computer running
+Hermes, or needed an address the device could reach by some other means.
+
+* **A row and a screen.** "Where is your Hermes?" has one more row, **Over SSH** ("For a computer you already SSH
+  into. No Tailscale needed."), after Hermes Cloud and before Cloudflare Access (`StartView`). The redrawn first run
+  has it as a quiet line under the cards, beside "Behind Cloudflare Access?" (`ArrivalWhereView`). Both lead to
+  `OnboardingStep.ssh`, "Connect over SSH." (`SSHSetupView`): Computer, User Name, Password (optional), then two
+  closed sections, "Add this iPhone’s key yourself instead" (the `authorized_keys` line and Copy Key) and More
+  Options (SSH Port, Hermes Port, the optional Name). Nothing else in the guide changed.
+* **Nothing is set up on the computer.** Hermes keeps listening on its own loopback, 127.0.0.1:9119, which is what
+  `hermes serve` and `hermes dashboard` do with no settings. The app opens the SSH connection itself and forwards a
+  port on the device's loopback to it (`ssh -L`, in-process: `HermesKit/Net/SSH/SSHLink.swift`, on Apple's SwiftNIO
+  SSH). The saved gateway's address is that local port (`http://127.0.0.1:<port>`, from 19119 up), so every request,
+  socket and transfer goes through the tunnel with no change elsewhere. The tunnel is saved with the gateway
+  (`StoredAccount.ssh`), listens from the moment the saved accounts are read (`SSHTunnels.sync`), dials SSH on the
+  first connection and again whenever the connection has gone, and is dropped and re-listened on a return from the
+  background.
+* **Signing in to the computer** is this device's own Ed25519 key (`SSHIdentity`: made once, in its own Keychain
+  item, the same for every SSH gateway). The first time, either the person types that computer's password and the
+  app signs in with it once and adds the key itself (one command, `SSHKey.installCommand`, never twice the same
+  line), or they copy the key from the screen and add it by hand, which is the way where passwords are off. **The
+  password is never saved.**
+* **The computer's identity is confirmed once.** Connect first asks only for the host key (nothing else is sent)
+  and shows its SHA256 fingerprint, as `ssh-keygen -lf` prints it, in an alert: "Connect to This Computer?". The key
+  agreed to is saved with the gateway and is the only one taken afterwards; another one reads "That computer’s
+  identity isn’t the one Hermes HQ trusted…" and nothing is sent. A computer a saved gateway already trusts is not
+  asked about again.
+* **Signing in to Hermes** needs no account: a Hermes on its loopback has no sign-in gate. It hands the token of its
+  current run to whoever loads its page from that loopback and takes it as a bearer, and as `?token=` on sockets (it
+  mints no tickets). The app keeps that as a bearer pair with nothing to renew (`LoopbackSession`, provider
+  "loopback"; the account reads "SSH" in the gateway list). Where another session would renew or mint a ticket,
+  this one checks `/api/auth/me` and, on a refusal, reads the page again: **a restarted Hermes is followed without
+  a sign-in** (`GatewayAuth.rereadLoopback`, `mintTicket`).
+* **What it does not do.**
+  * A Hermes whose gate is on (set up with the one command, or with a public address) answers "That Hermes asks for
+    a sign-in of its own…": its cookies are marked for https and its Nous sign-in returns to its public address,
+    neither of which works at a loopback. That Hermes already has an address to use.
+  * The Share extension and the notification extension run outside the app and have no tunnel, so sharing into an
+    SSH gateway from another app does not work while Hermes HQ is not running.
+  * iOS suspends the app in the background, so the tunnel is down then and comes back when the app does.
+  * RSA host keys and RSA user keys are not supported (SwiftNIO SSH has Ed25519 and ECDSA); every current OpenSSH
+    offers an Ed25519 host key.
+* **Words.** `OnboardingCopy.SSH`; each failure has its own plain words and code (`GatewayFailure.ssh`, `ssh-…`),
+  shown on the SSH screen, never on the form behind it. None of them says Tailscale or shows the loopback address.
+* Proof: `Tests/SSH/SSHTunnelTests.swift`. The pure parts (what is typed, the key line, the fingerprint against
+  `ssh-keygen`, the saved record, the token in both of Hermes's pages, `token=` on sockets), the screen's model, and
+  the whole sign-in against `SSHStandIn` (an SSH server in the test process, Debug builds only) in front of a
+  stand-in ungated Hermes: the password used once and the key left behind, the key alone afterwards, a key added by
+  hand where no password is taken, each failure and that it saves nothing, a gated Hermes, a restarted Hermes, a
+  3 MB body through the tunnel, and a dropped connection dialed again. The engine was also run against a real
+  `sshd`.

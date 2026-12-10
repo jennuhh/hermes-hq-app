@@ -14,10 +14,12 @@ struct StartView: View {
     let access: (() -> Void)?
     /// [openclaw] Connect to an OpenClaw gateway: opens the OpenClaw pairing flow; nil hides the row.
     let openClaw: (() -> Void)?
+    /// [ssh] Over SSH: its own screen; false hides the row.
+    let ssh: Bool
 
     init(go: @escaping (OnboardingStep) -> Void, fill: @escaping (String) -> Void = { _ in }, cloud: (() -> Void)? = nil,
-         access: (() -> Void)? = nil, openClaw: (() -> Void)? = nil) {
-        self.go = go; self.fill = fill; self.cloud = cloud; self.access = access; self.openClaw = openClaw
+         access: (() -> Void)? = nil, openClaw: (() -> Void)? = nil, ssh: Bool = true) {
+        self.go = go; self.fill = fill; self.cloud = cloud; self.access = access; self.openClaw = openClaw; self.ssh = ssh
     }
 
     var body: some View {
@@ -39,6 +41,11 @@ struct StartView: View {
                     GuideChoiceRow(symbol: "bolt.horizontal.circle", title: "On OpenClaw",
                                    text: "Scan a QR code or paste a setup code.",
                                    id: "onboarding.start.openclaw", action: openClaw)
+                }
+                if ssh {
+                    let sshCopy = OnboardingCopy.SSH.self
+                    GuideChoiceRow(symbol: sshCopy.symbol, title: sshCopy.title, text: sshCopy.text,
+                                   id: "onboarding.start." + sshCopy.id) { go(.ssh) }
                 }
                 if let access {
                     GuideChoiceRow(symbol: copy.accessSymbol, title: copy.accessTitle, text: copy.accessText,

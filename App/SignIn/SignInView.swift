@@ -30,7 +30,7 @@ enum SignInScreen {
 
 @Observable
 final class SignInModel {
-    enum Busy: Equatable { case nous, password, openclaw }
+    enum Busy: Equatable { case nous, password, openclaw, ssh }
     enum Field: Hashable { case address, username, password, openClawSetupCode, openClawSecret, name, accessId, accessSecret }
     enum OpenClawAuthMode: String, CaseIterable, Hashable { case token, password }
     struct OpenClawPairingPrompt: Equatable {
@@ -131,6 +131,8 @@ final class SignInModel {
     @ObservationIgnored var compatibilityCap: Duration = CompatibilityCap.standard
     @ObservationIgnored var successHaptic: () -> Void = { Haptics.play(.success) }
 
+    /// [ssh] Where the SSH screen's sign-in reports a failure.
+    @ObservationIgnored private var sshFailed: ((String, String) -> Void)?
     @ObservationIgnored private let driver: any SignInDriving
     @ObservationIgnored private let onOutcome: (SignInOutcome) -> Void
     @ObservationIgnored private var debounce: Task<Void, Never>?
@@ -480,6 +482,25 @@ final class SignInModel {
         }
     }
 
+    // MARK: [ssh]
+
+    /// [ssh] What the SSH screen needs from the driver before a sign-in (its key line, a computer's identity).
+    var sshPublicKey: String? { driver.sshPublicKey() }
+    func sshHostKey(_ target: SSHTarget) async throws -> (key: String, known: Bool) { try await driver.sshHostKey(target) }
+
+    /// [ssh] The SSH screen's sign-in (App/Onboarding/SSHSetupView.swift), run as the form's own are: one attempt,
+    /// the flow held busy, the version check after it, then the same way on. A failure goes back to that screen
+    /// (`failed`: the stable code and the words), never onto the form.
+    func signInOverSSH(_ target: SSHTarget, hostKey: String, password: String?, label: String?, failed: @escaping (String, String) -> Void) {
+        guard busy == nil else { return }
+        error = nil; notice = nil
+        sshFailed = failed
+        busy = .ssh
+        run(method: "ssh") { [driver] in
+            try await driver.signInOverSSH(target, hostKey: hostKey, password: password, label: label)
+        }
+    }
+
     /// [openclaw] Background auto-retry while waiting for device pairing approval (foreground return or 8s timer).
     func retryPendingOpenClawPairingIfNeeded(now: Date = Date()) {
         guard pendingPairing != nil, busy == nil else { return }
@@ -545,6 +566,13 @@ final class SignInModel {
                 }
                 AppLog.note("signin", "sign-in (\(method)) failed after \(AppLog.ms(since: start)) ms: \(code)")
                 Haptics.play(.error)
+                if method == "ssh" {
+                    // [ssh] Its own screen says it; the form behind it stays as it was.
+                    let detail = (error as? SignInError)?.detail ?? ""
+                    self.sshFailed?((error as? SignInError)?.code ?? code, detail.isEmpty ? SignInCopy.message(for: error) : detail)
+                    self.sshFailed = nil
+                    return
+                }
                 if method == "openclaw", code == "bootstrap-token-invalid" {
                     self.openClawBootstrapToken = nil
                     self.error = SignInCopy.OpenClaw.bootstrapTokenInvalid

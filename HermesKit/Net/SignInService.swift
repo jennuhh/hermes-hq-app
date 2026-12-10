@@ -29,7 +29,15 @@ import UIKit
     private var activeClient: (any GatewayClient)?
     private var signingIn = false
 
-    init(store: AccountStore = AccountStore()) { self.store = store }
+    /// [ssh] The tunnels and this device's SSH key (tests bring their own).
+    private let tunnels: SSHTunnels
+    private let identity: SSHIdentity
+
+    init(store: AccountStore = AccountStore(), tunnels: SSHTunnels = .shared, identity: SSHIdentity = .app) {
+        self.store = store
+        self.tunnels = tunnels
+        self.identity = identity
+    }
 
     var savedAccounts: [GatewayAccount] { store.accounts }
     var currentAccount: GatewayAccount? { store.current }
@@ -124,6 +132,79 @@ import UIKit
             try await store.saveOffMain(saved)
             await NousRenewals.shared.forgetSignedIn(candidate.key, tokens: saved.nous)
             NousSheetLogin.finished()
+            return adopt(store.storedCurrent ?? candidate, transport: transport, verified: true)
+        } catch {
+            transport.invalidate()
+            throw GatewayFailure.from(error)
+        }
+    }
+
+    // MARK: [ssh] Over SSH
+
+    /// What the computer at an SSH address shows as its identity, for the person to confirm before anything else is
+    /// sent there. `known`: a gateway saved on this device already trusts exactly this key at this address.
+    func sshHostKey(_ target: SSHTarget) async throws -> (key: String, known: Bool) {
+        do {
+            let key = try await tunnels.hostKey(host: target.host, port: target.port)
+            let known = savedTunnels.contains { $0.host.lowercased() == target.host.lowercased() && $0.port == target.port && $0.hostKey == key }
+            return (key, known)
+        } catch {
+            throw GatewayFailure.from(error)
+        }
+    }
+
+    /// This device's SSH key as the line for `~/.ssh/authorized_keys` on the computer running Hermes. nil when the
+    /// Keychain can't be used right now.
+    var sshPublicKey: String? { identity.key().flatMap { SSHKey.publicLine(privateKey: $0) } }
+
+    private var savedTunnels: [SSHTunnel] { store.accounts.compactMap { self.store.stored($0)?.ssh } }
+
+    /// Signs in to a Hermes through an SSH tunnel: the tunnel comes up (this device's key, or `password` once, which
+    /// adds the key), then the Hermes at its end is asked who it is. `hostKey` is the identity the person confirmed.
+    /// One attempt per call. Saves the gateway and makes it current.
+    func signInOverSSH(_ target: SSHTarget, hostKey: String, password: String?, label: String? = nil) async throws -> GatewayAccount {
+        try beginSignIn()
+        defer { signingIn = false }
+        let saved = savedTunnels
+        // The same computer, user and Hermes port again: the same local port, so the same saved gateway.
+        let wanted = SSHTunnel(host: target.host, port: target.port, user: target.user, remotePort: target.remotePort,
+                               localPort: 0, privateKey: Data(), hostKey: hostKey)
+        let prior = saved.first { $0.sameTarget(wanted) }
+        guard let key = prior?.privateKey ?? identity.key() else { throw GatewayFailure.keychainUnavailable }
+        guard let localPort = prior?.localPort ?? tunnels.freeLocalPort(avoiding: Set(saved.map(\.localPort))) else {
+            throw GatewayFailure.ssh(.portBusy)
+        }
+        var tunnel = wanted
+        tunnel.localPort = localPort
+        tunnel.privateKey = key
+        let transport = HTTPTransport(cookies: false)
+        var isSaved = false
+        defer { tunnels.settle(tunnel, saved: isSaved, keep: prior == tunnel) }
+        do {
+            try await tunnels.open(tunnel, password: password)
+            let base = try GatewayAddress.validated(tunnel.address)
+            let (code, body) = try await SignInFlows.control(base, "/api/status", transport: transport)
+            guard code == 200, let status = try? JSONValue.parseFast(body), let gated = status["auth_required"] else {
+                if code == 400, String(decoding: body.prefix(512), as: UTF8.self).contains("Invalid Host header") { throw GatewayFailure.hostRejected }
+                throw GatewayFailure.notHermes
+            }
+            // A gate that is on wants cookies it marks for https or a browser sign-in at its public address: neither
+            // works at this loopback. Its own address is the way in to that Hermes.
+            guard gated.bool != true, let token = try await LoopbackSession.read(base: base, transport: transport) else {
+                throw GatewayFailure.sshGated
+            }
+            let known = store.accounts.lazy.compactMap { self.store.stored($0) }.first { $0.ssh?.localPort == localPort }
+            let candidate = StoredAccount(url: base.absoluteString, username: StoredAccount.nousUsername(userId: LoopbackSession.userId),
+                                          label: Self.accountLabel(label) ?? (known?.label == nil ? target.host : nil),
+                                          nous: LoopbackSession.tokens(token), ssh: tunnel)
+            let check = GatewayAuth(stored: candidate, base: base, transport: transport, vault: store.vault, verified: false,
+                                    persisted: false, renewals: NousRenewals())
+            do { try await check.verify(budget: nil) }
+            catch let failure as GatewayFailure where failure.isRejection { throw GatewayFailure.notHermes }
+            await check.close()
+            try await store.saveOffMain(candidate)
+            isSaved = true
+            AppLog.note("auth", "signed in over SSH to a Hermes without a sign-in gate")
             return adopt(store.storedCurrent ?? candidate, transport: transport, verified: true)
         } catch {
             transport.invalidate()

@@ -292,6 +292,10 @@ final class OnboardingNavigationController: UINavigationController {
             return OnboardingStepController(step: step, title: OnboardingCopy.Windows.eyebrow2) { WindowsMessageView(actions: actions, go: go) }
         case .manual:
             return OnboardingStepController(step: step, title: OnboardingCopy.Manual.eyebrow) { ManualSetupView(actions: actions, go: go) }
+        case .ssh:
+            // [ssh] Its sign-in runs through the form's model, so the flow is held busy and ends the same way.
+            let model = SSHSetupModel(form: formModel, actions: actions)
+            return OnboardingStepController(step: step) { SSHSetupView(model: model) }
         case .connect:
             return makeForm()
         }

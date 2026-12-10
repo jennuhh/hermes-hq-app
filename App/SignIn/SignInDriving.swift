@@ -30,6 +30,14 @@ protocol SignInDriving: AnyObject {
     // [openclaw] OpenClaw gateway sign-in (with default stub so Hermes-only test fakes keep compiling).
     func signInWithOpenClaw(address: String, token: String?, password: String?, label: String?, existingKey: Data?) async throws
     func signInWithOpenClaw(address: String, token: String?, bootstrapToken: String?, password: String?, label: String?, existingKey: Data?) async throws
+
+    // [ssh] A Hermes reached through an SSH tunnel (docs/spec/3x-onboarding.md §20), also with defaults.
+    /// This device's SSH key as the line for `~/.ssh/authorized_keys`; nil when it can't be read right now.
+    func sshPublicKey() -> String?
+    /// The identity the computer at that SSH address shows, and whether a saved gateway already trusts it.
+    func sshHostKey(_ target: SSHTarget) async throws -> (key: String, known: Bool)
+    /// Brings the tunnel up (this device's key, or `password` once) and signs in to the Hermes at its end.
+    func signInOverSSH(_ target: SSHTarget, hostKey: String, password: String?, label: String?) async throws
 }
 
 extension SignInDriving {
@@ -45,6 +53,13 @@ extension SignInDriving {
     }
     func signInWithOpenClaw(address: String, token: String?, bootstrapToken: String?, password: String?, label: String?, existingKey: Data?) async throws {
         try await signInWithOpenClaw(address: address, token: token ?? bootstrapToken, password: password, label: label, existingKey: existingKey)
+    }
+    func sshPublicKey() -> String? { nil }
+    func sshHostKey(_ target: SSHTarget) async throws -> (key: String, known: Bool) {
+        throw SignInError("gateway-error", detail: "SSH sign-in is not available.")
+    }
+    func signInOverSSH(_ target: SSHTarget, hostKey: String, password: String?, label: String?) async throws {
+        throw SignInError("gateway-error", detail: "SSH sign-in is not available.")
     }
 }
 

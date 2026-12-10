@@ -61,6 +61,21 @@ final class SignInServiceDriver: SignInDriving {
         }
     }
 
+    // [ssh]
+    func sshPublicKey() -> String? { service.sshPublicKey }
+
+    func sshHostKey(_ target: SSHTarget) async throws -> (key: String, known: Bool) {
+        do { return try await service.sshHostKey(target) } catch { throw Self.signInError(error) }
+    }
+
+    func signInOverSSH(_ target: SSHTarget, hostKey: String, password: String?, label: String?) async throws {
+        do {
+            signedIn = try await service.signInOverSSH(target, hostKey: hostKey, password: password, label: label)
+        } catch {
+            throw Self.signInError(error)
+        }
+    }
+
     /// [onboarding] One read of the just-signed-in gateway's status (docs/spec/3x-onboarding.md §5.14).
     func compatibility() async -> GatewayCompatibility {
         guard let signedIn else { return .unknown }

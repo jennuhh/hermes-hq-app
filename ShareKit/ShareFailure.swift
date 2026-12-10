@@ -11,6 +11,8 @@ nonisolated enum ShareFailure: Error, Equatable, Sendable {
     /// prompt.submit went out and its answer never came. The bot may already have the share and the gateway has no
     /// idempotency key, so this is never a plain Try Again.
     case unconfirmed
+    /// [ssh] The gateway is reached through an SSH tunnel, which only the app itself holds open.
+    case overSSH
 
     /// The device in two of the sentences: "iPhone" (build 240's word), "iPad" in the universal build on an iPad, "Mac"
     /// on the Mac. Audit 09-24. Set once by the extension (ShareViewController) before any sheet shows; DeviceWord isn't
@@ -22,6 +24,7 @@ nonisolated enum ShareFailure: Error, Equatable, Sendable {
         switch self {
         case .signedOut: return "Open Hermes HQ and sign in to your gateway, then share again."
         case .needsApp: return "Open Hermes HQ once to finish updating, then share again."
+        case .overSSH: return "This Hermes is reached over SSH, which only Hermes HQ itself can open. Open Hermes HQ and send it from there."
         case .noRoster: return "Open Hermes HQ once so your bots appear here, then share again."
         case .sessionEnded: return "Your gateway ended this \(device)’s session. Open Hermes HQ to sign in again."
         case .otherAccount: return "Hermes HQ switched gateways. Open Hermes HQ so your bots appear here, then share again."
@@ -53,7 +56,7 @@ nonisolated enum ShareFailure: Error, Equatable, Sendable {
     /// Replaces the whole sheet ("Can’t Share Yet"): nothing here can fix it, the app can.
     var blocksSheet: Bool {
         switch self {
-        case .signedOut, .needsApp, .noRoster, .sessionEnded, .otherAccount: return true
+        case .signedOut, .needsApp, .noRoster, .sessionEnded, .otherAccount, .overSSH: return true
         default: return false
         }
     }
@@ -79,6 +82,7 @@ nonisolated enum ShareFailure: Error, Equatable, Sendable {
         case .timedOut: return "timedOut"
         case .cancelled: return "cancelled"
         case .unconfirmed: return "unconfirmed"
+        case .overSSH: return "overSSH"
         }
     }
 
@@ -87,6 +91,7 @@ nonisolated enum ShareFailure: Error, Equatable, Sendable {
         switch name {
         case "signedOut": return .signedOut
         case "needsApp": return .needsApp
+        case "overSSH": return .overSSH
         case "noRoster": return .noRoster
         case "sessionEnded": return .sessionEnded
         case "otherAccount": return .otherAccount

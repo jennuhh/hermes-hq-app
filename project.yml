@@ -111,6 +111,15 @@ packages:
   # NemoTextProcessing Rust staticlib stay out of the app.
   FluidAudioASR:
     path: Packages/FluidAudioASR
+  # [ssh] Apple's SwiftNIO SSH: the in-app SSH tunnel to a Hermes that listens only on its own computer
+  # (HermesKit/Net/SSH/, docs/spec/3x-onboarding.md §20). Pinned: it is still 0.x, where a minor may change its API.
+  # SwiftNIO is named for NIOCore and NIOPosix.
+  NIOSSH:
+    url: https://github.com/apple/swift-nio-ssh
+    exactVersion: 0.15.4
+  SwiftNIO:
+    url: https://github.com/apple/swift-nio
+    from: 2.81.0
 targets:
   HermesHQNative:
     type: application
@@ -134,6 +143,12 @@ targets:
       - package: FluidAudioASR # [more accurate words]
       - package: SwiftTerm  # [terminal]
       - package: SwiftMath  # [transcript] typeset formulas
+      - package: NIOSSH     # [ssh] the SSH tunnel
+        product: NIOSSH
+      - package: SwiftNIO   # [ssh]
+        product: NIOCore
+      - package: SwiftNIO   # [ssh]
+        product: NIOPosix
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(HQ_APP_BUNDLE_ID)

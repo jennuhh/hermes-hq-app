@@ -111,11 +111,12 @@ nonisolated enum GatewayAddress {
     }
 
     /// `ws(s)://…/api/ws?profile=<p>&ticket=<t>` (spec 01 §10.1): wss iff the base is https; ticket last.
+    /// [ssh] A Hermes without a sign-in gate takes its token there instead (`LoopbackSession.socketItem`).
     static func socketURL(base: URL, profile: String, ticket: String) throws(GatewayFailure) -> URL {
         let http = try endpoint(base: base, path: "/api/ws")
         guard var parts = URLComponents(url: http, resolvingAgainstBaseURL: false) else { throw .invalidDestination }
         parts.scheme = base.scheme?.lowercased() == "https" ? "wss" : "ws"
-        parts.queryItems = [URLQueryItem(name: "profile", value: profile), URLQueryItem(name: "ticket", value: ticket)]
+        parts.queryItems = [URLQueryItem(name: "profile", value: profile), LoopbackSession.socketItem(ticket)]
         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = parts.url else { throw .invalidDestination }
         return url

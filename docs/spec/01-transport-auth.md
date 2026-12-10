@@ -233,6 +233,13 @@ other provider is refused. A login that hands out no refresh token (no `offline_
 providers only: nothing renews, and the session ends with its access token (`NousTokens.canRenew`). With Nous also on
 offer, Nous stays the browser way in. Not run against a real IdP here (unit tests only).
 
+**[ssh] A Hermes reached through an SSH tunnel** (docs/spec/3x-onboarding.md §20). The gateway's saved address is a
+port on this device's loopback that the app forwards, over an SSH connection it opens itself, to Hermes's own loopback
+port on its computer (`StoredAccount.ssh`, `HermesKit/Net/SSH/`). Such a Hermes has no sign-in gate: its session is the
+token of its current run, read from its page, sent as `Authorization: Bearer` and as `?token=` on sockets
+(`LoopbackSession`). A 401 reads the page again instead of renewing; `mintTicket` checks `/api/auth/me` and hands the
+token to the socket in a ticket's place.
+
 **[cf-access] Cloudflare Access service tokens** (public issue #37). A Hermes published through a Cloudflare Tunnel
 with an Access policy in front answers only requests that carry a service token's two headers, `CF-Access-Client-Id`
 and `CF-Access-Client-Secret` (`CloudflareAccess`, `ShareKit/CloudflareAccess.swift`). The pair is saved with the

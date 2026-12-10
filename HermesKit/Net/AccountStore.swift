@@ -52,6 +52,11 @@ import Foundation
         }
         currentStored = saved.active
         current = saved.active?.gatewayAccount
+        // [ssh] The saved SSH gateways' tunnels listen from here on (and a removed gateway's ends), before anything
+        // asks their addresses. Only for the app's own item: a test's vault starts none.
+        if vault.service == AccountVault.app.service, vault.account == AccountVault.app.account {
+            SSHTunnels.shared.sync(saved.accounts.compactMap(\.ssh))
+        }
     }
 
     /// The saved record behind an account (nil when it is no longer saved).
