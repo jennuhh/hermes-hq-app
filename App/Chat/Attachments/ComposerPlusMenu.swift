@@ -563,55 +563,46 @@ struct ComposerModelCard: Equatable {
             .padding(.horizontal, SheetCloseDisc.inset)
             .padding(.top, SheetCloseDisc.inset)
             .padding(.bottom, dp(20))
+            .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bridge.fit($0) }
             .frame(maxHeight: .infinity, alignment: .top)
             .hqGlassSheetPage()   // [glass-audit] the fitted (half-height) sheet sits on the app's glass
         }
 
-        /// [compact-composer] Model card at the foot of the + sheet: tapping the left model summary pushes
-        /// Thinking & Controls in place, the trailing All Models pill opens the full searchable catalog directly in
-        /// 2 taps, and the inline Thinking slider underneath adjusts reasoning effort without leaving the sheet.
+        /// [compact-composer] Model card at the foot of the + sheet: header row pairs the bot face, model name (and
+        /// active non-redundant badges) with the trailing All Models pill; full-width metadata underneath keeps long
+        /// provider, context, and plan details from truncating behind All Models; and the inline Thinking slider
+        /// underneath adjusts reasoning effort without leaving the sheet.
         @ViewBuilder private func modelEntryCard(_ model: ComposerModelCard) -> some View {
             VStack(spacing: 0) {
-                HStack(spacing: dp(4)) {
+                HStack(alignment: .center, spacing: dp(8)) {
                     Button { bridge.openModel() } label: {
                         HStack(spacing: dp(10)) {
-                            HeadImage(raw: model.headRaw, profile: model.profile, size: dp(36))
-                            VStack(alignment: .leading, spacing: dp(2)) {
-                                HStack(spacing: dp(4)) {
-                                    Text(model.name)
-                                        .font(Font(HQFont.style(.headline, cap: 22)))
-                                        .foregroundStyle(Color.hqLabel)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.85)
-                                    if let thinking = model.thinkingLabel, !thinking.isEmpty, !model.offline {
-                                        modelBadge(thinking, ink: .hqTint)
-                                    }
-                                    if model.fastOn, !model.offline {
-                                        modelBadge("Fast", ink: .hqTint)
-                                    }
-                                    if model.yoloOn, !model.offline {
-                                        modelBadge("YOLO", ink: .hqOrange)
-                                    }
+                            HeadImage(raw: model.headRaw, profile: model.profile, size: dp(32))
+                            HStack(spacing: dp(4)) {
+                                Text(model.name)
+                                    .font(Font(HQFont.style(.headline, cap: 22)))
+                                    .foregroundStyle(Color.hqLabel)
+                                    .lineLimit(2)
+                                    .minimumScaleFactor(0.85)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if !model.showsThinkingSlider, let thinking = model.thinkingLabel, !thinking.isEmpty, !model.offline {
+                                    modelBadge(thinking, ink: .hqTint)
                                 }
-                                if !model.subtitleText.isEmpty {
-                                    HStack(spacing: dp(4)) {
-                                        if !model.offline {
-                                            ProviderLogoView(provider: model.providerSlug, modelId: model.modelId, size: dp(12))
-                                        }
-                                        Text(model.subtitleText)
-                                            .font(Font(HQFont.style(.footnote, cap: 17)))
-                                            .foregroundStyle(model.offline ? Color.hqOrange : Color.hqMuted)
-                                            .lineLimit(1)
-                                    }
+                                if model.fastOn, !model.offline {
+                                    modelBadge("Fast", ink: .hqTint)
+                                }
+                                if model.yoloOn, !model.offline {
+                                    modelBadge("YOLO", ink: .hqOrange)
                                 }
                             }
                             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         }
-                        .padding(.leading, dp(12))
-                        .padding(.trailing, dp(6))
-                        .padding(.vertical, dp(12))
-                        .frame(maxWidth: .infinity, minHeight: dp(60), alignment: .leading)
+                        .padding(.leading, dp(14))
+                        .padding(.trailing, dp(4))
+                        .padding(.top, dp(12))
+                        .padding(.bottom, model.subtitleText.isEmpty ? dp(12) : dp(6))
+                        .frame(maxWidth: .infinity, minHeight: dp(48), alignment: .leading)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(HQPressStyle(pressedFill: .hqFill3, disabled: 0.40))
@@ -630,7 +621,7 @@ struct ComposerModelCard: Equatable {
                         .foregroundStyle(model.offline ? Color.hqMuted : Color.hqTintText)
                         .padding(.horizontal, dp(10))
                         .padding(.vertical, dp(8))
-                        .frame(minHeight: dp(36))
+                        .frame(minHeight: dp(34))
                         .contentShape(Capsule())
                     }
                     .fixedSize()
@@ -640,10 +631,35 @@ struct ComposerModelCard: Equatable {
                                               radius: HQRadius.pill,
                                               edge: model.offline ? Content.cardEdge : Color.hqTint.opacity(0.32),
                                               disabled: 0.40))
-                    .padding(.trailing, dp(10))
+                    .padding(.trailing, dp(12))
+                    .padding(.top, dp(12))
+                    .padding(.bottom, model.subtitleText.isEmpty ? dp(12) : dp(6))
                     .accessibilityLabel("All Models")
                     .accessibilityHint("Browse and search every available model")
                     .accessibilityIdentifier("composer.plus.allModels")
+                }
+
+                if !model.subtitleText.isEmpty {
+                    Button { bridge.openModel() } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+                            if !model.offline {
+                                ProviderLogoView(provider: model.providerSlug, modelId: model.modelId, size: dp(13))
+                                    .alignmentGuide(.firstTextBaseline) { d in d[.bottom] - dp(2) }
+                            }
+                            Text(model.subtitleText)
+                                .font(Font(HQFont.style(.footnote, cap: 17)))
+                                .foregroundStyle(model.offline ? Color.hqOrange : Color.hqMuted)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, dp(14))
+                        .padding(.top, dp(2))
+                        .padding(.bottom, dp(12))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(HQPressStyle(pressedFill: .hqFill3, disabled: 0.40))
+                    .accessibilityHidden(true)
                 }
 
                 if model.showsThinkingSlider {

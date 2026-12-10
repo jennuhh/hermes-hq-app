@@ -652,4 +652,56 @@ import UIKit
         try await Task.sleep(for: .milliseconds(150))
         #expect(!bar.isEnabled)
     }
+
+    @Test func plusSheetExpandsBeyondDefaultDetentWithPasteRowLongModelInfoAndThinkingSlider() async throws {
+        let prior = resetStyle()
+        defer { restoreStyle(prior) }
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+
+        let card = ComposerModelCard(
+            name: "Gemini 4 Neon",
+            provider: "Google AI Ultra plan",
+            providerSlug: "gemini",
+            modelId: "gemini-4-neon",
+            thinkingLabel: "Medium",
+            fastOn: false,
+            yoloOn: false,
+            contextSummary: "10% context",
+            weeklySummary: "62% left",
+            headRaw: nil,
+            profile: "default",
+            offline: false,
+            efforts: ["none", "low", "medium", "high", "xhigh"],
+            effort: "medium"
+        )
+        let tiles: [UIMenuElement] = [
+            UIAction(title: "Camera", image: UIImage(systemName: "camera")) { _ in },
+            UIAction(title: "Files", image: UIImage(systemName: "doc")) { _ in },
+            UIAction(title: "Link", image: UIImage(systemName: "link")) { _ in },
+            UIAction(title: "Commands", image: UIImage(systemName: "slash.circle")) { _ in },
+        ]
+        let pasteRow = UIAction(title: "Paste Image", image: UIImage(systemName: "doc.on.clipboard")) { _ in }
+        let photosTile = UIAction(title: "Photos", image: UIImage(systemName: "photo")) { _ in }
+        photosTile.accessibilityIdentifier = ComposerContextSheet.Content.photosID
+
+        let sheet = ComposerContextSheet(
+            tiles: tiles + [photosTile],
+            rows: [pasteRow],
+            canAttach: true,
+            compact: true,
+            modelCard: card
+        ) { _ in }
+        let navigation = ComposerContextNavigation(context: sheet)
+        let presenter = UIViewController()
+        window.rootViewController = presenter
+        window.makeKeyAndVisible()
+        presenter.present(navigation, animated: false)
+        try await Task.sleep(for: .milliseconds(350))
+
+        #expect(sheet.bridge.fittedHeight > 540,
+                "Sheet grows past the 500 pt initial detent instead of compressing the model info (got \(sheet.bridge.fittedHeight))")
+    }
 }
