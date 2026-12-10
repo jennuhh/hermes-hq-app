@@ -1951,61 +1951,196 @@ private struct OCPillCapsule: View {
     }
 }
 
-/// Minimal underline tabs (`Chats [N]` | `Projects`) mounted in the Mac Sessions navigation bar.
-struct MacChatsProjectsTabView: View {
-    var model: SessionsHeaderModel
-    @Namespace private var underlineNS
-    @State private var hovered: SessionPills?
+/// Pure UIKit minimal underline tabs (`Chats [N]` | `Projects`) mounted in the Mac Sessions navigation bar.
+/// Uses plain `UIView` controls instead of a `UIHostingController` so placing it inside `UIBarButtonItem(customView:)`
+/// never triggers `UIViewControllerHierarchyInconsistency` when `UINavigationController` moves across tab transitions.
+@MainActor
+final class MacChatsProjectsTabsView: UIView {
+    var onSwitch: (SessionPills) -> Void = { _ in }
 
-    var body: some View {
-        let showProjects = !model.archiveSwitch && (model.showsSwitch || model.pills == .projects)
-        HStack(spacing: dp(16)) {
-            tab(.bots, title: "Chats", count: model.macUnreadCount)
-            if showProjects {
-                tab(.projects, title: "Projects", count: 0)
-            }
+    private let stack = UIStackView()
+    private let chatsButton = UIButton(type: .custom)
+    private let chatsRow = UIStackView()
+    private let chatsLabel = UILabel()
+    private let countPill = UIView()
+    private let countLabel = UILabel()
+    private let projectsButton = UIButton(type: .custom)
+    private let projectsLabel = UILabel()
+    private let underlineView = UIView()
+
+    private var activePills: SessionPills = .bots
+    private var showProjects = false
+    private var unreadCount = 0
+    private var hovered: SessionPills?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        translatesAutoresizingMaskIntoConstraints = false
+
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = dp(16)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        chatsRow.axis = .horizontal
+        chatsRow.alignment = .center
+        chatsRow.spacing = dp(4)
+        chatsRow.isUserInteractionEnabled = false
+        chatsRow.translatesAutoresizingMaskIntoConstraints = false
+
+        chatsLabel.text = "Chats"
+        chatsLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        chatsLabel.setContentHuggingPriority(.required, for: .horizontal)
+        chatsRow.addArrangedSubview(chatsLabel)
+
+        countPill.isUserInteractionEnabled = false
+        countPill.translatesAutoresizingMaskIntoConstraints = false
+        countPill.isHidden = true
+        countLabel.translatesAutoresizingMaskIntoConstraints = false
+        countLabel.textAlignment = .center
+        countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        countLabel.setContentHuggingPriority(.required, for: .horizontal)
+        countPill.addSubview(countLabel)
+        NSLayoutConstraint.activate([
+            countLabel.leadingAnchor.constraint(equalTo: countPill.leadingAnchor, constant: dp(6)),
+            countLabel.trailingAnchor.constraint(equalTo: countPill.trailingAnchor, constant: -dp(6)),
+            countLabel.topAnchor.constraint(equalTo: countPill.topAnchor, constant: dp(1)),
+            countLabel.bottomAnchor.constraint(equalTo: countPill.bottomAnchor, constant: -dp(1)),
+        ])
+        chatsRow.addArrangedSubview(countPill)
+
+        chatsButton.translatesAutoresizingMaskIntoConstraints = false
+        chatsButton.accessibilityIdentifier = "sessions.mac.tab.bots"
+        chatsButton.addSubview(chatsRow)
+        chatsButton.addAction(UIAction { [weak self] _ in self?.onSwitch(.bots) }, for: .touchUpInside)
+        chatsButton.addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hoverChats(_:))))
+        NSLayoutConstraint.activate([
+            chatsRow.leadingAnchor.constraint(equalTo: chatsButton.leadingAnchor),
+            chatsRow.trailingAnchor.constraint(equalTo: chatsButton.trailingAnchor),
+            chatsRow.centerYAnchor.constraint(equalTo: chatsButton.centerYAnchor),
+            chatsButton.heightAnchor.constraint(equalToConstant: dp(32)),
+        ])
+
+        projectsLabel.text = "Projects"
+        projectsLabel.isUserInteractionEnabled = false
+        projectsLabel.translatesAutoresizingMaskIntoConstraints = false
+        projectsLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        projectsLabel.setContentHuggingPriority(.required, for: .horizontal)
+        projectsButton.translatesAutoresizingMaskIntoConstraints = false
+        projectsButton.accessibilityIdentifier = "sessions.mac.tab.projects"
+        projectsButton.addSubview(projectsLabel)
+        projectsButton.addAction(UIAction { [weak self] _ in self?.onSwitch(.projects) }, for: .touchUpInside)
+        projectsButton.addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hoverProjects(_:))))
+        NSLayoutConstraint.activate([
+            projectsLabel.leadingAnchor.constraint(equalTo: projectsButton.leadingAnchor),
+            projectsLabel.trailingAnchor.constraint(equalTo: projectsButton.trailingAnchor),
+            projectsLabel.centerYAnchor.constraint(equalTo: projectsButton.centerYAnchor),
+            projectsButton.heightAnchor.constraint(equalToConstant: dp(32)),
+        ])
+
+        stack.addArrangedSubview(chatsButton)
+        stack.addArrangedSubview(projectsButton)
+
+        underlineView.isUserInteractionEnabled = false
+        underlineView.layer.cornerCurve = .continuous
+        addSubview(underlineView)
+
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            heightAnchor.constraint(equalToConstant: dp(32)),
+        ])
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
+            self.applyStyle()
         }
-        .frame(height: dp(32))
-        .fixedSize()
-        .animation(HQMotion.swiftUI(.spring(duration: 0.24, bounce: 0.12)), value: model.pills)
+        applyStyle()
     }
 
-    private func tab(_ side: SessionPills, title: String, count: Int) -> some View {
-        let active = model.pills == side
-        let isHovered = hovered == side
-        return Button { model.onSwitch(side) } label: {
-            VStack(spacing: dp(4)) {
-                HStack(spacing: dp(4)) {
-                    Text(title)
-                        .font(Font.hq(.subheadline, weight: active ? .semibold : .medium))
-                        .foregroundStyle(active ? Color.hqLabel : (isHovered ? Color.hqLabel.opacity(0.80) : Color.hqLabel2))
-                    if count > 0 {
-                        Text("\(count)")
-                            .font(Font.hq(.caption2, weight: .bold))
-                            .monospacedDigit()
-                            .foregroundStyle(Color.hqTintText)
-                            .padding(.horizontal, dp(6))
-                            .padding(.vertical, dp(1))
-                            .background(Color.hqTint.opacity(0.18), in: Capsule())
-                    }
-                }
-                ZStack {
-                    Color.clear.frame(height: dp(2))
-                    if active {
-                        Capsule()
-                            .fill(Color.hqTint)
-                            .frame(height: dp(2))
-                            .matchedGeometryEffect(id: "mac.chats.underline", in: underlineNS)
-                    }
-                }
-            }
-            .contentShape(Rectangle())
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func update(pills: SessionPills, showProjects: Bool, unreadCount: Int, animated: Bool) {
+        let pillsChanged = activePills != pills
+        let layoutChanged = self.showProjects != showProjects || self.unreadCount != unreadCount
+        activePills = pills
+        self.showProjects = showProjects
+        self.unreadCount = unreadCount
+
+        projectsButton.isHidden = !showProjects
+        countPill.isHidden = unreadCount <= 0
+        if unreadCount > 0 { countLabel.text = "\(unreadCount)" }
+
+        applyStyle()
+        if layoutChanged {
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
         }
-        .buttonStyle(.plain)
-        .onHover { over in hovered = over ? side : (hovered == side ? nil : hovered) }
-        .help(active ? "\(title): back to top" : "Show \(title)")
-        .accessibilityLabel(count > 0 ? "\(title), \(count) unread" : title)
-        .accessibilityAddTraits(active ? .isSelected : [])
-        .accessibilityIdentifier("sessions.mac.tab.\(side.rawValue)")
+        if pillsChanged && animated && !HQMotion.reduced && window != nil {
+            UIView.animate(withDuration: HQMotion.pane, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                self.positionUnderline()
+            }
+        } else {
+            setNeedsLayout()
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        countPill.layer.cornerRadius = countPill.bounds.height / 2
+        positionUnderline()
+    }
+
+    private func positionUnderline() {
+        let target: UIView = (activePills == .projects && !projectsButton.isHidden) ? projectsButton : chatsButton
+        let rect = target.convert(target.bounds, to: self)
+        let h = dp(2)
+        underlineView.frame = CGRect(x: rect.minX, y: bounds.height - h, width: rect.width, height: h)
+        underlineView.layer.cornerRadius = h / 2
+    }
+
+    private func applyStyle() {
+        let subSize = HQFont.preferred(.subheadline).pointSize
+        let chatsActive = activePills == .bots || !showProjects
+        let projectsActive = activePills == .projects && showProjects
+
+        chatsLabel.font = HQFont.face(ofSize: subSize, weight: chatsActive ? .semibold : .medium)
+        chatsLabel.textColor = chatsActive ? HQPalette.label : (hovered == .bots ? HQPalette.label.withAlphaComponent(0.80) : HQPalette.label2)
+        chatsButton.accessibilityLabel = unreadCount > 0 ? "Chats, \(unreadCount) unread" : "Chats"
+        chatsButton.accessibilityTraits = chatsActive ? [.button, .selected] : [.button]
+        chatsButton.toolTip = chatsActive ? "Chats: back to top" : "Show Chats"
+
+        projectsLabel.font = HQFont.face(ofSize: subSize, weight: projectsActive ? .semibold : .medium)
+        projectsLabel.textColor = projectsActive ? HQPalette.label : (hovered == .projects ? HQPalette.label.withAlphaComponent(0.80) : HQPalette.label2)
+        projectsButton.accessibilityLabel = "Projects"
+        projectsButton.accessibilityTraits = projectsActive ? [.button, .selected] : [.button]
+        projectsButton.toolTip = projectsActive ? "Projects: back to top" : "Show Projects"
+
+        countLabel.font = HQFont.monoDigit(ofSize: HQFont.preferred(.caption2).pointSize, weight: .bold)
+        countLabel.textColor = HQPalette.tintText
+        countPill.backgroundColor = HQPalette.tint.withAlphaComponent(0.18)
+        underlineView.backgroundColor = HQPalette.tint
+    }
+
+    @objc private func hoverChats(_ gesture: UIHoverGestureRecognizer) {
+        updateHover(.bots, state: gesture.state)
+    }
+
+    @objc private func hoverProjects(_ gesture: UIHoverGestureRecognizer) {
+        updateHover(.projects, state: gesture.state)
+    }
+
+    private func updateHover(_ side: SessionPills, state: UIGestureRecognizer.State) {
+        let next: SessionPills? = switch state {
+        case .began, .changed: side
+        default: hovered == side ? nil : hovered
+        }
+        guard next != hovered else { return }
+        hovered = next
+        applyStyle()
     }
 }

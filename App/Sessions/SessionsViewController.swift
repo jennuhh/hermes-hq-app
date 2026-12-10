@@ -263,7 +263,7 @@ final class SessionsViewController: UIViewController, UICollectionViewDelegate, 
     private var macScopeButton: UIButton?
     private var macStatusItems: [UIBarButtonItem] = []
     /// Minimal `Chats | Projects` underline-tab switcher mounted in the Mac navigation bar off a project page.
-    private var macUnderlineTabsHost: UIHostingController<MacChatsProjectsTabView>?
+    private var macUnderlineTabsView: MacChatsProjectsTabsView?
     private var macUnderlineTabsItem: UIBarButtonItem?
     /// [Mac full pass 2026-11-14] The Mac's "All Bots ⌄", in the bar where Jobs, Artifacts and Tasks have theirs (it
     /// stood in a row of its own under the bar, the one list that put it there).
@@ -3456,7 +3456,18 @@ extension SessionsViewController {
             updateMacBarScope(shown: false)
         }
         barCapsule?.composeItem?.accessibilityLabel = composeIn.map { "New Chat in \($0)" + (composeBot.map { " with \($0)" } ?? "") } ?? "New Chat"
+        if DeviceWord.isMac { syncMacUnderlineTabs(animated: viewIfLoaded?.window != nil) }
         if headerChanged { view.setNeedsLayout() }
+    }
+
+    private func syncMacUnderlineTabs(animated: Bool) {
+        let showProjects = !headerModel.archiveSwitch && (headerModel.showsSwitch || headerModel.pills == .projects)
+        macUnderlineTabsView?.update(
+            pills: headerModel.pills,
+            showProjects: showProjects,
+            unreadCount: headerModel.macUnreadCount,
+            animated: animated
+        )
     }
 
     /// The page's own title off a project page: "Chats" on an OpenClaw gateway (its tab's name), "Sessions" on Hermes.
@@ -3485,17 +3496,14 @@ extension SessionsViewController {
                 }
             } else {
                 if macUnderlineTabsItem == nil {
-                    let host = UIHostingController(rootView: MacChatsProjectsTabView(model: headerModel))
-                    host.sizingOptions = [.intrinsicContentSize]
-                    host.view.backgroundColor = .clear
-                    host.view.isOpaque = false
-                    addChild(host)
-                    host.didMove(toParent: self)
-                    macUnderlineTabsHost = host
-                    let item = UIBarButtonItem(customView: host.view)
+                    let tabs = MacChatsProjectsTabsView()
+                    tabs.onSwitch = { [weak self] side in self?.headerModel.onSwitch(side) }
+                    macUnderlineTabsView = tabs
+                    let item = UIBarButtonItem(customView: tabs)
                     item.accessibilityIdentifier = "sessions.mac.underline-tabs"
                     macUnderlineTabsItem = item
                 }
+                syncMacUnderlineTabs(animated: false)
                 if navigationItem.leftBarButtonItem !== macUnderlineTabsItem {
                     navigationItem.leftBarButtonItem = macUnderlineTabsItem
                 }
