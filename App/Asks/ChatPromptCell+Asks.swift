@@ -80,12 +80,13 @@ extension ChatPromptCell {
     private func makeAskView() -> AskCardView {
         let view = AskCardView()
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        // [asks] Taps go through while this card's strip is open: the screen closes it first, then acts.
         view.onChoice = { [weak self] index in
-            guard let self, let row = self.askViews.row, row.answerable, !row.answering, !row.editingReply else { return }
+            guard let self, let row = self.askViews.row, row.answerable else { return }
             self.handler?.askCard(row, chose: index)
         }
         view.onOther = { [weak self] in
-            guard let self, let row = self.askViews.row, row.answerable, !row.answering, !row.editingReply else { return }
+            guard let self, let row = self.askViews.row, row.answerable else { return }
             self.handler?.askCardOther(row)
         }
         view.onLink = { [weak self] in
@@ -97,7 +98,7 @@ extension ChatPromptCell {
             self.handler?.askCardToggle(rowId: row.rowId, key: AskRowsInput.quoteExpandKey(row.rowId))
         }
         view.onReply = { [weak self] button in
-            guard let self, let row = self.askViews.row, row.answerable, !row.answering, !row.editingReply, row.reply != nil else { return }
+            guard let self, let row = self.askViews.row, row.answerable, row.reply != nil else { return }
             self.handler?.askCardReply(row, tapped: button)
         }
         view.onShowAll = { [weak self] in

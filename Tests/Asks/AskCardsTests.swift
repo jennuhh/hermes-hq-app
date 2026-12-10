@@ -150,9 +150,19 @@ struct AskCardsTests {
         #expect(AskCards.answer(in: other)?.answer == .other("Only the two team leads first."))
         #expect(AskCards.bubbleWords(other) == "Only the two team leads first.")
         #expect(AskCards.status(a, .other("Only the two team leads first.")) == "You answered: Only the two team leads first.")
-        // Several lines typed: the bubble shows the first.
-        let lines = AskCards.otherMessage(a, text: "Leads first.\nThen everyone.")
-        #expect(AskCards.bubbleWords(lines) == "Leads first.")
+    }
+
+    @Test func somethingElseKeepsEveryLineYouTyped() throws {
+        let a = try ask()
+        let lines = AskCards.otherMessage(a, text: "Only the two team leads first.\nAnd cc the project channel.")
+        let found = try #require(AskCards.answer(in: lines))
+        #expect(found.answer == .other("Only the two team leads first.\nAnd cc the project channel."))
+        // Your bubble keeps the newline; the one-line receipt and status join with a space.
+        #expect(AskCards.bubbleWords(lines) == "Only the two team leads first.\nAnd cc the project channel.")
+        #expect(AskCards.receiptTitle(a, found.answer) == "Only the two team leads first. And cc the project channel.")
+        #expect(AskCards.status(a, found.answer) == "You answered: Only the two team leads first. And cc the project channel.")
+        // Without the trailing question line, everything after the mark is yours.
+        #expect(AskCards.answer(in: "[Hermes HQ ask a-9cfc6386: other]\nLeads first.\nThen everyone.")?.answer == .other("Leads first.\nThen everyone."))
     }
 
     @Test func bubbleWordsAreTheChoice() throws {
@@ -220,11 +230,11 @@ struct AskCardsTests {
         guard case .prompt(let bl) = big.content, let bg = bl.ask, let bf = bl.cardFrame else { Issue.record("big"); return }
         #expect(bg.stacked && bg.buttons[0].1.minY < bg.buttons[1].1.minY)
         #expect(bl.texts.allSatisfy { $0.frame.maxY <= bf.maxY + 0.5 })
-        // While its strip is open the choices wait.
+        // While its strip is open the choices stay live (a tap closes the strip, then acts).
         let (_, open) = try #require(askRow([bot([call(args)])], answering: "a-9cfc6386"))
-        #expect(open.answering)
+        #expect(open.answering && open.answerable)
         guard case .prompt(let ol) = AskCardLayout.make(open, gap: 6, width: 402, category: .large).content else { return }
-        #expect(ol.ask?.disabled == true)
+        #expect(ol.ask?.buttons.count == 2 && ol.ask?.other != nil)
     }
 
     @Test func anAnsweredCardSaysWhatYouChose() throws {
@@ -294,6 +304,44 @@ struct AskCardsTests {
         var full = replyArgs
         full["reply_to"] = .object(["to": .string("dana@example.com"), "subject": .string("Q3 plan"), "from": .string("me@example.com")])
         #expect(try ask(full).replyTo == AskCards.ReplyTo(app: "Slack", to: "dana@example.com", subject: "Q3 plan", from: "me@example.com"))
+        // The account Send uses shows on the card and is read out.
+        let work = AskCards.ReplyTo(app: "Email", to: "Dana Reyes", from: "work@example.com")
+        #expect(AskCards.replyHeading(work) == "Reply to Dana Reyes · Email · from work@example.com")
+        #expect(AskCards.replyHeading(AskCards.ReplyTo(app: "Email", from: "work@example.com")) == "Reply on Email · from work@example.com")
+        #expect(AskCards.replySpoken(work, "Hi") == "Reply to Dana Reyes on Email from work@example.com: Hi")
+    }
+
+    @Test func aBigAskCallKeepsItsRepliesWhole() throws {
+        // Three long replies in CJK (three bytes a character): about 100 KB of arguments, past the old 64 KB limit.
+        let replies = ["了解しました、来週から始めます。", "まだです、もう一週間待ってください。", "チームリーダーだけ先に始めます。"]
+            .map { String(repeating: $0, count: 650) }
+        #expect(replies.allSatisfy { $0.count <= AskCards.maxReply })
+        var big = replyArgs
+        big["choices"] = .array([.string("Yes"), .string("Not yet"), .string("Leads only")])
+        big["replies"] = .array(replies.map { .string($0) })
+        let argsJSON = ChatJSON.stringify(.object(big))
+        #expect(argsJSON.utf8.count > 90_000 && argsJSON.utf8.count <= AskCards.maxArgsBytes)
+        #expect(AskCards.wholeArgsText(name: AskCards.tool, args: big) == argsJSON)
+        // Drawn from history, the way a stored chat brings it back.
+        let rows: [JSONValue] = [
+            ["role": "user", "content": "Check the inbox", "id": 1, "timestamp": 10],
+            ["role": "assistant", "content": "One thread needs your call.", "id": 2, "timestamp": 11,
+             "tool_calls": [["id": "call-ask-big", "type": "function", "function": ["name": .string(AskCards.tool), "arguments": .string(argsJSON)]]]],
+            ["role": "tool", "tool_call_id": "call-ask-big", "tool_name": .string(AskCards.tool), "id": 3, "timestamp": 12,
+             "content": "{\"ask\": \"waiting\"}"],
+            ["role": "assistant", "content": "Waiting on you.", "id": 4, "timestamp": 13],
+        ]
+        let folded = Hydration.fold(rows, pageSeq: 1)
+        let toolCall = try #require(folded.messages.flatMap(\.parts).compactMap { part -> ToolCall? in
+            if case .tool(let c) = part, c.name == AskCards.tool { return c }
+            return nil
+        }.first)
+        let a = try #require(AskCards.parse(toolCall))
+        #expect(a.replies == replies)
+        #expect(!a.replies.contains { $0.hasSuffix("…") })
+        // Send passes the whole reply on.
+        let send = try #require(AskCards.sendMessage(a, index: 2, reply: replies[2]))
+        #expect(send.hasSuffix("\n\n" + replies[2]))
     }
 
     @Test func mismatchedOrEmptyRepliesAreIgnored() throws {
@@ -437,11 +485,11 @@ struct AskCardsTests {
         // Picking No (no reply) doesn't show a block; a picked choice that has none is left out.
         let none = try #require(rows(messages, picked: 1))
         #expect(none.picked == nil && none.reply == nil)
-        // Your edit shows, and the header says so; while it is in the message field the buttons wait.
+        // Your edit shows, and the header says so, also while it is in the message field.
         let edited = try #require(rows(messages, picked: 0, edit: "Pilot group first.", editing: true))
         #expect(edited.reply == "Pilot group first." && edited.edited && edited.editingReply)
         guard case .prompt(let el) = AskCardLayout.make(edited, gap: 6, width: 402, category: .large).content, let eg = el.ask else { return }
-        #expect(eg.disabled && el.texts.contains { $0.text.text.string == "Reply to Dana Reyes · Slack · Edited" })
+        #expect(!eg.replyButtons.isEmpty && el.texts.contains { $0.text.text.string == "Reply to Dana Reyes · Slack · Edited" })
         // The row changes with the pick and the edit (the cell draws it again).
         let (r0, _) = try #require(askRow(messages))
         var i = input(messages)
@@ -470,6 +518,28 @@ struct AskCardsTests {
         #expect(layout.accessibility.contains("You answered: Yes · Reply approved"))
         let shown = try #require(layout.texts.first { $0.text.text.string.hasPrefix("Line 1 of the reply") })
         #expect(PromptLayout.lineCount(shown.text) <= PromptRows.askSentLines)
+    }
+
+    @Test func anOpenedReceiptClampsALongReplyWithShowAll() throws {
+        let a = try ask(replyArgs)
+        let long = (1...40).map { "Line \($0) of a long email reply." }.joined(separator: "\n")
+        let send = try #require(AskCards.sendMessage(a, index: 0, reply: long))
+        var card = try #require(rows([bot([call(replyArgs)]), you(send)]))
+        card.expanded = true
+        guard case .prompt(let layout) = AskCardLayout.make(card, gap: 6, width: 402, category: .large).content, let g = layout.ask,
+              let frame = layout.cardFrame else { Issue.record("opened"); return }
+        let shown = try #require(layout.texts.first { $0.text.text.string.hasPrefix("Line 1 of a long") })
+        #expect(PromptLayout.lineCount(shown.text) <= PromptRows.askReplyLines)
+        let showAll = try #require(g.showAll)
+        #expect(g.showAllTitle == "Show All" && frame.contains(CGPoint(x: showAll.midX, y: showAll.midY)))
+        #expect(layout.accessibility.contains("Line 40 of a long email reply."))
+        // Show All (the drawer's own key) opens it whole; Show Less folds it back.
+        card.replyExpanded = true
+        guard case .prompt(let all) = AskCardLayout.make(card, gap: 6, width: 402, category: .large).content, let ag = all.ask else {
+            Issue.record("all"); return
+        }
+        let whole = try #require(all.texts.first { $0.text.text.string.hasPrefix("Line 1 of a long") })
+        #expect(PromptLayout.lineCount(whole.text) >= 40 && ag.showAllTitle == "Show Less")
     }
 
     // MARK: v2: a stored chat (a scheduled job's report, drawn from history)
@@ -532,7 +602,10 @@ struct AskCardsTests {
         let collapsed = AskCardLayout.make(card, gap: 6, width: 402, category: .large)
         guard case .prompt(let cl) = collapsed.content, let cg = cl.ask else { Issue.record("collapsed"); return }
         #expect(cl.cardFrame == nil && cg.buttons.isEmpty && cg.other == nil && cg.toggleFrame != nil)
-        #expect(cl.accessibility.contains("Unanswered"))
+        // The question alone: no "Unanswered" to read as a to-do.
+        #expect(!cl.accessibility.contains("Unanswered") && cl.accessibility.contains(card.ask.question))
+        #expect(!cl.texts.contains { $0.text.text.string.contains("Unanswered") })
+        #expect(cl.texts.contains { $0.text.text.string == card.ask.question })
         #expect(collapsed.height < 56)
 
         var opened = card
@@ -632,9 +705,34 @@ struct AskCardsTests {
         pendingReply.isPending = true
         #expect(AskCards.answersByRow([m1, u1, m2, pendingReply])[row2]?.delivery == .sending)
         var failedReply = you(yes, id: "u2")
-        failedReply.error = "offline"
+        failedReply.error = LiveChatSession.unconfirmedMark
         #expect(AskCards.answersByRow([m1, u1, m2, failedReply])[row2]?.delivery == .failed)
         #expect(AskCards.answersByRow([m1, u1, m2], queued: [yes])[row2]?.delivery == .queued)
+
+        // An unconfirmed answer may well have gone: the card is answered (no second Send), and its receipt says so.
+        let messages = [m1, u1, m2, failedReply]
+        var i = input(messages)
+        i.asks.rowAnswers = AskCards.answersByRow(messages)
+        let failed = try #require(ChatRowBuilder.build(i).compactMap { row -> AskCardRow? in
+            if case .prompt(let p) = row.kind, case .ask(let c) = p.kind { return c }
+            return nil
+        }.first { $0.rowId == row2 })
+        #expect(failed.delivery == .failed && !failed.answerable && !failed.waiting)
+        guard case .prompt(let fl) = AskCardLayout.make(failed, gap: 6, width: 402, category: .large).content, let fg = fl.ask else {
+            Issue.record("receipt"); return
+        }
+        #expect(fg.buttons.isEmpty && fg.other == nil && fg.toggleFrame != nil && !fg.toggleExpanded)
+        #expect(fl.texts.contains { $0.text.text.string.contains("Delivery unconfirmed") })
+        #expect(fl.accessibility.contains("You answered: Yes · Delivery unconfirmed"))
+        #expect(!fl.texts.contains { $0.text.text.string.contains("Not sent") })
+        // Opened, it still offers no choices to tap again.
+        var opened = failed
+        opened.expanded = true
+        guard case .prompt(let ol) = AskCardLayout.make(opened, gap: 6, width: 402, category: .large).content, let og = ol.ask else {
+            Issue.record("opened"); return
+        }
+        #expect(og.buttons.isEmpty && og.other == nil)
+        #expect(ol.texts.contains { $0.text.text.string == "You answered: Yes · Delivery unconfirmed" })
     }
 
     @Test func somethingElsePreservesUserBubbleAndSplitsQuoteAndReplyExpansions() throws {

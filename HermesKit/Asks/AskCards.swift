@@ -35,8 +35,9 @@ import os
 nonisolated enum AskCards {
     static let tool = "ask_to_act"
     /// Its arguments are kept whole up to this size (a 2,000-character quote and four attachments run past the 4 KB
-    /// every other call keeps, `ToolArgs.maxBytes`): the card draws them.
-    static let maxArgsBytes = 64_000
+    /// every other call keeps, `ToolArgs.maxBytes`): the card draws them. A draft card's size: three 20,000-character
+    /// replies in CJK or emoji run past 64 KB, and a clipped reply would go out "exactly as written".
+    static let maxArgsBytes = 256_000
     static let defaultChoices = ["Yes", "No"]
     static let maxChoices = 3, maxAttachments = 4
 
@@ -93,6 +94,8 @@ nonisolated enum AskCards {
         case sent
         case sending
         case queued
+        /// The message carries an error mark. On a live chat that is only ever "Delivery unconfirmed" (it may have
+        /// reached the gateway), so the card counts as answered and never offers to send again.
         case failed
     }
 
@@ -139,8 +142,9 @@ nonisolated enum AskCards {
 
     private static let parseCache = OSAllocatedUnfairLock(initialState: [String: Ask?]())
 
-    /// The ask a tool call holds; nil when it isn't one, it failed, its arguments aren't whole (a cached transcript
-    /// cut them: it then draws as the plain step it is) or it has no question.
+    /// The ask a tool call holds; nil when it isn't one, it failed, its arguments aren't JSON or it has no question.
+    /// Arguments past `maxArgsBytes` reach here clipped (`ToolArgs.boundedText`, still valid JSON) and draw; the
+    /// add-on's own limits keep a call well under it.
     static func parse(_ call: ToolCall) -> Ask? {
         guard call.name == tool, call.state != .failed, let text = call.argsText else { return nil }
         if let hit = parseCache.withLock({ $0[text] }) { return hit }
@@ -374,14 +378,16 @@ nonisolated enum AskCards {
         [ask.from, ask.place, ask.when].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    /// [asks v2] The reply block's header: "Reply to Dana Reyes · Slack", or "Reply on Slack" when the bot named no one.
+    /// [asks v2] The reply block's header: "Reply to Dana Reyes · Slack", or "Reply on Slack" when the bot named no one;
+    /// then " · from work@example.com" when it named the account (it does when there's more than one, and Send uses it).
     static func replyHeading(_ to: ReplyTo) -> String {
-        to.to.isEmpty ? "Reply on \(to.app)" : "Reply to \(to.to) · \(to.app)"
+        (to.to.isEmpty ? "Reply on \(to.app)" : "Reply to \(to.to) · \(to.app)") + (to.from.isEmpty ? "" : " · from \(to.from)")
     }
 
     /// [asks v2] How VoiceOver reads the reply block: "Reply to Dana Reyes on Slack: <words>".
     static func replySpoken(_ to: ReplyTo, _ reply: String) -> String {
-        (to.to.isEmpty ? "Reply on \(to.app)" : "Reply to \(to.to) on \(to.app)") + ": " + reply
+        (to.to.isEmpty ? "Reply on \(to.app)" : "Reply to \(to.to) on \(to.app)")
+            + (to.from.isEmpty ? "" : " from \(to.from)") + ": " + reply
     }
 
     /// The choice's words as the answer's second line: "Yes." ("Really?" keeps its own mark).
@@ -438,8 +444,8 @@ nonisolated enum AskCards {
     /// The card a message of yours answers, and how.
     static func answer(in text: String) -> (id: String, answer: Answer)? {
         guard text.drop(while: \.isWhitespace).hasPrefix(markLead), let g = mark.groups(text), let id = g[1], let kind = g[2] else { return nil }
+        if kind == "other" { return (id, .other(otherWords(text))) }
         let words = secondLine(text)
-        if kind == "other" { return (id, .other(words)) }
         guard let n = Int(kind.prefix(1)) else { return nil }
         guard g.count > 3, g[3] != nil, let whole = g[0] else { return (id, .choice(n, words)) }
         // `N send`: the choice's words lead the second line; the reply follows the blank line.
@@ -453,6 +459,19 @@ nonisolated enum AskCards {
     private static func secondLine(_ text: String) -> String {
         let lines = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n", omittingEmptySubsequences: false)
         return lines.count > 1 ? lines[1].trimmingCharacters(in: .whitespaces) : ""
+    }
+
+    /// What you typed under "Something else…": every line between the mark and the last "(Your question was:" line,
+    /// newlines kept (your bubble shows them all).
+    private static func otherWords(_ text: String) -> String {
+        var lines = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n", omittingEmptySubsequences: false).dropFirst()
+        if let end = lines.lastIndex(where: { $0.hasPrefix("(Your question was:") }) { lines = lines[..<end] }
+        return lines.map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Typed lines as one, for a receipt or status line.
+    private static func oneLine(_ words: String) -> String {
+        words.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     /// A choice's words without the full stop its message added.
@@ -533,7 +552,7 @@ nonisolated enum AskCards {
             let words = ask.choices.indices.contains(n - 1) ? choiceTitle(ask.choices[n - 1]) : choiceWords(line)
             base = words.isEmpty ? "Choice \(n)" : words
         case .other(let words):
-            base = words.isEmpty ? "Something else" : words
+            base = words.isEmpty ? "Something else" : oneLine(words)
         case .sent(let n, let line, _):
             let words = ask.choices.indices.contains(n - 1) ? choiceTitle(ask.choices[n - 1]) : choiceWords(line)
             let lead = words.isEmpty ? "Choice \(n)" : words
@@ -543,22 +562,27 @@ nonisolated enum AskCards {
         case .sent: return base
         case .sending: return "Sending… · \(base)"
         case .queued: return "Queued · \(base)"
-        case .failed: return "Not sent · \(base)"
+        // A live chat keeps only "Delivery unconfirmed" on a message of yours: it may well have gone.
+        case .failed: return "Delivery unconfirmed · \(base)"
         }
     }
 
-    /// The quiet line an answered card shows: "You answered: Yes".
-    static func status(_ ask: Ask, _ answer: Answer) -> String {
+    /// The quiet line an answered card shows: "You answered: Yes", then "· Delivery unconfirmed" while your message
+    /// carries that mark (the bubble's Check finds out; the card never sends it again).
+    static func status(_ ask: Ask, _ answer: Answer, delivery: DeliveryState = .sent) -> String {
+        let unconfirmed = delivery == .failed
+        let said: String
         switch answer {
         case .choice(let n, let line):
             let words = ask.choices.indices.contains(n - 1) ? choiceTitle(ask.choices[n - 1]) : choiceWords(line)
-            return "You answered: \(words)"
+            said = "You answered: \(words)"
         case .other(let words):
-            return "You answered: \(words.isEmpty ? "something else" : words)"
+            said = "You answered: \(words.isEmpty ? "something else" : oneLine(words))"
         case .sent(let n, let line, _):
             // [asks v2] "You answered: Yes · Reply approved" (the reply that went shows under it).
             let words = ask.choices.indices.contains(n - 1) ? choiceTitle(ask.choices[n - 1]) : choiceWords(line)
-            return "You answered: \(words) · Reply approved"
+            said = "You answered: \(words)" + (unconfirmed ? "" : " · Reply approved")
         }
+        return unconfirmed ? said + " · Delivery unconfirmed" : said
     }
 }
