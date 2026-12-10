@@ -115,7 +115,7 @@ enum DesktopBars {
         }
         let accented = objc_getAssociatedObject(button, accentKey) != nil
         if desktop, prominent, !accented, button.tintColor == nil {
-            button.tintColor = HQPalette.tint
+            button.tintColor = HQPalette.tintFill   // [portal] the brand fill under iOS's white title
             objc_setAssociatedObject(button, accentKey, true, .OBJC_ASSOCIATION_RETAIN)
         } else if accented, !(desktop && prominent) {
             button.tintColor = nil
@@ -338,10 +338,13 @@ extension DesktopBars {
         let saved = objc_getAssociatedObject(bar, doneKey) as? NSNumber
         if desktop {
             if saved == nil { objc_setAssociatedObject(bar, doneKey, NSNumber(value: field.borderStyle.rawValue), .OBJC_ASSOCIATION_RETAIN) }
-            field.backgroundColor = ChatPalette.editor
-            field.layer.cornerRadius = DesktopRows.radius
+            // [portal] The desktop's input: the field fill inside its field line on a 3 pt corner
+            // (portal-controls.css:262-266; `HQPalette.fieldStroke`, `DesktopRows.controlRadius`).
+            let portal = PortalChrome.drawsControls(ThemeTable.current.state)
+            field.backgroundColor = portal ? HQPalette.searchFill : ChatPalette.editor
+            field.layer.cornerRadius = DesktopRows.controlRadius
             field.layer.borderWidth = HQShape.hairline
-            field.layer.borderColor = ChatPalette.strokeSecondary.resolvedColor(with: bar.traitCollection).cgColor
+            field.layer.borderColor = (portal ? HQPalette.fieldStroke : ChatPalette.strokeSecondary).resolvedColor(with: bar.traitCollection).cgColor
             field.layer.cornerCurve = .continuous
             field.borderStyle = .none
             field.clipsToBounds = true

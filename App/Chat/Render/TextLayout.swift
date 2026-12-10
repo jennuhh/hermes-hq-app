@@ -1056,6 +1056,10 @@ nonisolated enum TextLayout {
             if HQShape.plainReplies || ThemeTable.desktopLook || style.isAccessibilitySize { return replyWidth(width) }
             return min(floor(column * ChatMetrics.replyMaxFraction), ChatMetrics.replyMaxWidth)
         }
+        // [portal] On the Mac in Portal, the desktop's prompt: 60 % of the column, 380 pt at least (redesign.css:634).
+        if !style.isAccessibilitySize, PortalTranscript.onMac, PortalTranscript.fillsColumn(ThemeTable.current.state) {
+            return (PortalTranscript.userMaxWidth(column: column * ChatMetrics.portalScreen) / ChatMetrics.portalScreen).rounded()
+        }
         return style.isAccessibilitySize ? column * 0.9 : min(column * ChatMetrics.userMaxFraction, ChatMetrics.userMaxWidth)
     }
 
@@ -1281,8 +1285,12 @@ nonisolated enum TextLayout {
                 // to the labelled cards' layout (n20 revisit, 2026-10-31: the line met the button), under a strip that
                 // held only the button and read as a card missing its label (Mac polish #73).
                 let compact = label == nil && lines < 3
-                let strip = compact ? 0 : ChatMetrics.codeStrip
-                let trailing = compact ? ChatMetrics.codeCompactTrailing : ChatMetrics.codePadH
+                // [portal] The desktop's card is its code alone (code-card.tsx:5-10). The app keeps the language and
+                // Copy, quietly: the language on one line over the code inside the card's own padding, and with no
+                // language no strip at all, the code keeping clear of Copy at its trailing end as a compact card's does.
+                let portal = ChatMetrics.portalBlocks
+                let strip = compact ? 0 : portal ? ChatMetrics.portalCodeStrip(style, labelled: label != nil) : ChatMetrics.codeStrip
+                let trailing = compact || (portal && label == nil) ? ChatMetrics.codeCompactTrailing : ChatMetrics.codePadH
                 let textWidth = blockMax - ChatMetrics.codePadH - trailing
                 let codeWidth: CGFloat? = ChatRenderOptions.codeBlocksWrap ? textWidth : nil
                 var laid = pieces(s, width: codeWidth, keep: keep)
@@ -1295,7 +1303,8 @@ nonisolated enum TextLayout {
                 var open: Bool?
                 let content = padV + laid.height + below
                 if compact {
-                    h = max(content, ChatMetrics.codeCompactMinHeight)
+                    // [portal] As tall as its lines and the desktop's padding (measured 10 + 18.2 + 10 for one line).
+                    h = portal ? content : max(content, ChatMetrics.codeCompactMinHeight)
                     area = h
                     // Centred in the room over the bar's lane.
                     let top = ((h - laid.height - (below - padV)) / 2).rounded()
@@ -1323,7 +1332,10 @@ nonisolated enum TextLayout {
                 // still can't (spec 03 §9.5), on a card whose footer (the Expand pill, which opens the Table page:
                 // docs/spec/3x-transcript.md §3.4, L309) never scrolls, so no control sits over the cells (owner 2026-10-29: the Expand glyph on the header row
                 // "meshed together with the text"). Every table has it, so it never comes and goes.
-                let laid = measuredTables[i] ?? tableGrid(table, style: style, keep: keep, minWidth: ChatMetrics.tableStripMinWidth, fit: maxTable)
+                // [portal] As wide as the words (the desktop's `w-full` table; measured 660 in the 660 pt column).
+                let fill: CGFloat? = ChatMetrics.portalBlocks ? maxText : nil
+                let laid = measuredTables[i] ?? tableGrid(table, style: style, keep: keep, minWidth: ChatMetrics.tableStripMinWidth, fit: maxTable,
+                                                          fill: fill)
                 let size = laid.grid.size
                 let footer = ChatMetrics.tableFooter(style)
                 let w = min(maxTable, size.width)
@@ -1505,8 +1517,10 @@ nonisolated enum TextLayout {
     /// wrapping (owner 2026-12-07, option B: a wide table showed its first column alone, the others a swipe away).
     /// No column goes under its longest word (at most `tableWrapWordShare` of the room) or `tableWrapMinColumn`; a
     /// table that can't fit even so keeps those widths and scrolls sideways as before.
+    /// [portal] `fill`: a narrower table's columns spread to it (`PortalTranscript.spread`); nil leaves it as wide as
+    /// its cells.
     static func tableGrid(_ table: MarkdownTable, style: ChatStyle, keep: Bool, minWidth: CGFloat = 0,
-                          fit: CGFloat = .infinity) -> (pieces: [TextPiece], grid: TableGrid) {
+                          fit: CGFloat = .infinity, fill: CGFloat? = nil) -> (pieces: [TextPiece], grid: TableGrid) {
         let columns = table.columnCount
         let all = [table.header] + table.rows
         let padH = ChatMetrics.tableCellPadH, padV = ChatMetrics.tableCellPadV
@@ -1569,6 +1583,7 @@ nonisolated enum TextLayout {
             }
             heights.append((h > 0 ? h : emptyHeight) + 2 * padV)
         }
+        if let fill { widths = PortalTranscript.spread(widths, padding: 2 * padH, fill: fill) }
         let total = widths.reduce(0) { $0 + $1 + 2 * padH }
         if total < minWidth, !widths.isEmpty { widths[widths.count - 1] += minWidth - total }
         var xs: [CGFloat] = [0]

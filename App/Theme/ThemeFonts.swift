@@ -300,6 +300,56 @@ nonisolated enum HQFont {
         return CGFloat(value.doubleValue)
     }
 
+    // MARK: [portal] Oswald and JetBrains Mono, the desktop app's display and mono faces
+    //
+    // Both files are the desktop's own, bundled byte for byte (`fonts/Oswald.ttf`, `fonts/JetBrainsMono-*.woff2`;
+    // @font-face at app/redesign/tokens/type.css:4-10 and styles.css:102-122). Only Portal draws in them.
+
+    /// `--portal-font-display` (type.css:25): page, panel, dialog and drawer titles and the wordmark.
+    static let portalDisplayFamily = "Oswald"
+    /// `--portal-font-mono` (type.css:30; styles.css:490): code, paths, ids, keycaps and chips.
+    static let portalMonoFamily = "JetBrains Mono"
+    /// The desktop's display sizes in its pixels: the smallest, the wordmark's (`--portal-type-display-sm-size`,
+    /// type.css:41), and a panel's or the start page's title (`--portal-type-display-lg-size`, type.css:37).
+    static let portalDisplaySmall: CGFloat = 20
+    static let portalDisplayLarge: CGFloat = 30
+    /// `--portal-tracking-title` and `--portal-tracking-display`, -1 px at every display size (type.css:93-95; measured
+    /// on the 20, 32 and 40 px titles). Derived: under the desktop's smallest display size the same share of the size
+    /// (1/20 em), so a title the app draws smaller is never set tighter than the wordmark.
+    static func portalDisplayKern(_ size: CGFloat) -> CGFloat { -min(1, size / portalDisplaySmall) }
+
+    /// Oswald at `--portal-weight-display`, 400 (type.css:83; portal-pages.css:150-154), at `size` as given. Glyphs it
+    /// lacks fall to Mona Sans, as the desktop's stack does (type.css:25). nil if the file did not register.
+    static func portalDisplay(size: CGFloat) -> UIFont? {
+        let attributes: [UIFontDescriptor.AttributeName: Any] = [
+            .family: portalDisplayFamily,
+            UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): [weightAxis: 400],
+            .cascadeList: [portalSans(size: size, weight: .regular).fontDescriptor],
+        ]
+        let font = CTFontCreateWithFontDescriptor(UIFontDescriptor(fontAttributes: attributes) as CTFontDescriptor, size, nil) as UIFont
+        return font.familyName == portalDisplayFamily ? font : nil
+    }
+
+    /// A display title in Portal: Oswald at one of the desktop's display sizes × Dynamic Type × UI Scale, as the
+    /// look's text styles are sized (`buildPreferred`). nil in every other state, where the caller's own font stands.
+    static func displayTitle(_ size: CGFloat, compatibleWith traits: UITraitCollection? = nil) -> UIFont? {
+        guard sansStepsItself else { return nil }
+        let state = ThemeTable.current.state
+        return portalDisplay(size: MacTypeSteps.whole(legible((size * factor(traits, state: state) * 2).rounded() / 2)))
+    }
+
+    /// The system monospace, [portal] and JetBrains Mono in Portal: the desktop loads a regular, a bold and an italic
+    /// (styles.css:102-122), so semibold and up is its bold and the rest its regular. `size` as given. The system's
+    /// monospace stands behind it for glyphs it lacks, and in its place if the files did not register.
+    static func monoBase(ofSize size: CGFloat, weight: UIFont.Weight) -> UIFont {
+        let system = UIFont.monospacedSystemFont(ofSize: size, weight: weight)
+        guard sansStepsItself else { return system }
+        let name = weight.rawValue >= UIFont.Weight.semibold.rawValue ? "JetBrainsMono-Bold" : "JetBrainsMono-Regular"
+        let descriptor = UIFontDescriptor(fontAttributes: [.name: name, .cascadeList: [system.fontDescriptor]])
+        let font = UIFont(descriptor: descriptor, size: size)
+        return font.familyName == portalMonoFamily ? font : system
+    }
+
     /// A typeface by family: nil is the system font, `Skin.monospacedFamily` the system monospace, [portal]
     /// `Skin.portalSansFamily` Mona Sans at the desktop's weights (`tabular` is its alone: a family iOS ships is asked
     /// for by name and takes what it gives).
@@ -373,10 +423,11 @@ nonisolated enum HQFont {
         }
     }
 
-    /// Code stays the system monospace in every skin (§3.4 DECISION); it follows UI Scale.
+    /// Code stays the system monospace in every skin (§3.4 DECISION); it follows UI Scale. [portal] Portal's code is
+    /// the desktop's own mono (`monoBase`).
     static func mono(ofSize size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
         cachedSized(kind: 1, size: size, weight: weight) {
-            UIFont.monospacedSystemFont(ofSize: MacTypeSteps.whole(size * scale), weight: weight)
+            monoBase(ofSize: MacTypeSteps.whole(size * scale), weight: weight)
         }
     }
 
@@ -410,7 +461,7 @@ nonisolated enum HQFont {
 
     static func monoFace(ofSize size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
         cachedSized(kind: 4, size: size, weight: weight) {
-            UIFont.monospacedSystemFont(ofSize: MacTypeSteps.whole(size), weight: weight)
+            monoBase(ofSize: MacTypeSteps.whole(size), weight: weight)
         }
     }
 
@@ -520,8 +571,8 @@ extension Font {
 
     /// Keys, commands and ids: `Font.hq(style).monospaced()` at `weight`, and that very font in every state but
     /// Portal. [portal] In Portal `.monospaced()` cannot start from Mona Sans (it has no monospace, and SwiftUI falls
-    /// out of the family to Menlo, in bold), so it is the system monospace at the look's size, as UIKit's code is
-    /// (`HQFont.mono`).
+    /// out of the family to Menlo, in bold), so it is the desktop's mono at the look's size, as UIKit's code is
+    /// (`HQFont.mono`, `HQFont.monoBase`).
     static func hqMono(_ style: Font.TextStyle, weight: Font.Weight? = nil) -> Font {
         if hqPortalSans { return hqSystem(style, design: .monospaced, weight: weight) }
         guard let weight else { return hq(style).monospaced() }
@@ -564,6 +615,8 @@ extension Font {
         if design == .default, !state.skin.usesMonospacedUI, let family = state.skin.sansFamily {
             return Font.custom(family, fixedSize: size).weight(weight)
         }
+        // [portal] Monospaced in Portal is the desktop's mono, as UIKit's (`HQFont.monoBase`).
+        if design == .monospaced, HQFont.sansStepsItself { return Font(HQFont.monoBase(ofSize: size, weight: uiWeight(weight)) as CTFont) }
         return Font.system(size: size, weight: weight, design: effectiveDesign)
     }
 
@@ -582,6 +635,9 @@ extension Font {
         // [portal] A style asked for with no design of its own is the look's text: Mona Sans beside `hq`'s.
         if design == nil, !state.skin.usesMonospacedUI, state.effectiveSansFamily == Skin.portalSansFamily {
             return Font(HQFont.portalSans(size: size, weight: weight.map(uiWeight) ?? spec.weight) as CTFont)
+        }
+        if design == .monospaced, HQFont.sansStepsItself {   // [portal] as `hqSystem(size:weight:design:)`
+            return Font(HQFont.monoBase(ofSize: size, weight: weight.map(uiWeight) ?? spec.weight) as CTFont)
         }
         return Font.system(size: size, weight: weight ?? (spec.weight == .semibold ? .semibold : .regular), design: effectiveDesign)
     }

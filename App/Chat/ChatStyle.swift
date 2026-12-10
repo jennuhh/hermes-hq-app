@@ -116,8 +116,15 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         // text and everything in the reply that keeps its relation to it (bold, italic, inline code, code blocks and
         // their label, tables, headings, line heights, paragraph gaps, list indents). Times, the day line, tool
         // rows, notices and error cards stay the app's size.
-        let chat = CGFloat(ThemeState.chatText)
-        func chatFont(_ f: UIFont) -> UIFont { chat == 1 ? f : f.withSize(MacTypeSteps.whole((f.pointSize * chat * 2).rounded() / 2)) }
+        // [portal] On the Mac in Portal the factor carries the desktop's transcript step too, 14 px beside the app's
+        // 15 pt (`PortalTranscript.textFactor`; redesign.css:7, measured 14px): 14 pt at UI Scale 100 %, and UI Scale
+        // still multiplies it. Mona Sans is made again at the new size, so its weight axis is kept.
+        let chat = CGFloat(ThemeState.chatText) * PortalTranscript.textFactor(ThemeTable.current.state)
+        func chatFont(_ f: UIFont, weight: UIFont.Weight = .regular) -> UIFont {
+            guard chat != 1 else { return f }
+            let size = MacTypeSteps.whole((f.pointSize * chat * 2).rounded() / 2)
+            return portal ? HQFont.face(ofSize: size, weight: ws(weight)) : f.withSize(size)
+        }
         let uiBody = font(.body)
         chromeBody = uiBody.pointSize
         let body = chatFont(uiBody)
@@ -136,16 +143,24 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         inlineCode = HQFont.monoFace(ofSize: (body.pointSize * 0.9).rounded(), weight: w(.regular))
         let footnote = font(.footnote)
         let chatFootnote = chatFont(footnote)
-        code = HQFont.monoFace(ofSize: chatFootnote.pointSize, weight: w(.regular))
-        codeLineHeight = (chatFootnote.pointSize * 1.5).rounded(.up)
-        codeLabel = chatFont(capped(.caption1, 20, weight: .medium))
+        // [portal] The desktop's code is 0.8 of the reply's text on a 1.625 line (`PortalTranscript.codeShare`,
+        // `codeLeading`; measured 11.2px / 18.2px beside 14px): 11 pt on 18 at the Mac's 14.
+        let codeSize = portal ? (body.pointSize * PortalTranscript.codeShare).rounded() : chatFootnote.pointSize
+        code = HQFont.monoFace(ofSize: codeSize, weight: w(.regular))
+        codeLineHeight = (codeSize * (portal ? PortalTranscript.codeLeading : 1.5)).rounded(.up)
+        codeLabel = chatFont(capped(.caption1, 20, weight: .medium), weight: .medium)
         // [tables] Figures of one width (owner 2026-12-07, "it just needs to be better"): a column of numbers lines up
         // digit under digit.
-        table = HQFont.monoDigitFace(ofSize: chatFootnote.pointSize, weight: ws(.regular))
+        // [portal] The desktop's cells are the reply's own size and its head the caption step under it
+        // (`PortalTranscript.tableHeadShare`, `tableLeading`; measured 14px / 19.25px cells, a 12px weight-600 head).
+        let cellSize = portal ? body.pointSize : chatFootnote.pointSize
+        let headSize = portal ? (body.pointSize * PortalTranscript.tableHeadShare).rounded() : chatFootnote.pointSize
+        table = HQFont.monoDigitFace(ofSize: cellSize, weight: ws(.regular))
         // [mac-polish-1209] Header cells semibold on the Mac too (medium barely stood out from the cells under them).
-        tableBold = HQFont.monoDigitFace(ofSize: chatFootnote.pointSize, weight: ws(.semibold))
+        tableBold = HQFont.monoDigitFace(ofSize: headSize, weight: ws(.semibold))
         // [portal] Never under the face's own line: Mona Sans is taller than the pitches tuned on the system font.
-        tableLineHeight = max((chatFootnote.pointSize * 1.4).rounded(.up), portal ? table.lineHeight.rounded(.up) : 0)
+        tableLineHeight = max((cellSize * (portal ? PortalTranscript.tableLeading : 1.4)).rounded(.up),
+                              portal ? table.lineHeight.rounded(.up) : 0)
         // [type] Flatter headings across iOS, iPad, and Mac (1.18× / 1.08× / 1.0×): semibold anchors headings cleanly
         // without dominating prose.
         headings = [1.18, 1.08, 1.0].map { HQFont.face(ofSize: (body.pointSize * $0).rounded(), weight: ws(.semibold)) }

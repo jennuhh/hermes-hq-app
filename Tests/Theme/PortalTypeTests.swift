@@ -302,14 +302,14 @@ private func components(_ colour: UIColor) -> [CGFloat] {
     }
 
     /// Keys, commands and ids: `.monospaced()` on Mona Sans fell out of the family (to Menlo, in bold on the Mac).
-    /// Portal asks the system monospace by name, as UIKit's code does.
-    @Test func swiftUIMonospaceIsTheSystemsInPortal() {
+    /// Portal asks its mono by name, as UIKit's code does: the desktop's JetBrains Mono (`HQFont.monoBase`).
+    @Test func swiftUIMonospaceIsTheDesktopsMonoInPortal() {
         for id in portalIDs {
             themed(state(id)) {
                 for font in [Font.hqMono(.footnote), Font.hqMono(.body, weight: .semibold)] {
                     let drawn = Self.resolved(font)
                     #expect(drawn.fontDescriptor.symbolicTraits.contains(.traitMonoSpace), "\(id): \(drawn.fontName)")
-                    #expect(drawn.familyName == UIFont.monospacedSystemFont(ofSize: drawn.pointSize, weight: .regular).familyName, "\(id): \(drawn.fontName)")
+                    #expect(drawn.familyName == HQFont.portalMonoFamily, "\(id): \(drawn.fontName)")
                 }
                 #expect(Font.hqMono(.footnote) == Font.hqSystem(.footnote, design: .monospaced))
                 #expect(Font.hqMono(.body, weight: .semibold) == Font.hqSystem(.body, design: .monospaced, weight: .semibold))
@@ -406,12 +406,17 @@ private func components(_ colour: UIColor) -> [CGFloat] {
                     let digits = HQFont.digits(13, weight: .semibold, like: .footnote)
                     #expect(HQFont.portalWeight(of: digits) == 600 && HQFont.hasFixedFigures(digits))
                     #expect(abs(width("1111", digits) - width("0000", digits)) < 0.01 && abs(width("11:11", digits) - width("00:00", digits)) < 0.01)
-                    // A design asked by name is the system's, and code is the system monospace.
-                    for design in [UIFontDescriptor.SystemDesign.rounded, .serif, .monospaced] {
+                    // A design asked by name is the system's; code is the desktop's mono at the size any skin draws.
+                    for design in [UIFontDescriptor.SystemDesign.rounded, .serif] {
                         #expect(HQFont.scaled(13, like: .footnote, design: design).familyName != Skin.portalSansFamily, "\(id): \(design.rawValue)")
                         #expect(HQFont.scaled(13, like: .footnote, design: design) == themed(other) { HQFont.scaled(13, like: .footnote, design: design) })
                     }
-                    #expect(HQFont.mono(13, like: .footnote) == themed(other) { HQFont.mono(13, like: .footnote) })
+                    for mono in [HQFont.scaled(13, like: .footnote, design: .monospaced), HQFont.mono(13, like: .footnote)] {
+                        #expect(mono.familyName == HQFont.portalMonoFamily, "\(id): \(mono.fontName)")
+                    }
+                    #expect(HQFont.mono(13, like: .footnote).pointSize == themed(other) { HQFont.mono(13, like: .footnote) }.pointSize)
+                    #expect(HQFont.scaled(13, like: .footnote, design: .monospaced).pointSize
+                            == themed(other) { HQFont.scaled(13, like: .footnote, design: .monospaced) }.pointSize)
                     // The same sizes as any other skin in the look, at every text size: only the face is swapped.
                     for category in [UIContentSizeCategory.extraSmall, .large, .extraExtraExtraLarge, .accessibilityExtraLarge] {
                         let sizes = [HQFont.scaled(13, like: .footnote, category: category).pointSize, HQFont.scaled(15, like: .body, cap: 22, category: category).pointSize,

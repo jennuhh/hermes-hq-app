@@ -454,7 +454,7 @@ private struct PlayButtonFace: ViewModifier {
     func body(content: Content) -> some View {
         if solid {
             content
-                .buttonStyle(HQButtonStyle(.icon, look: .native, fill: .hqTint))   // the accent disc, every look
+                .buttonStyle(HQButtonStyle(.icon, look: .native, fill: .hqTintFill))   // the accent disc, every look
         } else {
             content
                 .hqGlassButtonStyle()

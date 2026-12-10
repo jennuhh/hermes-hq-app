@@ -465,7 +465,7 @@ final class MacCloseItem: UIBarButtonItem {
     /// larger. The Menus sheets' body font (`menusFont`) is scaled for a large text size of its own, so Done stood
     /// visibly bigger than the title beside it (Chat Info).
     static func font(semibold: Bool) -> UIFont {
-        let title = MacType.pageTitle
+        let title = MacType.titleWords   // [portal] never the display face: Done is a word, not a title
         return semibold ? title : HQFont.face(ofSize: title.pointSize, weight: .regular)
     }
 

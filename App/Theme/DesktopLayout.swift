@@ -44,6 +44,10 @@ nonisolated enum DesktopRows {
     }()
     /// [desktop-radius] The Hermes Look's card/box corner radius (4 pt by default).
     static var radius: CGFloat { HQShape.desktopRadius(.card) }
+    /// A button, a segmented control, a search field: the box corner, [portal] and the desktop's 3 pt control corner
+    /// where its own corners are drawn (`--portal-radius-control`, app/redesign/tokens/shape.css:8;
+    /// portal-controls.css:11-13, :264, :503). A stored Corners value keeps `radius`.
+    static var controlRadius: CGFloat { ThemeTable.portalOwnShape ? HQShape.desktopRadius(.control) : radius }
     /// A grouped page's card: a list section's outline with the rows clipped to it (`DesktopListOutliner`,
     /// `MacSelection`), and a settings group's box. On the look's scale it is the card step, so every look draws what
     /// `radius` drew here. [portal] In Portal it is the desktop's settings card, 15 pt (`HQShape.portalRadius(.group)`:
@@ -221,7 +225,7 @@ struct DesktopSegmentStrip<Value: Hashable>: View {
     var segmentIdentifier: ((Value) -> String)? = nil
 
     var body: some View {
-        let stripRadius = min(cornerRadius ?? DesktopRows.radius, 16)
+        let stripRadius = min(cornerRadius ?? DesktopRows.controlRadius, 16)
         HStack(spacing: 0) {
             ForEach(Array(options.enumerated()), id: \.offset) { index, option in
                 // [mac-polish-1209] The Mac's track draws no outlines, so no dividers either (as HQSegmentedControl's).
@@ -233,7 +237,7 @@ struct DesktopSegmentStrip<Value: Hashable>: View {
                 } label: {
                     Text(option.title)
                         .font(Font.hq(.footnote, weight: selection == option.value ? .semibold : .regular))   // [mac-polish-1209] chosen semibold on the Mac too, as the UIKit strip
-                        .foregroundStyle(selection == option.value ? Color.hqLabel : Color.hqLabel2)
+                        .foregroundStyle(selection == option.value ? Self.chosenInk : Color.hqLabel2)
                         .lineLimit(1)
                         .minimumScaleFactor(wholeLabels ? 1 : (DeviceWord.isMac ? 0.72 : 1))
                         .fixedSize(horizontal: wholeLabels, vertical: false)
@@ -248,7 +252,7 @@ struct DesktopSegmentStrip<Value: Hashable>: View {
                                     in: UnevenRoundedRectangle(topLeadingRadius: first ? radius : 0, bottomLeadingRadius: first ? radius : 0,
                                                                bottomTrailingRadius: last ? radius : 0, topTrailingRadius: last ? radius : 0,
                                                                style: .continuous))
-                        .overlay { if DeviceWord.isMac, selection == option.value { Self.thumbEdge(first: first, last: last, radius: radius) } }   // [mac-polish-1209] the light thumb's edge
+                        .overlay { if DeviceWord.isMac, !HQSegmentStyle.brandThumb, selection == option.value { Self.thumbEdge(first: first, last: last, radius: radius) } }   // [mac-polish-1209] the light thumb's edge
                         // [mac] Feel list B: a segment that isn't the chosen one lights under the pointer.
                         .hqPointerFill(UnevenRoundedRectangle(topLeadingRadius: first ? radius : 0, bottomLeadingRadius: first ? radius : 0,
                                                               bottomTrailingRadius: last ? radius : 0, topTrailingRadius: last ? radius : 0,
@@ -276,8 +280,11 @@ struct DesktopSegmentStrip<Value: Hashable>: View {
                                bottomTrailingRadius: last ? radius : 0, topTrailingRadius: last ? radius : 0, style: .continuous)
             .strokeBorder(Color(uiColor: HQSegmentStyle.desktopThumbEdge), lineWidth: HQShape.hairline)
     }
+    /// [portal] The desktop's selected tab: its brand fill and the ink on it (`HQSegmentStyle.brandThumb`).
+    private static var chosenInk: Color { HQSegmentStyle.brandThumb ? .hqOnTintFill : .hqLabel }
     private static var chosenFill: Color {
-        DeviceWord.isMac ? Color(uiColor: HQSegmentStyle.desktopThumb) : Color(uiColor: HQPalette.cellPressed)
+        if HQSegmentStyle.brandThumb { return .hqTintFill }
+        return DeviceWord.isMac ? Color(uiColor: HQSegmentStyle.desktopThumb) : Color(uiColor: HQPalette.cellPressed)
     }
 }
 

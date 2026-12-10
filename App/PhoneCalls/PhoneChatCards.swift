@@ -147,7 +147,7 @@ final class PhoneChatCardControl: UIButton {
         review.isHidden = !card.isProposal
         review.font = PhoneChatCardLayout.titleFont(style)
         review.textColor = PhoneCardColors.onAccent
-        review.backgroundColor = ChatPalette.tint
+        review.backgroundColor = ChatPalette.tintFill
         review.layer.cornerRadius = HQShape.radius(16, .card)
         review.clipsToBounds = true
         accessibilityLabel = card.spoken
@@ -245,12 +245,12 @@ enum PhoneCardColors {
         traits.userInterfaceStyle == .dark ? ChatPalette.orange.resolvedColor(with: traits)
             : UIColor(red: 1, green: 0.584, blue: 0, alpha: 1)
     }
-    static let onAccent = ink(on: HQPalette.tint)
+    static let onAccent = ink(on: HQPalette.tintFill)
     static let onRed = ink(on: HQPalette.red)
 
     /// Preserve the skin's ink when it reads against the fill. Bright fills may need darker ink.
     static func ink(on fill: UIColor, minimum: Double = 4.5) -> UIColor {
-        let preferred = HQPalette.onTint
+        let preferred = HQPalette.onTintFill
         return UIColor { @Sendable traits in
             func rgba(_ color: UIColor) -> RGBA? {
                 var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0

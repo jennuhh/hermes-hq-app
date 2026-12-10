@@ -322,6 +322,7 @@ final class MacInspector: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = HQPalette.panePage
         view.accessibilityIdentifier = "mac.inspector"
+        PortalGrainView.install(.panel, in: view)   // [portal] the desktop's file and review panes carry its panel grain
         edge.backgroundColor = HQPalette.paneLine
         edge.isUserInteractionEnabled = false
         tabs.selectedIndex = shownTab.rawValue

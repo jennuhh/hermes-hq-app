@@ -67,3 +67,28 @@ nonisolated enum PortalChrome {
         (dark ? 0.5 : 0.08, CGSize(width: 0, height: 8), 12)
     }
 }
+
+// MARK: Controls (app/redesign/portal-controls.css; rects measured on the running app's Settings)
+
+nonisolated extension PortalChrome {
+    /// The desktop's control lines and fills are drawn: Portal, unless High Contrast asks for the look's stronger ones.
+    static func drawsControls(_ state: ThemeState) -> Bool { state.isPortalDesktop && !state.contrastApplies }
+
+    /// A switch: a 36 × 20 track under a 16 px knob 2 px inside it, no shadow (portal-controls.css:588-612;
+    /// components/ui/switch.tsx:12, :24; measured track 36x20, thumb 16x16).
+    static let switchSize = CGSize(width: 36, height: 20)
+    static let switchKnob: CGFloat = 16
+    /// Off, the track is ink 14 % (`--portal-raw-ink-14`, portal-controls.css:596; measured #171719 @0.14) under a
+    /// knob in the ink (switch.tsx:22, `bg-foreground`; measured #171719). On, it is the brand fill under the ink on
+    /// it (`ThemeTokens.tintFill`, `onTintFill`; portal-controls.css:604, :612).
+    static let switchOffTrack: CGFloat = 0.14
+    /// Disabled is 40 % for every control (`--portal-opacity-disabled`, tokens/shape.css:49; portal-controls.css:74-76).
+    static let disabledOpacity: CGFloat = 0.4
+
+    /// A secondary or outlined button: the control fill (`ThemeTokens.fill3`, color.css:242, :423) inside a 1 px
+    /// `--portal-stroke-control` line, ink 18 % in dark and 26 % in light (portal-controls.css:38-46; color.css:272, :434).
+    static func controlStroke(dark: Bool) -> CGFloat { dark ? 0.18 : 0.26 }
+    /// A text field or search field: the field fill (`ThemeTokens.searchFill`, color.css:246, :426) inside a 1 px
+    /// `--portal-stroke-field` line, ink 24 % in dark and 32 % in light (portal-controls.css:262-266; color.css:273, :435).
+    static func fieldStroke(dark: Bool) -> CGFloat { dark ? 0.24 : 0.32 }
+}

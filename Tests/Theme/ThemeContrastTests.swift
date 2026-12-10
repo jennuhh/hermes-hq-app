@@ -93,6 +93,7 @@ import UIKit
             let chip = t.decisionTagBg.over(t.decisionCard.over(page))
             #expect(Self.reads(t.decisionTagFg, on: chip) >= 4.5, "\(look.name): the tag on its chip")
             #expect(Self.reads(t.onTint, on: t.tint.over(page)) >= 4.5, "\(look.name): the ink on the tint")
+            #expect(Self.reads(t.onTintFill, on: t.tintFill.over(page)) >= 4.5, "\(look.name): the ink on a filled control")
         }
     }
 
@@ -178,7 +179,8 @@ import UIKit
                     let traits = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
                     let canvas = ThemeResolver.portalCanvas(dark: dark), tokens = set.tokens(dark: dark), name = "\(id) dark \(dark)"
                     #expect(same(rgba(MacGlassShell.fallbackShellColor, traits), canvas), "\(name): the frame is the window canvas")
-                    #expect(same(rgba(MacGlassShell.glassVeilColor, traits), canvas.alpha(dark ? 0.8 : 0.92)), "\(name): the veil")
+                    // The veil is the canvas whole: at 80 % the app's window material turned the navy frame grey.
+                    #expect(same(rgba(MacGlassShell.glassVeilColor, traits), canvas), "\(name): the veil")
                     #expect(same(rgba(MacGlassShell.canvasBaseColor, traits), tokens.page), "\(name): the card is the stage")
                     #expect(same(rgba(MacGlassShell.canvasPageBarVeilColor, traits), canvas), "\(name): a page's band is the canvas")
                     #expect(same(rgba(MacGlassShell.canvasBorderColor, traits), tokens.strokeTertiary), "\(name): the frame's hairline")

@@ -8,7 +8,8 @@ import UIKit
 // (in both looks: [density]), so every size made here follows it.
 // [portal] In Portal `scaled`, `digits` and `style` are set in Mona Sans, as the text beside them is (`sansStepsItself`:
 // Portal alone): the same sizes and the same Dynamic Type scaling, the face and its desktop weight swapped in. Every
-// other state makes exactly the system fonts it always did. `mono` is the system monospace in every look.
+// other state makes exactly the system fonts it always did. `mono` is the system monospace in every look, and the
+// desktop's JetBrains Mono in Portal (`monoBase`).
 nonisolated extension HQFont {
     /// A system font of `size` at the default text size, scaled like `style`, never above `cap`.
     static func scaled(_ size: CGFloat, weight: UIFont.Weight = .regular, like style: UIFont.TextStyle,
@@ -19,6 +20,9 @@ nonisolated extension HQFont {
         if design == .default, sansStepsItself {
             return MacTypeSteps.font(metricScaled(portalSans(size: size * scale, weight: weight), like: style, cap: cap, category: category))
         }
+        if design == .monospaced, sansStepsItself {   // [portal] the desktop's mono (`monoBase`)
+            return MacTypeSteps.font(metricScaled(monoBase(ofSize: size * scale, weight: weight), like: style, cap: cap, category: category))
+        }
         var base = UIFont.systemFont(ofSize: size * scale, weight: weight)
         if design != .default, let descriptor = base.fontDescriptor.withDesign(design) {
             base = UIFont(descriptor: descriptor, size: size * scale)
@@ -28,7 +32,7 @@ nonisolated extension HQFont {
 
     static func mono(_ size: CGFloat, weight: UIFont.Weight = .regular, like style: UIFont.TextStyle,
                                  cap: CGFloat? = nil, category: UIContentSizeCategory? = nil) -> UIFont {
-        MacTypeSteps.font(metricScaled(.monospacedSystemFont(ofSize: legible(size) * scale, weight: weight), like: style, cap: cap, category: category))
+        MacTypeSteps.font(metricScaled(monoBase(ofSize: legible(size) * scale, weight: weight), like: style, cap: cap, category: category))
     }
 
     /// Digits that do not jiggle (counters, timers).

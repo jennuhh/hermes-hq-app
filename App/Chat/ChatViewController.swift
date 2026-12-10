@@ -993,6 +993,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         backdrop.frame = view.bounds
         backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.insertSubview(backdrop, at: 0)
+        PortalGrainView.install(.stage, in: view, above: backdrop)   // [portal] the desktop stage's grain, under the messages
         if !DeviceWord.isMac {
             // [status-bar-top] Under everything (the backdrop covers it, so it never takes a touch), along the top.
             topCatcher.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: 1)
@@ -1676,7 +1677,12 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         guard let composerRest else { return }
         let room = view.bounds.height
         // The face, the name and the box read as one group a little above the pane's middle.
-        let down = startLifted && room > 480 ? max(ChatMetrics.composerBottomDown, (room * 0.52).rounded() - dp(84)) : ChatMetrics.composerBottomDown
+        var down = startLifted && room > 480 ? max(ChatMetrics.composerBottomDown, (room * 0.52).rounded() - dp(84)) : ChatMetrics.composerBottomDown
+        if startLifted, room > 480, PortalComposer.drawsCard(ThemeTable.current.state) {
+            // [portal] The desktop centres its card 15 px above the stage's middle (app/chat/stage.css:61-66).
+            let rise = ChatMetrics.portalPoints(PortalComposer.landingRise - PortalComposer.cardHeight / 2)
+            down = max(ChatMetrics.composerBottomDown, (room / 2).rounded() + rise + composer.boxRise)
+        }
         if composerRest.constant != -down { composerRest.constant = -down }
     }
 
@@ -2129,8 +2135,15 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
         // [m9/ipad] Rows are laid out for the readable column (the pane's width up to 760 pt), centred in the pane.
         let column = ReadableColumn.fit(pane: tableView.bounds.width)
         // [start-page] In the middle of the pane the box is a narrower one (at most 680 pt), as a search field is.
-        let boxMargin = startLifted
+        var boxMargin = startLifted
             ? max(column.margin, ((tableView.bounds.width - 680) / 2).rounded() - ChatMetrics.composerSideDown) : column.margin
+        if DeviceWord.isMac, PortalComposer.drawsCard(ThemeTable.current.state) {
+            // [portal] The desktop's card: its conversation column (960) inside a 16 pt gutter, and its landing
+            // column (640) on the start page (`PortalComposer.cardWidth`). The box reaches `boxOutset` past the row.
+            let pane = tableView.bounds.width, screen = ChatMetrics.portalScreen
+            let card = PortalComposer.cardWidth(pane: pane * screen, landing: startLifted) / screen
+            boxMargin = max(0, ((pane - card) / 2).rounded() + composer.boxOutset - ChatMetrics.composerSideDown)
+        }
         if composer.columnMargin != boxMargin {
             composer.columnMargin = boxMargin
             // The composer and the cards on its edges (the Talk tip, the docks) take the new column in this same pass:

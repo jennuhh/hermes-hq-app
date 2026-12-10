@@ -61,13 +61,15 @@ nonisolated struct Skin: Sendable, Hashable, Identifiable {
     func seeds(dark wantsDark: Bool) -> SkinSeeds { wantsDark ? (dark ?? light) : light }
 
     /// [portal] The line under the skin's name on its card. Nous is "neutral greys" in the Native Look only: in the
-    /// Hermes Look it draws as Hermes Portal does (`ThemeSet.isPortalDesktop`), so there its card says what Portal's says.
+    /// Hermes Look it draws as the Hermes desktop app (`ThemeSet.isPortalDesktop`), and its card says so. Hermes Portal
+    /// draws the same there, so its card (shown only while it is the one picked, `SkinCatalog.offered`) says that
+    /// instead of repeating Nous's line.
     func description(in state: ThemeState) -> String {
-        guard id == SkinCatalog.defaultID,
-              ThemeResolver.paintsPortal(skinID: id, desktopLook: state.desktopLook, side: state.side),
-              let portal = SkinCatalog.skin(SkinCatalog.portalID) else { return description }
-        return portal.description
+        guard ThemeResolver.paintsPortal(skinID: id, desktopLook: state.desktopLook, side: state.side) else { return description }
+        return id == SkinCatalog.defaultID ? Skin.portalLookLine : Skin.portalTwinLine
     }
+    static let portalLookLine = "The Hermes desktop app’s look: navy, soft white, electric blue"
+    static let portalTwinLine = "The same as Nous in the Hermes Look. A navy theme of its own in the Native Look"
 
     /// [paper-links] The accent can't be told from the text in either palette (ΔE76 under 15): Paper's ink and
     /// Cyberpunk's green. A link in a reply is drawn in the accent, so in these skins it is underlined as well.
@@ -134,6 +136,12 @@ nonisolated enum SkinCatalog {
 
     /// [openclaw-themes] The skins the theme picker offers on that side.
     static func list(for side: ThemeSide) -> [Skin] { side == .openClaw ? openClaw : all }
+    /// [portal] The cards the picker shows for a state: the side's list, less Hermes Portal where it draws exactly as
+    /// Nous does (the Hermes Look on the Hermes side), unless it is the one picked. Nothing stored changes.
+    static func offered(in state: ThemeState) -> [Skin] {
+        let twin = ThemeResolver.paintsPortal(skinID: portalID, desktopLook: state.desktopLook, side: state.side)
+        return list(for: state.side).filter { !(twin && $0.id == portalID && state.skinID != portalID) }
+    }
     static func defaultID(for side: ThemeSide) -> String { side == .openClaw ? openClawDefaultID : defaultID }
     /// The side whose list holds this id, nil for an id in neither.
     static func side(of id: String) -> ThemeSide? {

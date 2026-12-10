@@ -93,7 +93,8 @@ final class Theme {
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
         let tokens = set.tokens(dark: traits.userInterfaceStyle == .dark, increaseContrast: high)
         // Start from the brand `tint` (not lightened `tintText`) so switches stay rich in the skin's own hue.
-        let raw = tokens.tint.over(tokens.page.over(.white))
+        // [portal] The fill accent: the desktop's switch track is its brand fill in both modes (portal-controls.css:604).
+        let raw = tokens.tintFill.over(tokens.page.over(.white))
         if RGBA.white.contrast(with: raw) >= 3.0 { return raw.uiColor }
         var track = raw
         var keep = 96.0

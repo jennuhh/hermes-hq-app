@@ -14,8 +14,10 @@ nonisolated enum HQShape {
     /// matching phone-ui-desktop.css:59-66 at 4 pt: inline 2, control/tile 3, card/bubble/field/capsule/group 4, sheet 8).
     /// [portal] With no `base` given, the redesigned desktop app's own corner for the role where they are drawn
     /// (`ThemeState.portalOwnShape`: Portal with Appearance › Corners left alone). A `base` given is always the scale.
+    /// The desktop's corners are lengths measured on its screen (a 6 px code card, a 15 px settings card), so they
+    /// are drawn as screen points (`ChatMetrics.portalPoints`): through `dp` the Mac drew each at 77 %.
     static func desktopRadius(_ role: Role, base: CGFloat? = nil) -> CGFloat {
-        if base == nil, ThemeTable.portalOwnShape { return dp(portalRadius(role)) }
+        if base == nil, ThemeTable.portalOwnShape { return ChatMetrics.portalPoints(portalRadius(role)) }
         let r = max(0, base ?? CGFloat(ThemeTable.desktopRadius))
         // [mac-idiom] In design points: the corners were tuned on the iPad idiom's 77 %.
         switch role {

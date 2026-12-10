@@ -77,18 +77,21 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         #expect(SkinCatalog.skin("midnight")?.description == "Deep blue-violet with cool accents")
         #expect(SkinCatalog.skin("ios")?.label == "iOS System")
         #expect(SkinCatalog.skin("ios")?.description == "iOS colors, true black in dark, system blue")
-        // [portal] Nous is neutral greys in the Native Look only. In the Hermes Look it draws as Hermes Portal does, so
-        // its card says what Portal's says there; on the OpenClaw side it is the greys again.
+        // [portal] Nous is neutral greys in the Native Look only. In the Hermes Look it draws as the Hermes desktop app,
+        // and its card says so; Hermes Portal draws the same there and says that, never Nous's line again. On the
+        // OpenClaw side both keep their own lines.
         let nous = try #require(SkinCatalog.skin("nous")), portal = try #require(SkinCatalog.skin("portal"))
         #expect(nous.description == "Neutral greys with Nous blue")
         #expect(portal.description == "Hermes Desktop’s midnight navy and soft white with electric blue")
         var openClawLook = ThemeState(skinID: "nous", desktopLook: true)
         openClawLook.side = .openClaw
         #expect(nous.description(in: ThemeState(skinID: "nous")) == nous.description)
-        #expect(nous.description(in: ThemeState(skinID: "nous", desktopLook: true)) == portal.description)
+        #expect(nous.description(in: ThemeState(skinID: "nous", desktopLook: true)) == Skin.portalLookLine)
         #expect(nous.description(in: openClawLook) == nous.description)
+        #expect(portal.description(in: ThemeState(skinID: "portal")) == portal.description)
+        #expect(portal.description(in: ThemeState(skinID: "portal", desktopLook: true)) == Skin.portalTwinLine)
+        #expect(Skin.portalLookLine != Skin.portalTwinLine && Skin.portalLookLine.contains("Hermes desktop app"))
         for look in [false, true] {
-            #expect(portal.description(in: ThemeState(skinID: "portal", desktopLook: look)) == portal.description)
             #expect(SkinCatalog.skin("github")?.description(in: ThemeState(skinID: "github", desktopLook: look)) == "GitHub Light Default and Dark Default")
         }
         #expect(SkinCatalog.skin("cyberpunk")?.sansFamily == Skin.monospacedFamily)
@@ -640,8 +643,10 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
             // tertiary ink (:716-721). A code card is the same fill (:843-847).
             #expect(t.meBubble.hexString == (isDark ? "#19192D" : "#F5F5F5") && t.meBorder.a == 0 && t.meText == ink, "\(mode) your message")
             #expect(close(t.meTime, step(72, 64)) && close(t.codeFill, step(2, 5)) && close(t.codeFillOnBubble, step(2, 5).over(t.page)), "\(mode) code card")
-            // A table is lines alone (redesign.css:849-863).
-            #expect(t.tableBody.a == 0 && t.tableHead.a == 0, "\(mode) table")
+            // A table's body is lines alone (redesign.css:849-863); its head is `bg-muted/35` (markdown-text.tsx:803),
+            // measured #131322 on the dark stage.
+            #expect(t.tableBody.a == 0 && t.tableHead == PortalTranscript.tableHead(dark: isDark), "\(mode) table")
+            #expect(t.tableHead.over(t.page).hexString == (isDark ? "#131322" : "#F3F3F3"), "\(mode) table head on the stage")
             // The message bar: the field stroke while you type (portal-composer.css:831-834; color.css:273, :435), the
             // card's border at rest (portal-composer.css:821, :826-829; color.css:434, :266).
             let rest = try #require(t.composerRest, "\(mode) rest line")
@@ -664,6 +669,11 @@ private let allStates: [ThemeState] = SkinCatalog.all.flatMap { skin in
         #expect(light.tint == blue && light.tintText == blue && light.onTint == RGBA(hex: 0xF2F2F2))
         #expect(dark.tint == RGBA(hex: 0x8585FF) && dark.tintText == RGBA(hex: 0x8585FF) && dark.onTint == RGBA(hex: 0x0E0E10))
         #expect(light.statusWorking == blue && dark.statusWorking == RGBA(hex: 0x8585FF))
+        // Fills are --portal-surface-brand under --portal-text-on-brand in both modes (color.css:15-16; raw.css:6, :40;
+        // the running app's switch track is #0000F2 in dark), and so is a picked card's ring.
+        for t in [light, dark] {
+            #expect(t.tintFill == blue && t.onTintFill == RGBA(hex: 0xF2F2F2) && t.selectionRing == blue)
+        }
         // --portal-surface-brand-selected under the brand ink (color.css:40, :368; raw.css:135-136).
         #expect(close(light.decisionTagBg, blue.faded(12)) && close(dark.decisionTagBg, blue.faded(25)))
         #expect(light.decisionTagFg == blue && dark.decisionTagFg == RGBA(hex: 0x8585FF))

@@ -31,6 +31,13 @@ nonisolated enum PortalComposer {
     /// Look have no edge.
     static func showsEdge(_ state: ThemeState) -> Bool { state.isPortalDesktop }
 
+    /// The card at rest is drawn as the desktop's focused one. The desktop's editor takes focus as its chat opens
+    /// ("its resting landing state", portal-composer.css:127-130), so the running app shows the focused edge and line
+    /// with nothing typed: its rest, focused and typed pictures all measure the edge at 0.8 (blue 191 of 242 over
+    /// the stage) and the line at ink 24 % in dark, 32 % in light (`composerBorder`). The app's box holds no focus
+    /// at rest (on the iPhone that would raise the keys), so it draws that state unfocused too.
+    static func restDrawsFocused(_ state: ThemeState) -> Bool { state.isPortalDesktop }
+
     /// The edge's opacity for the composer's state. The pointer over the composer is not one of the desktop's states
     /// (it has no `:hover` rule for the edge), so it is not a parameter here. The desktop's third state, 1 while a file
     /// is dragged over the composer (`[data-drag-active]`, portal-composer.css:156-158), has no counterpart: the app's
@@ -52,6 +59,77 @@ nonisolated enum PortalComposer {
     /// in light, where a layer's `shadowRadius` is half the CSS blur; none in dark (`box-shadow: none`).
     static func shadow(dark: Bool) -> (opacity: Float, radius: CGFloat, offset: CGSize) {
         dark ? (0, 0, .zero) : (0.04, 1, CGSize(width: 0, height: 1))
+    }
+}
+
+// MARK: The one-line card (portal-composer.css:781-826; rects measured on the running app)
+
+nonisolated extension PortalComposer {
+    /// The card drawn as the desktop's: Portal with the box composer (always on the Mac; Text Box › Desktop on the
+    /// iPhone and iPad). The glass bar, every other skin, OpenClaw and the Native Look keep their own.
+    static func drawsCard(_ state: ThemeState) -> Bool { state.isPortalDesktop && state.boxComposer }
+    /// The round primary button. A corner, so Appearance › Corners moved off its default puts the look's own back.
+    static func roundPrimary(_ state: ThemeState) -> Bool { drawsCard(state) && state.portalOwnShape }
+
+    /// The card with one line of text: 36 + 7 + 9 + the 2 px of border (portal-composer.css:819-820; measured
+    /// composer-surface 700 × 54).
+    static let cardHeight: CGFloat = 54
+    /// `--composer-control-size`, 2.25rem: +, the mic and the primary circle (portal-composer.css:799; measured
+    /// send/voice button 36 × 36).
+    static let controlSide: CGFloat = 36
+    /// The primary circle from the card's trailing edge: 7 px of padding inside the 1 px border
+    /// (portal-composer.css:820-821; measured 1249 against 1257).
+    static let controlInset: CGFloat = 8
+    /// Between the trailing controls (`.portal-composer-tools`, gap 2px, portal-composer.css:1089).
+    static let controlGap: CGFloat = 2
+    /// Where the words start from the card's leading edge (measured: placeholder at 609, card at 557).
+    static let textLead: CGFloat = 52
+    /// `--portal-type-composer-size`, 0.9375rem (tokens/type.css:60; measured editor and placeholder 15px, weight 500).
+    static let textSize: CGFloat = 15
+    /// The model and effort pills: 2rem tall, 14 px semibold (portal-composer.css:1127-1138; measured label
+    /// 14px/20px w600 in a 32 px button), the model at ink 90 % and the effort at 72 % (:1141-1146).
+    static let pillHeight: CGFloat = 32
+    static let pillSize: CGFloat = 14
+    static let modelInk: Double = 0.9
+    static let effortInk: Double = 0.72
+    /// Under this card width the effort steps out of the lane and the name stays (portal-composer.css:1607-1611).
+    static let effortMinCard: CGFloat = 520
+    /// Talk and Stop: `--portal-composer-cta-fill`, the ink at 90 % (tokens/color.css:36; portal-composer.css:1224;
+    /// measured #f2f2f2 @0.9 in dark, #171719 @0.9 in light), under the card's own fill as the glyph (color.css:37).
+    static let ctaFill: Double = 0.9
+    /// Send with nothing to send (`--portal-opacity-disabled`, tokens/shape.css:49; portal-composer.css:1210-1214).
+    static let disabledOpacity: Double = 0.4
+
+    /// The card's width in a stage `pane` wide: `--portal-column-conversation`, 60rem, inside a 1rem gutter each
+    /// side (tokens/space.css:124-125; app/chat/stage.css:11; measured 700 in a 732 stage). On the empty chat it is
+    /// `--portal-column-landing`, 40rem (space.css:129; stage.css:12, :53-57).
+    static let conversationColumn: CGFloat = 960
+    static let landingColumn: CGFloat = 640
+    static let columnGutter: CGFloat = 16
+    static func cardWidth(pane: CGFloat, landing: Bool) -> CGFloat {
+        max(0, min(landing ? landingColumn : conversationColumn, pane - 2 * columnGutter))
+    }
+    /// On the empty chat the card's middle stands this far above the stage's (`top: calc(50% - 0.9375rem)`,
+    /// app/chat/stage.css:65), in a stage at least 34rem tall (:62).
+    static let landingRise: CGFloat = 15
+
+    // MARK: The empty chat (app/discovery/discovery.css:909-1024; starter-ideas.tsx:24-59)
+
+    /// The greeting over the card: "Welcome back." (first-time-copy.ts:232), the page's display title at 40 px, 30
+    /// under 640 px (discovery.css:936-940, :956-962; tokens/type.css:37, :39), 16 px over its line and 16 px over
+    /// the card (discovery.css:1008-1017).
+    static let greeting = "Welcome back."
+    static let greetingSize: CGFloat = 40
+    static let greetingCompactSize: CGFloat = 30
+    static let greetingCompactBelow: CGFloat = 640
+    static let greetingGap: CGFloat = 16
+    /// The line under it, 14 px (`--portal-type-body-size`, type.css:48; discovery.css:944-951). The desktop asks
+    /// "What would you like your agent to work on?" (first-time-copy.ts:233); the app has many bots, so it names
+    /// the one this chat is with.
+    static let greetingLineSize: CGFloat = 14
+    static func greetingLine(bot name: String) -> String {
+        let shown = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return "What would you like \(shown.isEmpty ? "your bot" : shown) to work on?"
     }
 }
 

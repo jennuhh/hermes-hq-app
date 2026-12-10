@@ -307,6 +307,30 @@ struct MacSwitch: View {
 
     var body: some View {
         let _ = Theme.touch()
+        if ThemeTable.current.state.isPortalDesktop { portal } else { standard }
+    }
+
+    /// [portal] The desktop app's switch (`PortalChrome`): 36 × 20 on the screen under a 16 pt knob, the brand fill
+    /// under the ink on it when on, ink 14 % under a knob in the ink when off, no shadow and no outline; 40 % when
+    /// it can't be changed. × UI Scale, as the look's own switch. On the iPhone and iPad a touch 12 pt round it counts.
+    private var portal: some View {
+        let unit = CGFloat(ThemeTable.current.state.uiScalePercent) / 100 / ChatMetrics.portalScreen
+        let size = PortalChrome.switchSize
+        let inset = (size.height - PortalChrome.switchKnob) / 2 * unit
+        return ZStack(alignment: isOn ? .trailing : .leading) {
+            Capsule().fill(isOn ? Color.hqTintFill : Color.hqLabel.opacity(PortalChrome.switchOffTrack))
+            Circle().fill(isOn ? Color.hqOnTintFill : Color.hqLabel).padding(inset)
+        }
+        .frame(width: (size.width * unit).rounded(), height: (size.height * unit).rounded())
+        .opacity(enabled ? 1 : PortalChrome.disabledOpacity)
+        .contentShape(Rectangle().inset(by: DeviceWord.isMac ? 0 : -12))
+        .onTapGesture {
+            guard enabled else { return }
+            HQMotion.withAnimation(.snappy(duration: HQMotion.fade)) { isOn.toggle() }
+        }
+    }
+
+    private var standard: some View {
         let height = MacForm.switchHeight
         // [Mac AAA 2026-11-16] [theme-audit] Any bright accent (including in Desktop Look) uses `Theme.inkSwitch` so
         // the white knob never sits on a bright pastel or ivory track.
@@ -320,7 +344,7 @@ struct MacSwitch: View {
         let desktop = Theme.isDesktop
         let offFill = desktop ? Color.hqLabel3.opacity(enabled ? 0.45 : 0.18) : Color.hqLabel3.opacity(enabled ? 0.75 : 0.35)
         let track: Color = isOn ? on.opacity(enabled ? 1 : 0.4) : offFill
-        ZStack(alignment: isOn ? .trailing : .leading) {
+        return ZStack(alignment: isOn ? .trailing : .leading) {
             Capsule()
                 .fill(track)
                 .overlay {
@@ -751,6 +775,8 @@ enum MacPushKind { case plain, prominent, destructive }
     static let radius: CGFloat = MacIdiom.half(7.5)
     /// [desktop-radius] The Desktop Look's push button corner, scaling from sharp 0 through 7.5 (at 4 pt) up to a capsule.
     static var desktopShapeRadius: CGFloat {
+        // [portal] The desktop's 3 pt button corner where its own corners are drawn (`DesktopRows.controlRadius`).
+        if ThemeTable.portalOwnShape { return DesktopRows.controlRadius }
         let base = HQShape.desktopRadius(.card)
         if base <= 4 { return (base / 4) * radius }
         let pill = (MacForm.controlHeight / 2).rounded(.up)
@@ -775,7 +801,11 @@ enum MacPushKind { case plain, prominent, destructive }
     static let stroke: UIColor = {
         let label3 = ThemedColor.make(\.label3)
         return UIColor { @Sendable traits in
-            let desktop = ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) { $0.state.desktopLook }
+            let (desktop, portal) = ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) {
+                ($0.state.desktopLook, PortalChrome.drawsControls($0.state))
+            }
+            // [portal] The desktop's secondary button line (`HQPalette.controlStroke`).
+            if portal { return HQPalette.controlStroke.resolvedColor(with: traits) }
             // [Mac UI check 2026-11-13] Softer in the iOS look (0.4 read as a hard bezel on its white cards).
             return label3.resolvedColor(with: traits).withAlphaComponent(desktop ? 0.55 : 0.28)
         }
@@ -799,8 +829,8 @@ enum MacPushKind { case plain, prominent, destructive }
         }
         switch kind {
         case .prominent:
-            config.background.backgroundColor = HQPalette.tint
-            config.baseForegroundColor = HQPalette.onTint
+            config.background.backgroundColor = HQPalette.tintFill
+            config.baseForegroundColor = HQPalette.onTintFill
         case .plain, .destructive:
             config.background.backgroundColor = fill
             config.background.strokeColor = stroke
@@ -982,8 +1012,11 @@ extension View {
         if ThemeTable.portalOwnShape { return base }
         return base == 0 ? 0 : min(14, base + 1)
     }
-    static var fill: Color { Theme.isDesktop ? Color.hqFill3 : Color.hqGroupedCard }
-    static var stroke: Color { Color.hqLabel3.opacity(Theme.isDesktop ? 0.7 : 0.5) }
+    /// [portal] In Portal the desktop's input: the field fill inside its field line (`PortalChrome.fieldStroke`;
+    /// portal-controls.css:262-266).
+    private static var portal: Bool { PortalChrome.drawsControls(ThemeTable.current.state) }
+    static var fill: Color { portal ? Color(uiColor: HQPalette.searchFill) : Theme.isDesktop ? Color.hqFill3 : Color.hqGroupedCard }
+    static var stroke: Color { portal ? Color(uiColor: HQPalette.fieldStroke) : Color.hqLabel3.opacity(Theme.isDesktop ? 0.7 : 0.5) }
     /// A placeholder in the dimmed colour (the system's was too dim to read in the Desktop Look dark).
     static func prompt(_ text: String) -> Text { Text(text).foregroundStyle(dimmed) }
     /// [mac] Stress test 2026-10-28 round 8: a placeholder, a disabled value and a switched-off row's words: plainly dimmer

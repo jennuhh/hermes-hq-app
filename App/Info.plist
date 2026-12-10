@@ -96,10 +96,14 @@
 	<!-- [m9/ipad] iPad: all four, as Split View and Stage Manager need (docs/spec/3x-ipad.md D13). -->
 	<key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
 	<key>UIViewControllerBasedStatusBarAppearance</key><true/>
-	<!-- [portal] Mona Sans, the UI face of the redesigned Hermes Agent desktop app: Portal text is drawn in it (HQFont.portalSans). Its licence is listed in Open-Source Licenses (Resources/Licenses/extra.json). -->
+	<!-- [portal] The redesigned Hermes Agent desktop app's faces, its own files: Mona Sans for Portal's text (HQFont.portalSans), Oswald for its display titles (HQFont.portalDisplay) and JetBrains Mono for its code and keys (HQFont.monoBase). Their licences are listed in Open-Source Licenses (Resources/Licenses/extra.json). -->
 	<key>UIAppFonts</key>
 	<array>
 		<string>MonaSans.ttf</string>
+		<string>Oswald.ttf</string>
+		<string>JetBrainsMono-Regular.woff2</string>
+		<string>JetBrainsMono-Bold.woff2</string>
+		<string>JetBrainsMono-Italic.woff2</string>
 	</array>
 </dict>
 </plist>

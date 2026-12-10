@@ -297,7 +297,7 @@ final class MacSettingsNavigationController: UINavigationController {
         appearance.configureWithOpaqueBackground()
         appearance.backgroundColor = solidSurface
         appearance.shadowColor = hairline
-        appearance.titleTextAttributes = [.foregroundColor: HQPalette.label, .font: MacType.pageTitle]
+        appearance.titleTextAttributes = ThemeChrome.titleAttributes(MacType.pageTitle).merging([.foregroundColor: HQPalette.label]) { _, new in new }
 
         navigationBar.scrollEdgeAppearance = appearance
         navigationBar.compactScrollEdgeAppearance = appearance
@@ -423,8 +423,12 @@ final class MacSettingsModalController: UIViewController {
     private var themeToken: NSObjectProtocol?
     private var lastShadowBounds: CGRect = .zero
 
+    /// [portal] In Portal the column is the desktop's window canvas, as its rail is (`ThemeResolver.portalCanvas`,
+    /// measured #0D0D1B / #F2F2F2): the neutral grey below read as another app's panel on the navy sheet.
     static let sidebarSurface = UIColor { @Sendable traits in
-        traits.userInterfaceStyle == .dark ? UIColor(rgb: 0x1E1E20) : UIColor(rgb: 0xF3F3F1)
+        let dark = traits.userInterfaceStyle == .dark
+        if ThemeTable.set(generation: traits[ThemeGenerationTrait.self]).isPortalDesktop { return ThemeResolver.portalCanvas(dark: dark).uiColor }
+        return dark ? UIColor(rgb: 0x1E1E20) : UIColor(rgb: 0xF3F3F1)
     }
 
     init(sidebarNav: MacSettingsNavigationController, paneStack: MacSettingsNavigationController, onDismiss: @escaping () -> Void) {
@@ -1042,6 +1046,7 @@ private struct MacSettingsSidebarView: View {
 
     private static var selectionFill: Color { Color(uiColor: MacSelection.accent) }
     private static var selectionRadius: CGFloat { MacSelection.radius }
+    private static var titleFont: UIFont { HQFont.displayTitle(HQFont.portalDisplayLarge) ?? MacSidebar.font(22, weight: .bold) }
 
     private var isSearching: Bool { !model.query.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -1052,7 +1057,10 @@ private struct MacSettingsSidebarView: View {
         let _ = Theme.touch()
         VStack(alignment: .leading, spacing: 0) {
             Text("Settings")
-                .font(Font(MacSidebar.font(22, weight: .bold)))
+                // [portal] A panel's title is a display title on the desktop: Oswald at --portal-type-display-lg-size
+                // with its title tracking (tokens/type.css:37, :93; measured on its "Chats" and "Settings" headings).
+                .font(Font(Self.titleFont))
+                .tracking(ThemeChrome.titleAttributes(Self.titleFont)[.kern] as? CGFloat ?? 0)
                 .foregroundStyle(Color.hqLabel)
                 .padding(.horizontal, MacSidebar.inset + dp(2))
                 .padding(.top, dp(20))
@@ -1125,8 +1133,23 @@ private struct MacSettingsSidebarView: View {
         }
         .padding(.horizontal, dp(12))
         .frame(minHeight: (36 * MacSidebar.chrome).rounded())
-        .background(Color.hqLabel.opacity(scheme == .dark ? 0.10 : 0.065), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.hqLabel.opacity(scheme == .dark ? 0.16 : 0.12), lineWidth: HQShape.hairline))
+        .background {
+            // [portal] The desktop's search field is a square-cornered input, not a capsule: the field fill inside
+            // its field line on the 3 pt control corner (portal-controls.css:262-266; desktop-05a).
+            if ThemeTable.portalOwnShape {
+                RoundedRectangle(cornerRadius: DesktopRows.controlRadius, style: .continuous).fill(Color(uiColor: HQPalette.searchFill))
+            } else {
+                Capsule().fill(Color.hqLabel.opacity(scheme == .dark ? 0.10 : 0.065))
+            }
+        }
+        .overlay {
+            if ThemeTable.portalOwnShape {
+                RoundedRectangle(cornerRadius: DesktopRows.controlRadius, style: .continuous)
+                    .strokeBorder(Color(uiColor: HQPalette.fieldStroke), lineWidth: HQShape.hairline)
+            } else {
+                Capsule().strokeBorder(Color.hqLabel.opacity(scheme == .dark ? 0.16 : 0.12), lineWidth: HQShape.hairline)
+            }
+        }
     }
 
     // MARK: Gateway Row

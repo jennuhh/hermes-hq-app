@@ -243,10 +243,10 @@ private struct HQSegmentsControl: UIViewRepresentable {
             attributes[.font] = HQFont.system(ofSize: size, weight: weight)
             if Theme.isDesktop {
                 let current = attributes[.foregroundColor] as? UIColor
-                if current == nil || current === HQPalette.label || current === HQPalette.label2 {
-                    attributes[.foregroundColor] = state == .selected ? HQPalette.label : HQPalette.label2
+                if current == nil || ownInk(current) {
+                    attributes[.foregroundColor] = state == .selected ? chosenInk : HQPalette.label2
                 }
-            } else if attributes[.foregroundColor] as? UIColor === HQPalette.label || attributes[.foregroundColor] as? UIColor === HQPalette.label2 {
+            } else if ownInk(attributes[.foregroundColor] as? UIColor) {
                 attributes[.foregroundColor] = nil
             }
             control.setTitleTextAttributes(attributes, for: state)
@@ -264,15 +264,24 @@ private struct HQSegmentsControl: UIViewRepresentable {
             }
             if Theme.isDesktop {
                 let current = attributes[.foregroundColor] as? UIColor
-                if current == nil || current === HQPalette.label || current === HQPalette.label2 {
-                    attributes[.foregroundColor] = state == .selected ? HQPalette.label : HQPalette.label2
+                if current == nil || ownInk(current) {
+                    attributes[.foregroundColor] = state == .selected ? chosenInk : HQPalette.label2
                 }
-            } else if attributes[.foregroundColor] as? UIColor === HQPalette.label || attributes[.foregroundColor] as? UIColor === HQPalette.label2 {
+            } else if ownInk(attributes[.foregroundColor] as? UIColor) {
                 attributes[.foregroundColor] = nil
             }
             control.setTitleTextAttributes(attributes, for: state)
         }
         #endif
+    }
+
+    /// [portal] The chosen segment is the desktop's selected tab: its brand fill under the ink on it, in both modes
+    /// (portal-page-header.css:427-432; measured #0000F2 in dark, desktop-05a). Every other state: the look's thumb.
+    static var brandThumb: Bool { ThemeTable.current.state.isPortalDesktop }
+    private static var chosenInk: UIColor { brandThumb ? HQPalette.onTintFill : HQPalette.label }
+    /// A title colour `macTitles` set itself (a page's own colour is left alone).
+    private static func ownInk(_ colour: UIColor?) -> Bool {
+        colour === HQPalette.label || colour === HQPalette.label2 || colour === HQPalette.onTintFill
     }
 
     /// [ui-sizing] The fonts `macTitles` set, told apart from a font a page gave its control.
@@ -292,10 +301,11 @@ private struct HQSegmentsControl: UIViewRepresentable {
         // chosen one. The press tint it had read about 1.05:1 against the rest in dark (UI Scale's 100 %), the strip a
         // row of empty outlined boxes. The iPhone keeps the outlined strip.
         return [(box(fill: desktopTrack, stroke: nil), .normal),
-                (box(fill: desktopThumb, stroke: desktopThumbEdge), .selected),
+                (brandThumb ? box(fill: HQPalette.tintFill, stroke: nil) : box(fill: desktopThumb, stroke: desktopThumbEdge), .selected),
                 (box(fill: desktopTrackPressed, stroke: nil), .highlighted)]
         #else
-        return [(box(fill: .clear), .normal), (box(fill: HQPalette.cellPressed), .selected), (box(fill: HQPalette.cellPressed), .highlighted)]
+        return [(box(fill: .clear), .normal), (box(fill: brandThumb ? HQPalette.tintFill : HQPalette.cellPressed), .selected),
+                (box(fill: HQPalette.cellPressed), .highlighted)]
         #endif
     }
 
@@ -324,7 +334,7 @@ private struct HQSegmentsControl: UIViewRepresentable {
     /// so corners above 4 pt never distort inside a 32 pt segmented control.
     /// [mac-polish-1209] `stroke` nil (or clear) draws the fill alone, to the image's whole-pixel edges (the Mac's segment track).
     static func box(fill: UIColor, stroke: UIColor? = ChatPalette.strokeSecondary, height: CGFloat = 11) -> UIImage {
-        let radius = min(DesktopRows.radius, 14)
+        let radius = min(DesktopRows.controlRadius, 14)
         let cap = max(5, ceil(radius) + 1)
         let side = max(height, cap * 2 + 1)
         return dynamic { traits in

@@ -134,13 +134,17 @@ struct AppearanceSections: View {
         #if targetEnvironment(macCatalyst)
         let macTransparencyNote: String? = (systemReduceTransparency || HQAccessibility.overrides.reduceTransparency)
             ? "Window Transparency is off while Reduce Transparency is enabled in System Settings."
-            : "Window Transparency lets your desktop show softly through the window."
+            : state.isPortalDesktop
+                // [portal] The frame is the desktop app's solid canvas (`MacGlassShell.glassVeilColor`).
+                ? "Window Transparency lets your desktop show faintly through the chat. The window’s frame stays solid, as the Hermes desktop app’s."
+                : "Window Transparency lets your desktop show softly through the window."
         #else
         let macTransparencyNote: String? = nil
         #endif
         // The Mac's note goes last: ahead of High Contrast's "Sets your messages…", that line read as Window
         // Transparency's doing.
         let parts = [
+            state.portalLookNote,
             AppearanceSetting.forcedBySkin.map { "\(state.skin.label) has only a \($0 == .dark ? "dark" : "light") look." },
             state.desktopLook ? ThemeContrast.switchNote(state, increaseContrast: increaseContrast) ?? ThemeSettingsView.contrastNote : nil,
             state.desktopLook ? ThemeSettingsView.cornersNote(state) : nil,
@@ -519,7 +523,7 @@ private struct LookModePicker: View {
                     if selected {
                         Image(systemName: "checkmark")
                             .font(Font.hq(.caption, weight: .bold))
-                            .foregroundStyle(desktop ? Color.hqTintText : Color.hqTint)
+                            .foregroundStyle(desktop ? Color.hqSelectionRing : Color.hqTint)
                             .accessibilityHidden(true)
                     }
                 }
@@ -528,7 +532,7 @@ private struct LookModePicker: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(uiColor: Self.cardFill), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .strokeBorder(selected ? (desktop ? Color.hqTintText : Color.hqTint) : Color.hqStroke, lineWidth: selected ? HQShape.line(2) : HQShape.hairline))
+                .strokeBorder(selected ? (desktop ? Color.hqSelectionRing : Color.hqTint) : Color.hqStroke, lineWidth: selected ? HQShape.line(2) : HQShape.hairline))
             .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -703,10 +707,10 @@ struct HermesCornersRow: View {
             HStack(spacing: dp(8)) {
                 Text("Primary")
                     .font(Font.hq(.caption, weight: .semibold))
-                    .foregroundStyle(Color.hqOnTint)
+                    .foregroundStyle(Color.hqOnTintFill)
                     .padding(.horizontal, dp(10))
                     .padding(.vertical, dp(6))
-                    .background(Color.hqTint, in: RoundedRectangle(cornerRadius: min(controlR, 13), style: .continuous))
+                    .background(Color.hqTintFill, in: RoundedRectangle(cornerRadius: min(controlR, 13), style: .continuous))
                 Text("Button")
                     .font(Font.hq(.caption))
                     .foregroundStyle(Color.hqLabel)

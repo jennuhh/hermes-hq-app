@@ -167,6 +167,9 @@ final class BlockView: UIView, UIScrollViewDelegate {
     private let expandButton = TableFooterControl()
     /// [transcript] A wide table's edges fade where columns go on past them.
     private let edgeFade = CAGradientLayer()
+    /// [portal] The line round a table's grid alone, its footer left outside it: the desktop's 1 px ink 10 % border
+    /// on 6 pt corners (markdown-table.tsx:157; measured). Over the scroll view, whose mask would fade it.
+    private let tableEdge = UIView()
     /// [transcript] The table's Expand button and a link chip, for the bubble's accessibility container: a bubble that
     /// is one element would hide them from VoiceOver.
     var accessibleControls: [UIView] {
@@ -217,6 +220,10 @@ final class BlockView: UIView, UIScrollViewDelegate {
         expandButton.addTarget(self, action: #selector(expandTable), for: .primaryActionTriggered)
         edgeFade.startPoint = CGPoint(x: 0, y: 0.5)
         edgeFade.endPoint = CGPoint(x: 1, y: 0.5)
+        tableEdge.isUserInteractionEnabled = false
+        tableEdge.isHidden = true
+        tableEdge.layer.cornerCurve = .continuous
+        addSubview(tableEdge)
         addSubview(expandButton)
         bar.backgroundColor = ChatPalette.label3
         bar.layer.cornerRadius = 2
@@ -244,6 +251,9 @@ final class BlockView: UIView, UIScrollViewDelegate {
         #endif
         bottomMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: BlockView, _) in
+            if !view.tableEdge.isHidden {
+                view.tableEdge.layer.borderColor = ChatPalette.strokeTertiary.resolvedColor(with: view.traitCollection).cgColor
+            }
             if view.desktopOutlined || view.bubbleOutlined {
                 view.outlineForDesktop()
             } else if view.layer.borderWidth > 0 {
@@ -383,6 +393,9 @@ final class BlockView: UIView, UIScrollViewDelegate {
         block = placed.block
         frame = placed.frame
         windowRect = window?.offsetBy(dx: -placed.frame.minX, dy: -placed.frame.minY)
+        // [portal] The desktop's code card and table (`PortalTranscript.plainBlocks`): no line round a code card, a
+        // table's line round its grid alone.
+        let portalBlocks = ChatMetrics.portalBlocks
         let isCard: Bool
         var showsLabel = false, showsCopy = false, showsBar = false, showsAlert = false
         switch placed.block {
@@ -417,14 +430,22 @@ final class BlockView: UIView, UIScrollViewDelegate {
                 ? HQShape.concentric(outer: ChatMetrics.bubbleRadius, inset: ChatMetrics.bubblePadV, minimum: 10)
                 : ChatMetrics.codeRadius
             layer.borderWidth = 0
-            desktopOutlined = Theme.isDesktop
+            desktopOutlined = Theme.isDesktop && !portalBlocks
             bubbleOutlined = !Theme.isDesktop && !mine
             showsCopy = true
             showsLabel = lang != nil
             label.text = lang
-            label.font = HQFont.scaled(12, weight: .medium, like: .caption1, cap: 20)
-            label.adjustsFontForContentSizeCategory = true   // [a11y] follows a live text-size change
-            label.textColor = ChatPalette.label2   // [a11y] words to read: secondary ink, not the 36 % tertiary
+            if portalBlocks {
+                // [portal] The language as a quiet line of the code's own mono (JetBrains Mono) in the tertiary ink,
+                // 64 % / 72 % of the ink in Portal; the size follows the chat's style, which is made again per text size.
+                label.font = ChatStyleCache.shared.style(for: traitCollection.preferredContentSizeCategory).code
+                label.adjustsFontForContentSizeCategory = false
+                label.textColor = ChatPalette.label3
+            } else {
+                label.font = HQFont.scaled(12, weight: .medium, like: .caption1, cap: 20)
+                label.adjustsFontForContentSizeCategory = true   // [a11y] follows a live text-size change
+                label.textColor = ChatPalette.label2   // [a11y] words to read: secondary ink, not the 36 % tertiary
+            }
             copyText = code
         case .table(let table):
             isCard = true
@@ -433,7 +454,7 @@ final class BlockView: UIView, UIScrollViewDelegate {
                 ? HQShape.concentric(outer: ChatMetrics.bubbleRadius, inset: ChatMetrics.bubblePadV, minimum: 10)
                 : ChatMetrics.codeRadius
             layer.borderWidth = 0
-            desktopOutlined = Theme.isDesktop
+            desktopOutlined = Theme.isDesktop && !portalBlocks
             bubbleOutlined = !Theme.isDesktop && !mine
             copyText = table.plain
         case .linkChip:
@@ -542,7 +563,10 @@ final class BlockView: UIView, UIScrollViewDelegate {
         }
         label.isHidden = !showsLabel
         copyButton.isHidden = !showsCopy
-        if case .table = placed.block { expandButton.isHidden = false } else { expandButton.isHidden = true }
+        let isTable: Bool = if case .table = placed.block { true } else { false }
+        expandButton.isHidden = !isTable
+        expandButton.quiet = portalBlocks
+        grid.headRuleOnly = portalBlocks
         bar.isHidden = !showsBar
         alertIcon.isHidden = !showsAlert
         if showsCopy && copyGlyphDone { setCopyGlyph(done: false) }
@@ -558,6 +582,16 @@ final class BlockView: UIView, UIScrollViewDelegate {
             scroll.frame = tf
             content.frame = CGRect(origin: .zero, size: contentSize)
             scroll.contentSize = contentSize
+        }
+        let edged = portalBlocks && isTable
+        tableEdge.isHidden = !edged
+        scroll.layer.cornerCurve = .continuous
+        scroll.layer.cornerRadius = edged ? ChatMetrics.codeRadius : 0
+        if edged {
+            tableEdge.frame = scroll.frame
+            tableEdge.layer.cornerRadius = ChatMetrics.codeRadius
+            tableEdge.layer.borderWidth = HQShape.hairline
+            tableEdge.layer.borderColor = ChatPalette.strokeTertiary.resolvedColor(with: traitCollection).cgColor
         }
         // Sideways for wide tables and unwrapped code; up and down inside an opened code clamp.
         scroll.isScrollEnabled = placed.contentWidth > tf.width + 0.5 || (placed.codeOpen == true && placed.contentHeight > tf.height + 0.5)
@@ -591,11 +625,22 @@ final class BlockView: UIView, UIScrollViewDelegate {
             if showsAlert {
                 alertIcon.frame = CGRect(x: dp(10), y: dp(10), width: dp(14), height: dp(16))
                 label.frame = CGRect(x: dp(30), y: dp(10), width: bounds.width - dp(40), height: ceil(label.font.lineHeight))
+            } else if portalBlocks {
+                // [portal] On the code's own margin, inside the card's padding (`ChatMetrics.portalCodeStrip`).
+                let top = ChatMetrics.codePadV
+                label.frame = CGRect(x: ChatMetrics.codePadH, y: top, width: max(0, bounds.width - ChatMetrics.codePadH - dp(52)),
+                                     height: max(0, tf.minY - top))
             } else {
                 label.frame = CGRect(x: dp(14), y: 0, width: max(0, bounds.width - dp(72)), height: ChatMetrics.codeStrip)
             }
         }
-        if showsCopy { copyButton.frame = CGRect(x: bounds.width - dp(4) - dp(44), y: 0, width: dp(44), height: dp(44)) }
+        if showsCopy {
+            // [portal] Copy rides the language's line, or the middle of a card shorter than its own 44 pt.
+            var top: CGFloat = 0
+            if portalBlocks, showsLabel, !showsAlert { top = (label.frame.midY - dp(44) / 2).rounded() }
+            else if portalBlocks, bounds.height < dp(44) { top = ((bounds.height - dp(44)) / 2).rounded() }
+            copyButton.frame = CGRect(x: bounds.width - dp(4) - dp(44), y: top, width: dp(44), height: dp(44))
+        }
         if case .table(let table) = placed.block {
             // Under the grid, the card's width; its touch area at least 44 pt tall, reaching past the card's bottom.
             let footer = placed.frame.height - tf.maxY
@@ -1017,6 +1062,17 @@ final class TableFooterControl: UIButton {
     private let glyph = UIImageView()
     private let word = UILabel()
     private var footerHeight: CGFloat = 36
+    /// [portal] Under the desktop's table, which ends at its last row: no line over the footer, the count in the
+    /// tertiary ink and "Expand" in the secondary, not the accent.
+    var quiet = false { didSet { if quiet != oldValue { applyInk() } } }
+
+    private func applyInk() {
+        rule.isHidden = quiet
+        count.textColor = restInk
+        word.textColor = quiet ? ChatPalette.label2 : ChatPalette.tintText
+        glyph.tintColor = word.textColor
+    }
+    private var restInk: UIColor { quiet ? ChatPalette.label3 : ChatPalette.label2 }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1053,7 +1109,7 @@ final class TableFooterControl: UIButton {
     #if targetEnvironment(macCatalyst)
     @objc private func hovered(_ recognizer: UIHoverGestureRecognizer) {
         let over = (recognizer.state == .began || recognizer.state == .changed) && isEnabled
-        count.textColor = over ? ChatPalette.label : ChatPalette.label2
+        count.textColor = over ? ChatPalette.label : restInk
     }
     #endif
 
@@ -1121,6 +1177,9 @@ final class TableFooterControl: UIButton {
 /// A table's header band and row lines (spec 03 §9.5: the header row muted), drawn under its cells.
 final class TableGridView: UIView {
     var grid: TableGrid? { didSet { if grid != oldValue { setNeedsDisplay() } } }
+    /// [portal] One line, under the head, and none between the rows, as the desktop's table measures (ink 10 % under
+    /// a 33 px head, then 32 px rows with nothing between them; styles.css:2473-2475).
+    var headRuleOnly = false { didSet { if headRuleOnly != oldValue { setNeedsDisplay() } } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1140,7 +1199,7 @@ final class TableGridView: UIView {
         ctx.fill(CGRect(x: 0, y: grid.rows[0], width: width, height: grid.rows[1] - grid.rows[0]))
         let scale = traitCollection.displayScale
         ChatPalette.separator.resolvedColor(with: traitCollection).setFill()
-        for y in grid.rows.dropFirst().dropLast() {
+        for y in grid.rows.dropFirst().dropLast().prefix(headRuleOnly ? 1 : .max) {
             // [mac-polish-1209] One whole screen pixel on the Mac (was a two-row half-strength band at 1x).
             ctx.fill(HQShape.rule(x: 0, y: y, width: width, scale: scale, in: self))
         }

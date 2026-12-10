@@ -627,13 +627,13 @@ private struct BackdropTile<Face: View>: View {
                 .overlay(RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.line(0.5)))
                 .padding(dp(4))
                 .overlay(RoundedRectangle(cornerRadius: Self.radius + 3, style: .continuous)
-                    .strokeBorder(selected ? Color.hqTintText : Color.clear, lineWidth: dp(2)))
+                    .strokeBorder(selected ? Color.hqSelectionRing : Color.clear, lineWidth: dp(2)))
                 .overlay(alignment: .bottomTrailing) {
                     if selected {
                         Image(systemName: "checkmark.circle.fill")
                             .font(Font.hq(.body))
                             .symbolRenderingMode(.palette)
-                            .foregroundStyle(Color.hqOnTint, Color.hqTintText)
+                            .foregroundStyle(Color.hqOnTintFill, Color.hqSelectionRing)
                             .padding(dp(8))
                     }
                 }

@@ -24,8 +24,18 @@ enum ThemeChrome {
     /// The look's bar title. [mac] Stress test 2026-10-28 #52: on the Mac the page-title token (the look's Headline,
     /// following UI Scale); the web's fixed 14 pt drew titles smaller than the rows under them. [popup-consistency] Also
     /// the title of a sheet that draws its own header in the look (`SheetCloseDisc.titleFont`).
+    /// [portal] In Portal a bar's title is a display title: Oswald at the desktop's smallest display size, which fits
+    /// the bar as it stands (`HQFont.displayTitle`; the desktop's 40 px page title needs a page header the app has not).
     static var barTitleFont: UIFont {
-        DeviceWord.isMac ? MacType.pageTitle : HQFont.system(ofSize: 17 * HQFont.dynamicRatio(nil), weight: .semibold)
+        if DeviceWord.isMac { return MacType.pageTitle }
+        return HQFont.displayTitle(HQFont.portalDisplaySmall) ?? HQFont.system(ofSize: 17 * HQFont.dynamicRatio(nil), weight: .semibold)
+    }
+
+    /// [portal] A title's attributes in `font`: the desktop's title tracking where the font is its display face
+    /// (`HQFont.portalDisplayKern`), nothing more for any other font.
+    static func titleAttributes(_ font: UIFont) -> [NSAttributedString.Key: Any] {
+        guard font.familyName == HQFont.portalDisplayFamily else { return [.font: font] }
+        return [.font: font, .kern: HQFont.portalDisplayKern(font.pointSize)]
     }
 
     static func solidBar(solid: Bool = false, frosted: Bool = false) -> UINavigationBarAppearance {
@@ -40,9 +50,10 @@ enum ThemeChrome {
             appearance.configureWithTransparentBackground()
             appearance.shadowColor = .clear
         }
-        appearance.titleTextAttributes = [.font: barTitleFont, .foregroundColor: HQPalette.label]
+        let title = titleAttributes(barTitleFont).merging([.foregroundColor: HQPalette.label]) { _, new in new }
+        appearance.titleTextAttributes = title
         // Unified Title Case bar title (matches Mac Desktop Look V17), keeping tracked small caps for section headers.
-        appearance.largeTitleTextAttributes = [.font: barTitleFont, .foregroundColor: HQPalette.label]
+        appearance.largeTitleTextAttributes = title
         return appearance
     }
 

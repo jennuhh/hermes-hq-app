@@ -920,8 +920,15 @@ struct SkinGrid: View {
     var side: ThemeSide = Theme.shared.state.side
     var pick: (String) -> Void
 
-    private var adaptive: [Skin] { side.skins.filter { !$0.hasOneLook } }
-    private var darkOnly: [Skin] { side.skins.filter { $0.hasOneLook } }
+    /// [portal] The side's themes, less the card that would draw exactly as another does (`SkinCatalog.offered`).
+    private var offered: [Skin] {
+        var state = Theme.shared.state
+        state.side = side
+        state.skinID = selected
+        return SkinCatalog.offered(in: state)
+    }
+    private var adaptive: [Skin] { offered.filter { !$0.hasOneLook } }
+    private var darkOnly: [Skin] { offered.filter { $0.hasOneLook } }
 
     var body: some View {
         // Not a LazyVGrid: Mac download 479 died "stuck in a recursive layout loop" (self-sizing rows not returning the
@@ -1024,8 +1031,15 @@ private struct SkinCard: View {
                     }
                     Spacer(minLength: 0)
                     if isSelected {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.hqTintText)
-                            .accessibilityHidden(true)
+                        // [portal] The tick is the ink on the brand disc; elsewhere the disc alone, as ever.
+                        if Theme.shared.state.isPortalDesktop {
+                            Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette)
+                                .foregroundStyle(Color.hqOnTintFill, Color.hqSelectionRing)
+                                .accessibilityHidden(true)
+                        } else {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.hqTintText)
+                                .accessibilityHidden(true)
+                        }
                     }
                 }
                 Text(summary).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
@@ -1036,7 +1050,7 @@ private struct SkinCard: View {
             .frame(maxWidth: .infinity, minHeight: desktop ? dp(150) : dp(124), alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(desktop ? Color.hqPage : Color(uiColor: HQPalette.card)))
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(isSelected ? Color.hqTintText : Color.hqStroke, lineWidth: isSelected ? 2 : HQShape.hairline))
+                .strokeBorder(isSelected ? Color.hqSelectionRing : Color.hqStroke, lineWidth: isSelected ? 2 : HQShape.hairline))
             .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -1094,10 +1108,10 @@ private struct SkinPreview: View {
             VStack(alignment: .leading, spacing: dp(6)) {
                 HStack(spacing: dp(6)) {
                     if accentBar {
-                        RoundedRectangle(cornerRadius: dp(4)).fill(colour(tokens.tint)).frame(minWidth: dp(14), maxWidth: dp(30), minHeight: dp(12), maxHeight: dp(12))
+                        RoundedRectangle(cornerRadius: dp(4)).fill(colour(tokens.tintFill)).frame(minWidth: dp(14), maxWidth: dp(30), minHeight: dp(12), maxHeight: dp(12))
                         Capsule().fill(colour(tokens.label)).frame(minWidth: dp(10), maxWidth: dp(54), minHeight: dp(6), maxHeight: dp(6))
                     } else {
-                    Circle().fill(colour(tokens.tint)).frame(width: dp(12), height: dp(12))
+                    Circle().fill(colour(tokens.tintFill)).frame(width: dp(12), height: dp(12))
                     Capsule().fill(colour(tokens.label)).frame(width: dp(54), height: dp(6))
                     }
                     Spacer(minLength: 0)

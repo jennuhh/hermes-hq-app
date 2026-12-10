@@ -82,6 +82,20 @@ nonisolated struct ThemeTokens: Sendable, Hashable {
     /// [message-colour] What the Mac's chosen row is tinted with (`MacSelection.accent`).
     var chosenRow: RGBA { rowAccent ?? tint }
 
+    /// [portal] The accent as a FILL where the look keeps one colour for fills and another for words (Portal dark: the
+    /// desktop's switch track, primary button, selected segment and send button are its brand fill, raw.css:6, and
+    /// `tint` is the brand ink lightened for text on navy, raw.css:8); nil: `tint`, as ever.
+    var brandFill: RGBA? = nil
+    /// [portal] The ink on `brandFill` (--portal-text-on-brand); nil: `onTint`.
+    var onBrandFill: RGBA? = nil
+    /// What a filled control is painted with (a switch that is on, a primary button, a picked segment, Send, a
+    /// selection's ring and tick), and the ink on it. Words and glyphs on the page keep `tint` / `tintText`.
+    var tintFill: RGBA { brandFill ?? tint }
+    var onTintFill: RGBA { onBrandFill ?? onTint }
+    /// A picked card's ring and tick (a theme, a look, a background): the readable accent, [portal] and the brand fill
+    /// in Portal, where the desktop rings its selected card in it in both modes (measured #0000F2, desktop-05a).
+    var selectionRing: RGBA { brandFill ?? tintText }
+
     /// [portal] The message bar's outline at rest where the look gives it a line of its own (Portal: the desktop's
     /// card border, `portalDesktop`); nil: `strokeSecondary`, as ever.
     var composerRest: RGBA? = nil
@@ -807,9 +821,10 @@ nonisolated enum ThemeResolver {
             page: stage,
             label: ink,                                           // --portal-text-primary (color.css:48)
             label2: secondary, label3: tertiary,
-            // The app draws glyphs and words in `tint` as well as fills, and the brand fill (#0000F2) is 2.07:1 on the
-            // dark stage, so dark takes the brand ink with the classic palette's own ink for it (themes/portal.ts:44-45).
-            // Light is --portal-surface-brand with --portal-text-on-brand (color.css:15-16; raw.css:36, :40).
+            // The app draws glyphs and words in `tint`, and the brand fill (#0000F2) is 2.07:1 on the dark stage, so
+            // dark takes the brand ink with the classic palette's own ink for it (themes/portal.ts:44-45). Fills do
+            // not: they are `brandFill`, below. Light is --portal-surface-brand with --portal-text-on-brand
+            // (color.css:15-16; raw.css:36, :40).
             tint: brandInk, tintText: brandInk,
             onTint: dark ? RGBA(hex: 0x0E0E10) : RGBA(hex: 0xF2F2F2),
             separator: hairline,                                  // --portal-stroke-divider (color.css:269, :430)
@@ -868,12 +883,18 @@ nonisolated enum ThemeResolver {
             // The global rail's pair (color.css:235-236, :395). High Contrast idles on --portal-tab-ink (color.css:347).
             tabSelected: ink,
             tabIdle: step(60, 60, strong: 72))
+        // --portal-surface-brand under --portal-text-on-brand, the same in both modes (color.css:15-16; raw.css:6,
+        // :40): the running app's switch track, selected segment and "SELECTED" tag measure #0000F2 in dark.
+        t.brandFill = blue
+        t.onBrandFill = RGBA(hex: 0xF2F2F2)
         // The card's border at rest: --portal-stroke-control in light, the hairline in dark (portal-composer.css:821,
         // :826-829; color.css:434, :266). High Contrast: raw.css:122, always under the typing line's 60 %.
         t.composerRest = step(26, 10, strong: 50)
-        // A table is lines alone, its head too (redesign.css:849-863). High Contrast shades the head (color.css:201).
+        // A table's body is lines alone (redesign.css:849-863); its head is shaded, `bg-muted/35`
+        // (components/assistant-ui/markdown-text.tsx:803; `PortalTranscript.tableHead`: measured #131322 on the dark
+        // stage, #F0F0F0 on the light one). High Contrast shades it more (color.css:201).
         t.desktopTableBody = clear
-        t.desktopTableHead = contrast ? ink.faded(10) : clear
+        t.desktopTableHead = contrast ? ink.faded(10) : PortalTranscript.tableHead(dark: dark)
         return t
     }
 

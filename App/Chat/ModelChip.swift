@@ -34,6 +34,20 @@ final class ModelChip: UIControl {
     var plain = false { didSet { if plain != oldValue { setNeedsLayout() } } }
     private let plainFill = UIView()
     private static let size: CGFloat = 15
+    /// [portal] The desktop card's model pill (`ComposerView.portalCard`): 14 pt semibold at ink 90 %
+    /// (`PortalComposer.pillSize`, `modelInk`). Every other look keeps its 15 pt name in the text colour.
+    var portalPill = false { didSet { if portalPill != oldValue { relabel(); setNeedsLayout() } } }
+    /// [portal] The effort beside the name at ink 72 %, where the desktop's card shows its effort pill. One control
+    /// still: a tap opens the model panel, which holds the effort. The first thing to go when the words don't fit.
+    var showsEffort = false { didSet { if showsEffort != oldValue { relabel(); setNeedsLayout() } } }
+    private var wordsFont: UIFont {
+        portalPill ? HQFont.system(ofSize: PortalComposer.pillSize, weight: .semibold) : HQFont.system(ofSize: Self.size)
+    }
+    /// The effort to draw, nil where it is only spoken.
+    private var drawnEffort: String? {
+        guard portalPill, showsEffort, let effort = title?.effort, !effort.isEmpty else { return nil }
+        return effort
+    }
     /// Room either side of the words in a bubble fitted to them (its label sits 12 pt in, so the words get 10 more).
     private static let fittedPad: CGFloat = MacIdiom.pt(22)
 
@@ -42,7 +56,7 @@ final class ModelChip: UIControl {
     /// A name that doesn't fit takes the whole room and its shorter forms (`relabel`).
     func fittedWidth(in room: CGFloat, height: CGFloat) -> CGFloat {
         guard let title, room > 0 else { return 0 }
-        let words = ceil(TextFit.oneLineWidth(attributed(title.name, HQFont.system(ofSize: Self.size))))
+        let words = ceil(TextFit.oneLineWidth(attributed(title.name, wordsFont, effort: drawnEffort)))
         return min(room, max(2 * height, words + 2 * Self.fittedPad)).rounded()
     }
 
@@ -51,7 +65,7 @@ final class ModelChip: UIControl {
     /// pane beside an open task drew the name at a fraction of its size), rather than shrinking or cutting the words.
     func fullSizeWidth() -> CGFloat {
         guard let title else { return 0 }
-        let font = HQFont.system(ofSize: Self.size)
+        let font = wordsFont
         var names = [title.name]
         if let bare = title.bareName, !bare.isEmpty { names.append(bare) }
         names.append(ModelNames.compactModelName(title.bareName.flatMap { $0.isEmpty ? nil : $0 } ?? title.name))
@@ -128,9 +142,10 @@ final class ModelChip: UIControl {
     /// the name without its filler words. Failing all, the last shrinks as far as it must.
     private func relabel() {
         guard let title else { label.attributedText = nil; accessibilityValue = nil; return }
-        let font = HQFont.system(ofSize: Self.size)
+        let font = wordsFont
         let room = max(0, bounds.width - dp(24))
         var tries: [NSAttributedString] = [attributed(title.name, font)]
+        if let effort = drawnEffort { tries.insert(attributed(title.name, font, effort: effort), at: 0) }   // [portal]
         if let bare = title.bareName, !bare.isEmpty, bare != title.name { tries.append(attributed(bare, font)) }
         let plain = title.bareName.flatMap { $0.isEmpty ? nil : $0 } ?? title.name
         let compact = ModelNames.compactModelName(plain)
@@ -144,8 +159,20 @@ final class ModelChip: UIControl {
         largeContentTitle = [title.name, title.effort].compactMap { $0 }.joined(separator: " ")
     }
 
-    private func attributed(_ name: String, _ font: UIFont) -> NSAttributedString {
-        NSAttributedString(string: name, attributes: [.font: font, .foregroundColor: isSelected ? ChatPalette.tint : ChatPalette.label])
+    private func attributed(_ name: String, _ font: UIFont, effort: String? = nil) -> NSAttributedString {
+        guard portalPill else {
+            return NSAttributedString(string: name, attributes: [.font: font, .foregroundColor: isSelected ? ChatPalette.tint : ChatPalette.label])
+        }
+        // [portal] Resolved here: the chip relabels on every change of light, dark and theme.
+        let ink = ChatPalette.label.resolvedColor(with: traitCollection)
+        let nameInk = isSelected ? ChatPalette.tint.resolvedColor(with: traitCollection) : ink.withAlphaComponent(PortalComposer.modelInk)
+        let words = NSMutableAttributedString(string: name, attributes: [.font: font, .foregroundColor: nameInk])
+        guard let effort else { return words }
+        // 18 pt between the two, as between the desktop's pills' words (6 + 2 + 10, portal-composer.css:1089, :1129).
+        let gap = max(0, ChatMetrics.portalPoints(18) - ceil((" " as NSString).size(withAttributes: [.font: font]).width))
+        words.append(NSAttributedString(string: " ", attributes: [.font: font, .kern: gap]))
+        words.append(NSAttributedString(string: effort, attributes: [.font: font, .foregroundColor: ink.withAlphaComponent(PortalComposer.effortInk)]))
+        return words
     }
 
     #if DEBUG

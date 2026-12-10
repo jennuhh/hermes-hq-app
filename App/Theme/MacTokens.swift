@@ -11,7 +11,10 @@ import UIKit
 /// [mac] #52: one font per text role.
 @MainActor enum MacType {
     /// A page's title in its bar (the bar's own appearance draws it; see `MacWindow.pageBar`).
-    static var pageTitle: UIFont { HQFont.preferred(.headline).pagesWeight(.medium) }
+    /// [portal] In Portal the desktop's display face at its smallest display size (`HQFont.displayTitle`).
+    static var pageTitle: UIFont { HQFont.displayTitle(HQFont.portalDisplaySmall) ?? titleWords }
+    /// Words set at a title's size that are not a title (a sheet's Done): the look's text face in every look.
+    static var titleWords: UIFont { HQFont.preferred(.headline).pagesWeight(.medium) }
     /// A section's header in the iOS look (the Desktop Look keeps its tracked capitals, `hqDesktopLabel`).
     static var sectionHeader: UIFont { HQFont.preferred(.subheadline).pagesWeight(.medium) }
     /// A row's title.
