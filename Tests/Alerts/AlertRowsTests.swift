@@ -56,7 +56,7 @@ struct AlertRowsTests {
         // Within the hour a relative time is still true.
         #expect(MessageAlertCardRow.shownWhen("in 10 min", sent: now.addingTimeInterval(-600), now: now) == "in 10 min")
         // "ago" only as a word.
-        #expect(MessageAlertCardRow.shownWhen("Chicago office", sent: sent, now: now) == "Chicago office")
+        #expect(MessageAlertCardRow.shownWhen("Archipelago notes", sent: sent, now: now) == "Archipelago notes")
     }
 
     @Test func aToolCardsStaleTimeIsTheMessagesOwn() {
