@@ -15,6 +15,7 @@ import UniformTypeIdentifiers
     var onPicked: (([PickedSource]) -> Void)?
     /// "Couldn't Attach" with a reason.
     var onError: ((String) -> Void)?
+    var onCaptureHandoff: ((UIImage, InlineCameraSheet) -> Void)?
     weak var presenter: UIViewController?
 
     /// One picked item, before import.
@@ -73,6 +74,7 @@ import UniformTypeIdentifiers
             onError: { [weak self] message in self?.onError?(message) },
             onBack: { [weak navigation] in navigation?.popViewController(animated: true) }
         )
+        camera.onCaptureHandoff = onCaptureHandoff
         navigation.pushViewController(camera, animated: true)
     }
 

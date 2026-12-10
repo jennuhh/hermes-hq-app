@@ -218,6 +218,8 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
     private var editExtra: CGFloat {
         editBanner == nil ? 0 : reservedBannerHeight + (DeviceWord.isMac ? ChatMetrics.macFloatGap + boxRise : 8)
     }
+    /// An attachment handoff owns the surrounding animation transaction.
+    var attachmentHandoffInProgress = false
     var topAccessoryHeight: CGFloat = 0 {
         didSet {
             if topAccessoryHeight != oldValue {
@@ -228,8 +230,19 @@ final class ComposerView: UIView, UITextViewDelegate, HoldsOwnGlass, KeepsKeyboa
         }
     }
     /// Attachments in the tray: Send works without text; none may still be preparing.
-    var attachmentCount = 0 { didSet { if attachmentCount != oldValue { updatePrimary(animated: true); updateMic() } } }
-    var attachmentsPreparing = false { didSet { if attachmentsPreparing != oldValue { updatePrimary(animated: false) } } }
+    private var updatingAttachmentState = false
+    var attachmentCount = 0 { didSet { if attachmentCount != oldValue && !updatingAttachmentState { updatePrimary(animated: true); updateMic() } } }
+    var attachmentsPreparing = false { didSet { if attachmentsPreparing != oldValue && !updatingAttachmentState { updatePrimary(animated: false) } } }
+
+    func setAttachmentState(count: Int, preparing: Bool) {
+        guard attachmentCount != count || attachmentsPreparing != preparing else { return }
+        updatingAttachmentState = true
+        attachmentCount = count
+        attachmentsPreparing = preparing
+        updatingAttachmentState = false
+        updatePrimary(animated: false)
+        updateMic()
+    }
     /// The field's leading edge in the composer's coordinates (the tray's first tile lines up with it).
     private(set) var fieldLeading: CGFloat = 0 {
         // Verify round 3: the tray follows the field when its side inset changes with the keyboard (26 ↔ 8 pt), in the

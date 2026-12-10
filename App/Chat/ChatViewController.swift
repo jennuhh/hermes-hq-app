@@ -1976,6 +1976,7 @@ final class ChatViewController: UIViewController, UITableViewDataSource, UITable
     /// 120 Hz presentation-synced masks & shadow during expand/collapse, and quick fade curve during normal line growth.
     private func composerHeightChanged() {
         guard view.window != nil else { return }
+        if composer.attachmentHandoffInProgress { return }
         switch composer.heightChangeStyle {
         case .interactive:
             stopComposerExpandAnimation(finish: false)

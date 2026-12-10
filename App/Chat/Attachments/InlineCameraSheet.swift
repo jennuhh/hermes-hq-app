@@ -411,6 +411,20 @@ nonisolated enum InlineCameraLogic {
         #else
         let debugPreview = false
         #endif
+        #if DEBUG && targetEnvironment(simulator)
+        if debugPreview && UserDefaults.standard.bool(forKey: "HQDebugCameraCapture") {
+            let image = Self.demoCaptureImage()
+            let preview = UIImageView(image: image)
+            preview.frame = previewView.bounds
+            preview.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            preview.contentMode = .scaleAspectFill
+            preview.clipsToBounds = true
+            previewView.addSubview(preview)
+            statusLabel.text = "Demo capture · simulator"
+            shutterButton.isEnabled = true
+            return
+        }
+        #endif
         guard !debugPreview, UIImagePickerController.isSourceTypeAvailable(.camera) else {
             statusLabel.text = "Camera preview unavailable"
             statusLabel.isHidden = false
@@ -573,47 +587,23 @@ nonisolated enum InlineCameraLogic {
     /// Shared by the capture delegate and the presentation regression test.
     private var deliveredCapture = false
 
+    /// Phone-only handoff. The attachment owner stages the preview and supplies the real slot.
+    var onCaptureHandoff: ((UIImage, InlineCameraSheet) -> Void)?
+
+    func captureFrame(in window: UIWindow) -> CGRect {
+        viewfinderBox.convert(viewfinderBox.bounds, to: window)
+    }
+
     func finishCapture(_ image: UIImage) {
         guard !deliveredCapture else { return }
         deliveredCapture = true
-        let captured = onCaptured
         stopSession()
-        let presentation = navigationController ?? self
-        guard navigationController is ComposerContextNavigation, let window = view.window else {
-            presentation.dismiss(animated: true) { captured(image) }
+        if navigationController is ComposerContextNavigation, let onCaptureHandoff {
+            onCaptureHandoff(image, self)
             return
         }
-        let photo = UIImageView(image: image)
-        photo.contentMode = .scaleAspectFill
-        photo.clipsToBounds = true
-        photo.layer.cornerRadius = dp(28)
-        photo.layer.cornerCurve = .continuous
-        photo.frame = viewfinderBox.convert(viewfinderBox.bounds, to: window)
-        window.addSubview(photo)
-        // The tray may not exist until import starts. Aim at its leading edge above the composer.
-        let target = CGRect(x: window.safeAreaInsets.left + dp(64),
-                            y: window.bounds.maxY - window.safeAreaInsets.bottom - dp(138),
-                            width: dp(64), height: dp(64))
-        let reduced = HQMotion.reduced
-        UIView.animate(withDuration: reduced ? 0.18 : 0.36, delay: 0,
-                       usingSpringWithDamping: 0.9, initialSpringVelocity: 0,
-                       options: [.curveEaseInOut]) {
-            presentation.view.alpha = 0
-            if reduced { photo.alpha = 0 }
-            else { photo.frame = target; photo.layer.cornerRadius = dp(12) }
-        } completion: { _ in
-            guard presentation.presentingViewController != nil else {
-                photo.removeFromSuperview()
-                presentation.view.alpha = 1
-                captured(image)
-                return
-            }
-            presentation.dismiss(animated: false) {
-                captured(image)
-                photo.removeFromSuperview()
-                presentation.view.alpha = 1
-            }
-        }
+        let captured = onCaptured
+        (navigationController ?? self).dismiss(animated: true) { captured(image) }
     }
 
     // MARK: - Actions
@@ -700,7 +690,28 @@ nonisolated enum InlineCameraLogic {
         }
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    private static func demoCaptureImage() -> UIImage {
+        let size = CGSize(width: 1200, height: 1600)
+        return UIGraphicsImageRenderer(size: size).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor.systemYellow.setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: 180, y: 240, width: 840, height: 840))
+            ("DEMO PHOTO" as NSString).draw(at: CGPoint(x: 180, y: 1180), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 110, weight: .bold), .foregroundColor: UIColor.white,
+            ])
+        }
+    }
+    #endif
+
     @objc private func shutterTapped() {
+        #if DEBUG && targetEnvironment(simulator)
+        if UserDefaults.standard.bool(forKey: "HQDebugCameraCapture") {
+            finishCapture(Self.demoCaptureImage())
+            return
+        }
+        #endif
         guard !isCapturing else { return }
         isCapturing = true
         shutterButton.isEnabled = false
