@@ -3,18 +3,27 @@ import UIKit
 // [proactive-deck] Chat screen integration for the swipeable "Tasks I could help with:" deck.
 // - Announces native card support (`PUT /api/plugins/hermes-hq-proactive/cards`) once per bot scope.
 // - Syncs hidden/started card states across iPhone & Mac (`GET /api/plugins/hermes-hq-proactive/tasks/states`).
-// - Start pops the card, tells the plugin, and sends the structured trigger via `sendFromCard` (queued cleanly when
-//   the bot is already working on an earlier card).
-// - Hide silently pops the card (no chat clutter) and tells the plugin so it learns at once.
+// - Start pops the card and sends the structured trigger via `sendFromCard` (queued cleanly when the bot is already
+//   working on an earlier card). The message itself marks the card started, here and on the plugin (its
+//   `pre_llm_call` records the start), so a queued Start that is deleted never counts.
+// - Hide silently pops the card (no chat clutter), offers "Hidden · Undo" for a few seconds, then tells the plugin.
 // What you did is kept on this device first, and what the plugin has not confirmed hearing waits and is sent again
 // (on the next card, the next time the chat opens): a Hide made with no signal is not lost.
 
 @MainActor final class ProactiveDeckStore {
-    static let shared = ProactiveDeckStore()
+    static let shared: ProactiveDeckStore = {
+        let store = ProactiveDeckStore()
+        store.releaseHeldHidesInBackground()
+        return store
+    }()
+
+    /// [deck-undo] How long a Hide can be taken back before the plugin hears of it.
+    static let undoWindow: Duration = .seconds(5)
 
     private let defaults: UserDefaults
     private let hiddenKey = "hermes.proactive.deck.hidden.v1"
     private let startedKey = "hermes.proactive.deck.started.v1"
+    private let expiredKey = "hermes.proactive.deck.expired.v1"
     private let waitingKey = "hermes.proactive.deck.waiting.v1"
 
     /// Scopes (`accountId|profile`) that already announced `/cards` in this app run.
@@ -28,12 +37,27 @@ import UIKit
     /// What the plugin has not confirmed hearing, oldest first.
     private var waitingByScope: [String: [ProactiveDeckCards.PendingAction]] = [:]
 
+    /// [deck-undo] The newest Hide per bot, still in its Undo window: hidden here, told to the plugin when the window
+    /// closes (or at once when another Hide, the app going to the background or the chat closing comes first).
+    private struct HeldHide {
+        var id: String
+        var client: (any GatewayClient)?
+        var profile: String?
+        var timer: Task<Void, Never>
+        /// Redraws the deck without its Undo.
+        var closed: @MainActor () -> Void
+    }
+    private var heldHides: [String: HeldHide] = [:]
+    private var backgroundObserver: NSObjectProtocol?
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let hidden = (defaults.dictionary(forKey: hiddenKey) as? [String: [String]]) ?? [:]
         let started = (defaults.dictionary(forKey: startedKey) as? [String: [String]]) ?? [:]
-        for scope in Set(hidden.keys).union(started.keys) {
-            statesByScope[scope] = ProactiveDeckCards.States(started: started[scope] ?? [], hidden: hidden[scope] ?? [])
+        let expired = (defaults.dictionary(forKey: expiredKey) as? [String: [String]]) ?? [:]
+        for scope in Set(hidden.keys).union(started.keys).union(expired.keys) {
+            statesByScope[scope] = ProactiveDeckCards.States(started: started[scope] ?? [], hidden: hidden[scope] ?? [],
+                                                             expired: expired[scope] ?? [])
         }
         let waiting = (defaults.dictionary(forKey: waitingKey) as? [String: [String]]) ?? [:]
         waitingByScope = waiting.mapValues { $0.compactMap(ProactiveDeckCards.PendingAction.init(stored:)) }.filter { !$0.value.isEmpty }
@@ -44,7 +68,11 @@ import UIKit
     func rowsInput(_ messages: [ChatMessage], queued: [String] = [], scope: String) -> ProactiveDeckRowsInput {
         let kept = statesByScope[scope] ?? ProactiveDeckCards.States()
         let started = ProactiveDeckCards.startedIds(messages, queued: queued).union(kept.started)
-        return ProactiveDeckRowsInput(startedIds: started, hiddenIds: Set(kept.hidden).subtracting(started))
+        let hidden = Set(kept.hidden).subtracting(started)
+        let held = heldHides[scope]?.id
+        return ProactiveDeckRowsInput(startedIds: started, hiddenIds: hidden,
+                                      expiredIds: Set(kept.expired).subtracting(started).subtracting(hidden),
+                                      undoId: held.flatMap { hidden.contains($0) ? $0 : nil })
     }
 
     func states(scope: String) -> ProactiveDeckCards.States { statesByScope[scope] ?? ProactiveDeckCards.States() }
@@ -59,6 +87,62 @@ import UIKit
         change(scope) { $0.hide(id) }
     }
 
+    /// [deck-undo] A Hide taken back before it reached the plugin.
+    @discardableResult func unmarkHidden(_ id: String, scope: String) -> Bool {
+        change(scope) { $0.unhide(id) }
+    }
+
+    /// [deck-undo] Hides `id` here at once and tells the plugin only when the Undo window closes; `closed` runs then
+    /// (to redraw the deck without its Undo). Only the newest Hide can be taken back, so an older one still held goes
+    /// out now (the caller redraws). With no client (a chat that can't reach the plugin) nothing is sent, as before.
+    func holdHide(_ id: String, scope: String, client: (any GatewayClient)?, profile: String?,
+                  closed: @escaping @MainActor () -> Void) {
+        releaseHeldHide(scope: scope, redraw: false)
+        markHidden(id, scope: scope)
+        let timer = Task { [weak self] in
+            try? await Task.sleep(for: ProactiveDeckStore.undoWindow)
+            guard !Task.isCancelled, let self, self.heldHides[scope]?.id == id else { return }
+            self.releaseHeldHide(scope: scope)
+        }
+        heldHides[scope] = HeldHide(id: id, client: client, profile: profile, timer: timer, closed: closed)
+    }
+
+    /// [deck-undo] Undo: the held Hide is dropped before the plugin heard of it, and the card is back. False when
+    /// `id` is not the Hide still held (its window closed, or a newer Hide replaced it).
+    @discardableResult func undoHeldHide(_ id: String, scope: String) -> Bool {
+        guard let held = heldHides[scope], held.id == id else { return false }
+        heldHides[scope] = nil
+        held.timer.cancel()
+        unmarkHidden(id, scope: scope)
+        return true
+    }
+
+    /// [deck-undo] The held Hide goes to the plugin now (its window closed, or the screen is going away), and the deck
+    /// is redrawn without its Undo on the next turn of the run loop (never inside a table pass).
+    func releaseHeldHide(scope: String, redraw: Bool = true) {
+        guard let held = heldHides.removeValue(forKey: scope) else { return }
+        held.timer.cancel()
+        if let client = held.client {
+            notifyAction(client: client, profile: held.profile, scope: scope, cardId: held.id, start: false)
+        }
+        if redraw {
+            let closed = held.closed
+            Task { closed() }
+        }
+    }
+
+    /// [deck-undo] Every held Hide goes out now: never lost to a closed chat or a closed app.
+    func releaseHeldHides() {
+        for scope in Array(heldHides.keys) { releaseHeldHide(scope: scope) }
+    }
+
+    private func releaseHeldHidesInBackground() {
+        backgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
+                                                                    object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.releaseHeldHides() }
+        }
+    }
+
     @discardableResult func mergeRemoteStates(_ states: [String: ProactiveDeckCards.CardStatus], scope: String) -> Bool {
         change(scope) { $0.merge(states) }
     }
@@ -69,6 +153,7 @@ import UIKit
         statesByScope[scope] = states
         defaults.set(statesByScope.mapValues(\.started), forKey: startedKey)
         defaults.set(statesByScope.mapValues(\.hidden), forKey: hiddenKey)
+        defaults.set(statesByScope.mapValues(\.expired), forKey: expiredKey)
         return true
     }
 
@@ -186,18 +271,20 @@ extension ChatViewController {
     func syncProactiveDeckIfConnected() {
         guard let live = session as? LiveChatSession else { return }
         ProactiveDeckStore.shared.sync(client: live.client, profile: live.profileParam, scope: proactiveDeckScope) { [weak self] in
-            guard let self else { return }
-            let touched = self.proactiveDeckMessagesToRebuild()
-            for mid in touched { self.rebuildMessage(mid) }
+            self?.rebuildChangedProactiveDecks()
         }
+    }
+
+    func rebuildChangedProactiveDecks() {
+        for mid in proactiveDeckMessagesToRebuild() { rebuildMessage(mid) }
     }
 
     // MARK: ChatPromptCellHandling
 
-    func proactiveDeck(_ card: ProactiveDeckRow, start task: ProactiveDeckCards.Task) {
+    func proactiveDeck(_ card: ProactiveDeckRow, start task: ProactiveDeckCards.Task) -> Bool {
         guard composer.viewOnlyReason == nil else {
             rebuildMessage(card.messageId)
-            return
+            return false
         }
         let scope = proactiveDeckScope
         // Only a card this deck holds, and only once: a second Start for it (a late tap, another device got there
@@ -205,34 +292,45 @@ extension ChatViewController {
         let shown = ProactiveDeckStore.shared.rowsInput(session.messages, queued: proactiveDeckQueuedTexts, scope: scope)
         guard card.deck.tasks.contains(where: { $0.id == task.id }), !shown.startedIds.contains(task.id) else {
             rebuildMessage(card.messageId)
-            return
+            return false
         }
-        ProactiveDeckStore.shared.markStarted(task.id, scope: scope)
-        if let live = session as? LiveChatSession {
-            ProactiveDeckStore.shared.notifyAction(client: live.client, profile: live.profileParam, scope: scope, cardId: task.id, start: true)
-        }
+        // No markStarted or POST /start here: the sent (or queued) message is the start, so deleting it from the
+        // queue undoes it, and the plugin records the real start when the turn reaches it.
         AppLog.trace("proactive", "deck card \(AppLog.tag(task.id)) start \(logTag)")
         let payload = ProactiveDeckCards.startMessage(task)
         // Queue behind a running reply rather than steering into it, so rapid-starting multiple cards runs each cleanly.
         (session as? ChatSendQueueing)?.queuesNextSend = true
         sendFromCard(payload, display: task.title)
         rebuildMessage(card.messageId)
+        // Accepted only when the message went out or into the queue (a room may refuse it).
+        return ProactiveDeckStore.shared.rowsInput(session.messages, queued: proactiveDeckQueuedTexts, scope: scope)
+            .startedIds.contains(task.id)
     }
 
-    func proactiveDeck(_ card: ProactiveDeckRow, hide task: ProactiveDeckCards.Task) {
+    func proactiveDeck(_ card: ProactiveDeckRow, hide task: ProactiveDeckCards.Task) -> Bool {
         let scope = proactiveDeckScope
         let shown = ProactiveDeckStore.shared.rowsInput(session.messages, queued: proactiveDeckQueuedTexts, scope: scope)
         // A started card stays started (the plugin settles the two the same way): nothing to hide.
         guard card.deck.tasks.contains(where: { $0.id == task.id }), !shown.startedIds.contains(task.id),
               !shown.hiddenIds.contains(task.id) else {
             rebuildMessage(card.messageId)
-            return
+            return false
         }
-        ProactiveDeckStore.shared.markHidden(task.id, scope: scope)
-        if let live = session as? LiveChatSession {
-            ProactiveDeckStore.shared.notifyAction(client: live.client, profile: live.profileParam, scope: scope, cardId: task.id, start: false)
+        // [deck-undo] Hidden here at once; the plugin hears of it when the Undo window closes.
+        let live = session as? LiveChatSession
+        ProactiveDeckStore.shared.holdHide(task.id, scope: scope, client: live?.client, profile: live?.profileParam) { [weak self] in
+            self?.rebuildChangedProactiveDecks()
         }
         AppLog.trace("proactive", "deck card \(AppLog.tag(task.id)) hide \(logTag)")
+        rebuildMessage(card.messageId)
+        return true
+    }
+
+    /// [deck-undo] "Hidden · Undo": the card comes back, and the plugin never hears of the Hide.
+    func proactiveDeckUndoHide(_ card: ProactiveDeckRow) {
+        if let id = card.undoId, ProactiveDeckStore.shared.undoHeldHide(id, scope: proactiveDeckScope) {
+            AppLog.trace("proactive", "deck card \(AppLog.tag(id)) hide undone \(logTag)")
+        }
         rebuildMessage(card.messageId)
     }
 }

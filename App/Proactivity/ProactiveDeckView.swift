@@ -25,6 +25,9 @@ nonisolated struct ProactiveDeckGeometry: @unchecked Sendable {
     var sourceFont: UIFont
     var settledFrame: CGRect?
     var settledFont: UIFont
+    /// [deck-undo] "Hidden · Undo" while a Hide can still be taken back: between the intro and the deck, or in the
+    /// settled pill's place once nothing is left.
+    var undoFrame: CGRect? = nil
     var totalHeight: CGFloat
 }
 
@@ -44,11 +47,9 @@ nonisolated enum ProactiveDeckLayout {
         let spoken: String
         if let top = row.pendingTasks.first {
             spoken = "\(row.deck.intro) \(top.title). \(top.pitch)" + (top.source.map { " \($0)." } ?? "")
-        } else if !row.startedTasks.isEmpty {
-            let n = row.startedTasks.count
-            spoken = n == 1 ? "Started: \(row.startedTasks[0].title)" : "Started \(n) proactive tasks"
         } else {
-            spoken = "Suggested tasks hidden"
+            // The pill's own words.
+            spoken = row.undoId == nil ? settledLabel(for: row) : undoLabel
         }
         let layout = PromptRowLayout(
             cardFrame: nil,
@@ -73,11 +74,11 @@ nonisolated enum ProactiveDeckLayout {
         let top = gap + dp(4)
 
         // All cards handled: compact single-line settled pill.
+        let pillH = max(32, ceil(settledFont.lineHeight) + MacIdiom.pt(14))
         if row.pendingTasks.isEmpty {
-            let pillH = max(32, ceil(settledFont.lineHeight) + MacIdiom.pt(14))
-            let settledText = settledLabel(for: row)
+            let settledText = row.undoId == nil ? settledLabel(for: row) : undoLabel
             let measured = TextKitLayout(PromptLayout.text(settledText, settledFont, ChatPalette.label2), width: cardW - 44)
-            let pillW = min(cardW, ceil(measured.size.width) + dp(42))
+            let pillW = min(cardW, ceil(measured.size.width) + dp(row.undoId == nil ? 42 : 50))
             let settledFrame = CGRect(x: side, y: top, width: pillW, height: pillH)
             return ProactiveDeckGeometry(
                 introFrame: .zero,
@@ -92,6 +93,7 @@ nonisolated enum ProactiveDeckLayout {
                 sourceFont: sourceFont,
                 settledFrame: settledFrame,
                 settledFont: settledFont,
+                undoFrame: row.undoId == nil ? nil : settledFrame,
                 totalHeight: settledFrame.maxY + dp(6)
             )
         }
@@ -109,14 +111,23 @@ nonisolated enum ProactiveDeckLayout {
         var maxContentH: CGFloat = 0
         for task in row.pendingTasks {
             let (tLayout, _) = PromptLayout.clamped(PromptLayout.text(task.title, titleFont, ChatPalette.label), width: innerW, maxLines: 2)
-            let (pLayout, _) = PromptLayout.clamped(PromptLayout.text(task.pitch, pitchFont, ChatPalette.label2), width: innerW, maxLines: 5)
+            // The whole pitch (the plugin caps it at 320 characters): it is what the user agrees to.
+            let pLayout = TextKitLayout(PromptLayout.text(task.pitch, pitchFont, ChatPalette.label2), width: innerW)
             let caption = task.source == nil ? 0 : sourceGap + sourceHeight(sourceFont)
             let h = padV + iconBox + 14 + ceil(tLayout.size.height) + dp(8) + ceil(pLayout.size.height) + caption + 20 + buttonHeight + padV
             maxContentH = max(maxContentH, h)
         }
         let cardH = max(210, maxContentH)
         let peek: CGFloat = row.pendingTasks.count >= 3 ? 12 : (row.pendingTasks.count == 2 ? 7 : 0)
-        let deckFrame = CGRect(x: side, y: introFrame.maxY + dp(10), width: cardW, height: cardH + peek)
+        var deckY = introFrame.maxY + dp(10)
+        var undoFrame: CGRect?
+        if row.undoId != nil {
+            let measured = TextKitLayout(PromptLayout.text(undoLabel, settledFont, ChatPalette.label2), width: cardW - 44)
+            let frame = CGRect(x: side, y: deckY, width: min(cardW, ceil(measured.size.width) + dp(50)), height: pillH)
+            undoFrame = frame
+            deckY = frame.maxY + dp(10)
+        }
+        let deckFrame = CGRect(x: side, y: deckY, width: cardW, height: cardH + peek)
 
         return ProactiveDeckGeometry(
             introFrame: introFrame,
@@ -131,6 +142,7 @@ nonisolated enum ProactiveDeckLayout {
             sourceFont: sourceFont,
             settledFrame: nil,
             settledFont: settledFont,
+            undoFrame: undoFrame,
             totalHeight: deckFrame.maxY + dp(14)
         )
     }
@@ -138,15 +150,25 @@ nonisolated enum ProactiveDeckLayout {
     /// One line of the source caption.
     static func sourceHeight(_ font: UIFont) -> CGFloat { ceil(font.lineHeight) }
 
+    /// [deck-undo] The pill offered while the last Hide can still be taken back.
+    static let undoLabel = "Hidden · Undo"
+
+    /// The settled pill, and what VoiceOver says for it: "Task hidden", "Tasks hidden", "Started: <title> · 2 hidden".
     static func settledLabel(for row: ProactiveDeckRow) -> String {
         let started = row.startedTasks
+        let hidden = row.hiddenCount
+        let lead: String
         if started.count == 1 {
-            return "Started: \(started[0].title)"
+            lead = "Started: \(started[0].title)"
+        } else if started.count > 1 {
+            lead = "Started \(started.count) tasks"
+        } else if hidden > 0 {
+            return hidden == 1 ? "Task hidden" : "Tasks hidden"
+        } else {
+            // [deck-expired] Nothing done and nothing left: the plugin let them lapse.
+            return row.deck.tasks.count == 1 ? "Task expired" : "Tasks expired"
         }
-        if started.count > 1 {
-            return "Started \(started.count) tasks"
-        }
-        return "Tasks hidden"
+        return hidden > 0 ? "\(lead) · \(hidden) hidden" : lead
     }
 }
 
@@ -154,9 +176,11 @@ nonisolated enum ProactiveDeckLayout {
 
 @MainActor final class ProactiveDeckView: UIView, UIGestureRecognizerDelegate {
     /// The row the card was on when it left, and the card. The row is the one the swipe began on, never whatever
-    /// the cell shows by the time the motion ends.
-    var onStart: ((ProactiveDeckRow, ProactiveDeckCards.Task) -> Void)?
-    var onHide: ((ProactiveDeckRow, ProactiveDeckCards.Task) -> Void)?
+    /// the cell shows by the time the motion ends. True when the action was taken; false puts the card back.
+    var onStart: ((ProactiveDeckRow, ProactiveDeckCards.Task) -> Bool)?
+    var onHide: ((ProactiveDeckRow, ProactiveDeckCards.Task) -> Bool)?
+    /// [deck-undo] "Hidden · Undo" tapped.
+    var onUndoHide: ((ProactiveDeckRow) -> Void)?
 
     /// What a pan does at this moment.
     nonisolated enum Swipe: Equatable, Sendable {
@@ -178,7 +202,7 @@ nonisolated enum ProactiveDeckLayout {
         var start: Bool
     }
 
-    /// Far enough, or fast enough, to count.
+    /// Far enough, or fast enough over at least half that way, to count.
     nonisolated static let swipeDistance: CGFloat = MacIdiom.pt(88)
     nonisolated static let swipeSpeed: CGFloat = 550
 
@@ -191,8 +215,11 @@ nonisolated enum ProactiveDeckLayout {
         case .ended:
             if translationX > swipeDistance && velocityX < -swipeSpeed { return .back }
             if translationX < -swipeDistance && velocityX > swipeSpeed { return .back }
-            if translationX > swipeDistance || velocityX > swipeSpeed { return .start }
-            if translationX < -swipeDistance || velocityX < -swipeSpeed { return .hide }
+            // A flick needs real travel too: a quick sideways twitch while reading (or the drag that peeks at the
+            // times) never starts or hides a card.
+            let flick = abs(translationX) >= swipeDistance / 2
+            if translationX > swipeDistance || (flick && translationX > 0 && velocityX > swipeSpeed) { return .start }
+            if translationX < -swipeDistance || (flick && translationX < 0 && velocityX < -swipeSpeed) { return .hide }
             return .back
         case .cancelled, .failed: return .back
         default: return .nothing
@@ -211,6 +238,12 @@ nonisolated enum ProactiveDeckLayout {
     private var animatingOut = false
     /// The card in the air, if any.
     private(set) var flight: Flight?
+    /// When the current top card came up after another left: a tap landing within `settleDelay` was meant for the
+    /// card before it (a "did it take?" re-tap, a VoiceOver double-tap repeated) and is ignored.
+    private var surfacedAt: CFTimeInterval = 0
+    nonisolated static let settleDelay: CFTimeInterval = 0.4
+    /// An action was just taken here: VoiceOver moves to whatever comes up next.
+    private var focusAfterAction = false
 
     // Intro bubble ("Tasks I could help with:")
     private let introPill = UIView()
@@ -220,6 +253,9 @@ nonisolated enum ProactiveDeckLayout {
     private let settledPill = UIView()
     private let settledIcon = UIImageView()
     private let settledLabel = UILabel()
+
+    // [deck-undo] "Hidden · Undo" for a few seconds after a Hide.
+    private let undoButton = UIButton(type: .system).hqPad()
 
     // Deck container + peeking back cards + interactive front card
     private let deckHost = UIView()
@@ -275,10 +311,24 @@ nonisolated enum ProactiveDeckLayout {
         settledPill.layer.cornerCurve = .continuous
         settledIcon.contentMode = .scaleAspectFit
         settledLabel.numberOfLines = 1
-        settledLabel.lineBreakMode = .byTruncatingTail
+        // "Started: <title> · 2 hidden": a long title gives way in the middle so the count stays.
+        settledLabel.lineBreakMode = .byTruncatingMiddle
         settledPill.addSubview(settledIcon)
         settledPill.addSubview(settledLabel)
         addSubview(settledPill)
+
+        undoButton.isHidden = true
+        undoButton.accessibilityIdentifier = "proactive.deck.undo"
+        undoButton.accessibilityLabel = "Undo Hide"
+        undoButton.addAction(UIAction { [weak self] _ in
+            guard let self, let row = self.row, row.undoId != nil else { return }
+            self.focusAfterAction = true
+            self.onUndoHide?(row)
+        }, for: .primaryActionTriggered)
+        addSubview(undoButton)
+        #if targetEnvironment(macCatalyst)
+        PointerEffects.button(undoButton)
+        #endif
 
         // Deck host
         deckHost.clipsToBounds = false
@@ -309,8 +359,8 @@ nonisolated enum ProactiveDeckLayout {
         titleLabel.lineBreakMode = .byTruncatingTail
         frontCard.addSubview(titleLabel)
 
-        pitchLabel.numberOfLines = 5
-        pitchLabel.lineBreakMode = .byTruncatingTail
+        pitchLabel.numberOfLines = 0
+        pitchLabel.lineBreakMode = .byWordWrapping
         frontCard.addSubview(pitchLabel)
 
         sourceLabel.numberOfLines = 1
@@ -356,6 +406,12 @@ nonisolated enum ProactiveDeckLayout {
         rest()
     }
 
+    /// [deck-undo] The chat went away (or this deck left the screen) with a Hide still held: it goes out now, never lost.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil, row?.undoId != nil { ProactiveDeckStore.shared.releaseHeldHides() }
+    }
+
     /// The deck at rest: nothing in the air, the top card in the middle. A flight under way is dropped first, so its
     /// ending (which UIKit reports at once, unfinished, when the motion is removed) sends nothing.
     private func rest() {
@@ -371,24 +427,28 @@ nonisolated enum ProactiveDeckLayout {
     }
 
     func configure(_ row: ProactiveDeckRow, _ g: ProactiveDeckGeometry) {
-        let sameCard = self.row?.rowId == row.rowId && self.row?.deck.id == row.deck.id
-            && self.row?.pendingTasks.first?.id == row.pendingTasks.first?.id
+        let sameDeck = self.row?.rowId == row.rowId && self.row?.deck.id == row.deck.id
+        let sameCard = sameDeck && self.row?.pendingTasks.first?.id == row.pendingTasks.first?.id
         self.row = row
         self.geometry = g
 
         // Another deck, or another card on top (the cell was reused, or the row was rebuilt): whatever was in the air
         // belonged to the old one. The same card drawn again (a relayout, a theme change) keeps its motion.
         if !sameCard { rest() }
+        // The next card came up under the finger: a tap meant for the one that left is not taken for this one.
+        if sameDeck && !sameCard { surfacedAt = CACurrentMediaTime() }
+
+        configureUndo(row, g)
 
         if let settledRect = g.settledFrame {
             introPill.isHidden = true
             deckHost.isHidden = true
-            settledPill.isHidden = false
+            settledPill.isHidden = row.undoId != nil
             settledPill.frame = settledRect
             settledPill.layer.cornerRadius = Theme.isDesktop ? HQShape.radius(8, .card) : settledRect.height / 2
 
             let hasStarted = !row.startedTasks.isEmpty
-            let symName = hasStarted ? "checkmark.circle.fill" : "eye.slash"
+            let symName = hasStarted ? "checkmark.circle.fill" : (row.hiddenCount > 0 ? "eye.slash" : "clock")
             let cfg = UIImage.SymbolConfiguration(pointSize: MacIdiom.half(15), weight: .semibold)
             settledIcon.image = UIImage(systemName: symName, withConfiguration: cfg)
             settledIcon.tintColor = hasStarted ? .systemGreen : ChatPalette.label3
@@ -399,9 +459,11 @@ nonisolated enum ProactiveDeckLayout {
             settledLabel.frame = CGRect(x: dp(36), y: 0, width: max(20, settledRect.width - dp(48)), height: settledRect.height)
 
             applyColors()
-            accessibilityElements = [settledPill]
+            let shown: UIView = row.undoId == nil ? settledPill : undoButton
+            accessibilityElements = [shown]
             settledPill.isAccessibilityElement = true
             settledPill.accessibilityLabel = settledLabel.text
+            announceIfActed(shown, sameCard: sameCard)
             return
         }
 
@@ -418,7 +480,7 @@ nonisolated enum ProactiveDeckLayout {
 
         // Deck container & peeking stack
         deckHost.frame = g.deckFrame
-        let cardRadius: CGFloat = Theme.isDesktop ? HQShape.radius(12, .card) : 22
+        let cardRadius = ChatMetrics.insetCardRadius
         let w = g.deckFrame.width
         let h = g.cardHeight
         let remaining = row.pendingTasks.count
@@ -512,21 +574,56 @@ nonisolated enum ProactiveDeckLayout {
         startButton.accessibilityLabel = "Start \(top.title)"
         var spokenElements: [Any] = []
         if !introPill.isHidden { spokenElements.append(introLabel) }
+        if !undoButton.isHidden { spokenElements.append(undoButton) }
         if !countLabel.isHidden { spokenElements.append(countLabel) }
         spokenElements.append(contentsOf: [titleLabel, hideButton, startButton])
         accessibilityElements = spokenElements
+        announceIfActed(titleLabel, sameCard: sameCard)
+    }
+
+    /// [deck-undo] The "Hidden · Undo" pill, when the row has a Hide still held.
+    private func configureUndo(_ row: ProactiveDeckRow, _ g: ProactiveDeckGeometry) {
+        guard let frame = g.undoFrame, let undoId = row.undoId else {
+            undoButton.isHidden = true
+            return
+        }
+        undoButton.isHidden = false
+        undoButton.frame = frame
+        undoButton.accessibilityValue = row.deck.tasks.first { $0.id == undoId }?.title
+        var c = UIButton.Configuration.plain()
+        c.cornerStyle = Theme.isDesktop ? .fixed : .capsule
+        c.background.cornerRadius = Theme.isDesktop ? HQShape.radius(8, .card) : frame.height / 2
+        c.background.backgroundColor = ChatPalette.fill3
+        c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(12), bottom: 0, trailing: dp(12))
+        c.image = UIImage(systemName: "eye.slash", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(15), weight: .semibold))
+        c.imagePadding = dp(6)
+        c.imageColorTransformer = UIConfigurationColorTransformer { _ in ChatPalette.label3 }
+        var hidden = AttributedString("Hidden · ")
+        hidden.font = g.settledFont
+        hidden.foregroundColor = ChatPalette.label2
+        var undo = AttributedString("Undo")
+        undo.font = g.settledFont
+        undo.foregroundColor = ChatPalette.tint
+        c.attributedTitle = hidden + undo
+        c.titleLineBreakMode = .byTruncatingTail
+        undoButton.configuration = c
+    }
+
+    /// After a Start, Hide or Undo here, VoiceOver lands on what came up (the next card's title, or the pill), rather
+    /// than staying on a button that now belongs to another card.
+    private func announceIfActed(_ element: UIView, sameCard: Bool) {
+        guard focusAfterAction, !sameCard else { return }
+        focusAfterAction = false
+        UIAccessibility.post(notification: .layoutChanged, argument: element)
     }
 
     private func configureButtons(font: UIFont) {
-        let cornerStyle: UIButton.Configuration.CornerStyle = Theme.isDesktop ? .medium : .capsule
-
+        // The family's buttons: Start is the tinted primary capsule, Hide the plain secondary (as a draft's Send and
+        // Don't Send).
         var hideCfg = UIButton.Configuration.plain()
         hideCfg.title = "Hide"
-        hideCfg.cornerStyle = cornerStyle
-        hideCfg.baseForegroundColor = ChatPalette.label
-        hideCfg.background.backgroundColor = .clear
-        hideCfg.background.strokeColor = ChatPalette.separator.resolvedColor(with: traitCollection)
-        hideCfg.background.strokeWidth = 1
+        hideCfg.cornerStyle = .capsule
+        hideCfg.baseForegroundColor = ChatPalette.label2
         hideCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
             var a = attrs; a.font = font; return a
         }
@@ -534,9 +631,9 @@ nonisolated enum ProactiveDeckLayout {
 
         var startCfg = UIButton.Configuration.filled()
         startCfg.title = "Start"
-        startCfg.cornerStyle = cornerStyle
-        startCfg.baseBackgroundColor = ChatPalette.label
-        startCfg.baseForegroundColor = ChatPalette.page
+        startCfg.cornerStyle = .capsule
+        startCfg.baseBackgroundColor = ChatPalette.tint
+        startCfg.baseForegroundColor = ChatPalette.onTint
         startCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
             var a = attrs; a.font = font; return a
         }
@@ -550,7 +647,7 @@ nonisolated enum ProactiveDeckLayout {
         let edge = ChatPalette.decisionEdge.resolvedColor(with: traitCollection)
         let fallbackEdge = ChatPalette.separator.resolvedColor(with: traitCollection).withAlphaComponent(0.32)
         let strokeColor = edge.cgColor.alpha > 0 ? edge.cgColor : fallbackEdge.cgColor
-        let cardRadius: CGFloat = Theme.isDesktop ? HQShape.radius(12, .card) : 22
+        let cardRadius = ChatMetrics.insetCardRadius
         let badgeRadius: CGFloat = Theme.isDesktop ? 6 : 11
 
         introPill.backgroundColor = ChatPalette.botBubble
@@ -683,8 +780,10 @@ nonisolated enum ProactiveDeckLayout {
         swipeOverlay.alpha = min(1.0, progress * 1.15)
     }
 
-    /// Start or Hide the top card, as its buttons do.
+    /// Start or Hide the top card, as its buttons do. Not on a card that came up a moment ago (the tap was for the one
+    /// before it).
     func triggerAction(start: Bool) {
+        guard CACurrentMediaTime() - surfacedAt >= Self.settleDelay else { return }
         commitFlyOut(start: start)
     }
 
@@ -705,8 +804,16 @@ nonisolated enum ProactiveDeckLayout {
         let w = max(1, deckHost.bounds.width)
         let targetX = dir * (w + 120)
         let scale = 1.0 + (16.0 / max(1.0, w - 16.0))
-        // Reduce Motion: no fly-out, the card is simply done.
-        guard !HQMotion.reduced else { land(leaving, finished: true); return }
+        // Reduce Motion: no fly-out, the card fades and the next one fades in (`land`).
+        guard !HQMotion.reduced else {
+            UIView.animate(withDuration: HQMotion.fade, delay: 0, options: [.curveEaseOut]) {
+                self.frontCard.alpha = 0
+                self.swipeOverlay.alpha = 0
+            } completion: { [weak self] finished in
+                self?.land(leaving, finished: finished)
+            }
+            return
+        }
         updateSwipeOverlay(start: start, progress: 1.0)
         UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseIn]) {
             self.frontCard.transform = CGAffineTransform(translationX: targetX, y: 18).rotated(by: dir * 0.14)
@@ -734,15 +841,18 @@ nonisolated enum ProactiveDeckLayout {
         }
         backCard1.transform = .identity
         backCard1.alpha = 0.88
-        if leaving.start {
-            onStart?(row, task)
-        } else {
-            onHide?(row, task)
-        }
-        // If the handler refused (e.g., view-only room) and left this same card on top, bring it back cleanly
-        // instead of leaving the deck blank with an invisible off-screen front card.
-        if self.row?.rowId == row.rowId && self.row?.pendingTasks.first?.id == leaving.taskId && frontCard.alpha < 0.5 {
+        focusAfterAction = true
+        let accepted = leaving.start ? (onStart?(row, task) ?? false) : (onHide?(row, task) ?? false)
+        // Refused (a view-only room, already handled elsewhere): the card comes back. Taken: the card stays gone until
+        // the rebuilt row brings the next one, even when that waits on a layout pass (no flash of the old card).
+        guard accepted else {
+            focusAfterAction = false
             rest()
+            return
+        }
+        if HQMotion.reduced, self.row?.pendingTasks.first?.id != leaving.taskId, frontCard.alpha > 0.5 {
+            frontCard.alpha = 0
+            UIView.animate(withDuration: HQMotion.fade) { self.frontCard.alpha = 1 }
         }
     }
 }

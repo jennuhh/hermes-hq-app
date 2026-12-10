@@ -43,9 +43,12 @@ import UIKit
     func alertCardOpen(_ card: MessageAlertCardRow)
     func alertCardThread(_ card: MessageAlertCardRow)
     func alertCardToggle(rowId: String, key: String)
-    /// [proactive-deck] Start or silently Hide a task from the proactive task deck.
-    func proactiveDeck(_ card: ProactiveDeckRow, start task: ProactiveDeckCards.Task)
-    func proactiveDeck(_ card: ProactiveDeckRow, hide task: ProactiveDeckCards.Task)
+    /// [proactive-deck] Start or silently Hide a task from the proactive task deck. True when the action was taken
+    /// (false: refused, and the card goes back in the middle).
+    func proactiveDeck(_ card: ProactiveDeckRow, start task: ProactiveDeckCards.Task) -> Bool
+    func proactiveDeck(_ card: ProactiveDeckRow, hide task: ProactiveDeckCards.Task) -> Bool
+    /// [deck-undo] "Hidden · Undo" tapped while the Hide is still held.
+    func proactiveDeckUndoHide(_ card: ProactiveDeckRow)
 }
 
 extension ChatPromptCellHandling {
@@ -60,8 +63,9 @@ extension ChatPromptCellHandling {
     func alertCardOpen(_ card: MessageAlertCardRow) {}
     func alertCardThread(_ card: MessageAlertCardRow) {}
     func alertCardToggle(rowId: String, key: String) { draftCardToggle(rowId: rowId) }
-    func proactiveDeck(_ card: ProactiveDeckRow, start task: ProactiveDeckCards.Task) {}
-    func proactiveDeck(_ card: ProactiveDeckRow, hide task: ProactiveDeckCards.Task) {}
+    func proactiveDeck(_ card: ProactiveDeckRow, start task: ProactiveDeckCards.Task) -> Bool { false }
+    func proactiveDeck(_ card: ProactiveDeckRow, hide task: ProactiveDeckCards.Task) -> Bool { false }
+    func proactiveDeckUndoHide(_ card: ProactiveDeckRow) {}
 }
 
 final class ChatPromptCell: ChatBaseCell {

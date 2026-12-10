@@ -43,12 +43,16 @@ extension ChatPromptCell {
         // The row comes from the deck view (the one the card left), and counts only while this cell still shows it:
         // a cell handed to another row in the meantime sends nothing for the old one.
         view.onStart = { [weak self] row, task in
-            guard let self, self.showsProactiveDeck(row) else { return }
-            self.handler?.proactiveDeck(row, start: task)
+            guard let self, self.showsProactiveDeck(row) else { return false }
+            return self.handler?.proactiveDeck(row, start: task) ?? false
         }
         view.onHide = { [weak self] row, task in
+            guard let self, self.showsProactiveDeck(row) else { return false }
+            return self.handler?.proactiveDeck(row, hide: task) ?? false
+        }
+        view.onUndoHide = { [weak self] row in
             guard let self, self.showsProactiveDeck(row) else { return }
-            self.handler?.proactiveDeck(row, hide: task)
+            self.handler?.proactiveDeckUndoHide(row)
         }
         contentView.addSubview(view)
         proactiveDeckViews.deck = view

@@ -559,7 +559,7 @@ struct RichFeaturesStressRegressionTests {
         let g = ProactiveDeckLayout.geometry(row, gap: 8, width: 390, category: .large)
         let view = ProactiveDeckView(frame: CGRect(x: 0, y: 0, width: 390, height: g.totalHeight))
         view.configure(row, g)
-        view.onStart = { _, _ in /* intentionally refuse without mutating row */ }
+        view.onStart = { _, _ in false /* intentionally refuse without mutating row */ }
         let flight1 = try #require(view.takeOff(start: true))
         view.land(flight1, finished: true)
         #expect(view.takeOff(start: true) != nil, "Deck must recover animatingOut after a refused land")

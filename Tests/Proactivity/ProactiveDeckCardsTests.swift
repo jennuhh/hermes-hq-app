@@ -589,7 +589,46 @@ struct ProactiveDeckCardsTests {
         let settledGeom = ProactiveDeckLayout.geometry(settledRow, gap: 8, width: 390, category: .large)
         #expect(settledGeom.settledFrame != nil)
         #expect(settledGeom.totalHeight < 70)
-        #expect(ProactiveDeckLayout.settledLabel(for: settledRow) == "Started: \(agenda.title)")
+        #expect(ProactiveDeckLayout.settledLabel(for: settledRow) == "Started: \(agenda.title) · 1 hidden")
+    }
+
+    @Test("the settled pill says what happened, in the singular for one card, and VoiceOver says the same")
+    @MainActor func settledLabels() {
+        let t1 = task("pt-1111111111", agenda), t2 = task("pt-2222222222", quotes), t3 = task("pt-3333333333", reminder)
+        let one = Deck.Deck(id: "d1", intro: Deck.defaultIntro, tasks: [t1])
+        let three = Deck.Deck(id: "d3", intro: Deck.defaultIntro, tasks: [t1, t2, t3])
+        let label = ProactiveDeckLayout.settledLabel(for:)
+        let oneHidden = ProactiveDeckRow(deck: one, rowId: "r", messageId: "m", startedIds: [], hiddenIds: [t1.id])
+        #expect(label(oneHidden) == "Task hidden")
+        let twoHidden = ProactiveDeckRow(deck: three, rowId: "r", messageId: "m", startedIds: [], hiddenIds: [t1.id, t2.id],
+                                         expiredIds: [t3.id])
+        #expect(label(twoHidden) == "Tasks hidden")
+        let mixed = ProactiveDeckRow(deck: three, rowId: "r", messageId: "m", startedIds: [t1.id], hiddenIds: [t2.id, t3.id])
+        #expect(label(mixed) == "Started: \(agenda.title) · 2 hidden")
+        guard case .prompt(let layout) = ProactiveDeckLayout.make(mixed, gap: 8, width: 390, category: .large).content else {
+            Issue.record("expected a prompt layout"); return
+        }
+        #expect(layout.accessibility == label(mixed))
+        // Nothing done and nothing left: the plugin let them lapse. No Start anywhere.
+        let lapsed = ProactiveDeckRow(deck: one, rowId: "r", messageId: "m", startedIds: [], hiddenIds: [], expiredIds: [t1.id])
+        #expect(lapsed.pendingTasks.isEmpty)
+        #expect(label(lapsed) == "Task expired")
+        #expect(ProactiveDeckLayout.geometry(lapsed, gap: 8, width: 390, category: .large).settledFrame != nil)
+        // While the last Hide can be taken back, the pill offers Undo in its place.
+        var held = oneHidden
+        held.undoId = t1.id
+        let g = ProactiveDeckLayout.geometry(held, gap: 8, width: 390, category: .large)
+        #expect(g.undoFrame != nil && g.undoFrame == g.settledFrame)
+        // With cards left, the Undo sits between the intro and the deck.
+        var active = ProactiveDeckRow(deck: three, rowId: "r", messageId: "m", startedIds: [], hiddenIds: [t1.id])
+        let plain = ProactiveDeckLayout.geometry(active, gap: 8, width: 390, category: .large)
+        #expect(plain.undoFrame == nil)
+        active.undoId = t1.id
+        let withUndo = ProactiveDeckLayout.geometry(active, gap: 8, width: 390, category: .large)
+        let undo = withUndo.undoFrame
+        #expect(undo != nil)
+        #expect((undo?.minY ?? 0) >= withUndo.introFrame.maxY)
+        #expect(withUndo.deckFrame.minY >= (undo?.maxY ?? .infinity))
     }
 
     private func deckRows(_ messages: [ChatMessage], input states: ProactiveDeckRowsInput = .init(), running: Bool = false) -> [ProactiveDeckRow] {
@@ -693,11 +732,17 @@ struct ProactiveDeckCardsTests {
                 #expect(View.swipe(state, translationX: x, velocityX: v) == .back)
             }
         }
-        // Ended: far or fast enough counts, in its own direction.
+        // Ended: far enough counts, in its own direction; so does a fast flick over at least half that way.
         #expect(View.swipe(.ended, translationX: View.swipeDistance + 1, velocityX: 0) == .start)
-        #expect(View.swipe(.ended, translationX: 10, velocityX: View.swipeSpeed + 1) == .start)
+        #expect(View.swipe(.ended, translationX: View.swipeDistance / 2, velocityX: View.swipeSpeed + 1) == .start)
         #expect(View.swipe(.ended, translationX: -View.swipeDistance - 1, velocityX: 0) == .hide)
-        #expect(View.swipe(.ended, translationX: -10, velocityX: -View.swipeSpeed - 1) == .hide)
+        #expect(View.swipe(.ended, translationX: -View.swipeDistance / 2, velocityX: -View.swipeSpeed - 1) == .hide)
+        // A quick twitch with no real travel does nothing (the drag that peeks at message times, a flick while reading).
+        #expect(View.swipe(.ended, translationX: 10, velocityX: View.swipeSpeed + 1) == .back)
+        #expect(View.swipe(.ended, translationX: -10, velocityX: -View.swipeSpeed - 1) == .back)
+        #expect(View.swipe(.ended, translationX: View.swipeDistance / 2 - 1, velocityX: View.swipeSpeed * 3) == .back)
+        #expect(View.swipe(.ended, translationX: -View.swipeDistance / 2, velocityX: View.swipeSpeed * 3) == .back,
+                "a flick against the drag")
         #expect(View.swipe(.ended, translationX: View.swipeDistance, velocityX: View.swipeSpeed) == .back)
         #expect(View.swipe(.ended, translationX: -40, velocityX: -100) == .back)
         // Under the finger the card only follows.
@@ -722,8 +767,8 @@ struct ProactiveDeckCardsTests {
             rowA = ProactiveDeckRow(deck: deckA, rowId: "mA|pdeckA", messageId: "mA", startedIds: [], hiddenIds: [])
             rowB = ProactiveDeckRow(deck: deckB, rowId: "mB|pdeckB", messageId: "mB", startedIds: [], hiddenIds: [])
             view = ProactiveDeckView(frame: CGRect(x: 0, y: 0, width: 390, height: 400))
-            view.onStart = { [started] row, task in started.calls.append((row.rowId, task.id)) }
-            view.onHide = { [hidden] row, task in hidden.calls.append((row.rowId, task.id)) }
+            view.onStart = { [started] row, task in started.calls.append((row.rowId, task.id)); return true }
+            view.onHide = { [hidden] row, task in hidden.calls.append((row.rowId, task.id)); return true }
             show(rowA)
         }
 
@@ -857,6 +902,27 @@ struct ProactiveDeckCardsTests {
         #expect(!changed9)
     }
 
+    @Test("a card the plugin let lapse merges as expired, and only while nothing was done to it")
+    func expiredMerge() {
+        let body = #"{"states":{"pt-1111111111":"expired","pt-2222222222":"EXPIRED","pt-3333333333":"started"}}"#
+        let parsed = Deck.parseStatesResponse(Data(body.utf8))
+        #expect(parsed == ["pt-1111111111": .expired, "pt-2222222222": .expired, "pt-3333333333": .started])
+        var states = Deck.States(started: ["pt-2222222222"], hidden: ["pt-4444444444"])
+        var remote = parsed
+        remote["pt-4444444444"] = .expired
+        let changed = states.merge(remote)
+        #expect(changed)
+        #expect(states.expired == ["pt-1111111111"], "started and hidden stay as they were")
+        #expect(states.started == ["pt-2222222222", "pt-3333333333"])
+        #expect(states.hidden == ["pt-4444444444"])
+        let again = states.merge(parsed)
+        #expect(!again)
+        // Started anywhere later still wins.
+        let started = states.start("pt-1111111111")
+        #expect(started)
+        #expect(states.expired.isEmpty)
+    }
+
     @Test("as many states are kept as the plugin returns: 500")
     func keepsFiveHundredStates() {
         #expect(Deck.statesLimit == 500)
@@ -940,6 +1006,43 @@ struct ProactiveDeckCardsTests {
         let relaunched = ProactiveDeckStore(defaults: defaults)
         #expect(relaunched.rowsInput([], scope: "account|otto") == store.rowsInput([], scope: "account|otto"))
         #expect(relaunched.states(scope: "account|otto").started == ["pt-3333333333", "pt-1111111111"])
+    }
+
+    @Test("a Hide is held for Undo: taken back it never reaches the plugin; released, it goes out")
+    @MainActor func storeHoldsHideForUndo() {
+        let defaults = Self.freshDefaults()
+        let store = ProactiveDeckStore(defaults: defaults)
+        let client = FakeGatewayClient()
+        client.onRest { _, _ in throw URLError(.notConnectedToInternet) }
+        let scope = "account|otto"
+
+        store.holdHide("pt-1111111111", scope: scope, client: client, profile: "otto") {}
+        var rows = store.rowsInput([], scope: scope)
+        #expect(rows.hiddenIds == ["pt-1111111111"])
+        #expect(rows.undoId == "pt-1111111111")
+        #expect(store.waiting(scope: scope).isEmpty, "nothing told to the plugin during the Undo window")
+
+        // Undo: the card is back and the plugin never hears of it.
+        #expect(store.undoHeldHide("pt-1111111111", scope: scope))
+        rows = store.rowsInput([], scope: scope)
+        #expect(rows.hiddenIds.isEmpty && rows.undoId == nil)
+        #expect(store.waiting(scope: scope).isEmpty)
+        #expect(!store.undoHeldHide("pt-1111111111", scope: scope), "only once")
+
+        // A second Hide sends the one before it at once: only the newest can be taken back.
+        store.holdHide("pt-1111111111", scope: scope, client: client, profile: "otto") {}
+        store.holdHide("pt-2222222222", scope: scope, client: client, profile: "otto") {}
+        #expect(store.waiting(scope: scope).map(\.stored) == ["hide:pt-1111111111"])
+        #expect(store.rowsInput([], scope: scope).undoId == "pt-2222222222")
+        #expect(!store.undoHeldHide("pt-1111111111", scope: scope))
+
+        // The chat closing (or the app leaving) sends what is held.
+        store.releaseHeldHides()
+        #expect(store.waiting(scope: scope).map(\.stored) == ["hide:pt-1111111111", "hide:pt-2222222222"])
+        rows = store.rowsInput([], scope: scope)
+        #expect(rows.hiddenIds == ["pt-1111111111", "pt-2222222222"])
+        #expect(rows.undoId == nil)
+        #expect(!store.undoHeldHide("pt-2222222222", scope: scope))
     }
 
     @Test("a Hide or Start the plugin did not hear waits and goes out later; one it refused for good is dropped")

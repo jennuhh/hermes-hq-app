@@ -6,6 +6,10 @@ import UIKit
 nonisolated struct ProactiveDeckRowsInput: Sendable, Equatable {
     var startedIds: Set<String> = []
     var hiddenIds: Set<String> = []
+    /// [deck-expired] Lapsed on the plugin, nothing done to them: no Start.
+    var expiredIds: Set<String> = []
+    /// [deck-undo] The card whose Hide is still in its Undo window (hidden here, not yet told to the plugin).
+    var undoId: String? = nil
 }
 
 nonisolated struct ProactiveDeckRow: Sendable, Hashable {
@@ -14,9 +18,12 @@ nonisolated struct ProactiveDeckRow: Sendable, Hashable {
     var messageId: String
     var startedIds: Set<String>
     var hiddenIds: Set<String>
+    var expiredIds: Set<String> = []
+    /// [deck-undo] This deck's card whose Hide can still be taken back ("Hidden · Undo").
+    var undoId: String? = nil
 
     var pendingTasks: [ProactiveDeckCards.Task] {
-        deck.tasks.filter { !startedIds.contains($0.id) && !hiddenIds.contains($0.id) }
+        deck.tasks.filter { !startedIds.contains($0.id) && !hiddenIds.contains($0.id) && !expiredIds.contains($0.id) }
     }
 
     var startedTasks: [ProactiveDeckCards.Task] {
@@ -41,7 +48,9 @@ nonisolated extension PromptRows {
             rowId: id,
             messageId: message.id,
             startedIds: input.proactiveDecks.startedIds.intersection(cardIds),
-            hiddenIds: input.proactiveDecks.hiddenIds.intersection(cardIds)
+            hiddenIds: input.proactiveDecks.hiddenIds.intersection(cardIds),
+            expiredIds: input.proactiveDecks.expiredIds.intersection(cardIds),
+            undoId: input.proactiveDecks.undoId.flatMap { cardIds.contains($0) ? $0 : nil }
         )
         return row(id: id, messageId: message.id, kind: .proactiveDeck(card), scope: input.scope)
     }

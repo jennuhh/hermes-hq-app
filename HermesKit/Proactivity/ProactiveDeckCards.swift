@@ -46,6 +46,8 @@ nonisolated enum ProactiveDeckCards {
         case pending
         case started
         case hidden
+        /// [deck-expired] The plugin let the card lapse (its day passed, or a newer check-in replaced it): no Start.
+        case expired
     }
 
     struct Task: Hashable, Sendable {
@@ -358,17 +360,22 @@ nonisolated enum ProactiveDeckCards {
     struct States: Hashable, Sendable {
         private(set) var started: [String] = []
         private(set) var hidden: [String] = []
+        /// [deck-expired] Cards the plugin let lapse while still pending: drawn without Start.
+        private(set) var expired: [String] = []
 
-        init(started: [String] = [], hidden: [String] = []) {
+        init(started: [String] = [], hidden: [String] = [], expired: [String] = []) {
             for id in started { start(id) }
             for id in hidden { hide(id) }
+            for id in expired { expire(id) }
         }
 
         /// True when something changed.
         @discardableResult mutating func start(_ id: String) -> Bool {
             let wasHidden = hidden.firstIndex(of: id)
             if let wasHidden { hidden.remove(at: wasHidden) }
-            guard !started.contains(id) else { return wasHidden != nil }
+            let wasExpired = expired.firstIndex(of: id)
+            if let wasExpired { expired.remove(at: wasExpired) }
+            guard !started.contains(id) else { return wasHidden != nil || wasExpired != nil }
             started.append(id)
             if started.count > statesLimit { started.removeFirst(started.count - statesLimit) }
             return true
@@ -382,6 +389,21 @@ nonisolated enum ProactiveDeckCards {
             return true
         }
 
+        /// [deck-undo] A Hide taken back inside its Undo window (it never reached the plugin). True when it was hidden.
+        @discardableResult mutating func unhide(_ id: String) -> Bool {
+            guard let at = hidden.firstIndex(of: id) else { return false }
+            hidden.remove(at: at)
+            return true
+        }
+
+        /// True when something changed. Only a card nothing was done to lapses: started and hidden stay as they are.
+        @discardableResult mutating func expire(_ id: String) -> Bool {
+            guard !started.contains(id), !hidden.contains(id), !expired.contains(id) else { return false }
+            expired.append(id)
+            if expired.count > statesLimit { expired.removeFirst(expired.count - statesLimit) }
+            return true
+        }
+
         /// The plugin's record merged in, in a fixed order (ids sorted) so two devices end the same. True when
         /// something changed. `pending` changes nothing: what was done here and not yet told to the plugin stays.
         @discardableResult mutating func merge(_ remote: [String: CardStatus]) -> Bool {
@@ -390,6 +412,7 @@ nonisolated enum ProactiveDeckCards {
                 switch remote[id] {
                 case .started?: if start(id) { changed = true }
                 case .hidden?: if hide(id) { changed = true }
+                case .expired?: if expire(id) { changed = true }
                 default: break
                 }
             }
