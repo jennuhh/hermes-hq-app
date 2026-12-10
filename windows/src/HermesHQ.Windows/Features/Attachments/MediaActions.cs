@@ -22,8 +22,11 @@ internal static class MediaActions
     public static async Task<BitmapImage> BitmapAsync(string path, int decodeWidth)
     {
         if (string.IsNullOrEmpty(path)) throw new FileNotFoundException("Empty image path.");
-        await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: true);
-        using var stream = fs.AsRandomAccessStream();
+        using var mem = new MemoryStream();
+        await using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: true))
+            await fs.CopyToAsync(mem);
+        mem.Position = 0;
+        using var stream = mem.AsRandomAccessStream();
         var bitmap = new BitmapImage();
         if (decodeWidth > 0) bitmap.DecodePixelWidth = decodeWidth;
         await bitmap.SetSourceAsync(stream);

@@ -239,7 +239,12 @@ internal sealed class ChatAttachments
     }
 
     /// Defers modal pickers and camera UI until the MenuFlyout popup has finished dismissing.
-    private void Defer(Action action) => _ui.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => action());
+    private void Defer(Action action) => _ui.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+    {
+        if (_closed || AppShutdown.Stopping) return;
+        try { action(); }
+        catch (Exception e) { AppLog.Error("attachments", e); }
+    });
 
     /// Paste Image, present only when the clipboard holds a picture.
     private IEnumerable<MenuFlyoutItemBase> PasteItems()
@@ -271,26 +276,34 @@ internal sealed class ChatAttachments
 
     private async Task PickPhotosAsync()
     {
-        if (!CanAttach || App.Window is not { } window) return;
-        var picker = new FileOpenPicker(window.AppWindow.Id)
+        if (_closed || AppShutdown.Stopping || !CanAttach || App.Window is not { } window) return;
+        try
         {
-            ViewMode = PickerViewMode.Thumbnail,
-            SuggestedStartLocation = PickerLocationId.PicturesLibrary,
-        };
-        foreach (var ext in MediaKinds.ImageExtensions.Concat(MediaKinds.VideoExtensions)) picker.FileTypeFilter.Add("." + ext);
-        await PickAsync(picker, PickSource.Photo);
+            var picker = new FileOpenPicker(window.AppWindow.Id)
+            {
+                ViewMode = PickerViewMode.Thumbnail,
+                SuggestedStartLocation = PickerLocationId.PicturesLibrary,
+            };
+            foreach (var ext in MediaKinds.ImageExtensions.Concat(MediaKinds.VideoExtensions)) picker.FileTypeFilter.Add("." + ext);
+            await PickAsync(picker, PickSource.Photo);
+        }
+        catch (Exception e) { AppLog.Error("attachments", e); }
     }
 
     private async Task PickFilesAsync()
     {
-        if (!CanAttach || App.Window is not { } window) return;
-        var picker = new FileOpenPicker(window.AppWindow.Id)
+        if (_closed || AppShutdown.Stopping || !CanAttach || App.Window is not { } window) return;
+        try
         {
-            ViewMode = PickerViewMode.List,
-            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
-        };
-        picker.FileTypeFilter.Add("*");
-        await PickAsync(picker, PickSource.File);
+            var picker = new FileOpenPicker(window.AppWindow.Id)
+            {
+                ViewMode = PickerViewMode.List,
+                SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+            };
+            picker.FileTypeFilter.Add("*");
+            await PickAsync(picker, PickSource.File);
+        }
+        catch (Exception e) { AppLog.Error("attachments", e); }
     }
 
     private async Task PickAsync(FileOpenPicker picker, PickSource source)
@@ -442,15 +455,20 @@ internal sealed class ChatAttachments
 
     private async Task AddAsync(IReadOnlyList<PickedItem> picks, bool dropped = false)
     {
-        if (picks.Count == 0) { if (dropped) await LimitAlert(); return; }
-        var problems = await _center.AddPicksAsync(Scope, Profile, picks);
-        _ui.TryEnqueue(Refresh);
-        var first = problems.FirstOrDefault() ?? (dropped ? new AttachmentPrepareException(AttachmentPrepareException.Reason.LimitReached).Message : null);
-        if (first != null)
+        if (_closed || AppShutdown.Stopping) return;
+        try
         {
-            AppLog.Note("attachments", $"{problems.Count} item(s) couldn't attach");
-            _ui.TryEnqueue(() => _ = MediaActions.AlertAsync(_ctx.Page.XamlRoot, "Couldn’t Attach", first));
+            if (picks.Count == 0) { if (dropped) await LimitAlert(); return; }
+            var problems = await _center.AddPicksAsync(Scope, Profile, picks);
+            _ui.TryEnqueue(() => { if (!_closed && !AppShutdown.Stopping) Refresh(); });
+            var first = problems.FirstOrDefault() ?? (dropped ? new AttachmentPrepareException(AttachmentPrepareException.Reason.LimitReached).Message : null);
+            if (first != null)
+            {
+                AppLog.Note("attachments", $"{problems.Count} item(s) couldn't attach");
+                _ui.TryEnqueue(() => { if (!_closed && !AppShutdown.Stopping) _ = MediaActions.AlertAsync(_ctx.Page.XamlRoot, "Couldn’t Attach", first); });
+            }
         }
+        catch (Exception e) { AppLog.Error("attachments", e); }
     }
 
     private Task LimitAlert() => MediaActions.AlertAsync(_ctx.Page.XamlRoot, "Couldn’t Attach",
