@@ -701,8 +701,12 @@ public sealed class Transcript
         }
     }
 
-    public void SetReactions(string id, IReadOnlyList<Hermes.Core.Transcripts.MessageReaction> reactions) =>
-        Update(id, m => m with { Reactions = reactions });
+    public void SetReactions(string id, IReadOnlyList<Hermes.Core.Transcripts.MessageReaction> reactions, long? reactionRow = null) =>
+        Update(id, m => m with
+        {
+            Reactions = reactions,
+            ReactionRow = reactionRow is { } row && row > 0 && row != m.RowId ? row : m.ReactionRow,
+        });
     // ------------------------------------------------------------------ [composer] steers and local rows
 
     /// Rows the composer adds that are never stored (slash output): kept across history reads.

@@ -303,6 +303,7 @@ public static class HistoryFold
 
         IReadOnlyList<MessageReaction> turnReactions = [];
         long? turnWordsRow = null;
+        long? turnMineReactionRow = null;
 
         void NoteTurnTime(DateTimeOffset? at)
         {
@@ -316,10 +317,11 @@ public static class HistoryFold
                 DateTimeOffset? latest = turnTime is { } first && turnLatestTime is { } end && (end - first).TotalSeconds > 0.5
                     ? (DateTimeOffset?)end : null;
                 output.Add(new ChatMessage(turnId!, Role.Assistant, SealTools(turn), turnTime, turnRow,
-                    Reactions: turnReactions.Count > 0 ? turnReactions : null, ReactionRow: turnWordsRow,
+                    Reactions: turnReactions.Count > 0 ? turnReactions : null, ReactionRow: turnMineReactionRow ?? turnWordsRow,
                     LatestTimestamp: latest));
             }
-            turn = null; turnId = null; turnRow = null; turnTime = null; turnLatestTime = null; turnReactions = []; turnWordsRow = null;
+            turn = null; turnId = null; turnRow = null; turnTime = null; turnLatestTime = null;
+            turnReactions = []; turnWordsRow = null; turnMineReactionRow = null;
         }
 
         var index = 0;
@@ -432,7 +434,9 @@ public static class HistoryFold
                     if (Reasoning(r) is { } reasoning) turn.Add(new ReasoningPart(reasoning));
                     var answer = RowText(r);
                     if (answer.Length > 0) { turn.AddRange(AttachmentHydration.ReplyParts(answer)); turnWordsRow = rowId ?? turnWordsRow; }
-                    turnReactions = MessageReactions.Merge(turnReactions, MessageReactions.FromRow(r));
+                    var rowReactions = MessageReactions.FromRow(r);
+                    turnReactions = MessageReactions.Merge(turnReactions, rowReactions);
+                    if (rowId != null && rowReactions.Any(x => x.IsMine)) turnMineReactionRow = rowId;
                     var calls = r.Arr("tool_calls") ?? [];
                     for (var c = 0; c < calls.Count; c++)
                     {

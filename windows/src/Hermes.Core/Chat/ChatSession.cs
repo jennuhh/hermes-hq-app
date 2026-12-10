@@ -26,6 +26,9 @@ public sealed partial class ChatSession : IAsyncDisposable
     private int _turnGeneration;
     private bool _stopTerminalPending;
     private readonly List<TaskCompletionSource<bool>> _stopTerminalWaiters = [];
+    private bool? _reactionsMirrored;
+
+    public bool ReactionsMissing { get; private set; }
 
     public string Profile { get; }
     public string StoredId { get; private set; }
@@ -196,7 +199,14 @@ public sealed partial class ChatSession : IAsyncDisposable
         _openedId = storedId;
         client.Rpc.Event += OnEvent;
         client.Rpc.Reconnected += OnReconnected;
+        ChatDisplaySettings.Changed += OnDisplaySettingsChanged;
         Changed += ReportRunning;   // [WIN-OWN-TURN-ROWS] first, so RunningChanged comes before the screen's redraw
+    }
+
+    private void OnDisplaySettingsChanged()
+    {
+        if (!_closed && _runtimeId != null && ChatDisplaySettings.ReactionsTouched)
+            _ = MirrorReactionsSwitchAsync();
     }
 
     public IReadOnlyList<ChatMessage> Messages { get { lock (_lock) return [.. _t.Messages]; } }
@@ -394,6 +404,7 @@ public sealed partial class ChatSession : IAsyncDisposable
             ApplyQueueHeld(res);
             Changed?.Invoke();
             RuntimeBound?.Invoke(_runtimeId);
+            _ = MirrorReactionsSwitchAsync();
             if (res.Obj("info") is { } info)
             {
                 Cwd = info.Str("cwd") ?? Cwd;
@@ -809,6 +820,19 @@ public sealed partial class ChatSession : IAsyncDisposable
         return Title;
     }
 
+    /// The message can take a Tapback from you now: Message Reactions is on, the gateway supports `message.react`,
+    /// the message is stored (or the newest of its role, which the gateway resolves via `newest_role`), and settled.
+    public bool CanReact(string messageId)
+    {
+        if (!ChatDisplaySettings.Reactions || ReactionsMissing) return false;
+        lock (_lock)
+        {
+            var m = _t.Messages.LastOrDefault(x => x.Id == messageId);
+            if (m == null || m.Role == Role.System || m.IsStreaming || m.IsPending || m.Error != null) return false;
+            return (m.ReactionRow ?? m.RowId) != null || _t.Messages.LastOrDefault(x => x.Role == m.Role)?.Id == messageId;
+        }
+    }
+
     /// Your Tapback (`message.react`): `emoji` replaces your previous one; your current one (or null) removes it.
     /// Drawn at once; the gateway's list wins when it answers; a refusal puts the old list back.
     public async Task ReactAsync(string messageId, string? emoji, CancellationToken ct = default)
@@ -819,23 +843,60 @@ public sealed partial class ChatSession : IAsyncDisposable
         var before = m.Reactions ?? [];
         var mine = before.FirstOrDefault(r => r.IsMine)?.Emoji;
         var sent = emoji == mine ? null : emoji;
-        lock (_lock) _t.SetReactions(messageId, Hermes.Core.Transcripts.MessageReactions.Applying(before, sent));
+        var optimistic = Hermes.Core.Transcripts.MessageReactions.Applying(before, sent);
+        lock (_lock) _t.SetReactions(messageId, optimistic);
         Changed?.Invoke();
+        _ = MirrorReactionsSwitchAsync();
         try
         {
             var p = new JsonObject { ["emoji"] = sent, ["author"] = "user" };
             if ((m.ReactionRow ?? m.RowId) is { } row) p["row_id"] = row;
             else p["newest_role"] = m.Role == Role.User ? "user" : "assistant";
-            var answer = await CallAsync("message.react", p, TimeSpan.FromSeconds(10), ct);
-            lock (_lock) _t.SetReactions(messageId, Hermes.Core.Transcripts.MessageReactions.Decode(answer.Get("reactions")));
+            var answer = await CallAsync("message.react", p, TimeSpan.FromSeconds(10), SessionNeed.ResumeFirst, ct);
+            var resolvedRow = answer.Int("row_id") is { } r and > 0 ? r : (long?)null;
+            var finalReactions = answer.Get("reactions") is JsonArray
+                ? Hermes.Core.Transcripts.MessageReactions.Decode(answer.Get("reactions"))
+                : optimistic;
+            lock (_lock) _t.SetReactions(messageId, finalReactions, resolvedRow);
         }
-        catch (GatewayException)
+        catch (GatewayException e)
+        {
+            if (e.RpcCode == -32601) ReactionsMissing = true;
+            lock (_lock) _t.SetReactions(messageId, before);
+            Changed?.Invoke();
+            throw;
+        }
+        catch
         {
             lock (_lock) _t.SetReactions(messageId, before);
             Changed?.Invoke();
             throw;
         }
         Changed?.Invoke();
+    }
+
+    /// Writes the Message Reactions switch to this chat's bot (`display.message_reactions`), once per bot and value,
+    /// only after the user has toggled the setting.
+    public async Task MirrorReactionsSwitchAsync(CancellationToken ct = default)
+    {
+        if (_closed || !ChatDisplaySettings.ReactionsTouched || _runtimeId == null) return;
+        var on = ChatDisplaySettings.Reactions;
+        var bot = $"{_client.AccountId}|{Profile}";
+        if (_reactionsMirrored == on || ChatDisplaySettings.ReactionsWritten(bot) == on) return;
+        _reactionsMirrored = on;
+        try
+        {
+            await CallAsync("config.set", new JsonObject
+            {
+                ["key"] = ChatDisplaySettings.ReactionsConfigKey,
+                ["value"] = on ? "true" : "false",
+            }, TimeSpan.FromSeconds(10), SessionNeed.Required, ct);
+            ChatDisplaySettings.NoteReactionsWritten(bot, on);
+        }
+        catch
+        {
+            if (_reactionsMirrored == on) _reactionsMirrored = null;
+        }
     }
 
     private async Task RefreshQuietly()
@@ -967,6 +1028,7 @@ public sealed partial class ChatSession : IAsyncDisposable
         EndExternalWork("screen off");   // [WIN-EXTERNAL-TURN] off screen nothing reads the rows
         _client.Rpc.Event -= OnEvent;
         _client.Rpc.Reconnected -= OnReconnected;
+        ChatDisplaySettings.Changed -= OnDisplaySettingsChanged;
         return ValueTask.CompletedTask;
     }
 }

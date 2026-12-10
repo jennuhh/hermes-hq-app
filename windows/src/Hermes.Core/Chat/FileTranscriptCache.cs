@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Hermes.Core.Attachments;
 using Hermes.Core.Model;
+using Hermes.Core.Transcripts;
 
 namespace Hermes.Core.Chat;
 
@@ -14,7 +15,15 @@ public sealed class FileTranscriptCache(string root) : ITranscriptCache
     private const int KeepMessages = 40, MaxEntryBytes = 256 * 1024, MaxEntries = 64;
     private readonly object _lock = new();
 
-    private sealed record Dto(string Id, Role Role, List<PartDto> Parts, DateTimeOffset? Timestamp, long? RowId, bool Interrupted);
+    private sealed record Dto(
+        string Id,
+        Role Role,
+        List<PartDto> Parts,
+        DateTimeOffset? Timestamp,
+        long? RowId,
+        bool Interrupted,
+        List<MessageReaction>? Reactions = null,
+        long? ReactionRow = null);
     private sealed record PartDto(string Kind, string? Text, ToolCall? Tool);
 
     public IReadOnlyList<ChatMessage>? Read(string account, string profile, string storedId)
@@ -150,7 +159,7 @@ public sealed class FileTranscriptCache(string root) : ITranscriptCache
         AttachmentPart a => new PartDto(AttachmentCodec.AttachmentKindName, AttachmentCodec.Encode(a), null),
         GeneratedImagePart g => new PartDto(AttachmentCodec.GeneratedKindName, AttachmentCodec.Encode(g), null),
         _ => new PartDto("text", "", null),
-    })], m.Timestamp, m.RowId, m.Interrupted);
+    })], m.Timestamp, m.RowId, m.Interrupted, m.Reactions is { Count: > 0 } ? [.. m.Reactions] : null, m.ReactionRow);
 
     private static ChatMessage FromDto(Dto d) => new(d.Id, d.Role, [.. d.Parts.Select<PartDto, ChatPart>(p => p.Kind switch
     {
@@ -159,5 +168,5 @@ public sealed class FileTranscriptCache(string root) : ITranscriptCache
         AttachmentCodec.AttachmentKindName or AttachmentCodec.GeneratedKindName =>
             AttachmentCodec.Decode(p.Kind, p.Text) ?? new TextPart(""),
         _ => new TextPart(p.Text ?? ""),
-    })], d.Timestamp, d.RowId, Interrupted: d.Interrupted);
+    })], d.Timestamp, d.RowId, Reactions: d.Reactions is { Count: > 0 } ? d.Reactions : null, ReactionRow: d.ReactionRow, Interrupted: d.Interrupted);
 }

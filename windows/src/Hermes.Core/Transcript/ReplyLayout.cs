@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Hermes.Core.Model;
 
 namespace Hermes.Core.Transcripts;
@@ -60,6 +61,9 @@ public static class ChatDisplaySettings
     public const string AfterReplyKey = "hq.chat.toolCallsAfterReply";
     public const string FewerTimestampsKey = "hq.chat.fewerTimestamps";
     public const string ReactionsKey = "hqn.reactions";
+    public const string ReactionsTouchedKey = "hqn.reactions.touched";
+    public const string ReactionsWrittenKey = "hqn.reactions.written";
+    public const string ReactionsConfigKey = "display.message_reactions";
 
     public static IPreferences? Store { get; set; }
     public static event Action? Changed;
@@ -87,7 +91,43 @@ public static class ChatDisplaySettings
     public static bool Reactions
     {
         get => Store?.Get(ReactionsKey) == "true";
-        set { Store?.Set(ReactionsKey, value ? "true" : null); Changed?.Invoke(); }
+        set
+        {
+            Store?.Set(ReactionsKey, value ? "true" : null);
+            Store?.Set(ReactionsTouchedKey, "true");
+            Changed?.Invoke();
+        }
+    }
+
+    public static bool ReactionsTouched => Store?.Get(ReactionsTouchedKey) == "true";
+
+    public static bool? ReactionsWritten(string bot)
+    {
+        var raw = Store?.Get(ReactionsWrittenKey);
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        try
+        {
+            if (JsonNode.Parse(raw) is JsonObject map && map[bot] is JsonValue v && v.TryGetValue(out bool b))
+                return b;
+        }
+        catch { }
+        return null;
+    }
+
+    public static void NoteReactionsWritten(string bot, bool on)
+    {
+        if (Store == null) return;
+        JsonObject map;
+        try
+        {
+            map = JsonNode.Parse(Store.Get(ReactionsWrittenKey) ?? "") as JsonObject ?? [];
+        }
+        catch
+        {
+            map = [];
+        }
+        map[bot] = on;
+        Store.Set(ReactionsWrittenKey, map.ToJsonString());
     }
 
     /// After Reply applies only outside In Header.
