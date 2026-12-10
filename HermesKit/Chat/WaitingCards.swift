@@ -24,9 +24,9 @@ nonisolated enum WaitingCards {
             guard case .tool(let call) = part else { continue }
             switch call.name {
             case DraftCards.tool:
-                guard let draft = DraftCards.draft(call) else { continue }
-                if drafts == nil { drafts = DraftCards.answers(later) }
-                if drafts?[draft.id] == nil { return "Draft waiting for you" }
+                guard DraftCards.draft(call) != nil else { continue }
+                if drafts == nil { drafts = DraftCards.answersByRow([reply] + later) }
+                if drafts?[DraftCards.rowId(messageId: reply.id, callId: call.id)] == nil { return "Draft waiting for you" }
             case AskCards.tool:
                 guard let ask = AskCards.parse(call) else { continue }
                 if asks == nil { asks = AskCards.answers(later) }

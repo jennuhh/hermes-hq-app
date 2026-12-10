@@ -315,7 +315,8 @@ struct PromptUITests {
         #expect(staleCard.staleUnanswered && !staleCard.answerable && staleCard.folded && staleCard.isQuietFolded)
         let staleLayout = PromptLayout.settled(staleCard, gap: 6, width: 402, category: .large)
         guard case .prompt(let sl) = staleLayout.content else { Issue.record("stale layout"); return }
-        #expect(sl.cardFrame == nil && sl.accessibility.contains("Question skipped"))
+        // [questions] Nobody skipped it, the bot stopped waiting: "No answer" (clarify-4).
+        #expect(sl.cardFrame == nil && sl.accessibility.contains("No answer"))
 
         // Adjacent late answer fills the card and suppresses the redundant user echo bubble.
         let key = ClarifyLate.key(["Proceed?"])
