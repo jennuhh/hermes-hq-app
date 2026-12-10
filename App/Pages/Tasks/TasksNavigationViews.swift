@@ -201,7 +201,7 @@ struct TasksSmartGridView: View {
     private func tileBody(_ tile: TasksSmartTileModel) -> some View {
         let radius = EditorialCard.Tier.card.radius
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        return VStack(alignment: .leading, spacing: dp(9)) {
+        return VStack(alignment: .leading, spacing: dp(10)) {
             HStack(alignment: .center) {
                 EditorialIconWell(symbol: tile.symbol, color: tile.uiTint, side: dp(28))
                 Spacer(minLength: 6)
@@ -219,13 +219,13 @@ struct TasksSmartGridView: View {
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Circle()
-                    .fill(Color(uiColor: EditorialCard.readableWellGlyph(tile.uiTint)).opacity(0.85))
+                    .fill(Color(uiColor: EditorialCard.readableWellGlyph(tile.uiTint)).opacity(0.8))
                     .frame(width: dp(5.5), height: dp(5.5))
                     .accessibilityHidden(true)
             }
         }
         .padding(.horizontal, dp(12))
-        .padding(.vertical, dp(11))
+        .padding(.vertical, dp(12))
         .frame(maxWidth: .infinity, alignment: .leading)
         .hqEditorialCard(.card, softOverBackdrop: true)
         .contentShape(shape)

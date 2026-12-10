@@ -43,7 +43,7 @@ import UIKit
         let desktop = ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) { $0.state.desktopLook }
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
         guard !desktop, !high, traits.userInterfaceStyle == .dark else { return .clear }
-        return UIColor(white: 1, alpha: 0.065)
+        return UIColor(white: 1, alpha: 0.06)
     }
 
     /// Recessed inner well fill: steps slightly deeper toward `page` in dark mode (staying in the skin's exact hue)
