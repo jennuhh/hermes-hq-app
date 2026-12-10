@@ -57,8 +57,8 @@ public sealed class SidebarRoom(GroupRowModel room, BotBlock block, string? sect
     public static string AutomationId(GroupRowModel room) => "sidebar.room." + room.Id;
 }
 
-/// [chats-under] One of a bot's own chats under its row.
-public sealed class SidebarChat(SessionSummary chat, string bot, bool last, bool first = false, bool showsPin = false, Bot? botModel = null) : SidebarItem
+/// [chats-under] One of a bot's own chats under its row (or a dedicated task chat in the Tasks group).
+public sealed class SidebarChat(SessionSummary chat, string bot, bool last, bool first = false, bool showsPin = false, Bot? botModel = null, bool isTaskChat = false) : SidebarItem
 {
     public SessionSummary Chat { get; } = chat;
     public string Bot { get; } = bot;
@@ -66,6 +66,7 @@ public sealed class SidebarChat(SessionSummary chat, string bot, bool last, bool
     public bool First { get; } = first;
     public bool ShowsPin { get; } = showsPin;
     public Bot? BotModel { get; } = botModel;
+    public bool IsTaskChat { get; } = isTaskChat;
 }
 
 /// "N more ›": the rest of the bot's chats, in Sessions with its chip picked.
@@ -425,18 +426,33 @@ public static class SidebarRowView
         g.ColumnDefinitions.Add(new ColumnDefinition());
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var tint = BotChatsLineView.BotTintColor(c.BotModel, c.Bot);
-        var line = new BotChatsLineView(
-            first: c.First,
-            last: c.Last,
-            more: false,
-            style: style,
-            status: BotChatsLineView.StatusOf(c.Chat),
-            tint: tint,
-            lineX: 5,
-            reach: 10.5);
-        BindConnectorEmphasis(row, line);
-        g.Children.Add(line);
+        if (c.IsTaskChat)
+        {
+            g.Children.Add(new FontIcon
+            {
+                Glyph = "\uE9D5",
+                FontSize = 13,
+                Foreground = Res("AccentTextFillColorPrimaryBrush"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false,
+            });
+        }
+        else
+        {
+            var tint = BotChatsLineView.BotTintColor(c.BotModel, c.Bot);
+            var line = new BotChatsLineView(
+                first: c.First,
+                last: c.Last,
+                more: false,
+                style: style,
+                status: BotChatsLineView.StatusOf(c.Chat),
+                tint: tint,
+                lineX: 5,
+                reach: 10.5);
+            BindConnectorEmphasis(row, line);
+            g.Children.Add(line);
+        }
 
         var title = new TextBlock
         {

@@ -605,15 +605,8 @@ internal sealed class TaskPane : UserControl
             _page.ShowNotice($"Turned “{created.Title}” into a task");
     }
 
-    private void AnswerChoice(TodoTask task, string choice)
-    {
-        if (task.Chat is { } chat)
-        {
-            Navigator.Go(new ChatDestination(chat.Profile, chat.SessionId, TaskChatLinks.SessionTitle(task), choice));
-            return;
-        }
-        OpenTaskChat(task, choice);
-    }
+    private void AnswerChoice(TodoTask task, string choice) =>
+        _ = TaskChatRouter.OpenTaskChatAsync(task, _store, directDraft: choice, root: XamlRoot);
 
     // ------------------------------------------------------------------ Remote document preview, Share, Save As (`c1502804b`)
 
@@ -727,23 +720,8 @@ internal sealed class TaskPane : UserControl
         }
     }
 
-    private void OpenTaskChat(TodoTask task, string? note = null)
-    {
-        if (task.Chat is { } chat)
-        {
-            var draft = note != null ? TaskChatLinks.OutgoingTaskPrompt(task, note) : "";
-            Navigator.Go(new ChatDestination(chat.Profile, chat.SessionId, TaskChatLinks.SessionTitle(task), draft));
-            return;
-        }
-        var profile = task.Helper ?? "default";
-        var bot = PageKit.Bots.FirstOrDefault(b => b.Name == profile) ?? PageKit.Bots.FirstOrDefault();
-        if (bot == null) return;
-        var prompt = TaskChatLinks.OutgoingTaskPrompt(task, note);
-        if (bot.Canonical?.OpenId is { Length: > 0 } cid)
-            Navigator.Go(new ChatDestination(bot.Name, cid, TaskChatLinks.SessionTitle(task), prompt));
-        else
-            Navigator.Go(new BotChatDestination(bot));
-    }
+    private void OpenTaskChat(TodoTask task, string? note = null) =>
+        _ = TaskChatRouter.OpenTaskChatAsync(task, _store, note: note, root: XamlRoot);
 
     /// Opens the Task Page in a WebView2 window (`ArtifactFileWindow.ShowPage` + `ArtifactHtmlView`) instead of stripping HTML.
     private async Task OpenTaskPageAsync(TodoTask task)

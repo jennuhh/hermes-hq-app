@@ -1797,7 +1797,8 @@ public sealed partial class TasksPage : Page, IKeyRefreshing
         }
         _ = NewTodoDialog.PresentAsync(XamlRoot, store, _view.ListId, _view == TodoView.Today ? DateTimeOffset.Now : null, made =>
         {
-            if (made?.Helper is { } helper && PageKit.Bots.FirstOrDefault(b => b.Name == helper) is { } bot) Navigator.Go(new BotChatDestination(bot));
+            if (made?.Helper != null)
+                _ = TaskChatRouter.OpenTaskChatAsync(made, store, root: XamlRoot);
         });
     }
 }

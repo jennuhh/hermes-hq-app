@@ -363,6 +363,14 @@ public sealed partial class ShellPage : Page
         var now = DateTimeOffset.UtcNow;
         var rail = Rail;
         var sessions = _hub.Sessions.LiveSummaries();
+        var accountId = _client?.AccountId ?? "";
+        var taskSessions = new List<SessionSummary>();
+        var regularSessions = new List<SessionSummary>(sessions.Count);
+        foreach (var s in sessions)
+        {
+            if (Features.Tasks.TaskChatRouter.IsTaskSession(accountId, s)) taskSessions.Add(s);
+            else regularSessions.Add(s);
+        }
         var allChoice = BotChatsChoice.Parse(store.Device.ChatsUnder.GetValueOrDefault("*")) ?? BotChatsChoice.Initial;
         // [groups] The rooms among the bots' blocks, as the Mac's sidebar and rail draw them (MacBotsRail.titledGroups):
         // filed in their user sections or Unassigned, else a Group Chats block; pinned ones with the pins.
@@ -391,7 +399,7 @@ public sealed partial class ShellPage : Page
                 items.Add(new SidebarBot(bot, store.MuteOf(bot.Id, now) != null, group.Block, group.Block == BotBlock.User ? group.SectionId : null));
                 if (rail || bot.Hidden) continue;
                 var choice = BotChatsChoice.Parse(store.Device.ChatsUnder.GetValueOrDefault(bot.Id)) ?? allChoice;
-                var (shown, more) = BotChatsUnder.Pick(sessions, bot.Id, choice);
+                var (shown, more) = BotChatsUnder.Pick(regularSessions, bot.Id, choice);
                 for (var i = 0; i < shown.Count; i++)
                     items.Add(new SidebarChat(
                         shown[i],
@@ -402,6 +410,29 @@ public sealed partial class ShellPage : Page
                         botModel: bot.Model));
                 if (shown.Count > 0 && more > 0)
                     items.Add(new SidebarMore(bot.Id, more, first: shown.Count == 0, botModel: bot.Model));
+            }
+        }
+        var visibleTasks = rail
+            ? []
+            : Hermes.Core.Tasks.TaskChatLinks.PickSidebarTaskChats(taskSessions, profile => store.Bot(profile)?.Hidden == true);
+        if (!rail && visibleTasks.Count > 0)
+        {
+            var tasksCollapsed = store.Device.Collapsed.Contains("tasks-chats");
+            items.Add(new SidebarHeader("Tasks", "tasks-chats", tasksCollapsed));
+            if (!tasksCollapsed)
+            {
+                for (var i = 0; i < visibleTasks.Count; i++)
+                {
+                    var s = visibleTasks[i];
+                    items.Add(new SidebarChat(
+                        s,
+                        s.Profile,
+                        last: i == visibleTasks.Count - 1,
+                        first: i == 0,
+                        showsPin: false,
+                        botModel: store.Bot(s.Profile)?.Model,
+                        isTaskChat: true));
+                }
             }
         }
         items.Add(new SidebarAction("New Bot", "", () => _ = _actions?.NewBotAsync()));
@@ -495,7 +526,7 @@ public sealed partial class ShellPage : Page
         SidebarHeader h => $"H|{h.Key}|{h.Title}|{(h.Collapsed ? '1' : '0')}|{h.SectionId}",
         SidebarBot b => BotRowSignature(b, rail),
         SidebarRoom r => $"R|{r.Room.Id}|{r.Room.Name}|{BotListRooms.Status(r.Room)}|{(r.Room.Unread ? '1' : '0')}|{(r.Room.Muted ? '1' : '0')}|{(r.Room.Hidden ? '1' : '0')}|{(int)BotListRooms.Mark(r.Room)}|{(int)r.Block}|{r.SectionId}",
-        SidebarChat c => $"C|{c.Chat.Profile}/{c.Chat.Id}|{c.Chat.Title}|{SessionRowWords.StatusWords(c.Chat.Status, c.Chat.Step) ?? ListTime.Format(c.Chat.LastActive)}|{(c.Chat.Unread ? '1' : '0')}|{(WorkingRing.ShowsChatRing(c.Chat, WorkingRing.IsOn) ? '1' : '0')}|{(c.Last ? '1' : '0')}|{(c.First ? '1' : '0')}|{(c.ShowsPin ? '1' : '0')}",
+        SidebarChat c => $"{(c.IsTaskChat ? 'T' : 'C')}|{c.Chat.Profile}/{c.Chat.Id}|{c.Chat.Title}|{SessionRowWords.StatusWords(c.Chat.Status, c.Chat.Step) ?? ListTime.Format(c.Chat.LastActive)}|{(c.Chat.Unread ? '1' : '0')}|{(WorkingRing.ShowsChatRing(c.Chat, WorkingRing.IsOn) ? '1' : '0')}|{(c.Last ? '1' : '0')}|{(c.First ? '1' : '0')}|{(c.ShowsPin ? '1' : '0')}",
         SidebarMore m => $"M|{m.Bot}|{m.Count}|{(m.First ? '1' : '0')}",
         SidebarPlace p => $"P|{p.Place.Id}|{p.Title}|{(p.IsTool ? '1' : '0')}|{p.Place.BadgeAccessibility?.Invoke() ?? p.Count}",
         SidebarAction a => $"A|{a.Title}|{a.Glyph}",
@@ -781,6 +812,11 @@ public sealed partial class ShellPage : Page
                 _actions.FillAddMenu(menu.Items);
                 break;
             case SidebarChat c:
+                if (c.IsTaskChat)
+                {
+                    menu.Items.Add(Item("Open Tasks", "\uE9D5", () => Navigator.Open("tasks")));
+                    menu.Items.Add(new MenuFlyoutSeparator());
+                }
                 FillChatMenu(menu.Items, c.Chat);
                 break;
             case SidebarPlace p:

@@ -1486,6 +1486,22 @@ public sealed partial class MessageView : ContentControl
             menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(react);
         }
+        if (owner != null && !m.IsStreaming && !m.IsPending && m.Error == null)
+        {
+            var continueTaskItem = new MenuFlyoutItem
+            {
+                Text = "Continue in Task Chat",
+                Icon = new FontIcon { Glyph = "\uE9D5" },
+            };
+            continueTaskItem.Click += (_, _) =>
+            {
+                var readable = ReadableText.Of(m.Text);
+                var firstLine = readable.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "Task";
+                var shortTitle = firstLine.Length > 48 ? firstLine[..47].TrimEnd() + "…" : firstLine;
+                _ = HermesHQ.Features.Tasks.TaskChatRouter.ContinueInTaskChatAsync(owner.Session.Profile, shortTitle, readable, XamlRoot);
+            };
+            menu.Items.Add(continueTaskItem);
+        }
         return menu;
     }
 

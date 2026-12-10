@@ -131,6 +131,7 @@ public static partial class AppState
         Features.Composer.ComposerServices.SignedOut(key);
         Features.Browser.BrowserFeature.SignedOut(key);
         Features.Briefs.BriefsFeature.SignedOut(key);
+        Features.Tasks.TaskChatRouter.SignedOut(key);
         LostSends.Purge(key);                    // [WIN-LOST-SEND-MARKER] the rows' "Not Delivered:" words
     }
 }

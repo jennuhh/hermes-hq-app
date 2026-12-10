@@ -611,22 +611,8 @@ internal sealed class GoalDetailPane : UserControl
         return grid;
     }
 
-    private void OpenGoalChat(Goal goal, string? prompt = null)
-    {
-        if (goal.Chat is { } chat)
-        {
-            Navigator.Go(new ChatDestination(chat.Profile, chat.SessionId, TaskChatLinks.GoalSessionTitle(goal), prompt ?? ""));
-            return;
-        }
-        var planner = GoalBots.PickPlanner(goal, [.. PageKit.Bots.Select(b => b.Name)]);
-        var bot = PageKit.Bots.FirstOrDefault(b => b.Name == planner) ?? PageKit.Bots.FirstOrDefault();
-        if (bot == null) return;
-        var text = prompt ?? TaskChatLinks.OutgoingGoalPrompt(goal);
-        if (bot.Canonical?.OpenId is { Length: > 0 } cid)
-            Navigator.Go(new ChatDestination(bot.Name, cid, TaskChatLinks.GoalSessionTitle(goal), text));
-        else
-            Navigator.Go(new BotChatDestination(bot));
-    }
+    private void OpenGoalChat(Goal goal, string? prompt = null) =>
+        _ = TaskChatRouter.OpenGoalChatAsync(goal, _store, directDraft: prompt, root: XamlRoot);
 
     private void AskBotForSetupPlan(Goal goal) => OpenGoalChat(goal, GoalBots.PlanRequest(goal));
 
