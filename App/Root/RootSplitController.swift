@@ -57,8 +57,9 @@ final class RootSplitController: UIViewController {
     private(set) lazy var macWorkspaceBar = MacWorkspaceBar(split: self, tabs: tabs)
     /// [mac] Rounded, clipped card holding the list, detail, and inspector panes.
     /// [refine 2026-12-08] Its drop shadow and the host view that carried it are gone: the shadow spilled above the
-    /// card's top edge and fell away under the tab row, a dark fringe outside the rim. [mac-polish-1209] Owner, choice
-    /// B: it reads by its own tone alone, flush to the window's trailing and bottom edges with no outline.
+    /// card's top edge and fell away under the tab row, a dark fringe outside the rim. The card reads by its own
+    /// tone and one hairline (`MacGlassShell.canvasBorderColor`), inside the window's see-through lip
+    /// (`MacGlassShell.canvasInset`; owner after 1630: keep the lip).
     let macCanvas = UIView()
     /// [mac-settings-in-window] In-window Settings mode: swaps the sidebar to the Settings nav and `macCanvas` to
     /// the Settings detail stack, keeping the user's chats/tabs/inspector untouched underneath.
@@ -317,12 +318,8 @@ final class RootSplitController: UIViewController {
         macCanvas.traitOverrides[MacGlassCanvasTrait.self] = glass
         macCanvas.isOpaque = !glass
         macCanvas.backgroundColor = MacGlassShell.canvasSurfaceColor
-        // [mac-polish-1209] Owner, choice B: the canvas is flush to the window's trailing and bottom edges
-        // (`MacGlassShell.canvasInset`), so only the corner beside the sidebar and top bar stays round, and it has no
-        // outline.
-        macCanvas.layer.borderWidth = 0
-        macCanvas.layer.maskedCorners = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
-            ? [.layerMaxXMinYCorner] : [.layerMinXMinYCorner]
+        macCanvas.layer.borderWidth = HQShape.pixel(traitCollection.displayScale)
+        macCanvas.layer.borderColor = MacGlassShell.canvasBorderColor.resolvedColor(with: traitCollection).cgColor
         hairline.backgroundColor = dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.06)
         macBackdrop.refresh()
     }

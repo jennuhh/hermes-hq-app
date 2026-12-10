@@ -9,11 +9,10 @@ import UIKit
 /// chrome strips, and exact traffic-light geometry alignment.
 @MainActor
 enum MacGlassShell {
-    /// Inset between the content canvas and the window's trailing/bottom edges. [mac-polish-1209] Owner, choice B: 0.
-    /// The canvas runs flush to the window's right and bottom edges, with no 1 px outline and only its top-leading
-    /// corner rounded (`RootSplitController.restyleMacCanvas`), so it is not a window inside the window. The half-clear
-    /// canvas surface (glass option A) stays as it is. Both looks.
-    static let canvasInset: CGFloat = 0
+    /// Inset between the floating content canvas card and the window's trailing/bottom edges (app pts; ≈ 7.7 screen pts).
+    /// [mac-polish-1209] Owner, after build 1630: keep this lip. The canvas sits a little inside the see-through window
+    /// on every side; running it flush to the right and bottom edges (choice B, 1630) was undone.
+    static let canvasInset: CGFloat = MacIdiom.pt(10)
     /// Continuous corner radius of the floating content canvas card (app pts; ≈ 11.5 screen pts, concentric with macOS window corners).
     static let canvasCornerRadius: CGFloat = MacCanvas.cornerRadius
     /// Top safe-area inset inside `macCanvas` so navigation bars (which UIKit otherwise pins at y = 10 pt) breathe
@@ -319,6 +318,17 @@ enum MacGlassShell {
     nonisolated static let canvasPageBarVeilColor = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         return adjusted(canvasBaseColor.resolvedColor(with: traits), delta: dark ? 0.03 : -0.04).withAlphaComponent(0.92)
+    }
+
+    /// Crisp hairline seam separating the floating canvas card from the outer shell (Sand secondary border: 10% dark / 10% light).
+    nonisolated static let canvasBorderColor = UIColor { @Sendable traits in
+        let dark = traits.userInterfaceStyle == .dark
+        let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
+        if !set.isDefaultSkin {
+            let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+            return set.tokens(dark: dark, increaseContrast: high).strokeSecondary.uiColor
+        }
+        return dark ? UIColor(white: 245 / 255, alpha: 0.08) : UIColor(white: 28 / 255, alpha: 0.10)
     }
 
     nonisolated private static func adjusted(_ color: UIColor, delta: CGFloat) -> UIColor {

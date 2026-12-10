@@ -15,10 +15,8 @@ enum DesktopFrost {
     /// diffuses behind the bar while preserving the skin's chrome surface and crisp bottom hairline.
     static var barTintAlpha: CGFloat {
         #if targetEnvironment(macCatalyst)
-        // [mac-polish-1209] Owner, choice A: the bar is the page itself (`HQPalette.barSurface`, opaque): at 0.88 the
-        // material and the wallpaper behind the canvas still showed through it, 24,27,33 over the 22 page in dark
-        // (`ThemeResolver.neutralStrokes`).
-        if ThemeResolver.neutralStrokes { return 1 }
+        // [mac-polish-1209] Owner, after build 1630: the bar stays see-through (1630 made it opaque with choice A's grey
+        // lines; the owner wanted the frost back). Its colour is still A's neutral page (`HQPalette.barSurface`).
         return 0.55
         #else
         #if DEBUG
