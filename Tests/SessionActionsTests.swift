@@ -777,6 +777,31 @@ import Testing
         store.stop()
     }
 
+    @Test func branchOnSessionAuthorityUsesSessionMutateAndResolvesLogicalOwner() async throws {
+        BranchMutation.resetPending()
+        let gateway = Gateway([Self.srow("compressed-tip")])
+        gateway.client.setReady(["heartbeat": true, "replay_epoch": "e1", "session_authority": true])
+        gateway.client.on("session.resume") { _ in
+            ["session_id": "local-owner-a", "stored_session_id": "local-owner-a", "revision": 5, "execution_generation": 2]
+        }
+        gateway.client.on("session.mutate") { params in
+            ["session_id": params["session_id"] ?? "", "operation": "branch", "revision": 6,
+             "branched_session_id": "local-branch-a", "copied_messages": 4]
+        }
+        let store = await store(gateway)
+        let tip = try #require(summary(store, "compressed-tip"))
+        let branch = try await store.branch(tip)
+        #expect(branch == SessionBranch(storedId: "local-branch-a", profile: "ivy"))
+        #expect(gateway.client.calls("session.branch_stored").isEmpty)
+        let resume = try #require(gateway.client.calls("session.resume").last)
+        #expect(resume.params["session_id"]?.string == "compressed-tip" && resume.params["omit_messages"]?.bool == true && resume.params["profile"]?.string == "ivy")
+        let mutate = try #require(gateway.client.calls("session.mutate").last)
+        #expect(mutate.params["session_id"]?.string == "local-owner-a" && mutate.params["operation"]?.string == "branch")
+        #expect(mutate.params["expected_revision"]?.int == 5 && mutate.params["expected_generation"]?.int == 2)
+        #expect(mutate.params["payload"] == [:] && mutate.params["profile"]?.string == "ivy")
+        store.stop()
+    }
+
     @Test func readOnlyGatewayRefusesWrites() async throws {
         let gateway = Gateway([Self.srow("a")])
         let store = await store(gateway)

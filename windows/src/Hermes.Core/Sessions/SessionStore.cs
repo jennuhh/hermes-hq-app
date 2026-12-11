@@ -748,16 +748,29 @@ public sealed class SessionStore
         return id;
     }
 
-    /// Branch in New Chat: `session.branch_stored {cols:96, source:"desktop", profile, parent_session_id, cwd?}`.
+    /// Branch in New Chat: on the session authority, `session.mutate {operation:"branch"}`; on a legacy gateway,
+    /// `session.branch_stored {cols:96, source:"desktop", profile, parent_session_id, cwd?}`.
     public async Task<string> BranchAsync(SessionSummary s)
     {
         RefuseWhenReadOnly();
+        if (_gw.SessionAuthority)
+        {
+            var made = await Hermes.Core.Chat.BranchMutation.SendAsync(_gw, s.Id, s.Profile);
+            _ = RefreshAsync();
+            return made.StoredId;
+        }
         var p = new JsonObject { ["cols"] = 96, ["source"] = "desktop", ["profile"] = s.Profile, ["parent_session_id"] = s.Id };
         if (Row(s.Profile, s.Id)?.Cwd is { } cwd) p["cwd"] = cwd;
         JsonNode answer;
         try { answer = await _gw.CallAsync("session.branch_stored", p, TimeSpan.FromSeconds(60)); }
-        catch (GatewayException e) when (e.RpcCode == -32601)
+        catch (GatewayException e) when (Hermes.Core.Chat.BranchMutation.IsMissingMethod(e))
         {
+            if (_gw.SessionAuthority)
+            {
+                var made = await Hermes.Core.Chat.BranchMutation.SendAsync(_gw, s.Id, s.Profile);
+                _ = RefreshAsync();
+                return made.StoredId;
+            }
             throw new BotWriteException("", "This gateway can’t branch chats yet. Update Hermes on the computer running Hermes, then try again.");
         }
         _ = RefreshAsync();

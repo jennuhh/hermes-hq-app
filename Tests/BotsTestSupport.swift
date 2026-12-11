@@ -53,6 +53,8 @@ nonisolated final class BotsFakeGatewayClient: GatewayClient, @unchecked Sendabl
         for sink in sinks { sink.yield(newState) }
     }
 
+    func setReady(_ payload: JSONValue?) { lock.withLock { ready = payload } }
+
     var subscriberCount: Int { lock.withLock { eventSinks.count } }
 
     // GatewayClient

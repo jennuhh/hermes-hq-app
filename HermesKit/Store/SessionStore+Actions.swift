@@ -149,6 +149,7 @@ nonisolated enum SessionActionText {
     /// sign-in, when the failure is about one chat.
     static func reason(_ error: Error, owner: String? = nil) -> String {
         if let failure = error as? BotWriteError { return failure.reason }
+        if SessionWrite.isBusy(error) { return SessionWrite.busyWords }
         if let http = error as? HTTPError {
             if let body = http.body, let data = body.data(using: .utf8), let json = try? JSONValue.parse(data),
                let detail = RosterText.trimmed(json["detail"]) { return plain(detail, owner: owner) }
@@ -736,18 +737,45 @@ extension SessionStore {
 
     // MARK: - Branch
 
-    /// Branch in New Chat (`branchStoredSession`): the gateway copies the stored transcript into a new chat
-    /// (`session.branch_stored`); the new chat's stored id (else its runtime id) to open.
+    /// Branch in New Chat (`branchStoredSession`): on the session authority, `session.mutate {operation: "branch"}`;
+    /// on a legacy gateway, `session.branch_stored` copying the stored transcript into a new chat. Returns the new
+    /// chat's stored id (else its runtime id) to open.
     func branch(_ session: SessionSummary) async throws -> SessionBranch {
         try refuseWhenReadOnly()
         let parentTag = AppLog.tag(session.id)
+        if BranchMutation.isAuthority(client) {
+            let made: ChatBranchResult
+            do {
+                made = try await BranchMutation.send(client, sessionId: session.id, profile: session.profile,
+                                                     throughMessageId: nil, timeout: .seconds(60))
+            } catch {
+                AppLog.note("sessions", "branch \(parentTag): failed, \(SessionActionText.reason(error))")
+                throw error
+            }
+            AppLog.trace("sessions", "branch \(parentTag): new chat \(AppLog.tag(made.storedId))")
+            Task { [weak self] in await self?.refresh() }
+            return SessionBranch(storedId: made.storedId, profile: session.profile)
+        }
         var params: [String: JSONValue] = ["cols": 96, "source": "desktop", "profile": .string(session.profile),
                                            "parent_session_id": .string(session.id)]
         if let cwd = storedRow(session)?.cwd { params["cwd"] = .string(cwd) }
         let answer: JSONValue
         do {
             answer = try await client.call("session.branch_stored", .object(params), timeout: .seconds(60))
-        } catch let error as RPCError where error.code == -32601 {
+        } catch let error as RPCError where BranchMutation.isMissingMethod(error) {
+            if BranchMutation.isAuthority(client) {
+                let made: ChatBranchResult
+                do {
+                    made = try await BranchMutation.send(client, sessionId: session.id, profile: session.profile,
+                                                         throughMessageId: nil, timeout: .seconds(60))
+                } catch {
+                    AppLog.note("sessions", "branch \(parentTag): failed, \(SessionActionText.reason(error))")
+                    throw error
+                }
+                AppLog.trace("sessions", "branch \(parentTag): new chat \(AppLog.tag(made.storedId))")
+                Task { [weak self] in await self?.refresh() }
+                return SessionBranch(storedId: made.storedId, profile: session.profile)
+            }
             AppLog.note("sessions", "branch \(parentTag): gateway lacks branching")
             throw BotWriteError(title: "", reason: SessionActionText.branchUnsupported)
         } catch {

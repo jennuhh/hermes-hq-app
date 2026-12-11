@@ -297,6 +297,7 @@ public static class HistoryFold
         List<ChatPart>? turn = null;
         string? turnId = null;
         long? turnRow = null;
+        long? turnLastRow = null;
         DateTimeOffset? turnTime = null;
         DateTimeOffset? turnLatestTime = null;
         var generatedArgs = new Dictionary<string, JsonNode?>(); // image_generate calls' arguments, by call id
@@ -310,6 +311,11 @@ public static class HistoryFold
             if (at is { } t && (turnLatestTime is not { } cur || t > cur)) turnLatestTime = t;
         }
 
+        void NoteTurnRow(long? row)
+        {
+            if (row is { } r && (turnLastRow is not { } cur || r > cur)) turnLastRow = r;
+        }
+
         void Flush()
         {
             if (turn is { Count: > 0 })
@@ -318,9 +324,9 @@ public static class HistoryFold
                     ? (DateTimeOffset?)end : null;
                 output.Add(new ChatMessage(turnId!, Role.Assistant, SealTools(turn), turnTime, turnRow,
                     Reactions: turnReactions.Count > 0 ? turnReactions : null, ReactionRow: turnMineReactionRow ?? turnWordsRow,
-                    LatestTimestamp: latest));
+                    LatestTimestamp: latest) { LastRowId = turnLastRow ?? turnRow });
             }
-            turn = null; turnId = null; turnRow = null; turnTime = null; turnLatestTime = null;
+            turn = null; turnId = null; turnRow = null; turnLastRow = null; turnTime = null; turnLatestTime = null;
             turnReactions = []; turnWordsRow = null; turnMineReactionRow = null;
         }
 
@@ -431,6 +437,7 @@ public static class HistoryFold
                 case "assistant":
                     if (turn == null) { turn = []; turnId = Id("assistant"); turnRow = rowId; turnTime = time; turnLatestTime = time; }
                     else NoteTurnTime(time);
+                    NoteTurnRow(rowId);
                     if (Reasoning(r) is { } reasoning) turn.Add(new ReasoningPart(reasoning));
                     var answer = RowText(r);
                     if (answer.Length > 0) { turn.AddRange(AttachmentHydration.ReplyParts(answer)); turnWordsRow = rowId ?? turnWordsRow; }
@@ -459,6 +466,7 @@ public static class HistoryFold
                 case "tool":
                     if (turn == null) { turn = []; turnId = Id("tools"); turnRow = rowId; turnTime = time; turnLatestTime = time; }
                     else NoteTurnTime(time);
+                    NoteTurnRow(rowId);
                     PairResult(turn, r);
                     GeneratedImages.Apply(turn, r, generatedArgs);
                     break;

@@ -50,6 +50,8 @@ public sealed record ChatMessage(string Id, Role Role, IReadOnlyList<ChatPart> P
     /// [groups] Another bot's or a room member's name and face on this bubble (ChatMessage.sender; rooms and
     /// deliveries, docs/spec/3x-groups.md §3.4). Null: you, or the chat's own bot.
     public Hermes.Core.Groups.ChatSender? Sender { get; init; }
+    /// Highest backend row folded into this bubble (assistant turns fold tool calls, results, and final text).
+    public long? LastRowId { get; init; }
     /// [v0.23.5] Plugin card attached to this message.
     public PluginCard? PluginCard { get; init; }
     /// [v0.23.5] Safety refusal banner for `display_kind == "content_refused"` rows.
