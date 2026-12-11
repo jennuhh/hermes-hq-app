@@ -683,9 +683,7 @@ struct AccountRow: View {
                     Text(account.label).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(1)
                 }
                 if let words = account.statusWords {
-                    Text(words).font(Font.hq(.caption, weight: .semibold)).foregroundStyle(tint)
-                        .padding(.horizontal, dp(8)).padding(.vertical, dp(2))
-                        .background(tint.opacity(0.12), in: Capsule())
+                    HQBadge(text: words, tone: statusTone, style: .soft, showsDot: statusTone != .neutral)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -711,12 +709,12 @@ struct AccountRow: View {
         if let remove { Button("Remove…", systemImage: "trash", role: .destructive, action: remove) }
     }
 
-    private var tint: Color {
-        if account.disabled { return Color.hqLabel2 }
+    private var statusTone: HQTone {
+        if account.disabled { return .neutral }
         switch account.status {
-        case "revoked": return .red
-        case "expired", "failed": return .orange
-        default: return Color.hqLabel2
+        case "revoked": return .danger
+        case "expired", "failed": return .warning
+        default: return .neutral
         }
     }
 }

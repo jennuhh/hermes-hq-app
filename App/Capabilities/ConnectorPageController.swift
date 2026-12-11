@@ -703,7 +703,7 @@ struct ConnectorPageView: View {
             } else {
                 switch page.toolsState {
                 case .idle, .reading:
-                    HStack(spacing: dp(10)) { ProgressView(); Text("Reading the tool list").foregroundStyle(Color.hqLabel2) }
+                    HQDelayedProgressView(label: "Reading the tool list", labelFont: Font.hq(.body))
                 case .failed:
                     VStack(alignment: .leading, spacing: dp(8)) {
                         Text("Tool list unavailable.").foregroundStyle(Color.hqLabel2)

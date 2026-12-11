@@ -31,6 +31,15 @@ enum ConnectorTone {
 
     var isTrouble: Bool { self == .warn || self == .bad }
 
+    var hqTone: HQTone {
+        switch self {
+        case .good: .success
+        case .warn: .warning
+        case .bad: .danger
+        case .quiet, .busy: .neutral
+        }
+    }
+
     static func of(_ server: McpServer) -> ConnectorTone {
         if !server.enabled { return .quiet }
         if ServerIssues.kind(of: server) == .needsAuth { return .warn }
@@ -73,16 +82,13 @@ struct ConnectorStatusLine: View {
     }
 }
 
-/// The state word in a tinted capsule, for a page's header.
+/// The state word in a semantic badge, for a page's header (adapts shape across Native & Desktop Looks).
 struct ConnectorStateBadge: View {
     var words: String
     var tone: ConnectorTone
 
     var body: some View {
-        let tint = tone == .quiet || tone == .busy ? Color.hqLabel2 : tone.dot
-        Text(words).font(Font.hq(.caption, weight: .semibold)).foregroundStyle(tint)
-            .padding(.horizontal, dp(8)).padding(.vertical, dp(2))
-            .background(tint.opacity(0.12), in: Capsule())
+        HQBadge(text: words, tone: tone.hqTone, style: .soft, showsDot: true)
     }
 }
 

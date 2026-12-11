@@ -13,13 +13,9 @@ struct HubSection: View {
             let results = model.shownHub
             Section {
                 if model.hubSearching {
-                    HStack(spacing: dp(10)) {
-                        ProgressView()
-                        Text("Searching the Skills Hub…").foregroundStyle(Color.hqLabel2)
-                    }
-                    .padding(.vertical, dp(4))
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("skills.hub.searching")
+                    HQDelayedProgressView(label: "Searching the Skills Hub…", labelFont: Font.hq(.body))
+                        .padding(.vertical, dp(HQSpace.s4))
+                        .accessibilityIdentifier("skills.hub.searching")
                 } else if let results {
                     if results.isEmpty {
                         Text("No matching skills found in the hub.").foregroundStyle(Color.hqLabel2).padding(.vertical, dp(4))
@@ -72,10 +68,8 @@ struct HubSkillRow: View {
                     Text(skill.description).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                         .lineLimit(typeSize.isAccessibilitySize ? nil : Density.compact ? 1 : 2)   // [ui-sizing] Compact: one line
                 }
-                HStack(spacing: dp(6)) {
-                    Text(skill.trustWord).font(Font.hq(.caption, weight: .semibold)).foregroundStyle(trustTint)
-                        .padding(.horizontal, dp(8)).padding(.vertical, 1)
-                        .background(trustTint.opacity(0.12), in: Capsule())
+                HStack(spacing: dp(HQSpace.s6)) {
+                    HQBadge(text: skill.trustWord, tone: trustTone, style: .soft)
                     Text(([skill.sourceWord] + (skill.repo.map { [$0] } ?? [])).joined(separator: " · "))
                         .font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
                 }
@@ -100,6 +94,6 @@ struct HubSkillRow: View {
         .padding(.vertical, Theme.isDesktop ? dp(4) : 0) // [compact] iOS look: the list row's own inset only
     }
 
-    /// Community stands out (orange); trusted and built-in read as plain.
-    private var trustTint: Color { skill.isCommunity ? .orange : Color.hqLabel2 }
+    /// Community stands out (warning); trusted and built-in read as neutral.
+    private var trustTone: HQTone { skill.isCommunity ? .warning : .neutral }
 }

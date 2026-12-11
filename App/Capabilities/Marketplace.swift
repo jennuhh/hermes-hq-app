@@ -1118,12 +1118,8 @@ struct MarketplaceView: View {
         if let error {
             gridNote("The Marketplace’s \(what) didn’t load. \(error)", retry: ("marketplace.retry.\(what)", retry))
         } else {
-            HStack(spacing: dp(10)) {
-                ProgressView()
-                Text("Loading \(what)…").foregroundStyle(Color.hqLabel2)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("marketplace.loading.\(what)")
+            HQDelayedProgressView(label: "Loading \(what)…", labelFont: Font.hq(.body))
+                .accessibilityIdentifier("marketplace.loading.\(what)")
         }
     }
 
@@ -1429,13 +1425,9 @@ struct MarketplaceView: View {
                 Button("Try Again") { Task { await retry() } }
                     .accessibilityIdentifier("marketplace.retry.\(what)")
             } else {
-                HStack(spacing: dp(10)) {
-                    ProgressView()
-                    Text("Loading \(what)…").foregroundStyle(Color.hqLabel2)
-                }
-                .padding(.vertical, dp(2))
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("marketplace.loading.\(what)")
+                HQDelayedProgressView(label: "Loading \(what)…", labelFont: Font.hq(.body))
+                    .padding(.vertical, dp(HQSpace.s2))
+                    .accessibilityIdentifier("marketplace.loading.\(what)")
             }
         }
     }

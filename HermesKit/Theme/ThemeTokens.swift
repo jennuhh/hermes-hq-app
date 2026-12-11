@@ -119,6 +119,20 @@ nonisolated struct ThemeTokens: Sendable, Hashable {
     var tableHead: RGBA { ownLook?.tableHead ?? desktopTableHead ?? fill4 }
     /// The line round a reply's bubble in the iOS look: none unless a skin draws one.
     var replyEdge: RGBA { ownLook?.replyEdge ?? RGBA(unit: 0, 0, 0, 0) }
+
+    // MARK: Interactive control & semantic wash tokens
+
+    /// Resting surface of a secondary/neutral control (consistent across every skin and look).
+    var control: RGBA { fill3 }
+    /// Hovered control surface (a subtle lift over `control`, used on pointer-capable devices).
+    var controlHover: RGBA { fill2 }
+    /// Pressed/active control surface.
+    var controlActive: RGBA { cellPressed }
+    /// Soft tinted washes for semantic badges, banners, and status pills.
+    var accentSoft: RGBA { tint.alpha(page.labL < 50 ? 0.18 : 0.12) }
+    var successSoft: RGBA { green.alpha(page.labL < 50 ? 0.18 : 0.12) }
+    var warningSoft: RGBA { orange.alpha(page.labL < 50 ? 0.18 : 0.12) }
+    var dangerSoft: RGBA { red.alpha(page.labL < 50 ? 0.18 : 0.12) }
 }
 
 /// Light and dark tokens plus what is not colour.

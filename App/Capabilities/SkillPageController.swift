@@ -117,8 +117,8 @@ struct SkillPageView: View {
                     }
                     .padding(.vertical, dp(12))
                 } else {
-                    HStack(spacing: dp(8)) { ProgressView(); Text("Loading skill…").foregroundStyle(Color.hqLabel2) }
-                        .padding(.vertical, dp(12))
+                    HQDelayedProgressView(label: "Loading skill…", labelFont: Font.hq(.body))
+                        .padding(.vertical, dp(HQSpace.s12))
                 }
             }
             if page.skill?.provenance == "hub" {

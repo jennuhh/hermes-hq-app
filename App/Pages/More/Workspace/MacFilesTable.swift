@@ -54,9 +54,9 @@ import UIKit
         return ceil(kinds.reduce(0) { max($0, ($1 as NSString).size(withAttributes: [.font: font]).width) }) + 4
     }
 
-    /// Every other row's faint band, inset and rounded as the selection's box is.
+    /// Every other row's faint band in the skin's own ink hue, inset and rounded as the selection's box is.
     nonisolated static let stripe = UIColor { @Sendable traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.04) : UIColor(white: 0, alpha: 0.04)
+        HQPalette.label.resolvedColor(with: traits).withAlphaComponent(HQAlpha.steps[1])
     }
 
     /// Where the trailing columns start in a row `width` wide: each column's leading x, left to right.

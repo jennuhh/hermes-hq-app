@@ -12,15 +12,12 @@ import UIKit
 
 /// The words' colours.
 enum TodoInk {
-    /// Ready: a green that reads as text (iOS's own green is 2.2:1 on white).
-    nonisolated static let ready = UIColor { @Sendable traits in
-        traits.userInterfaceStyle == .dark ? UIColor(red: 0.19, green: 0.82, blue: 0.35, alpha: 1)
-            : UIColor(red: 0.11, green: 0.50, blue: 0.22, alpha: 1)
-    }
+    /// Ready: the active skin's WCAG-clamped green (`HQPalette.green`).
+    nonisolated static let ready = HQPalette.green
 
     static func color(_ tone: TodoTone) -> Color {
         switch tone {
-        case .ready: return Color(uiColor: ready)
+        case .ready: return Color.hqGreen
         case .working: return Color.hqTintText
         case .needsYou: return Color.hqOrange
         case .overdue: return Color.hqRed

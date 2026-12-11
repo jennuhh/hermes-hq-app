@@ -93,6 +93,9 @@ struct SaveFailureSection: View {
                     .font(Font.hq(.subheadline))
                     .foregroundStyle(Color.hqLabel)
                     .fixedSize(horizontal: false, vertical: true)
+                if let detail, let code = HQErrorReference.code(for: detail) {
+                    HQBadge(text: code, tone: .danger, style: .soft)
+                }
                 if showDetail, let detail {
                     Text(detail)
                         .font(Font.hqMono(.footnote))
@@ -184,16 +187,19 @@ struct LoadFailureSection: View {
 
     var body: some View {
         Section {
-            VStack(alignment: .leading, spacing: dp(8)) {
-                Text(title).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
-                Text(text).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
-                Button("Try Again", action: retry)
-                    .buttonStyle(.borderless)
-                    .hqWeight(.semibold)
-                    .accessibilityIdentifier("settings.load-retry")
-            }
-            .padding(.vertical, dp(8))
-            .accessibilityElement(children: .contain)
+            HQBanner(
+                tone: .warning,
+                title: title,
+                message: text,
+                detail: text,
+                route: "settings",
+                actionTitle: "Try Again",
+                actionIdentifier: "settings.load-retry",
+                onAction: retry
+            )
+            .listRowInsets(EdgeInsets(top: dp(HQSpace.s4), leading: dp(HQSpace.s4), bottom: dp(HQSpace.s4), trailing: dp(HQSpace.s4)))
+            .listRowBackground(Color.clear)
+            .hqDesktopBareRow()
             .accessibilityIdentifier("settings.load-failure")
         }
     }
@@ -205,13 +211,9 @@ struct LoadingSection: View {
 
     var body: some View {
         Section {
-            HStack(spacing: dp(10)) {
-                ProgressView()
-                Text(text).foregroundStyle(Color.hqLabel2)
-            }
-            .padding(.vertical, dp(6))
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("settings.loading")
+            HQDelayedProgressView(label: text, labelFont: Font.hq(.body))
+                .padding(.vertical, dp(HQSpace.s6))
+                .accessibilityIdentifier("settings.loading")
         }
     }
 }

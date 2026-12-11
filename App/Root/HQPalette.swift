@@ -116,9 +116,18 @@ nonisolated enum HQPalette {
     /// Orange text (needs you) and the needs-you badge.
     static let orange = ThemedColor.make(\.orange)
     static let red = ThemedColor.make(\.red)
+    static let green = ThemedColor.make(\.green)
     static let muted = ThemedColor.make(\.muted)
     /// [desktoplook] Outlines in the Desktop Look (the separator colour otherwise).
     static let stroke = ThemedColor.make(\.strokeSecondary)
+    /// [design-system] Interactive control surfaces (resting, hover, active) and semantic soft washes.
+    static let control = ThemedColor.make(\.control)
+    static let controlHover = ThemedColor.make(\.controlHover)
+    static let controlActive = ThemedColor.make(\.controlActive)
+    static let accentSoft = ThemedColor.make(\.accentSoft)
+    static let successSoft = ThemedColor.make(\.successSoft)
+    static let warningSoft = ThemedColor.make(\.warningSoft)
+    static let dangerSoft = ThemedColor.make(\.dangerSoft)
     /// [portal] The line round a secondary button and round a text or search field: the look's outline, and in
     /// Portal the desktop's own two, shares of the ink (`PortalChrome.controlStroke`, `fieldStroke`).
     static let controlStroke = portalLine { PortalChrome.controlStroke(dark: $0) }
@@ -743,6 +752,13 @@ extension Color {
     static var hqMuted: Color { themed(\.muted) }
     static var hqGroupedCard: Color { themed(\.groupedCard) }
     static var hqStroke: Color { themed(\.strokeSecondary) }
+    static var hqControl: Color { themed(\.control) }
+    static var hqControlHover: Color { themed(\.controlHover) }
+    static var hqControlActive: Color { themed(\.controlActive) }
+    static var hqAccentSoft: Color { themed(\.accentSoft) }
+    static var hqSuccessSoft: Color { themed(\.successSoft) }
+    static var hqWarningSoft: Color { themed(\.warningSoft) }
+    static var hqDangerSoft: Color { themed(\.dangerSoft) }
     static var hqOnTint: Color { themed(\.onTint) }
     /// The chat's bubbles (Theme › Bubble Corners previews them).
     static var hqMeBubble: Color { themed(\.meBubble) }

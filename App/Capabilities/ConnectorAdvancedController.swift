@@ -254,7 +254,7 @@ struct ConnectorLogsView: View {
         Group {
             switch logs.state {
             case .loading:
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                HQDelayedProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             case .empty:
                 message("No output yet.")
             case .unsupported:

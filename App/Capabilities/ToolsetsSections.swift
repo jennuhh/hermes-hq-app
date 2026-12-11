@@ -365,9 +365,7 @@ struct ToolsetPageView: View {
                         Text(toolset.description.isEmpty ? "No description." : toolset.description)
                             .foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
                         if !toolset.configured {
-                            Text("Needs Keys").font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqOrange)
-                                .padding(.horizontal, dp(10)).padding(.vertical, dp(4))
-                                .background(Color.hqOrange.opacity(0.18), in: Capsule())
+                            HQBadge(text: "Needs Keys", tone: .warning, style: .soft, showsDot: true)
                                 .accessibilityIdentifier("toolset-needs-keys")
                         }
                     }

@@ -27,6 +27,45 @@ enum HQMotion {
     nonisolated static let pane: TimeInterval = 0.22
     nonisolated static let move: TimeInterval = 0.3
 
+    // [design-system] Perceptual anti-flicker hysteresis delays:
+    //   loadingRevealDelay  0.35 s  wait before revealing a spinner so fast reads never flash
+    //   activityShowDelay   0.75 s  wait before showing ambient "thinking/working" chrome
+    //   activityExitDelay   0.50 s  hold briefly before tearing down activity chrome so back-to-back steps don't thrash
+    nonisolated static let loadingRevealDelay: TimeInterval = 0.35
+    nonisolated static let activityShowDelay: TimeInterval = 0.75
+    nonisolated static let activityExitDelay: TimeInterval = 0.50
+
+    /// [design-system] Named semantic spring physics presets so controls, pills, and panels share consistent feel.
+    nonisolated enum Spring: CaseIterable, Sendable {
+        case snappy
+        case pill
+        case sheet
+        case gentle
+
+        var response: Double {
+            switch self {
+            case .snappy: 0.28
+            case .pill: 0.38
+            case .sheet: 0.45
+            case .gentle: 0.55
+            }
+        }
+
+        var dampingFraction: Double {
+            switch self {
+            case .snappy: 0.86
+            case .pill: 0.82
+            case .sheet: 0.88
+            case .gentle: 0.92
+            }
+        }
+
+        /// SwiftUI spring animation (returns `nil` or a plain fade under Reduce Motion via `HQMotion.swiftUI`).
+        func animation(fades: Bool = false) -> Animation? {
+            HQMotion.swiftUI(.spring(response: response, dampingFraction: dampingFraction), fades: fades)
+        }
+    }
+
     /// Sand exponential ease-out (`cubic-bezier(0.2, 0, 0, 1)`): instant response, calm zero-bounce landing.
     static var sandCurve: UICubicTimingParameters {
         UICubicTimingParameters(controlPoint1: CGPoint(x: 0.2, y: 0), controlPoint2: CGPoint(x: 0, y: 1))
@@ -55,11 +94,11 @@ enum HQMotion {
         animator.startAnimation()
     }
 
-    /// [settings] Decorative loops (skeleton shimmer and pulse, idle heads) stop under Reduce Motion and while the
-    /// phone saves power: Low Power Mode or heat (docs/spec/3x-settings.md §3; the web's `power-saver.css`).
-    /// Transitions, typing dots, spinners and voice surfaces are not decoration: they keep asking `reduced`.
-    /// A site that loops also listens for `PowerState.changed`, so it starts again when saving ends.
-    static var decorativeStill: Bool { reduced || PowerState.shared.saving }
+    /// [settings] Decorative loops (skeleton shimmer and pulse, idle heads) stop under Reduce Motion, while the
+    /// phone saves power (Low Power Mode or heat, docs/spec/3x-settings.md §3), or when the app is occluded/away
+    /// (`AppVisibility.shared.isOccludedOrAway`). Transitions, typing dots, spinners and voice surfaces keep asking
+    /// `reduced`.
+    static var decorativeStill: Bool { reduced || PowerState.shared.saving || AppVisibility.shared.isOccludedOrAway }
 
     /// Capped frame rate for slow decorative/status pulses, shimmers, working arcs, and glows on ProMotion displays
     /// so subtle opacity/gradient loops never hold an iPhone Pro panel at 120 Hz.
@@ -202,5 +241,24 @@ final class HQDisplayLinkProxy: NSObject {
 
     @objc func tick(_ link: CADisplayLink) {
         MainActor.assumeIsolated { onTick(link) }
+    }
+}
+
+private struct HQAmbientMotionActiveKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    /// Subtree-scoped ambient motion flag (set `false` on off-screen tabs or hidden panels).
+    var hqAmbientMotionActive: Bool {
+        get { self[HQAmbientMotionActiveKey.self] }
+        set { self[HQAmbientMotionActiveKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Marks whether ambient loops inside this subtree are allowed to run.
+    func hqAmbientMotion(active: Bool) -> some View {
+        environment(\.hqAmbientMotionActive, active)
     }
 }

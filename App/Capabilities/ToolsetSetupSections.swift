@@ -15,7 +15,7 @@ struct ToolsetSetupSections: View {
         switch page.setup {
         case .loading:
             Section {
-                HStack(spacing: dp(10)) { ProgressView(); Text("Loading setup…").foregroundStyle(Color.hqLabel2) }
+                HQDelayedProgressView(label: "Loading setup…", labelFont: Font.hq(.body))
             }
         case .absent:
             if !toolset.configured {
@@ -126,8 +126,7 @@ struct ToolsetSetupSections: View {
                         HStack(spacing: dp(6)) {
                             Text(provider.name).font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqLabel)
                             if !provider.badge.isEmpty {
-                                Text(provider.badge).font(Font.hq(.caption2, weight: .semibold)).foregroundStyle(Color.hqLabel2)
-                                    .padding(.horizontal, dp(8)).padding(.vertical, dp(2)).background(Color.hqFill3, in: Capsule())
+                                HQBadge(text: provider.badge, tone: .neutral, style: .soft)
                             }
                         }
                         if !provider.tag.isEmpty {

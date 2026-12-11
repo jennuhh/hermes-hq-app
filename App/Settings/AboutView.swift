@@ -244,11 +244,8 @@ struct LicensesView: View {
                     Text(LicenseNotices.failure).foregroundStyle(Color.hqLabel2).padding(.vertical, dp(12))
                         .accessibilityIdentifier("licenses.failed")
                 } else {
-                    HStack(spacing: dp(12)) {
-                        ProgressView()
-                        Text("Loading…").foregroundStyle(Color.hqLabel2)
-                    }
-                    .hqRowPadding(4)   // [mac] Stress test 2026-10-28 round 9: the list's one room on the Mac
+                    HQDelayedProgressView(label: "Loading…", labelFont: Font.hq(.body))
+                        .hqRowPadding(4)   // [mac] Stress test 2026-10-28 round 9: the list's one room on the Mac
                 }
             } header: { HQSectionLabel {
                 Text(LicenseNotices.intro)

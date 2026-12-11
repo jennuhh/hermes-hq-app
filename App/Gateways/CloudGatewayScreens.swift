@@ -466,12 +466,7 @@ struct CloudSizeCard: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(CloudCopy.sizeWord(key)).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
                     if let badge {
-                        Text(badge)
-                            .font(Font.hq(.caption, weight: .semibold))
-                            .foregroundStyle(Color.hqTintText)
-                            .padding(.horizontal, dp(8))
-                            .padding(.vertical, dp(2))
-                            .background(Color.hqTint.opacity(0.12), in: Capsule())
+                        HQBadge(text: badge, tone: .accent, style: .soft)
                     }
                     Spacer(minLength: 4)
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
@@ -565,15 +560,7 @@ struct CloudScreenSizeCard: View {
     }
 
     private func pill(_ text: String, symbol: String?) -> some View {
-        HStack(spacing: dp(4)) {
-            if let symbol { Image(systemName: symbol) }
-            Text(text)
-        }
-        .font(Font.hq(.caption, weight: .semibold))
-        .foregroundStyle(Color.hqTintText)
-        .padding(.horizontal, dp(8))
-        .padding(.vertical, dp(2))
-        .background(Color.hqTint.opacity(0.12), in: Capsule())
+        HQBadge(text: text, tone: .accent, style: .soft, symbol: symbol)
     }
 }
 
