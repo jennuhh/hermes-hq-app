@@ -296,7 +296,7 @@ public static class NotificationsFeature
         WaitForShell();
     }
 
-    private static void OnRpcReconnected(bool _)
+    private static void OnRpcReconnected(bool resumed)
     {
         if (_client is { } client)
         {
