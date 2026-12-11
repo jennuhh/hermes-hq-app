@@ -158,13 +158,13 @@ struct MarkdownRendererTests {
             let s = ChatStyle.make(category: .large, bold: false)
             #expect(s.body.pointSize == (DeviceWord.isMac ? (s.chromeBody * CGFloat(ThemeState.chatText)).rounded() : s.chromeBody))
             #expect(abs(weight(s.body) - UIFont.Weight.regular.rawValue) < 0.05)
-            #expect(weight(s.bodyBold) >= UIFont.Weight.bold.rawValue)
+            #expect(abs(weight(s.bodyBold) - UIFont.Weight.semibold.rawValue) < 0.05)
             #expect(s.headings[0].pointSize > s.headings[1].pointSize)
             #expect(s.headings[1].pointSize > s.headings[2].pointSize)
             #expect(s.headings[2].pointSize > s.body.pointSize)
-            #expect(weight(s.headings[0]) >= UIFont.Weight.bold.rawValue)
+            #expect(abs(weight(s.headings[0]) - UIFont.Weight.semibold.rawValue) < 0.05)
 
-            let rendered = MarkdownRenderer.render("Visit (`sub.example.com`) today.", style: s)
+            let rendered = MarkdownRenderer.render("Visit (`sub.example.com`) today.\n\n- **First item** — Open", style: s)
             guard case .text(let text)? = rendered.blocks.first else {
                 Issue.record("expected prose block")
                 return
@@ -176,6 +176,11 @@ struct MarkdownRendererTests {
             let leadKern = try #require(text.attribute(.kern, at: start, effectiveRange: nil) as? CGFloat)
             let trailKern = try #require(text.attribute(.kern, at: end, effectiveRange: nil) as? CGFloat)
             #expect(leadKern < 0 && trailKern < 0, "inline code pads tighten in Native Look")
+
+            let bullet = ns.range(of: "•").location
+            try #require(bullet != NSNotFound)
+            let para = try #require(text.attribute(.paragraphStyle, at: bullet, effectiveRange: nil) as? NSParagraphStyle)
+            #expect(para.firstLineHeadIndent > 0 && para.firstLineHeadIndent < para.headIndent, "bullet tucks cleanly beside list text")
         }
     }
 

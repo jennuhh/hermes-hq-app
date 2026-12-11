@@ -130,9 +130,9 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         let nativeChat = !ThemeTable.desktopLook
         let body = chatFont(uiBody)
         self.body = body
-        // Strong bold emphasis in Native Look so rich formatting pops against regular prose; Portal/Desktop Look keep
-        // semibold. Bold Text (`sansBold`) keeps heavy.
-        let emphasisWeight: UIFont.Weight = nativeChat ? .bold : .semibold
+        // [type] Emphasis is semibold everywhere so bold words stand out cleanly without harsh bloom in dark mode;
+        // Bold Text (`sansBold`) keeps heavy.
+        let emphasisWeight: UIFont.Weight = .semibold
         bodyBold = sansBold ? HQFont.face(ofSize: body.pointSize, weight: .heavy) : Self.weighted(body, emphasisWeight)
         bodyItalic = withTraits(body, .traitItalic)
         bodyBoldItalic = sansBold ? withTraits(bodyBold, .traitItalic) : Self.weighted(bodyItalic, emphasisWeight)
@@ -168,11 +168,10 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         // [portal] Never under the face's own line: Mona Sans is taller than the pitches tuned on the system font.
         tableLineHeight = max((cellSize * (portal ? PortalTranscript.tableLeading : 1.4)).rounded(.up),
                               portal ? table.lineHeight.rounded(.up) : 0)
-        // Native Look keeps distinct bold heading hierarchy (1.25× / 1.125× / 1.0625×) over regular prose;
-        // Portal / Desktop Look keep their flatter semibold heading steps.
+        // Native Look keeps clear semibold heading steps (1.25× / 1.125× / 1.0625×) over regular prose;
+        // Portal / Desktop Look keep their flatter semibold steps.
         let headingScales: [CGFloat] = nativeChat ? [1.25, 1.125, 1.0625] : [1.18, 1.08, 1.0]
-        let headingWeight: UIFont.Weight = nativeChat ? .bold : .semibold
-        headings = headingScales.map { HQFont.face(ofSize: (body.pointSize * $0).rounded(), weight: ws(headingWeight)) }
+        headings = headingScales.map { HQFont.face(ofSize: (body.pointSize * $0).rounded(), weight: ws(.semibold)) }
         time = capped(.caption2, 20, tabular: true)
         timeBold = capped(.caption2, 20, weight: .semibold)
         timeLineHeight = max((time.pointSize * 1.15).rounded(.up), portal ? time.lineHeight.rounded(.up) : 0)   // [portal] as the table's
@@ -187,8 +186,8 @@ nonisolated struct ChatStyle: @unchecked Sendable {
         errorTitle = font(.headline)
         errorBody = font(.subheadline)
         paragraphGap = (11.2 * body.pointSize / 17).rounded()
-        // Native Look uses a clearer 1.45 em list indent; Portal / Desktop Look keep their tighter indent.
-        listIndent = ((nativeChat ? 1.45 : 1.25) * body.pointSize).rounded()
+        // [type] 1.25 em (21 pt at Large, 19 on the Mac): keeps list items compact while markers tuck neatly beside text.
+        listIndent = (1.25 * body.pointSize).rounded()
     }
 
     /// Footnote-scaled copy for Markdown inside an extension slash command's output row (spec 1x §8.4): prose, bold,
