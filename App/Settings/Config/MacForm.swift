@@ -634,12 +634,13 @@ struct MacConfigFieldRow: View {
     @ViewBuilder private var control: some View {
         switch field.control {
         case .toggle:
-            MacSwitch(isOn: Binding(get: { field.value?.bool ?? false }, set: { store.set(field.key, .bool($0)) }))
+            MacSwitch(isOn: Binding(get: { field.value?.bool ?? false },
+                                    set: { ConfigToggleAction.set(field.key, on: $0, store: store, router: router) }))
                 .accessibilityElement()
                 .accessibilityLabel(field.label)
                 .accessibilityValue(field.value?.bool == true ? "On" : "Off")
                 .accessibilityAddTraits(.isToggle)
-                .accessibilityAction { store.set(field.key, .bool(!(field.value?.bool ?? false))) }
+                .accessibilityAction { ConfigToggleAction.set(field.key, on: !(field.value?.bool ?? false), store: store, router: router) }
         case .choice(let options, let free, _) where !free && options.count <= Self.popUpLimit:
             MacPopUp(label: field.label, selection: Binding(
                 // Reasoning effort's blank or "false" is shown as the page's editor shows it ("Medium", "None").

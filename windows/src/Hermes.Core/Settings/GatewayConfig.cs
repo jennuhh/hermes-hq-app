@@ -198,6 +198,7 @@ public sealed class GatewayConfigStore(IGatewayConfigApi api, bool readOnly = fa
     private Task? _inFlight;
     private DateTime? _loadedAt;
     private bool _dirty;
+    private string? _clearedManagedCdp;
 
     /// Where the store notes a load or save (the app sends it to AppLog under "settings"). Never a value.
     public static Action<string>? Log { get; set; }
@@ -231,6 +232,8 @@ public sealed class GatewayConfigStore(IGatewayConfigApi api, bool readOnly = fa
                 if (_dirty || Saving > 0) return;
                 _baseline = loaded.DeepClone();
                 Config = loaded.DeepClone();
+                if (RealBrowserProfile.CdpUrl(loaded) != null || !(ConfigPath.Get(loaded, RealBrowserProfile.Key) is JsonValue rp && rp.TryGetValue(out bool on) && on))
+                    _clearedManagedCdp = null;
                 _loadedAt = DateTime.UtcNow;
                 Phase = LoadPhase.Loaded;
                 LoadError = null;
@@ -253,7 +256,32 @@ public sealed class GatewayConfigStore(IGatewayConfigApi api, bool readOnly = fa
         lock (_lock)
         {
             if (Config == null) return;
-            Config = ConfigPath.Set(Config, key, value);
+            var next = ConfigPath.Set(Config, key, value);
+            if (key == RealBrowserProfile.Key)
+            {
+                if (value is JsonValue bv && bv.TryGetValue(out bool enabled))
+                {
+                    if (enabled && RealBrowserProfile.CdpUrl(Config) is { } url && RealBrowserProfile.IsManagedLocalCdp(url))
+                    {
+                        _clearedManagedCdp = url;
+                        next = ConfigPath.Set(next, RealBrowserProfile.CdpUrlKey, JsonValue.Create(""));
+                    }
+                    else if (!enabled && _clearedManagedCdp is { } restore && RealBrowserProfile.CdpUrl(Config) == null)
+                    {
+                        _clearedManagedCdp = null;
+                        next = ConfigPath.Set(next, RealBrowserProfile.CdpUrlKey, JsonValue.Create(restore));
+                    }
+                }
+            }
+            else if (key == RealBrowserProfile.CdpUrlKey)
+            {
+                var trimmed = value is JsonValue sv && sv.TryGetValue(out string? s) ? s.Trim() : "";
+                if (trimmed.Length == 0 && RealBrowserProfile.CdpUrl(Config) is { } previous && RealBrowserProfile.IsManagedLocalCdp(previous))
+                    _clearedManagedCdp = previous;
+                else if (trimmed.Length > 0)
+                    _clearedManagedCdp = null;
+            }
+            Config = next;
             _dirty = true;
             Failure = null;
             Schedule();
@@ -388,6 +416,7 @@ public sealed class GatewayConfigStore(IGatewayConfigApi api, bool readOnly = fa
             lock (_lock)
             {
                 _dirty = _pending != null;
+                _clearedManagedCdp = null;
                 _baseline = ConfigPath.Merge(_baseline, patch)!;
                 if (Config != null) Config = ConfigPath.Merge(Config, patch);
             }
@@ -400,6 +429,39 @@ public sealed class GatewayConfigStore(IGatewayConfigApi api, bool readOnly = fa
         lock (_lock) reading = !_dirty && Saving == 0 ? _inFlight = ReadAsync() : null;
         if (reading != null) await reading;
     }
+}
+
+/// Rules for `browser.use_real_profile` (HermesKit/Settings/RealBrowserProfile.swift): `browser.cdp_url` takes
+/// precedence over `browser.use_real_profile` in Hermes, so turning it on clears HQ's managed loopback `cdp_url`.
+public static class RealBrowserProfile
+{
+    public const string Key = "browser.use_real_profile";
+    public const string CdpUrlKey = "browser.cdp_url";
+    public const string CloudProviderKey = "browser.cloud_provider";
+    public const string EngineKey = "browser.engine";
+
+    private static readonly HashSet<string> NonCloudProviders = new(StringComparer.OrdinalIgnoreCase)
+        { "", "local", "none", "off", "false", "camofox" };
+
+    public static bool IsManagedLocalCdp(string? raw)
+    {
+        var trimmed = (raw ?? "").Trim();
+        if (trimmed.Length == 0 || !Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)) return false;
+        if (uri.Scheme is not ("http" or "ws")) return false;
+        if (!string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment)) return false;
+        if (uri.Host is not ("127.0.0.1" or "localhost" or "::1" or "[::1]")) return false;
+        if (uri.IsDefaultPort || uri.Port is < 1 or > 65535) return false;
+        return uri.AbsolutePath is "" or "/";
+    }
+
+    public static string? CdpUrl(JsonNode? config) =>
+        ConfigPath.Get(config, CdpUrlKey) is JsonValue v && v.TryGetValue(out string? s) && !string.IsNullOrWhiteSpace(s)
+            ? s.Trim()
+            : null;
+
+    public static bool HasCloudConflict(JsonNode? config) =>
+        ConfigPath.Get(config, CloudProviderKey) is JsonValue v && v.TryGetValue(out string? s)
+        && !NonCloudProviders.Contains(s.Trim());
 }
 
 /// Archiving & Project Folder's Auto-Archive Stale Chats (App/Settings/Config/VaultBillingPages.swift
