@@ -327,8 +327,15 @@ final class ImportPreviewModel {
     isolated deinit { linkTask?.cancel() }
 
     var canImport: Bool { coordinator.canImport }
+    var isOpenClaw: Bool { coordinator.context.account.isOpenClaw }
+    var client: any GatewayClient { coordinator.context.client }
+    var profile: String { store.profile }
     var botName: String { coordinator.context.botName(store.profile) }
     var manyBots: Bool { coordinator.bots.count > 1 }
+
+    func openExternalChat(_ sessionId: String) {
+        coordinator.openChat(sessionId: sessionId, title: ForeignSessions.title(session), from: host)
+    }
 
     /// The bar's one action: Import ("Importing…" while it runs), or Open in Hermes for a conversation already here.
     /// Nothing shows until the preview has answered, and a read-only gateway never gets Import.
@@ -352,8 +359,8 @@ final class ImportPreviewModel {
                 // Its own fill: the Desktop Look greys a bar button view's tint (DesktopBars.quietGlyph), which made
                 // the one action of the page a grey pill.
                 var look = UIButton.Configuration.borderedProminent()
-                look.baseBackgroundColor = HQPalette.tint
-                look.baseForegroundColor = HQPalette.onTint   // [paper-ink]
+                look.baseBackgroundColor = HQPalette.tintFill
+                look.baseForegroundColor = HQPalette.onTintFill   // [paper-ink]
                 let button = UIButton(configuration: look, primaryAction: UIAction { [weak self] _ in self?.act() }).hqPad()
                 button.accessibilityIdentifier = "import-sessions.import"
                 // One width that holds the longest words: in the Desktop Look the bar never re-measured it, and "Open in
@@ -487,7 +494,7 @@ struct ImportPreviewView: View {
     @ViewBuilder private func header(_ preview: ForeignPreview) -> some View {
         VStack(alignment: .leading, spacing: dp(6)) {
             Text(ForeignSessions.title(model.session))
-                .font(Font.hq(.title3).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                .font(Font.hq(.title3, weight: .semibold)).foregroundStyle(Color.hqLabel)
                 .accessibilityAddTraits(.isHeader)
             Text("\(model.session.label) · \(ForeignSessions.messages(max(preview.total, model.session.turnCount)))")
                 .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
@@ -496,6 +503,14 @@ struct ImportPreviewView: View {
             }
             if preview.truncated {
                 notice(ForeignSessions.previewLimit, symbol: "text.badge.minus", identifier: "import-sessions.preview.shortened")
+            }
+            if model.isOpenClaw {
+                OpenClawImportPreviewActions(
+                    client: model.client,
+                    profile: model.profile,
+                    session: model.session,
+                    onOpenChat: { sessionId in model.openExternalChat(sessionId) }
+                )
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -544,7 +559,7 @@ struct ImportTurnBubble: View {
         let mine = turn.isUser
         VStack(alignment: mine ? .trailing : .leading, spacing: dp(4)) {
             Text(ForeignSessions.speaker(turn, label: label))
-                .font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+                .font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqLabel2)
                 .padding(.horizontal, dp(6))
             Text(Self.styled(turn))
                 .font(Font.hq(.body)).foregroundStyle(Color.hqLabel)

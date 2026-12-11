@@ -185,11 +185,13 @@ nonisolated struct SessionProjectPill: Hashable, Sendable, Identifiable {
     /// The first of its states in rank order (`quiet` with none).
     var state: SessionProjectState { SessionProjectState.allCases.first(where: states.contains) ?? .quiet }
 
-    /// A status pill (New, Working) beside the project pills keeps the projects it stands for.
+    /// A status pill (Needs You, Working, New, Done) keeps the projects it stands for.
     func matches(_ chip: SessionStatusChip) -> Bool {
         switch chip {
-        case .new: states.contains(.needsYou) || states.contains(.ready)
+        case .needsYou: states.contains(.needsYou)
         case .working: states.contains(.working)
+        case .new: states.contains(.ready)
+        case .done: archived
         }
     }
 }
@@ -213,6 +215,14 @@ nonisolated struct SessionFilterState: Hashable, Sendable {
     var anySpend = false
     /// Either unread source holds a Sessions chat.
     var hasUnread = false
+    /// Stock OpenClaw gateway: hides Hermes-only Projects and Outside Chats, and offers OpenClaw's own Group By (Kind,
+    /// Sessions, Recent, Repo, Agent).
+    var openClaw = false
+    /// [openclaw-chats] The menu ends with "Manage Sessions…" (the table of keys, kinds, status and tokens): the
+    /// iPhone's way into it, on an OpenClaw gateway with that page on hand. The Mac has it at the foot of its list.
+    var manageSessions = false
+    /// OpenClaw gateway currently has coding/worktree sessions with repository metadata (enables Group By › Repo).
+    var anyOpenClawRepo = false
 }
 
 nonisolated enum SessionFilterWords {
@@ -326,6 +336,13 @@ nonisolated enum SessionFilterWords {
     /// "Chats" with none. [tester batch 3, 2026-10-25] With all three on it read "Runs, Archived": Outside Chats was
     /// never named.
     static func showSubtitle(_ state: SessionFilterState) -> String {
+        if state.openClaw {
+            // [openclaw-chats] No Snoozed here: Snoozed is always a folded line at the foot of the list.
+            let on = [state.prefs.showArchived ? "Archived" : nil,
+                      state.showBackgroundRuns ? "Background Runs" : nil].compactMap { $0 }
+            guard on.count > 1 else { return on.first ?? "Active" }
+            return on.map { $0.components(separatedBy: " ")[0] }.joined(separator: ", ")
+        }
         let on = [state.showOutsideChats ? "Outside Chats" : nil, state.showBackgroundRuns ? "Background Runs" : nil,
                   state.prefs.showArchived ? "Archived" : nil].compactMap { $0 }
         guard on.count > 1 else { return on.first ?? "Chats" }
@@ -334,7 +351,19 @@ nonisolated enum SessionFilterWords {
 
     /// "None" while the list is one run without headers (Sort By Tokens or Cost), else the choice (C-10).
     static func groupSubtitle(_ state: SessionFilterState) -> String {
-        SessionListPipeline.isFlat(state.prefs) ? "None" : name(state.prefs.groupBy)
+        if SessionListPipeline.isFlat(state.prefs) { return "None" }
+        if state.openClaw { return state.prefs.openClawGrouping.title }
+        return name(state.prefs.groupBy)
+    }
+
+    static func openClawGroupOptions(_ state: SessionFilterState) -> [OpenClawChatsGrouping] {
+        OpenClawChatsGrouping.allCases.filter { option in
+            switch option {
+            case .repo: state.anyOpenClawRepo || state.prefs.openClawGrouping == .repo
+            case .agent: state.botCount > 1 || state.prefs.openClawGrouping == .agent
+            default: true
+            }
+        }
     }
 
     /// Cost is offered only once some chat reports spend, or while it is the choice.
@@ -342,11 +371,11 @@ nonisolated enum SessionFilterWords {
         SessionSortBy.allCases.filter { $0 != .cost || state.anySpend || state.prefs.sortBy == .cost }
     }
 
-    /// Project is offered only when the gateway has projects, Bot only with a second bot; either while it is the choice.
+    /// Project is offered only when the gateway has projects (never on OpenClaw), Bot only with a second bot; either while it is the choice.
     static func groupOptions(_ state: SessionFilterState) -> [SessionGroupBy] {
         SessionGroupBy.allCases.filter { option in
             switch option {
-            case .project: !state.projects.isEmpty || state.prefs.groupBy == .project
+            case .project: !state.openClaw && (!state.projects.isEmpty || state.prefs.groupBy == .project)
             case .bot: state.botCount > 1 || state.prefs.groupBy == .bot
             default: true
             }
@@ -373,6 +402,7 @@ nonisolated enum SessionFilterWords {
 nonisolated enum SessionFilterAction: Hashable, Sendable {
     case sort(SessionSortBy)
     case group(SessionGroupBy)
+    case openClawGroup(OpenClawChatsGrouping)
     case detail(SessionRowDetail)
     case status(SessionStatus)
     case project(String)
@@ -382,6 +412,7 @@ nonisolated enum SessionFilterAction: Hashable, Sendable {
     case allBots
     case runs
     case outside
+    case snoozed
     case archived
     /// [sessions-fresh] Show › Bot Faces.
     case botFaces
@@ -391,6 +422,8 @@ nonisolated enum SessionFilterAction: Hashable, Sendable {
     case showProjects
     case clear
     case readAll
+    /// [openclaw-chats] "Manage Sessions…": opens the sessions table (nothing in the list changes).
+    case manageSessions
 }
 
 /// One row of the menu: an action, a submenu, or an inline group.
@@ -420,6 +453,11 @@ nonisolated enum SessionFilterMenuModel {
 
     static func end(_ state: SessionFilterState) -> End { SessionFilterWords.filtersActive(state) ? .clear : .readAll }
 
+    /// [openclaw-chats] The menu's row, and the Mac list's foot row ("Manage sessions", no dots: it is a row there).
+    static let manageSessionsTitle = "Manage Sessions…"
+    static let manageSessionsSubtitle = "Keys, kinds, status and tokens"
+    static let manageSessionsRowTitle = "Manage sessions"
+
     static func nodes(_ state: SessionFilterState, end: End? = nil) -> [SessionFilterNode] {
         typealias W = SessionFilterWords
         let prefs = state.prefs
@@ -432,16 +470,25 @@ nonisolated enum SessionFilterMenuModel {
             children: W.sortOptions(state).map {
                 SessionFilterNode(id: "sessions.filter.sort.\($0.rawValue)", title: W.name($0), checked: $0 == prefs.sortBy, kind: .action(.sort($0)))
             })
-        var groupRows = W.groupOptions(state).map {
-            // Parked while the list is flat: a pick would move the check and change nothing.
-            SessionFilterNode(id: "sessions.filter.group.\($0.rawValue)", title: W.name($0), checked: $0 == prefs.groupBy,
-                              disabled: SessionListPipeline.isFlat(prefs), kind: .action(.group($0)))
-        }
-        if let reorder = W.reorderTitle(state) {
-            groupRows.append(SessionFilterNode(id: "sessions.filter.group.reorder-section", title: "", kind: .inline, children: [
-                SessionFilterNode(id: "sessions.filter.group.reorder", title: reorder, symbol: "line.3.horizontal",
-                                  kind: .action(.reorderGroups)),
-            ]))
+        var groupRows: [SessionFilterNode]
+        if state.openClaw {
+            groupRows = W.openClawGroupOptions(state).map {
+                SessionFilterNode(id: "sessions.filter.ocgroup.\($0.rawValue)", title: $0.title,
+                                  checked: $0 == prefs.openClawGrouping,
+                                  disabled: SessionListPipeline.isFlat(prefs), kind: .action(.openClawGroup($0)))
+            }
+        } else {
+            groupRows = W.groupOptions(state).map {
+                // Parked while the list is flat: a pick would move the check and change nothing.
+                SessionFilterNode(id: "sessions.filter.group.\($0.rawValue)", title: W.name($0), checked: $0 == prefs.groupBy,
+                                  disabled: SessionListPipeline.isFlat(prefs), kind: .action(.group($0)))
+            }
+            if let reorder = W.reorderTitle(state) {
+                groupRows.append(SessionFilterNode(id: "sessions.filter.group.reorder-section", title: "", kind: .inline, children: [
+                    SessionFilterNode(id: "sessions.filter.group.reorder", title: reorder, symbol: "line.3.horizontal",
+                                      kind: .action(.reorderGroups)),
+                ]))
+            }
         }
         let group = SessionFilterNode(
             id: "sessions.filter.group", title: "Group By", subtitle: W.groupSubtitle(state), symbol: "rectangle.grid.1x2",
@@ -459,19 +506,22 @@ nonisolated enum SessionFilterMenuModel {
             children: SessionStatus.allCases.map {
                 check("sessions.filter.status.\($0.rawValue)", W.name($0), prefs.statusFilter.contains($0), .status($0))
             })
-        let newProject = SessionFilterNode(id: "sessions.filter.project.new", title: "New Project…", symbol: "folder.badge.plus",
-                                           kind: .action(.newProject))
-        var projectRows = state.projects.enumerated().map { index, entry in
-            check("sessions.filter.project.\(index)", entry.label, prefs.projectFilter.contains(entry.key), .project(entry.key))
+        var filter: [SessionFilterNode] = [status]
+        if !state.openClaw {
+            let newProject = SessionFilterNode(id: "sessions.filter.project.new", title: "New Project…", symbol: "folder.badge.plus",
+                                               kind: .action(.newProject))
+            var projectRows = state.projects.enumerated().map { index, entry in
+                check("sessions.filter.project.\(index)", entry.label, prefs.projectFilter.contains(entry.key), .project(entry.key))
+            }
+            if projectRows.isEmpty {
+                projectRows = [newProject]
+            } else {
+                projectRows.append(SessionFilterNode(id: "sessions.filter.project.create", title: "", kind: .inline, children: [newProject]))
+            }
+            let project = SessionFilterNode(id: "sessions.filter.project", title: "Project", subtitle: W.projectSubtitle(state), symbol: "folder",
+                                            kind: .submenu(single: false), children: projectRows)
+            filter.append(project)
         }
-        if projectRows.isEmpty {
-            projectRows = [newProject]
-        } else {
-            projectRows.append(SessionFilterNode(id: "sessions.filter.project.create", title: "", kind: .inline, children: [newProject]))
-        }
-        let project = SessionFilterNode(id: "sessions.filter.project", title: "Project", subtitle: W.projectSubtitle(state), symbol: "folder",
-                                        kind: .submenu(single: false), children: projectRows)
-        var filter = [status, project]
         if state.botCount > 1 {
             filter.append(check("sessions.filter.allbots", "All Bots", state.botFilter == nil, .allBots, symbol: "person.2"))
         }
@@ -479,22 +529,28 @@ nonisolated enum SessionFilterMenuModel {
         // their full rows and have no Recent. [projects-switch] Owner 2026-11-15 ("an option to hide bot faces"): Bot
         // Faces under Group By Project too, whose rows are Recent's.
         var faces: [SessionFilterNode] = []
-        if prefs.recentRows { faces.append(check("sessions.filter.faces", "Bot Faces", prefs.botFaces, .botFaces, symbol: "face.smiling")) }
+        if prefs.recentRows, (!state.openClaw || state.botCount > 1) {
+            faces.append(check("sessions.filter.faces", "Bot Faces", prefs.botFaces, .botFaces, symbol: "face.smiling"))
+        }
         // [chats-projects] Projects (off by default) brings the projects back above Recent; Project Chats in Recent
         // shows only while it is on (with no projects above it, Recent holds every chat whatever it says).
-        if SessionListPipeline.isFresh(prefs) {
+        if !state.openClaw, SessionListPipeline.isFresh(prefs) {
             faces.append(check("sessions.filter.projects", "Projects", prefs.showProjects, .showProjects, symbol: "folder"))
             if prefs.showProjects {
                 faces.append(check("sessions.filter.projectchats", "Project Chats in Recent", prefs.projectChatsInRecent,
                                    .projectChatsInRecent, symbol: "folder"))
             }
         }
+        let showRows: [SessionFilterNode] = state.openClaw
+            ? faces + [check("sessions.filter.archived", "Archived", prefs.showArchived, .archived, symbol: "archivebox"),
+                       check("sessions.filter.runs", "Background Runs", state.showBackgroundRuns, .runs, symbol: "gearshape.2")]
+            : faces + [check("sessions.filter.outside", "Outside Chats", state.showOutsideChats, .outside,
+                             symbol: "bubble.left.and.bubble.right"),
+                       check("sessions.filter.runs", "Background Runs", state.showBackgroundRuns, .runs, symbol: "gearshape.2"),
+                       check("sessions.filter.archived", "Archived", prefs.showArchived, .archived, symbol: "archivebox")]
         filter.append(SessionFilterNode(
             id: "sessions.filter.show", title: "Show", subtitle: W.showSubtitle(state), symbol: "eye", kind: .submenu(single: false),
-            children: faces + [check("sessions.filter.outside", "Outside Chats", state.showOutsideChats, .outside,
-                                     symbol: "bubble.left.and.bubble.right"),
-                               check("sessions.filter.runs", "Background Runs", state.showBackgroundRuns, .runs, symbol: "gearshape.2"),
-                               check("sessions.filter.archived", "Archived", prefs.showArchived, .archived, symbol: "archivebox")]))
+            children: showRows))
         let active = W.filtersActive(state)
         let last: SessionFilterNode
         switch end ?? self.end(state) {
@@ -506,11 +562,19 @@ nonisolated enum SessionFilterMenuModel {
                                      disabled: active || !state.hasUnread, kind: .action(.readAll))
         }
         let view = [sort, group, detail]
-        return [
+        var sections = [
             SessionFilterNode(id: "sessions.filter.view", title: "", kind: .inline, children: view),
             SessionFilterNode(id: "sessions.filter.filters", title: "Filter", kind: .inline, children: filter),
             SessionFilterNode(id: "sessions.filter.end", title: "", kind: .inline, children: [last]),
         ]
+        // [openclaw-chats] The way into the sessions table, under everything else (selecting many chats lives there).
+        if state.openClaw, state.manageSessions {
+            sections.append(SessionFilterNode(id: "sessions.filter.manage-section", title: "", kind: .inline, children: [
+                SessionFilterNode(id: "sessions.filter.manage", title: manageSessionsTitle, subtitle: manageSessionsSubtitle,
+                                  symbol: "tablecells", kind: .action(.manageSessions)),
+            ]))
+        }
+        return sections
     }
 }
 
@@ -524,13 +588,15 @@ nonisolated enum SessionFilterApply {
         switch action {
         case .sort(let value): state.prefs.sortBy = value
         case .group(let value):
-            // [project-pills] Into or out of Group By Project the pills change: the pick the old pills made goes with
-            // them (a bot pill's bot, or a project pill's project), as it would narrow the list with no lit pill.
+            // Composable Chats <-> Projects scope: switching to Projects preserves the picked bot (Row 1 carries an
+            // All Bots dropdown), while leaving a project page back to Chats clears the project filter.
             let was = state.prefs.pills
             state.prefs.groupBy = value
-            if state.prefs.pills != was {
-                if state.prefs.pills == .projects { state.botFilter = nil } else { state.prefs.projectFilter = [] }
+            if state.prefs.pills != was, state.prefs.pills == .bots {
+                state.prefs.projectFilter = []
             }
+        case .openClawGroup(let value):
+            state.prefs.openClawGrouping = value
         case .detail(.preview) where state.prefs.recentRows: state.prefs.recentPreview.toggle()
         case .detail(let value): state.prefs.rowDetail.formSymmetricDifference([value])
         case .status(let value): state.prefs.statusFilter.formSymmetricDifference([value])
@@ -538,12 +604,13 @@ nonisolated enum SessionFilterApply {
         case .allBots: state.botFilter = state.botFilter == nil ? homeBot : nil
         case .runs: state.showBackgroundRuns.toggle()
         case .outside: state.showOutsideChats.toggle()
+        case .snoozed: state.prefs.showSnoozed.toggle()
         case .archived: state.prefs.showArchived.toggle()
         case .botFaces: state.prefs.botFaces.toggle()
         case .projectChatsInRecent: state.prefs.projectChatsInRecent.toggle()
         case .showProjects: state.prefs.showProjects.toggle()
         case .clear: clear(&state)
-        case .newProject, .readAll, .reorderGroups: return false
+        case .newProject, .readAll, .reorderGroups, .manageSessions: return false
         }
         return true
     }

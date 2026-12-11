@@ -16,9 +16,19 @@ final class AppModel: AppServices {
         didSet {
             DefaultProjectFolder.activeAccount = account?.id   // [settings]
             HostWord.gatewayName = account.map { UpdateHermesScreen.name(url: $0.baseURL, label: $0.label) }   // [update-flow]
+            // [openclaw-themes] The themes follow the account's side. A switch clears the account and sets the next in
+            // one go, so no account is acted on a turn later: OpenClaw to OpenClaw doesn't flash Hermes's theme.
+            if let account {
+                Theme.shared.follow(openClaw: account.isOpenClaw)
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.account == nil else { return }
+                    Theme.shared.follow(openClaw: false)
+                }
+            }
         }
     }
-    private(set) var client: LiveGatewayClient?
+    private(set) var client: (any GatewayClient)?
     private(set) var botStore: BotStore?
     private(set) var sessionStore: SessionStore?
     /// Re-registers push when Outside Chats turns on or off (AppModel+Notifications.swift).
@@ -29,6 +39,8 @@ final class AppModel: AppServices {
     /// [activity] Profiles whose chat runs a turn (a bot says Working… for a turn or a live child, §8.4).
     private var turnWorking = TurnWorking()
     private(set) var connection: ConnectionState = .connecting
+    /// Increments whenever the gateway connection leaves `.ready`, so restart watchers never miss a fast reconnect.
+    private(set) var connectionDropGeneration: UInt64 = 0
     /// [questions] The account's open approvals, questions and password prompts (spec 1x §3.2); nil under the
     /// `HQNNoServerRequests` kill switch (M1 behaviour).
     private(set) var serverRequests: ServerRequestCenter?
@@ -71,6 +83,11 @@ final class AppModel: AppServices {
     private var macOccluded = false
     /// [battery] Fingerprint of bot identity fields so status/loadState flips don't trigger redundant Share/Intents/Sweep work.
     private var lastBotExportKey: String = ""
+    private var lastSessionIntentsKey: String = ""
+    private var chromeBroadcastScheduled = false
+    private var chromeBroadcastNeedsProjects = false
+    private var chromeBroadcastNeedsIntents = false
+    private var chromeBroadcastNeedsThreads = false
     private var lastBotIdsKey: [String] = []
     /// The chat on screen (between its `start()` and `stopObserving()`).
     weak var focusedChat: LiveChatSession?
@@ -153,6 +170,10 @@ final class AppModel: AppServices {
     var onSignOutPages: (() -> Void)?
     /// [restore] The launch's reopened chat waits on the roster or the Sessions list (MainTabController+LaunchChat.swift).
     var onLaunchListsChange: (() -> Void)?
+    /// [restore] Fired on roster, sessions, connection, or prepared-chat progress while the launch cover waits.
+    var onLaunchReadinessChange: (() -> Void)?
+    /// [restore] A remembered chat pre-opened behind the launch screen so its fresh messages are ready on frame 0.
+    var preparedLaunchChat: (chat: RememberedChat, session: LiveChatSession)?
     /// [restore] `display.resume_last_session` was asked for this sign-in.
     var resumePreferenceRead = false
     /// Settings stream (1x-settings): saved gateways, news check, capabilities, version (App/Settings/AppModel+Settings.swift).
@@ -322,6 +343,13 @@ final class AppModel: AppServices {
     func chat(for session: SessionSummary) -> ChatSessionModel {
         let owner = botStore?.bot(named: session.profile)
         guard let client, let account else { return UnavailableChat(title: session.title, profile: session.profile, head: owner?.head) }
+        // [openclaw-main] OpenClaw's Main chat is the agent's own chat: it opens the way a Bot Chat does (the agent's
+        // name as the title, Bot Info on a tap, no Rename), through the same path the Bots tab used.
+        if account.isOpenClaw, session.isMainChat, let owner,
+           owner.canonicalSessionId == nil || owner.canonicalSessionId == session.id {
+            sessionStore?.markOpened(session)
+            return chat(for: owner)
+        }
         if let away = awayChats.first(where: { $0.storedSessionId == session.id }) {   // verify round 3
             if let source = session.source { away.sessionSource = source }
             away.openedAsRunningInbox = session.source == CronInboxAPI.sessionSource && session.isRunning
@@ -338,6 +366,14 @@ final class AppModel: AppServices {
         chat.modelName = botStore?.profile(named: session.profile)?.model
         if let cwd = session.cwd?.trimmingCharacters(in: .whitespacesAndNewlines), !cwd.isEmpty {
             chat.menus.cwd = cwd
+        }
+        if account.isOpenClaw, !session.isMainChat {
+            // [openclaw-from] A side chat says so under its title, and where it came from when known.
+            let agent = chat.botName.trimmingCharacters(in: .whitespaces)
+            let from = session.openClawParentTitle.map { "↳ \($0)" } ?? "Side chat"
+            chat.headerSubtitle = agent.isEmpty ? from : "\(from) · \(agent)"
+            chat.openClawParentId = session.openClawParentId
+            chat.openClawParentTitle = session.openClawParentTitle
         }
         if threadStore.isThreadSession(storedId: session.id, profile: session.profile) {
             chat.menus.isThread = true
@@ -357,6 +393,16 @@ final class AppModel: AppServices {
     /// `folder`: a project's root (Sessions › a project's New Chat); the chat starts there instead of the default folder.
     func newChat(for bot: Bot, folder: String? = nil) -> ChatSessionModel {
         freshChat(for: bot, folder: folder, shownTitle: "New Chat", extra: [:], created: nil)
+    }
+
+    /// [start-page] The Mac's start page: a new chat with the bot that is made on the gateway by its first message, not
+    /// by being on show (`LiveChatSession.opensOnFirstSend`, as a task's), so a launch leaves no empty chat behind.
+    /// Nil when no live chat can be made (signed out).
+    func startChat(for bot: Bot) -> ChatSessionModel? {
+        guard let live = newChat(for: bot, folder: nil) as? LiveChatSession else { return nil }
+        live.opensOnFirstSend = true
+        botStore?.noteChatOpening(false)
+        return live
     }
 
     /// [project-new-chat-model] A project's New Chat: `start` is what its settings add to `session.create` (`model` and
@@ -386,7 +432,7 @@ final class AppModel: AppServices {
     }
 
     func freshChat(for bot: Bot, folder: String?, shownTitle: String, extra: [String: JSONValue],
-                           allowsThreads: Bool = true,
+                           allowsThreads: Bool = true, threadSeed: [ThreadSeed.Row] = [],
                            created: (@MainActor (String) -> Void)?) -> ChatSessionModel {
         guard let client, let account, let botStore else { return UnavailableChat(title: shownTitle, profile: bot.id, head: bot.head) }
         botStore.noteChatOpening(true)
@@ -398,12 +444,13 @@ final class AppModel: AppServices {
                                    resolveSessionId: { [weak client] in
                                        guard let client else { throw CancellationError() }
                                        let made = try await SessionCreate.call(client, profile: profile, params,
-                                                                               folder: folder, timeout: .seconds(30))
+                                                                               folder: folder, timeout: .seconds(30), threadSeed: threadSeed)
                                        guard let stored = RosterText.trimmed(made["stored_session_id"]) ?? RosterText.trimmed(made["session_id"])
                                        else { throw RPCError(code: 4007, message: "The gateway didn’t start a new chat.", data: nil) }
                                        if let created { await MainActor.run { created(stored) } }
                                        return stored
                                    }, startsNew: true)
+        chat.pendingThreadSeed = threadSeed
         chat.botName = bot.name
         chat.modelName = extra["model"]?.string ?? botStore.profile(named: profile)?.model   // [project-new-chat-model] the project's own
         if let folder = folder?.trimmingCharacters(in: .whitespacesAndNewlines), !folder.isEmpty {
@@ -479,6 +526,7 @@ final class AppModel: AppServices {
         pushWaiting()
         let waiting = liveStatus?.waiting ?? []
         botStore?.setLiveStatus(working: liveStatus?.working ?? [], waiting: waiting)
+        pushSteps()
         // Issue #530: if the open chat transitioned to waiting (e.g. queue-only approval), pull pending approvals live.
         if let chat = focusedChat, let stored = chat.storedSessionId, waiting.contains(stored) {
             chat.promptsCameOnScreen()
@@ -613,22 +661,32 @@ final class AppModel: AppServices {
         #if DEBUG
         readOnly = readOnly || UserDefaults.standard.bool(forKey: "HQPagesReadOnly")
         #endif
-        if readOnly {
+        if readOnly || !client.capabilities.contains(.diagnosticsUpload) {
             LogUploader.shared.setSender(nil, account: account.id)
         } else {
             LogUploader.shared.setSender({ body in
                 _ = try await client.rest("POST", LogUploader.route, query: [], body: body, timeout: 20)
             }, account: account.id)   // [13-9] lines logged on this gateway go to this gateway only
         }
-        connection = client.state
-        browser = BrowserService(rest: client, sockets: client)   // [browser]
-        browser?.hostedGateway = CloudGatewayFlow.isCloud(account.baseURL)   // [cloud-hosted]
-        browser?.accountId = account.id                                  // [last-page]
-        registerBrowserMenu()                                     // [browser]
-        startPresence()                                           // [presence]
-        screen = ScreenService(client: client)                    // [screen]
-        registerScreenMenu()                                      // [screen]
-        registerTerminal()                                        // [terminal]
+        connection = client.connectionState
+        if client.capabilities.contains(.watchBrowser), let pluginSockets = client as? any GatewayPluginSockets {
+            browser = BrowserService(rest: client, sockets: pluginSockets)   // [browser]
+            browser?.hostedGateway = CloudGatewayFlow.isCloud(account.baseURL)   // [cloud-hosted]
+            browser?.accountId = account.id                                  // [last-page]
+            registerBrowserMenu()                                     // [browser]
+            startPresence()                                           // [presence]
+        } else {
+            browser = nil
+        }
+        if client.capabilities.contains(.botScreen) {
+            screen = ScreenService(client: client)                    // [screen]
+            registerScreenMenu()                                      // [screen]
+        } else {
+            screen = nil
+        }
+        if client.capabilities.contains(.terminal) {
+            registerTerminal()                                        // [terminal]
+        }
         // [questions] Before any chat: it subscribes to the events every request arrives on.
         if ServerRequestsSwitch.enabled {
             let center = ServerRequestCenter(client: client)
@@ -643,35 +701,39 @@ final class AppModel: AppServices {
             serverRequests = center
             promptSheets = sheets
         }
-        // [preview-tab] The collaborative In-App Browser beside a chat: opens via toolbar / ⌥⌘B / `desktop_preview`,
-        // answers `preview.read`, and executes `preview.act` (`drive_preview` / `annotate_preview` / `vault`).
-        let previewTabs = PreviewTabCenter(client: client, accountId: account.id)
-        previewTabs.isLocalGateway = account.baseURL.host.map(PreviewTarget.isLoopback) ?? false
-        previewTabs.openWatchBrowser = { [weak self] screen in
-            guard let self else { return }
-            self.openBrowser(self.browserScope(for: screen.session), from: screen)
-        }
-        previewTabs.hasLiveWatchBrowser = { [weak self] screen in
-            guard let self, let browser = self.browser else { return false }
-            return self.browserScope(for: screen.session).viewerRow(in: browser.activity.rows) != nil
-        }
-        previewTabs.openPasswordsSettings = { [weak self] presenter in
-            guard let self else { return }
-            #if targetEnvironment(macCatalyst)
-            if MacSettingsWindow.open(section: .passwords) { return }
-            #endif
-            SettingsScreens.presentSettings(from: presenter, services: self) { nav in
-                if let root = nav.viewControllers.first as? SettingsRootController {
-                    SettingsNavigator.openRoot("vault", router: root.router)
+        if client.capabilities.contains(.previewTabs) {
+            // [preview-tab] The collaborative In-App Browser beside a chat: opens via toolbar / ⌥⌘B / `desktop_preview`,
+            // answers `preview.read`, and executes `preview.act` (`drive_preview` / `annotate_preview` / `vault`).
+            let previewTabs = PreviewTabCenter(client: client, accountId: account.id)
+            previewTabs.isLocalGateway = account.baseURL.host.map(PreviewTarget.isLoopback) ?? false
+            previewTabs.openWatchBrowser = { [weak self] screen in
+                guard let self else { return }
+                self.openBrowser(self.browserScope(for: screen.session), from: screen)
+            }
+            previewTabs.hasLiveWatchBrowser = { [weak self] screen in
+                guard let self, let browser = self.browser else { return false }
+                return self.browserScope(for: screen.session).viewerRow(in: browser.activity.rows) != nil
+            }
+            previewTabs.openPasswordsSettings = { [weak self] presenter in
+                guard let self else { return }
+                #if targetEnvironment(macCatalyst)
+                if MacSettingsWindow.open(section: .passwords) { return }
+                #endif
+                SettingsScreens.presentSettings(from: presenter, services: self) { nav in
+                    if let root = nav.viewControllers.first as? SettingsRootController {
+                        SettingsNavigator.openRoot("vault", router: root.router)
+                    }
                 }
             }
-        }
-        self.previewTabs = previewTabs
-        serverRequests?.previewReader = { [weak previewTabs] session, params in
-            await previewTabs?.read(session: session, params: params)
-        }
-        serverRequests?.previewActor = { [weak previewTabs] session, params in
-            await previewTabs?.act(session: session, params: params)
+            self.previewTabs = previewTabs
+            serverRequests?.previewReader = { [weak previewTabs] session, params in
+                await previewTabs?.read(session: session, params: params)
+            }
+            serverRequests?.previewActor = { [weak previewTabs] session, params in
+                await previewTabs?.act(session: session, params: params)
+            }
+        } else {
+            self.previewTabs = nil
         }
         // [attachments] drafts restored and their uploads resumed, chat on screen or not (docs/spec/1x-attachments.md §6.3)
         let attachments = AttachmentCenter.center(for: account, client: client)
@@ -752,19 +814,17 @@ final class AppModel: AppServices {
         #endif
         // [/sessions-m9]
         sessions.onChange = { [weak self] in
-            self?.onSessionsChange?()
-            for entry in self?.openChatScreens ?? [] {
+            guard let self else { return }
+            self.onSessionsChange?()
+            for entry in self.openChatScreens {
                 if let screen = entry.screen.value {
-                    self?.updatePRTitle(screen)
-                    self?.updateProjectBadge(screen)
+                    self.updatePRTitle(screen)
+                    self.updateProjectBadge(screen)
                 }
             }
-            NotificationCenter.default.post(name: SessionStrip.listChanged, object: nil)   // [session-strip]
-            self?.threadStore.sessionsChanged()       // [threads] a thread started elsewhere, or one that moved
-            self?.onLaunchListsChange?()              // [restore]
-            self?.refreshNotificationDirectory()      // [notifications]
-            if let sessions = self?.sessionStore { ProjectMuteCenter.shared.update(sessions.projectMuteLevels) }   // [project-mute]
-            self?.intentsListsChanged()               // [intents]
+            self.onLaunchListsChange?()              // [restore]
+            self.onLaunchReadinessChange?()          // [restore]
+            self.scheduleChromeBroadcast(projects: true, intents: true, threads: true)
         }
         botStore = bots
         sessionStore = sessions
@@ -773,13 +833,18 @@ final class AppModel: AppServices {
         // [activity] One store for the account: it hears every event once, for chats on screen or not.
         let activity = ActivityStore(client: client)
         activity.onLiveWorkChange = { [weak self] profile in self?.refreshWorking(profile) }
+        activity.onLiveSummaryChange = { [weak self] in self?.pushSteps() }
         activity.start()
         activity.setAppActive(!macOccluded)
         activityStore = activity
-        let ledger = WorkingLedgerWatch(client: client)       // [working-ledger]
-        ledger.onChange = { [weak self] in self?.pushRunning() }
-        ledger.profiles = { [weak self] in self?.bots.map(\.id) ?? [] }   // [roster-working]
-        workingLedger = ledger
+        if client.capabilities.contains(.pushRelay) {
+            let ledger = WorkingLedgerWatch(client: client)       // [working-ledger]
+            ledger.onChange = { [weak self] in self?.pushRunning(); self?.pushSteps() }
+            ledger.profiles = { [weak self] in self?.bots.map(\.id) ?? [] }   // [roster-working]
+            workingLedger = ledger
+        } else {
+            workingLedger = nil
+        }
         let live = LiveStatusWatch(client: client)            // [live-status]
         live.onChange = { [weak self] in self?.liveStatusChanged() }
         liveStatus = live
@@ -830,8 +895,16 @@ final class AppModel: AppServices {
         shareActivated(account)                       // [share] roster for the sheet; a share made while away opens its chat
         intentsDidActivate(account)                   // [intents]
         _ = PhoneCallController.shared(for: account.id)   // [phone-calls] calls left unfinished are checked again
-        groupsHub.activated(self, account: account, client: client, bots: bots)   // [groups]
-        syncHub.activated(account: account, client: client, bots: bots, sessions: sessions)   // [sync]
+        if client.capabilities.contains(.groupRooms) {
+            groupsHub.activated(self, account: account, client: client, bots: bots)   // [groups]
+        } else {
+            groupsHub.tearDown()
+        }
+        if client.capabilities.contains(.uiPreferencesSync) {
+            syncHub.activated(account: account, client: client, bots: bots, sessions: sessions)   // [sync]
+        } else {
+            syncHub.tearDown()
+        }
         offlineHub.activated(account, label: signIn.store.stored(account)?.label)   // [offline]
     }
 
@@ -902,6 +975,7 @@ final class AppModel: AppServices {
         awayChats.forEach { $0.abandonAwayDrain() }
         awayChats = []
         lastBotExportKey = ""
+        lastSessionIntentsKey = ""
         lastBotIdsKey = []
         client = nil
         account = nil
@@ -913,6 +987,7 @@ final class AppModel: AppServices {
         connection = .connecting
         notificationsReadySince = nil
         onLaunchListsChange = nil                     // [restore]
+        discardPreparedLaunchChat()                   // [restore]
         resumePreferenceRead = false
     }
 
@@ -942,6 +1017,7 @@ final class AppModel: AppServices {
         }
         focusedChat?.promptsCameOnScreen()   // [questions] answered elsewhere while away? (spec 1x §3.5)
         if returned { groupsHub.appActive(true) }     // [groups] late replies are collected
+        if returned { syncHub.appDidBecomeActive() }  // [ui-prefs-sync] pull Desktop / Webapp model prefs changes
         // [notifications] Back on screen the lists are the badge's truth again; saved answers go; a failed registration retries.
         NotificationHub.shared.becameActive()
         notificationsReadOnReturn()                   // [784] the chat on screen is read again: its alerts go
@@ -991,6 +1067,39 @@ final class AppModel: AppServices {
 
     // MARK: - Store and connection changes
 
+    /// Coalesces cross-app broadcasts (SessionStrip, NotificationDirectory, ThreadStore, ProjectMuteCenter, App Intents)
+    /// to once per run-loop turn so a Send or 250 ms step tick never runs the whole chain 2–3× synchronously.
+    private func scheduleChromeBroadcast(projects: Bool = false, intents: Bool = false, threads: Bool = false) {
+        if projects { chromeBroadcastNeedsProjects = true }
+        if intents { chromeBroadcastNeedsIntents = true }
+        if threads { chromeBroadcastNeedsThreads = true }
+        guard !chromeBroadcastScheduled else { return }
+        chromeBroadcastScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.chromeBroadcastScheduled = false
+            let runProjects = self.chromeBroadcastNeedsProjects
+            let runIntents = self.chromeBroadcastNeedsIntents
+            let runThreads = self.chromeBroadcastNeedsThreads
+            self.chromeBroadcastNeedsProjects = false
+            self.chromeBroadcastNeedsIntents = false
+            self.chromeBroadcastNeedsThreads = false
+            NotificationCenter.default.post(name: SessionStrip.listChanged, object: nil)   // [session-strip]
+            if runThreads { self.threadStore.sessionsChanged() }       // [threads]
+            self.refreshNotificationDirectory()                        // [notifications]
+            if runProjects, let sessions = self.sessionStore {
+                ProjectMuteCenter.shared.update(sessions.projectMuteLevels)   // [project-mute]
+            }
+            if runIntents, let sessions = self.sessionStore {
+                let key = (self.account?.id ?? "") + "|" + sessions.projectEntries().map(\.key).joined(separator: "\u{1e}")
+                if key != self.lastSessionIntentsKey {
+                    self.lastSessionIntentsKey = key
+                    self.intentsListsChanged()               // [intents]
+                }
+            }
+        }
+    }
+
     private func botsChanged() {
         let currentBots = bots
         sessionStore?.profileDisplayNames = Self.displayNames(currentBots)
@@ -1001,9 +1110,9 @@ final class AppModel: AppServices {
         groupsHub.rosterChanged()                     // [groups] membership and the mirror ride on the roster
         syncHub.rosterChanged()                       // [sync] another device's pins, orders and settings ride on it too
         onBotsChange?()
-        NotificationCenter.default.post(name: SessionStrip.listChanged, object: nil)   // [session-strip]
-        refreshNotificationDirectory()                // [notifications]
         onLaunchListsChange?()                        // [restore]
+        onLaunchReadinessChange?()                    // [restore]
+        scheduleChromeBroadcast()
         // [battery] Deduplicate expensive Share/Intents/Sweep side effects when only bot status/loadState changed.
         let exportKey = (account?.id ?? "") + "|" + currentBots.map {
             "\($0.id)\u{1f}\($0.name)\u{1f}\($0.head ?? "")\u{1f}\($0.hidden ? 1 : 0)\u{1f}\($0.canonicalSessionId ?? "")"
@@ -1020,8 +1129,10 @@ final class AppModel: AppServices {
             ComposioReconciler.shared.rosterChanged()
         }
         offlineHub.rosterChanged()                    // [offline] §3.2 the launch screen leaves once a list has content; §6.10 warm-ups
+        #if !targetEnvironment(macCatalyst)
         LiveActivityCenter.shared.botsChanged(currentBots)   // [live] a turn that ended ends its Lock Screen progress
         liveSideChatsChanged()                        // [live-chats] a side chat's bot name follows a rename
+        #endif
     }
 
     /// Chat screens made here, with their header head (weak: a screen that went away drops out).
@@ -1107,10 +1218,12 @@ final class AppModel: AppServices {
         }
         // [presence] The link is back: plugin sockets waiting out a back-off dial now (spec 3x-presence §11).
         if BrowserLinkRule.restored(from: connection, to: state) { browser?.linkRestored() }
+        if state != .ready { connectionDropGeneration &+= 1 }
         connection = state
         groupsHub.connectionChanged(state)            // [groups]
         offlineHub.connectionChanged(state, failure: client?.lastFailure)   // [offline] §5.1, before the headers read it
         onConnectionChange?()
+        onLaunchReadinessChange?()                    // [restore]
         settingsHub.notify()                          // settings stream: titles say "Offline · <gateway>"
         ServerIssueSweep.shared.connectionChanged()   // [battery] reactive sweep without 2 s polling timer
         ComposioReconciler.shared.connectionChanged() // [battery] reactive reconcile without 2 s polling timer
@@ -1351,13 +1464,12 @@ final class AppModel: AppServices {
 
     private func setWorking(profile: String, storedId: String?, _ running: Bool) {
         turnWorking.set(profile: profile, storedId: storedId, running: running)
+        if let storedId {
+            if running { runningSessions.insert(storedId) } else { runningSessions.remove(storedId) }
+        }
         // [moods] A turn began: its face thinks till its events say more; none runs: a step it was on ends.
         if running { BotMoods.shared.started(profile) } else if turnWorking.isIdle(profile) { BotMoods.shared.settle(profile) }
         refreshWorking(profile)
-        if let storedId {
-            if running { runningSessions.insert(storedId) } else { runningSessions.remove(storedId) }
-            pushRunning()                             // [activity] §8.4, [working-ledger]
-        }
     }
 
     /// [toolnow] The steps go to the lists on the next quarter second (LiveSteps): each by its chat's bot and stored id.
@@ -1374,6 +1486,26 @@ final class AppModel: AppServices {
     private func pushSteps() {
         var byBot: [String: [String: String]] = [:]   // profile → stored id ("" not stored yet) → words
         var bySession: [String: String] = [:]
+        // Background helpers / commands name themselves instead of bare "Working…" when no parent turn runs.
+        let activeTurns = runningSessions
+            .union(workingLedger?.storedIds ?? [])
+            .union(liveStatus?.working ?? [])
+        if let ledgerWork = workingLedger?.rosterWork {
+            for (storedId, work) in ledgerWork where !activeTurns.contains(storedId) {
+                guard let phrase = SubagentRules.liveWorkPhrase(runningHelpers: work.subagents, backgroundTasks: work.background) else { continue }
+                bySession[storedId] = phrase
+            }
+        }
+        if let entries = activityStore?.liveWorkSteps() {
+            for entry in entries {
+                let key = entry.storedId ?? ""
+                let parentRunning = turnWorking.busy(entry.profile).contains(key)
+                    || (entry.storedId.map { activeTurns.contains($0) } ?? false)
+                guard !parentRunning else { continue }
+                byBot[entry.profile, default: [:]][key] = entry.phrase
+                if let id = entry.storedId { bySession[id] = entry.phrase }
+            }
+        }
         for (runtime, words) in liveSteps.byRuntime {
             let owner: (profile: String, storedId: String?)
             if let tracked = runningChats[runtime] { owner = tracked }
@@ -1384,7 +1516,9 @@ final class AppModel: AppServices {
         }
         botStore?.setSteps(byBot)
         sessionStore?.setSteps(bySession)
+        #if !targetEnvironment(macCatalyst)
         liveSideChatsChanged()
+        #endif
     }
 
     /// [live-chats] The bots' other chats running a turn go to the Lock Screen's rules too, each with its bot's name,
@@ -1411,7 +1545,7 @@ final class AppModel: AppServices {
         let busy = turnWorking.busy(profile).union(activityStore?.liveWorkStoredIds(profile: profile) ?? [])
         botStore?.setWorkingChats(profile, busy)
         pushRunning()
-        liveSideChatsChanged()
+        pushSteps()
     }
 
     // MARK: - Chat hooks
@@ -1590,6 +1724,7 @@ final class AppModel: AppServices {
             botStore?.markRead(bot)
         }
         syncChatPreview(chat)
+        if preparedLaunchChat?.session === chat { onLaunchReadinessChange?() }
     }
 
     private func chatLeft(_ chat: LiveChatSession) {
@@ -1733,17 +1868,25 @@ final class AppModel: AppServices {
         menus.host = self                           // MENUS: Pin, unread, Archive, Delete, Branch (AppModel+ChatMenus.swift)
         // [activity] DEBUG: ⋯ › Tool Calls (UI tests, screenshots); Settings › Chat › Tool Calls is the real way in.
         menus.slotItems[.more] = { [weak screen] in screen.map { Self.debugActivityItems($0) } ?? [] }
-        installBrowser(on: screen, menus: menus)   // [browser] the shelf's browser card and ⋯ › Watch Browser
+        if account?.isOpenClaw != true {
+            installBrowser(on: screen, menus: menus)   // [browser] the shelf's browser card and ⋯ › Watch Browser
+            installScreen(on: screen, menus: menus)
+        }
         if let live = model as? LiveChatSession {
             // A refused send hands its words back (04 §2.4.1): into the field when it is empty, never lost. Its reason is
             // already on the error card in the transcript; only a send Stop withdrew (no card) says so in a notice.
             live.onDraftReturned = { [weak screen, weak live] text, reason in
                 guard let screen else { return }
                 // [transcript] §6.3: typing done meanwhile is never overwritten; the returned words go before it.
+                // [cards] Nothing comes back for a card's answer (empty words, or its wire words after a Stop): the card
+                // is live again, and the field is left as it is.
                 let typed = screen.composer.text
-                if typed.isEmpty { screen.composer.text = text }
-                else if !text.isEmpty, typed != text, !typed.hasPrefix(text + "\n") { screen.composer.text = text + "\n" + typed }
-                // A refused send says why in the "Couldn’t Send" card; only a send Stop withdrew says so in a notice.
+                if !text.isEmpty, !CardWire.isAnswer(text) {
+                    if typed.isEmpty { screen.composer.text = text }
+                    else if typed != text, !typed.hasPrefix(text + "\n") { screen.composer.text = text + "\n" + typed }
+                }
+                // A refused send says why in the "Couldn’t Send" card; only a send Stop withdrew, or a card's refused
+                // answer (no card), says so in a notice.
                 if live?.sendFailure == nil { screen.showNotice(reason) }
             }
             live.onNotice = { [weak screen] text in screen?.showNotice(text) }

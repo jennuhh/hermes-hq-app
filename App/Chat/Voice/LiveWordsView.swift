@@ -40,6 +40,8 @@ final class LiveWordsView: UIView, UITextViewDelegate {
     }
     /// The words as they're being fixed, on every change.
     var onEdited: ((String) -> Void)?
+    /// A hardware Return uses the composer's Send; software Return and Shift/Option-Return add a line.
+    var onHardwareReturn: ((_ command: Bool) -> Void)?
     /// Its height may have changed (a line more or less while fixing): the owner lays it out again.
     var onResize: (() -> Void)?
     private var editor: UITextView?
@@ -48,7 +50,7 @@ final class LiveWordsView: UIView, UITextViewDelegate {
     /// Puts a caret at `point` (in this view), or at the end.
     func beginEditing(at point: CGPoint? = nil) {
         guard editable, editor == nil else { return }
-        let editor = UITextView()
+        let editor = ComposerTextView()
         editor.backgroundColor = .clear
         editor.textContainerInset = .zero
         editor.textContainer.lineFragmentPadding = 0
@@ -56,7 +58,19 @@ final class LiveWordsView: UIView, UITextViewDelegate {
         editor.textColor = ChatPalette.label
         editor.tintColor = ChatPalette.tint
         editor.text = text.whole
-        editor.returnKeyType = .done
+        editor.returnKeyType = .default
+        editor.onHardwareReturn = { [weak self] command in self?.onHardwareReturn?(command) }
+        editor.hasMoreToSend = { true }   // the memo's audio remains sendable without words
+        // Keep Done separate from Return: finishing an edit must not consume a paragraph break.
+        let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: dp(320), height: dp(44)))
+        let done = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
+            self?.commitEditing()
+            self?.endEditing()
+        })
+        done.accessibilityIdentifier = "voice.words.done"
+        bar.items = [UIBarButtonItem(systemItem: .flexibleSpace), done]
+        bar.sizeToFit()
+        editor.inputAccessoryView = bar
         editor.autocorrectionType = .yes
         editor.isScrollEnabled = false
         editor.delegate = self
@@ -71,6 +85,20 @@ final class LiveWordsView: UIView, UITextViewDelegate {
         let caret = point.flatMap { editor.closestPosition(to: convert($0, to: editor)) } ?? editor.endOfDocument
         editor.selectedTextRange = editor.textRange(from: caret, to: caret)
         onResize?()
+    }
+
+    /// Commits any pending keyboard autocorrection in the review editor before sending.
+    func commitEditing() {
+        guard let editor else { return }
+        if editor.isFirstResponder, editor.markedTextRange == nil {
+            editor.inputDelegate?.selectionWillChange(editor)
+            editor.inputDelegate?.selectionDidChange(editor)
+        }
+        if editor.text != text.whole {
+            text = LiveWordsText(settled: editor.text)
+            accessibilityValue = editor.text
+            onEdited?(editor.text)
+        }
     }
 
     /// Back to drawn words (the keyboard goes).
@@ -103,15 +131,6 @@ final class LiveWordsView: UIView, UITextViewDelegate {
         onResize?()
     }
 
-    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText: String) -> Bool {
-        // Return is Done: a memo's words are one run of speech.
-        guard replacementText != "\n" else {
-            textView.resignFirstResponder()
-            return false
-        }
-        return true
-    }
-
     func textViewDidEndEditing(_ textView: UITextView) {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.editor === textView else { return }
@@ -136,8 +155,9 @@ final class LiveWordsView: UIView, UITextViewDelegate {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// Italics of `font` (the face itself where it has none).
+    /// Italics of `font` (the face itself where it has none; [portal] Mona Sans slanted, which has none).
     private static func italic(_ font: UIFont) -> UIFont {
+        if let slanted = HQFont.portalItalic(font) { return slanted }
         let traits = font.fontDescriptor.symbolicTraits.union(.traitItalic)
         guard let descriptor = font.fontDescriptor.withSymbolicTraits(traits) else { return font }
         return UIFont(descriptor: descriptor, size: font.pointSize)

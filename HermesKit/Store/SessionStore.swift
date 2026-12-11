@@ -34,6 +34,8 @@ nonisolated struct SessionStoreTiming: Sendable {
     var startedRowSettle: Duration = .seconds(5)
     /// Read each shown chat's newest message for its row (SessionStore+Latest.swift).
     var readsLatest = true
+    /// Read the push plugin's unread-membership capability and list.
+    var readsUnreadMembership = true
     static let standard = SessionStoreTiming()
 }
 
@@ -126,6 +128,8 @@ nonisolated struct SessionsDeviceState: Codable, Sendable, Hashable {
     var projectLooks: [String: ProjectLook] = [:]
     /// [project-branch-rows] Coding projects whose rows start with the chat's branch (key → on).
     var projectBranchRows: [String: Bool] = [:]
+    /// [openclaw-from] Chats this device forked (new key → the chat it came from), for gateways whose rows don't say.
+    var openClawForkParents: [String: String] = [:]
 
     init() {}
 
@@ -136,6 +140,7 @@ nonisolated struct SessionsDeviceState: Codable, Sendable, Hashable {
         case botConfigFolders, projectBots, codingProjects, projectPinsLocal, projectPins, projectSorts
         case botChatShortcuts, botThreads
         case projectKeep, projectAutoDone, projectNotify, projectNewChat, projectLooks, projectBranchRows
+        case openClawForkParents
     }
 
     init(from decoder: Decoder) throws {
@@ -171,6 +176,7 @@ nonisolated struct SessionsDeviceState: Codable, Sendable, Hashable {
         projectNewChat = (try? c.decodeIfPresent([String: ProjectNewChat].self, forKey: .projectNewChat)) ?? [:]
         projectLooks = (try? c.decodeIfPresent([String: ProjectLook].self, forKey: .projectLooks)) ?? [:]
         projectBranchRows = (try? c.decodeIfPresent([String: Bool].self, forKey: .projectBranchRows)) ?? [:]
+        openClawForkParents = (try? c.decodeIfPresent([String: String].self, forKey: .openClawForkParents)) ?? [:]
     }
 }
 
@@ -232,6 +238,7 @@ nonisolated struct SessionsCacheFile: Codable, Sendable {
     var recents: [SidebarSessionRow]
     var cron: [SidebarSessionRow]
     var messaging: [SidebarSessionRow]
+    var openClawGroups: [OpenClawCustomGroup]? = nil
 }
 
 /// "Leading edge if its gap has passed, else one trailing run at lastRun + gap; never stack" (spec 03 §7.7).
@@ -310,6 +317,8 @@ final class SessionStore {
     private(set) var cronSessions: [SessionSummary] = []
     /// Messaging-platform threads and one-off runs.
     private(set) var messagingSessions: [SessionSummary] = []
+    /// OpenClaw custom session groups (`sessions.groups.list`); empty on Hermes accounts.
+    private(set) var openClawGroups: [OpenClawCustomGroup] = []
     /// Filter › Show › Archived: the archived chats (`GET /api/profiles/sessions?archived=only`), read when it comes on
     /// (SessionStore+Actions.swift) and listed with the rest; runs and outside chats only as Show's other checks allow.
     internal(set) var archivedSessions: [SessionSummary] = []
@@ -437,6 +446,8 @@ final class SessionStore {
     }
     var isPRRouteUnsupported: Bool { prRouteMissing }
     @ObservationIgnored private var prPollTask: Task<Void, Never>?
+    /// [openclaw-snooze] Reads the list again when the next snooze ends, so the chat comes back without a pull.
+    @ObservationIgnored private var snoozeWakeTask: Task<Void, Never>?
     @ObservationIgnored private var prFocusedRow: SessionSummary?
     @ObservationIgnored let timing: SessionStoreTiming
     @ObservationIgnored private let routingProfile: String
@@ -447,7 +458,12 @@ final class SessionStore {
     /// gateway's orders instead of sending this empty copy.
     @ObservationIgnored private(set) var syncStartedEmpty = false
     // Internal for the row actions (SessionStore+Actions.swift).
-    @ObservationIgnored var recents: [SidebarSessionRow] = []
+    @ObservationIgnored var recents: [SidebarSessionRow] = [] { didSet { _recentPool = nil } }
+    /// All-history unread rows from the optional HQ endpoint, separate from the recent page.
+    @ObservationIgnored var unreadRows: [SidebarSessionRow] = [] { didSet { _recentPool = nil } }
+    @ObservationIgnored private var _recentPool: [SidebarSessionRow]?
+    @ObservationIgnored var unreadCapability: Bool?
+    @ObservationIgnored var unreadCapabilityAt: ContinuousClock.Instant?
     @ObservationIgnored var cron: [SidebarSessionRow] = []
     @ObservationIgnored var messaging: [SidebarSessionRow] = []
     @ObservationIgnored private(set) var rowsById: [String: SidebarSessionRow] = [:]
@@ -529,7 +545,7 @@ final class SessionStore {
     @ObservationIgnored private var lastReadDuration: Duration = .zero
     /// The gateway 404s the batched route: read the three slices instead (remembered for this store's life).
     @ObservationIgnored private var sidebarRouteMissing = false
-    @ObservationIgnored private var throttle: ChangeThrottle?
+    @ObservationIgnored var throttle: ChangeThrottle?
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var readInFlight: Task<Void, Never>?
     /// The read in flight may end at the probe without a full read.
@@ -550,6 +566,11 @@ final class SessionStore {
     /// [perf] A pull always ends with a notify (it ends the spinner), even when the answer matches the last one; a
     /// reconnect, poll or event read with the same answer stays quiet.
     @ObservationIgnored private var forceNextNotify = false
+    /// [v1.0.0] Broadcast deduplication & sequence tracking for delta `sessions.changed` / `projects.changed`.
+    @ObservationIgnored var lastSessionsBroadcastId: String?
+    @ObservationIgnored var lastProjectsBroadcastId: String?
+    @ObservationIgnored var profileSessionsSeq: [String: Int] = [:]
+    @ObservationIgnored var profileProjectsSeq: [String: Int] = [:]
 
     private struct UnreadWrite {
         var token: Int
@@ -597,8 +618,19 @@ final class SessionStore {
                                                 title: Self.cachedWord(mark.title, limit: PRFacts.titleLimit), base: Self.cachedWord(mark.base))
         }
         if let cached = RosterDisk.read(SessionsCacheFile.self, from: cacheURL) {
-            recents = cached.recents; cron = cached.cron; messaging = cached.messaging
+            recents = account.isOpenClaw ? cached.recents.map(Self.normalizeOpenClawRow) : cached.recents
+            cron = cached.cron
+            messaging = cached.messaging
+            if let groups = cached.openClawGroups { openClawGroups = groups }
             lastUpdated = Date(timeIntervalSince1970: cached.at / 1000)
+        }
+        if account.isOpenClaw, !device.pins.isEmpty {
+            let mainKeys = Set(recents.filter(Self.isOpenClawMainRow).map { Self.writeKey(id: $0.id, profile: $0.profile) })
+            device.pins = device.pins.filter { key, _ in
+                if mainKeys.contains(key) { return false }
+                let id = key.split(separator: "\u{0}", maxSplits: 1).last.map(String.init) ?? key
+                return !OpenClawWorkspaceParser.isMainSessionKey(id)
+            }
         }
         changeEvents = client.latestReady?["change_events"]?.bool
         rebuild(notify: false)
@@ -619,7 +651,7 @@ final class SessionStore {
         AppLog.trace("sessions", "store start: \(recents.count) recents, \(cron.count) cron, \(messaging.count) messaging from cache")
         let client = self.client
         eventsTask = Task { [weak self] in
-            for await event in client.events(matching: ["sessions.changed", "session.info", "message.complete", "gateway.ready"]) {
+            for await event in client.events(matching: ["sessions.changed", "projects.changed", "session.info", "message.complete", "gateway.ready"]) {
                 guard let self else { return }
                 self.handle(event)
             }
@@ -631,6 +663,7 @@ final class SessionStore {
         AppLog.trace("sessions", "store stop")
         stopped = true
         prPollTask?.cancel(); prPollTask = nil
+        snoozeWakeTask?.cancel(); snoozeWakeTask = nil
         prGeneration &+= 1
         prInFlight.removeAll()
         prKeyVersion.removeAll()
@@ -669,7 +702,9 @@ final class SessionStore {
         // [phone-logs] Only a return from the background counts: on a cold launch the first active comes after the
         // launch's own read started, and the connect's refresh cancelled that read every launch (logged as a failed
         // read, 1–3 s of work thrown away while the gateway was busiest).
-        if wentToBackground { backgroundEpoch &+= 1 }
+        if wentToBackground {
+            backgroundEpoch &+= 1
+        }
         wentToBackground = false
         throttle?.pump()
         schedulePoll()
@@ -782,7 +817,7 @@ final class SessionStore {
     /// read state (no row says `unread`) or a read-only one gets nothing; a chat already read on the gateway neither.
     func trackStartedChat(id: String, profile: String) {
         guard !id.isEmpty, started, !stopped, !readOnlyGateway,
-              (recents + cron + messaging).contains(where: \.sharesReads) else { return }
+              (recentPool + cron + messaging).contains(where: \.sharesReads) else { return }
         if let row = listedRow(id: id, profile: profile), row.profile == profile, row.lastReadAt != nil { return }
         AppLog.trace("sessions", "read sync: new chat \(AppLog.tag(id)) is read from the start")
         let client = self.client
@@ -857,7 +892,7 @@ final class SessionStore {
     /// per page), nor for activity a write was already refused for.
     private func shareOnScreenRead() {
         guard let id = seenSessionId, !stopped,
-              let row = (recents + cron + messaging).first(where: { $0.id == id }), row.unread == true, !isRunning(row),
+              let row = (recentPool + cron + messaging).first(where: { $0.id == id }), row.unread == true, !isRunning(row),
               (row.lastReadAt ?? 0) > 0, !markedUnread(row), sharesRead(row) else { return }
         let key = Self.writeKey(id: row.id, profile: row.profile)
         if let refused = readRefused[key], refused >= row.recency { return }
@@ -876,7 +911,7 @@ final class SessionStore {
             if let write = unreadWrites[key], write.ackAt == nil { continue }
             let parts = key.split(separator: "\u{0}", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             let row = parts.count == 2
-                ? (recents + cron + messaging + archivedRows).first { $0.id == parts[1] && $0.profile == parts[0] } : nil
+                ? (recentPool + cron + messaging + archivedRows).first { $0.id == parts[1] && $0.profile == parts[0] } : nil
             // `writeUnread` takes the entry over (and owes it again if it fails again); anything else is dropped: the
             // chat left the lists, was read elsewhere, lost its mark, or moved on since it was read.
             if let row, through < 0, device.unread.markers[row.profile]?.contains(row.id) == true {
@@ -1177,11 +1212,12 @@ final class SessionStore {
         let shortcutChanged = forgetBotShortcutRow(id: id, profile: profile, deleting: deleting)
         let threadChanged = deleting ? forgetBotThread(id: id, profile: profile) : false
         startedRows[Self.writeKey(id: id, profile: profile)] = nil   // [#440]
-        let before = recents.count + cron.count + messaging.count
+        let before = recents.count + unreadRows.count + cron.count + messaging.count
+        unreadRows.removeAll { $0.id == id && $0.profile == profile }
         recents.removeAll { $0.id == id && $0.profile == profile }
         cron.removeAll { $0.id == id && $0.profile == profile }
         messaging.removeAll { $0.id == id && $0.profile == profile }
-        guard recents.count + cron.count + messaging.count != before || shortcutChanged || threadChanged else { return }
+        guard recents.count + unreadRows.count + cron.count + messaging.count != before || shortcutChanged || threadChanged else { return }
         if selectedSessionId == id { selectedSessionId = nil; selectedLineage = nil }
         if onScreenSessionId == id { onScreenSessionId = nil }
         lastFingerprint = nil
@@ -1198,7 +1234,7 @@ final class SessionStore {
                 rows[index].lastReadAt = readAt                       // [read-sync]
             }
         }
-        update(&recents); update(&cron); update(&messaging); update(&archivedRows)
+        update(&recents); update(&cron); update(&messaging); update(&archivedRows); update(&unreadRows)
     }
 
     /// The gateway refused the write (SessionWrite's maintenance refusal, Hermes before 0.22.3) and has no other way to
@@ -1215,12 +1251,31 @@ final class SessionStore {
 
     /// The same for Pin / Unpin: kept here and laid over every page until the gateway agrees (`SessionsDeviceState.pins`).
     func keepPinOnDevice(_ pinned: Bool, id: String, profile: String) {
+        if account.isOpenClaw,
+           OpenClawWorkspaceParser.isMainSessionKey(id) || listedRow(id: id, profile: profile).map(Self.isOpenClawMainRow) == true {
+            return
+        }
         device.pins[Self.writeKey(id: id, profile: profile)] = pinned
         persistState()
     }
 
+    /// Profile-qualified union, shared by badges, filters and read-state actions.
+    var recentPool: [SidebarSessionRow] {
+        if let cached = _recentPool { return cached }
+        guard !unreadRows.isEmpty else {
+            _recentPool = recents
+            return recents
+        }
+        var known = Set<String>()
+        known.reserveCapacity(recents.count)
+        for row in recents { known.insert(Self.writeKey(id: row.id, profile: row.profile)) }
+        let merged = recents + unreadRows.filter { !known.contains(Self.writeKey(id: $0.id, profile: $0.profile)) }
+        _recentPool = merged
+        return merged
+    }
+
     func listedRow(id: String, profile: String) -> SidebarSessionRow? {
-        (recents + cron + messaging).first { $0.id == id && $0.profile == profile } ?? rowsById[id]
+        (recentPool + cron + messaging).first { $0.id == id && $0.profile == profile } ?? rowsById[id]
     }
 
     /// [sessions-m9] Either unread source says this listed chat is unread (the row's own rule, §5.6 `anyUnread`).
@@ -1244,13 +1299,15 @@ final class SessionStore {
         guard !stopped else { return }
         switch event.type {
         case "sessions.changed":
-            throttle?.mark()
+            handleSessionsChanged(event.payload)
+        case "projects.changed":
+            handleProjectsChanged(event.payload)
         case "session.info":
             guard !event.replayed, !event.sessionId.isEmpty else { break }
             // Never guess a runtime's owner, particularly where two profiles share a stored id.
             if let id = event.payload["session_key"]?.nonEmptyString ?? event.payload["stored_session_id"]?.nonEmptyString {
                 let profile = event.payload["profile"]?.nonEmptyString
-                let candidates = (recents + cron + messaging + archivedRows).filter {
+                let candidates = (recentPool + cron + messaging + archivedRows).filter {
                     $0.id == id && (profile == nil || $0.profile == profile)
                 }
                 resultBindings[event.sessionId] = candidates.count == 1 ? (candidates[0].profile, id) : nil
@@ -1270,6 +1327,7 @@ final class SessionStore {
             changeEvents = event.payload["change_events"]?.bool ?? false
             // A gateway reconnect may bring an updated add-on or newly reachable GitHub state.
             prRouteMissingSince = nil
+            unreadCapability = nil
             if device.codingProjects.values.contains(true) {
                 if prReposState != .loaded { Task { [weak self] in await self?.loadPRRepos() } }
                 schedulePRDiscovery()
@@ -1325,6 +1383,89 @@ final class SessionStore {
         readTask(probeFirst: false)
     }
 
+    @concurrent nonisolated private static func decodeUnreadStatus(_ data: Data) async throws -> Bool {
+        try JSONValue.parseFast(data)["sessionUnread"]?.bool == true
+    }
+
+    @concurrent nonisolated private static func decodeUnreadPage(_ data: Data) async throws -> (rows: [SidebarSessionRow], count: Int, hasMore: Bool) {
+        let json = try JSONValue.parseFast(data)
+        guard let page = json["sessions"]?.array, let count = json["count"]?.int, count >= 0 else {
+            throw SidebarPayload.DecodeError.notASidebar
+        }
+        let parsed = page.compactMap(SidebarSessionRow.init(json:))
+        guard parsed.count == page.count else { throw SidebarPayload.DecodeError.notASidebar }
+        return (parsed, count, json["has_more"]?.bool == true)
+    }
+
+    /// Refresh even when the sidebar's limit-1 probe matches: an old chat's read mark may
+    /// change without moving that probe. Missing capability preserves the legacy page-only path.
+    func refreshUnreadMembership() async {
+        guard timing.readsUnreadMembership else { return }
+        let began = ContinuousClock.now
+        do {
+            if unreadCapability == nil || unreadCapabilityAt.map({ began - $0 >= .seconds(600) }) == true {
+                let data = try await client.rest("GET", PushPolicy.route + "/status", query: [], body: nil)
+                unreadCapability = try await Self.decodeUnreadStatus(data)
+                unreadCapabilityAt = began
+            }
+            guard unreadCapability == true else {
+                if !unreadRows.isEmpty { unreadRows = []; rebuild() }
+                return
+            }
+            var rows: [SidebarSessionRow] = []
+            var offset = 0
+            while true {
+                let data = try await client.rest("GET", PushPolicy.route + "/sessions/unread", query: [
+                    URLQueryItem(name: "profile", value: allBots ? "all" : routingProfile),
+                    URLQueryItem(name: "exclude_sources", value: Self.recentsExclude),
+                    URLQueryItem(name: "offset", value: String(offset)), URLQueryItem(name: "limit", value: "200")], body: nil)
+                let decoded = try await Self.decodeUnreadPage(data)
+                rows += decoded.rows
+                offset += decoded.rows.count
+                if !decoded.hasMore {
+                    guard offset == decoded.count else { throw SidebarPayload.DecodeError.notASidebar }
+                    break
+                }
+                guard !decoded.rows.isEmpty, offset < decoded.count, !Task.isCancelled else { throw CancellationError() }
+            }
+            guard !stopped, !Task.isCancelled else { return }
+            var keys = Set<String>()
+            guard rows.allSatisfy({ keys.insert(Self.writeKey(id: $0.id, profile: $0.profile)).inserted }) else {
+                throw SidebarPayload.DecodeError.notASidebar
+            }
+            for i in rows.indices {
+                let key = Self.writeKey(id: rows[i].id, profile: rows[i].profile)
+                if let write = unreadWrites[key], write.ackAt.map({ began < $0 }) ?? true {
+                    rows[i].unread = write.value; rows[i].lastReadAt = write.readAt
+                }
+            }
+            let priorUnread = Dictionary((recents + unreadRows).map { (Self.writeKey(id: $0.id, profile: $0.profile), $0) },
+                                         uniquingKeysWith: { first, _ in first })
+            var changed = unreadRows != rows
+            unreadRows = rows
+            // Reconcile loaded rows too when a read elsewhere did not move the newest row.
+            for i in recents.indices where recents[i].sharesReads && recents[i].archived != true && !SessionRules.isBotChat(recents[i]) {
+                let key = Self.writeKey(id: recents[i].id, profile: recents[i].profile)
+                if let write = unreadWrites[key], write.ackAt.map({ began < $0 }) ?? true { continue }
+                let nextUnread = keys.contains(key)
+                if recents[i].unread != nextUnread {
+                    recents[i].unread = nextUnread
+                    changed = true
+                }
+            }
+            if device.unread.absorbGatewayReads(rows, previous: priorUnread) {
+                persistState()
+                changed = true
+            }
+            if changed { rebuild() }
+        } catch let error as HTTPError where error.status == 404 || error.status == 501 {
+            unreadCapability = false; unreadCapabilityAt = began
+            if !unreadRows.isEmpty { unreadRows = []; rebuild() }
+        } catch {
+            // An unavailable or partial scan is not an authoritative empty set.
+        }
+    }
+
     @discardableResult
     private func readTask(probeFirst: Bool) -> Task<Void, Never> {
         if let running = readInFlight { return running }
@@ -1335,6 +1476,8 @@ final class SessionStore {
         let task = Task { [weak self] in
             guard let self else { return }
             await self.performRead(probeFirst: probeFirst, token: token)
+            guard self.readToken == token, !self.stopped, !Task.isCancelled else { return }
+            await self.refreshUnreadMembership()
             guard self.readToken == token else { return }      // stopped (and maybe restarted) meanwhile
             self.readInFlight = nil
             self.readInFlightProbes = false
@@ -1534,8 +1677,14 @@ final class SessionStore {
                     rows[index].lastReadAt = write.readAt             // [read-sync]
                 }
                 if let pinned = device.pins[key] {
-                    // The gateway agrees now (it took a later write, or another client's): the device copy is done.
-                    if (rows[index].pinned == true) == pinned { device.pins[key] = nil } else { rows[index].pinned = pinned }
+                    if account.isOpenClaw && Self.isOpenClawMainRow(rows[index]) {
+                        device.pins[key] = nil
+                    } else if (rows[index].pinned == true) == pinned {
+                        // The gateway agrees now (it took a later write, or another client's): the device copy is done.
+                        device.pins[key] = nil
+                    } else {
+                        rows[index].pinned = pinned
+                    }
                 }
             }
             return rows
@@ -1544,9 +1693,13 @@ final class SessionStore {
             guard let rows = fenced(rows) else { return nil }
             return limit.map { SidebarTopPage.merge(old, page: rows, limit: $0) } ?? rows
         }
-        if let rows = placed(payload.recents.rows, into: recents, limit: topLimits?.0) { recents = rows }
+        if let rows = placed(payload.recents.rows, into: recents, limit: topLimits?.0) {
+            recents = account.isOpenClaw ? rows.map(Self.normalizeOpenClawRow) : rows
+        }
         if let rows = placed(payload.cron.rows, into: cron, limit: topLimits?.1) { cron = rows }
         if let rows = placed(payload.messaging.rows, into: messaging, limit: topLimits?.2) { messaging = rows }
+        let groupsMoved = account.isOpenClaw && payload.openClawGroups != openClawGroups
+        if groupsMoved { openClawGroups = payload.openClawGroups }
         keepStartedRows(payload, readStartedAt: readStartedAt)   // [#440]
         refreshArchivedIfMoved(from: prior.recents)
         // [sessions-m9] The page's fingerprint is kept even while our own read marks are in the air (§11.2).
@@ -1568,12 +1721,16 @@ final class SessionStore {
         // [read-sync] What another device read (the gateway's watermark covers the chat's newest activity) is read here.
         let earlier = Dictionary((prior.recents + prior.cron + prior.messaging).map { (Self.writeKey(id: $0.id, profile: $0.profile), $0) },
                                  uniquingKeysWith: { first, _ in first })
-        device.unread.absorbGatewayReads(recents + cron + messaging, previous: earlier)
+        device.unread.absorbGatewayReads(recentPool + cron + messaging, previous: earlier)
+        if account.isOpenClaw {
+            device.unread.wakeSnoozed(recents + messaging, now: Date().timeIntervalSince1970)
+            scheduleSnoozeWake()
+        }
         absorbSelected()
         shareOnScreenRead()
         sendOwedReads()
         hideTileChats(recents + messaging)
-        let rowsMoved = recents != prior.recents || cron != prior.cron || messaging != prior.messaging
+        let rowsMoved = recents != prior.recents || cron != prior.cron || messaging != prior.messaging || groupsMoved
         // [diagnostics] Added/removed/changed per list, keyed by (id, profile): what the read actually moved.
         func diff(_ old: [SidebarSessionRow], _ new: [SidebarSessionRow]) -> String {
             let oldKeys = Set(old.map { Self.writeKey(id: $0.id, profile: $0.profile) })
@@ -1630,7 +1787,7 @@ final class SessionStore {
     /// selection follows it, or the chat on screen would count as one never opened and take a dot at its next row.
     private func absorbSelected() {
         guard let id = selectedSessionId else { return }
-        let rows = recents + cron + messaging
+        let rows = recentPool + cron + messaging
         if let row = rows.first(where: { $0.id == id }) {
             selectedLineage = Self.durableId(row)
         } else if let lineage = selectedLineage, let moved = rows.first(where: { $0.lineageRootId == lineage }) {
@@ -1643,7 +1800,8 @@ final class SessionStore {
 
     func writeCache() {
         lastCacheWriteAt = .now
-        RosterDisk.write(SessionsCacheFile(at: Date().timeIntervalSince1970 * 1000, recents: recents, cron: cron, messaging: messaging),
+        RosterDisk.write(SessionsCacheFile(at: Date().timeIntervalSince1970 * 1000, recents: recents, cron: cron, messaging: messaging,
+                                           openClawGroups: openClawGroups.isEmpty ? nil : openClawGroups),
                          to: cacheURL, keepNewest: (RosterDisk.sessionsKind, 3))
     }
 
@@ -2105,13 +2263,84 @@ final class SessionStore {
         }
     }
 
+    /// [openclaw-snooze] One timer for the soonest snooze still running: when it ends the list is read again, and the
+    /// row comes back at the top with a dot (`SessionUnreadState.wakeSnoozed`).
+    private func scheduleSnoozeWake() {
+        snoozeWakeTask?.cancel()
+        snoozeWakeTask = nil
+        let now = Date().timeIntervalSince1970
+        guard let next = (recents + messaging).compactMap({ row -> Double? in
+            guard row.archived != true, let until = row.openClawSnoozedUntil, until > now else { return nil }
+            return until
+        }).min() else { return }
+        let wait = min(max(next - now + 1, 1), 6 * 3600)
+        snoozeWakeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled, let self, !self.stopped else { return }
+            AppLog.trace("sessions", "snooze ended: reading the list again")
+            await self.refresh()
+        }
+    }
+
+    /// Recognizes an OpenClaw canonical Main chat even in stale disk caches written before `oc_main` existed.
+    private static func isOpenClawMainRow(_ row: SidebarSessionRow) -> Bool {
+        row.openClawMain == true
+            || OpenClawWorkspaceParser.isMainSessionKey(row.id)
+            || row.title?.trimmingCharacters(in: .whitespacesAndNewlines) == "Main chat"
+    }
+
+    private static func normalizeOpenClawRow(_ row: SidebarSessionRow) -> SidebarSessionRow {
+        guard isOpenClawMainRow(row) else { return row }
+        var copy = row
+        copy.openClawMain = true
+        copy.pinned = false
+        if copy.openClawZone == nil { copy.openClawZone = "other" }
+        return copy
+    }
+
     private func summary(_ row: SidebarSessionRow, messaging: Bool, words: inout [String: RowWords]) -> SessionSummary {
         var summary = baseSummary(row, messaging: messaging, words: &words)
-        summary.pinned = row.pinned == true
-        summary.archived = row.archived == true
+        let isMain = account.isOpenClaw && Self.isOpenClawMainRow(row)
+        summary.pinned = !isMain && (row.pinned == true)
+        summary.archived = !isMain && (row.archived == true)
         summary.color = device.colors[Self.durableId(row)]
         summary.outside = messaging
         summary.origin = ChatSource.origin(source: row.source, handoffPlatform: row.handoffPlatform, handoffState: row.handoffState)
+        summary.isMainChat = isMain
+        summary.openClawZone = row.openClawZone
+        summary.openClawGroupId = row.openClawGroupId
+        summary.openClawSnoozedUntil = row.openClawSnoozedUntil.map { Date(timeIntervalSince1970: $0) }
+        summary.openClawRepo = row.openClawRepo
+        summary.openClawNodeHost = row.openClawNodeHost
+        summary.openClawParentId = isMain ? nil : row.parentSessionId
+        if account.isOpenClaw, !isMain, summary.openClawParentId == nil {
+            summary.openClawParentId = device.openClawForkParents[row.id]
+        }
+        if account.isOpenClaw, !isMain, let parentId = summary.openClawParentId {
+            if let parent = rowsById[parentId] {
+                summary.openClawParentTitle = Self.isOpenClawMainRow(parent) ? "Main chat"
+                    : parent.title.flatMap { RosterText.nonBlank($0) }
+            } else if OpenClawWorkspaceParser.isMainSessionKey(parentId) {
+                summary.openClawParentTitle = "Main chat"
+            }
+        }
+        if row.openClawSubagentsWorking == true, summary.status != .needsInput {
+            summary.isRunning = true
+            summary.status = .working
+            let helpers = row.openClawHelpersWorking ?? 0
+            summary.openClawHelpers = helpers
+            if helpers > 0, summary.step == nil {
+                summary.step = helpers == 1 ? "1 helper working" : "\(helpers) helpers working"
+            }
+        }
+        // [openclaw-snooze] A snooze that ended brings the chat back to the top (its dot is the wake's marker).
+        if account.isOpenClaw, let until = row.openClawSnoozedUntil, row.archived != true {
+            let wake = Date(timeIntervalSince1970: until)
+            if wake <= Date() {
+                summary.openClawWoke = true
+                if (summary.lastActive ?? .distantPast) < wake { summary.lastActive = wake }
+            }
+        }
         return summary
     }
 
@@ -2193,7 +2422,7 @@ final class SessionStore {
 
     func rebuild(notify: Bool = true, force: Bool = false) {
         var byId: [String: SidebarSessionRow] = [:]
-        for row in recents + cron + messaging + archivedRows where byId[row.id] == nil { byId[row.id] = row }
+        for row in recentPool + cron + messaging + archivedRows where byId[row.id] == nil { byId[row.id] = row }
         rowsById = byId
         let showRuns = device.showBackgroundRuns
         var nextWords: [String: RowWords] = [:]
@@ -2201,7 +2430,7 @@ final class SessionStore {
         // [archived-pins] Owner 2026-11-23 ("chats that I have archived in a project are showing here"): the gateway's
         // recents back-fill every pinned chat, archived ones too (a pin is a keep there). An archived chat is not a live
         // one, pinned or not: it is listed with the archived (Show › Archived, a project's Done), never in the list.
-        let visible = recents.filter { !SessionRules.isBotChat($0) && $0.archived != true
+        let visible = recentPool.filter { !SessionRules.isBotChat($0) && $0.archived != true
             && (showRuns || $0.pinned == true || !SessionRules.isBackgroundRun($0))
             && !leaving.contains(Self.writeKey(id: $0.id, profile: $0.profile)) }
         let archivedPool: [SidebarSessionRow] = {
@@ -2211,6 +2440,8 @@ final class SessionStore {
             return archivedRows + pinnedArchived.filter { !known.contains(Self.writeKey(id: $0.id, profile: $0.profile)) }
         }()
         let ordered = visible.enumerated().sorted { a, b in
+            let ma = a.element.openClawMain == true, mb = b.element.openClawMain == true
+            if ma != mb { return ma }
             let pa = a.element.pinned == true, pb = b.element.pinned == true
             if pa != pb { return pa }
             if a.element.recency != b.element.recency { return a.element.recency > b.element.recency }
@@ -2233,7 +2464,7 @@ final class SessionStore {
         let showOutside = device.showOutsideChats
         let nextArchived = archivedPool.filter { !SessionRules.isBotChat($0) && !leaving.contains(Self.writeKey(id: $0.id, profile: $0.profile))
             && (showRuns || $0.pinned == true || !(SessionRules.isBackgroundRun($0) || Self.isScheduledRun($0)))
-            && (showOutside || SessionRules.isBackgroundRun($0) || Self.isScheduledRun($0) || !Self.recentsExcluded.contains($0.source ?? "")) }
+            && (account.isOpenClaw || showOutside || SessionRules.isBackgroundRun($0) || Self.isScheduledRun($0) || !Self.recentsExcluded.contains($0.source ?? "")) }
             .sorted { $0.recency > $1.recency }
             .map { row -> SessionSummary in
                 var summary = summary(row, messaging: !SessionRules.isBackgroundRun(row) && Self.recentsExcluded.contains(row.source ?? ""),

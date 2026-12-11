@@ -13,9 +13,23 @@ nonisolated struct GatewayActionStatus: Sendable, Equatable {
     var lines: [String]
     /// [update-flow] hermes-update's receipt summary (`receipt`), when the gateway sends one.
     var receipt: HermesUpdateReceipt?
+    /// [v1.0.0] Structured update wait/cancel state from `GET /api/actions/hermes-update/status`.
+    var actionId: String? = nil
+    var waitingForIdle: Bool = false
+    var canCancel: Bool = false
+    var cancelling: Bool = false
+    var cancelled: Bool = false
+    var waitRemainingSeconds: Int? = nil
+    var activeWork: [HermesUpdateActiveWorkItem] = []
 
-    init(name: String, running: Bool, exitCode: Int?, lines: [String], receipt: HermesUpdateReceipt? = nil) {
+    init(name: String, running: Bool, exitCode: Int?, lines: [String], receipt: HermesUpdateReceipt? = nil,
+         actionId: String? = nil, waitingForIdle: Bool = false, canCancel: Bool = false,
+         cancelling: Bool = false, cancelled: Bool = false, waitRemainingSeconds: Int? = nil,
+         activeWork: [HermesUpdateActiveWorkItem] = []) {
         self.name = name; self.running = running; self.exitCode = exitCode; self.lines = lines; self.receipt = receipt
+        self.actionId = actionId; self.waitingForIdle = waitingForIdle; self.canCancel = canCancel
+        self.cancelling = cancelling; self.cancelled = cancelled; self.waitRemainingSeconds = waitRemainingSeconds
+        self.activeWork = activeWork
     }
 
     /// Lenient: a missing `running` reads as finished only when an exit code is there.
@@ -25,6 +39,13 @@ nonisolated struct GatewayActionStatus: Sendable, Equatable {
         running = json["running"]?.bool ?? (exitCode == nil)
         lines = json["lines"]?.array?.compactMap(\.pgString) ?? []
         receipt = HermesUpdateReceipt(json: json["receipt"])
+        actionId = json["action_id"]?.pgString.flatMap { $0.isEmpty ? nil : $0 }
+        waitingForIdle = json["waiting_for_idle"]?.bool ?? false
+        canCancel = json["can_cancel"]?.bool ?? false
+        cancelling = json["cancelling"]?.bool ?? false
+        cancelled = json["cancelled"]?.bool ?? false
+        waitRemainingSeconds = json["wait_remaining_s"]?.double.map { Int($0) }
+        activeWork = (json["active_work"]?.array ?? []).compactMap(HermesUpdateActiveWorkItem.init(json:))
     }
 
     var lastLine: String? { lines.last { !$0.trimmingCharacters(in: .whitespaces).isEmpty } }

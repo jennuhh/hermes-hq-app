@@ -170,6 +170,7 @@ final class WhatsNewCoordinator {
     /// (matching `FirstRunArrival.isOn`), so automated UI suites never collide with the sheet.
     private var isDebugHarnessLaunch: Bool {
         #if DEBUG
+        if ProcessInfo.processInfo.environment["HQN_SIGNIN_URL"] != nil { return true }
         return ProcessInfo.processInfo.arguments.contains { arg in
             (arg.hasPrefix("-HQ") || arg.hasPrefix("-hqn."))
                 && arg != "-HQDebugWhatsNew"

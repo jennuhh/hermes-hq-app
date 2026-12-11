@@ -31,10 +31,10 @@ settings:
     HQ_APP_BUNDLE_ID_native: com.charlesmcdowell.hermeshq.native
     HQ_APP_BUNDLE_ID_original: com.charlesmcdowell.dispatch
     HQ_APP_BUNDLE_ID: $(HQ_APP_BUNDLE_ID_$(HQ_IDENTITY))
-    HQ_DISPLAY_NAME_native: Hermes HQ   # owner: the name is Hermes HQ on every identity
-    HQ_DISPLAY_NAME_original: Hermes HQ
+    HQ_DISPLAY_NAME_native: HQ   # owner: the name is HQ on every identity (renamed from Hermes HQ, 2026-12-09)
+    HQ_DISPLAY_NAME_original: HQ
     HQ_DISPLAY_NAME: $(HQ_DISPLAY_NAME_$(HQ_IDENTITY))
-    "HQ_DISPLAY_NAME[sdk=macosx*]": Hermes HQ   # [mac] owner: the Mac app is "Hermes HQ" whichever identity it's built as
+    "HQ_DISPLAY_NAME[sdk=macosx*]": HQ   # [mac] owner: the Mac app is "HQ" whichever identity it's built as
     "ENABLE_HARDENED_RUNTIME[sdk=macosx*]": YES   # [mac] notarization (the website's download) needs it
     HQ_URL_SCHEME_native: hermeshq-native
     HQ_URL_SCHEME_original: hermes
@@ -86,7 +86,9 @@ settings:
       STRIP_INSTALLED_PRODUCT: YES
       STRIP_STYLE: all
       ASSETCATALOG_COMPILER_OPTIMIZATION: space
-      OTHER_LDFLAGS: $(inherited) -Wl,-dead_strip_dylibs -Wl,-merge_zero_fill_sections
+      # [ssh] Dropped -Wl,-merge_zero_fill_sections: ld-prime crashes with
+      # `_tlvStartAddress != emptyTlvStartAddress` when linking SwiftNIO/BoringSSL TLV sections in Release.
+      OTHER_LDFLAGS: $(inherited) -Wl,-dead_strip_dylibs
 packages:
   WallpaperArt:
     path: Packages/WallpaperArt
@@ -111,6 +113,15 @@ packages:
   # NemoTextProcessing Rust staticlib stay out of the app.
   FluidAudioASR:
     path: Packages/FluidAudioASR
+  # [ssh] Apple's SwiftNIO SSH: the in-app SSH tunnel to a Hermes that listens only on its own computer
+  # (HermesKit/Net/SSH/, docs/spec/3x-onboarding.md §20). Pinned: it is still 0.x, where a minor may change its API.
+  # SwiftNIO is named for NIOCore and NIOPosix.
+  NIOSSH:
+    url: https://github.com/apple/swift-nio-ssh
+    exactVersion: 0.15.4
+  SwiftNIO:
+    url: https://github.com/apple/swift-nio
+    from: 2.81.0
 targets:
   HermesHQNative:
     type: application
@@ -134,6 +145,12 @@ targets:
       - package: FluidAudioASR # [more accurate words]
       - package: SwiftTerm  # [terminal]
       - package: SwiftMath  # [transcript] typeset formulas
+      - package: NIOSSH     # [ssh] the SSH tunnel
+        product: NIOSSH
+      - package: SwiftNIO   # [ssh]
+        product: NIOCore
+      - package: SwiftNIO   # [ssh]
+        product: NIOPosix
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(HQ_APP_BUNDLE_ID)
@@ -162,10 +179,17 @@ targets:
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": App/Identity/HermesHQ-$(HQ_IDENTITY)-mac.entitlements
-        # [mac] The Finder, Dock and Activity Monitor read the file and process name: "Hermes HQ.app". The Swift module
+        # [mac] The Finder, Dock and Activity Monitor read the file and process name: "HQ.app". The Swift module
         # keeps its name on both (the tests' imports and Info.plist's $(PRODUCT_MODULE_NAME).SceneDelegate).
-        "PRODUCT_NAME[sdk=macosx*]": Hermes HQ
+        "PRODUCT_NAME[sdk=macosx*]": HQ
         PRODUCT_MODULE_NAME: HermesHQNative
+        # [rename] New Mac copies are "HQ.app". Copies installed before the rename stay "Hermes HQ.app" on disk:
+        # Sparkle updates them in place. The Finder, Dock and Spotlight show a bundle's localized CFBundleDisplayName
+        # only when its plain CFBundleDisplayName matches the file name, and otherwise the file name. So the Mac's plain
+        # one is the OLD file name: an old copy shows App/Resources/en.lproj/InfoPlist.strings' "HQ", and a new
+        # "HQ.app" shows its file name, HQ. Nothing on screen reads the plain value. iOS: the plain name.
+        HQ_BUNDLE_DISPLAY_NAME: $(HQ_DISPLAY_NAME)
+        "HQ_BUNDLE_DISPLAY_NAME[sdk=macosx*]": Hermes HQ
       configs:
         Release:
           LD_EXPORT_SYMBOLS: NO

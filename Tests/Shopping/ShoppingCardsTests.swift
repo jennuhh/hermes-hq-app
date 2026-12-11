@@ -219,13 +219,13 @@ struct ShoppingCardsTests {
             [Hermes HQ shopping p-d6dc20a2: watch stock]
             Tell me when this is back in stock: Trail Runner 2 (Colour: Navy, Size: 10) at Example Outfitters.
             https://example.com/p/trail-runner-2
-            Set up a scheduled job that checks every 6 hours (use your price watch job if you have one) and tells me only when it is available.
+            Set up a scheduled job that checks every 6 hours (use your price watch job if you have one) and tells me once when it is available, then removes the job.
             """)
         #expect(ShoppingCards.watchPriceMessage(p) == """
             [Hermes HQ shopping p-d6dc20a2: watch price]
             Tell me when the price of this drops below $129.99: Trail Runner 2 at Example Outfitters.
             https://example.com/p/trail-runner-2
-            Set up a scheduled job that checks every 6 hours (use your price watch job if you have one) and tells me only when it drops.
+            Set up a scheduled job that checks every 6 hours (use your price watch job if you have one) and tells me once when it drops below $129.99, then removes the job.
             """)
         p.price = nil
         #expect(ShoppingCards.watchPriceMessage(p) == nil)
@@ -252,7 +252,8 @@ struct ShoppingCardsTests {
         // The queue shows the same short words, and a chat bubble too.
         let waiting = ShoppingCards.payMessage(try order())
         #expect(ChatQueueCard.rowText(QueuedMessage(id: "q1", text: waiting, display: waiting)).text == "Pay $140.39")
-        let rows = ChatRowBuilder.build(input([bot([orderCall()]), you(waiting)]))
+        // Right under its card the card's foot is the receipt (AlertRowsTests); further down the bubble draws.
+        let rows = ChatRowBuilder.build(input([bot([orderCall()]), you("One question first", id: "u0"), you(waiting)]))
         #expect(rows.contains { if case .bubble(let b) = $0.kind { return b.mine && b.text == "Pay $140.39" } else { return false } })
     }
 
@@ -554,5 +555,254 @@ struct ShoppingCardsTests {
         #expect(abs(scroll.contentOffset.x) < 0.5)
         view.configure(fiveRowA, macRow)
         #expect(abs(scroll.contentOffset.x - carousel.stride) < 0.5)
+    }
+
+    // MARK: Honest state ([rich-cards])
+
+    /// An order card left waiting past the add-on's LAPSE (a day) can't be paid any more: the add-on would place nothing.
+    @Test func aWaitingOrderExpiresAfterADay() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func card(hoursAgo: Double) -> ChatMessage {
+            ChatMessage(id: "m1", role: .assistant, parts: [.tool(orderCall())], timestamp: now.addingTimeInterval(-hoursAgo * 3600), rowId: 1)
+        }
+        #expect(ShoppingCards.answers([card(hoursAgo: 25)], now: now).orderStates == ["o1": .expired])
+        #expect(ShoppingCards.answers([card(hoursAgo: 23)], now: now).orderStates == ["o1": .waiting])
+        // An answered card keeps its answer however old it is.
+        let paid = you(ShoppingCards.payMessage(try order()))
+        #expect(ShoppingCards.answers([card(hoursAgo: 25), paid], now: now).orderStates == ["o1": .approved])
+        #expect(ShoppingCards.status(.expired, try order()) == "Expired. Ask for a fresh total.")
+        // Drawn with no buttons and no line to open.
+        let row = OrderCardRow(order: try order(), rowId: "r", messageId: "m1", state: .expired, openableItems: [0, 1])
+        guard case .prompt(let layout) = OrderCardLayout.make(row, gap: 6, width: 402, category: .large).content,
+              case .order(let g)? = layout.shopping else { Issue.record("layout"); return }
+        #expect(g.buttons.isEmpty && g.items.isEmpty)
+        #expect(layout.accessibility.hasSuffix("Expired. Ask for a fresh total."))
+    }
+
+    /// While the order_card call still runs, its Cancel and Pay are there but can't be tapped.
+    @Test func aRunningOrderCallDrawsItsButtonsDisabled() throws {
+        var running = orderCall()
+        running.state = .running
+        let (_, card) = try #require(orderRow([bot([running])]))
+        #expect(card.running && card.state == .waiting)
+        guard case .prompt(let layout) = OrderCardLayout.make(card, gap: 6, width: 402, category: .large).content,
+              case .order(let g)? = layout.shopping else { Issue.record("layout"); return }
+        #expect(g.buttons.count == 2 && !g.enabled)
+        let view = OrderCardButtons()
+        view.configure(g)
+        let buttons = view.ordered.compactMap { $0 as? UIButton }
+        #expect(buttons.count == 2 && buttons.allSatisfy { !$0.isEnabled })
+        let (_, done) = try #require(orderRow([bot([orderCall()])]))
+        #expect(!done.running)
+    }
+
+    /// A buy is asked only while it is in flight: once a finished reply follows it, Buy is offered again. A watch stays.
+    @Test func aBuyIsAskedOnlyUntilAReplyAnswersIt() throws {
+        let p = try runner()
+        let card = bot([productsCall([product()])])
+        let buy = you(ShoppingCards.buyMessage(p))
+        #expect(ShoppingCards.answers([card, buy]).asked[p.id] == [.buy])
+        var reply = ChatMessage(id: "m2", role: .assistant, parts: [.text("Checking the price…")], timestamp: nil, rowId: 3)
+        reply.isStreaming = true
+        #expect(ShoppingCards.answers([card, buy, reply]).asked[p.id] == [.buy], "the reply is still being written")
+        reply.isStreaming = false
+        let answered = ShoppingCards.answers([card, buy, reply]).asked[p.id] ?? []
+        #expect(answered.isEmpty)
+        #expect(ProductCardsLayout.buttonTitle(p, asks: answered).title == "Buy")
+        let watch = you(ShoppingCards.watchPriceMessage(p)!, id: "u2")
+        #expect(ShoppingCards.answers([card, buy, watch, reply]).asked[p.id] == [.watchPrice])
+        // Asked again after the reply: in flight again.
+        #expect(ShoppingCards.answers([card, buy, reply], queued: [ShoppingCards.buyMessage(p)]).asked[p.id] == [.buy])
+
+        // Answered with an order card: Buy stays asked while that card waits for Pay, and comes back once it settles.
+        let o = try order()
+        let checkout = bot([orderCall()], id: "m3")
+        #expect(ShoppingCards.answers([card, buy, checkout]).asked[p.id] == [.buy])
+        let cancel = you(ShoppingCards.cancelMessage(o), id: "u3")
+        #expect(ShoppingCards.answers([card, buy, checkout, cancel]).asked[p.id] == nil)
+        // A second Buy after that cancel is in flight, whatever the first card says.
+        #expect(ShoppingCards.answers([card, buy, checkout, cancel], queued: [ShoppingCards.buyMessage(p)]).asked[p.id] == [.buy])
+    }
+
+    /// The order's `site` is its checkout: a line with no link of its own and no shown product opens nothing.
+    @Test func anOrderLineWithOnlyTheOrdersSiteIsNotOpenable() throws {
+        var args = orderArgs
+        args["site"] = .string("https://example.com/checkout")
+        let o = try #require(ShoppingCards.order(orderCall(args)))
+        #expect(o.site != nil && o.items[1].url == nil)
+        #expect(ShoppingCards.product(for: o.items[1], in: o, matching: []) == nil)
+        #expect(ShoppingCards.openableItemIndices(in: o, matching: []).isEmpty)
+    }
+
+    /// Notify Me tells the bot to alert once and remove its job; the bubble still reads the same.
+    @Test func aWatchFiresOnceThenRemovesItsJob() throws {
+        let p = try runner()
+        let stock = ShoppingCards.watchStockMessage(p)
+        let price = try #require(ShoppingCards.watchPriceMessage(p))
+        #expect(stock.contains("once") && stock.contains("removes the job"))
+        #expect(price.contains("once") && price.contains("removes the job"))
+        #expect(ShoppingCards.bubbleWords(stock) == "Notify me: Trail Runner 2")
+        #expect(ShoppingCards.bubbleWords(price) == "Notify me of a price drop: Trail Runner 2")
+    }
+
+    /// Cards and sheets drop ".00" from a whole amount; what the bot reads keeps both digits.
+    @Test func cardsDropWholeCentsButMessagesKeepThem() {
+        #expect(ShoppingCards.price(348, currency: "USD", locale: us, display: true) == "$348")
+        #expect(ShoppingCards.price(348.5, currency: "USD", locale: us, display: true) == "$348.50")
+        #expect(ShoppingCards.price(348, currency: "USD", locale: us) == "$348.00")
+        #expect(ShoppingCards.price(1348, currency: "USD", locale: us, display: true) == "$1,348")
+    }
+
+    /// Out of stock with no price: the photo's pill says it, the price line doesn't say it again.
+    @Test func stockIsSaidOnceOnACard() throws {
+        let gone = try #require(ShoppingCards.products(productsCall([product("Gone", price: nil, extra: ["stock": .string("out")])]))?.products.first)
+        #expect(ProductCardsLayout.priceLine(gone, ProductFonts(.large)).length == 0)
+        #expect(ProductCardsLayout.photoBadge(gone)?.text == "Out of stock")
+    }
+
+    /// A card's follow-up chips go once you say something after it, and a double tap sends once.
+    @Test func followUpsGoOnceYouSaySomethingAfter() throws {
+        let card = bot([productsCall([product()], extra: ["follow_ups": .array([.string("Show cheaper ones")])])])
+        let (_, fresh) = try #require(productsRow([card]))
+        #expect(!fresh.followUpsDone)
+        #expect(ProductCardsLayout.geometry(fresh, gap: 6, width: 402, category: .large).followUps.count == 1)
+        let (_, moved) = try #require(productsRow([card, you("Show cheaper ones")]))
+        #expect(moved.followUpsDone)
+        #expect(ProductCardsLayout.geometry(moved, gap: 6, width: 402, category: .large).followUps.isEmpty)
+        #expect(ShoppingCards.answers([card]) != ShoppingCards.answers([card, you("Thanks")]), "a new message redraws the cards")
+        let t = Date()
+        #expect(CardFollowUps.shouldSend("Cheaper, in navy", now: t))
+        #expect(!CardFollowUps.shouldSend("Cheaper, in navy", now: t.addingTimeInterval(0.4)))
+        #expect(CardFollowUps.shouldSend("Cheaper, in navy", now: t.addingTimeInterval(1.5)))
+    }
+
+    // MARK: Approve at a payment service (approve_url, add-on 0.9.98)
+
+    static let approvePage = "https://app.link.com/activity/approve/lsrq_test123"
+
+    func approveArgs(_ url: JSONValue? = .string(approvePage)) -> [String: JSONValue] {
+        var args = orderArgs
+        args["approve_url"] = url
+        return args
+    }
+
+    func approveOrder(_ url: String = approvePage) throws -> ShoppingCards.Order {
+        try #require(ShoppingCards.order(orderCall(approveArgs(.string(url)))))
+    }
+
+    @Test func anApprovePageIsReadAndNamesItsService() throws {
+        let o = try approveOrder()
+        #expect(o.approveURL?.absoluteString == Self.approvePage)
+        #expect(o.approveService == "Link")
+        // The add-on's id leaves approve_url out: the same order is the same card, with or without it.
+        let plain = try order()
+        #expect(o.id == "o-4a928c2e" && o.id == plain.id)
+        #expect(try approveOrder("https://www.paypal.com/checkoutnow?token=EC-0000").approveService == "PayPal")
+        #expect(try approveOrder("https://link.com/approve/x").approveService == "Link")
+        // Any other host leaves a plain Pay: the card's payment button opens only a service it can name.
+        let other = try approveOrder("https://pay.example.com/approve/req_0123")
+        #expect(other.approveURL == nil && other.approveService == nil)
+        #expect(OrderCardLayout.payTitle(other) == "Pay $140.39")
+        #expect(try approveOrder("https://link.com.example/approve/x").approveURL == nil)
+        #expect(try approveOrder("https://link-approve.example/activity/approve/lsrq_test123").approveURL == nil)
+    }
+
+    @Test(arguments: [JSONValue.string("http://app.link.com/activity/approve/lsrq_test123"), .string("javascript:alert(1)"),
+                      .string("https://app.link.com/activity/approve/lsrq test123"), .string("app.link.com/activity/approve/x"),
+                      .string("https://localhost/approve"), .string("https://192.168.1.20/approve"), .string(""), .number(42), nil])
+    func aBadApprovePageLeavesAPlainPay(_ value: JSONValue?) throws {
+        let o = try #require(ShoppingCards.order(orderCall(approveArgs(value))))
+        #expect(o.approveURL == nil)
+        #expect(OrderCardLayout.payTitle(o) == "Pay $140.39")
+        #expect(ShoppingCards.payMessage(o).contains("Place this order now"))
+    }
+
+    @Test func approveAnswersTheCardAsPay() throws {
+        let o = try approveOrder()
+        let text = ShoppingCards.payMessage(o)
+        #expect(text.hasPrefix("[Hermes HQ order o-4a928c2e: pay]\n"))
+        #expect(ShoppingCards.orderAnswer(in: text)?.id == o.id && ShoppingCards.orderAnswer(in: text)?.answer == .pay)
+        #expect(text == "[Hermes HQ order o-4a928c2e: pay]\nApprove this order in Link: Example Outfitters, total $140.39. "
+            + "I'm approving it in Link now. Once it says approved, place the order at exactly this total.")
+        #expect(!text.contains("Place this order now") && !text.contains("lsrq_"), "not told to pay first, and the link isn't repeated")
+        #expect(ShoppingCards.bubbleWords(text) == "Approve in Link · $140.39")
+        #expect(RosterPreview.cardBubbleWords(text) == "Approve in Link · $140.39")
+        let generic = ShoppingCards.payMessage(try approveOrder("https://pay.example.com/approve/req_0123"))
+        #expect(generic.contains("Place this order now"))
+        #expect(ShoppingCards.bubbleWords(generic) == "Pay $140.39")
+        #expect(ChatQueueCard.rowText(QueuedMessage(id: "q1", text: text, display: text)).text == "Approve in Link · $140.39")
+    }
+
+    @Test func anApprovedCardReadsSentForApprovalFromTheChat() throws {
+        let o = try approveOrder()
+        let card = bot([orderCall(approveArgs())])
+        #expect(ShoppingCards.answers([card]).orderStates == ["o1": .waiting])
+        #expect(ShoppingCards.answers([card, you(ShoppingCards.payMessage(o))]).orderStates == ["o1": .approved])
+        #expect(ShoppingCards.answers([card], queued: [ShoppingCards.payMessage(o)]).orderStates == ["o1": .approved])
+        #expect(ShoppingCards.status(.approved, o) == "Sent to Link for approval")
+        #expect(ShoppingCards.status(.approved, try approveOrder("https://pay.example.com/a/1")) == "You approved $140.39")
+        // P5's rules are unchanged: an old card expires (no Approve on it), a newer one replaces it.
+        let old = ChatMessage(id: "m1", role: .assistant, parts: [.tool(orderCall(approveArgs()))], timestamp: Date(timeIntervalSinceNow: -2 * ShoppingCards.lapse), rowId: 1)
+        #expect(ShoppingCards.answers([old]).orderStates == ["o1": .expired])
+        #expect(ShoppingCards.status(.expired, o) == "Expired. Ask for a fresh total.")
+        let (_, settled) = try #require(orderRow([card, you(ShoppingCards.payMessage(o))]))
+        guard case .prompt(let s) = OrderCardLayout.make(settled, gap: 6, width: 402, category: .large).content,
+              case .order(let sg)? = s.shopping else { Issue.record("settled"); return }
+        #expect(sg.buttons.isEmpty)
+        #expect(s.accessibility.hasSuffix("Sent to Link for approval"))
+        let expired = OrderCardRow(order: o, rowId: "r", messageId: "m1", state: .expired)
+        guard case .prompt(let e) = OrderCardLayout.make(expired, gap: 6, width: 402, category: .large).content,
+              case .order(let eg)? = e.shopping else { Issue.record("expired"); return }
+        #expect(eg.buttons.isEmpty)
+    }
+
+    @Test func approvesButtonNamesTheService() throws {
+        var args = approveArgs()
+        args["pay_with"] = .string("Shop Pay · Visa ending 4242")   // the approval page, not Shop Pay, is where it is paid
+        let (_, card) = try #require(orderRow([bot([orderCall(args)])]))
+        guard case .prompt(let layout) = OrderCardLayout.make(card, gap: 6, width: 402, category: .large).content,
+              case .order(let g)? = layout.shopping else { Issue.record("layout"); return }
+        #expect(g.buttons.map(\.0) == [.pay, .cancel])
+        #expect(g.payTitle == "Approve in Link")
+        #expect(g.payLabel == "Approve $140.39 in Link")
+        #expect(!g.isShopPay)
+        #expect(OrderCardLayout.payTitle(try approveOrder("https://www.paypal.com/x")) == "Approve in PayPal")
+        #expect(OrderCardLayout.payTitle(try approveOrder("https://pay.example.com/x")) == "Pay $140.39")
+        #expect(OrderCardLayout.payLabel(try order()) == nil)
+    }
+
+    // MARK: A raw approval link in a reply reads as one button
+
+    @Test func aRawApprovalLinkReadsApproveInLink() {
+        #expect(PaymentApproval.linkTitle(Self.approvePage) == "Approve in Link")
+        #expect(PaymentApproval.linkTitle("https://app.link.com/activity") == nil)
+        #expect(PaymentApproval.linkTitle("https://example.com/activity/approve/x") == nil)
+        #expect(PaymentApproval.linkTitle("http://app.link.com/activity/approve/x") == nil)
+        #expect(PaymentApproval.linkTitle("https://app.link.com/activity/approve/") == nil)
+        #expect(PaymentApproval.linkTitle("https://evil.example/app.link.com/activity/approve/x") == nil)
+        let style = ChatStyleCache.shared.style(for: .large)
+        // Alone on its paragraph: the chip (titled Approve in Link by LinkChipView), never the long address.
+        let alone = MarkdownRenderer.render("Ready to approve.\n\n\(Self.approvePage)", style: style, linkChips: true).blocks
+        #expect(alone.contains { if case .linkChip(let url) = $0 { return url.absoluteString == Self.approvePage } else { return false } })
+        // Inside a sentence or a list: the words, linked to the page; selecting them copies the address.
+        for markdown in ["Approve it here: \(Self.approvePage).", "- Approve: \(Self.approvePage)", "Approve: <\(Self.approvePage)>"] {
+            let drawn = MarkdownRenderer.render(markdown, style: style, linkChips: true).blocks.compactMap { block -> NSAttributedString? in
+                if case .text(let t) = block { return t } else { return nil }
+            }
+            let text = drawn.map(\.string).joined()
+            #expect(text.contains("Approve in Link") && !text.contains("lsrq_test123"), "\(markdown)")
+            let whole = drawn.first { $0.string.contains("Approve in Link") }
+            #expect(whole != nil)
+            if let whole {
+                let at = (whole.string as NSString).range(of: "Approve in Link")
+                #expect((whole.attribute(.chatLink, at: at.location, effectiveRange: nil) as? URL)?.absoluteString == Self.approvePage)
+                #expect(SelectionText.plain(whole, range: at) == Self.approvePage)
+            }
+        }
+        // Any other address stays as written; Copy copies the message's own words (the address).
+        let plain = MarkdownRenderer.render("See https://example.com/activity/approve/x now.", style: style).blocks
+        #expect(plain.contains { if case .text(let t) = $0 { return t.string.contains("https://example.com/activity/approve/x") } else { return false } })
+        #expect(MarkdownRenderer.render("Approve: \(Self.approvePage)", style: style).plainText.contains(Self.approvePage))
+        #expect(SpokenMarkdown.plain("Approve it here: \(Self.approvePage).") == "Approve it here: Approve in Link.")
     }
 }

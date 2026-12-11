@@ -160,6 +160,9 @@ public class CapabilitiesAndPluginUpdatesParityTests
         Assert.NotEmpty(AddOnChanges.BuiltInChanges("hermes-hq-push", after: null));
         Assert.NotEmpty(AddOnChanges.BuiltInChanges("hermes-hq-browser", after: null));
         Assert.NotEmpty(AddOnChanges.BuiltInChanges("hermes-hq-proactive", after: null));
+        Assert.NotEmpty(AddOnChanges.BuiltInChanges("hermes-hq-gbrain", after: null));
+        Assert.Equal("GBrain (Beta)", AddOnChanges.DisplayTitle("hermes-hq-gbrain"));
+        Assert.Equal("0.1.0-beta.1", AddOnChanges.DefaultTargetVersion("hermes-hq-gbrain"));
 
         // BestTargetVersion never prefers a raw commit SHA over a real version
         Assert.Equal("0.4.0-beta.2", AddOnChanges.BestTargetVersion(null, "9f2c1ab", "hermes-hq-proactive"));
@@ -519,6 +522,174 @@ public class CapabilitiesAndPluginUpdatesParityTests
         var outcome = await PluginUpdateConsent.ApplyAsync(session, "default", "homeassistant", approved, pollInterval: TimeSpan.FromMilliseconds(1), maxLooks: 10);
         Assert.IsType<PluginUpdateCopyResult.DoneNeedsRestart>(outcome);
         Assert.Equal(2, polls);
+    }
+
+    [Fact]
+    public async Task PluginUpdateConsentAutoResolvesHeldPromptsAndRetriesTransients()
+    {
+        // Extended update timeout and transient server error classification
+        Assert.Equal(TimeSpan.FromSeconds(180), new PluginAction.Update("clip", true, true).Timeout);
+        Assert.True(PluginUpdateConsent.IsTransientServerError("Plugin 'clip' is already being updated by another Hermes process; nothing was changed."));
+        Assert.True(PluginUpdateConsent.IsTransientServerError("fatal: unable to access 'https://github.com/example/clip.git': Connection reset by peer"));
+        Assert.False(PluginUpdateConsent.IsTransientServerError("Plugin 'clip' is pinned to abc123"));
+        Assert.False(PluginUpdateConsent.IsTransientServerError("The update declares new Python dependencies (tzdata); run `hermes plugins update clip` in a terminal to review them."));
+
+        // ParseHeld covers capabilities, findings (tuple array & object), and packages
+        var capHeld = Assert.IsType<PluginUpdateConsent.HeldPrompt.Capabilities>(
+            PluginUpdateConsent.ParseHeld((JsonObject)N("""{"kind":"capabilities","changed":false,"now":["Tools: clip_page"]}""")!));
+        Assert.Equal(["Tools: clip_page"], capHeld.Value);
+        var findHeld = Assert.IsType<PluginUpdateConsent.HeldPrompt.Findings>(
+            PluginUpdateConsent.ParseHeld((JsonObject)N("""{"kind":"findings","changed":false,"now":[["high","network","clip.py",12]]}""")!));
+        Assert.Equal(new PluginScanFinding("high", "network", "clip.py", 12), Assert.Single(findHeld.Value));
+
+        // Multi-step auto-resolution + transient 503 + lock busy + 404 restart recovery
+        var step = 0;
+        var statusTries = 0;
+        var (session, rpc, _) = CreateApi(http: req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (req.Method == HttpMethod.Get && path == PushPolicy.PluginRoute + "/status")
+            {
+                statusTries++;
+                return statusTries == 1
+                    ? JsonResponse(HttpStatusCode.ServiceUnavailable, "{}")
+                    : JsonResponse(HttpStatusCode.OK, """{"pluginUpdates":true,"pluginUpdatesChecked":true}""");
+            }
+            if (req.Method == HttpMethod.Post && path == PluginUpdateConsent.Route)
+            {
+                step++;
+                if (step == 1) return JsonResponse(HttpStatusCode.ServiceUnavailable, "{}");
+                return JsonResponse(HttpStatusCode.OK, $$"""{"job":"j-{{step}}"}""");
+            }
+            if (req.Method == HttpMethod.Get && path.StartsWith(PluginUpdateConsent.Route + "/", StringComparison.Ordinal))
+            {
+                var jobId = path[(PluginUpdateConsent.Route.Length + 1)..];
+                return jobId switch
+                {
+                    "j-2" => JsonResponse(HttpStatusCode.OK, """{"state":"failed","held":{"kind":"capabilities","changed":false,"now":["Tools: clip_page"]}}"""),
+                    "j-3" => JsonResponse(HttpStatusCode.OK, """{"state":"failed","held":{"kind":"findings","changed":false,"now":[["medium","env","clip.py",9]]}}"""),
+                    "j-4" => JsonResponse(HttpStatusCode.OK, """{"state":"failed","held":{"kind":"packages","changed":true,"now":"tzdata"}}"""),
+                    "j-5" => JsonResponse(HttpStatusCode.OK, """{"state":"failed","output":"Plugin 'clip' is already being updated by another Hermes process; nothing was changed."}"""),
+                    "j-6" => JsonResponse(HttpStatusCode.NotFound, "{}"),
+                    _ => JsonResponse(HttpStatusCode.OK, """{"state":"done","unchanged":false}"""),
+                };
+            }
+            return JsonResponse(HttpStatusCode.NotFound, "{}");
+        });
+        await using var ownedRpc = rpc;
+        using var ownedSession = session;
+
+        var support = await PluginUpdateConsent.GetSupportAsync(session, attempts: 3, retryDelay: TimeSpan.FromMilliseconds(1));
+        Assert.True(support.Offered && support.Checked);
+        Assert.Equal(2, statusTries);
+
+        var auto = await PluginUpdateConsent.ApplyAutoAsync(
+            session, "default", "clip",
+            new PluginUpdateConsent.Approved(packages: "tzdata, extra", acceptCapabilities: true, force: true),
+            pollInterval: TimeSpan.FromMilliseconds(1),
+            retryDelay: TimeSpan.FromMilliseconds(1),
+            maxLooks: 10);
+        Assert.IsType<PluginUpdateCopyResult.DoneNeedsRestart>(auto.Result);
+        Assert.Equal(["Tools: clip_page"], auto.Approved.Capabilities);
+        Assert.Equal([new PluginScanFinding("medium", "env", "clip.py", 9)], auto.Approved.Findings);
+        Assert.Equal("tzdata", auto.Approved.Packages);
+
+        // Mutating plugin stops after at most one sync for the same kind (never loops)
+        var mutStep = 0;
+        var (mutSession, mutRpc, _) = CreateApi(http: req =>
+        {
+            if (req.Method == HttpMethod.Post && req.RequestUri!.AbsolutePath == PluginUpdateConsent.Route)
+            {
+                mutStep++;
+                return JsonResponse(HttpStatusCode.OK, $$"""{"job":"m-{{mutStep}}"}""");
+            }
+            return JsonResponse(HttpStatusCode.OK, $$$"""{"state":"failed","held":{"kind":"packages","changed":true,"now":"pkg-{{{mutStep}}}"}}""");
+        });
+        await using var ownedMutRpc = mutRpc;
+        using var ownedMutSession = mutSession;
+
+        var stopped = await PluginUpdateConsent.ApplyAutoAsync(
+            mutSession, "default", "clip",
+            new PluginUpdateConsent.Approved(packages: "pkg-0"),
+            pollInterval: TimeSpan.FromMilliseconds(1),
+            retryDelay: TimeSpan.FromMilliseconds(1),
+            maxLooks: 5);
+        var failed = Assert.IsType<PluginUpdateCopyResult.Failed>(stopped.Result);
+        Assert.Equal(PluginUpdateWords.ChangedSince, failed.Reason);
+        Assert.Equal(2, mutStep);
+
+        // ClearNeedsComputer clears holds cleanly
+        PluginUpdateReminder.ResetForTests();
+        try
+        {
+            PluginUpdateReminder.Report("acct", "default", [new PluginInfo("clip", "clip", "1.0", "", "catalog", true, false, [], true, "1.1", null, [])]);
+            PluginUpdateReminder.NoteNeedsComputer("acct", "clip", "1.1");
+            Assert.Equal(0, PluginUpdateReminder.AvailableCount);
+            PluginUpdateReminder.ClearNeedsComputer("acct");
+            Assert.Equal(1, PluginUpdateReminder.AvailableCount);
+        }
+        finally
+        {
+            PluginUpdateReminder.ResetForTests();
+        }
+    }
+
+    [Fact]
+    public void PluginUpdateReminderConfirmedCurrentSuppressesStaleTargetUntilNewVersionOrClear()
+    {
+        var store = new MemoryStore();
+        PluginUpdateReminder.ResetForTests(store);
+        try
+        {
+            var stale = new PluginInfo("next-prompt", "git:next-prompt", "0.5.0", "", "git", true, true, [], true, null, null, [])
+            {
+                UpdateTarget = "75ad1f0a9c8b7d6e5f4a3b2c1d0e9f8a7b6c5d4e",
+            };
+            PluginUpdateReminder.Report("acct", "delfinio", [stale]);
+            PluginUpdateReminder.Report("acct", "lake-city", [stale]);
+            Assert.Equal(1, PluginUpdateReminder.AvailableCount);
+            Assert.True(PluginUpdateReminder.ShowsUpdate("delfinio", stale));
+            Assert.True(PluginUpdateReminder.ShowsUpdate("lake-city", stale));
+
+            // Confirming one profile keeps the other profile's update visible.
+            PluginUpdateReminder.NoteConfirmedCurrent("acct", "delfinio", "next-prompt", stale.NewVersion);
+            Assert.Equal(1, PluginUpdateReminder.AvailableCount);
+            Assert.False(PluginUpdateReminder.ShowsUpdate("delfinio", stale));
+            Assert.True(PluginUpdateReminder.ShowsUpdate("lake-city", stale));
+
+            // Confirming the second clears the reminder and survives repeated stale reports + reload from store.
+            PluginUpdateReminder.NoteConfirmedCurrent("acct", "lake-city", "next-prompt", stale.NewVersion);
+            Assert.Equal(0, PluginUpdateReminder.AvailableCount);
+            PluginUpdateReminder.Report("acct", "delfinio", [stale]);
+            PluginUpdateReminder.Report("acct", "lake-city", [stale]);
+            Assert.Equal(0, PluginUpdateReminder.AvailableCount);
+
+            PluginUpdateReminder.ResetForTests(store);
+            PluginUpdateReminder.Use("acct");
+            Assert.Equal(0, PluginUpdateReminder.AvailableCount);
+            Assert.False(PluginUpdateReminder.ShowsUpdate("delfinio", stale));
+
+            // Newer commit SHA immediately re-badges.
+            var newer = stale with { UpdateTarget = "99bc2e1a9c8b7d6e5f4a3b2c1d0e9f8a7b6c5d4e" };
+            PluginUpdateReminder.Report("acct", "delfinio", [newer]);
+            Assert.Equal(1, PluginUpdateReminder.AvailableCount);
+            Assert.True(PluginUpdateReminder.ShowsUpdate("delfinio", newer));
+
+            // Clearing update_available resets suppression for that profile.
+            PluginUpdateReminder.Report("acct", "lake-city", [stale with { UpdateAvailable = false, UpdateTarget = null }]);
+            Assert.False(PluginUpdateReminder.IsConfirmedCurrent("lake-city", "next-prompt", stale.NewVersion));
+            PluginUpdateReminder.Report("acct", "lake-city", [stale]);
+            Assert.True(PluginUpdateReminder.ShowsUpdate("lake-city", stale));
+
+            // KeepProfiles prunes deleted profiles from confirmedCurrent.
+            PluginUpdateReminder.NoteConfirmedCurrent("acct", "gone", "next-prompt", "75ad1f0");
+            PluginUpdateReminder.KeepProfiles("acct", ["delfinio", "lake-city"]);
+            Assert.False(PluginUpdateReminder.IsConfirmedCurrent("gone", "next-prompt", "75ad1f0"));
+        }
+        finally
+        {
+            PluginUpdateReminder.ResetForTests();
+        }
     }
 
     // ---------------------------------------------------------------- RevealEnvAsync & AddOnToolLevelsAsync

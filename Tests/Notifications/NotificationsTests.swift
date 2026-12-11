@@ -73,7 +73,7 @@ private func environment(keys: [Data], face: Data? = nil, locked: Bool = false, 
         let content = Vectors.content("approval").mutableCopy() as! UNMutableNotificationContent
         content.categoryIdentifier = NotificationHub.approvalCategory   // even if a plugin put one outside
         let shown = NotificationOpener.process(content, environment: environment(keys: [PushSeal.makeKey()], recorder: recorder))
-        #expect(shown.title == "Hermes HQ" && shown.body == "New notification" && shown.categoryIdentifier.isEmpty)
+        #expect(shown.title == "Hermes HQ" && shown.body == "New notification" && shown.categoryIdentifier.isEmpty)   // the title the add-on sealed it under
         #expect(recorder.outcomes == ["noKey"])
         #expect(!PushPolicy.mayAnswer("approve", delivered: shown.userInfo) && PushPolicy.mayAnswer("deny", delivered: shown.userInfo))
     }
@@ -97,7 +97,7 @@ private func environment(keys: [Data], face: Data? = nil, locked: Bool = false, 
         let recorder = Recorder()
         let old = Vectors.content("turnDone").mutableCopy() as! UNMutableNotificationContent
         old.title = "Dispatch"
-        #expect(NotificationOpener.process(old, environment: environment(keys: [], recorder: recorder)).title == "Hermes HQ")
+        #expect(NotificationOpener.process(old, environment: environment(keys: [], recorder: recorder)).title == "HQ")
         let plain = UNMutableNotificationContent()
         plain.title = "Plain"
         #expect(NotificationOpener.process(plain, environment: environment(keys: [], recorder: recorder)).title == "Plain")
@@ -160,10 +160,10 @@ enum UIImageForTests {
     @Test func aFailedAnswerNamesTheCommand() {
         #expect(NotificationText.shownCommand("Wants to run: git push") == "git push")
         #expect(NotificationText.shownCommand("Ivy needs your approval") == "")
-        #expect(PushRegistrar.failureWords(.failed, resolved: false, command: "git push", app: "Hermes HQ")
-                == "Your answer to “git push” wasn’t sent. Open Hermes HQ to review it.")
-        #expect(PushRegistrar.failureWords(.failed, resolved: false, app: "Hermes HQ") == "Couldn’t answer that request. Open Hermes HQ to review it.")
-        #expect(PushRegistrar.failureWords(.stale, resolved: false, command: "ls", app: "Hermes HQ") == PushRegistrar.otherGatewayWords)
+        #expect(PushRegistrar.failureWords(.failed, resolved: false, command: "git push", app: "HQ")
+                == "Your answer to “git push” wasn’t sent. Open HQ to review it.")
+        #expect(PushRegistrar.failureWords(.failed, resolved: false, app: "HQ") == "Couldn’t answer that request. Open HQ to review it.")
+        #expect(PushRegistrar.failureWords(.stale, resolved: false, command: "ls", app: "HQ") == PushRegistrar.otherGatewayWords)
     }
 
     @Test func messagesRulesForWhichChatsAlert() {
@@ -857,7 +857,7 @@ enum UIImageForTests {
 @Suite(.serialized) struct IdentityTests {
     @Test func identityComesFromInfoPlist() {
         let original = AppIdentity.from(["HQIdentity": "original", "HQKeychainService": "ai.hermes.ios.gateway", "HQSignedOutKey": "dispatch.vault.signedOut",
-                                         "HQAppGroup": "group.com.charlesmcdowell.dispatch", "CFBundleDisplayName": "Hermes HQ",
+                                         "HQAppGroup": "group.com.charlesmcdowell.dispatch", "CFBundleDisplayName": "HQ",
                                          "CFBundleURLTypes": [["CFBundleURLSchemes": ["hermes"]]]], bundleId: "com.charlesmcdowell.dispatch")
         #expect(original == .original && original.canPush)
         let native = AppIdentity.from(["HQIdentity": "native", "HQAppGroup": ""], bundleId: "com.charlesmcdowell.hermeshq.native")

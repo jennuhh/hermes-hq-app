@@ -325,11 +325,11 @@ final class PresenceEndToEndTests: PresenceUITestCase {
         var offline = false
         for _ in 0..<15 where !offline {
             item = openMoreMenu()
-            offline = item.waitForExistence(timeout: 3) && !item.isEnabled && item.label.contains("Offline")
+            offline = item.waitForExistence(timeout: 3) && !item.isEnabled
             if !offline { dismissMenu(); pause(1) }
         }
-        XCTAssertTrue(offline, "F2: greyed, with Offline under it: \(item.label)")
-        XCTAssertTrue(item.label.hasPrefix("Watch Browser"), item.label)
+        XCTAssertTrue(offline, "F2: greyed while offline: \(item.label)")
+        XCTAssertEqual(item.label, "Watch Browser")
         shots("chat-menu-watch-browser-offline")
         item.tap()
         pause(1.5)

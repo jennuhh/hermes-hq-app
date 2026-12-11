@@ -79,13 +79,13 @@ struct GoalUpdateView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 Text("Update")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel2)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 if DeviceWord.isMac {
                     Button(action: close) {
-                        Image(systemName: "xmark").font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+                        Image(systemName: "xmark").font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqLabel2)
                             .frame(width: dp(24), height: dp(24)).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -95,10 +95,10 @@ struct GoalUpdateView: View {
             }
             .padding(.top, dp(16))
             HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
-                if model.measure.unit == "$" { Text("$").font(Font.hq(.title2).weight(.semibold)).foregroundStyle(Color.hqLabel2) }
+                if model.measure.unit == "$" { Text("$").font(Font.hq(.title2, weight: .semibold)).foregroundStyle(Color.hqLabel2) }
                 TextField("Now", text: $model.text)
                     .keyboardType(.decimalPad)
-                    .font(Font.hq(.title2).weight(.semibold))
+                    .font(Font.hq(.title2, weight: .semibold))
                     .monospacedDigit()
                     .focused($focused)
                     .submitLabel(.done)
@@ -455,7 +455,7 @@ struct GoalTeamRows: View {
                     }
                     Text(goal.team.isEmpty ? "Add Bots" : who)
                         .foregroundStyle(goal.team.isEmpty ? Color.hqTintText : Color.hqLabel2).lineLimit(1)
-                    Image(systemName: "chevron.right").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel3).accessibilityHidden(true)
+                    Image(systemName: "chevron.right").font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqLabel3).accessibilityHidden(true)
                 }
                 .contentShape(Rectangle())
             }
@@ -525,7 +525,7 @@ struct GoalTeamRows: View {
                 HeadImage(raw: model.bots.first { $0.id == face }?.head, profile: face, size: dp(20)).frame(width: dp(20), height: dp(20)).accessibilityHidden(true)
             }
             Text(value).foregroundStyle(Color.hqLabel2).lineLimit(1)
-            Image(systemName: "chevron.right").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel3).accessibilityHidden(true)
+            Image(systemName: "chevron.right").font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqLabel3).accessibilityHidden(true)
         }
         .contentShape(Rectangle())
     }

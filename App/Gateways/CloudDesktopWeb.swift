@@ -99,7 +99,7 @@ enum CloudDesktopWeb {
         let page = CloudDesktopWebController(url: url, agentName: name)
         let nav = UINavigationController(rootViewController: page)
         nav.modalPresentationStyle = .fullScreen
-        page.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak nav] _ in
+        page.navigationItem.leftBarButtonItem = UIBarButtonItem.hqDone(action: UIAction { [weak nav] _ in
             nav?.dismiss(animated: true)
         })
         page.navigationItem.leftBarButtonItem?.accessibilityIdentifier = "cloud-desktop.done"

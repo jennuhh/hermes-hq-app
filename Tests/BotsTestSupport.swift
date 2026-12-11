@@ -53,6 +53,8 @@ nonisolated final class BotsFakeGatewayClient: GatewayClient, @unchecked Sendabl
         for sink in sinks { sink.yield(newState) }
     }
 
+    func setReady(_ payload: JSONValue?) { lock.withLock { ready = payload } }
+
     var subscriberCount: Int { lock.withLock { eventSinks.count } }
 
     // GatewayClient
@@ -154,6 +156,7 @@ extension SessionStoreTiming {
         t.fallbackOnScreenPoll = .seconds(3600)
         t.fallbackOffScreenPoll = .seconds(3600)
         t.readsLatest = false        // the newest-message reads have their own tests (SessionLatestTests)
+        t.readsUnreadMembership = false   // tested by SessionUnreadMembershipTests
         return t
     }
 }

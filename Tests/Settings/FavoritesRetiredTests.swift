@@ -19,7 +19,7 @@ import Testing
 
     @Test func favoritesIsNoLongerAPageOrATab() {
         #expect(!TabChoice.pageIDs.contains(FavoritePages.rowID))
-        #expect(TabChoice.pageIDs.last == QuickTileStore.rowID)
+        #expect(TabChoice.pageIDs.contains(QuickTileStore.rowID))
         #expect(MoreSearch.pageKeywords[FavoritePages.rowID] == nil)
         #expect(MoreSearch.pageKeywords[QuickTileStore.rowID]?.contains("favorites") == true)
     }

@@ -95,7 +95,7 @@ struct TaskPlainView: View {
                 if focus != nil {
                     Spacer()
                     Button("Done") { PagesHaptics.selection(); focus = nil }
-                        .font(Font.hq(.body).weight(.semibold))
+                        .font(Font.hq(.body, weight: .semibold))
                         .accessibilityIdentifier("task.edit-done")
                 }
             }
@@ -123,7 +123,7 @@ struct TaskPlainView: View {
                         let original = task.title
                         Task { if await !model.store.acceptSuggestedTitle(task.id, suggestion: suggestion, forTitle: original) { PagesHaptics.error() } }
                     }
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .accessibilityIdentifier("task.accept-suggested-title")
                 }.padding(.vertical, dp(6))
             }
@@ -143,7 +143,7 @@ struct TaskPlainView: View {
         TaskGridRow(last: true, minHeight: dp(46)) {
             Button { task.isDone ? model.reopen() : model.markDone() } label: {
                 Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
-                    .font(Font.hq(.title2).weight(.light))
+                    .font(Font.hq(.title2, weight: .light))
                     // An open task's circle is its priority's colour.
                     .foregroundStyle(task.isDone ? Color.hqTint : (TodoPriorityLook.color(task.priority) ?? Color.hqLabel3))
                     .contentShape(Rectangle().inset(by: -10))
@@ -422,7 +422,7 @@ struct TaskPlainView: View {
                     if task.helper != nil {
                         if let state = TodoViews.botState(task, running: model.chatRunning || model.chat?.session.isRunning == true) {
                             Text(state.words)
-                                .font(Font.hq(.footnote).weight(.medium))
+                                .font(Font.hq(.footnote, weight: .medium))
                                 .foregroundStyle(TodoInk.color(state.tone))
                                 .lineLimit(1)
                                 .accessibilityIdentifier("task.bot-state")
@@ -737,7 +737,7 @@ struct TaskPlainView: View {
             if !model.gone, !task.isDone {
                 if model.addingStep {
                     TaskGridRow(last: done.isEmpty) {
-                        Image(systemName: "circle").font(Font.hq(.title3).weight(.light)).foregroundStyle(Color.hqLabel3)
+                        Image(systemName: "circle").font(Font.hq(.title3, weight: .light)).foregroundStyle(Color.hqLabel3)
                     } text: {
                         TextField("Add Step", text: $model.newStep)
                             .focused($focus, equals: .step)
@@ -782,7 +782,7 @@ struct TaskPlainView: View {
         let row = TaskGridRow(last: last) {
             Button { model.toggleStep(step) } label: {
                 Image(systemName: step.done ? "checkmark.circle.fill" : "circle")
-                    .font(Font.hq(.title3).weight(.light))
+                    .font(Font.hq(.title3, weight: .light))
                     .foregroundStyle(Color.hqLabel3)
                     .contentShape(Rectangle().inset(by: -8))
             }
@@ -829,7 +829,7 @@ struct TaskPlainView: View {
                             .accessibilityLabel("\(model.botName(helper))’s")
                     } else {
                         Text("You")
-                            .font(Font.hq(.footnote).weight(yours ? .semibold : .regular))
+                            .font(Font.hq(.footnote, weight: yours ? .semibold : .regular))
                             .foregroundStyle(yours ? Color.hqTintText : Color.hqLabel2)
                             .lineLimit(1)
                             .fixedSize()
@@ -1068,21 +1068,21 @@ struct TaskTeammate: View {
             HStack(spacing: dp(8)) {
                 HeadImage(raw: model.head(profile), profile: profile, size: dp(18)).frame(width: dp(18), height: dp(18)).accessibilityHidden(true)
                 Text("\(name) needs you in its browser")
-                    .font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(ink)
+                    .font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(ink)
                 Spacer(minLength: 0)
             }
             .lineLimit(1)
             Text(words)
-                .font(Font.hq(.callout).weight(.semibold))
+                .font(Font.hq(.callout, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .fixedSize(horizontal: false, vertical: true)
             Button { model.openWatchBrowser() } label: {
                 Label("Watch Browser", systemImage: "safari")
-                    .font(Font.hq(.subheadline).weight(.semibold))
-                    .foregroundStyle(Color.hqOnTint)
+                    .font(Font.hq(.subheadline, weight: .semibold))
+                    .foregroundStyle(Color.hqOnTintFill)
                     .padding(.horizontal, dp(12))
                     .frame(maxWidth: .infinity, minHeight: dp(40))
-                    .background(Capsule().fill(Color.hqTint))
+                    .background(Capsule().fill(Color.hqTintFill))
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -1109,7 +1109,7 @@ struct TaskTeammate: View {
             HStack(spacing: dp(8)) {
                 HeadImage(raw: model.head(profile), profile: profile, size: dp(18)).frame(width: dp(18), height: dp(18)).accessibilityHidden(true)
                 Text(task.status == "needs_you" ? "\(name) asks" : "\(name) finished its part")
-                    .font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(ink)
+                    .font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(ink)
                 if let since { Text("· \(since)").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2) }
                 Spacer(minLength: 0)
             }
@@ -1117,7 +1117,7 @@ struct TaskTeammate: View {
             if let words { TodoRichTextView(text: words, style: .callout, identifier: "task.words", open: model.openPath) }
             if let question {
                 Text(question)
-                    .font(Font.hq(.callout).weight(.semibold))
+                    .font(Font.hq(.callout, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("task.question")
@@ -1132,14 +1132,14 @@ struct TaskTeammate: View {
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.85)
                                 Image(systemName: "arrow.up.right")
-                                    .font(Font.hq(.caption).weight(.semibold))
+                                    .font(Font.hq(.caption, weight: .semibold))
                                     .accessibilityHidden(true)
                             }
-                            .font(Font.hq(.subheadline).weight(primary ? .semibold : .medium))
-                            .foregroundStyle(primary ? Color.hqOnTint : Color.hqTintText)
+                            .font(Font.hq(.subheadline, weight: primary ? .semibold : .medium))
+                            .foregroundStyle(primary ? Color.hqOnTintFill : Color.hqTintText)
                             .padding(.horizontal, dp(12))
                             .frame(maxWidth: .infinity, minHeight: dp(40))
-                            .background(Capsule().fill(primary ? Color.hqTint : Color(uiColor: TaskPanel.fill)))
+                            .background(Capsule().fill(primary ? Color.hqTintFill : Color(uiColor: TaskPanel.fill)))
                             .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
@@ -1176,7 +1176,7 @@ struct TaskTeammate: View {
         TaskBand()
         HStack(alignment: .center, spacing: dp(8)) {
             HeadImage(raw: model.head(profile), profile: profile, size: dp(20)).frame(width: dp(20), height: dp(20)).accessibilityHidden(true)
-            Text(name).font(DeviceWord.isMac ? Font.hq(.subheadline).weight(.semibold) : Font.hq(.callout).weight(.hqBold)).foregroundStyle(Color.hqLabel).lineLimit(1)
+            Text(name).font(DeviceWord.isMac ? Font.hq(.subheadline, weight: .semibold) : Font.hq(.callout, weight: .hqBold)).foregroundStyle(Color.hqLabel).lineLimit(1)
             if let since = task.isDone ? nil : TodoWords.stateTime(task, now: Date()) {
                 Text(since).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(1)
             }
@@ -1185,9 +1185,9 @@ struct TaskTeammate: View {
                 HStack(spacing: dp(4)) {
                     if unread { Circle().fill(Color.hqTint).frame(width: dp(7), height: dp(7)).accessibilityHidden(true) }
                     Text(unread ? "New reply" : (count > 0 ? "\(count) \(count == 1 ? "message" : "messages")" : "Open chat"))
-                    Image(systemName: "chevron.right").font(Font.hq(.caption2).weight(.semibold))
+                    Image(systemName: "chevron.right").font(Font.hq(.caption2, weight: .semibold))
                 }
-                .font(Font.hq(.subheadline).weight(unread ? .semibold : .regular))
+                .font(Font.hq(.subheadline, weight: unread ? .semibold : .regular))
                 .foregroundStyle(unread ? Color.hqTintText : Color.hqLabel2)
                 .frame(minHeight: dp(32))
                 .contentShape(Rectangle())
@@ -1210,7 +1210,7 @@ struct TaskTeammate: View {
             } else if says {
                 if let said { TodoRichTextView(text: said, style: .callout, identifier: "task.words", open: model.openPath) }
                 if !asks, let question {
-                    Text(question).fontWeight(.semibold).foregroundStyle(Color.hqLabel)
+                    Text(question).hqWeight(.semibold).foregroundStyle(Color.hqLabel)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("task.question")
                 }
@@ -1248,13 +1248,13 @@ struct TaskTeammate: View {
             ForEach(Array(choices.enumerated()), id: \.offset) { index, choice in
                 Button { model.answer(choice) } label: {
                     Text(choice)
-                        .font(Font.hq(.subheadline).weight(index == 0 ? .semibold : .medium))
+                        .font(Font.hq(.subheadline, weight: index == 0 ? .semibold : .medium))
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
-                        .foregroundStyle(index == 0 ? Color.hqOnTint : Color.hqTintText)
+                        .foregroundStyle(index == 0 ? Color.hqOnTintFill : Color.hqTintText)
                         .padding(.horizontal, dp(10))
                         .frame(maxWidth: .infinity, minHeight: dp(40))
-                        .background(Capsule().fill(index == 0 ? Color.hqTint : Color(uiColor: TaskPanel.fill)))
+                        .background(Capsule().fill(index == 0 ? Color.hqTintFill : Color(uiColor: TaskPanel.fill)))
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -1368,7 +1368,7 @@ struct TaskSectionHead<Trailing: View>: View {
     }
 
     private var name: some View {
-        Text(title).font(DeviceWord.isMac ? Font.hq(.subheadline).weight(.semibold) : Font.hq(.callout).weight(.hqBold)).foregroundStyle(Color.hqLabel).lineLimit(1)
+        Text(title).font(DeviceWord.isMac ? Font.hq(.subheadline, weight: .semibold) : Font.hq(.callout, weight: .hqBold)).foregroundStyle(Color.hqLabel).lineLimit(1)
     }
     @ViewBuilder private var countText: some View {
         if let count { Text(count).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(1) }

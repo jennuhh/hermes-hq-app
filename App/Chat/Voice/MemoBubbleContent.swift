@@ -248,6 +248,12 @@ nonisolated enum MemoBubbleLayout {
         return RowLayout(height: gap + bubbleH, content: .bubble(layout))
     }
 
+    /// Where a sent memo bubble lifts from the composer (top-down row coordinates): its player card and transcript together.
+    static func liftBox(_ b: BubbleLayout) -> CGRect? {
+        guard let memo = b.memo else { return nil }
+        return memo.cardFrame.union(memo.wordsFrame).offsetBy(dx: b.frame.minX, dy: b.frame.minY)
+    }
+
     /// Each line fragment's used rect, top to bottom.
     static func lineRects(_ layout: TextKitLayout) -> [CGRect] {
         var rects: [CGRect] = []
@@ -646,14 +652,16 @@ final class MemoBubbleView: UIView {
         let total = duration
         let partway = player.isCurrent(path) && (player.state == .playing || current > 0)
         // Partway: the time left (a running clock, rounded down); at rest: the memo's rounded total.
-        if total <= 0 {
-            lengthLabel.text = "–:––"
-        } else {
-            lengthLabel.text = partway ? MemoPolicy.length(max(0, total - current)) : MemoPolicy.total(total)
-        }
+        let nextLength = total <= 0 ? "–:––" : (partway ? MemoPolicy.length(max(0, total - current)) : MemoPolicy.total(total))
+        if lengthLabel.text != nextLength { lengthLabel.text = nextLength }
         let progress = scrubFraction ?? (total > 0 && player.isCurrent(path) ? current / total : 0)
-        wave.progress = progress
-        wave.accessibilityValue = "\(MemoPolicy.length(current)) of \(total > 0 ? MemoPolicy.total(total) : "unknown length")"
+        if wave.progress.map({ abs($0 - progress) > 0.0005 }) ?? true || progress == 0 || progress == 1 {
+            wave.progress = progress
+        }
+        if HQAccessibility.voiceOver {
+            let nextSpoken = "\(MemoPolicy.length(current)) of \(total > 0 ? MemoPolicy.total(total) : "unknown length")"
+            if wave.accessibilityValue != nextSpoken { wave.accessibilityValue = nextSpoken }
+        }
     }
 
     private func startLink() {

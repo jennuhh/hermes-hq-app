@@ -32,7 +32,7 @@ nonisolated struct WhatsNewRelease: Equatable, Hashable, Identifiable, Sendable 
         id: "1.0.6",
         versionLabel: "1.0.6",
         title: "What’s New",
-        subtitle: "Our biggest update yet, shaped by the Hermes HQ community.",
+        subtitle: "Our biggest update yet, shaped by the HQ community.",
         features: [
             WhatsNewFeature(
                 id: "favorites-2",

@@ -26,34 +26,55 @@ final class ModelChip: UIControl {
 
     private let fill = ComposerGlassDisc()
     private let label = FitLabel()
-    /// [mac] In the Mac's one bordered box (`ComposerView.oneBox`) the bubble is a quiet capsule of the look's fill:
+    /// [mac] In the one bordered box (`ComposerView.oneBox`) the bubble is a quiet capsule of the look's fill:
     /// glass on the box's solid surface drew nothing (owner 2026-11-08: "work in the model selector").
+    /// [refine 2026-12-08] On the Mac the name is plain words on the box's own fill, with no grey plate behind it at
+    /// rest: it read without one, and the reference chat apps show the model that way. The pointer still lights its
+    /// shape (`PointerEffects.surface`) and a click deepens that. The iPhone's Desktop text box keeps the capsule.
     var plain = false { didSet { if plain != oldValue { setNeedsLayout() } } }
     private let plainFill = UIView()
     private static let size: CGFloat = 15
+    /// [portal] The desktop card's model pill (`ComposerView.portalCard`): 14 pt semibold at ink 90 %
+    /// (`PortalComposer.pillSize`, `modelInk`). Every other look keeps its 15 pt name in the text colour.
+    var portalPill = false { didSet { if portalPill != oldValue { relabel(); setNeedsLayout() } } }
+    /// [portal] The effort beside the name at ink 72 %, where the desktop's card shows its effort pill. One control
+    /// still: a tap opens the model panel, which holds the effort. The first thing to go when the words don't fit.
+    var showsEffort = false { didSet { if showsEffort != oldValue { relabel(); setNeedsLayout() } } }
+    private var wordsFont: UIFont {
+        portalPill ? HQFont.system(ofSize: PortalComposer.pillSize, weight: .semibold) : HQFont.system(ofSize: Self.size)
+    }
+    /// The effort to draw, nil where it is only spoken.
+    private var drawnEffort: String? {
+        guard portalPill, showsEffort, let effort = title?.effort, !effort.isEmpty else { return nil }
+        return effort
+    }
     /// Room either side of the words in a bubble fitted to them (its label sits 12 pt in, so the words get 10 more).
+    /// [portal] Portal's plain model pill uses compact 8 screen-pt padding so it packs tightly beside the mic.
     private static let fittedPad: CGFloat = MacIdiom.pt(22)
+    private var horizontalPad: CGFloat { portalPill ? ChatMetrics.portalPoints(8) : Self.fittedPad }
+    private var labelInset: CGFloat { portalPill ? ChatMetrics.portalPoints(8) : dp(12) }
 
-    /// The bubble's width in `room` at `height`: the name plus 22 pt either side, never narrower than a capsule twice as
-    /// long as it is high (a short name like "o3" still reads as the bubble, not a disc), never wider than the room.
+    /// The bubble's width in `room` at `height`: the name plus padding either side, never narrower than a capsule twice
+    /// as long as it is high outside Portal (or `height` in Portal's compact pill), never wider than the room.
     /// A name that doesn't fit takes the whole room and its shorter forms (`relabel`).
     func fittedWidth(in room: CGFloat, height: CGFloat) -> CGFloat {
         guard let title, room > 0 else { return 0 }
-        let words = ceil(TextFit.oneLineWidth(attributed(title.name, HQFont.system(ofSize: Self.size))))
-        return min(room, max(2 * height, words + 2 * Self.fittedPad)).rounded()
+        let words = ceil(TextFit.oneLineWidth(attributed(title.name, wordsFont, effort: drawnEffort)))
+        let floor = portalPill ? height : 2 * height
+        return min(room, max(floor, words + 2 * horizontalPad)).rounded()
     }
 
     /// [Mac AAA 2026-11-16] The narrowest bubble whose words keep their full size: the shortest of the name's forms
-    /// (`relabel`) and the label's 12 pt either side. The Mac's box hides the bubble when it has less room (a narrow chat
+    /// (`relabel`) and the label's padding either side. The Mac's box hides the bubble when it has less room (a narrow chat
     /// pane beside an open task drew the name at a fraction of its size), rather than shrinking or cutting the words.
     func fullSizeWidth() -> CGFloat {
         guard let title else { return 0 }
-        let font = HQFont.system(ofSize: Self.size)
+        let font = wordsFont
         var names = [title.name]
         if let bare = title.bareName, !bare.isEmpty { names.append(bare) }
         names.append(ModelNames.compactModelName(title.bareName.flatMap { $0.isEmpty ? nil : $0 } ?? title.name))
         let narrowest = names.map { ceil(TextFit.oneLineWidth(attributed($0, font))) }.min() ?? 0
-        return narrowest + dp(24) + 2
+        return narrowest + 2 * labelInset + 2
     }
 
     override init(frame: CGRect) {
@@ -73,8 +94,9 @@ final class ModelChip: UIControl {
         addInteraction(UILargeContentViewerInteraction())
         addTarget(self, action: #selector(tapped), for: .touchUpInside)
         // [mac] Feel list B: the bubble is wider than the app's hover reaches (72 pt); its own capsule, lit.
-        // [Mac AAA 2026-11-17] Q21: a pill, so the Desktop Look's 4 pt box (`MacHover.Shape.pill`).
-        PointerEffects.surface(self, pill: true, above: fill)
+        // [Mac AAA 2026-11-17] Q21: a pill, so the Desktop Look's pill corner, [portal] and the desktop's 8 pt model
+        // pill in Portal (`MacHover.Shape.modelPill`).
+        PointerEffects.surface(self, modelPill: true, above: fill)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (chip: ModelChip, _) in
             chip.relabel()
             chip.setNeedsLayout()   // Q21: the fill's corners follow the look
@@ -106,15 +128,16 @@ final class ModelChip: UIControl {
         fill.bounds = CGRect(origin: .zero, size: bounds.size)
         fill.center = CGPoint(x: bounds.midX, y: bounds.midY)
         fill.isHidden = plain
-        plainFill.isHidden = !plain
-        if plain {
+        plainFill.isHidden = !plain || DeviceWord.isMac
+        if !plainFill.isHidden {
             plainFill.frame = bounds
-            // [Mac AAA 2026-11-17] Q21, owner: the Desktop Look's 4 pt box, not a pill (`HQShape.radius`), as its hover.
-            plainFill.layer.cornerRadius = HQShape.radius(bounds.height / 2, .capsule)
+            // [Mac AAA 2026-11-17] Q21, owner: the Desktop Look's box corner, not a round pill (`HQShape.radius`), as
+            // its hover; [portal] the desktop's 8 pt model pill in Portal.
+            plainFill.layer.cornerRadius = HQShape.radius(bounds.height / 2, .pill)
             plainFill.layer.cornerCurve = .continuous
             plainFill.backgroundColor = ChatPalette.fill3
         }
-        let inset = dp(12)
+        let inset = labelInset
         label.frame = bounds.insetBy(dx: inset, dy: 0)
         relabel()
     }
@@ -123,9 +146,10 @@ final class ModelChip: UIControl {
     /// the name without its filler words. Failing all, the last shrinks as far as it must.
     private func relabel() {
         guard let title else { label.attributedText = nil; accessibilityValue = nil; return }
-        let font = HQFont.system(ofSize: Self.size)
-        let room = max(0, bounds.width - dp(24))
+        let font = wordsFont
+        let room = max(0, bounds.width - 2 * labelInset)
         var tries: [NSAttributedString] = [attributed(title.name, font)]
+        if let effort = drawnEffort { tries.insert(attributed(title.name, font, effort: effort), at: 0) }   // [portal]
         if let bare = title.bareName, !bare.isEmpty, bare != title.name { tries.append(attributed(bare, font)) }
         let plain = title.bareName.flatMap { $0.isEmpty ? nil : $0 } ?? title.name
         let compact = ModelNames.compactModelName(plain)
@@ -139,8 +163,49 @@ final class ModelChip: UIControl {
         largeContentTitle = [title.name, title.effort].compactMap { $0 }.joined(separator: " ")
     }
 
-    private func attributed(_ name: String, _ font: UIFont) -> NSAttributedString {
-        NSAttributedString(string: name, attributes: [.font: font, .foregroundColor: isSelected ? ChatPalette.tint : ChatPalette.label])
+    private func attributed(_ name: String, _ font: UIFont, effort: String? = nil) -> NSAttributedString {
+        guard portalPill else {
+            return NSAttributedString(string: name, attributes: [.font: font, .foregroundColor: isSelected ? ChatPalette.tint : ChatPalette.label])
+        }
+        // [portal] Resolved here: the chip relabels on every change of light, dark and theme.
+        let ink = ChatPalette.label.resolvedColor(with: traitCollection)
+        let nameInk = isSelected ? ChatPalette.tint.resolvedColor(with: traitCollection) : ink.withAlphaComponent(PortalComposer.modelInk)
+        let words = NSMutableAttributedString(string: name, attributes: [.font: font, .foregroundColor: nameInk])
+        guard let effort else {
+            words.append(caret(effort: false, font: font, ink: ink))
+            return words
+        }
+        // 18 pt between the two, as between the desktop's pills' words (6 + 2 + 10, portal-composer.css:1089, :1129).
+        let gap = max(0, ChatMetrics.portalPoints(18) - ceil((" " as NSString).size(withAttributes: [.font: font]).width))
+        words.append(NSAttributedString(string: " ", attributes: [.font: font, .kern: gap]))
+        // The pills are Medium; only the model's own label is 600 (portal-composer.css:1135; measurements :100).
+        let quiet = HQFont.system(ofSize: font.pointSize, weight: .medium)
+        words.append(NSAttributedString(string: effort, attributes: [.font: quiet, .foregroundColor: ink.withAlphaComponent(PortalComposer.effortInk)]))
+        words.append(caret(effort: true, font: font, ink: ink))
+        return words
+    }
+
+    /// [portal] The lane's one caret after its last word (`PortalComposer.caret`): the chip opens the model panel,
+    /// which holds the effort, so it is a menu's trigger as the desktop's pills are. The symbol's point size is 0.7
+    /// of the desktop's glyph box: its chevron's ink is 0.6 of the box (6 px in the 10 px one, desktop-02a) and the
+    /// symbol's 0.86 of its size.
+    private func caret(effort: Bool, font: UIFont, ink: UIColor) -> NSAttributedString {
+        let spec = PortalComposer.caret(effort: effort)
+        let config = UIImage.SymbolConfiguration(pointSize: ChatMetrics.portalPoints(spec.box) * 0.7, weight: .medium)
+        guard let image = UIImage(systemName: "chevron.down", withConfiguration: config)?
+            .withTintColor(ink.withAlphaComponent(spec.ink), renderingMode: .alwaysOriginal) else { return NSAttributedString() }
+        let out = NSMutableAttributedString()
+        // A no-break space, so the caret never wraps away from its word.
+        let space = "\u{00A0}"
+        let gap = max(0, ChatMetrics.portalPoints(PortalComposer.caretGap) - ceil((space as NSString).size(withAttributes: [.font: font]).width))
+        out.append(NSAttributedString(string: space, attributes: [.font: font, .kern: gap]))
+        let mark = NSTextAttachment()
+        mark.image = image
+        mark.bounds = CGRect(x: 0, y: ((font.xHeight - image.size.height) / 2).rounded(), width: image.size.width, height: image.size.height)
+        let drawn = NSMutableAttributedString(attachment: mark)
+        drawn.addAttribute(.font, value: font, range: NSRange(location: 0, length: drawn.length))
+        out.append(drawn)
+        return out
     }
 
     #if DEBUG

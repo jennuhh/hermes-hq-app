@@ -45,7 +45,7 @@ import Testing
     }
 
     @Test func turnControlsNameTheRunningTurn() {
-        for method in ["session.redirect", "session.interrupt"] {
+        for method in ["session.redirect", "session.steer", "session.interrupt"] {
             let out = AuthorityWire.adapt(method, ["session_id": "rt-1", "text": "also this"], authority: true, generation: 4)
             #expect(out.method == method && out.params["execution_generation"]?.int == 4)
             // Unknown turn: nothing invented; the sidecar never gets the key.

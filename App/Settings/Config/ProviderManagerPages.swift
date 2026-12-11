@@ -160,7 +160,7 @@ final class ProvidersModel {
     /// Adds an API key to a provider's credential pool. Returns an error message on failure, or nil on success.
     func addPoolKey(providerId: String, apiKey: String, label: String?) async -> String? {
         guard !readOnly else { return BotWriteError.readOnlyReason }
-        guard let api else { return "Hermes HQ can’t reach your gateway right now. Try again when it’s back." }
+        guard let api else { return "HQ can’t reach your gateway right now. Try again when it’s back." }
         let key = CredentialPoolSupport.poolKey(for: providerId)
         do {
             _ = try await api.addCredentialPoolKey(provider: key, apiKey: apiKey, label: label)
@@ -451,7 +451,12 @@ struct ProvidersPageView: View {
                             HQMotion.withAnimation { selecting = true }
                         }
                     }
-                    if !model.readOnly, !selecting {
+                } footer: { HQSectionFooter {
+                    Text(footer(rows)).accessibilityIdentifier("providers.footer")
+                } }
+                // Keep Add Provider… in its own action card so the Providers card holds only uniform 2-line provider rows.
+                if !model.readOnly, !selecting {
+                    Section {
                         Button(action: openAdd) {
                             if DeviceWord.isMac {
                                 MacAddRowLabel(title: "Add Provider…")
@@ -459,12 +464,10 @@ struct ProvidersPageView: View {
                                 Label("Add Provider…", systemImage: "plus")
                             }
                         }
-                        .hqRowPadding(4)
+                        .hqMacFormRowHeight()
                         .accessibilityIdentifier("custom-providers.add")
                     }
-                } footer: { HQSectionFooter {
-                    Text(footer(rows)).accessibilityIdentifier("providers.footer")
-                } }
+                }
                 // The accounts Hermes is signed in to are missing from the list above until this reads.
                 if let error = model.accountsError {
                     LoadFailureSection(title: "Couldn’t Load Your Sign-Ins", text: error) { Task { await model.loadAccounts() } }
@@ -602,6 +605,7 @@ private struct ProviderListRow: View {
     let rename: () -> Void
     let remove: () -> Void
     let select: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         // [provider-rows] Owner 2026-11-10 (design pick 4): two lines a row, a dot leading the second: green, or orange
@@ -619,18 +623,24 @@ private struct ProviderListRow: View {
                             .accessibilityHidden(true)
                     }
                     VStack(alignment: .leading, spacing: dp(2)) {
-                        Text(name).foregroundStyle(line.off ? Color.hqLabel2 : Color.hqLabel).fixedSize(horizontal: false, vertical: true)
+                        Text(name)
+                            .foregroundStyle(line.off ? Color.hqLabel2 : Color.hqLabel)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                            .truncationMode(.tail)
                         HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                             Circle().fill(line.off ? Color.hqLabel3 : line.none ? Color.hqOrange : Color(uiColor: .systemGreen))
                                 .frame(width: dp(7), height: dp(7))
                                 .alignmentGuide(.firstTextBaseline) { d in d[.bottom] - 1 }
                                 .accessibilityHidden(true)
                             // Only the count is orange when there is nothing to pick; what the provider is stays grey.
+                            // Uniform 2-line provider rows at standard sizes (long sign-in emails truncate cleanly instead of wrapping to 3 lines).
                             (removing ? Text("Removing…")
                                 : Text(line.count).foregroundStyle(line.none ? Color.hqOrange : Color.hqLabel2) + Text(" · \(line.source)"))
                                 .font(Font.hq(.footnote)).monospacedDigit()
                                 .foregroundStyle(Color.hqLabel2)
-                                .lineLimit(2).multilineTextAlignment(.leading)
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                                .truncationMode(.tail)
+                                .multilineTextAlignment(.leading)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -697,7 +707,7 @@ private struct ProviderSelectBar: View {
         VStack(spacing: dp(10)) {
             HStack(alignment: .firstTextBaseline) {
                 Text(chosen.isEmpty ? "Select Providers" : "\(chosen.count) Selected")
-                    .font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel).monospacedDigit()
+                    .font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel).monospacedDigit()
                     .accessibilityIdentifier("providers.select-count")
                 Spacer(minLength: 8)
                 Button(all ? "Deselect All" : "Select All") {
@@ -735,7 +745,7 @@ private struct ProviderSelectBar: View {
     }
 
     private func label(_ text: String) -> some View {
-        Text(text).font(Font.hq(.subheadline).weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+        Text(text).font(Font.hq(.subheadline, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity).frame(height: HQFont.scaled(30))
     }
 }
@@ -785,7 +795,7 @@ private struct ProviderSelectBar: View {
         let renamed = row.endpoint == nil && model.prefs.providerName(row.id) != nil
         let message = row.endpoint != nil
             ? "Saved on \(HostWord.phrase), so the Hermes desktop app shows it too."
-            : "Shown in Hermes HQ on all your devices. Hermes itself keeps calling it \(row.originalName)."
+            : "Shown in HQ on all your devices. Hermes itself keeps calling it \(row.originalName)."
         TextPrompt.present(title: "Rename Provider", message: message, text: current, placeholder: row.originalName, action: "Rename",
                            maxLength: 60, requireChange: true, identifier: "provider.rename-field", selectText: true,
                            secondary: renamed ? ("Reset to Original", {
@@ -821,7 +831,7 @@ private struct ProviderSelectBar: View {
     static func renameModel(_ id: String, provider: ManagedProvider, model: ProvidersModel, router: SettingsRouter) {
         let original = ModelNames.builtInModelName(id)
         let own = model.prefs.modelName(provider: provider.id, model: id)
-        TextPrompt.present(title: "Rename Model", message: "The model’s ID stays \(id). Only Hermes HQ shows the new name.",
+        TextPrompt.present(title: "Rename Model", message: "The model’s ID stays \(id). Only HQ shows the new name.",
                            text: own ?? original, placeholder: original, action: "Rename", maxLength: 80, requireChange: true,
                            identifier: "provider-model.rename-field", selectText: true,
                            secondary: own != nil ? ("Reset to Original", {
@@ -1022,14 +1032,14 @@ struct ProviderPageView: View {
                     HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                         Text(name(id, row)).foregroundStyle(hidden ? Color.hqLabel2 : Color.hqLabel).lineLimit(1).fixedSize()
                         if !note.isEmpty {
-                            Text(note).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(1).fixedSize()
+                            Text(note).font(Font.hqDetail).foregroundStyle(Color.hqDetail).lineLimit(1).fixedSize()
                         }
                     }
                     VStack(alignment: .leading, spacing: dp(2)) {
                         Text(name(id, row)).foregroundStyle(hidden ? Color.hqLabel2 : Color.hqLabel)
                             .fixedSize(horizontal: false, vertical: true)
                         if !note.isEmpty {
-                            Text(note).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(2)
+                            Text(note).font(Font.hqDetail).foregroundStyle(Color.hqDetail).lineLimit(2)
                         }
                     }
                 }
@@ -1074,7 +1084,7 @@ struct ProviderPageView: View {
     private func addModel(_ row: ManagedProvider) {
         let message = row.endpoint != nil
             ? "Type the model’s ID as the service spells it. It’s saved with this provider on \(HostWord.phrase)."
-            : "Type the model’s ID as \(row.name(prefs)) spells it. Hermes HQ offers it in the model menus."
+            : "Type the model’s ID as \(row.name(prefs)) spells it. HQ offers it in the model menus."
         TextPrompt.present(title: "Add Model", message: message, placeholder: "Model ID", action: "Add", maxLength: 200,
                            identifier: "provider-models.add-field", autocapitalization: .none, autocorrection: .no,
                            from: router.presenter) { typed in
@@ -1217,7 +1227,7 @@ struct ProviderPageView: View {
             } header: { HQSectionLabel {
                 Text(row.keys.count == 1 ? "Key" : "Keys")
             } } footer: { HQSectionFooter {
-                Text("Saved on \(HostWord.phrase), never in Hermes HQ.")
+                Text("Saved on \(HostWord.phrase), never in HQ.")
             } }
         }
         if let account = row.account, !ProviderAccountsSection.shouldShow(for: row, model: model) {

@@ -39,7 +39,7 @@ enum HQCommunity {
         if UserDefaults.standard.bool(forKey: "HQDebugDiscordCard") { cardClosed = false }
         PagesTabs.registerMoreSection(MoreSection(id: sectionID, header: nil) {
             guard !cardClosed else { return [] }
-            return [MoreRow(id: "discord-invite", title: "Join the Hermes HQ Discord", symbol: nil, image: nil, tile: .clear, make: {
+            return [MoreRow(id: "discord-invite", title: "Join the HQ Discord", symbol: nil, image: nil, tile: .clear, make: {
                 openInvite(from: "more card")
                 return nil
             }, card: {
@@ -61,10 +61,10 @@ struct DiscordInviteCard: View {
             HStack(alignment: .top, spacing: dp(12)) {
                 if !typeSize.isAccessibilitySize { mark }
                 VStack(alignment: .leading, spacing: dp(4)) {
-                    Text("Join the Hermes HQ Discord")
+                    Text("Join the HQ Discord")
                         .font(Font.hq(.headline))
                         .foregroundStyle(Color.hqLabel)
-                    Text("Chat with other people using Hermes HQ, share feedback and hear about new builds first. Close this and the link stays at the bottom of More.")
+                    Text("Chat with other people using HQ, share feedback and hear about new builds first. Close this and the link stays at the bottom of More.")
                         .font(Font.hq(.subheadline))
                         .foregroundStyle(Color.hqLabel2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -75,7 +75,7 @@ struct DiscordInviteCard: View {
                     HQCommunity.closeCard()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .foregroundStyle(Color.hqLabel3)
                         .frame(width: dp(28), height: dp(28))
                         .background(Circle().fill(Color.hqLabel3.opacity(0.18)))
@@ -90,13 +90,13 @@ struct DiscordInviteCard: View {
                 HQCommunity.openInvite(from: "more card join")
             } label: {
                 Text("Join the Discord")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .frame(maxWidth: .infinity)
             }
             .hqBorderedButtonStyle(prominent: true)
             .buttonBorderShape(.capsule)
             .tint(blurple)
-            .accessibilityHint("Opens the Hermes HQ server in Discord.")
+            .accessibilityHint("Opens the HQ server in Discord.")
             .accessibilityIdentifier("more.discord.join")
         }
         // No identifier here: on a stack SwiftUI hands it to every child, over the buttons' own (the cell has

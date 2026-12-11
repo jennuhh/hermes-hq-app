@@ -53,6 +53,11 @@ public sealed class CapabilitiesApi(GatewaySession session, RpcConnection rpc)
 
     public static string Encode(string segment) => Uri.EscapeDataString(segment);
 
+    /// Encodes a slash-delimited server path segment by segment so plugin MCP names containing `/`
+    /// match FastAPI `{name:path}` routes (`POST /api/mcp/servers/{name:path}/auth`).
+    public static string EncodePath(string path) =>
+        string.Join("/", path.Split('/').Select(Uri.EscapeDataString));
+
     private void Refuse(string title)
     {
         if (ReadOnly) throw new CapabilityException(title, CapabilityException.ReadOnlyReason);
@@ -358,8 +363,21 @@ public sealed class CapabilitiesApi(GatewaySession session, RpcConnection rpc)
         });
     }
 
-    public async Task<McpProbe> McpTestAsync(string name, string profile) =>
-        McpProbe.Read(await Call("mcp.servers.test", new JsonObject { ["profile"] = profile, ["name"] = name }, 60));
+    /// Probes an MCP server (`mcp.servers.test`). When `refresh == true` (Hermes v1.0.0+), bypasses cached live tools;
+    /// falls back cleanly without `refresh` on older gateways that reject unknown keys (RPC 4000).
+    public async Task<McpProbe> McpTestAsync(string name, string profile, bool refresh = false)
+    {
+        var p = new JsonObject { ["profile"] = profile, ["name"] = name };
+        if (refresh) p["refresh"] = true;
+        try
+        {
+            return McpProbe.Read(await Call("mcp.servers.test", p, 60));
+        }
+        catch (GatewayException e) when (refresh && e.Code == "rpc" && e.RpcCode == 4000)
+        {
+            return McpProbe.Read(await Call("mcp.servers.test", new JsonObject { ["profile"] = profile, ["name"] = name }, 60));
+        }
+    }
 
     /// The server's own entry from `GET /api/config` (`mcp_servers[name]`). null: not in the gateway's configuration.
     public async Task<JsonNode?> McpEntryAsync(string name, string profile)
@@ -397,42 +415,107 @@ public sealed class CapabilitiesApi(GatewaySession session, RpcConnection rpc)
     public async Task<bool> AddOnEnforcesToolLevelsAsync(CancellationToken ct = default) =>
         (await AddOnToolLevelsAsync(ct).ConfigureAwait(false)).Enforced;
 
-    /// §5.5-b: read the entry fresh, apply the rules, remove, add; one rollback when the add fails. All inside the bot's
-    /// serial queue so no other write of this app lands in between.
-    public Task<ToolRulesOutcome> SaveToolRulesAsync(string name, IReadOnlyList<string> disabled, IReadOnlyList<string> discovered, string profile) =>
-        SaveToolEntryAsync(name, profile, old => McpToolFilter.SetDisabled(old, disabled, discovered));
+    /// [v1.0.0] Atomic per-server include/exclude tool filter (`PUT /api/mcp/servers/{name}/tools`),
+    /// supporting both config and plugin MCP servers.
+    public Task<JsonNode?> SetMcpToolFilterAsync(string name, IReadOnlyList<string>? include, IReadOnlyList<string>? exclude, string profile)
+    {
+        Refuse("Couldn’t Save");
+        return Serial(profile, async () =>
+        {
+            var body = new JsonObject { ["profile"] = profile };
+            if (include != null) body["include"] = new JsonArray([.. include.Select(s => (JsonNode)JsonValue.Create(s)!)]);
+            if (exclude != null) body["exclude"] = new JsonArray([.. exclude.Select(s => (JsonNode)JsonValue.Create(s)!)]);
+            var result = await Rest(HttpMethod.Put, $"/api/mcp/servers/{Encode(name)}/tools", profile, body: body);
+            await ReloadMcpAsync();
+            return result;
+        });
+    }
 
-    /// Saves granular per-tool connector permissions (Always allow / Auto-review / Needs approval / Blocked) atomically.
-    public Task<ToolRulesOutcome> SaveToolPoliciesAsync(string name, IReadOnlyDictionary<string, McpToolPermission> permissions,
-        IReadOnlyList<string> discovered, string profile) =>
-        SaveToolEntryAsync(name, profile, old => McpToolFilter.SetPermissions(old, permissions, discovered));
-
-    private Task<ToolRulesOutcome> SaveToolEntryAsync(string name, string profile, Func<JsonNode, JsonNode> transform)
+    /// §5.5-b: tries atomic `PUT /api/mcp/servers/{name}/tools` first (v1.0.0, supports both config and plugin MCP
+    /// servers without risking a dropped connector), falling back to legacy remove-then-add only on HTTP 404/405.
+    public Task<ToolRulesOutcome> SaveToolRulesAsync(string name, IReadOnlyList<string> disabled, IReadOnlyList<string> discovered, string profile)
     {
         Refuse("Couldn’t Save");
         return Serial<ToolRulesOutcome>(profile, async () =>
         {
-            if (await McpEntryAsync(name, profile) is not { } old) return new ToolRulesOutcome.Gone();
-            if (McpToolFilter.LooksRedacted(old))
-                throw new CapabilityException("Couldn’t Save", $"This connector’s tool list can be changed on {HostWord.Phrase}.");
-            var next = transform(old);
-            if (JsonNode.DeepEquals(next, old)) return new ToolRulesOutcome.Unchanged();
-            await Call("mcp.servers.remove", new JsonObject { ["profile"] = profile, ["name"] = name });
+            var old = await McpEntryAsync(name, profile);
+            IReadOnlyList<string>? include = null;
+            IReadOnlyList<string>? exclude = null;
+            if (old != null)
+            {
+                var next = McpToolFilter.SetDisabled(old, disabled, discovered);
+                if (JsonNode.DeepEquals(next, old)) return new ToolRulesOutcome.Unchanged();
+                (include, exclude) = McpToolFilter.Read(next);
+            }
+            else if (disabled.Count > 0)
+            {
+                exclude = disabled;
+            }
+            var body = new JsonObject { ["profile"] = profile };
+            if (include != null) body["include"] = new JsonArray([.. include.Select(s => (JsonNode)JsonValue.Create(s)!)]);
+            if (exclude != null) body["exclude"] = new JsonArray([.. exclude.Select(s => (JsonNode)JsonValue.Create(s)!)]);
             try
             {
-                await Call("mcp.servers.add", new JsonObject { ["profile"] = profile, ["name"] = name, ["config"] = next.DeepClone() });
-            }
-            catch (Exception e)
-            {
-                var reason = CapabilitiesWords.Detail(e);
-                try { await Call("mcp.servers.add", new JsonObject { ["profile"] = profile, ["name"] = name, ["config"] = old.DeepClone() }); }
-                catch (Exception) { return new ToolRulesOutcome.Lost(reason); }
+                await Rest(HttpMethod.Put, $"/api/mcp/servers/{Encode(name)}/tools", profile, body: body);
                 await ReloadMcpAsync();
-                return new ToolRulesOutcome.RolledBack(reason);
+                return new ToolRulesOutcome.Saved();
             }
-            await ReloadMcpAsync();
-            return new ToolRulesOutcome.Saved();
+            catch (GatewayException e) when (e.Status is 404 or 405)
+            {
+                if (old == null) return new ToolRulesOutcome.Gone();
+                return await SaveToolEntryLockedAsync(name, old, profile, current => McpToolFilter.SetDisabled(current, disabled, discovered));
+            }
         });
+    }
+
+    /// Saves granular per-tool connector permissions (Always allow / Auto-review / Needs approval / Blocked) atomically.
+    /// For plugin MCP servers (absent from `config.yaml` `mcp_servers`), delegates to v1.0.0 `PUT /api/mcp/servers/{name}/tools`.
+    public Task<ToolRulesOutcome> SaveToolPoliciesAsync(string name, IReadOnlyDictionary<string, McpToolPermission> permissions,
+        IReadOnlyList<string> discovered, string profile)
+    {
+        Refuse("Couldn’t Save");
+        return Serial<ToolRulesOutcome>(profile, async () =>
+        {
+            if (await McpEntryAsync(name, profile) is { } old)
+                return await SaveToolEntryLockedAsync(name, old, profile, current => McpToolFilter.SetPermissions(current, permissions, discovered));
+
+            var blocked = discovered.Where(d => permissions.TryGetValue(d, out var p) && p == McpToolPermission.Blocked).ToList();
+            var body = new JsonObject { ["profile"] = profile };
+            if (blocked.Count > 0) body["exclude"] = new JsonArray([.. blocked.Select(s => (JsonNode)JsonValue.Create(s)!)]);
+            try
+            {
+                await Rest(HttpMethod.Put, $"/api/mcp/servers/{Encode(name)}/tools", profile, body: body);
+                await ReloadMcpAsync();
+                return new ToolRulesOutcome.Saved();
+            }
+            catch (GatewayException e) when (e.Status is 404 or 405)
+            {
+                return new ToolRulesOutcome.Gone();
+            }
+        });
+    }
+
+    private async Task<ToolRulesOutcome> SaveToolEntryLockedAsync(string name, JsonNode old, string profile, Func<JsonNode, JsonNode> transform)
+    {
+        if (McpToolFilter.LooksRedacted(old))
+            throw new CapabilityException("Couldn’t Save", $"This connector’s tool list can be changed on {HostWord.Phrase}.");
+        var next = transform(old);
+        if (JsonNode.DeepEquals(next, old)) return new ToolRulesOutcome.Unchanged();
+        await Call("mcp.servers.remove", new JsonObject { ["profile"] = profile, ["name"] = name });
+        try
+        {
+            await Call("mcp.servers.add", new JsonObject { ["profile"] = profile, ["name"] = name, ["config"] = next.DeepClone() });
+        }
+        catch (Exception e)
+        {
+            var reason = CapabilitiesWords.Detail(e);
+            try { await Call("mcp.servers.add", new JsonObject { ["profile"] = profile, ["name"] = name, ["config"] = old.DeepClone() }); }
+            catch (Exception) { return new ToolRulesOutcome.Lost(reason); }
+            await ReloadMcpAsync();
+            return new ToolRulesOutcome.RolledBack(reason);
+        }
+        await ReloadMcpAsync();
+        return new ToolRulesOutcome.Saved();
     }
 
     /// Lines of a gateway log file. Throws an http 400/404 when the gateway keeps no such file.
@@ -472,13 +555,32 @@ public sealed class CapabilitiesApi(GatewaySession session, RpcConnection rpc)
         catch (Exception) { }
     }
 
-    /// null when the gateway predates the catalog route (404, or the web page instead of JSON).
+    /// [v1.0.0] Starts a REST dashboard MCP OAuth flow (`POST /api/mcp/servers/{name:path}/auth?profile=...`),
+    /// preserving `/` separators for plugin MCP server names.
+    public async Task<McpDashboardOAuthFlow> McpDashboardAuthStartAsync(string name, string profile, CancellationToken ct = default) =>
+        McpDashboardOAuthFlow.Read(await Rest(HttpMethod.Post, $"/api/mcp/servers/{EncodePath(name)}/auth", profile, ct: ct));
+
+    /// [v1.0.0] Polls a profile-scoped REST MCP OAuth flow (`GET /api/mcp/oauth/flows/{flow_id}?profile=...`).
+    public async Task<McpDashboardOAuthFlow> McpDashboardAuthStatusAsync(string flowId, string profile, CancellationToken ct = default) =>
+        McpDashboardOAuthFlow.Read(await Rest(HttpMethod.Get, $"/api/mcp/oauth/flows/{Encode(flowId)}", profile, ct: ct));
+
+    /// [v1.0.0] Cancels a profile-scoped REST MCP OAuth flow (`DELETE /api/mcp/oauth/flows/{flow_id}?profile=...`).
+    public async Task McpDashboardAuthCancelAsync(string flowId, string profile, CancellationToken ct = default)
+    {
+        try { await Rest(HttpMethod.Delete, $"/api/mcp/oauth/flows/{Encode(flowId)}", profile, ct: ct); }
+        catch (Exception) { }
+    }
+
+    /// null when the gateway predates the catalog route (404, or the web page instead of JSON) or removed the bundled
+    /// catalog (Hermes v1.0.0 returns 410 or empty `entries: []`).
     public async Task<List<McpCatalogEntry>?> McpCatalogAsync(string profile)
     {
         var a = await Session.SendAsync(HttpMethod.Get, "/api/mcp/catalog", Q(profile));
-        if (a.Status == 404) return null;
+        if (a.Status is 404 or 410) return null;
         if (!a.Ok) throw GatewaySession.HttpError(a);
-        return a.Json is JsonObject v && v.Get("entries") != null ? McpCatalog.Entries(v) : null;
+        if (a.Json is not JsonObject v || v.Get("entries") == null) return null;
+        var entries = McpCatalog.Entries(v);
+        return entries.Count == 0 ? null : entries;
     }
 
     /// Installs one catalog entry with the keys it declares; an entry built from a git repository runs as a background
@@ -488,7 +590,15 @@ public sealed class CapabilitiesApi(GatewaySession session, RpcConnection rpc)
         if (ReadOnly) throw new CapabilityException("Couldn’t Install", CapabilityException.ReadOnlyReason);
         var envObj = new JsonObject();
         foreach (var (k, v) in env) envObj[k] = v;
-        var started = await Rest(HttpMethod.Post, "/api/mcp/catalog/install", profile, body: new JsonObject { ["name"] = name, ["env"] = envObj, ["enable"] = true });
+        JsonNode? started;
+        try
+        {
+            started = await Rest(HttpMethod.Post, "/api/mcp/catalog/install", profile, body: new JsonObject { ["name"] = name, ["env"] = envObj, ["enable"] = true });
+        }
+        catch (GatewayException e) when (e.Status == 410)
+        {
+            throw new CapabilityException("Catalog Removed", McpCatalog.CatalogRemovedReason);
+        }
         if (started.Bool("background") != true || started.Text("action") is not { } action)
         {
             await ReloadMcpAsync();
@@ -656,6 +766,22 @@ public sealed class CapabilitiesApi(GatewaySession session, RpcConnection rpc)
         {
             InvalidatePluginListFlight(profile);
             PluginLists.Forget(Session.Account.Key, profile);
+        }
+    }
+
+    /// [v1.0.0] Checks installed plugins for updates / compatibility notices (`plugins.manage { action: "check" }`).
+    /// Read-only; returns empty cleanly on gateways without `check` (RPC -32601 or 4000).
+    public async Task<List<PluginCheckRow>> CheckPluginsAsync(string profile, CancellationToken ct = default)
+    {
+        try
+        {
+            var v = await Call("plugins.manage", new PluginAction.Check().Params(profile), TimeSpan.FromSeconds(60), ct)
+                .ConfigureAwait(false);
+            return [.. (v.Arr("check_results") ?? []).Select(PluginCheckRow.Read).OfType<PluginCheckRow>()];
+        }
+        catch (GatewayException e) when (e.Code == "rpc" && e.RpcCode is -32601 or 4000)
+        {
+            return [];
         }
     }
 }

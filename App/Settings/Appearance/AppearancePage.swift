@@ -134,16 +134,20 @@ struct AppearanceSections: View {
         #if targetEnvironment(macCatalyst)
         let macTransparencyNote: String? = (systemReduceTransparency || HQAccessibility.overrides.reduceTransparency)
             ? "Window Transparency is off while Reduce Transparency is enabled in System Settings."
-            : "Window Transparency lets your desktop show softly through the window."
+            : PortalChrome.solidFrame(state)
+                // [portal] The frame is the desktop app's solid canvas (`MacGlassShell.glassVeilColor`).
+                ? "Window Transparency lets your desktop show faintly through the chat. The window’s frame stays solid, as the Hermes desktop app’s."
+                : "Window Transparency lets your desktop show softly through the window."
         #else
         let macTransparencyNote: String? = nil
         #endif
         // The Mac's note goes last: ahead of High Contrast's "Sets your messages…", that line read as Window
         // Transparency's doing.
         let parts = [
+            state.portalLookNote,
             AppearanceSetting.forcedBySkin.map { "\(state.skin.label) has only a \($0 == .dark ? "dark" : "light") look." },
             state.desktopLook ? ThemeContrast.switchNote(state, increaseContrast: increaseContrast) ?? ThemeSettingsView.contrastNote : nil,
-            state.desktopLook ? "Corners sets the border radius across Hermes Look (4 pt is the default)." : nil,
+            state.desktopLook ? ThemeSettingsView.cornersNote(state) : nil,
             macTransparencyNote,
         ].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
@@ -158,7 +162,7 @@ struct AppearanceSections: View {
     @ViewBuilder private func look(_ state: ThemeState) -> some View {
         Section {
             if ThemeFeature.desktopLook {
-                LookModePicker(desktop: state.desktopLook) { on in
+                LookModePicker(desktop: state.desktopLook, side: state.side) { on in
                     guard on != state.desktopLook else { return }
                     Haptics.play(.selection)
                     Theme.shared.setDesktopLook(on)
@@ -439,9 +443,11 @@ struct AppearanceSections: View {
 
 }
 
-/// Visual two-card Look switcher (`Native` | `Hermes`) at the top of Settings › Appearance.
+/// Visual two-card Look switcher (`Native` | `Hermes`) at the top of Settings › Appearance. [openclaw-themes]
+/// `Native` | `OpenClaw` on OpenClaw's side.
 private struct LookModePicker: View {
     var desktop: Bool
+    var side: ThemeSide
     var pick: (Bool) -> Void
 
     /// The card behind each look's picture. [mac-ui-audit 2026-12-04] On the Mac's see-through card the grouped page
@@ -458,7 +464,7 @@ private struct LookModePicker: View {
     var body: some View {
         HStack(spacing: dp(10)) {
             card(title: "Native", isDesktop: false, selected: !desktop)
-            card(title: "Hermes", isDesktop: true, selected: desktop)
+            card(title: side.lookShortName, isDesktop: true, selected: desktop)
         }
         .hqRowPadding(4)
         .accessibilityElement(children: .contain)
@@ -511,12 +517,13 @@ private struct LookModePicker: View {
 
                 HStack(spacing: dp(4)) {
                     Text(title)
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     Spacer(minLength: 0)
                     if selected {
                         Image(systemName: "checkmark")
-                            .font(Font.hq(.caption).weight(.bold))
+                            .font(Font.hq(.caption, weight: .bold))
+                            // A bare glyph: the readable accent, not the ring's fill (2.1:1 on Portal's dark card).
                             .foregroundStyle(desktop ? Color.hqTintText : Color.hqTint)
                             .accessibilityHidden(true)
                     }
@@ -526,7 +533,7 @@ private struct LookModePicker: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(uiColor: Self.cardFill), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .strokeBorder(selected ? (desktop ? Color.hqTintText : Color.hqTint) : Color.hqStroke, lineWidth: selected ? HQShape.line(2) : HQShape.hairline))
+                .strokeBorder(selected ? (desktop ? Color.hqSelectionRing : Color.hqTint) : Color.hqStroke, lineWidth: selected ? HQShape.line(2) : HQShape.hairline))
             .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -690,7 +697,7 @@ struct HermesCornersRow: View {
                         draft = nil
                         commit(ThemeState.defaultDesktopRadius)
                     }
-                    .font(Font.hq(.footnote).weight(.medium))
+                    .font(Font.hq(.footnote, weight: .medium))
                     .foregroundStyle(Color.hqTintText)
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("theme.desktopRadiusReset")
@@ -700,11 +707,11 @@ struct HermesCornersRow: View {
             // Live miniature showing a Hermes card, primary + outlined button, pill chip, and bubble morphing together.
             HStack(spacing: dp(8)) {
                 Text("Primary")
-                    .font(Font.hq(.caption).weight(.semibold))
-                    .foregroundStyle(Color.hqOnTint)
+                    .font(Font.hq(.caption, weight: .semibold))
+                    .foregroundStyle(Color.hqOnTintFill)
                     .padding(.horizontal, dp(10))
                     .padding(.vertical, dp(6))
-                    .background(Color.hqTint, in: RoundedRectangle(cornerRadius: min(controlR, 13), style: .continuous))
+                    .background(Color.hqTintFill, in: RoundedRectangle(cornerRadius: min(controlR, 13), style: .continuous))
                 Text("Button")
                     .font(Font.hq(.caption))
                     .foregroundStyle(Color.hqLabel)
@@ -714,7 +721,7 @@ struct HermesCornersRow: View {
                     .overlay(RoundedRectangle(cornerRadius: min(controlR, 13), style: .continuous)
                         .strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
                 Text("Tag")
-                    .font(Font.hq(.caption2).weight(.medium))
+                    .font(Font.hq(.caption2, weight: .medium))
                     .foregroundStyle(Color.hqLabel2)
                     .padding(.horizontal, dp(8))
                     .padding(.vertical, dp(4))
@@ -742,7 +749,7 @@ struct HermesCornersRow: View {
                     draft = value
                     if !dragging { finish() }
                 }), in: Double(Self.range.lowerBound)...Double(Self.range.upperBound)) {
-                    Text("Hermes Corners")
+                    Text("\(Theme.shared.state.side.lookShortName) Corners")   // [openclaw-themes]
                 } minimumValueLabel: {
                     Image(systemName: "square").foregroundStyle(Color.hqLabel2).accessibilityHidden(true)
                 } maximumValueLabel: {
@@ -751,7 +758,7 @@ struct HermesCornersRow: View {
                     dragging = editing
                     if !editing { finish() }
                 }
-                .tint(Color.hqTint)
+                .tint(Color.hqTintFill)   // [portal] a slider's track is a fill
                 .accessibilityValue("\(points) points")
                 .accessibilityIdentifier("theme.desktopRadius")
 
@@ -764,7 +771,7 @@ struct HermesCornersRow: View {
                             commit(tick)
                         } label: {
                             Text("\(tick)")
-                                .font(Font.hq(.caption2).weight(tick == points ? .semibold : .regular))
+                                .font(Font.hq(.caption2, weight: tick == points ? .semibold : .regular))
                                 .monospacedDigit()
                                 .foregroundStyle(tick == points ? Color.hqLabel : Color.hqLabel3)
                                 .padding(.vertical, dp(2))

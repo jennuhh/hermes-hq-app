@@ -258,7 +258,7 @@ struct SpawnTreeView: View {
                         .accessibilityIdentifier("spawn-tree.refresh-failed")
                 }
                 Text(model.tree.header)
-                    .font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                    .font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                     .accessibilityIdentifier("spawn-tree.header")
                 if model.tree.paused {
                     HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
@@ -320,7 +320,7 @@ struct SpawnTreeView: View {
                     .accessibilityHidden(true)
             }
         }
-        .font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+        .font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqLabel2)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)

@@ -105,7 +105,7 @@ struct AddProviderChooser: View {
                     if added {
                         addedMark
                     } else if let detail {
-                        Text(detail).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(1).fixedSize()
+                        Text(detail).font(Font.hqDetail).foregroundStyle(Color.hqDetail).lineLimit(1).fixedSize()
                     }
                     SettingsChevron()
                 }
@@ -113,7 +113,7 @@ struct AddProviderChooser: View {
                     VStack(alignment: .leading, spacing: dp(2)) {
                         Text(title).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                         if let detail {
-                            Text(detail).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
+                            Text(detail).font(Font.hqDetail).foregroundStyle(Color.hqDetail).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     Spacer(minLength: 8)

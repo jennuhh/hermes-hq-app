@@ -429,6 +429,7 @@ extension UIBarButtonItem {
         close.title = word
         return close
         #else
+        if item == .done, let done = portalDone(action: action) { return done }
         let close = UIBarButtonItem(systemItem: item, primaryAction: action)
         // [popup-consistency] The ✕ says "Close" to VoiceOver, as the sheets that draw their own ✕ do
         // (`SheetCloseDisc`); the system item alone said "close".
@@ -445,6 +446,44 @@ extension UIBarButtonItem {
     /// A sheet's bar item that is a plain word beside Done (Bot Info's Edit): the system's titled item. [mac] Mac polish
     /// #70: on the Mac drawn as Done is (`MacCloseItem`), in the label colour at Done's size, regular weight, label 3
     /// while switched off. The bar's tint drew it smaller and grey, so it read as switched off when it worked.
+    /// A sheet's Done. [portal] On the iPhone and iPad in Portal it is the desktop's primary button, as the Mac's
+    /// sheets draw theirs (`MacCloseItem.drawsPrimary`): the system's own Done is a tick on a 44 pt disc of the
+    /// accent, the loudest thing on a Portal page and nothing the desktop has. Every other state keeps the system's.
+    static func hqDone(action: UIAction?) -> UIBarButtonItem {
+        #if targetEnvironment(macCatalyst)
+        guard MacCloseItem.drawsPrimary(semibold: true) else { return UIBarButtonItem(systemItem: .done, primaryAction: action) }
+        let done = MacCloseItem(word: "Done", semibold: true, action: action)
+        done.title = "Done"
+        return done
+        #else
+        return portalDone(action: action) ?? UIBarButtonItem(systemItem: .done, primaryAction: action)
+        #endif
+    }
+
+    #if !targetEnvironment(macCatalyst)
+    /// [portal] Clean "Done" word in the readable accent with no glass pill or bright blue box, replacing iOS 26's
+    /// oversized checkmark circle on Portal sheets. Nil outside Portal and under High Contrast (`PortalChrome.drawsControls`).
+    private static func portalDone(action: UIAction?) -> UIBarButtonItem? {
+        guard PortalChrome.drawsControls(ThemeTable.current.state) else { return nil }
+        var config = UIButton.Configuration.plain()
+        config.title = "Done"
+        config.baseForegroundColor = HQPalette.tintText
+        config.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: dp(8))
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var copy = attributes
+            copy.font = HQFont.preferred(.headline)
+            return copy
+        }
+        let button = UIButton(configuration: config).hqPad()
+        if let action { button.addAction(action, for: .primaryActionTriggered) }
+        button.sizeToFit()
+        let item = UIBarButtonItem(customView: button)
+        item.hidesSharedBackground = true
+        item.title = "Done"
+        return item
+    }
+    #endif
+
     static func hqWord(_ word: String, action: UIAction?) -> UIBarButtonItem {
         #if targetEnvironment(macCatalyst)
         let item = MacCloseItem(word: word, semibold: false, action: action)
@@ -465,22 +504,39 @@ final class MacCloseItem: UIBarButtonItem {
     /// larger. The Menus sheets' body font (`menusFont`) is scaled for a large text size of its own, so Done stood
     /// visibly bigger than the title beside it (Chat Info).
     static func font(semibold: Bool) -> UIFont {
-        let title = MacType.pageTitle
+        let title = MacType.titleWords   // [portal] never the display face: Done is a word, not a title
         return semibold ? title : HQFont.face(ofSize: title.pointSize, weight: .regular)
     }
 
-    convenience init(word: String, semibold: Bool, action: UIAction?) {
-        var config = UIButton.Configuration.plain()
+    /// Sheet dismissal buttons stay clean words on the Mac in every look (Portal included) rather than a bright
+    /// filled primary rectangle.
+    static func drawsPrimary(semibold: Bool) -> Bool { false }
+
+    /// The button's drawing for the look in use: the primary button or the plain word.
+    private static func configuration(word: String, semibold: Bool) -> UIButton.Configuration {
+        let primary = drawsPrimary(semibold: semibold)
+        var config = primary ? MacPush.configuration(.prominent) : UIButton.Configuration.plain()
         config.title = word
-        config.baseForegroundColor = HQPalette.label
-        config.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: dp(8))
+        if !primary {
+            config.baseForegroundColor = HQPalette.label
+            config.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(8), bottom: dp(4), trailing: dp(8))
+        }
         let font = Self.font(semibold: semibold)
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var copy = attributes
             copy.font = font
             return copy
         }
-        let button = MacCloseButton(configuration: config).hqPad()
+        return config
+    }
+
+    convenience init(word: String, semibold: Bool, action: UIAction?) {
+        let button = MacCloseButton(configuration: Self.configuration(word: word, semibold: semibold)).hqPad()
+        // A sheet left open across a change of theme: Done is drawn again for the new look.
+        button.registerForTraitChanges([ThemeGenerationTrait.self]) { (button: MacCloseButton, _) in
+            button.configuration = Self.configuration(word: word, semibold: semibold)
+            button.sizeToFit()
+        }
         // [mac] Stress test 2026-10-28 round 6: a sheet's bar inherits the dimmed tint mode, and a configuration button
         // draws its title at about a quarter opacity there whatever its foreground (measured: label 255,255,255@0.25).
         // Pinned to normal, so Done reads as a live button.
@@ -492,7 +548,13 @@ final class MacCloseItem: UIBarButtonItem {
             return PointerEffects.Outline(rect: box, radius: HQShape.radius(MacRadius.control, .control))
         }
         button.configurationUpdateHandler = { button in
-            button.configuration?.baseForegroundColor = button.isEnabled ? HQPalette.label : HQPalette.label3
+            if Self.drawsPrimary(semibold: semibold) {
+                // Switched off, 40 % as every control of the desktop's (tokens/shape.css:49).
+                button.alpha = button.isEnabled ? 1 : PortalChrome.disabledOpacity
+            } else {
+                button.alpha = 1
+                button.configuration?.baseForegroundColor = button.isEnabled ? HQPalette.label : HQPalette.label3
+            }
         }
         if let action { button.addAction(action, for: .primaryActionTriggered) }
         button.sizeToFit()
@@ -675,6 +737,7 @@ struct ChatLeadEnvironmentKey: EnvironmentKey {
     static let key = malloc(1)!
     static let stashKey = malloc(1)!
     static let everyHeightKey = malloc(1)!
+    static let solidRowKey = malloc(1)!
     private static var installed = false
 
     /// Hooks every sheet's layout once (the Desktop Look's own hook in DesktopEdges only exists while the look is on;
@@ -998,17 +1061,24 @@ extension UISheetPresentationController {
 #endif
 
 extension UITableViewCell {
-    /// [glass] Keeps a grouped row's card solid while its sheet sits on glass (`HQPalette.sheetCard`); a pressed or
-    /// picked row keeps the system's highlight, and off the glass the row is exactly the table's default. [glass-design]
-    /// Its section gets the cards' thin edge there (`GlassCardOutliner`).
+    /// [glass] Keeps a grouped sheet row's card painted in `HQPalette.sheetCard` (frosted on Liquid Glass, solid card
+    /// off it), preserving the system's highlight while pressed or selected. Installed once per cell so reuse never
+    /// churns `configurationUpdateHandler` or leaves a detached/reloaded cell on plain-list background colour.
+    /// [glass-design] Its section gets the cards' thin edge while on glass (`GlassCardOutliner`).
     func hqSolidOnGlass() {
+        guard objc_getAssociatedObject(self, SheetGlass.solidRowKey) == nil else { return }
+        objc_setAssociatedObject(self, SheetGlass.solidRowKey, true, .OBJC_ASSOCIATION_RETAIN)
         configurationUpdateHandler = { cell, state in
-            guard state.traitCollection[GlassSheetTrait.self] else { return }
-            var background = cell.backgroundConfiguration ?? cell.defaultBackgroundConfiguration()
-            background = background.updated(for: state)
-            if !state.isHighlighted && !state.isSelected { background.backgroundColor = HQPalette.sheetCard }
+            var background = UIBackgroundConfiguration.listCell().updated(for: state)
+            if !state.isHighlighted && !state.isSelected {
+                background.backgroundColor = HQPalette.sheetCard
+            }
             cell.backgroundConfiguration = background
-            cell.hqEdgeOnGlass()
+            if state.traitCollection[GlassSheetTrait.self] {
+                cell.hqEdgeOnGlass()
+            } else {
+                cell.hqClearEdgeOnGlass()
+            }
         }
         setNeedsUpdateConfiguration()
     }

@@ -335,17 +335,17 @@ private func swiftSources(_ folders: [String]) -> [(file: String, lines: [String
                 == "“big.mov” is larger than 100 MB, the most \(app) can send.")
         #expect(AttachmentLimit.refusal(name: "big.mov", megabytes: 2)
                 == "“big.mov” is larger than 2 MB, the largest attachment this iPhone is set to send. You can change it in Settings › Largest Attachment.")
-        #expect(AttachmentLimit.refusal(name: "a", megabytes: 100, app: "Hermes HQ").contains("Hermes HQ"))
-        #expect(AttachmentLimit.footer(app: "Hermes HQ")
-                == "The largest file Hermes HQ attaches or previews, in MB. Up to 100, which is the default. Set on this iPhone only, for every bot.")
+        #expect(AttachmentLimit.refusal(name: "a", megabytes: 100, app: "HQ").contains("HQ"))
+        #expect(AttachmentLimit.footer(app: "HQ")
+                == "The largest file HQ attaches or previews, in MB. Up to 100, which is the default. Set on this iPhone only, for every bot.")
         // [mac] Stress test 2026-10-28 round 6: the Mac's row shows "MB" itself. Round 7: the default with its unit.
-        #expect(AttachmentLimit.macFooter(app: "Hermes HQ")
+        #expect(AttachmentLimit.macFooter(app: "HQ")
                 == "Files larger than this aren’t attached or previewed. Default: 100 MB. Set on this Mac for every bot.")
         #expect(AttachmentPrepareError.tooLarge(name: "big.mov").errorDescription == AttachmentLimit.refusal(name: "big.mov"))
         // No product name is written into the source of either sentence.
         for (file, lines) in swiftSources(["HermesKit/Attachments"]) {
             for line in lines where line.contains("larger than") {
-                #expect(!line.contains("HQ Native") && !line.contains("Hermes HQ"), "\(file): \(line)")
+                #expect(!line.contains("HQ Native") && !line.contains("Hermes HQ") && !line.contains("HQ"), "\(file): \(line)")
             }
         }
     }

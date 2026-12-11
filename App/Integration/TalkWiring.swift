@@ -47,22 +47,21 @@ import UIKit
         // "Dictate with Hermes" in the voice options menu (§5.2, §8).
         TalkMenus.dictate = { screen in screen.voice.dictation.begin() }
 
-        // Bots: the row menu's Talk tile, beside Memo (§5.5). Both are off while the gateway cannot be reached.
+        // Bots: the row menu's Talk tile, beside Memo (§5.5). Both are off while the gateway cannot be reached,
+        // and omitted on OpenClaw gateways (Hermes-only voiceTalk).
         BotMenuHooks.providers[.talk] = { bot, host in
+            guard TalkWiring.model?.account?.isOpenClaw != true else { return nil }
             let reachable = TalkWiring.model?.connection == .ready
-            var node = BotMenuNode.action("Talk", "waveform", disabled: !reachable) { [weak host] in
+            return BotMenuNode.action("Talk", "waveform", disabled: !reachable) { [weak host] in
                 guard let bots = host as? BotsViewController else { return }
                 startTalking(with: bot, from: bots)
             }
-            if !reachable { node.subtitle = unreachable }
-            return node
         }
         if let memo = BotMenuHooks.providers[.memo] {
             BotMenuHooks.providers[.memo] = { bot, host in
                 guard var node = memo(bot, host) else { return nil }
                 if TalkWiring.model?.connection != .ready {
                     node.disabled = true
-                    node.subtitle = unreachable
                 }
                 return node
             }

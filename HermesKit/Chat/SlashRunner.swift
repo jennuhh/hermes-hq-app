@@ -172,6 +172,18 @@ extension LiveChatSession: ChatSlashRunning {
         case .action("help")?:
             menus.hooks.openCommands?()
             return
+        case .action("btw")? where client.account.isOpenClaw:
+            let targetKey = readSessionId ?? storedSessionId ?? runtimeSessionId ?? ""
+            NotificationCenter.default.post(
+                name: Notification.Name("hq.openClaw.openSideChat"),
+                object: nil,
+                userInfo: [
+                    "sessionKey": targetKey,
+                    "title": title,
+                    "question": arg,
+                ]
+            )
+            return
         case .action("btw")? where arg.isEmpty:
             appendSlashRow(command: shown, output: SideTaskKind.btw.usage)
             return

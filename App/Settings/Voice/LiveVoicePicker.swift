@@ -175,7 +175,7 @@ struct LiveVoiceRow: View {
                     HQRadioMark(selected: selected)
                     VStack(alignment: .leading, spacing: dp(2)) {
                         Text(voice.name).foregroundStyle(Color.hqLabel)
-                        Text(voice.feel).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                        Text(voice.feel).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                     }
                     Spacer(minLength: 0)
                     HQCheckMark(selected: selected)
@@ -206,6 +206,26 @@ struct LiveVoiceRow: View {
     }
 }
 
+/// A hand-written voice in config.yaml, matching `LiveVoiceRow`'s 2-line layout so the voice list stays uniform.
+private struct CustomLiveVoiceRow: View {
+    let name: String
+
+    var body: some View {
+        HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : 16) {
+            HQRadioMark(selected: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).foregroundStyle(Color.hqLabel)
+                Text("Custom voice").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+            }
+            Spacer(minLength: 0)
+            HQCheckMark(selected: true)
+        }
+        .frame(minHeight: 44)
+        .hqRowPadding(0)
+        .hqRadioRow()
+    }
+}
+
 // MARK: - Settings' list
 
 /// The section under Voice Model. Standard speaks with the Text to Speech voice, so it points there instead.
@@ -230,9 +250,8 @@ struct LiveVoiceSection: View {
                     LiveVoiceRow(engine: engine, voice: voice, selected: current == voice.id, prefix: "voice.settings.voice") { pick(voice) }
                 }
                 if !LiveVoices.voices(engine).contains(where: { $0.id == current }) {
-                    // A voice written by hand in config.yaml: shown, kept until another is picked.
-                    HQOptionRowLabel(title: LiveVoices.name(current, engine), selected: true)
-                        .hqRowPadding(4)
+                    // A voice written by hand in config.yaml: matches the 2-line height of every LiveVoiceRow above it.
+                    CustomLiveVoiceRow(name: LiveVoices.name(current, engine))
                         .accessibilityIdentifier("voice.settings.voice.custom")
                 }
             } header: { HQSectionLabel {
@@ -243,13 +262,18 @@ struct LiveVoiceSection: View {
             .onChange(of: engine) { _, _ in chosen = nil; failed = []; samples.stop() }
             .onDisappear { samples.stop() }
         } else {
+            let note = "Standard speaks with your Text to Speech voice."
             Section {
-                VoiceHintRow(title: "Standard Voice", hint: "Standard speaks with your Text to Speech voice.") {
+                ValueRow(title: "Standard Voice", value: nil) {
                     if let page = ConfigCatalog.page("voice.speech") { ConfigScreens.open(page: page, router: router) }
                 }
+                .accessibilityHint(note)
+                .help(note)
                 .accessibilityIdentifier("voice.settings.voice.standard")
             } header: { HQSectionLabel {
                 Text("Voice")
+            } } footer: { HQSectionFooter {
+                Text(note)
             } }
         }
     }
@@ -332,9 +356,8 @@ struct BotVoicePage: View {
                         LiveVoiceRow(engine: engine, voice: voice, selected: current == voice.id, prefix: "bot-voice") { pick(voice) }
                     }
                     if !LiveVoices.voices(engine).contains(where: { $0.id == current }) {
-                        // A voice written by hand in config.yaml: shown, kept until another is picked.
-                        HQOptionRowLabel(title: LiveVoices.name(current, engine), selected: true)
-                            .hqRowPadding(4)
+                        // A voice written by hand in config.yaml: matches the 2-line height of every LiveVoiceRow above it.
+                        CustomLiveVoiceRow(name: LiveVoices.name(current, engine))
                             .accessibilityIdentifier("bot-voice.custom")
                     }
                 } header: { HQSectionLabel {

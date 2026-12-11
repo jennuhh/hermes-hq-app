@@ -62,7 +62,7 @@ final class FirstRunArrivalEndToEndTests: XCTestCase {
         XCTAssertEqual(heading("onboarding.hermes").label, "Send your Hermes this note.")
         XCTAssertTrue(app.buttons["onboarding.hermes.share"].label.contains("Send to My Hermes"))
         XCTAssertTrue(app.buttons["onboarding.hermes.copy"].label.contains("Copy It Instead"))
-        XCTAssertTrue(text(containing: "“Please connect this computer to Hermes HQ").exists, "the note's start")
+        XCTAssertTrue(text(containing: "“Please connect this computer to HQ").exists, "the note's start")
         settle(1.6)
         shot("2a-note")
         tap("onboarding.hermes.show-message")
@@ -71,7 +71,7 @@ final class FirstRunArrivalEndToEndTests: XCTestCase {
         tap("onboarding.hermes.message.done")
         XCTAssertTrue(waitUntil(timeout: 5) { !self.app.descendants(matching: .any)["onboarding.hermes.message"].exists })
         tap("onboarding.hermes.copy")
-        XCTAssertTrue(waitUntil(timeout: 5) { self.read(out, "copy.txt")?.hasPrefix("Please connect this computer to Hermes HQ") == true },
+        XCTAssertTrue(waitUntil(timeout: 5) { self.read(out, "copy.txt")?.hasPrefix("Please connect this computer to HQ") == true },
                       "Copy went through GuideActions (-HQDebugGuideOut)")
         XCTAssertTrue(waitUntil(timeout: 5) { self.heading("onboarding.hermes").label == "Sent. Hermes is on it." })
         XCTAssertTrue(app.buttons["onboarding.hermes.have-address"].waitForExistence(timeout: 5))

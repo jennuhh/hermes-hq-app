@@ -14,6 +14,22 @@ nonisolated enum SessionSortBy: String, Codable, CaseIterable, Sendable { case u
 /// group per bot, as the desktop's All Profiles grouping.
 nonisolated enum SessionGroupBy: String, Codable, CaseIterable, Sendable { case date, project, bot, status }
 
+/// OpenClaw-native Chats grouping: Adaptive Zones (Custom Groups -> Sessions -> Groups -> Coding), flat Sessions,
+/// calendar Recent buckets, Repo (for worktree sessions), or Agent (multi-agent).
+nonisolated enum OpenClawChatsGrouping: String, Codable, CaseIterable, Sendable {
+    case zones, flat, recent, repo, agent
+
+    var title: String {
+        switch self {
+        case .zones: "Kind"   // [openclaw-chats] it was "Zones"; the web's table calls the column Kind
+        case .flat: "Sessions"
+        case .recent: "Recent"
+        case .repo: "Repo"
+        case .agent: "Agent"
+        }
+    }
+}
+
 /// Row Detail: what the row's trailing text and second line may show (`PHONE_ROW_DETAIL`). Menu order.
 nonisolated enum SessionRowDetail: String, Codable, CaseIterable, Sendable { case time = "updated", preview, tokens, cost }
 
@@ -32,6 +48,10 @@ nonisolated struct SessionsViewPrefs: Codable, Hashable, Sendable {
     /// Project keys (`SessionProjects.key`).
     var projectFilter: Set<String> = []
     var showArchived = false
+    /// OpenClaw Show › Snoozed: reveals snoozed side sessions in a collapsible Snoozed section.
+    var showSnoozed = false
+    /// OpenClaw Group By choice (defaults to Adaptive Zones: Custom Groups -> Sessions -> Groups -> Coding).
+    var openClawGrouping: OpenClawChatsGrouping = .zones
     /// [sessions-fresh] Show › Bot Faces: the face on Pinned's and Recent's rows (the chips keep theirs).
     var botFaces = true
     /// Show › Project Chats in Recent: off lists under "Recent" only the chats outside every project (Home's); a
@@ -69,7 +89,10 @@ nonisolated struct SessionsViewPrefs: Codable, Hashable, Sendable {
         return recentPreview ? rowDetail.union([.preview]) : rowDetail.subtracting([.preview])
     }
 
-    private enum CodingKeys: String, CodingKey { case sortBy, groupBy, rowDetail, statusFilter, projectFilter, showArchived, botFaces, projectChatsInRecent, showProjects, recentPreview }
+    private enum CodingKeys: String, CodingKey {
+        case sortBy, groupBy, rowDetail, statusFilter, projectFilter, showArchived, showSnoozed, openClawGrouping
+        case botFaces, projectChatsInRecent, showProjects, recentPreview
+    }
 
     /// Lenient: a value this build does not know (a file from a newer one) reads as that field's default, never an error.
     init(from decoder: Decoder) throws {
@@ -80,6 +103,8 @@ nonisolated struct SessionsViewPrefs: Codable, Hashable, Sendable {
         if let raw = try? c.decodeIfPresent([String].self, forKey: .statusFilter) { statusFilter = Set(raw.compactMap(SessionStatus.init(rawValue:))) }
         if let raw = try? c.decodeIfPresent([String].self, forKey: .projectFilter) { projectFilter = Set(raw) }
         if let value = try? c.decodeIfPresent(Bool.self, forKey: .showArchived) { showArchived = value }
+        if let value = try? c.decodeIfPresent(Bool.self, forKey: .showSnoozed) { showSnoozed = value }
+        if let raw = try? c.decodeIfPresent(String.self, forKey: .openClawGrouping), let value = OpenClawChatsGrouping(rawValue: raw) { openClawGrouping = value }
         if let value = try? c.decodeIfPresent(Bool.self, forKey: .botFaces) { botFaces = value }
         if let value = try? c.decodeIfPresent(Bool.self, forKey: .projectChatsInRecent) { projectChatsInRecent = value }
         if let value = try? c.decodeIfPresent(Bool.self, forKey: .showProjects) { showProjects = value }
@@ -94,6 +119,8 @@ nonisolated struct SessionsViewPrefs: Codable, Hashable, Sendable {
         try c.encode(SessionStatus.allCases.filter(statusFilter.contains).map(\.rawValue), forKey: .statusFilter)
         try c.encode(projectFilter.sorted(), forKey: .projectFilter)
         try c.encode(showArchived, forKey: .showArchived)
+        try c.encode(showSnoozed, forKey: .showSnoozed)
+        try c.encode(openClawGrouping.rawValue, forKey: .openClawGrouping)
         try c.encode(botFaces, forKey: .botFaces)
         try c.encode(projectChatsInRecent, forKey: .projectChatsInRecent)
         try c.encode(showProjects, forKey: .showProjects)

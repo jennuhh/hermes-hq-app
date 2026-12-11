@@ -63,6 +63,30 @@ import Testing
         #expect(LinkPreviewParsing.bareLinkLabel(title: "Example Domain", target: "https://example.com/") == "Example Domain · example.com")
         #expect(LinkPreviewParsing.bareLinkLabel(title: "Docs | example.com", target: "https://www.example.com/x") == "Docs | example.com")
         #expect(LinkPreviewParsing.bareLinkLabel(title: " ", target: "https://example.com/a") == "example.com/a")
+        // [link-chip] Read as written, not percent-encoded.
+        #expect(LinkPreviewParsing.bareLinkLabel(title: nil, target: "https://example.com/a%20b") == "example.com/a b")
+        #expect(LinkPreviewParsing.bareLinkLabel(title: nil, target: "https://example.com/%E6%97%A5%E6%9C%AC") == "example.com/日本")
+    }
+
+    @Test func aBareLinkParagraphIsLeftToItsChip() {
+        // The chip under a settled reply speaks for the address; the words don't spell it out first.
+        let said = SpokenMarkdown.plain("Here is the guide:\n\nhttps://example.com/docs/setup?ref=chat\n\nThat's all.")
+        #expect(!said.contains("https") && said.hasPrefix("Here is the guide:") && said.hasSuffix("That's all."))
+        #expect(SpokenMarkdown.plain("https://example.com/docs") == "")
+        // An address inside a sentence, in a list or in code stays.
+        #expect(SpokenMarkdown.plain("See https://example.com/docs today").contains("https://example.com/docs"))
+        #expect(SpokenMarkdown.plain("Links:\nhttps://example.com/a\nhttps://example.com/b").contains("https://example.com/a"))
+        #expect(SpokenMarkdown.plain("```\n\nhttps://example.com/a\n\n```").contains("https://example.com/a"))
+        // Your own message draws no chip: its address is read.
+        #expect(UserMarkdown.spoken("https://example.com/docs") == "https://example.com/docs")
+    }
+
+    @Test func aMermaidFenceReadsAsADiagram() {
+        let said = SpokenMarkdown.plain("Here's the flow:\n\n```mermaid\nflowchart TD\n  A[Start] --> B{Valid?}\n  B -->|yes| C[Save]\n```")
+        #expect(said.contains("Flowchart diagram"))
+        #expect(!said.contains("-->") && !said.contains("Code,"))
+        #expect(SpokenMarkdown.plain("```mermaid\nsequenceDiagram\n  otto->>ivy: hi\n```") == "Sequence Diagram")
+        #expect(SpokenMarkdown.plain("```mermaid\ngantt\n  title Plan\n```") == "Diagram")
     }
 }
 

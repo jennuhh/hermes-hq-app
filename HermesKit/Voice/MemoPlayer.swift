@@ -185,6 +185,15 @@ nonisolated enum MemoLoadFailures {
         if let old { post(old) }
     }
 
+    /// A memo playing or paused under its local recording path seamlessly follows the path rewrite to its gateway copy.
+    func rebind(from local: String, to gateway: String) {
+        guard path == local, local != gateway, state == .playing || state == .paused else { return }
+        path = gateway
+        if failed.remove(local) != nil { failed.insert(gateway) }
+        if MemoLoadFailures.remove(local) { MemoLoadFailures.insert(gateway) }
+        post(gateway)
+    }
+
     func forgetFailure(_ path: String) {
         failed.remove(path)
         if MemoLoadFailures.remove(path) { post(path) }

@@ -291,6 +291,28 @@ extension ModelOptions {
         }
         return out
     }
+    /// The catalog for resolving Favorites: custom provider/model names and extra models are applied, while the
+    /// hidden-models shortlist and provider-off filter are NOT applied — matching Hermes Desktop (`model-catalog-menu.tsx`),
+    /// where starring a model is an explicit pick that stays consistent across every bot regardless of which model a
+    /// bot currently has selected.
+    func applyingFavoriteDisplay(_ prefs: ProviderPrefs) -> ModelOptions {
+        guard !prefs.isEmpty else { return self }
+        var out = self
+        out.providers = providers.map { row in
+            var row = row
+            let key = ProviderPrefs.providerKey(row.slug)
+            row.customName = prefs.providerNames[key]
+            var seen = Set<String>()
+            row.models = (row.models + prefs.extraModels(row.slug)).filter { seen.insert($0).inserted }
+            var names: [String: String] = [:]
+            for (modelKey, name) in prefs.modelNames where modelKey.hasPrefix("\(key)::") {
+                names[String(modelKey.dropFirst(key.count + 2))] = name
+            }
+            row.modelNames = names
+            return row
+        }
+        return out
+    }
 }
 
 extension ModelProviderOption {

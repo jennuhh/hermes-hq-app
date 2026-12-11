@@ -193,6 +193,7 @@ public static class NotificationsFeature
         if (_client != null)
         {
             _client.Rpc.Event -= OnEvent;
+            _client.Rpc.Reconnected -= OnRpcReconnected;
             _client.Questions.Arrived -= OnArrived;
             _client.Questions.Removed -= OnRemoved;
             _client = null;

@@ -54,7 +54,7 @@ struct SpawnDashboard: View {
             Image(systemName: "arrow.triangle.branch").font(Font.hq(.largeTitle))
                 .foregroundStyle(tree.active > 0 ? Color.hqTint : Color.hqLabel2).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: dp(2)) {
-                Text(words).font(Font.hq(.title2).weight(.hqBold)).foregroundStyle(Color.hqLabel)
+                Text(words).font(Font.hq(.title2, weight: .hqBold)).foregroundStyle(Color.hqLabel)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("spawn-tree.header")
                 Text(detail).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
@@ -138,7 +138,7 @@ struct SpawnDashboard: View {
             Text("STATUS").frame(width: Column.status, alignment: .leading).padding(.leading, Column.gap)
             Text("TIME").frame(width: Column.time, alignment: .trailing)
         }
-        .font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+        .font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqLabel2)
         .padding(.horizontal, dp(20)).padding(.bottom, dp(8))
         .accessibilityHidden(true)
     }
@@ -147,7 +147,7 @@ struct SpawnDashboard: View {
     private func chatBand(_ chat: SpawnTree.Chat, profile: String) -> some View {
         HStack(spacing: dp(10)) {
             Image(systemName: "bubble.left").foregroundStyle(Color.hqLabel2).accessibilityHidden(true)
-            Text(chat.title).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel).lineLimit(1)
+            Text(chat.title).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel).lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
             Text("\(chat.rows.count)").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).monospacedDigit()
                 .accessibilityLabel("\(chat.rows.count) \(chat.rows.count == 1 ? "subagent" : "subagents")")
@@ -222,7 +222,7 @@ struct SpawnDashboard: View {
             }
             Text(status.word)
         }
-        .font(Font.hq(.footnote).weight(.medium)).foregroundStyle(color)
+        .font(Font.hq(.footnote, weight: .medium)).foregroundStyle(color)
         .padding(.horizontal, dp(10)).padding(.vertical, dp(4))
         .background(color.opacity(0.18), in: HQPill())   // [Mac AAA 2026-11-16] the Desktop Look's 4 pt box
     }

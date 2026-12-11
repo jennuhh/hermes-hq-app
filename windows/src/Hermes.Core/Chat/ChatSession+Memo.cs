@@ -137,12 +137,12 @@ public sealed partial class ChatSession : IMemoChatSession
                     .OrderBy(a => a.Kind == DraftKind.Image ? 0 : 1)
                     .Select(a => (ChatPart)new AttachmentPart(LocalAttachment(a)))
                     .ToList();
-                local = _t.AddLocalUser(MemoText.Optimistic(memo.Path, typed), parts);
+                local = _t.AddLocalUser(MemoText.Optimistic(memo.Path, typed, memo.Words), parts);
                 _t.BeginPreparing(local.Id);
             }
             else
             {
-                local = _t.AddLocalUser(MemoText.Optimistic(memo.Path, typed));
+                local = _t.AddLocalUser(MemoText.Optimistic(memo.Path, typed, memo.Words));
             }
         }
         if (extra.Count > 0)
@@ -355,6 +355,11 @@ public sealed partial class ChatSession : IMemoChatSession
             lock (_memoAttached) _memoAttached[localId] = attached;
         }
 
+        if (staged.GatewayPath is { } gatewayPath && MemoStoresAreMine)
+        {
+            MemoStores!.Cache?.Alias(gatewayPath, context.Memo.Path);
+            MemoStores.Shapes?.Link(context.Memo.Path, gatewayPath);
+        }
         var memoPrompt = MemoText.Prompt(staged.Reference, context.Typed);
         var prompt = attached is { FileRefs.Count: > 0 }
             ? AttachmentSender.PromptText(memoPrompt, attached.FileRefs, hasImages: false)
@@ -370,11 +375,6 @@ public sealed partial class ChatSession : IMemoChatSession
             _t.EndPreparing(localId);
         }
         if (!context.Steer) _turnPrompt = prompt;
-        if (staged.GatewayPath is { } gatewayPath && MemoStoresAreMine)
-        {
-            MemoStores!.Cache?.Alias(gatewayPath, context.Memo.Path);
-            MemoStores.Shapes?.Link(context.Memo.Path, gatewayPath);
-        }
         context.GatewayPath = staged.GatewayPath;
         context.Submitted = true;
         if (staged.TranscriptFailure is { } failure && MemoStoresAreMine)
@@ -496,10 +496,11 @@ public sealed partial class ChatSession : IMemoChatSession
         return CanSteerNow && !ownStaging && !redirectUnsupported && !SteerRule.IsSlashCommand(typed.Trim());
     }
 
-    /// The memo's bubble shows at once under the running reply (playing the local file); returns its local id.
+    /// The memo's bubble shows at once under the running reply (playing the local file, carrying any live transcript
+    /// already heard); returns its local id.
     public string BeginMemoSteer(MemoFile memo, string typed)
     {
-        var localId = BeginSteer(MemoText.Optimistic(memo.Path, typed));
+        var localId = BeginSteer(MemoText.Optimistic(memo.Path, typed, memo.Words));
         lock (_memoSends) _memoSends[localId] = new MemoSendContext(memo, typed, Volatile.Read(ref _stopEpoch), _client.AccountId, steer: true);
         return localId;
     }

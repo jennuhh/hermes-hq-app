@@ -65,7 +65,7 @@ struct PluginFindSection: View {
                 ForEach(ours) { entry in
                     PluginCatalogRow(entry: entry, installed: model.installedPlugin(for: entry) != nil) { open(entry) }
                 }
-            } header: { HQSectionLabel { Text("From Hermes HQ") } } footer: { HQSectionFooter {
+            } header: { HQSectionLabel { Text("From HQ") } } footer: { HQSectionFooter {
                 Text(PluginCatalogEntry.hermesHQFooter)
             } }
         }
@@ -144,7 +144,7 @@ struct PluginCatalogRow: View {
                 let edged = !typeSize.isAccessibilitySize
                 VStack(alignment: .leading, spacing: dp(2)) {
                     HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
-                        Text(entry.title).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)   // [mac] regular on the Mac, as Skills' names (Mac polish #95)
+                        Text(entry.title).font(Font.hq(.body, weight: SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)   // [mac] regular on the Mac, as Skills' names (Mac polish #95)
                             .lineLimit(edged ? 1 : nil).layoutPriority(2)
                         if let tier = entry.tierWord { PluginTierBadge(words: tier).layoutPriority(1) }
                         if edged {
@@ -206,16 +206,14 @@ struct PluginTierBadge: View {
 
     /// [marketplace] Certified wears green with a check, as on the site; the rest the tint.
     private var certified: Bool { words == "Certified" }
-    private var color: Color { certified ? .green : Color.hqTint }
 
     var body: some View {
-        HStack(spacing: dp(2)) {
-            if certified { Image(systemName: "checkmark.seal.fill").accessibilityHidden(true) }
-            Text(words)
-        }
-        .font(Font.hq(.caption2).weight(.semibold)).foregroundStyle(color)
-        .padding(.horizontal, dp(6)).padding(.vertical, 1)
-        .background(color.opacity(0.12), in: Capsule())
+        HQBadge(
+            text: words,
+            tone: certified ? .success : .accent,
+            style: .soft,
+            symbol: certified ? "checkmark.seal.fill" : nil
+        )
         .fixedSize()
     }
 }
@@ -446,7 +444,7 @@ struct PluginCatalogEntryView: View {
                         .padding(.vertical, dp(4))
                         .accessibilityIdentifier("plugin-catalog.shares")
                 } header: { HQSectionLabel { Text("What It Shares") } } footer: { HQSectionFooter {
-                    Text(entry.fromHQ ? "As Hermes HQ, who made it, describes it." : "From the plugin’s catalog listing, which Nous checks.")
+                    Text(entry.fromHQ ? "As HQ, who made it, describes it." : "From the plugin’s catalog listing, which Nous checks.")
                 } }
             }
             detailsSection
@@ -487,7 +485,7 @@ struct PluginCatalogEntryView: View {
                 HStack(alignment: .center, spacing: dp(14)) {
                     ConnectorSymbolTile(name: entry.name, symbol: entry.category.symbol, size: 56)
                     VStack(alignment: .leading, spacing: dp(6)) {
-                        Text(entry.title).font(Font.hq(.title3).weight(.hqBold)).foregroundStyle(Color.hqLabel)
+                        Text(entry.title).font(Font.hq(.title3, weight: .hqBold)).foregroundStyle(Color.hqLabel)
                             .fixedSize(horizontal: false, vertical: true)
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: dp(6)) { badge; kindText }
@@ -505,7 +503,7 @@ struct PluginCatalogEntryView: View {
                         .textSelection(.enabled)
                     if long {
                         Button(page.expanded ? "Less" : "More") { HQMotion.withAnimation(.snappy) { page.expanded.toggle() } }
-                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .font(Font.hq(.subheadline, weight: .semibold))
                             .buttonStyle(.borderless)
                             .foregroundStyle(Color.hqTint)
                             .accessibilityIdentifier("plugin-catalog.more")
@@ -537,25 +535,25 @@ struct PluginCatalogEntryView: View {
             VStack(spacing: dp(10)) {
                 if let installed = page.installed {
                     Label("Installed for \(page.parent.botName)", systemImage: "checkmark.circle.fill")
-                        .font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqGreen)
+                        .font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqGreen)
                         .accessibilityIdentifier("plugin-catalog.installed")
                     if let shown = page.parent.dashboardPage(for: installed) {
                         // [plugin-pages] A plugin that adds a page opens it first; Plugins is still a tap away.
                         Button { PluginPagesSection.open(shown, model: page.parent, router: router) } label: {
-                            Text("Open \(shown.label)").font(Font.hq(.body).weight(.semibold))
+                            Text("Open \(shown.label)").font(Font.hq(.body, weight: .semibold))
                                 .frame(maxWidth: .infinity, minHeight: dp(34))
                         }
                         .hqGlassProminentButtonStyle()
                         .accessibilityIdentifier("plugin-catalog.open-page")
                         Button { page.openInstalled(router: router) } label: {
-                            Text("Open in Plugins").font(Font.hq(.subheadline).weight(.semibold))
+                            Text("Open in Plugins").font(Font.hq(.subheadline, weight: .semibold))
                         }
                         .buttonStyle(.borderless)
                         .foregroundStyle(Color.hqTint)
                         .accessibilityIdentifier("plugin-catalog.open")
                     } else {
                         Button { page.openInstalled(router: router) } label: {
-                            Text("Open in Plugins").font(Font.hq(.body).weight(.semibold)).frame(maxWidth: .infinity, minHeight: dp(34))
+                            Text("Open in Plugins").font(Font.hq(.body, weight: .semibold)).frame(maxWidth: .infinity, minHeight: dp(34))
                         }
                         .hqBorderedButtonStyle()
                         .accessibilityIdentifier("plugin-catalog.open")
@@ -563,9 +561,9 @@ struct PluginCatalogEntryView: View {
                 } else {
                     Button { page.install(router: router) } label: {
                         HStack(spacing: dp(8)) {
-                            if page.installing { ProgressView().tint(Color.hqOnTint) }
+                            if page.installing { ProgressView().tint(Color.hqOnTintFill) }
                             Text(page.installing ? "Installing…" : "Install for \(page.parent.botName)")
-                                .font(Font.hq(.body).weight(.semibold))
+                                .font(Font.hq(.body, weight: .semibold))
                         }
                         .frame(maxWidth: .infinity, minHeight: dp(34))
                     }
@@ -593,13 +591,13 @@ struct PluginCatalogEntryView: View {
         if page.parent.pluginsUnavailable { return ("This gateway’s Hermes is too old to install plugins here. Update Hermes on \(HostWord.updateTarget).", Color.hqLabel2) }
         if page.parent.readOnly { return ("This gateway is read-only. Install from a gateway you can change.", Color.hqLabel2) }
         if page.installing {
-            return (entry.fromHQ ? "Hermes is downloading it from Hermes HQ’s repository. This can take a minute."
+            return (entry.fromHQ ? "Hermes is downloading it from HQ’s repository. This can take a minute."
                                  : "Hermes is downloading the version Nous reviewed. This can take a minute.", Color.hqLabel2)
         }
         if let note = entry.setupNote { return (note, Color.hqLabel2) }   // [hq-plugins] where its switch is
         // [plugin-pages] A page for the dashboard opens in Hermes HQ too.
-        if entry.addsDashboardPage { return ("It adds a page you can open in Hermes HQ.", Color.hqLabel2) }
-        if entry.category == .desktop { return ("This one adds to the Hermes desktop app on \(HostWord.phrase). It won’t show in Hermes HQ.", Color.hqLabel2) }
+        if entry.addsDashboardPage { return ("It adds a page you can open in HQ.", Color.hqLabel2) }
+        if entry.category == .desktop { return ("This one adds to the Hermes desktop app on \(HostWord.phrase). It won’t show in HQ.", Color.hqLabel2) }
         if !entry.requiresEnv.isEmpty {
             let keys = entry.requiresEnv.prefix(3).joined(separator: ", ")
             return ("It needs \(entry.requiresEnv.count == 1 ? "a key" : "keys") once it’s installed: \(keys).", Color.hqLabel2)
@@ -635,7 +633,7 @@ struct PluginCatalogEntryView: View {
 
     private var trustWords: String {
         if entry.fromHQ {
-            return "Made by Hermes HQ. It is not in the Hermes Marketplace, so Nous has not reviewed it. Hermes installs the newest version from Hermes HQ’s public repository."
+            return "Made by HQ. It is not in the Hermes Marketplace, so Nous has not reviewed it. Hermes installs the newest version from HQ’s public repository."
         }
         if entry.isOfficial { return "An official plugin, made by Nous. Hermes installs the exact version listed here." }
         if entry.isVerified { return "Certified: made by the company behind the service, checked by Nous. Hermes installs the exact version Nous reviewed." }
@@ -658,7 +656,7 @@ struct PluginCatalogEntryView: View {
             HStack {
                 Text(title).foregroundStyle(Color.hqTint)
                 Spacer()
-                Image(systemName: "arrow.up.right").font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel3)
+                Image(systemName: "arrow.up.right").font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqLabel3)
             }
             .contentShape(Rectangle())
         }

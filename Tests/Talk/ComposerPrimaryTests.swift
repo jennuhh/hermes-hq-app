@@ -72,7 +72,7 @@ struct ComposerPrimaryTests {
 
         composer.text = "Hello"
         composer.layoutIfNeeded()
-        #expect(composer.mic.isHidden, "Voice Memo mode hides the mic while typing")
+        #expect(composer.mic.isHidden == !ComposerView.oneBox, "The desk keeps Voice Memo beside Send while typing")
 
         composer.micMode = .dictate
         composer.layoutIfNeeded()
@@ -89,6 +89,28 @@ struct ComposerPrimaryTests {
         composer.dictationPrimaryHidden = false
         #expect(composer.primaryView.alpha == 1)
         #expect(composer.primaryView.accessibilityLabel == "Send Dictation")
+    }
+
+    @Test(arguments: [false, true], [MicButtonMode.memo, .dictate])
+    func micAndPrimaryWithEveryDraft(desk: Bool, mode: MicButtonMode) {
+        for (text, images) in [(false, 0), (true, 0), (false, 1), (true, 1)] {
+            let mic = ComposerView.offersMic(hasText: text, attachments: images, mode: mode,
+                                            desk: desk, barAcceptsDictate: !desk)
+            #expect(mic == (desk || mode == .dictate || (!text && images == 0)))
+            #expect(pick(hasText: text, attachments: images) == (text || images > 0 ? .send : .talk))
+        }
+    }
+
+    @MainActor @Test func dictatedWordsAppendWithoutDroppingThePhotoOrDraft() {
+        let composer = ComposerView(frame: CGRect(x: 0, y: 0, width: 900, height: 100))
+        composer.text = "Look at this"
+        composer.attachmentCount = 1
+        composer.textView.selectedRange = NSRange(location: (composer.text as NSString).length, length: 0)
+        composer.insertDictation("and compare the colours", focus: false)
+        #expect(composer.text == "Look at this and compare the colours")
+        #expect(composer.attachmentCount == 1)
+        #expect(composer.primary == .send)
+        #expect(composer.textView.selectedRange.location == (composer.text as NSString).length)
     }
 
     @Test func aRunningReplyBeatsTalk() {

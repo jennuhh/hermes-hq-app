@@ -231,7 +231,7 @@ struct ConnectorWayRow: View {
         HStack(spacing: dp(12)) {
             ConnectorSymbolTile(name: title, symbol: symbol, size: 34)
             VStack(alignment: .leading, spacing: dp(2)) {
-                Text(title).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)   // [mac] regular on the Mac, as Skills' names (Mac polish #95)
+                Text(title).font(Font.hq(.body, weight: SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)   // [mac] regular on the Mac, as Skills' names (Mac polish #95)
                 Text(detail).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -285,7 +285,7 @@ struct CatalogRow: View {
                 // [connectors-ux] the names semibold as every other row on Connectors, and the description without the
                 // name it often repeats ("GitLab: issues, …")
                 VStack(alignment: .leading, spacing: dp(2)) {
-                    Text(entry.title).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)   // [mac] regular on the Mac, as Skills' names (Mac polish #95)
+                    Text(entry.title).font(Font.hq(.body, weight: SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)   // [mac] regular on the Mac, as Skills' names (Mac polish #95)
                     let words = entry.shortDescription
                     if !words.isEmpty {
                         Text(words).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(2)
@@ -783,9 +783,9 @@ struct CatalogAppView: View {
             VStack(spacing: dp(10)) {
                 Button { page.install(router: router) } label: {
                     HStack(spacing: dp(8)) {
-                        if page.installing { ProgressView().tint(Color.hqOnTint) }
+                        if page.installing { ProgressView().tint(Color.hqOnTintFill) }
                         Text(page.installing ? (entry.needsBuild ? "Installing… (this can take a few minutes)" : "Installing…") : "Install for \(page.parent.botName)")
-                            .font(Font.hq(.body).weight(.semibold))
+                            .font(Font.hq(.body, weight: .semibold))
                     }
                     .frame(maxWidth: .infinity, minHeight: dp(34))
                 }
@@ -823,7 +823,7 @@ struct CatalogAppView: View {
                     HStack {
                         Text("Learn More").foregroundStyle(Color.hqTint)
                         Spacer()
-                        Image(systemName: "arrow.up.right").font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel3)
+                        Image(systemName: "arrow.up.right").font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqLabel3)
                     }
                     .contentShape(Rectangle())
                 }

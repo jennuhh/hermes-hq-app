@@ -53,6 +53,13 @@ final class PageCardView: UIControl {
     private let openGlyph = UIImageView(image: UIImage(systemName: "arrow.up.left.and.arrow.down.right"))
     private let nameLabel = UILabel()
     private let hintLabel = UILabel()
+    /// [page-open] The page is on its way to the sheet (a slow gateway can take seconds): the hint says so.
+    private var opening = false
+    private var openingKey: String?
+    private var openingToken: TransferProgressCenter.Token?
+    /// [page-fail] The page couldn't be pictured: its glyph in the picture's place, and a hint that says so.
+    private var pictureFailed = false
+    private let failedGlyph = UIImageView(image: UIImage(systemName: "doc.richtext"))
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -66,6 +73,10 @@ final class PageCardView: UIControl {
         rule.backgroundColor = ChatPalette.separator
         glyph.contentMode = .scaleAspectFit
         glyph.tintColor = ChatPalette.label2
+        failedGlyph.contentMode = .center
+        failedGlyph.tintColor = ChatPalette.label3
+        failedGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: MacIdiom.half(30), weight: .regular)
+        failedGlyph.isHidden = true
         nameLabel.textColor = ChatPalette.label
         nameLabel.lineBreakMode = .byTruncatingMiddle
         hintLabel.textColor = ChatPalette.label2
@@ -75,7 +86,7 @@ final class PageCardView: UIControl {
         pinBadge.backgroundColor = ChatPalette.orange
         pinBadge.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: MacIdiom.half(11), weight: .semibold)
         pinBadge.isHidden = true
-        for view in [pictureFrame, skeleton, rule, glyph, nameLabel, hintLabel, openGlyph, pinBadge] as [UIView] {
+        for view in [pictureFrame, skeleton, failedGlyph, rule, glyph, nameLabel, hintLabel, openGlyph, pinBadge] as [UIView] {
             view.isUserInteractionEnabled = false
             addSubview(view)
         }
@@ -120,7 +131,7 @@ final class PageCardView: UIControl {
     override var isHighlighted: Bool { didSet { alpha = PointerEffects.dim(isHighlighted, to: 0.6) } }
 
     func configure(_ ref: MediaRef, context: MediaContext?, style: ChatStyle, folded: Bool = false, building: Bool = false) {
-        layer.cornerRadius = HQShape.radius(12, .card)
+        layer.cornerRadius = HQShape.radius(12, .surface)
         layer.cornerCurve = .continuous
         nameLabel.font = style.bodyBold
         hintLabel.font = style.time
@@ -131,6 +142,7 @@ final class PageCardView: UIControl {
         let same = self.ref == ref && self.context == context && themeKey == nextThemeKey && self.folded == folded && self.building == building
         self.folded = folded
         self.building = building
+        watchOpening(ref)
         showName(ref, context: context)
         openGlyph.image = UIImage(systemName: folded ? "arrow.down" : "arrow.up.left.and.arrow.down.right")
         for view in [pictureFrame, rule] as [UIView] { view.isHidden = folded }
@@ -154,7 +166,14 @@ final class PageCardView: UIControl {
         nameLabel.text = named ? title : file
         // What the second line says: folded, where the page went; while the reply arrives, that it is on its way.
         let kind = folded ? "Updated below" : building && picture.image == nil ? "Building page…" : "Interactive page"
-        hintLabel.text = named && !folded ? "\(kind) · \(file)" : kind
+        if opening {
+            hintLabel.text = "Opening…"
+        } else if pictureFailed && !folded && !building {
+            // [page-fail] With no chat to open it from (a group room), nothing to tap for.
+            hintLabel.text = context == nil ? "Preview unavailable" : "Preview unavailable · \(DeviceWord.tap) to open"
+        } else {
+            hintLabel.text = named && !folded ? "\(kind) · \(file)" : kind
+        }
         accessibilityLabel = "Page, \(named ? "\(title ?? file), \(file)" : file)\(folded ? ", updated below" : "")"
     }
 
@@ -163,10 +182,31 @@ final class PageCardView: UIControl {
         context = nil
         picture.image = nil
         pinBadge.isHidden = true
+        pictureFailed = false
+        failedGlyph.isHidden = true
+        opening = false
+        openingKey = nil
+        openingToken = nil
+    }
+
+    /// [page-open] Follows the download the presenter runs when this card is tapped (`FilePreviewPresenter`'s key).
+    private func watchOpening(_ ref: MediaRef) {
+        let key = ref.attachment.gatewayPath.map { FilePreviewPresenter.progressKey($0) }
+        guard key != openingKey else { return }
+        openingKey = key
+        opening = false
+        openingToken = key.map { key in
+            TransferProgressCenter.shared.observe(key) { [weak self] fraction in
+                guard let self, self.opening != (fraction != nil) else { return }
+                self.opening = fraction != nil
+                if let ref = self.ref { self.showName(ref, context: self.context) }
+            }
+        }
     }
 
     private func loadPicture() {
-        guard let ref, let context, let path = ref.attachment.gatewayPath else { show(nil); return }
+        // [page-fail] No chat context (a group room) or no gateway path: nothing will ever be pictured, so no shimmer.
+        guard let ref, let context, let path = ref.attachment.gatewayPath else { show(nil, failed: true); return }
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "HQDebugPageSkeleton") { show(nil); return }   // the wait, held for a picture
         #endif
@@ -189,6 +229,12 @@ final class PageCardView: UIControl {
     private func show(_ image: UIImage?, fresh: Bool = false, failed: Bool = false) {
         let first = picture.image == nil
         picture.image = image
+        let nowFailed = image == nil && failed
+        failedGlyph.isHidden = !nowFailed
+        if pictureFailed != nowFailed {
+            pictureFailed = nowFailed
+            if let ref { showName(ref, context: context) }
+        }
         if image != nil {
             skeleton.vanish(animated: fresh)
             if fresh, first, !HQMotion.reduced {
@@ -221,6 +267,7 @@ final class PageCardView: UIControl {
             picture.frame = CGRect(x: 0, y: 0, width: w, height: h)
         }
         skeleton.frame = CGRect(x: 0, y: 0, width: w, height: h)
+        failedGlyph.frame = CGRect(x: 0, y: 0, width: w, height: h)
         pinBadge.frame = CGRect(x: w - 30, y: dp(8), width: dp(22), height: dp(22))
         pinBadge.layer.cornerRadius = dp(12)
         rule.frame = CGRect(x: 0, y: h, width: w, height: HQShape.pixel(traitCollection.displayScale))

@@ -102,6 +102,8 @@ nonisolated struct RenderedMarkdown: @unchecked Sendable {
 /// Colours that differ between your bubble and a bot's.
 nonisolated struct MarkdownTheme: @unchecked Sendable, Hashable {
     let text: UIColor
+    /// [type-mac-light] Ink for headings and bold emphasis (full `label` contrast against softened body prose on Mac).
+    var emphasisText: UIColor
     let secondary: UIColor
     let marker: UIColor
     let link: UIColor
@@ -111,11 +113,11 @@ nonisolated struct MarkdownTheme: @unchecked Sendable, Hashable {
 
     // A list's bullets and numbers in the secondary ink: the tertiary one was about 2:1 on a white page and less on a
     // bot's grey bubble (2026-10-29 screenshot review).
-    static let bot = MarkdownTheme(text: ChatPalette.label, secondary: ChatPalette.label2, marker: ChatPalette.label2,
+    static let bot = MarkdownTheme(text: ChatPalette.replyText, emphasisText: ChatPalette.label, secondary: ChatPalette.label2, marker: ChatPalette.label2,
                                    link: ChatPalette.tintText, underlineLinks: false,
                                    inlineCodeFill: ChatPalette.inlineCodeFill, variant: 0)
     /// Extension slash command output (spec 1x §8.4): secondary ink matching built-in slash rows, tint links.
-    static let slash = MarkdownTheme(text: ChatPalette.label2, secondary: ChatPalette.label2, marker: ChatPalette.label2,
+    static let slash = MarkdownTheme(text: ChatPalette.label2, emphasisText: ChatPalette.label2, secondary: ChatPalette.label2, marker: ChatPalette.label2,
                                      link: ChatPalette.tintText, underlineLinks: false,
                                      inlineCodeFill: ChatPalette.inlineCodeFill, variant: 2)
     /// [theme review M2] Your bubble's quotes, table headers and list markers: its time colour, moved toward your text's
@@ -133,7 +135,7 @@ nonisolated struct MarkdownTheme: @unchecked Sendable, Hashable {
     // bubble is light with dark words, where a fixed white box couldn't be seen). [bubble-ink] Where that would leave the
     // code's words under 4.5:1 (a white box under white words: the default blue's code was 4.25:1), it is a shade the
     // other way instead (`ThemeMath.inlineCodeBox`).
-    static let me = MarkdownTheme(text: ChatPalette.meText, secondary: meSecondary, marker: meSecondary,
+    static let me = MarkdownTheme(text: ChatPalette.meText, emphasisText: ChatPalette.meText, secondary: meSecondary, marker: meSecondary,
                                   link: ChatPalette.meText, underlineLinks: true,
                                   inlineCodeFill: UIColor { @Sendable traits in
                                       func rgba(_ colour: UIColor) -> RGBA {
@@ -354,6 +356,8 @@ nonisolated private struct InlineContext {
     var dest: String?
     var font: UIFont?          // overrides body (headings)
     var color: UIColor?
+    /// [tables] Inline code's size when it isn't the reply's (a table cell's code matches the cell's words).
+    var codeSize: CGFloat?
 }
 
 nonisolated private struct BlockBuilder {
@@ -437,9 +441,11 @@ nonisolated private struct BlockBuilder {
             ctx.bold = true
             let text = inlineText(h.children, ctx)
             if text.length == 0 { return }
-            // Sand optical tracking & 2 pt even line-height grid for Markdown headings.
-            let trackingFactor: CGFloat = level == 1 ? -0.015 : level == 2 ? -0.012 : -0.008
-            text.addAttribute(.kern, value: font.pointSize * trackingFactor, range: NSRange(location: 0, length: text.length))
+            // Optical heading tracking: gentle tightening so semibold headings breathe cleanly.
+            let trackingFactor: CGFloat = level == 1 ? -0.005 : level == 2 ? -0.002 : 0
+            if trackingFactor != 0 {
+                text.addAttribute(.kern, value: font.pointSize * trackingFactor, range: NSRange(location: 0, length: text.length))
+            }
             let line = ceil((font.pointSize * 1.28) / 2) * 2
             appendParagraph(text, font: font, lineHeight: line, before: gapBefore((font.pointSize * 1.2).rounded()),
                             after: (font.pointSize * 0.4).rounded())
@@ -572,9 +578,24 @@ nonisolated private struct BlockBuilder {
             if ordered { return "\(start + offset)." }
             return ["•", "◦", "▪︎"][min(depth, 2)]
         }
-        let widest = Set(markers).map { ceil(($0 as NSString).size(withAttributes: [.font: style.body]).width) }.max() ?? 0
-        let indent = max(style.listIndent, widest + (style.body.pointSize * 0.35).rounded())
+        // [portal] The desktop's list: bullets and numbers at 0.85 of the words, ending a set gap short of them, and
+        // the words 20 px in at 14 px text (`PortalTranscript.listLead`, `listMarkerShare`, `listMarkerGap`). A ticked
+        // box keeps the words' size.
+        let portal = ThemeTable.portalDesktop
+        let boxes = items.contains { $0.checkbox != nil }
+        // Mona Sans is made again at the size, so its weight axis is kept (as `ChatStyle`'s chat font).
+        let markerFont = portal && !boxes ? HQFont.face(ofSize: (style.body.pointSize * PortalTranscript.listMarkerShare * 2).rounded() / 2, weight: .regular)
+                                          : style.body
+        func markerWidth(_ marker: String) -> CGFloat { ceil((marker as NSString).size(withAttributes: [.font: markerFont]).width) }
+        let widest = Set(markers).map(markerWidth).max() ?? 0
+        let markerGap = portal ? PortalTranscript.listMarkerGap(bodySize: style.body.pointSize) : (style.body.pointSize * 0.35).rounded()
+        let indent = max(portal ? PortalTranscript.listLead(bodySize: style.body.pointSize) : style.listIndent, widest + markerGap)
         let head = leading + indent
+        /// Where an item's marker starts: tucked `markerGap` before the words in Native Look and Portal so narrow
+        /// bullets never float far from their text; other Desktop Look skins keep the list's edge.
+        func markerLead(_ marker: String) -> CGFloat {
+            (portal || !ThemeTable.desktopLook) ? max(leading, head - markerGap - markerWidth(marker)) : leading
+        }
         var first = true
         for (item, marker) in zip(items, markers) {
             var firstPara = true
@@ -582,29 +603,35 @@ nonisolated private struct BlockBuilder {
                 switch child {
                 case let p as Paragraph:
                     let content = inlineText(p.children, InlineContext())
-                    let itemGap: CGFloat = depth == 0 ? 6 : 4
+                    // [type] One rhythm: a list item's gap is a step of the paragraph gap (4 pt at 15-17 pt text, was 6),
+                    // so a list reads as one block of the reply, not loose lines.
+                    // [portal] On the Mac the desktop's pitch (`PortalTranscript.listPitchGap`): 24.4 px a line, where
+                    // the app's 23 pt line and 4 pt gap made 27.
+                    let itemGap: CGFloat = ThemeTable.portalFillsColumn
+                        ? PortalTranscript.listPitchGap(bodySize: style.body.pointSize, lineHeight: style.bodyLineHeight)
+                        : max(2, (style.paragraphGap * (depth == 0 ? 0.4 : 0.25)).rounded())
                     let gap: CGFloat = (first && firstPara) ? gapBefore(depth == 0 ? style.paragraphGap : 4) : itemGap
                     if firstPara {
                         let line = NSMutableAttributedString(string: marker + "\t", attributes: [
-                            .font: style.body, .foregroundColor: theme.marker,
+                            .font: markerFont, .foregroundColor: theme.marker,
                         ])
                         line.append(content)
                         appendParagraph(line, font: style.body, lineHeight: style.bodyLineHeight, before: gap,
-                                        headIndent: head, firstIndent: leading, tabStop: head)
+                                        headIndent: head, firstIndent: markerLead(marker), tabStop: head)
                     } else {
                         appendParagraph(content, font: style.body, lineHeight: style.bodyLineHeight, before: gap,
                                         headIndent: head, firstIndent: head)
                     }
                     firstPara = false
                 case let sub as UnorderedList:
-                    if firstPara { appendEmptyMarker(marker, leading: leading, head: head); firstPara = false }
+                    if firstPara { appendEmptyMarker(marker, font: markerFont, leading: markerLead(marker), head: head); firstPara = false }
                     appendList(sub, ordered: false, start: 1, depth: depth + 1, leading: head)
                 case let sub as OrderedList:
-                    if firstPara { appendEmptyMarker(marker, leading: leading, head: head); firstPara = false }
+                    if firstPara { appendEmptyMarker(marker, font: markerFont, leading: markerLead(marker), head: head); firstPara = false }
                     appendList(sub, ordered: true, start: Int(sub.startIndex), depth: depth + 1, leading: head)
                 default:
                     // A code block or quote inside a list item: a block of its own, set in under the item's text.
-                    if firstPara { appendEmptyMarker(marker, leading: leading, head: head) }
+                    if firstPara { appendEmptyMarker(marker, font: markerFont, leading: markerLead(marker), head: head) }
                     let at = out.count
                     block(child)
                     for index in at..<out.count {
@@ -616,18 +643,28 @@ nonisolated private struct BlockBuilder {
                     firstPara = false
                 }
             }
-            if firstPara { appendEmptyMarker(marker, leading: leading, head: head) }
+            if firstPara { appendEmptyMarker(marker, font: markerFont, leading: markerLead(marker), head: head) }
             first = false
         }
     }
 
-    private mutating func appendEmptyMarker(_ marker: String, leading: CGFloat, head: CGFloat) {
-        let line = NSAttributedString(string: marker, attributes: [.font: style.body, .foregroundColor: theme.marker])
+    private mutating func appendEmptyMarker(_ marker: String, font: UIFont, leading: CGFloat, head: CGFloat) {
+        let line = NSAttributedString(string: marker, attributes: [.font: font, .foregroundColor: theme.marker])
         appendParagraph(line, font: style.body, lineHeight: style.bodyLineHeight, before: gapBefore(4),
                         headIndent: head, firstIndent: leading)
     }
 
     // MARK: Quotes, code, tables
+
+    /// [portal] A quote mark's attributes: its neighbour's paragraph and line, in the quote's own face and ink (the
+    /// neighbour may be a link or inline code).
+    private func quoteMarkAttributes(_ text: NSAttributedString, at index: Int) -> [NSAttributedString.Key: Any] {
+        var attrs: [NSAttributedString.Key: Any] = [.font: style.body, .foregroundColor: theme.secondary]
+        for key in [NSAttributedString.Key.paragraphStyle, .baselineOffset] {
+            if let value = text.attribute(key, at: index, effectiveRange: nil) { attrs[key] = value }
+        }
+        return attrs
+    }
 
     private mutating func appendQuote(_ quote: BlockQuote) {
         var inner = BlockBuilder(style: style, theme: theme)
@@ -674,9 +711,11 @@ nonisolated private struct BlockBuilder {
             joined.append(piece)
         }
         if alert == nil {
-            // Quotes read secondary and italic.
+            // Quotes read secondary and italic. [portal] Upright in Portal: the redesigned desktop app sets its quotes
+            // `font-style: normal` behind their bar (components/assistant-ui/thread/redesign.css:820-826).
+            let upright = ThemeTable.current.state.isPortalDesktop
             joined.enumerateAttribute(.font, in: NSRange(location: 0, length: joined.length)) { value, range, _ in
-                guard let f = value as? UIFont, !f.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) else { return }
+                guard !upright, let f = value as? UIFont, !f.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) else { return }
                 if let d = f.fontDescriptor.withSymbolicTraits(f.fontDescriptor.symbolicTraits.union(.traitItalic)) {
                     joined.addAttribute(.font, value: UIFont(descriptor: d, size: f.pointSize), range: range)
                 }
@@ -686,6 +725,11 @@ nonisolated private struct BlockBuilder {
             }
         }
         if joined.length == 0 && alert == nil { return }
+        // [portal] The desktop draws a quote's marks round its words (`PortalTranscript.quoteOpen`).
+        if alert == nil, ThemeTable.portalDesktop, joined.length > 0 {
+            joined.insert(NSAttributedString(string: PortalTranscript.quoteOpen, attributes: quoteMarkAttributes(joined, at: 0)), at: 0)
+            joined.append(NSAttributedString(string: PortalTranscript.quoteClose, attributes: quoteMarkAttributes(joined, at: joined.length - 1)))
+        }
         out.append(.quote(joined, alert: alert))
     }
 
@@ -792,17 +836,33 @@ nonisolated private struct BlockBuilder {
         // Insert at Swift grapheme-cluster boundaries so surrogate pairs and combining marks are never split.
         // It carries no kern, so the stacked limits' and italic correction's spacing stays where MathStyle put it.
         let string = out.string
-        let boundaries = string.indices.dropFirst().map { NSRange($0..<$0, in: string).location }
-        for at in boundaries.reversed() where at > 0 && at < out.length {
-            var attrs = out.attributes(at: at - 1, effectiveRange: nil)
-            attrs[.kern] = nil
-            out.insert(NSAttributedString(string: "\u{2060}", attributes: attrs), at: at)
+        let joined: NSMutableAttributedString
+        if string.count > 1 {
+            // [perf] Single O(N) forward pass instead of O(N²) `out.insert(at:)` attribute-run shifting.
+            joined = NSMutableAttributedString()
+            var utf16Pos = 0
+            var idx = string.startIndex
+            while idx < string.endIndex {
+                let next = string.index(after: idx)
+                let len = string[idx..<next].utf16.count
+                let range = NSRange(location: utf16Pos, length: len)
+                joined.append(out.attributedSubstring(from: range))
+                utf16Pos += len
+                if next < string.endIndex && utf16Pos > 0 {
+                    var joinerAttrs = out.attributes(at: utf16Pos - 1, effectiveRange: nil)
+                    joinerAttrs[.kern] = nil
+                    joined.append(NSAttributedString(string: "\u{2060}", attributes: joinerAttrs))
+                }
+                idx = next
+            }
+        } else {
+            joined = out
         }
-        let full = NSRange(location: 0, length: out.length)
-        out.addAttribute(.mathFormula, value: true, range: full)
-        if let link = ctx.link { out.addAttribute(.chatLink, value: link, range: full) }
-        if ctx.strike { out.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: full) }
-        return out
+        let full = NSRange(location: 0, length: joined.length)
+        joined.addAttribute(.mathFormula, value: true, range: full)
+        if let link = ctx.link { joined.addAttribute(.chatLink, value: link, range: full) }
+        if ctx.strike { joined.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: full) }
+        return joined
     }
 
     /// A formula outside the subset: shown as its TeX source in the same card type fenced code uses (`appendCode`), so
@@ -820,12 +880,16 @@ nonisolated private struct BlockBuilder {
     }
 
     private mutating func appendTable(_ table: Markdown.Table) {
-        let para = MarkdownRenderer.paragraphStyle(lineHeight: style.tableLineHeight, font: style.table, spacingBefore: 0, lineBreak: .byClipping)
+        // [tables] Word wrapping: a cell laid out unbounded is one line all the same; a narrowed column's wrap.
+        let para = MarkdownRenderer.paragraphStyle(lineHeight: style.tableLineHeight, font: style.table, spacingBefore: 0, lineBreak: .byWordWrapping)
         let offset = MarkdownRenderer.baselineOffset(lineHeight: style.tableLineHeight, font: style.table)
+        // [tables] Owner 2026-12-07: code in a cell at the cell's size (it stood a size above the cell's words).
+        let codeSize = (style.table.pointSize * 0.9).rounded()
         func cell(_ c: Markdown.Table.Cell, header: Bool) -> NSAttributedString {
             var ctx = InlineContext()
             ctx.font = header ? style.tableBold : style.table
             if header { ctx.color = theme.secondary }
+            ctx.codeSize = codeSize
             let text = inlineText(c.children, ctx)
             // `<br>` and soft breaks are line breaks inside the cell; trim the ends.
             let trimmed = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -871,7 +935,8 @@ nonisolated private struct BlockBuilder {
         }
         // [transcript] The same text the Table sheet copies (tabs and line breaks inside a cell become spaces).
         // [transcript] F17: a cell's formula tokens back to their written TeX (Copy, the Table sheet's search text).
-        let tsv = MathText.restore(TableText.text([headCells.map(plain)] + bodyRows.map { $0.map(plain) }), formulas)
+        let plainBody = bodyRows.map { $0.map(plain) }
+        let tsv = MathText.restore(TableText.text([headCells.map(plain)] + plainBody), formulas)
         let flat = NSMutableAttributedString()
         for (i, line) in ([header] + rows).enumerated() {
             if i > 0 { flat.append(NSAttributedString(string: "\n")) }
@@ -881,7 +946,7 @@ nonisolated private struct BlockBuilder {
             }
         }
         var made = MarkdownTable(header: header, rows: rows, alignments: aligns, plain: tsv, flat: flat)
-        made.numeric = TableData.numericColumns(bodyRows.map { $0.map(plain) }, columns: columns)
+        made.numeric = TableData.numericColumns(plainBody, columns: columns)
         if case .text(let before)? = out.last, before.length > 0 {
             // A heading's font is larger than the body's.
             let font = before.attribute(.font, at: before.length - 1, effectiveRange: nil) as? UIFont
@@ -943,14 +1008,34 @@ nonisolated private struct BlockBuilder {
                 linked.link = FileLinks.url(path)   // a file the bot names: tapping opens it in Files
             }
             var attrs = attributes(linked)
-            attrs[.font] = style.inlineCode
+            let codeFont = ctx.codeSize.map { style.inlineCode.withSize($0) } ?? style.inlineCode
+            attrs[.font] = codeFont
             attrs[.backgroundColor] = theme.inlineCodeFill
             attrs[.inlineCodeBox] = true
             // Code reads left to right even inside a right-to-left sentence (spec 03 §9.5 "forced LTR").
             attrs[.writingDirection] = [NSWritingDirection.leftToRight.rawValue | NSWritingDirectionFormatType.embedding.rawValue]
             if linked.link == nil { attrs[.chatCopy] = c.code }
             // Narrow no-break spaces pad the box without letting a line break between the padding and the code.
-            out.append(NSAttributedString(string: "\u{202F}" + InlineCodeText.display(c.code) + "\u{202F}", attributes: attrs))
+            let pad = "\u{202F}"
+            var padAttrs = attrs
+            if ThemeTable.portalDesktop {
+                // [portal] A reply's inline code takes the code card's fill and the desktop's own ink.
+                if theme.variant == 0 {
+                    attrs[.backgroundColor] = ChatPalette.codeFill
+                    if linked.link == nil { attrs[.foregroundColor] = ChatPalette.portalInlineCode }
+                    padAttrs = attrs
+                }
+            }
+            if ThemeTable.portalDesktop || !ThemeTable.desktopLook {
+                // Tighten each monospaced narrow no-break space to a compact proportional chip pad (~4–5 pt) instead
+                // of a full monospace character width, preventing bloated pills and stranded trailing punctuation.
+                let advance = ceil((pad as NSString).size(withAttributes: [.font: codeFont]).width * 100) / 100
+                padAttrs[.kern] = PortalTranscript.chipKern(advance: advance, codeSize: codeFont.pointSize)
+            }
+            let chip = NSMutableAttributedString(string: pad, attributes: padAttrs)
+            chip.append(NSAttributedString(string: InlineCodeText.display(c.code), attributes: attrs))
+            chip.append(NSAttributedString(string: pad, attributes: padAttrs))
+            out.append(chip)
         case let e as Emphasis:
             var c = ctx; c.italic = true
             for child in e.children { inline(child, c, into: out) }
@@ -987,6 +1072,11 @@ nonisolated private struct BlockBuilder {
             if let dest = l.destination, dest.hasPrefix("#media:"), let ref = MarkdownMedia.ref(destination: dest, title: l.plainText, image: false) {
                 // [attachments] the glyph says what it is: "File: data.csv" reads "data.csv"
                 out.append(styled(MarkdownMedia.inlineTitle(l.plainText, ref: ref), c))
+            } else if let dest = l.destination, l.plainText == dest, let words = PaymentApproval.linkTitle(dest) {
+                // [shopping] An approval link written as its own words (`<https://…>`) reads as a bare one does.
+                var attrs = attributes(c)
+                attrs[.chatCopy] = dest
+                out.append(NSAttributedString(string: words, attributes: attrs))
             } else {
                 for child in l.children { inline(child, c, into: out) }
             }
@@ -1032,7 +1122,15 @@ nonisolated private struct BlockBuilder {
             let s = ns.substring(with: NSRange(location: m.range.location, length: length))
             var c = ctx
             c.link = URL(string: s)
-            out.append(styled(s, c))
+            if let words = PaymentApproval.linkTitle(s) {
+                // [shopping] A payment approval link inside a sentence or a list reads as what it does ("Approve in
+                // Link"), not a long address; selecting it copies the address, and a tap opens it as any link.
+                var attrs = attributes(c)
+                attrs[.chatCopy] = s
+                out.append(NSAttributedString(string: words, attributes: attrs))
+            } else {
+                out.append(styled(s, c))
+            }
             cursor = m.range.location + length
         }
         if cursor < ns.length { out.append(styled(ns.substring(from: cursor), ctx)) }
@@ -1053,15 +1151,22 @@ nonisolated private struct BlockBuilder {
             }
         } else {
             // A set font (headings, table cells) still takes bold and italic from the markup.
-            var traits = font.fontDescriptor.symbolicTraits
             let weight = (font.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any])?[.weight] as? CGFloat ?? 0
-            if ctx.bold && weight < UIFont.Weight.semibold.rawValue { traits.insert(.traitBold) }
+            // Emphasis matches `ChatStyle.bodyBold` (semibold everywhere).
+            let targetWeight: UIFont.Weight = .semibold
+            // [portal] Mona Sans is compared on its own axis: its regular is 500, which reads as medium by its trait.
+            let lighter = HQFont.portalWeight(of: font).map { $0 < HQFont.portalWeight(targetWeight) } ?? (weight < targetWeight.rawValue)
+            if ctx.bold && lighter { font = ChatStyle.weighted(font, targetWeight) }
+            var traits = font.fontDescriptor.symbolicTraits
             if ctx.italic { traits.insert(.traitItalic) }
-            if traits != font.fontDescriptor.symbolicTraits, let d = font.fontDescriptor.withSymbolicTraits(traits) {
+            if ctx.italic, let slanted = HQFont.portalItalic(font) {
+                font = slanted   // [portal] Mona Sans has no italic face
+            } else if traits != font.fontDescriptor.symbolicTraits, let d = font.fontDescriptor.withSymbolicTraits(traits) {
                 font = UIFont(descriptor: d, size: font.pointSize)
             }
         }
-        var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ctx.color ?? theme.text]
+        let ink = ctx.color ?? (ctx.bold ? theme.emphasisText : theme.text)
+        var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
         if ctx.strike { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         if let dest = ctx.dest { attrs[.markdownDestination] = dest }   // [morepages]
         if let link = ctx.link {
@@ -1251,7 +1356,7 @@ nonisolated enum MarkdownPreprocess {
 
 /// Your own message's markdown (docs/spec/03-chat-history.md §9.5, DECISION 2026-10-26): inline styles (bold, italic,
 /// strikethrough, inline code, links) and fenced code blocks render; every line-level construct (headings, lists,
-/// quotes, tables, rules, HTML blocks, indented code, link definitions) stays as you typed it. The web draws code spans
+/// tables, rules, HTML blocks, indented code, link definitions) stays as you typed it. Quotes render anywhere. The web draws code spans
 /// and fences in your bubble (`V:components/assistant-ui/thread/user-message-text.tsx:8-12,122-140`); tester
 /// a tester asked for inline markdown and worried it might look "too weird", so the lines keep their shape.
 nonisolated enum UserMarkdown {
@@ -1264,29 +1369,28 @@ nonisolated enum UserMarkdown {
 
     /// Characters that make a message worth parsing; anything else draws exactly as plain text.
     static func hasMarkup(_ text: String) -> Bool {
-        text.contains(where: { "*_~`[".contains($0) }) || text.contains("http") || text.hasPrefix(">")
+        text.contains(where: { "*_~`[".contains($0) }) || text.contains("http") || text.components(separatedBy: "\n").contains { $0 == ">" || $0.hasPrefix("> ") || $0.hasPrefix(">\t") }
     }
 
     /// Your message's words for VoiceOver, as drawn: inline markup gone, the line markers you typed kept.
     static func spoken(_ text: String) -> String {
-        let escaped = SpokenMarkdown.plain(escapeBlocks(text)).replacingOccurrences(of: "\u{00A0}", with: " ")
+        let escaped = SpokenMarkdown.plain(escapeBlocks(text), keepsLoneLinks: true)   // [link-chip] yours draw no chip
+            .replacingOccurrences(of: "\u{00A0}", with: " ")
         return escaped.replacingOccurrences(of: #"\\([#>|:<\-+*=_.)\[])"#, with: "$1", options: .regularExpression)
     }
 
     /// The text with every line-level marker escaped, so only inline markdown and fences are left to parse. Leading
-    /// spaces become no-break spaces (your indentation stays and never turns into a code block). The one exception is
-    /// a quote that opens the message (Swipe to Reply's quote of the bot's words): it stays a quote.
+    /// spaces become no-break spaces (your indentation stays and never turns into a code block). Quote lines
+    /// remain Markdown anywhere in the message, except inside fenced code.
     static func escapeBlocks(_ text: String) -> String {
         var out: [String] = []
         var fence: String?
-        var leadingQuote = true
         for raw in text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
             let trimmed = raw.trimmingCharacters(in: .whitespaces)
-            if leadingQuote, raw.hasPrefix(">") {
+            if fence == nil, raw == ">" || raw.hasPrefix("> ") || raw.hasPrefix(">\t") {
                 out.append("> " + escapeLine(String(raw.dropFirst()).trimmingCharacters(in: .whitespaces)))
                 continue
             }
-            leadingQuote = false
             if let f = fence {
                 out.append(raw)
                 if trimmed.hasPrefix(f) && trimmed.trimmingCharacters(in: CharacterSet(charactersIn: String(f.first!))).isEmpty { fence = nil }

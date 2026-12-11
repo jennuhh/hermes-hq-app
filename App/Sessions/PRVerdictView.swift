@@ -14,11 +14,11 @@ struct PRVerdictMark: View {
         switch verdict {
         case .passed:
             Image(systemName: "checkmark")
-                .font(Font.hq(.caption2).weight(.semibold))
+                .font(Font.hq(.caption2, weight: .semibold))
                 .foregroundStyle(ink)
         case .failing:
             Image(systemName: "xmark")
-                .font(Font.hq(.caption2).weight(.semibold))
+                .font(Font.hq(.caption2, weight: .semibold))
                 .foregroundStyle(Color.hqRed)
         case .running:
             ZStack {

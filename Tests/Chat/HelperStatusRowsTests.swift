@@ -316,7 +316,7 @@ struct HelperStatusRowsTests {
         report.helperReport = try #require(HelperReport.parse(batchEnvelope))
         let savedAt = Date(timeIntervalSince1970: epoch + 5)
         let data = TranscriptEntry(messages: [report], meta: [:], savedAt: savedAt).encoded()
-        #expect(Array(data.prefix(4)) == Array("HQT6".utf8))
+        #expect(Array(data.prefix(4)) == Array("HQT7".utf8))
         let decoded = try TranscriptEntry.decode(data)
         #expect(decoded.messages.first?.helperReport == report.helperReport)
         #expect(decoded.messages.first?.parts == report.parts)

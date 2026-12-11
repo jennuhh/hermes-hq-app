@@ -298,7 +298,7 @@ nonisolated enum PluginCatalogCategory: String, Sendable, Hashable, CaseIterable
         case .platform: "Reach your bots from more chat apps."
         case .automation: "Hooks, wake-ups and work that runs on its own."
         case .general: "Plugins that do a bit of everything."
-        case .desktop: "Panes and views for the Hermes desktop app. They show only in Hermes on a computer, not in Hermes HQ."
+        case .desktop: "Panes and views for the Hermes desktop app. They show only in Hermes on a computer, not in HQ."
         }
     }
 

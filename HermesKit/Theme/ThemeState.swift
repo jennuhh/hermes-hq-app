@@ -20,7 +20,8 @@ nonisolated struct ThemeState: Sendable, Hashable {
     /// True when Chat Bubbles › Corners was explicitly overridden for the Desktop Look instead of following `desktopRadius`.
     var desktopCornersOverridden = false
     /// [desktop-radius] Base corner radius (points) for all surfaces in the Hermes Look (cards, lists, buttons, pills,
-    /// sheets, and chats unless Chat Bubbles overrides them). 4 pt is the Hermes desktop app's default.
+    /// sheets, and chats unless Chat Bubbles overrides them). 4 pt is the default, the desktop app's card corner; [portal] left
+    /// there, Portal draws the redesigned desktop app's own corners (`portalOwnShape`).
     var desktopRadius = ThemeState.defaultDesktopRadius
     /// [desktop-composer] The Desktop Look's text box: the desktop's flat bordered box by default for chrome cohesion,
     /// with an option in Chat Bubbles › Text Box to switch to the iOS look's Liquid Glass bar.
@@ -51,6 +52,9 @@ nonisolated struct ThemeState: Sendable, Hashable {
     /// replies are plain already unless High Contrast is on, where turning Reply Bubbles off keeps them plain too
     /// (`appliedPlainReplies`).
     var plainReplies = false
+    /// [openclaw-themes] The side the app is on: OpenClaw's themes and look name on an OpenClaw gateway. `skinID` is
+    /// the skin in use on this side (each side keeps its own pick), so an OpenClaw skin is never the standard Nous.
+    var side = ThemeSide.hermes
 
     static let `default` = ThemeState()
     static let scalePresets = [90, 100, 110, 125, 150]
@@ -62,8 +66,14 @@ nonisolated struct ThemeState: Sendable, Hashable {
     /// [desktop-radius] The Hermes Look's default base border radius and slider range (points).
     static let defaultDesktopRadius = 4
     static let desktopRadiusRange = 0...20
+    /// [portal] The redesigned desktop app's chat surface: your message's box, a code card, a card in the transcript
+    /// (`--portal-radius-surface`, app/redesign/tokens/shape.css:17; redesign.css:666, :845).
+    static let portalSurfaceRadius = 6
+    /// [portal] The redesigned desktop app's composer card, 0.75rem at its 16px root (`--portal-radius-composer`,
+    /// app/redesign/tokens/shape.css:23; portal-composer.css:822).
+    static let portalComposerRadius = 12
 
-    var skin: Skin { SkinCatalog.resolved(skinID) }
+    var skin: Skin { SkinCatalog.resolved(skinID, side: side) }
     var contrastApplies: Bool { desktopLook && highContrast }
     /// [density] Compact draws only in the iOS look.
     var compact: Bool { !desktopLook && density == .compact }
@@ -126,10 +136,39 @@ nonisolated struct ThemeState: Sendable, Hashable {
     var scale: Double { Double(uiScalePercent) / 100 * Self.macBase(desktopLook: desktopLook) }
     /// [desktop-radius] The Hermes Look's base border radius in effect (4 pt while the look is off).
     var appliedDesktopRadius: Int { desktopLook ? desktopRadius : Self.defaultDesktopRadius }
-    /// [desktop-corners] Chat bubble & text-box corner in the Hermes Look: follows `desktopRadius` unless overridden.
-    var appliedDesktopCorners: Int { (desktopCornersOverridden || desktopCorners != Self.defaultDesktopCorners) ? desktopCorners : desktopRadius }
+    /// [portal] The state is drawn as the redesigned Mac Hermes Agent desktop app (`ThemeResolver.paintsPortal`, the
+    /// one rule; `ThemeSet.isPortalDesktop` reads the same).
+    var isPortalDesktop: Bool { ThemeResolver.paintsPortal(skinID: skinID, desktopLook: desktopLook, side: side) }
+    /// The typeface text is drawn in (`HQFont`, `Font.hq`): [portal] the desktop app's Mona Sans in Portal, under Nous
+    /// and Hermes Portal alike, else the skin's own (nil is the system font). The desktop's redesigned shell draws
+    /// every one of its themes in Mona Sans (app/redesign/portal-typography.css:2-18); the app's other Hermes Look
+    /// skins are its classic shell's, where none does, so they keep the fonts they had.
+    var effectiveSansFamily: String? { isPortalDesktop ? Skin.portalSansFamily : skin.sansFamily }
+    /// [portal] Appearance › Corners was moved off its default. A value is stored only then (`setDesktopRadius` removes
+    /// the key at the default), so the default and "never chosen" are one state.
+    var radiusChosen: Bool { desktopRadius != Self.defaultDesktopRadius }
+    /// [portal] Chat Bubbles › Corners was set for the look (its key is stored, or a state was built with a value).
+    var cornersChosen: Bool { desktopCornersOverridden || desktopCorners != Self.defaultDesktopCorners }
+    /// [portal] The desktop app's own corners are drawn (`HQShape.desktopRadius`): Portal, with Corners left alone.
+    /// Moving Corners puts every surface back on the look's proportional scale at the value picked.
+    var portalOwnShape: Bool { isPortalDesktop && !radiusChosen }
+    /// [portal] Appearance › Look's line saying the desktop app's look is on: only while it is drawn. nil in the
+    /// Native Look (its page reads as on main), for every other theme and on OpenClaw.
+    var portalLookNote: String? {
+        isPortalDesktop ? "\(side.lookName) with \(skin.label) matches the Hermes desktop app." : nil
+    }
+    /// [portal] The desktop app's own text-box corner is drawn: as above, with Chat Bubbles › Corners left alone too.
+    var portalOwnCorners: Bool { portalOwnShape && !cornersChosen }
+    /// [desktop-corners] What Chat Bubbles › Corners follows while nothing is stored for it: the look's `desktopRadius`,
+    /// [portal] or the desktop app's own chat surface where its corners are drawn.
+    var desktopCornersStandard: Int { portalOwnShape ? Self.portalSurfaceRadius : desktopRadius }
+    /// [desktop-corners] Chat bubble & text-box corner in the Hermes Look: follows `desktopCornersStandard` unless overridden.
+    var appliedDesktopCorners: Int { cornersChosen ? desktopCorners : desktopCornersStandard }
     /// The corner bubbles are drawn with: the look in use's own (`bubbleCorners`, `appliedDesktopCorners`).
     var appliedBubbleCorners: Int { desktopLook ? appliedDesktopCorners : bubbleCorners }
+    /// The text box's corner: the bubbles', [portal] except the desktop app's own composer card where its corners are
+    /// drawn and Chat Bubbles › Corners was left alone.
+    var appliedComposerCorners: Int { portalOwnCorners ? Self.portalComposerRadius : appliedBubbleCorners }
     /// [desktop-composer] The desktop's one flat box draws the text box (and Talk's bar in its place); otherwise the
     /// iOS look's glass bar does, in both looks. [mac] The Mac's Desktop Look always has the box (its own message box
     /// in either look, owner 2026-11-08), so Text Box isn't offered there.
@@ -177,10 +216,14 @@ nonisolated struct ThemeState: Sendable, Hashable {
         hasher.combine(uiScalePercent)
         hasher.combine(compact)
         hasher.combine(desktopRoomy)
-        hasher.combine(skin.sansFamily)
+        // [portal] The face drawn, not the skin's own: Portal's comes and goes with the look and the account's side.
+        hasher.combine(effectiveSansFamily)
         hasher.combine(skin.accentReadsAsText)   // [paper-links] its replies' links are underlined
         // Photo albums and voice memos inside a bubble keep its corner in their layouts.
         hasher.combine(appliedBubbleCorners)
+        // [portal] The text box's own corner, and the desktop app's corners in place of the look's scale.
+        hasher.combine(appliedComposerCorners)
+        hasher.combine(portalOwnShape)
         // [desktop-radius] Hermes Look cards, buttons, lists, segments and sheets follow this radius.
         hasher.combine(appliedDesktopRadius)
         // [plain-replies] A plain reply keeps no bubble padding.
@@ -290,7 +333,13 @@ nonisolated enum TopEdge: String, Sendable, Hashable, CaseIterable {
 /// Reads and writes the fifteen `hqn.theme.*` keys.
 nonisolated struct ThemeStore: @unchecked Sendable {
     enum Key {
+        /// The Hermes side's pick.
         static let skin = "hqn.theme.skin"
+        /// [openclaw-themes] The OpenClaw side's pick (owner 2026-12-07), so nobody's Hermes theme moves.
+        static let openClawSkin = "hqn.theme.openClawSkin"
+        /// [openclaw-themes] `ThemeSide`'s raw value, stored only for OpenClaw. Follows the active account, so not in
+        /// `all` (Reset keeps it) and not synced between devices.
+        static let side = "hqn.theme.side"
         static let chosen = "hqn.theme.chosen"
         static let desktopLook = "hqn.theme.desktopLook"
         static let skinBeforeLook = "hqn.theme.skinBeforeLook"
@@ -319,7 +368,7 @@ nonisolated struct ThemeStore: @unchecked Sendable {
         static let messageColour = "hqn.theme.messageColour"
         /// [plain-replies] Stored only when on (`true`).
         static let plainReplies = "hqn.theme.plainReplies"
-        static let all = [skin, chosen, desktopLook, skinBeforeLook, highContrast, uiScale, bubbleCorners, glassBubbles, bubbleStyle, topEdge,
+        static let all = [skin, openClawSkin, chosen, desktopLook, skinBeforeLook, highContrast, uiScale, bubbleCorners, glassBubbles, bubbleStyle, topEdge,
                           desktopCorners, desktopRadius, desktopComposer, density, desktopDensity, messageColour, plainReplies]
     }
 
@@ -365,10 +414,22 @@ nonisolated struct ThemeStore: @unchecked Sendable {
         return Int(points)
     }
 
+    /// [openclaw-themes] The side saved last; anything but OpenClaw's raw value is Hermes.
+    var side: ThemeSide { defaults.string(forKey: Key.side) == ThemeSide.openClaw.rawValue ? .openClaw : .hermes }
+
+    /// [openclaw-themes] Hermes is stored as nothing.
+    func setSide(_ side: ThemeSide) {
+        if side == .hermes { defaults.removeObject(forKey: Key.side) } else { defaults.set(side.rawValue, forKey: Key.side) }
+    }
+
+    static func skinKey(for side: ThemeSide) -> String { side == .openClaw ? Key.openClawSkin : Key.skin }
+
     func load() -> ThemeState {
         var state = ThemeState()
+        state.side = side
         // A skin stored as anything but a known id (a number, a retired name) draws as the default, not overwritten.
-        state.skinID = SkinCatalog.resolved(defaults.object(forKey: Key.skin) as? String).id
+        // [openclaw-themes] Each side reads its own key; an id of the other side there draws as this side's default.
+        state.skinID = SkinCatalog.resolved(stored: defaults.object(forKey: Self.skinKey(for: state.side)) as? String, on: state.side).id
         state.desktopLook = lookAllowed && flag(Key.desktopLook)
         state.highContrast = flag(Key.highContrast)
         let stored = defaults.object(forKey: Key.uiScale)
@@ -409,17 +470,21 @@ nonisolated struct ThemeStore: @unchecked Sendable {
         }
     }
 
-    /// The person picked a skin (`markSkinChosen`).
+    /// The person picked a skin (`markSkinChosen`). [openclaw-themes] Saved as the current side's pick; a skin of the
+    /// other side is refused, so neither key ever holds the other's id. `chosen` is the Hermes migration's marker only.
     func pick(skin id: String) {
-        defaults.set(id, forKey: Key.skin)
-        defaults.set("picked", forKey: Key.chosen)
+        let side = side
+        if let owner = SkinCatalog.side(of: id), owner != side { return }
+        defaults.set(id, forKey: Self.skinKey(for: side))
+        if side == .hermes { defaults.set("picked", forKey: Key.chosen) }
     }
 
     /// The Nous hand-off (desktop-look-row.tsx:10-25): iOS System has no desktop counterpart, so turning the look on
-    /// moves it to Nous, and back when the look goes off if nothing else was picked meanwhile.
+    /// moves it to Nous, and back when the look goes off if nothing else was picked meanwhile. [openclaw-themes] The
+    /// look is one switch for both sides; the hand-off is the Hermes pick's on either (OpenClaw's skins all have it).
     func setDesktopLook(_ on: Bool) {
         guard lookAllowed || !on else { return }
-        let skin = SkinCatalog.resolved(defaults.object(forKey: Key.skin) as? String).id
+        let skin = SkinCatalog.resolved(stored: defaults.object(forKey: Key.skin) as? String, on: .hermes).id
         if on {
             if skin == SkinCatalog.iosID {
                 defaults.set(SkinCatalog.iosID, forKey: Key.skinBeforeLook)
@@ -449,12 +514,14 @@ nonisolated struct ThemeStore: @unchecked Sendable {
     }
 
     /// Stored only when it is not the standard 12 pt. [desktop-corners] `desktop`: the Desktop Look's own corner,
-    /// stored only when it differs from the Hermes Look's base radius (`desktopRadius`).
-    func setBubbleCorners(_ points: Int, desktop: Bool = false) {
+    /// stored only when it differs from the Hermes Look's base radius (`desktopRadius`). [portal] `desktopStandard`:
+    /// what the look's corner follows where that is not the stored radius (`ThemeState.desktopCornersStandard`: the
+    /// desktop app's 6 pt, so a pick of 4 pt there is kept and not read as "follow").
+    func setBubbleCorners(_ points: Int, desktop: Bool = false, desktopStandard: Int? = nil) {
         let points = min(max(points, ThemeState.bubbleCornerRange.lowerBound), ThemeState.bubbleCornerRange.upperBound)
         let key = desktop ? Key.desktopCorners : Key.bubbleCorners
         let standard = desktop
-            ? ThemeStore.clampedDesktopRadius(defaults.object(forKey: Key.desktopRadius))
+            ? desktopStandard ?? ThemeStore.clampedDesktopRadius(defaults.object(forKey: Key.desktopRadius))
             : ThemeState.defaultBubbleCorners
         if points == standard { defaults.removeObject(forKey: key) } else { defaults.set(points, forKey: key) }
     }

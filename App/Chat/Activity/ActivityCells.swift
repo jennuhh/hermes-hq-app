@@ -103,13 +103,31 @@ final class ToolBubbleCell: ChatBaseCell {
             addSubview(block)
             isAccessibilityElement = true
             accessibilityTraits = .button
+            #if targetEnvironment(macCatalyst)
+            // [refine 2026-12-08] Mac: removed the plate that lit up behind each line of the tool bubble (its tap
+            // frame, the bubble's inner width, taller than the line). The pointer becomes the pointing hand over a
+            // line that opens; the scout gives the line no fill of its own.
+            MacHover.drawsOwnHover(self)
+            addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
+            #else
             PointerEffects.outline(self) { [weak self] in
                 guard let self else { return nil }
                 let box = self.bounds
                 guard box.width > 0, box.height > 0 else { return nil }
                 return PointerEffects.Outline(rect: box, radius: HQShape.radius(8, .control), strong: false)
             }
+            #endif
         }
+
+        #if targetEnvironment(macCatalyst)
+        private var pointing = false
+        @objc private func hovered(_ recognizer: UIHoverGestureRecognizer) {
+            let on = (recognizer.state == .began || recognizer.state == .changed) && isEnabled
+            guard on != pointing else { return }
+            pointing = on
+            MacWindow.cursor(on ? "pointingHandCursor" : "arrowCursor")
+        }
+        #endif
 
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -346,7 +364,7 @@ final class DelegateCardCell: ChatBaseCell {
             v.frame = r.frame
             CATransaction.begin(); CATransaction.setDisableActions(true)
             let inset = max(HQShape.pixel(traitCollection.displayScale), 1) / 2
-            v.border.path = UIBezierPath(roundedRect: v.bounds.insetBy(dx: inset, dy: inset), cornerRadius: HQShape.radius(18, .card)).cgPath
+            v.border.path = UIBezierPath(roundedRect: v.bounds.insetBy(dx: inset, dy: inset), cornerRadius: HQShape.radius(18, .toolCard)).cgPath
             v.paintCard()
             CATransaction.commit()
             let live = r.status.isLive
@@ -429,7 +447,7 @@ final class ImageCardCell: ChatBaseCell {
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
-        frameView.layer.cornerRadius = HQShape.radius(18, .card)
+        frameView.layer.cornerRadius = HQShape.radius(18, .toolCard)
         frameView.layer.cornerCurve = .continuous
         frameView.clipsToBounds = true
         frameView.backgroundColor = ChatPalette.fill4
@@ -634,6 +652,11 @@ final class ChangedFilesCell: ChatBaseCell {
         lineButton.isAccessibilityElement = true
         lineButton.accessibilityTraits = .button
         lineButton.accessibilityIdentifier = "chat.changed-files.line"
+        #if targetEnvironment(macCatalyst)
+        // [refine 2026-12-08] Mac: removed the hover capsule behind the folded line's words. The words, glyph and
+        // caret lift one ink instead (`lineColors`); over a Chat Background the line's own pill takes the tint.
+        inkHover(lineButton) { [weak self] on in self?.setLineHover(on) }
+        #else
         // [hover-shape] Over a chat background the line draws a frosted pill as tall as its words, inside its taller
         // row: the pointer's fill is that pill, or without a background a snug pill hugging its words.
         PointerEffects.outline(lineButton) { [weak self] in
@@ -648,6 +671,7 @@ final class ChangedFilesCell: ChatBaseCell {
             let rect = CGRect(x: 0, y: ((box.height - h) / 2).rounded(), width: box.width, height: h)
             return PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule))
         }
+        #endif
         contentView.addSubview(lineButton)
         card.layer.cornerRadius = ChatMetrics.insetCardRadius
         card.layer.cornerCurve = .continuous
@@ -747,9 +771,23 @@ final class ChangedFilesCell: ChatBaseCell {
         }
     }
 
+    /// [refine 2026-12-08] The Mac's pointer over the folded line (always false on the iPhone and iPad), and the
+    /// line's words at rest, which the pointer lifts one ink.
+    private var lineHovering = false
+    private var lineWords: NSAttributedString?
+
+    private func setLineHover(_ on: Bool) {
+        lineHovering = on
+        if let lineWords { lineLabel.attributedText = on ? Self.liftedInk(lineWords) : lineWords }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        lineColors()
+        CATransaction.commit()
+    }
+
     /// [backdrop] On a chat picture's pill the words and glyph take the primary label, the caret label 2 (as a work line).
     private func lineColors() {
-        let onPill = Backdrop.chats.shows
+        let onPill = Backdrop.chats.shows || lineHovering
         lineGlyph.strokeColor = (onPill ? ChatPalette.label : ChatPalette.label2).resolvedColor(with: traitCollection).cgColor
         lineCaret.strokeColor = (onPill ? ChatPalette.label2 : ChatPalette.label3).resolvedColor(with: traitCollection).cgColor
     }
@@ -770,7 +808,8 @@ final class ChangedFilesCell: ChatBaseCell {
                 if (value as? UIColor) == ChatPalette.label2 { words.addAttribute(.foregroundColor, value: ChatPalette.label, range: range) }
             }
         }
-        lineLabel.attributedText = words
+        lineWords = words
+        lineLabel.attributedText = lineHovering ? Self.liftedInk(words) : words
         let side = (style.toolGlyph - 2).rounded()
         let pad: CGFloat = 10, glyphGap: CGFloat = 6
         let caretW = max(7, font.capHeight.rounded())
@@ -808,7 +847,8 @@ final class ChangedFilesCell: ChatBaseCell {
     }
 
     @objc private func linePressed() {
-        if showsBacking { pressBacking(true) } else { lineButton.alpha = PointerEffects.dim(true, to: 0.5) }
+        // [refine 2026-12-08] The Mac dims too: its press was the hover capsule going deeper, and that is gone.
+        if showsBacking { pressBacking(true) } else { lineButton.alpha = 0.5 }
     }
 
     @objc private func lineReleased() {
@@ -1289,6 +1329,14 @@ final class TasksAddedCell: ChatBaseCell {
         foldButton.addSubview(foldLabel)
         foldButton.addSubview(foldChevron)
         contentView.addSubview(foldButton)
+        #if targetEnvironment(macCatalyst)
+        // [refine 2026-12-08] Mac: removed the hover capsule behind the fold line's words. The icon, words and
+        // chevron lift one ink instead (`paintFoldInk`); over a Chat Background the line's own pill takes the tint.
+        inkHover(foldButton) { [weak self] on in
+            self?.foldHovering = on
+            self?.paintFoldInk()
+        }
+        #else
         PointerEffects.outline(foldButton) { [weak self] in
             guard let self else { return nil }
             let box = self.foldButton.bounds
@@ -1302,6 +1350,7 @@ final class TasksAddedCell: ChatBaseCell {
             let rect = CGRect(x: 0, y: ((box.height - h) / 2).rounded(), width: box.width, height: h)
             return PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule))
         }
+        #endif
         card.layer.cornerRadius = ChatMetrics.insetCardRadius
         card.layer.cornerCurve = .continuous
         card.isUserInteractionEnabled = false
@@ -1474,6 +1523,19 @@ final class TasksAddedCell: ChatBaseCell {
         header.accessibilityTraits = .header
     }
 
+    /// [refine 2026-12-08] The Mac's pointer over the fold line (always false on the iPhone and iPad), and the
+    /// line's words at rest, which the pointer lifts one ink.
+    private var foldHovering = false
+    private var foldWords: NSAttributedString?
+
+    /// The fold line's inks: on a Chat Background's pill, or under the Mac's pointer, one step up.
+    private func paintFoldInk() {
+        let lifted = Backdrop.chats.shows || foldHovering
+        if let foldWords { foldLabel.attributedText = foldHovering ? Self.liftedInk(foldWords) : foldWords }
+        foldIcon.tintColor = lifted ? ChatPalette.label : ChatPalette.label2
+        foldChevron.tintColor = lifted ? ChatPalette.label2 : ChatPalette.label3
+    }
+
     private func configureFoldLine(_ t: TasksAddedLayout) {
         guard let row = t.lineFrame, let text = t.lineText, let font = t.lineFont else {
             foldButton.isHidden = true
@@ -1486,7 +1548,7 @@ final class TasksAddedCell: ChatBaseCell {
         if onPill {
             words.addAttribute(.foregroundColor, value: ChatPalette.label, range: NSRange(location: 0, length: words.length))
         }
-        foldLabel.attributedText = words
+        foldWords = words
         let iconSide = ceil(min(22, max(15, font.pointSize * 1.1)))
         let chevSide = ceil(min(18, max(11, font.pointSize * 0.85)))
         let padX: CGFloat = 8, iconGap: CGFloat = 7, chevGap: CGFloat = 6
@@ -1500,13 +1562,12 @@ final class TasksAddedCell: ChatBaseCell {
         foldIcon.frame = CGRect(x: padX, y: (midY - iconSide / 2).rounded(), width: iconSide, height: iconSide)
         let iconName = t.undone ? "arrow.uturn.backward.circle" : "checkmark.circle"
         foldIcon.image = UIImage(systemName: iconName, withConfiguration: UIImage.SymbolConfiguration(pointSize: iconSide * 0.86, weight: .regular))
-        foldIcon.tintColor = onPill ? ChatPalette.label : ChatPalette.label2
         let textH = ceil(font.lineHeight)
         foldLabel.frame = CGRect(x: padX + iconSide + iconGap, y: (midY - textH / 2).rounded(), width: textW, height: textH)
         foldChevron.frame = CGRect(x: foldLabel.frame.maxX + chevGap, y: (midY - chevSide / 2).rounded(), width: chevSide, height: chevSide)
         foldChevron.image = UIImage(systemName: t.opened ? "chevron.up" : "chevron.down",
                                     withConfiguration: UIImage.SymbolConfiguration(pointSize: chevSide * 0.86, weight: .semibold))
-        foldChevron.tintColor = onPill ? ChatPalette.label2 : ChatPalette.label3
+        paintFoldInk()
         foldButton.accessibilityLabel = words.string
         foldButton.accessibilityValue = t.opened ? "Expanded" : "Collapsed"
         let pillH = min(row.height, ceil(max(font.lineHeight, iconSide)) + MacIdiom.pt(8))
@@ -1633,6 +1694,14 @@ final class TasksOfferCell: ChatBaseCell {
         foldButton.addSubview(foldLabel)
         foldButton.addSubview(foldChevron)
         contentView.addSubview(foldButton)
+        #if targetEnvironment(macCatalyst)
+        // [refine 2026-12-08] Mac: removed the hover capsule behind the fold line's words. The icon, words and
+        // chevron lift one ink instead (`paintFoldInk`); over a Chat Background the line's own pill takes the tint.
+        inkHover(foldButton) { [weak self] on in
+            self?.foldHovering = on
+            self?.paintFoldInk()
+        }
+        #else
         PointerEffects.outline(foldButton) { [weak self] in
             guard let self else { return nil }
             let box = self.foldButton.bounds
@@ -1646,6 +1715,7 @@ final class TasksOfferCell: ChatBaseCell {
             let rect = CGRect(x: 0, y: ((box.height - h) / 2).rounded(), width: box.width, height: h)
             return PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule))
         }
+        #endif
         card.layer.cornerRadius = ChatMetrics.insetCardRadius
         card.layer.cornerCurve = .continuous
         card.isUserInteractionEnabled = false
@@ -1769,8 +1839,8 @@ final class TasksOfferCell: ChatBaseCell {
             } else {
                 config.cornerStyle = .capsule
             }
-            config.baseBackgroundColor = ChatPalette.tint
-            config.baseForegroundColor = ChatPalette.onTint
+            config.baseBackgroundColor = ChatPalette.tintFill
+            config.baseForegroundColor = ChatPalette.onTintFill
             config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(12), bottom: 0, trailing: dp(12))
             config.titleLineBreakMode = .byTruncatingTail
             config.attributedTitle = AttributedString(main.title, attributes: AttributeContainer([
@@ -1843,6 +1913,19 @@ final class TasksOfferCell: ChatBaseCell {
         }
     }
 
+    /// [refine 2026-12-08] The Mac's pointer over the fold line (always false on the iPhone and iPad), and the
+    /// line's words at rest, which the pointer lifts one ink.
+    private var foldHovering = false
+    private var foldWords: NSAttributedString?
+
+    /// The fold line's inks: on a Chat Background's pill, or under the Mac's pointer, one step up.
+    private func paintFoldInk() {
+        let lifted = Backdrop.chats.shows || foldHovering
+        if let foldWords { foldLabel.attributedText = foldHovering ? Self.liftedInk(foldWords) : foldWords }
+        foldIcon.tintColor = lifted ? ChatPalette.label : ChatPalette.label2
+        foldChevron.tintColor = lifted ? ChatPalette.label2 : ChatPalette.label3
+    }
+
     private func configureFoldLine(_ t: TasksOfferLayout) {
         guard let row = t.foldFrame, let text = t.foldText, let font = t.foldFont else {
             foldButton.isHidden = true
@@ -1855,7 +1938,7 @@ final class TasksOfferCell: ChatBaseCell {
         if onPill {
             words.addAttribute(.foregroundColor, value: ChatPalette.label, range: NSRange(location: 0, length: words.length))
         }
-        foldLabel.attributedText = words
+        foldWords = words
         let iconSide = ceil(min(22, max(15, font.pointSize * 1.1)))
         let chevSide = ceil(min(18, max(11, font.pointSize * 0.85)))
         let padX: CGFloat = 8, iconGap: CGFloat = 7, chevGap: CGFloat = 6
@@ -1869,13 +1952,12 @@ final class TasksOfferCell: ChatBaseCell {
         foldIcon.frame = CGRect(x: padX, y: (midY - iconSide / 2).rounded(), width: iconSide, height: iconSide)
         let iconName = t.foldGood ? "checkmark.circle" : "tray.and.arrow.down"
         foldIcon.image = UIImage(systemName: iconName, withConfiguration: UIImage.SymbolConfiguration(pointSize: iconSide * 0.86, weight: .regular))
-        foldIcon.tintColor = onPill ? ChatPalette.label : ChatPalette.label2
         let textH = ceil(font.lineHeight)
         foldLabel.frame = CGRect(x: padX + iconSide + iconGap, y: (midY - textH / 2).rounded(), width: textW, height: textH)
         foldChevron.frame = CGRect(x: foldLabel.frame.maxX + chevGap, y: (midY - chevSide / 2).rounded(), width: chevSide, height: chevSide)
         foldChevron.image = UIImage(systemName: t.opened ? "chevron.up" : "chevron.down",
                                     withConfiguration: UIImage.SymbolConfiguration(pointSize: chevSide * 0.86, weight: .semibold))
-        foldChevron.tintColor = onPill ? ChatPalette.label2 : ChatPalette.label3
+        paintFoldInk()
         foldButton.accessibilityLabel = words.string
         foldButton.accessibilityValue = t.opened ? "Expanded" : "Collapsed"
         let pillH = min(row.height, ceil(max(font.lineHeight, iconSide)) + MacIdiom.pt(8))
@@ -1968,6 +2050,14 @@ final class TaskCloseCell: ChatBaseCell {
         foldButton.addSubview(foldLabel)
         foldButton.addSubview(foldChevron)
         contentView.addSubview(foldButton)
+        #if targetEnvironment(macCatalyst)
+        // [refine 2026-12-08] Mac: removed the hover capsule behind the fold line's words. The icon, words and
+        // chevron lift one ink instead (`paintFoldInk`); over a Chat Background the line's own pill takes the tint.
+        inkHover(foldButton) { [weak self] on in
+            self?.foldHovering = on
+            self?.paintFoldInk()
+        }
+        #else
         PointerEffects.outline(foldButton) { [weak self] in
             guard let self else { return nil }
             let box = self.foldButton.bounds
@@ -1981,6 +2071,7 @@ final class TaskCloseCell: ChatBaseCell {
             let rect = CGRect(x: 0, y: ((box.height - h) / 2).rounded(), width: box.width, height: h)
             return PointerEffects.Outline(rect: rect, radius: HQShape.radius(rect.height / 2, .capsule))
         }
+        #endif
         card.layer.cornerRadius = ChatMetrics.insetCardRadius
         card.layer.cornerCurve = .continuous
         card.isUserInteractionEnabled = false
@@ -2125,8 +2216,8 @@ final class TaskCloseCell: ChatBaseCell {
         } else {
             config.cornerStyle = .capsule
         }
-        config.baseBackgroundColor = main ? ChatPalette.tint : ChatPalette.fill3
-        config.baseForegroundColor = main ? ChatPalette.onTint : ChatPalette.tintText
+        config.baseBackgroundColor = main ? ChatPalette.tintFill : ChatPalette.fill3
+        config.baseForegroundColor = main ? ChatPalette.onTintFill : ChatPalette.tintText
         config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(12), bottom: 0, trailing: dp(12))
         config.titleLineBreakMode = .byTruncatingTail
         config.attributedTitle = AttributedString(title, attributes: AttributeContainer([
@@ -2150,6 +2241,19 @@ final class TaskCloseCell: ChatBaseCell {
         }
     }
 
+    /// [refine 2026-12-08] The Mac's pointer over the fold line (always false on the iPhone and iPad), and the
+    /// line's words at rest, which the pointer lifts one ink.
+    private var foldHovering = false
+    private var foldWords: NSAttributedString?
+
+    /// The fold line's inks: on a Chat Background's pill, or under the Mac's pointer, one step up.
+    private func paintFoldInk() {
+        let lifted = Backdrop.chats.shows || foldHovering
+        if let foldWords { foldLabel.attributedText = foldHovering ? Self.liftedInk(foldWords) : foldWords }
+        foldIcon.tintColor = lifted ? ChatPalette.label : ChatPalette.label2
+        foldChevron.tintColor = lifted ? ChatPalette.label2 : ChatPalette.label3
+    }
+
     private func configureFoldLine(_ t: TaskCloseLayout) {
         guard let row = t.foldFrame, let text = t.foldText, let font = t.foldFont else {
             foldButton.isHidden = true
@@ -2162,7 +2266,7 @@ final class TaskCloseCell: ChatBaseCell {
         if onPill {
             words.addAttribute(.foregroundColor, value: ChatPalette.label, range: NSRange(location: 0, length: words.length))
         }
-        foldLabel.attributedText = words
+        foldWords = words
         let iconSide = ceil(min(22, max(15, font.pointSize * 1.1)))
         let chevSide = ceil(min(18, max(11, font.pointSize * 0.85)))
         let padX: CGFloat = 8, iconGap: CGFloat = 7, chevGap: CGFloat = 6
@@ -2178,13 +2282,12 @@ final class TaskCloseCell: ChatBaseCell {
         if case .done = t.row.state { isDone = true } else { isDone = false }
         let iconName = isDone ? "checkmark.circle" : "circle"
         foldIcon.image = UIImage(systemName: iconName, withConfiguration: UIImage.SymbolConfiguration(pointSize: iconSide * 0.86, weight: .regular))
-        foldIcon.tintColor = onPill ? ChatPalette.label : ChatPalette.label2
         let textH = ceil(font.lineHeight)
         foldLabel.frame = CGRect(x: padX + iconSide + iconGap, y: (midY - textH / 2).rounded(), width: textW, height: textH)
         foldChevron.frame = CGRect(x: foldLabel.frame.maxX + chevGap, y: (midY - chevSide / 2).rounded(), width: chevSide, height: chevSide)
         foldChevron.image = UIImage(systemName: t.opened ? "chevron.up" : "chevron.down",
                                     withConfiguration: UIImage.SymbolConfiguration(pointSize: chevSide * 0.86, weight: .semibold))
-        foldChevron.tintColor = onPill ? ChatPalette.label2 : ChatPalette.label3
+        paintFoldInk()
         foldButton.accessibilityLabel = words.string
         foldButton.accessibilityValue = t.opened ? "Expanded" : "Collapsed"
         let pillH = min(row.height, ceil(max(font.lineHeight, iconSide)) + MacIdiom.pt(8))

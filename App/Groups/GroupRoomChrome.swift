@@ -21,7 +21,6 @@ import UIKit
     private weak var chat: ChatViewController?
     private let room: any ChatRoomSurface
     private let dock = UIStackView()
-    private let replyChip = RoomReplyChip()
     private let pausedCapsule = RoomPausedCapsule()
     private let continueCapsule = RoomContinueCapsule()
     private let hostedApprovalCard = RoomHostedApprovalCard()
@@ -48,12 +47,11 @@ import UIKit
         dock.translatesAutoresizingMaskIntoConstraints = false
         dock.accessibilityIdentifier = "room.dock"
         chat.view.insertSubview(dock, belowSubview: jumpButton)
-        for view in [hostedApprovalCard, continueCapsule, replyChip, pausedCapsule, mentions] as [UIView] {
+        for view in [hostedApprovalCard, continueCapsule, pausedCapsule, mentions] as [UIView] {
             view.isHidden = true
             dock.addArrangedSubview(view)
         }
         hostedApprovalCard.widthAnchor.constraint(equalTo: dock.widthAnchor).isActive = true
-        replyChip.widthAnchor.constraint(equalTo: dock.widthAnchor).isActive = true
         mentions.widthAnchor.constraint(equalTo: dock.widthAnchor).isActive = true
         let sides = [dock.leadingAnchor.constraint(equalTo: chat.view.safeAreaLayoutGuide.leadingAnchor, constant: dp(12)),
                      chat.view.safeAreaLayoutGuide.trailingAnchor.constraint(equalTo: dock.trailingAnchor, constant: dp(12))]
@@ -62,9 +60,7 @@ import UIKit
         if DeviceWord.isMac { chat.followsDockSides(sides) }
         NSLayoutConstraint.activate(sides + [
             dock.bottomAnchor.constraint(equalTo: chat.composer.topAnchor, constant: -8 - chat.composer.boxRise),   // [macpass-chat] 8 pt clear of the Mac's box, as the / drawer
-            jumpButton.bottomAnchor.constraint(lessThanOrEqualTo: dock.topAnchor, constant: -dp(8)),
         ])
-        replyChip.onClose = { [weak self] in self?.room.replyTarget = nil }
         pausedCapsule.onResume = { [weak self] in
             Haptics.play(.light)
             self?.room.resumeAll()
@@ -95,6 +91,39 @@ import UIKit
         return dock.frame.minY - dp(4)
     }
 
+    /// The centred paused capsule's natural (unshifted) frame in `view` while visible.
+    func pausedCapsuleFrame(in view: UIView) -> CGRect? {
+        guard !dock.isHidden, !pausedCapsule.isHidden, pausedCapsule.bounds.width > 1, pausedCapsule.bounds.height > 1 else { return nil }
+        let frame = pausedCapsule.convert(pausedCapsule.bounds, to: view)
+        return frame.offsetBy(dx: -pausedCapsule.transform.tx, dy: 0)
+    }
+
+    /// The centred continue capsule's natural (unshifted) frame in `view` while visible.
+    func continueCapsuleFrame(in view: UIView) -> CGRect? {
+        guard !dock.isHidden, !continueCapsule.isHidden, continueCapsule.bounds.width > 1, continueCapsule.bounds.height > 1 else { return nil }
+        let frame = continueCapsule.convert(continueCapsule.bounds, to: view)
+        return frame.offsetBy(dx: -continueCapsule.transform.tx, dy: 0)
+    }
+
+    /// Shifts a centred room capsule horizontally when paired beside `JumpButton` so the pair centres as one unit.
+    func setCapsuleOffsets(paused: CGFloat, continue continueOffset: CGFloat) {
+        let pausedTarget: CGAffineTransform = abs(paused) > 0.25 ? CGAffineTransform(translationX: paused, y: 0) : .identity
+        if pausedCapsule.transform != pausedTarget { pausedCapsule.transform = pausedTarget }
+        let continueTarget: CGAffineTransform = abs(continueOffset) > 0.25 ? CGAffineTransform(translationX: continueOffset, y: 0) : .identity
+        if continueCapsule.transform != continueTarget { continueCapsule.transform = continueTarget }
+    }
+
+    /// The top edge in `view` of any full-width room dock item (hosted approval card or @ mentions), nil when none is shown.
+    func fullWidthDockTop(in view: UIView) -> CGFloat? {
+        guard !dock.isHidden else { return nil }
+        var top: CGFloat?
+        for item in [hostedApprovalCard, mentions] as [UIView] where !item.isHidden && item.bounds.height > 1 {
+            let minY = item.convert(item.bounds, to: view).minY
+            top = top.map { min($0, minY) } ?? minY
+        }
+        return top
+    }
+
     // MARK: State
 
     /// The session's state changed (the chat applied it): the capsules and the question dock's turn.
@@ -112,10 +141,20 @@ import UIKit
         if let target = room.replyTarget {
             let line = target.text.trimmingCharacters(in: .whitespacesAndNewlines)
             let flat = line.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-            if replyChip.set(header: room.replyHeader(target), text: flat.isEmpty ? "Thread reply" : flat) { changed = true }
-            show(replyChip, true)
-        } else {
-            show(replyChip, false)
+            let header = room.replyHeader(target)
+            let excerpt = flat.isEmpty ? "Thread reply" : flat
+            if let existing = chat.composer.replyBanner, existing.accessibilityIdentifier == "room.reply" {
+                if existing.update(title: header, excerpt: excerpt) { changed = true }
+            } else {
+                let inline = ComposerInlineReplyView(title: header, excerpt: excerpt,
+                                                     cancelLabel: "Cancel thread reply", identifier: "room.reply")
+                inline.onCancel = { [weak self] in self?.room.replyTarget = nil }
+                chat.composer.replyBanner = inline
+                changed = true
+            }
+        } else if chat.composer.replyBanner?.accessibilityIdentifier == "room.reply" {
+            chat.composer.replyBanner = nil
+            changed = true
         }
         let paused = room.paused
         if !paused.isEmpty, pausedCapsule.set(GroupRowWords.paused(paused), count: paused.count) { changed = true }

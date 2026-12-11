@@ -190,4 +190,24 @@ public sealed class HostedRoomsApi(Func<string, JsonObject, TimeSpan, Cancellati
         var kept = res.Str("value")?.Trim().ToLowerInvariant() ?? normalized;
         return kept is "manual" or "smart" or "off" ? kept : normalized;
     }
+
+    /// [v1.0.0] Replaces the local roster of an idle hosted room while preserving the room and its history
+    /// (`groups.members.update { profile, room_id, event_id, expected_revision, members }`).
+    public Task<JsonNode> UpdateMembersAsync(string ownerProfile, string roomId, int expectedRevision,
+        IReadOnlyList<JsonObject> members, string? eventId = null, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(roomId))
+            throw new ArgumentException("room_id is required.", nameof(roomId));
+        var memberArray = new JsonArray();
+        foreach (var member in members) memberArray.Add(member.DeepClone());
+        var p = new JsonObject
+        {
+            ["profile"] = ownerProfile,
+            ["room_id"] = roomId,
+            ["event_id"] = string.IsNullOrWhiteSpace(eventId) ? Guid.NewGuid().ToString("D") : eventId,
+            ["expected_revision"] = expectedRevision,
+            ["members"] = memberArray,
+        };
+        return call("groups.members.update", p, TimeSpan.FromSeconds(20), ct);
+    }
 }

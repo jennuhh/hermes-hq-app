@@ -101,7 +101,7 @@ struct ToolCallsSettingsView: View {
                         Text(value[keyPath: title]).foregroundStyle(DeviceWord.isMac ? AnyShapeStyle(Color.hqLabel) : AnyShapeStyle(.primary))
                             .font(Font.hq(.body))   // [mac] #51 (round 6): the app's body (this host drew the system body)
                         if let detail {
-                            Text(value[keyPath: detail]).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                            Text(value[keyPath: detail]).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }

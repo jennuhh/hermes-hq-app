@@ -54,6 +54,9 @@ nonisolated struct ShareAccount: @unchecked Sendable {
     var nous: ShareNous? = nil
     /// [cf-access] The gateway's Cloudflare Access service token, when it has one: on every request of the share.
     var access: CloudflareAccess? = nil
+    /// [ssh] The gateway is reached through an SSH tunnel the app holds (`StoredAccount.ssh`): its address is this
+    /// device's loopback, which answers only while the app itself is running.
+    var overSSH = false
 }
 
 /// Sign in with Nous: `NousTokens` as the Keychain item stores it, the same JSON keys. Portal rotates the refresh token
@@ -148,7 +151,8 @@ nonisolated enum ShareAccounts {
         guard let entry, let url = entry["url"] as? String, let username = entry["username"] as? String else { return nil }
         let cookies = (entry["cookies"] as? [[String: Any]]) ?? []
         return ShareAccount(key: ShareRules.accountKey(url: url, username: username), url: url, username: username,
-                            cookies: cookies, nous: ShareNous(entry["nous"]), access: CloudflareAccess(entry: entry))
+                            cookies: cookies, nous: ShareNous(entry["nous"]), access: CloudflareAccess(entry: entry),
+                            overSSH: entry["ssh"] is [String: Any])
     }
 
     /// A build-89 item: one account with a password and no list. The app migrates it; the extension never touches it.

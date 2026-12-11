@@ -117,6 +117,9 @@ public sealed class QuestionCenter : IDisposable
 
     public Func<DateTimeOffset> Now { get; set; } = () => DateTimeOffset.UtcNow;
 
+    /// [v1.0.0] When true, `device.*` server requests are handled by `DeviceBridge` rather than rejected with -32601.
+    public bool HandlesDeviceBridge { get; set; }
+
     /// A session's needs-input changed (Bots row, spec 1x §3.6): its runtime id, profile, stored id and kind (null =
     /// nothing waits). Told again for the same runtime when its stored id becomes known while it waits.
     public event Action<string, string, string?, NeedsInput?>? NeedsInputChanged;
@@ -398,6 +401,8 @@ public sealed class QuestionCenter : IDisposable
             if (_transport.DeclinesNotShown) SendError(r.Id, NotShownCode, NotShownMessage);
             return;
         }
+        if (HandlesDeviceBridge && r.Method.StartsWith("device.", StringComparison.Ordinal))
+            return;
         if (PromptKinds.FromMethod(r.Method) is not { } kind)
         {
             // Q4: setup_choose, display.install.sudo, anything new.

@@ -12,7 +12,7 @@ import Foundation
     static let shared = LostSends()
 
     /// `id`: the local message id of the marked bubble. `after`: the newest stored row the chat knew when it was sent
-    /// (a row with the same words past it means the send did arrive).
+    /// (a recent row with the same words past it means the send did arrive; compaction can renumber older rows).
     nonisolated struct Entry: Codable, Hashable, Sendable {
         var id: String
         var text: String
@@ -22,6 +22,8 @@ import Foundation
 
     nonisolated static let maxEntries = 20
     nonisolated static let maxCharacters = 2_000
+    /// Device and gateway clocks may differ slightly; row ids break ties only within this window.
+    nonisolated static let clockSkewTolerance: TimeInterval = 60
 
     /// A chat's entries changed (the Sessions rows read their pending lines again).
     var onChange: (() -> Void)?
@@ -211,8 +213,8 @@ extension LiveChatSession {
     }
 
     /// A page was merged into the transcript: an entry whose bubble lost its mark, or whose words are now a stored row
-    /// past the rows the chat knew when it was sent, did arrive; it goes quietly. The same test as the bubble's own
-    /// Check (`checkDelivery`): stored row numbers, never the two clocks.
+    /// past the rows the chat knew when it was sent, did arrive; it goes quietly. Copied rows from compaction also have
+    /// higher ids, so their timestamps must be recent enough, allowing a minute of device/gateway clock skew.
     func settleLostSends() {
         guard let lostSends, let chatId = lostSendChatId else { return }
         for entry in lostSends.entries(accountId: account.id, profile: profile, chatId: chatId) {
@@ -224,32 +226,32 @@ extension LiveChatSession {
         }
     }
 
-    /// Where a lost send's bubble goes back: where it was said, not at the end. Before the first stored row past the
-    /// rows the chat knew when it was sent (row numbers, never the two clocks); without that, before the first message
-    /// stamped later than it; else at the end.
+    /// An unconfirmed send comes back below everything shown, not where it was originally said: it may never have
+    /// reached the bot, and Send Again replaces it with a fresh send at the end.
     func lostSendPlace(_ entry: LostSends.Entry) -> Int {
-        if let after = entry.after, after > 0 {
-            return messages.firstIndex { ($0.rowId ?? 0) > after } ?? messages.count
-        }
-        return messages.firstIndex { message in message.timestamp.map { $0 > entry.at } ?? false } ?? messages.count
+        messages.count
     }
 
     private func lostSendArrived(_ entry: LostSends.Entry) -> Bool {
         let words = Hydration.userDisplayKey(entry.text)
         return messages.contains { message in
-            guard message.role == .user, let row = message.rowId, Hydration.userDisplayKey(message.plainText) == words else { return false }
-            if let after = entry.after { return row > after }
-            return message.timestamp.map { $0 >= entry.at.addingTimeInterval(-5) } ?? false
+            guard message.role == .user, let row = message.rowId,
+                  Hydration.userDisplayKey(message.plainText) == words,
+                  let timestamp = message.timestamp,
+                  timestamp >= entry.at.addingTimeInterval(-LostSends.clockSkewTolerance) else { return false }
+            return entry.after.map { row > $0 } ?? true
         }
     }
 
     /// The first history page landed: every lost send this screen does not show (the chat was left, or the app was
-    /// closed, since) comes back as the user's bubble with its mark, unless the page shows it arrived.
+    /// closed, since) comes back at the end in sending order, unless the page shows it arrived. Older history prepends
+    /// above these bubbles; new live messages append below them in the normal order of events (they are not pinned).
     func restoreLostSends() {
         guard let lostSends, let chatId = lostSendChatId else { return }
         settleLostSends()
         var restored = false
-        for entry in lostSends.entries(accountId: account.id, profile: profile, chatId: chatId) where indexById[entry.id] == nil {
+        let entries = lostSends.entries(accountId: account.id, profile: profile, chatId: chatId).sorted { $0.at < $1.at }
+        for entry in entries where indexById[entry.id] == nil {
             let id = "local-user-lost-" + UUID().uuidString.prefix(8).lowercased()
             AppLog.trace("send", "lost send \(AppLog.tag(entry.id)) restored as \(AppLog.tag(id)) at \(lostSendPlace(entry)) of \(messages.count) in \(AppLog.tag(chatId)) (after row \(entry.after.map(String.init) ?? "-"))")
             var message = ChatMessage(id: id, role: .user, parts: [.text(entry.text)], timestamp: entry.at, rowId: nil)

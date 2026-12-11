@@ -560,6 +560,13 @@ final class JobsStore {
             AppLog.trace("pages", "job \(pause ? "pause" : "resume") \(AppLog.tag(job.id)) ok in \(AppLog.ms(since: start)) ms")
             return .done
         } catch {
+            if pause, PagesREST.status(error) == 409 {
+                Task { await refresh() }
+                let detail = PagesREST.reason(error)
+                let reason = detail.isEmpty ? "This job has already finished and can’t be paused." : detail
+                AppLog.note("pages", "job pause \(AppLog.tag(job.id)) conflict (409): \(reason)")
+                return .failed(reason)
+            }
             let reason = PagesREST.reason(error)
             AppLog.note("pages", "job \(pause ? "pause" : "resume") \(AppLog.tag(job.id)) failed after \(AppLog.ms(since: start)) ms: \(reason)")
             return .failed(reason)

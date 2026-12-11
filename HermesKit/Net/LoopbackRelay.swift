@@ -32,7 +32,7 @@ nonisolated final class LoopbackRelay: @unchecked Sendable { // State lives on `
     static let shared = LoopbackRelay()
     static let connectionLimit = 4
     static let listenerLimit = 8
-    static let page = "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Signed in</title><body style=\"font:17px -apple-system,system-ui;margin:3rem 1.5rem;text-align:center\"><h2>&#10003; Signed in</h2><p>Return to Hermes HQ to finish connecting.</p>"
+    static let page = "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Signed in</title><body style=\"font:17px -apple-system,system-ui;margin:3rem 1.5rem;text-align:center\"><h2>&#10003; Signed in</h2><p>Return to HQ to finish connecting.</p>"
 
     private let headDeadline: TimeInterval
     private let queue = DispatchQueue(label: "ai.hermes.hqnative.oauth-relay")

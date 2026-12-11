@@ -1529,12 +1529,44 @@ Shared files other streams also touch (`Contracts.swift`, `AppModel.swift`, `Pag
   changing `current` for 0.9.2 now). The refusal's own words point at the update for those who need it.
 - The words fit the alert's 160 characters, so they are never cut.
 
-## 16. Left out, and why
+## 16. All-history unread membership (#724)
+
+When `GET /api/plugins/hermes-hq-push/status` advertises `sessionUnread: true`,
+Sessions refresh also reads `GET /api/plugins/hermes-hq-push/sessions/unread` with
+`profile=all` (or the routing profile), the same `exclude_sources` as recents,
+`limit=200` and unread `offset` pagination. The response is
+`{count, sessions, offset, limit, has_more}`. Count covers every visible unread
+conversation, not just the recent page; rows use the sidebar's compact metadata
+and its computed `unread` / `last_read_at` rule. Each page is capped at 200, not
+the total. Duplicate, incomplete or failed reads keep the previous good set.
+
+The endpoint uses Hermes's own compression/local-lineage and source visibility
+projection. Hidden, archived (even pinned), cron-source and `cron_` rows are
+excluded. The app applies its existing Bot Chat/background-run visibility rules.
+No transcript, prompt or identity is included, and the endpoint never migrates
+or writes a store. Unsupported Hermes runtimes do not advertise the capability.
+
+The shared Sessions pool is loaded recents ∪ unread rows (profile/id deduplicated).
+The tab badge, Catalyst sidebar badge (which observes the same tab badge), New
+chip and New list all use that pool, including at launch before New is tapped.
+Unread rows carry enough metadata to open the existing chat path; no new session
+creation or lookup is needed. The ordinary deep filter read is retained.
+
+Membership refresh follows every sidebar pass, even a matching limit-1 probe:
+launch, foreground/reconnect, change/push-driven refresh and pull-to-refresh.
+Read/unread writes patch both pools optimistically using the existing write fence;
+a response begun before acknowledgement cannot undo them. A later refresh
+reconciles membership. Capability is checked again on reconnect and after ten
+minutes. An absent/false flag or 404/501 keeps the previous page-only behavior.
+The gateway fixture's `--seed unread` has 75 recent read chats and three unread
+chats older than the first page, for verifying the badge before opening New.
+
+## 17. Left out, and why
 
 - **Bot chat rows and their short menu** (part of L282): not built, by the owner's 2026-10-04 decision (§7.6).
 - **Group By Bot, Manual order, Pull Request filter, Inbox Style, Profile Rail options**: desktop-only on the web too
   (`S/ui-lists/filter-menu.ts:4-5,90`; owner Q14).
 - **Load more past the first page**: not one of this stream's rows; the deeper read of §3.6 covers filtering.
 - **Session Info from a Sessions row's menu**: the web opens it from the chat's menu only; unchanged.
-- **Owner to-do**: none. Every call here exists in the installed Hermes (`AG/` contracts) and nothing touches the push
-  relay, a plugin, or the real gateway.
+- **Owner to-do**: none. All-history unread membership uses the optional read-only add-on endpoint in §16;
+  without it, Sessions retains the gateway's existing page-only behavior.

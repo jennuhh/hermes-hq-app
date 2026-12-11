@@ -291,7 +291,7 @@ final class UsageLimitsPageModel {
         Haptics.play(.warning)
         // [mac] Mac polish #11: on the Mac, System Settings › Notifications (`PrivacySettingsLink`).
         let alert = UIAlertController(title: "Notifications Are Off",
-                                      message: "Allow notifications for Hermes HQ in \(PrivacySettingsLink.place) to be reminded when an allowance resets.",
+                                      message: "Allow notifications for HQ in \(PrivacySettingsLink.place) to be reminded when an allowance resets.",
                                       preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Not Now", style: .cancel))
         alert.addAction(UIAlertAction(title: PrivacySettingsLink.openTitle, style: .default) { _ in PrivacySettingsLink.open(.notifications) })
@@ -780,7 +780,7 @@ struct UsageBar: View {
 struct UsageThisChatBadge: View {
     var body: some View {
         Text("This Chat")
-            .font(Font.hq(.caption2).weight(.semibold))
+            .font(Font.hq(.caption2, weight: .semibold))
             .textCase(nil)
             .tracking(0)   // Desktop Look's headers are letter-spaced capitals; the badge stays a word
             .foregroundStyle(Color.hqTint)
@@ -848,7 +848,7 @@ struct UsageHeadlineCard: View {
                 .rotationEffect(.degrees(-90))
             VStack(spacing: -1) {
                 Text(UsageLimitsModel.percent(gauge.left))
-                    .font(Font.hq(.title3).weight(.semibold)).monospacedDigit()
+                    .font(Font.hq(.title3, weight: .semibold)).monospacedDigit()
                     .foregroundStyle(Color.hqLabel)
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
@@ -883,7 +883,7 @@ struct UsageGaugeRow: View {
                 Text(gauge.title).foregroundStyle(Color.hqLabel)
                 Spacer(minLength: 8)
                 Text(gauge.leftText)
-                    .font(Font.hq(.body).weight(.semibold))
+                    .font(Font.hq(.body, weight: .semibold))
                     .foregroundStyle(gauge.warning ? usageColor(gauge.left) : Color.hqLabel)
                     .monospacedDigit()
             }

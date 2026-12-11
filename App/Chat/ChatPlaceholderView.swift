@@ -25,6 +25,9 @@ final class ChatPlaceholderView: UIView {
         var info = false
         /// Name Chat under the capsules: the chat can be renamed and is still "New Chat".
         var name = false
+        /// [start-page] The Mac's start page: the intro sits just above the message box in the middle of the pane,
+        /// says nothing where the bot has no description, and its face and name open the bots' menu (`botMenu`).
+        var start = false
 
         /// The role shows only when it differs from the name; the description only when it differs from the role
         /// (`W:src/ui-bots/bot-intro.tsx`).
@@ -43,6 +46,30 @@ final class ChatPlaceholderView: UIView {
     var onInfo: (() -> Void)?
     /// Name Chat: the Rename Chat prompt, its field empty.
     var onName: (() -> Void)?
+    /// [start-page] The bots the start page can change to (nil: the name is plain words). Asked for as the menu opens.
+    var botMenu: (() -> UIMenu?)? { didSet { if case .empty = mode { apply() } } }
+    private let botButton = UIButton(type: .custom)
+    /// [portal] The start page as the desktop's empty chat (`PortalComposer.greeting`): "Welcome back." in the display
+    /// face and a grey line asking what the bot should work on, left-aligned over the card's own column, 16 pt above
+    /// it. No face; the line opens the bots' menu the face and name open in every other look.
+    private var portalStart: Bool {
+        guard case .empty(_, _, _, let intro) = mode else { return false }
+        return intro.start && PortalComposer.drawsCard(ThemeTable.current.state)
+    }
+    /// [portal] The pane is under the desktop's 640 px, where its headline steps down (an unsized view is not).
+    private var portalIsCompact: Bool {
+        bounds.width > 0 && bounds.width * ChatMetrics.portalScreen < PortalComposer.greetingCompactBelow
+    }
+    private var portalCompact = false
+    /// [portal] The card's column in this view: where `ChatViewController` puts the message box on the start page.
+    private var portalColumn: (x: CGFloat, width: CGFloat) {
+        let screen = ChatMetrics.portalScreen
+        let width = PortalComposer.cardWidth(pane: bounds.width * screen, landing: true) / screen
+        let x = max(((bounds.width - width) / 2).rounded(), ChatMetrics.composerSideDown - dp(4))
+        return (x, max(0, min(width, bounds.width - 2 * x)))
+    }
+    /// [start-page] The gap between the intro and the message box under it.
+    static let startGap: CGFloat = 28
     /// Room kept above the intro while the status pill shows over it ("Waking up…" on a new chat): squeezed by the keys,
     /// the intro's name sat 12 pt under the pill and read as part of it (owner 2026-11-22).
     var topClearance: CGFloat = 0 { didSet { if topClearance != oldValue { setNeedsLayout() } } }
@@ -157,6 +184,16 @@ final class ChatPlaceholderView: UIView {
         nameButton.addAction(UIAction { [weak self] _ in self?.onName?() }, for: .touchUpInside)
         nameButton.isHidden = true
         for view in [head, titleLabel, roleLabel, bodyLabel, capsules, nameButton, retryButton] as [UIView] { stack.addArrangedSubview(view) }
+        // [start-page] Over the face and the name: a click opens the bots' menu.
+        botButton.showsMenuAsPrimaryAction = true
+        botButton.isHidden = true
+        botButton.accessibilityIdentifier = "chat.start.bot"
+        botButton.accessibilityHint = "Chooses another bot"
+        botButton.layer.cornerRadius = dp(14)
+        botButton.layer.cornerCurve = .continuous
+        botButton.addInteraction(UIPointerInteraction())
+        botButton.addAction(UIAction { [weak self] _ in self?.botButton.backgroundColor = nil }, for: .menuActionTriggered)
+        addSubview(botButton)
         stack.setCustomSpacing(dp(16), after: head)
         stack.setCustomSpacing(dp(4), after: titleLabel)
         stack.setCustomSpacing(dp(16), after: bodyLabel)
@@ -164,10 +201,14 @@ final class ChatPlaceholderView: UIView {
         stack.setCustomSpacing(dp(20), after: nameButton)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: ChatPlaceholderView, _) in
             view.fitCapsuleCorners()
+            if case .empty = view.mode { view.apply() }   // [portal] the start page's words follow the look
             view.setNeedsLayout()
         }
         fitCapsuleCorners()
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ChatPlaceholderView, _) in view.arrangeCapsules() }
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ChatPlaceholderView, _) in
+            view.arrangeCapsules()
+            if view.portalStart { view.apply() }   // [portal] the greeting's fonts are built in `apply`
+        }
         arrangeCapsules()
     }
 
@@ -193,6 +234,10 @@ final class ChatPlaceholderView: UIView {
     private func apply() {
         unsqueeze()
         let loading = mode == .loading
+        let portal = portalStart
+        stack.alignment = portal ? .leading : .center
+        for label in [titleLabel, roleLabel, bodyLabel] { label.textAlignment = portal ? .natural : .center }
+        bodyLabel.textColor = portal ? ChatPalette.label3 : ChatPalette.label2
         skeleton.isHidden = !loading
         stack.isHidden = loading || mode == nil || mode == .blank
         // [settings] Intro Splash off: the area is empty, but not silent.
@@ -203,6 +248,7 @@ final class ChatPlaceholderView: UIView {
         case .failed(let reason):
             head.isHidden = true
             titleLabel.text = "Couldn’t Load This Chat"
+            titleLabel.font = HQFont.preferred(.title2)
             bodyLabel.text = reason
             bodyLabel.font = HQFont.preferred(.subheadline)
             bodyLabel.numberOfLines = 0
@@ -211,16 +257,46 @@ final class ChatPlaceholderView: UIView {
             capsules.isHidden = true
             nameButton.isHidden = true
             stack.setCustomSpacing(dp(10), after: titleLabel)
+            bodyLabel.isHidden = false
+            botButton.isHidden = true
         case .empty(let name, let raw, let profile, let intro):
             head.isHidden = false
             head.configure(raw: raw, profile: profile)
-            titleLabel.text = name
+            // [start-page] The name with a small chevron while it opens the bots' menu.
+            let switches = intro.start && botMenu != nil
+            if switches {
+                let words = NSMutableAttributedString(string: name + " ")
+                if let mark = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)) {
+                    let attachment = NSTextAttachment(image: mark.withRenderingMode(.alwaysTemplate))
+                    attachment.bounds = CGRect(x: 0, y: 1, width: 12, height: 7)
+                    let chevron = NSMutableAttributedString(attachment: attachment)
+                    chevron.addAttribute(.foregroundColor, value: ChatPalette.label3, range: NSRange(location: 0, length: chevron.length))
+                    words.append(chevron)
+                }
+                titleLabel.attributedText = words
+            } else {
+                titleLabel.attributedText = nil
+                titleLabel.text = name
+            }
+            // The bot's name in Title 2. [portal] Portal's start page replaces it with the desktop's greeting
+            // (`applyPortalStart`), which brings its own display font.
+            titleLabel.font = HQFont.preferred(.title2)
+            botButton.isHidden = !switches
+            botButton.accessibilityLabel = name
+            botButton.menu = switches ? UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+                done(self?.botMenu?()?.children ?? [])
+            }]) : nil
             retryButton.isHidden = true
+            if portal {
+                applyPortalStart(name: name, switches: switches)
+                break
+            }
             // [talk] Who the bot is, then the two ways to start (§5.6).
             let lines = Intro.lines(name: name, role: intro.role, about: intro.about)
             roleLabel.text = lines.role
             roleLabel.isHidden = lines.role == nil
             bodyLabel.text = lines.about ?? "No messages yet. Say hello."
+            bodyLabel.isHidden = intro.start && lines.about == nil
             bodyLabel.font = HQFont.preferred(lines.about == nil ? .subheadline : .footnote)
             bodyLabel.numberOfLines = lines.about == nil ? 0 : 4
             stack.setCustomSpacing(lines.role == nil ? 10 : 4, after: titleLabel)
@@ -235,10 +311,42 @@ final class ChatPlaceholderView: UIView {
         setNeedsLayout()
     }
 
+    /// [portal] The desktop's greeting (app/discovery/discovery.css:909-1024): the display title at 40 pt, 30 in a
+    /// pane under 640, over a 14 pt line in the tertiary ink.
+    private func applyPortalStart(name: String, switches: Bool) {
+        head.isHidden = true
+        roleLabel.isHidden = true
+        capsules.isHidden = true
+        nameButton.isHidden = true
+        portalCompact = portalIsCompact
+        let size = portalCompact ? PortalComposer.greetingCompactSize : PortalComposer.greetingSize
+        let font = HQFont.displayTitle(size) ?? HQFont.preferred(.title2)
+        titleLabel.attributedText = NSAttributedString(string: PortalComposer.greeting, attributes: [
+            .font: font, .kern: HQFont.portalDisplayKern, .foregroundColor: ChatPalette.label,
+        ])
+        // Through Dynamic Type as the line it replaces was (Subheadline), not UI Scale alone.
+        let lineFont = HQFont.scaled(PortalComposer.greetingLineSize, like: .subheadline)
+        let line = NSMutableAttributedString(string: PortalComposer.greetingLine(bot: name), attributes: [.font: lineFont])
+        if switches, let mark = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)) {
+            let attachment = NSTextAttachment(image: mark.withRenderingMode(.alwaysTemplate))
+            attachment.bounds = CGRect(x: 0, y: 1, width: 11, height: 6)
+            line.append(NSAttributedString(string: " "))
+            line.append(NSAttributedString(attachment: attachment))
+        }
+        line.addAttribute(.foregroundColor, value: ChatPalette.label3, range: NSRange(location: 0, length: line.length))
+        bodyLabel.attributedText = line
+        bodyLabel.isHidden = false
+        bodyLabel.numberOfLines = 0
+        stack.setCustomSpacing(ChatMetrics.portalPoints(PortalComposer.greetingGap), after: titleLabel)
+        botButton.accessibilityLabel = name
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        let side = ChatMetrics.sideInset
-        let column = bounds.width - 2 * side
+        let portal = portalStart
+        if portal, portalIsCompact != portalCompact { apply() }   // the headline's size follows the pane
+        let side = portal ? portalColumn.x : ChatMetrics.sideInset
+        let column = portal ? portalColumn.width : bounds.width - 2 * side
         // [Mac AAA 2026-11-16] The skeleton keeps to the reading column the rows will draw in (centred, at most
         // `ReadableColumn.maxWidth`), its lines no wider than a reply and its bubble no wider than yours: in a wide
         // window they ran from edge to edge of the pane, wider than anything that then took their place.
@@ -267,7 +375,7 @@ final class ChatPlaceholderView: UIView {
         // whose state really changes: a row leaving fades as the stack folds it away (and one coming back fades in as it
         // opens), in the same curve as the card. Hiding the face with no fade left it drawn whole above the shrinking card
         // until the keys settled, then it vanished.
-        let verticalInset: CGFloat = Backdrop.chats.shows ? 20 : 0
+        let verticalInset: CGFloat = Backdrop.chats.showsPicture ? 20 : 0
         let topInset = verticalInset + topClearance
         let availableHeight = max(0, bounds.height - verticalInset - topInset)
         var fit: CGSize = .zero
@@ -301,8 +409,22 @@ final class ChatPlaceholderView: UIView {
             view.isHidden = true
         }
         squeezed = drop
-        stack.frame = CGRect(x: side, y: max(topInset, ((bounds.height - fit.height) / 2 - 20).rounded()), width: column, height: fit.height.rounded(.up))
+        var starts = false
+        if case .empty(_, _, _, let intro) = mode { starts = intro.start }
+        // [start-page] On the start page the intro rests on the message box under it, not in the middle of its room.
+        // [portal] 16 pt over the card, which stands `dp(3)` above the message box's own top.
+        let startGap = portal ? ChatMetrics.portalPoints(PortalComposer.greetingGap) + dp(3) : dp(Self.startGap)
+        let top = starts ? bounds.height - fit.height - startGap : (bounds.height - fit.height) / 2 - 20
+        stack.frame = CGRect(x: side, y: max(topInset, top.rounded()), width: column, height: fit.height.rounded(.up))
         placeCard()
+        if !botButton.isHidden {
+            stack.layoutIfNeeded()
+            // [portal] Over the line that names the bot (the headline when the line was left out for room).
+            let parts: [UIView] = portal ? [bodyLabel.isHidden ? titleLabel : bodyLabel] : [head, titleLabel]
+            let shown = parts.filter { !$0.isHidden }.map { $0.convert($0.bounds, to: self) }
+            let pad: (x: CGFloat, y: CGFloat) = portal ? (dp(8), dp(12)) : (dp(18), dp(10))
+            botButton.frame = shown.dropFirst().reduce(shown.first ?? .zero) { $0.union($1) }.insetBy(dx: -pad.x, dy: -pad.y)
+        }
     }
 
     private func unsqueeze() {
@@ -313,7 +435,7 @@ final class ChatPlaceholderView: UIView {
     /// [backdrop] The card hugs what the intro shows (the stack spans the column; its rows are centred in it), 20 pt
     /// around it. Only on a chat background: on the page the intro stays as it was.
     private func placeCard() {
-        card.isHidden = stack.isHidden || !Backdrop.chats.shows
+        card.isHidden = stack.isHidden || !Backdrop.chats.showsPicture
         guard !card.isHidden else { return }
         stack.layoutIfNeeded()
         let shown = stack.arrangedSubviews.filter { !$0.isHidden }.map(\.frame)
@@ -335,6 +457,6 @@ final class ChatPlaceholderView: UIView {
         // dismissal) work underneath.
         let hit = super.hitTest(point, with: event)
         guard let hit else { return nil }
-        return [retryButton, talkButton, infoButton, nameButton].contains { hit.isDescendant(of: $0) } ? hit : nil
+        return [retryButton, talkButton, infoButton, nameButton, botButton].contains { hit.isDescendant(of: $0) } ? hit : nil
     }
 }

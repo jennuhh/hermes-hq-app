@@ -11,7 +11,7 @@ import UIKit
 
     /// Whether a Terminal page can be opened for the currently signed-in gateway.
     static var canOpen: Bool {
-        guard let context = MorePages.context else { return false }
+        guard let context = MorePages.context, !context.account.isOpenClaw else { return false }
         return context.client is any GatewayTerminalSockets
     }
 

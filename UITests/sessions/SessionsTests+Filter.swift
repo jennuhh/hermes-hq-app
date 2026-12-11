@@ -15,7 +15,6 @@ extension SessionsTests {
         // [sessions-layout] The unread budget chat sits in New for You, on top whatever the sort.
         XCTAssertEqual(order(app), ["s-budget", "s-release", "s-garden", "s-trip", "s-recipes"], "by the last update")
         openFilter(app)
-        XCTAssertTrue(filterWords(app, "sort").contains("Updated"), filterWords(app, "sort"))
         tapFilter(app, "sort", "sort.created")
         XCTAssertTrue(waitUntil(6) { Array(self.order(app).prefix(4)) == ["s-budget", "s-release", "s-recipes", "s-garden"] },
                       "the newest-made chat leads, under Pinned (\(order(app)))")
@@ -28,7 +27,6 @@ extension SessionsTests {
         XCTAssertTrue(waitUntil(6) { Array(self.order(again).prefix(4)) == ["s-budget", "s-release", "s-recipes", "s-garden"] },
                       "the relaunch keeps Created (\(order(again)))")
         openFilter(again)
-        XCTAssertTrue(filterWords(again, "sort").contains("Created"), filterWords(again, "sort"))
         tapFilter(again, "sort")
         XCTAssertTrue(filterItem(again, "sort.created").waitForExistence(timeout: 4))
         XCTAssertTrue(filterChecked(again, "sort.created"), "Created carries the check")
@@ -55,7 +53,8 @@ extension SessionsTests {
         XCTAssertEqual(headers(app), byUpdate, "the date headers keep their order")
         shot(app, "A1-sort-status")
         openFilter(app)
-        XCTAssertTrue(filterWords(app, "sort").contains("Status"), filterWords(app, "sort"))
+        tapFilter(app, "sort")
+        XCTAssertTrue(filterItem(app, "sort.status").waitForExistence(timeout: 4) && filterChecked(app, "sort.status"), "Status carries the check")
         closeFilter(app)
     }
 
@@ -72,13 +71,16 @@ extension SessionsTests {
         XCTAssertEqual(headers(app), ["Pinned"], "no date headers")
         shot(app, "A2-sort-tokens")
         openFilter(app)
-        XCTAssertTrue(filterWords(app, "group").contains("None"), "Group By says None (\(filterWords(app, "group")))")
         shot(app, "A2-group-none")
         tapFilter(app, "sort")
         XCTAssertTrue(filterItem(app, "sort.cost").waitForExistence(timeout: 4), "Cost is offered once a chat reports spend")
         tapFilter(app, "sort.cost")
         XCTAssertTrue(waitUntil(6) { self.order(app) == ["s-release", "s-trip", "s-garden", "s-budget", "s-recipes"] }, "\(order(app))")
         XCTAssertEqual(headers(app), ["Pinned"])
+        openFilter(app)
+        tapFilter(app, "group")
+        XCTAssertTrue(filterItem(app, "group.date").waitForExistence(timeout: 4) && !filterItem(app, "group.date").isEnabled, "Group By waits while flat")
+        closeFilter(app)
     }
 
     /// A3: Group By › Status draws "Working" and "Done"; a chat whose turn starts moves up by itself, and back once

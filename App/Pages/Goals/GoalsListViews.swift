@@ -80,7 +80,7 @@ struct GoalCard: View {
     private var faceSize: CGFloat { HQFont.scaled(textFace) }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: EditorialCard.Tier.card.radius, style: .continuous)
         // [goals step 2] At the accessibility sizes the ring stands over the words, so the name has the card's width
         // (beside the ring it ran to a word a line).
         let head = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(8))) : AnyLayout(HStackLayout(alignment: .center, spacing: dp(12)))
@@ -89,7 +89,7 @@ struct GoalCard: View {
                 GoalRing(fraction: model.fraction, color: model.color, size: ringSize, quiet: model.greyRing)
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text(model.title)
-                        .font(Font.hq(.body).weight(.semibold))
+                        .font(Font.hq(.body, weight: .semibold))
                         .foregroundStyle(model.quiet ? Color.hqLabel2 : Color.hqLabel)
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -115,7 +115,7 @@ struct GoalCard: View {
                 HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                     Button { tick(next.id) } label: {
                         Image(systemName: model.ticking ? "checkmark.circle.fill" : "circle")
-                            .font(Font.hq(.callout).weight(.light))
+                            .font(Font.hq(.callout, weight: .light))
                             .foregroundStyle(model.ticking ? Color.hqTint : Color.hqLabel3)
                             .contentShape(Rectangle().inset(by: -10))
                     }
@@ -135,7 +135,7 @@ struct GoalCard: View {
                 TaskPlainHairline()
                 HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                     Image(systemName: "list.bullet.rectangle")
-                        .font(Font.hq(.callout).weight(.light))
+                        .font(Font.hq(.callout, weight: .light))
                         .foregroundStyle(Color.hqLabel3)
                         .accessibilityHidden(true)
                     Text(GoalShelfNext.planWords)
@@ -149,15 +149,7 @@ struct GoalCard: View {
             }
         }
         .padding(.horizontal, dp(14))
-        .background {
-            if model.quiet {
-                shape.fill(Color.hqLabel.opacity(0.04))
-                    .overlay { if Theme.isDesktop { shape.strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline) } }
-            } else {
-                shape.fill(Color(uiColor: ProjectPageHeader.fill))
-                    .overlay { if Theme.isDesktop { shape.strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline) } }
-            }
-        }
+        .hqEditorialCard(.card, softOverBackdrop: true, quiet: model.quiet)
         .hqPointerFill(shape)
         .contentShape(shape)
         .padding(.horizontal, dp(16))
@@ -205,7 +197,7 @@ private struct GoalCardTickAction: ViewModifier {
 struct GoalNewRow: View {
     var body: some View {
         HStack(spacing: dp(4)) {
-            Image(systemName: "plus").font(Font.hq(.subheadline).weight(.medium)).accessibilityHidden(true)
+            Image(systemName: "plus").font(Font.hq(.subheadline, weight: .medium)).accessibilityHidden(true)
             Text("New Goal")
         }
         .font(Font.hq(.subheadline))

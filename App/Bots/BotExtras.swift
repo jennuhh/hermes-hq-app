@@ -106,7 +106,8 @@ nonisolated enum BotExtrasRules {
             return muteMenu(item.title, item.image) { [weak host] choice in mute(bot, choice, list: host as? BotsViewController) }
         }
         BotMenuHooks.providers[.duplicate] = { bot, host in
-            .action("Duplicate Bot", "plus.square.on.square") { [weak host] in
+            guard (host as? BotsViewController)?.organizer?.services.account?.isOpenClaw != true else { return nil }
+            return .action("Duplicate Bot", "plus.square.on.square") { [weak host] in
                 guard let host else { return }
                 duplicate(bot, services: (host as? BotsViewController)?.organizer?.services, from: host)
             }

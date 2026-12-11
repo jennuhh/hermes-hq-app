@@ -48,6 +48,11 @@ enum ConfigScreens {
     @MainActor static func makePage(_ page: ConfigPage, router: SettingsRouter) -> UIViewController? {
         if let voice = VoiceSettingsScreens.makePage(page, router: router) { return voice }   // [talk]
         guard let store = router.gatewaySettings?.configStore else { return nil }
+        if ["model", "advanced"].contains(page.section) {
+            return SettingsPageController(title: page.title, SettingsBotPage(router: router) { scoped, selectedStore in
+                ConfigBotPageContent(page: page, router: scoped, store: selectedStore)
+            })
+        }
         func make<V: View>(_ view: V, flush: Bool = true) -> UIViewController {
             let controller = SettingsPageController(title: page.title, view)
             if flush { controller.onDisappear = { store.flush() } }
@@ -90,6 +95,16 @@ struct ConfigSectionView: View {
     @State private var tileModelSummary: String?
 
     var body: some View {
+        if ["model", "advanced"].contains(section.id), router.botSettingsOverride == nil {
+            SettingsBotPage(router: router) { scoped, selectedStore in
+                AnyView(ConfigSectionView(section: section, store: selectedStore, router: scoped, reveal: reveal))
+            }
+        } else {
+            sectionBody
+        }
+    }
+
+    private var sectionBody: some View {
         ScrollViewReader { proxy in
             Group {
                 if ConfigScreens.flattensOnMac(section) {
@@ -161,6 +176,7 @@ struct ConfigSectionView: View {
                         ForEach(store.fields(page)) { field in
                             MacConfigFieldRow(field: field, store: store, router: router)
                         }
+                        if page.key == RealBrowserProfile.pageKey { BrowserProfileConflictRow(store: store) }
                         if page.key == MacAttachmentLimitRow.page { MacAttachmentLimitRow() }
                     } header: { HQSectionLabel {
                         Text(page.title).accessibilityIdentifier("config-page.\(page.key)")
@@ -200,7 +216,7 @@ struct ConfigSectionView: View {
                 if section.id == "model", let account = router.services.account {
                     ValueRow(title: "Tile Model", value: tileModelSummary ?? TileModels.defaultValue(TileModelSettings(accountId: account.id).defaultModel),
                              systemImage: "rectangle.3.group") {
-                        router.push("Tile Model", TileModelView(router: router, accountId: account.id))
+                        router.push("Tile Model", TileModelView(router: router.copy(botSettingsOverride: nil), accountId: account.id))
                     }
                     .accessibilityIdentifier("settings.tile-model")
                 }
@@ -230,7 +246,7 @@ struct ConfigSectionView: View {
     static func footer(_ id: String, defaultBot: String? = nil, otherBots: Bool = false) -> String {
         let saved = "Saved on \(HostWord.phrase)."
         return switch id {
-        case "model": SettingsWords.modelSectionFooter(defaultBot: defaultBot, otherBots: otherBots)
+        case "model": "Models for the selected bot. Tile Model applies to all bots on this gateway."
         case "chat": "How Hermes talks and what it does with attachments. Saved on \(HostWord.phrase), except Largest Attachment, which is set on this \(DeviceWord.name)."
         case "workspace": "Where Hermes works on \(HostWord.phrase). Saved there too."
         case "safety": "What Hermes asks before it acts, and what it keeps private. \(saved)"
@@ -358,6 +374,9 @@ struct ConfigFieldsContent: View {
                     if let description = field.description { Text(description) }
                 } }
             }
+            if !DeviceWord.isMac, page.key == RealBrowserProfile.pageKey {
+                BrowserProfileConflictSection(store: store)
+            }
             if !DeviceWord.isMac, limitRow {
                 IOSAttachmentLimitSection(router: router)
             }
@@ -369,6 +388,7 @@ extension ConfigFieldsContent {
     /// [mac] The page's fields drawn in place, and Largest Attachment on Attachments.
     @ViewBuilder fileprivate func macRows(_ fields: [ConfigFieldModel], limitRow: Bool) -> some View {
         ForEach(fields) { field in MacConfigFieldRow(field: field, store: store, router: router) }
+        if page.key == RealBrowserProfile.pageKey { BrowserProfileConflictRow(store: store) }
         if limitRow { MacAttachmentLimitRow() }
     }
 }
@@ -388,7 +408,7 @@ struct ConfigFieldRow: View {
                     get: { field.value?.bool ?? false },
                     set: { on in
                         Haptics.play(.selection)
-                        store.set(field.key, .bool(on))
+                        ConfigToggleAction.set(field.key, on: on, store: store, router: router)
                     }))
             } else {
                 // [mac] Stress test 2026-10-28 #95, #101: numbers grouped and in their units, an empty value "None".
@@ -403,6 +423,101 @@ struct ConfigFieldRow: View {
                 Button("Reset to Default", systemImage: "arrow.uturn.backward") {
                     Haptics.play(.selection)
                     store.reset(field.key)
+                }
+            }
+        }
+    }
+}
+
+/// Applies a config boolean toggle and handles `browser.use_real_profile` handback to HQ's browser add-on when turned
+/// off after an earlier session cleared its managed loopback `cdp_url`.
+@MainActor enum ConfigToggleAction {
+    static func set(_ key: String, on: Bool, store: GatewayConfigStore, router: SettingsRouter) {
+        let wasEnabled = key == RealBrowserProfile.key && store.value(RealBrowserProfile.key)?.bool == true
+        store.set(key, .bool(on))
+        guard key == RealBrowserProfile.key, !on, wasEnabled,
+              RealBrowserProfile.cdpURL(in: store.config) == nil,
+              let browser = (router.services as? AppModel)?.browser else { return }
+        let profile = store.api.profile ?? "default"
+        Task {
+            guard let choice = try? await browser.choice(profile: profile),
+                  choice.blocked == "real_profile", choice.canTakeOver,
+                  store.value(RealBrowserProfile.key)?.bool == false else { return }
+            store.flush()
+            _ = try? await browser.setChoice(profile: profile, change: .takeOver)
+            if store.value(RealBrowserProfile.key)?.bool == false {
+                await store.load(force: true)
+            }
+        }
+    }
+
+    static func resolve(_ conflict: RealBrowserProfile.Conflict, store: GatewayConfigStore) {
+        switch conflict {
+        case .managedLocalCDP, .customCDP:
+            store.set(RealBrowserProfile.cdpURLKey, .string(""))
+            store.flush()
+        case .lightpanda:
+            store.set(RealBrowserProfile.engineKey, .string("auto"))
+            store.flush()
+        case .cloudProvider:
+            break
+        }
+    }
+}
+
+/// Inline warning + one-tap fix on Mac when `browser.use_real_profile` is on but overridden by `browser.cdp_url`,
+/// `browser.cloud_provider`, or `browser.engine: lightpanda`.
+private struct BrowserProfileConflictRow: View {
+    let store: GatewayConfigStore
+
+    var body: some View {
+        if let conflict = RealBrowserProfile.conflict(in: store.config) {
+            HStack(alignment: .center, spacing: dp(12)) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Color.hqOrange)
+                Text(conflict.message)
+                    .font(Font.hq(.subheadline))
+                    .foregroundStyle(Color.hqLabel2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                if let actionTitle = conflict.actionTitle {
+                    Button(actionTitle) {
+                        Haptics.play(.selection)
+                        ConfigToggleAction.resolve(conflict, store: store)
+                    }
+                    .buttonStyle(MacPushButtonStyle())
+                    .accessibilityIdentifier("browser.real-profile.conflict.fix")
+                }
+            }
+            .padding(.vertical, dp(4))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("browser.real-profile.conflict")
+        }
+    }
+}
+
+/// Inline warning + one-tap fix on iOS when `browser.use_real_profile` is on but overridden.
+private struct BrowserProfileConflictSection: View {
+    let store: GatewayConfigStore
+
+    var body: some View {
+        if let conflict = RealBrowserProfile.conflict(in: store.config) {
+            Section {
+                Label {
+                    Text(conflict.message)
+                        .foregroundStyle(Color.hqLabel2)
+                        .padding(.vertical, dp(4))
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(Color.hqOrange)
+                }
+                .accessibilityIdentifier("browser.real-profile.conflict")
+                if let actionTitle = conflict.actionTitle {
+                    Button(actionTitle) {
+                        Haptics.play(.selection)
+                        ConfigToggleAction.resolve(conflict, store: store)
+                    }
+                    .accessibilityIdentifier("browser.real-profile.conflict.fix")
                 }
             }
         }

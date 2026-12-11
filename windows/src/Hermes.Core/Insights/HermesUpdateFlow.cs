@@ -63,6 +63,49 @@ public sealed record HermesUpdateReceipt
     public string? Owed => UserAction ?? (Followups.Count > 0 ? (Followups[0].Reason.Length == 0 ? Followups[0].Step : Followups[0].Reason) : null);
 }
 
+/// [v1.0.0] One active work unit reported by `GET /api/hermes/update/active-work` or
+/// `GET /api/actions/hermes-update/status` (`active_work`).
+public sealed record HermesUpdateActiveWorkItem(string Id, string? Profile, string Label, string? Kind, string? SessionId, string? Detail)
+{
+    public static HermesUpdateActiveWorkItem? Parse(JsonNode? json)
+    {
+        if (json is JsonValue jv && jv.TryGetValue(out string? s))
+        {
+            var trimmed = s.Trim();
+            return trimmed.Length > 0 ? new HermesUpdateActiveWorkItem(trimmed, null, trimmed, null, null, null) : null;
+        }
+        if (json is not JsonObject) return null;
+        var profile = json.Text("profile");
+        var sessionId = json.Text("session_id");
+        var kind = json.Text("kind");
+        var detail = json.Text("detail") ?? json.Text("summary") ?? json.Text("description");
+        var label = json.Text("label") ?? json.Text("title") ?? detail ?? profile ?? sessionId ?? kind;
+        if (string.IsNullOrWhiteSpace(label)) return null;
+        var id = json.Text("id") ?? string.Join(":", new[] { profile, kind, sessionId, label }.Where(x => !string.IsNullOrEmpty(x)));
+        return new HermesUpdateActiveWorkItem(id, profile, label, kind, sessionId, detail);
+    }
+}
+
+/// [v1.0.0] Snapshot from `GET /api/hermes/update/active-work`.
+public sealed record HermesUpdateActiveWork(IReadOnlyList<HermesUpdateActiveWorkItem> Items, int Count)
+{
+    public static readonly HermesUpdateActiveWork Empty = new([], 0);
+    public bool IsBusy => Count > 0 || Items.Count > 0;
+
+    public static HermesUpdateActiveWork Parse(JsonNode? json)
+    {
+        var items = (json.Arr("active_work") ?? []).Select(HermesUpdateActiveWorkItem.Parse).OfType<HermesUpdateActiveWorkItem>().ToList();
+        var count = json.Int("count") is { } c ? (int)c : items.Count;
+        return new HermesUpdateActiveWork(items, count);
+    }
+}
+
+/// [v1.0.0] Structured reply from `POST /api/hermes/update`.
+public sealed record HermesUpdateStartResult(string Name, string? ActionId, bool AlreadyRunning, bool Forced);
+
+/// [v1.0.0] Structured reply from `POST /api/hermes/update/cancel`.
+public sealed record HermesUpdateCancelResult(bool Cancelled, bool PendingExit);
+
 /// `POST /api/hermes/update` answered `ok:false`: the gateway won't update itself here.
 public sealed class HermesUpdateRefusal(string code, string message, string? command) : Exception(message)
 {
@@ -224,28 +267,46 @@ public sealed class HermesUpdateProgress
     public bool Finished { get; private set; }
     public HermesUpdateReceipt? Receipt { get; private set; }
     public IReadOnlyList<string> Lines { get; private set; } = [];
+    /// [v1.0.0] Structured update wait/cancel state from `GET /api/actions/hermes-update/status`.
+    public string? ActionId { get; private set; }
+    public bool WaitingForIdle { get; private set; }
+    public bool CanCancel { get; private set; }
+    public bool Cancelling { get; private set; }
+    public bool Cancelled { get; private set; }
+    public int? WaitRemainingSeconds { get; private set; }
+    public IReadOnlyList<HermesUpdateActiveWorkItem> ActiveWork { get; private set; } = [];
 
     public void Read(GatewayActionStatus status, DateTimeOffset? at = null)
     {
         var now = at ?? DateTimeOffset.Now;
         if (status.Lines.Count > 0) Lines = status.Lines;
         if (status.Receipt != null) Receipt = status.Receipt;
+        if (status.ActionId != null) ActionId = status.ActionId;
+        WaitingForIdle = status.WaitingForIdle;
+        CanCancel = status.CanCancel;
+        Cancelling = status.Cancelling;
+        Cancelled = status.Cancelled;
+        WaitRemainingSeconds = status.WaitRemainingSeconds;
+        ActiveWork = status.ActiveWork;
         var next = HermesUpdateLog.StageOf(Lines);
+        if (status.WaitingForIdle) next = HermesUpdateLog.Max(next, HermesUpdateLog.Stage.Drain);
         if (HermesUpdateLog.Drain(Lines) is { } found)
         {
             if (Drain == null || !found.Same(Drain)) { DrainSeenAt = now; DrainDeadline = now.AddSeconds(found.Budget); }
             if (found.Left is { } left && left != Drain?.Left) DrainDeadline = now.AddSeconds(left);
             Drain = found;
         }
+        if (status.WaitRemainingSeconds is { } remaining)
+            DrainDeadline = now.AddSeconds(Math.Max(0, remaining));
         // Back after a gap the install had started: the restart happened.
         if (SawGap && (next >= HermesUpdateLog.Stage.Install || Stage >= HermesUpdateLog.Stage.Install))
             next = HermesUpdateLog.Max(next, HermesUpdateLog.Stage.Restart);
-        if (!status.Running && (status.ExitCode != null || (status.Receipt?.Outcome is { } o && o != "running")))
+        if (!status.Running && (status.ExitCode != null || status.Cancelled || (status.Receipt?.Outcome is { } o && o != "running")))
         {
             Finished = true;
-            ExitCode = status.ExitCode ?? (status.Receipt?.Succeeded == true ? 0 : 1);
+            ExitCode = status.ExitCode ?? (status.Cancelled ? 1 : (status.Receipt?.Succeeded == true ? 0 : 1));
             // A failed run stays on the step it stopped on.
-            if (ExitCode == 0 && Receipt?.Failed != true) next = HermesUpdateLog.Stage.Done;
+            if (ExitCode == 0 && !status.Cancelled && Receipt?.Failed != true) next = HermesUpdateLog.Stage.Done;
         }
         Stage = HermesUpdateLog.Max(Stage, next);
     }
@@ -382,17 +443,65 @@ public sealed class HermesUpdateApi(IGatewayRest rest)
     public async Task<HermesUpdateCheck> CheckAsync(bool force) =>
         HermesUpdateCheck.Parse(await Rest.JsonAsync(HttpMethod.Get, "/api/hermes/update/check", force ? [new("force", "true")] : null, null, TimeSpan.FromSeconds(45)));
 
-    /// `POST /api/hermes/update` → the action's name; throws HermesUpdateRefusal for `ok:false`.
-    public async Task<string> StartAsync()
+    /// [v1.0.0] Active work units that would hold an in-place update (`GET /api/hermes/update/active-work`).
+    /// Returns empty on older gateways (HTTP 404).
+    public async Task<HermesUpdateActiveWork> ActiveWorkAsync(CancellationToken ct = default)
     {
-        var answer = await Rest.JsonAsync(HttpMethod.Post, "/api/hermes/update", null, null, TimeSpan.FromSeconds(30));
+        try
+        {
+            return HermesUpdateActiveWork.Parse(await Rest.JsonAsync(HttpMethod.Get, "/api/hermes/update/active-work", null, null,
+                TimeSpan.FromSeconds(15), ct));
+        }
+        catch (Net.GatewayException e) when (e.Status == 404)
+        {
+            return HermesUpdateActiveWork.Empty;
+        }
+    }
+
+    /// `POST /api/hermes/update` → the action's name; throws HermesUpdateRefusal for `ok:false`.
+    public async Task<string> StartAsync(bool force = false, bool escalate = false, string? actionId = null, CancellationToken ct = default) =>
+        (await StartDetailedAsync(force, escalate, actionId, ct)).Name;
+
+    /// [v1.0.0] `POST /api/hermes/update` with structured options (`force`, `escalate`, `action_id`).
+    public async Task<HermesUpdateStartResult> StartDetailedAsync(bool force = false, bool escalate = false, string? actionId = null, CancellationToken ct = default)
+    {
+        JsonObject? body = null;
+        if (force || escalate || !string.IsNullOrWhiteSpace(actionId))
+        {
+            body = new JsonObject();
+            if (force) body["force"] = true;
+            if (escalate) body["escalate"] = true;
+            if (!string.IsNullOrWhiteSpace(actionId)) body["action_id"] = actionId;
+        }
+        var answer = await Rest.JsonAsync(HttpMethod.Post, "/api/hermes/update", null, body, TimeSpan.FromSeconds(30), ct);
         if (HermesUpdateRefusal.Parse(answer) is { } refusal) throw refusal;
-        return answer.Str("name") ?? "hermes-update";
+        return new HermesUpdateStartResult(
+            answer.Str("name") ?? "hermes-update",
+            answer.Text("action_id"),
+            answer.Bool("already_running") ?? false,
+            answer.Bool("forced") ?? false);
+    }
+
+    /// [v1.0.0] Cancels an in-flight update through the pre-commit cancel gate (`POST /api/hermes/update/cancel`).
+    public async Task<HermesUpdateCancelResult> CancelAsync(string? actionId = null, CancellationToken ct = default)
+    {
+        JsonObject? body = string.IsNullOrWhiteSpace(actionId) ? null : new JsonObject { ["action_id"] = actionId };
+        var answer = await Rest.JsonAsync(HttpMethod.Post, "/api/hermes/update/cancel", null, body, TimeSpan.FromSeconds(25), ct);
+        return new HermesUpdateCancelResult(
+            answer.Bool("cancelled") ?? (answer.Bool("ok") ?? false),
+            answer.Bool("pending_exit") ?? false);
     }
 
     public async Task<GatewayActionStatus> StatusAsync(string name = "hermes-update", CancellationToken ct = default) =>
-        GatewayActionStatus.Parse(await Rest.JsonAsync(HttpMethod.Get, $"/api/actions/{Uri.EscapeDataString(name)}/status", [new("lines", "200")], null,
+        await StatusAsync(name, null, ct);
+
+    public async Task<GatewayActionStatus> StatusAsync(string name, string? actionId, CancellationToken ct = default)
+    {
+        var query = new List<KeyValuePair<string, string>> { new("lines", "200") };
+        if (!string.IsNullOrWhiteSpace(actionId)) query.Add(new("action_id", actionId));
+        return GatewayActionStatus.Parse(await Rest.JsonAsync(HttpMethod.Get, $"/api/actions/{Uri.EscapeDataString(name)}/status", query, null,
             TimeSpan.FromSeconds(10), ct), name);
+    }
 
     /// `GET /api/hermes/update/receipt` → its summary (null: none yet, or an older Hermes).
     public async Task<HermesUpdateReceipt?> ReceiptAsync()

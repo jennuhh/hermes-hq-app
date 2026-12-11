@@ -6,12 +6,24 @@ import UIKit
 
 // The type itself is the theme's font factory (App/Theme/ThemeFonts.swift); `scale` there is the theme's UI Scale
 // (in both looks: [density]), so every size made here follows it.
+// [portal] In Portal `scaled`, `digits` and `style` are set in Mona Sans, as the text beside them is (`sansStepsItself`:
+// Portal alone): the same sizes and the same Dynamic Type scaling, the face and its desktop weight swapped in. Every
+// other state makes exactly the system fonts it always did. `mono` is the system monospace in every other state and
+// the desktop's JetBrains Mono in Portal (`monoBase`): spec §3.4's "system monospace in every skin" predates Portal,
+// whose code is drawn in the desktop's own face as its text is.
 nonisolated extension HQFont {
     /// A system font of `size` at the default text size, scaled like `style`, never above `cap`.
     static func scaled(_ size: CGFloat, weight: UIFont.Weight = .regular, like style: UIFont.TextStyle,
                                    cap: CGFloat? = nil, design: UIFontDescriptor.SystemDesign = .default,
                                    category: UIContentSizeCategory? = nil) -> UIFont {
         let size = legible(size)   // [mac] never under 10 pt on the Mac's screen (ThemeFonts.swift)
+        // [portal] Only the default design: rounded, serif and monospaced are asked of the system by name.
+        if design == .default, sansStepsItself {
+            return MacTypeSteps.font(metricScaled(portalSans(size: size * scale, weight: weight), like: style, cap: cap, category: category))
+        }
+        if design == .monospaced, sansStepsItself {   // [portal] the desktop's mono (`monoBase`)
+            return MacTypeSteps.font(metricScaled(monoBase(ofSize: size * scale, weight: weight), like: style, cap: cap, category: category))
+        }
         var base = UIFont.systemFont(ofSize: size * scale, weight: weight)
         if design != .default, let descriptor = base.fontDescriptor.withDesign(design) {
             base = UIFont(descriptor: descriptor, size: size * scale)
@@ -21,13 +33,16 @@ nonisolated extension HQFont {
 
     static func mono(_ size: CGFloat, weight: UIFont.Weight = .regular, like style: UIFont.TextStyle,
                                  cap: CGFloat? = nil, category: UIContentSizeCategory? = nil) -> UIFont {
-        MacTypeSteps.font(metricScaled(.monospacedSystemFont(ofSize: legible(size) * scale, weight: weight), like: style, cap: cap, category: category))
+        MacTypeSteps.font(metricScaled(monoBase(ofSize: legible(size) * scale, weight: weight), like: style, cap: cap, category: category))
     }
 
     /// Digits that do not jiggle (counters, timers).
     static func digits(_ size: CGFloat, weight: UIFont.Weight = .regular, like style: UIFont.TextStyle,
                                    cap: CGFloat? = nil, category: UIContentSizeCategory? = nil) -> UIFont {
-        MacTypeSteps.font(metricScaled(.monospacedDigitSystemFont(ofSize: legible(size) * scale, weight: weight), like: style, cap: cap, category: category))
+        // [portal] Mona Sans's figures, fixed (as `monoDigit`).
+        let base: UIFont = sansStepsItself ? portalSans(size: legible(size) * scale, weight: weight, tabular: true)
+                                           : .monospacedDigitSystemFont(ofSize: legible(size) * scale, weight: weight)
+        return MacTypeSteps.font(metricScaled(base, like: style, cap: cap, category: category))
     }
 
     /// The system's own style, capped.
@@ -36,6 +51,12 @@ nonisolated extension HQFont {
         let traits = category.map { UITraitCollection(preferredContentSizeCategory: $0) }
         let preferred = UIFont.preferredFont(forTextStyle: legibleStyle(style), compatibleWith: traits)
         let size = min(preferred.pointSize, cap ?? .greatestFiniteMagnitude) * scale
+        // [portal] The system's size for the style, in Mona Sans. With no weight asked, the style's own: Headline is
+        // semibold and the rest regular (not read back from `preferred`, which Bold Text has already made heavier,
+        // and Mona Sans takes that step itself).
+        if sansStepsItself {
+            return MacTypeSteps.font(portalSans(size: size, weight: weight ?? (style == .headline ? .semibold : .regular)))
+        }
         guard let weight else { return cap == nil && scale == 1 ? preferred : MacTypeSteps.font(preferred.withSize(size)) }
         return MacTypeSteps.font(.systemFont(ofSize: size, weight: weight))
     }
@@ -65,6 +86,12 @@ nonisolated extension HQFont {
         if weight.rawValue <= UIFont.Weight.semibold.rawValue { return .bold }
         if weight.rawValue <= UIFont.Weight.bold.rawValue { return .heavy }
         return .black
+    }
+
+    /// `drawn` for text set in the look's own face (`HQFont.face`, `preferred`). [portal] The weight as given where
+    /// that face is Mona Sans, which takes Bold Text's step on its own axis (`portalWeight`): no second step.
+    static func drawnSans(_ weight: UIFont.Weight, bold: Bool = HQAccessibility.stepsDrawnWeights) -> UIFont.Weight {
+        sansStepsItself ? weight : drawn(weight, bold: bold)
     }
 
     /// A symbol's point size beside text: `size` at the default text size, growing with `style`, never above `cap`.

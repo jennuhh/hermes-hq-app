@@ -270,7 +270,7 @@ struct KanbanDictationRowView: View {
             if isEmpty {
                 if heard.listening {
                     Text("Listening…")
-                        .italic()
+                        .hqItalic(panel ? InspectorLook.textFont : nil)
                         .foregroundStyle(Color.hqLabel3)
                 }
             } else {
@@ -298,7 +298,7 @@ struct KanbanDictationRowView: View {
             b.foregroundColor = Color.hqLabel2
             result.append(b)
         }
-        return Text(result).italic()
+        return Text(result).hqItalic(panel ? InspectorLook.textFont : nil)
     }
 
     private var cancelButton: some View {
@@ -330,7 +330,7 @@ struct KanbanDictationRowView: View {
                     .frame(width: dp(18), height: dp(18))
             }
             Text(titleText)
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(1)
             if !transcribing {
@@ -356,7 +356,7 @@ struct KanbanDictationRowView: View {
             dictation.done()
         } label: {
             Text("Done")
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqTint)
                 .padding(.horizontal, panel ? dp(8) : dp(10))
                 .frame(minHeight: panel ? dp(28) : dp(36))
@@ -424,7 +424,7 @@ struct KanbanDictationNoticeView: View {
                 Image(systemName: symbolName)
                     .foregroundStyle(toneColor)
                 Text(notice.title)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .accessibilityIdentifier("kanban.task.dictation.notice.title")
                 Spacer(minLength: 4)
@@ -459,7 +459,7 @@ struct KanbanDictationNoticeView: View {
                         Button(title) {
                             onAction(action)
                         }
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqTint)
                         .accessibilityIdentifier("kanban.task.dictation.notice.action")
                     }

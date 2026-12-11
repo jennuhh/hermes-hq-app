@@ -106,6 +106,8 @@ public sealed record McpServer(string Name, string Transport, bool Enabled, stri
     public string? Url { get; init; }
     public string? Command { get; init; }
     public bool HasHeaders { get; init; }
+    /// [v1.0.0] Optional description supplied by `McpServerSummary.description`.
+    public string? Description { get; init; }
 
     public static McpServer? Read(JsonNode? row)
     {
@@ -117,22 +119,64 @@ public sealed record McpServer(string Name, string Transport, bool Enabled, stri
             Url = row.Text("url"),
             Command = row.Text("command"),
             HasHeaders = (row.Obj("headers")?.Count ?? 0) > 0 || row.Text("auth") == "header",
+            Description = row.Text("description"),
         };
     }
 }
 
-public sealed record McpTool(string Name, string Description);
-
-public sealed record McpProbe(bool Ok, IReadOnlyList<McpTool> Tools, string? Error, bool OauthNeeded)
+/// [v1.0.0] Optional behavioral hints on an MCP tool (`McpToolAnnotations`).
+public sealed record McpToolAnnotations(bool? ReadOnlyHint, bool? DestructiveHint, bool? IdempotentHint, bool? OpenWorldHint)
 {
+    public static McpToolAnnotations? Read(JsonNode? node)
+    {
+        if (node is not JsonObject obj) return null;
+        var parsed = new McpToolAnnotations(
+            obj.Bool("readOnlyHint"),
+            obj.Bool("destructiveHint"),
+            obj.Bool("idempotentHint"),
+            obj.Bool("openWorldHint"));
+        return parsed.ReadOnlyHint is null && parsed.DestructiveHint is null
+            && parsed.IdempotentHint is null && parsed.OpenWorldHint is null
+            ? null
+            : parsed;
+    }
+}
+
+public sealed record McpTool(string Name, string Description, int? SchemaChars = null, McpToolAnnotations? Annotations = null);
+
+public sealed record McpProbe(bool Ok, IReadOnlyList<McpTool> Tools, string? Error, bool OauthNeeded,
+    bool? OauthTokensPresent = null, int? Prompts = null, int? Resources = null)
+{
+    public bool NeedsSignIn => OauthNeeded && (!Ok || OauthTokensPresent == false);
+
     public static McpProbe Read(JsonNode? v) => new(
         v.Bool("ok") ?? false,
-        [.. (v.Arr("tools") ?? []).Select(r => r.Text("name") is { } n ? new McpTool(n, r.Str("description") ?? "") : null).OfType<McpTool>()],
-        v.Text("error"), v.Bool("oauth_needed") ?? false);
+        [.. (v.Arr("tools") ?? []).Select(r => r.Text("name") is { } n
+            ? new McpTool(n, r.Str("description") ?? "",
+                r.Int("schema_chars") is { } sc ? (int)sc : null,
+                McpToolAnnotations.Read(r.Get("annotations")))
+            : null).OfType<McpTool>()],
+        v.Text("error"),
+        v.Bool("oauth_needed") ?? false,
+        v.Bool("oauth_tokens_present"),
+        v.Int("prompts") is { } p ? (int)p : null,
+        v.Int("resources") is { } res ? (int)res : null);
 }
 
 public sealed record McpOAuthStart(string SessionId, string AuthUrl);
 public sealed record McpOAuthPoll(string Status, string ErrorMessage, int Tools);
+
+/// [v1.0.0] Snapshot from REST MCP dashboard OAuth routes (`POST /api/mcp/servers/{name:path}/auth`,
+/// `GET /api/mcp/oauth/flows/{flow_id}?profile=...`).
+public sealed record McpDashboardOAuthFlow(string FlowId, string Status, string? AuthorizationUrl, string? Error, IReadOnlyList<string> Tools)
+{
+    public static McpDashboardOAuthFlow Read(JsonNode? v) => new(
+        v.Text("flow_id") ?? v.Text("id") ?? "",
+        v.Text("status") ?? "pending",
+        v.Text("authorization_url") ?? v.Text("auth_url"),
+        v.Text("error") ?? v.Text("error_message"),
+        [.. (v.Arr("tools") ?? []).Select(t => J.AsString(t) ?? t.Text("name")).OfType<string>()]);
+}
 
 /// What saving a connector's tool rules ended as (§5.5-b: remove-then-add with one rollback).
 public abstract record ToolRulesOutcome
@@ -370,6 +414,32 @@ public sealed record PluginInfo(string Name, string? Key, string Version, string
     }
 }
 
+/// [v1.0.0] One row of `plugins.manage { action: "check" }` (`PluginCheckRow`).
+public sealed record PluginCheckRow(
+    string Name,
+    string PluginClass,
+    string? Current,
+    string? Latest,
+    bool? UpdateAvailable,
+    string? NeedsFixing,
+    string? MinHermes,
+    string Reason)
+{
+    public static PluginCheckRow? Read(JsonNode? node)
+    {
+        if (node.Text("name") is not { } name) return null;
+        return new PluginCheckRow(
+            name,
+            node.Text("class") ?? "",
+            node.Text("current"),
+            node.Text("latest"),
+            node.Bool("update_available"),
+            node.Text("needs_fixing"),
+            node.Text("min_hermes"),
+            node.Str("reason") ?? "");
+    }
+}
+
 /// One `plugins.manage` call. Which params each action takes is fixed here so a wrong combination cannot be built.
 public abstract record PluginAction
 {
@@ -381,6 +451,8 @@ public abstract record PluginAction
     /// A Hermes catalog plugin by its catalog name: Hermes installs the commit Nous reviewed.
     public sealed record InstallCatalog(string Name, bool Enable) : PluginAction;
     public sealed record Settings(string Key, JsonObject Values) : PluginAction;
+    /// [v1.0.0] Checks installed plugins for updates / compatibility (`plugins.manage { action: "check" }`).
+    public sealed record Check : PluginAction;
 
     public JsonObject Params(string profile)
     {
@@ -400,11 +472,17 @@ public abstract record PluginAction
                 break;
             case InstallCatalog c: o["action"] = "install"; o["catalog_name"] = c.Name; o["enable"] = c.Enable; break;
             case Settings s: o["action"] = "settings"; o["key"] = s.Key; o["values"] = s.Values.DeepClone(); break;
+            case Check: o["action"] = "check"; break;
         }
         return o;
     }
 
-    public TimeSpan Timeout => this is Install or InstallCatalog ? TimeSpan.FromSeconds(120) : TimeSpan.FromSeconds(60);
+    public TimeSpan Timeout => this switch
+    {
+        Update => TimeSpan.FromSeconds(180),
+        Install or InstallCatalog => TimeSpan.FromSeconds(120),
+        _ => TimeSpan.FromSeconds(60),
+    };
 }
 
 public sealed record PluginResult(bool Ok, string? Name, bool RestartRequired, bool GatewayReloaded, IReadOnlyList<string> MissingEnv,
@@ -412,6 +490,8 @@ public sealed record PluginResult(bool Ok, string? Name, bool RestartRequired, b
     string? ScanVerdict, IReadOnlyList<string> ScanFindings)
 {
     public bool NeedsRestart => RestartRequired && !GatewayReloaded;
+    /// [v1.0.0] Per-plugin check rows returned by `plugins.manage { action: "check" }`.
+    public IReadOnlyList<PluginCheckRow> CheckResults { get; init; } = [];
 
     private static List<string> Strings(JsonNode? v, string key) => [.. (v.Arr(key) ?? []).Select(J.AsString).OfType<string>()];
 
@@ -424,7 +504,10 @@ public sealed record PluginResult(bool Ok, string? Name, bool RestartRequired, b
             var what = f.Text("description") ?? f.Text("category");
             if (what == null) return null;
             return f.Text("file") is { } file ? $"{what} ({file})" : what;
-        }).OfType<string>()]);
+        }).OfType<string>()])
+    {
+        CheckResults = [.. (v.Arr("check_results") ?? []).Select(PluginCheckRow.Read).OfType<PluginCheckRow>()],
+    };
 }
 
 /// Names as titles (HermesKit/Settings/DisplayName.swift). Text that already has capitals or spaces is kept.

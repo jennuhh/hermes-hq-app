@@ -181,7 +181,7 @@ nonisolated(unsafe) private var pageBarWatchKey: UInt8 = 0
         for menu: UIMenu.Identifier in [.file, .edit] {
             builder.replaceChildren(ofMenu: menu) { children in children.filter { ($0 as? UIMenu)?.children.isEmpty != true } }
         }
-        builder.replaceChildren(ofMenu: .help) { _ in [UICommand(title: "Hermes HQ Support", action: support)] }
+        builder.replaceChildren(ofMenu: .help) { _ in [UICommand(title: "HQ Support", action: support)] }
     }
 
     /// A page that leaves its bar to the system (Settings and its pages, Bot Profiles, Status & Maintenance…): on the iPad
@@ -232,6 +232,7 @@ nonisolated(unsafe) private var pageBarWatchKey: UInt8 = 0
         standard.shadowColor = .clear
         // The page's title follows UI Scale with its rows (the system's 17 pt carries none).
         standard.titleTextAttributes[.font] = MacType.pageTitle   // [mac] Stress test 2026-10-28 #52
+        standard.titleTextAttributes[.kern] = ThemeChrome.titleAttributes(MacType.pageTitle)[.kern]   // [portal]
         standard.subtitleTextAttributes[.font] = pageSubtitle     // Mac polish #77
 
         let rest = standard.copy()
@@ -267,6 +268,7 @@ nonisolated(unsafe) private var pageBarWatchKey: UInt8 = 0
                 || (appearance.subtitleTextAttributes[.font] as? UIFont) != subtitle else { return nil }
         let copy = appearance.copy()
         copy.titleTextAttributes[.font] = title
+        copy.titleTextAttributes[.kern] = ThemeChrome.titleAttributes(title)[.kern]   // [portal]
         copy.subtitleTextAttributes[.font] = subtitle
         return copy
     }

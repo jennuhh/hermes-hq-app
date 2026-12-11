@@ -207,7 +207,7 @@ struct GoalTeamView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                     Text("Bots")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel2)
                         .accessibilityAddTraits(.isHeader)
                     if let title = model.goal?.title {
@@ -216,7 +216,7 @@ struct GoalTeamView: View {
                     Spacer(minLength: 8)
                     if DeviceWord.isMac {
                         Button { model.done() } label: {
-                            Image(systemName: "xmark").font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+                            Image(systemName: "xmark").font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqLabel2)
                                 .frame(width: dp(24), height: dp(24)).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -241,11 +241,11 @@ struct GoalTeamView: View {
                     Spacer(minLength: 8)
                     Button { model.done() } label: {
                         Text("Done")
-                            .font(Font.hq(.subheadline).weight(.semibold))
-                            .foregroundStyle(Color.hqOnTint)
+                            .font(Font.hq(.subheadline, weight: .semibold))
+                            .foregroundStyle(Color.hqOnTintFill)
                             .padding(.horizontal, dp(20))
                             .frame(minHeight: dp(36))
-                            .background(Capsule().fill(Color.hqTint))
+                            .background(Capsule().fill(Color.hqTintFill))
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -277,7 +277,7 @@ struct GoalTeamView: View {
                     Text(bot.name).font(Font.hq(.body)).foregroundStyle(Color.hqLabel).lineLimit(1)
                     Spacer(minLength: 8)
                     if leads {
-                        Text("Leads").font(Font.hq(.footnote).weight(.medium)).foregroundStyle(Color.hqLabel2)
+                        Text("Leads").font(Font.hq(.footnote, weight: .medium)).foregroundStyle(Color.hqLabel2)
                             .accessibilityIdentifier("goal.team.leads.\(bot.id)")
                     }
                 }
@@ -295,7 +295,7 @@ struct GoalTeamView: View {
             if on && !leads {
                 Button { model.makeLead(bot.id) } label: {
                     Text("Make Lead")
-                        .font(Font.hq(.footnote).weight(.medium))
+                        .font(Font.hq(.footnote, weight: .medium))
                         .foregroundStyle(Color.hqTintText)
                         .padding(.horizontal, dp(10))
                         .frame(minHeight: dp(30))

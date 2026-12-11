@@ -38,7 +38,7 @@ need(host.get('CFBundleIdentifier') == 'com.charlesmcdowell.dispatch', f"app bun
 need(share.get('CFBundleIdentifier') == 'com.charlesmcdowell.dispatch.share', f"extension bundle id is {share.get('CFBundleIdentifier')}")
 for key in ('CFBundleVersion', 'CFBundleShortVersionString'):
     need(share.get(key) == host.get(key), f"{key}: extension {share.get(key)} != app {host.get(key)}")
-need(share.get('CFBundleDisplayName') == 'Hermes HQ', f"display name is {share.get('CFBundleDisplayName')!r}")
+need(share.get('CFBundleDisplayName') == 'HQ', f"display name is {share.get('CFBundleDisplayName')!r}")
 need(share.get('CFBundlePackageType') == 'XPC!', 'not an extension package')
 for key in ('HQAppGroup', 'HQKeychainService'):
     need(share.get(key) and share.get(key) == host.get(key), f"{key}: extension {share.get(key)!r} != app {host.get(key)!r}")

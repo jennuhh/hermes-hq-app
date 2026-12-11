@@ -8,6 +8,7 @@
 #if DEBUG && targetEnvironment(macCatalyst)
 import UIKit
 import UniformTypeIdentifiers
+import WebKit
 
 enum MacShots {
     /// [icon-study] The drawn ink of each icon: its box (points, in the icon view), its share of the view, its area.
@@ -253,6 +254,25 @@ enum MacShots {
                     post(folder.appending(path: "\(name)-bar.txt"))
                 }
                 if UserDefaults.standard.bool(forKey: "HQDebugMacShotsMenu") { dumpMoreMenu(window, name: name, folder: folder) }
+                // [mac-tiles] `-HQDebugTileFrames YES`: each Tiles cell's frame and what stands in it (the picture, the
+                // live page's box and web view), in the window's points, as `<name>-tiles.txt`.
+                if UserDefaults.standard.bool(forKey: "HQDebugTileFrames"),
+                   let page = find(ArtifactsViewController.self, in: window.rootViewController), let list = page.collectionView {
+                    var out = "list \(list.convert(list.bounds, to: window)) content \(list.contentSize) scale \(ArtifactsViewController.tileScale)\n"
+                    func inner(_ view: UIView, _ depth: Int) {
+                        let name = String(describing: type(of: view))
+                        if view is WKWebView || name.contains("LiveTile") || depth <= 5 {
+                            out += String(repeating: "  ", count: depth) + "\(name) \(view.convert(view.bounds, to: window)) transform \(view.transform.a)\n"
+                        }
+                        view.subviews.forEach { inner($0, depth + 1) }
+                    }
+                    for cell in list.visibleCells.sorted(by: { ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX) }) {
+                        out += "\(cell.accessibilityIdentifier ?? "-") cell \(cell.frame)\n"
+                        inner(cell, 1)
+                    }
+                    try? out.write(to: folder.appending(path: "\(name)-tiles.txt"), atomically: true, encoding: .utf8)
+                    post(folder.appending(path: "\(name)-tiles.txt"))
+                }
                 // [page-tabs] A Mac sheet is a window of its own (Bot Info, Settings from `-HQDebugTour`): it too.
                 var top = window.rootViewController
                 while let next = top?.presentedViewController { top = next }
@@ -1146,7 +1166,7 @@ enum MacShots {
         // Four starred models, as the design drew them (put back as they were at the end).
         let favoritesBefore = menus.prefs?.favorites ?? []
         var starred: [ModelChoice] = []
-        for wanted in ["Sonnet 5", "Kimi K2 Thinking", "GPT-5.5", "Grok 5"] {
+        for wanted in ["Sonnet 5", "Kimi K2 Thinking", "GPT 5.5", "Grok 5"] {
             if let model = menus.context?.models().first(where: { $0.name == wanted || ModelNames.displayModelName($0.id) == wanted }),
                menus.prefs?.isFavorite(model) == false {
                 menus.prefs?.toggleFavorite(provider: model.provider, model: model.id)
@@ -2083,16 +2103,18 @@ enum MacShots {
         // would hide every change made here). What was stored goes back at the end: the Debug app shares its container.
         // `-HQDebugSidebarKeep YES` leaves the rows and a tenth row on show for the next launch, which
         // `-HQDebugSidebarLaunch YES` photographs (the place restored) before it puts the default rows back.
+        let accountId = tabs.services.account?.id
+        let orderKey = accountId.map(TabOrder.key(for:)) ?? TabOrder.key
         let keep = UserDefaults.standard.bool(forKey: "HQDebugSidebarKeep")
         let launchCheck = UserDefaults.standard.bool(forKey: "HQDebugSidebarLaunch")
-        let stored = launchCheck ? nil : UserDefaults.standard.object(forKey: TabOrder.key)
+        let stored = launchCheck ? nil : UserDefaults.standard.object(forKey: orderKey)
         defer {
             if keep {
-            } else if let stored { UserDefaults.standard.set(stored, forKey: TabOrder.key) } else { UserDefaults.standard.removeObject(forKey: TabOrder.key) }
+            } else if let stored { UserDefaults.standard.set(stored, forKey: orderKey) } else { UserDefaults.standard.removeObject(forKey: orderKey) }
         }
-        log += "stored before: \(UserDefaults.standard.object(forKey: TabOrder.key).map { "\($0)" } ?? "nothing (default)")\n"
+        log += "stored before: \(UserDefaults.standard.object(forKey: orderKey).map { "\($0)" } ?? "nothing (default)")\n"
         if let keys = UserDefaults.standard.string(forKey: "HQDebugSidebarTabs") {
-            TabOrder.tabs = keys.split(separator: ",").compactMap { TabChoice(key: String($0)) }
+            TabOrder.setTabs(keys.split(separator: ",").compactMap { TabChoice(key: String($0)) }, for: accountId)
             try? await Task.sleep(for: .seconds(1.2))
         }
         func state(_ label: String) -> String {
@@ -2409,7 +2431,7 @@ enum MacShots {
                 continue
             }
             try? await Task.sleep(for: .seconds(1))
-            page.debugTerminal.insertText("clear; printf '\\e[1mHermes HQ\\e[0m  \\e[31mred \\e[32mgreen \\e[33myellow \\e[34mblue\\e[0m\\n'; ls -G; echo $SHELL\n")
+            page.debugTerminal.insertText("clear; printf '\\e[1mHQ\\e[0m  \\e[31mred \\e[32mgreen \\e[33myellow \\e[34mblue\\e[0m\\n'; ls -G; echo $SHELL\n")
             try? await Task.sleep(for: .seconds(2))
             log += "\(look): live, first responder \(responder()), font \(page.debugTerminal.font.pointSize), size \(page.debugTerminal.terminalDimensions)\n"
             shoot(window, to: folder.appending(path: "\(name)-\(step)-\(look).png"))

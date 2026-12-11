@@ -52,18 +52,25 @@ import UIKit
 
     // MARK: - Bar
 
+    /// Stock OpenClaw gateways expose read-only agent rosters (no Hermes profile creation/editing/layout sync).
+    private var isOpenClaw: Bool { services.account?.isOpenClaw == true }
+
     /// The bar capsule's Compose menu (`S/ui-bots/roster-filters.ts` composeMenu), behind the bar's + and the Mac rail's +
     /// ([bots-plus]): New Bot, New Group Chat (once the groups stream registers it), New Section…. Settings lives in More,
     /// as on the web.
     func composeMenu() -> [UIMenuElement] {
+        if isOpenClaw {
+            return [UIAction(title: "New Agent", image: UIImage(systemName: "plus")) { [weak self] _ in self?.newBot() }]
+        }
         var first: [UIMenuElement] = [UIAction(title: "New Bot", image: UIImage(systemName: "plus")) { [weak self] _ in self?.newBot() }]
         if let group = BotMenuHooks.newGroupChat, let host {
             // [groups] `person.2`, and disabled with its reason (fewer than 2 bots, or offline).
             let reason = BotMenuHooks.newGroupChatDisabledReason?()
-            let item = UIAction(title: "New Group Chat", subtitle: reason, image: UIImage(systemName: "person.2"),
+            let item = UIAction(title: "New Group Chat", image: UIImage(systemName: "person.2"),
                                 attributes: reason == nil ? [] : .disabled) { [weak host] _ in
                 if let host { group(host) }
             }
+            if let reason { item.accessibilityHint = reason }
             item.accessibilityIdentifier = "compose.new-group"
             first.append(item)
         }
@@ -82,6 +89,32 @@ import UIKit
 
     func menuNodes(for bot: Bot) -> [BotMenuNode] {
         guard let host, let editing else { return [] }
+        if isOpenClaw {
+            var info: [BotMenuNode] = [.action("Bot Info", "info.circle") { [weak self] in self?.openInfo(bot) }]
+            if let item = BotMenuHooks.item(.newChat, bot, host) { info.append(item) }
+            if !bot.hidden, BotsViewController.sessionsListed {
+                var view = BotMenuNode.action("View Sessions", "bubble.left.and.bubble.right") { [weak self] in self?.host?.openAllChats(of: bot.id) }
+                view.identifier = "bot-menu.view-sessions"
+                info.append(view)
+            }
+            var status: [BotMenuNode] = []
+            if let mute = BotMenuHooks.item(.mute, bot, host) { status.append(mute) }
+            let readToggle: BotMenuNode = bot.unread
+                ? .action("Mark as Read", BotExtrasRules.readSymbol(unread: true)) { [weak self] in
+                    Haptics.play(.selection)
+                    self?.services.markRead(bot)
+                }
+                : .action("Mark as Unread", BotExtrasRules.readSymbol(unread: false)) { [weak self] in
+                    Haptics.play(.selection)
+                    self?.settings.markUnread(bot)
+                }
+            status.append(readToggle)
+            var groups: [BotMenuNode] = [info, status].filter { !$0.isEmpty }.map { BotMenuNode(title: "", kind: .inline($0)) }
+            if let del = BotMenuHooks.item(.delete, bot, host) {
+                groups.append(BotMenuNode(title: "", destructive: true, kind: .inline([del])))
+            }
+            return groups
+        }
         var tiles: [BotMenuNode] = []
         if let talk = BotMenuHooks.item(.talk, bot, host) { tiles.append(talk) }
         if let memo = BotMenuHooks.item(.memo, bot, host) { tiles.append(memo) }
@@ -177,7 +210,6 @@ import UIKit
             self?.host?.setChatsUnder(picked, for: bot.id)
         }
         var node = BotMenuNode(title: "Chats Under \(bot.name)", image: "bubble.left.and.bubble.right", kind: .submenu(children))
-        node.subtitle = current.summary
         node.identifier = "bot-menu.chats-under"
         return node
     }

@@ -15,6 +15,7 @@ import UniformTypeIdentifiers
     var onPicked: (([PickedSource]) -> Void)?
     /// "Couldn't Attach" with a reason.
     var onError: ((String) -> Void)?
+    var onCaptureHandoff: ((UIImage, InlineCameraSheet) -> Void)?
     weak var presenter: UIViewController?
 
     /// One picked item, before import.
@@ -35,6 +36,7 @@ import UniformTypeIdentifiers
         guard remaining > 0 else { onError?(AttachmentPrepareError.limitReached.errorDescription ?? ""); return }
         var config = PHPickerConfiguration()
         config.selectionLimit = min(AttachmentStaging.maxPerPick, remaining)
+        config.selection = .ordered
         config.filter = .any(of: [.images, .videos])
         config.preferredAssetRepresentationMode = .current
         let picker = PHPickerViewController(configuration: config)
@@ -73,6 +75,7 @@ import UniformTypeIdentifiers
             onError: { [weak self] message in self?.onError?(message) },
             onBack: { [weak navigation] in navigation?.popViewController(animated: true) }
         )
+        camera.onCaptureHandoff = onCaptureHandoff
         navigation.pushViewController(camera, animated: true)
     }
 
@@ -134,6 +137,9 @@ import UniformTypeIdentifiers
         let picker = UIImagePickerController()
         picker.sourceType = .camera
         picker.mediaTypes = [UTType.image.identifier]
+        if UIImagePickerController.isFlashAvailable(for: picker.cameraDevice) {
+            picker.cameraFlashMode = CameraPreferences.openingFlash().pickerFlashMode
+        }
         picker.modalPresentationStyle = .fullScreen
         picker.delegate = self
         presenter?.present(picker, animated: true)

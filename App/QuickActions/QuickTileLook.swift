@@ -49,22 +49,14 @@ enum QuickTileLook {
     static func symbol(_ name: String) -> String { UIImage(systemName: name) != nil ? name : "square.grid.2x2.fill" }
 }
 
-/// The coloured square with the tile's icon.
+/// The recessed editorial icon well with the tile's semantic-colored glyph.
 struct QuickTileIcon: View {
     var symbol: String
     var color: UIColor
     var side: CGFloat
 
     var body: some View {
-        RoundedRectangle(cornerRadius: side * 0.26, style: .continuous)
-            .fill(Color(uiColor: color))
-            .frame(width: side, height: side)
-            .overlay {
-                Image(systemName: QuickTileLook.symbol(symbol))
-                    .font(.system(size: side * 0.48, weight: .semibold))   // a11y-font-ok: symbol sized to its square tile
-                    .foregroundStyle(.white)
-            }
-            .accessibilityHidden(true)
+        EditorialIconWell(symbol: QuickTileLook.symbol(symbol), color: color, side: side)
     }
 }
 
@@ -109,7 +101,7 @@ struct QuickTileFace: View {
                     trailingAccessory
                 }
             } else {
-                VStack(alignment: .leading, spacing: dp(10)) {
+                VStack(alignment: .leading, spacing: dp(8)) {
                     HStack(alignment: .top, spacing: dp(8)) {
                         leadIcon(side: side)
                         Spacer(minLength: 0)
@@ -147,7 +139,7 @@ struct QuickTileFace: View {
             ProgressView().controlSize(.small)
         } else if let feedback {
             Image(systemName: feedback.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(feedback.ok ? Color.hqGreen : Color.hqRed)
                 .accessibilityHidden(true)
         } else if let badge {

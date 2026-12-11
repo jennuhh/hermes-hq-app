@@ -297,7 +297,8 @@ private func tile(_ kind: QuickTileKind, id: String = UUID().uuidString, bot: St
     // Q10: a More row, a tab of its own, found by its words; the Home Screen's first item.
     @MainActor @Test func quickActionsIsAPageATabAndASearchWord() {
         #expect(TabChoice(key: "page.quick-actions") == .page(QuickTileStore.rowID))
-        #expect(TabChoice.pageIDs.last == QuickTileStore.rowID)   // new pages go at the end: the others keep their tags
+        #expect(TabChoice.pageIDs.contains(QuickTileStore.rowID))
+        #expect(TabChoice.page(QuickTileStore.rowID).tag == 122)   // earlier pages keep their tags when new ones are appended
         #expect(TabOrderPage.fallback(QuickTileStore.rowID).title == "Favorites")
         for word in ["quick actions", "shortcuts", "launcher"] {
             #expect(MoreSearch.pageKeywords[QuickTileStore.rowID]?.contains(word) == true)

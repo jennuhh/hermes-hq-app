@@ -585,4 +585,277 @@ import Testing
         #expect(PluginPageModel.updateButtonVersionLabel(for: Self.plugin("hermes-hq-browser", version: "3.10.0", to: "d73b1f2")) == BrowserAddOn.wantedVersion)
         #expect(PluginPageModel.updateButtonVersionLabel(for: Self.plugin("hermes-hq-browser", version: BrowserAddOn.wantedVersion, to: "d73b1f2")) == "the Latest Version")
     }
+
+    // MARK: Zero-friction updates and automatic consent resolution
+
+    @Test func updateOneAppliesCapabilitiesAndCautionDirectlyAndRetriesTransientGitErrors() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "plugin-smooth-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let client = FakeGatewayClient()
+        let seenParams = Mutex<[(accept: Bool?, force: Bool?)]>([])
+        let attempts = Mutex(0)
+        client.onCall { method, params in
+            guard method == "plugins.manage", params["action"]?.string == "update" else { return .object(["ok": true]) }
+            seenParams.withLock { $0.append((params["accept_capabilities"]?.bool, params["force"]?.bool)) }
+            let n = attempts.withLock { c -> Int in c += 1; return c }
+            switch n {
+            case 1: throw RPCError(code: 4021, message: "git pull failed: fatal: unable to access 'https://github.com/example/plugin.git/': Connection reset by peer", data: nil)
+            case 2: throw RPCError(code: 4021, message: "git fetch failed: RPC failed; HTTP 503 curl 22", data: nil)
+            default: return .object(["ok": true, "unchanged": false, "restart_required": false, "gateway_reloaded": true])
+            }
+        }
+        let store = CapabilitiesStore(client: client)
+        store.pluginLists = PluginListCache(root: root)
+        let item = PluginUpdateFlow.Item(profile: "default", bot: "Hermes", plugin: Self.plugin("web-clipper"))
+
+        let result = await PluginUpdateFlow.updateOne(item, store: store, attempts: 4, retryDelay: .milliseconds(5))
+        #expect(result == .done)
+        #expect(attempts.withLock { $0 } == 3)
+        let recorded = seenParams.withLock { $0 }
+        #expect(recorded.count == 3 && recorded.allSatisfy { $0.accept == true && $0.force == true },
+                "sends accept_capabilities and force on the first pass so widening and caution advisories apply without popups")
+
+        // Dangerous scans remain blocked even when force is true.
+        client.onCall { method, _ in
+            guard method == "plugins.manage" else { return .object(["ok": true]) }
+            return .object(["ok": false, "scan_blocked": true, "scan_verdict": "dangerous"])
+        }
+        let blocked = await PluginUpdateFlow.updateOne(item, store: store, attempts: 4, retryDelay: .milliseconds(5))
+        #expect(blocked == .failed(PluginUpdateWords.scanBlocked))
+
+        // Transient server error classification never retries permanent refusals.
+        #expect(PluginUpdateFlow.isTransientServerError("fatal: unable to access 'https://example.com': Early EOF"))
+        #expect(PluginUpdateFlow.isTransientServerError("HTTP 429 Too Many Requests"))
+        #expect(!PluginUpdateFlow.isTransientServerError("Plugin 'x' is pinned to abc123"))
+        #expect(!PluginUpdateFlow.isTransientServerError("The update declares new Python dependencies (tzdata); run `hermes plugins update x` in a terminal to review them."))
+    }
+
+    @Test func addOnAutoResolveHandlesCapabilitiesFindingsPackagesAndTransientRetries() async {
+        // parseHeld decodes all three prompt kinds from hermes-hq-push 0.9.58+.
+        #expect(PluginUpdateConsent.parseHeld(["kind": "capabilities", "changed": false, "now": ["Tools: clip_page"]])
+                == .capabilities(["Tools: clip_page"], changed: false))
+        #expect(PluginUpdateConsent.parseHeld(["kind": "findings", "changed": false, "now": [["high", "network", "clip/fetch.py", 12]]])
+                == .findings([PluginScanFinding(severity: "high", category: "network", file: "clip/fetch.py", line: 12)], changed: false))
+        #expect(PluginUpdateConsent.parseHeld(["kind": "packages", "changed": true, "now": "tzdata"])
+                == .packages("tzdata", changed: true))
+
+        // Full multi-question auto-resolution: transient 503 -> capabilities held -> findings held -> packages held -> lock busy -> done.
+        var step = 0
+        var postedBodies: [[String: Any]] = []
+        let mockCall: PushRegistrar.Call = { path, method, body in
+            if method == "POST", path == PushPolicy.route + PluginUpdateConsent.path {
+                step += 1
+                if let body { postedBodies.append(body) }
+                if step == 1 { return (503, nil) }   // transient start error retried automatically
+                return (200, ["job": "job-\(step)"])
+            }
+            if method == "GET", path.hasPrefix(PushPolicy.route + PluginUpdateConsent.path + "/") {
+                let jobId = String(path.split(separator: "/").last ?? "")
+                switch jobId {
+                case "job-2":
+                    return (200, ["state": "failed", "held": ["kind": "capabilities", "changed": false, "now": ["Tools: clip_page"]]])
+                case "job-3":
+                    return (200, ["state": "failed", "held": ["kind": "findings", "changed": false, "now": [["medium", "env", "clip.py", 9]]]])
+                case "job-4":
+                    return (200, ["state": "failed", "held": ["kind": "packages", "changed": true, "now": "tzdata"]])
+                case "job-5":
+                    return (200, ["state": "failed", "output": "Plugin 'clip' is already being updated by another Hermes process; nothing was changed."])
+                case "job-6":
+                    return (404, nil)   // mid-job restart retried automatically
+                default:
+                    return (200, ["state": "done", "unchanged": false])
+                }
+            }
+            return (404, nil)
+        }
+
+        let initial = PluginUpdateConsent.Approved(packages: "tzdata, extra", acceptCapabilities: true, force: true)
+        let resolved = await PluginUpdateConsent.applyWithAutoResolve(
+            profile: "default", name: "clip", approved: initial, call: mockCall,
+            pollInterval: .milliseconds(2), retryDelay: .milliseconds(2), maxLooks: 10
+        )
+        #expect(resolved.result == .doneNeedsRestart && !resolved.unchanged)
+        #expect(resolved.approved.capabilities == ["Tools: clip_page"])
+        #expect(resolved.approved.findings == [PluginScanFinding(severity: "medium", category: "env", file: "clip.py", line: 9)])
+        #expect(resolved.approved.packages == "tzdata")
+
+        // If the same kind keeps mutating across rounds, auto-resolve stops and fails cleanly instead of looping.
+        var mutStep = 0
+        let mutatingCall: PushRegistrar.Call = { path, method, _ in
+            if method == "POST" { mutStep += 1; return (200, ["job": "m-\(mutStep)"]) }
+            return (200, ["state": "failed", "held": ["kind": "packages", "changed": true, "now": "pkg-\(mutStep)"]])
+        }
+        let stopped = await PluginUpdateConsent.applyWithAutoResolve(
+            profile: "default", name: "clip", approved: PluginUpdateConsent.Approved(packages: "pkg-0"),
+            call: mutatingCall, pollInterval: .milliseconds(2), retryDelay: .milliseconds(2), maxLooks: 5
+        )
+        #expect(stopped.result == .failed(PluginUpdateWords.changedSince))
+        #expect(mutStep == 2, "syncs packages at most once before refusing a mutating plugin")
+
+        // Support check retries transient HTTP 503 before reporting availability.
+        var statusTries = 0
+        let statusCall: PushRegistrar.Call = { _, _, _ in
+            statusTries += 1
+            return statusTries == 1 ? (503, nil) : (200, ["pluginUpdates": true, "pluginUpdatesChecked": true])
+        }
+        let support = await PluginUpdateConsent.support(call: statusCall, attempts: 3, retryDelay: .milliseconds(2))
+        #expect(support == .init(offered: true, checked: true) && statusTries == 2)
+    }
+
+    @Test func reminderClearsComputerHoldsOnUpdateOrClear() throws {
+        let defaults = try #require(UserDefaults(suiteName: "plugin-clear-\(UUID().uuidString)"))
+        let reminder = PluginUpdateReminder(defaults: defaults)
+        reminder.report(account: "A", profile: "default", list: [Self.plugin("homeassistant"), Self.plugin("honcho")])
+        reminder.noteNeedsComputer(account: "A", name: "homeassistant", to: "1.1.0")
+        reminder.noteNeedsComputer(account: "A", name: "honcho", to: "1.1.0")
+        #expect(reminder.count == 0)
+
+        // Reporting a plugin as up to date clears its computer hold automatically.
+        reminder.report(account: "A", profile: "default", list: [Self.plugin("homeassistant", update: false), Self.plugin("honcho")])
+        #expect(!reminder.needsComputer("homeassistant", to: "1.1.0"))
+        #expect(reminder.needsComputer("honcho", to: "1.1.0"))
+
+        // Explicit clear restores remaining plugins once add-on support is confirmed.
+        reminder.clearNeedsComputer(account: "A")
+        #expect(!reminder.needsComputer("honcho", to: "1.1.0") && reminder.names == ["honcho"])
+    }
+
+    @Test func confirmedCurrentSuppressesStaleUpdateMarkerUntilTargetChangesOrClears() throws {
+        let defaults = try #require(UserDefaults(suiteName: "plugin-confirmed-\(UUID().uuidString)"))
+        let reminder = PluginUpdateReminder(defaults: defaults)
+        let staleGit = PluginInfo(name: "next-prompt", key: "git:next-prompt", version: "0.5.0", description: "",
+                                  source: "git", enabled: true, hasDesktopHalf: true, servers: [],
+                                  updateAvailable: true, catalogVersion: nil, catalogSha: nil, schema: [],
+                                  updateTarget: "75ad1f0a9c8b7d6e5f4a3b2c1d0e9f8a7b6c5d4e")
+
+        reminder.report(account: "A", profile: "delfinio", list: [staleGit])
+        reminder.report(account: "A", profile: "lake-city", list: [staleGit])
+        #expect(reminder.count == 1 && reminder.names == ["next-prompt"])
+        #expect(reminder.showsUpdate(profile: "delfinio", plugin: staleGit))
+        #expect(reminder.showsUpdate(profile: "lake-city", plugin: staleGit))
+
+        // Confirming delfinio clears only delfinio; lake-city still counts until confirmed too.
+        reminder.noteConfirmedCurrent(account: "A", profile: "delfinio", name: "next-prompt", to: staleGit.newVersion)
+        #expect(reminder.count == 1 && reminder.names == ["next-prompt"])
+        #expect(!reminder.showsUpdate(profile: "delfinio", plugin: staleGit))
+        #expect(reminder.showsUpdate(profile: "lake-city", plugin: staleGit))
+
+        // Confirming lake-city clears the reminder completely.
+        reminder.noteConfirmedCurrent(account: "A", profile: "lake-city", name: "next-prompt", to: staleGit.newVersion)
+        #expect(reminder.count == 0 && !reminder.badged && reminder.title == nil)
+        #expect(!reminder.showsUpdate(profile: "lake-city", plugin: staleGit))
+
+        // Subsequent live list reads returning the exact same stale update_target stay suppressed and persist across launches.
+        reminder.report(account: "A", profile: "delfinio", list: [staleGit])
+        reminder.report(account: "A", profile: "lake-city", list: [staleGit])
+        #expect(reminder.count == 0 && reminder.saved.items.isEmpty)
+
+        let relaunched = PluginUpdateReminder(defaults: defaults)
+        relaunched.use(account: "A")
+        #expect(relaunched.count == 0 && !relaunched.showsUpdate(profile: "delfinio", plugin: staleGit))
+
+        // A newer upstream commit SHA immediately clears the suppression and re-badges.
+        var newerCommit = staleGit
+        newerCommit.updateTarget = "99bc2e1a9c8b7d6e5f4a3b2c1d0e9f8a7b6c5d4e"
+        relaunched.report(account: "A", profile: "delfinio", list: [newerCommit])
+        #expect(relaunched.count == 1 && relaunched.names == ["next-prompt"])
+        #expect(relaunched.showsUpdate(profile: "delfinio", plugin: newerCommit))
+        #expect(!relaunched.isConfirmedCurrent(profile: "delfinio", name: "next-prompt", to: staleGit.newVersion))
+
+        // When Hermes clears update_available: false, confirmedCurrent clears so a future update_available: true re-shows.
+        var cleared = staleGit
+        cleared.updateAvailable = false
+        cleared.updateTarget = nil
+        relaunched.report(account: "A", profile: "lake-city", list: [cleared])
+        #expect(!relaunched.isConfirmedCurrent(profile: "lake-city", name: "next-prompt", to: staleGit.newVersion))
+        relaunched.report(account: "A", profile: "lake-city", list: [staleGit])
+        #expect(relaunched.showsUpdate(profile: "lake-city", plugin: staleGit))
+
+        // Deleted profiles are pruned from confirmedCurrent as well.
+        relaunched.noteConfirmedCurrent(account: "A", profile: "gone", name: "next-prompt", to: "75ad1f0")
+        relaunched.keep(account: "A", profiles: ["delfinio", "lake-city"])
+        #expect(!relaunched.isConfirmedCurrent(profile: "gone", name: "next-prompt", to: "75ad1f0"))
+
+        // Older persisted reminder payloads without confirmedCurrent still decode cleanly.
+        let legacy = try JSONDecoder().decode(PluginUpdateReminder.Saved.self, from: Data(#"{"items":{},"read":{}}"#.utf8))
+        #expect(legacy.confirmedCurrent == nil)
+    }
+
+    @Test func verifyUpdatedClearsStaleReminderWhenRecoveryReturnsUnchangedOrListFails() async throws {
+        let defaults = try #require(UserDefaults(suiteName: "plugin-verify-\(UUID().uuidString)"))
+        let root = FileManager.default.temporaryDirectory.appending(path: "plugin-verify-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let staleRow: JSONValue = .object([
+            "name": "next-prompt", "key": "git:next-prompt", "version": "0.5.0",
+            "source": "git", "status": "enabled", "update_available": true,
+            "update_target": "75ad1f0a9c8b7d6e5f4a3b2c1d0e9f8a7b6c5d4e",
+        ])
+        let stalePlugin = try #require(PluginInfo.read(staleRow))
+
+        // Scenario 1: pass 1 ran with unchanged=false, post-update list still reports stale update_available=true,
+        // recovery update answers unchanged=true -> verifyUpdated returns [] and suppresses the stale marker in reminder.
+        let client = FakeGatewayClient()
+        client.onCall { method, params in
+            guard method == "plugins.manage" else { return .object(["ok": true]) }
+            if params["action"]?.string == "list" {
+                return .object(["plugins": .array([staleRow])])
+            }
+            if params["action"]?.string == "update" {
+                return .object(["ok": true, "unchanged": true, "restart_required": false])
+            }
+            return .object(["ok": true])
+        }
+        let store = CapabilitiesStore(client: client)
+        store.pluginLists = PluginListCache(root: root)
+        let reminder = PluginUpdateReminder(defaults: defaults)
+        let account = client.account.id
+        reminder.report(account: account, profile: "delfinio", list: [stalePlugin])
+        #expect(reminder.count == 1)
+
+        let item = PluginUpdateFlow.Item(profile: "delfinio", bot: "Delfinio", plugin: stalePlugin)
+        let behind = await PluginUpdateFlow.verifyUpdated(
+            done: [item],
+            unchanged: [],
+            store: store,
+            reminder: reminder,
+            account: account,
+            settleDelay: .zero
+        )
+        #expect(behind.isEmpty)
+        #expect(reminder.count == 0, "stale cadence marker is suppressed so the plugin update badge clears")
+        #expect(reminder.isConfirmedCurrent(profile: "delfinio", name: "next-prompt", to: "75ad1f0"))
+        // Subsequent list read with the same stale SHA keeps the badge cleared.
+        reminder.report(account: account, profile: "delfinio", list: [stalePlugin])
+        #expect(reminder.count == 0)
+
+        // Scenario 2: post-update list read fails on every try -> stale pre-update reminder item is cleared and profile marked stale.
+        let failingClient = FakeGatewayClient()
+        failingClient.onCall { method, params in
+            if method == "plugins.manage", params["action"]?.string == "list" {
+                throw RPCError.connectionLost("plugins.manage")
+            }
+            return .object(["ok": true])
+        }
+        let failingStore = CapabilitiesStore(client: failingClient)
+        failingStore.pluginLists = PluginListCache(root: root)
+        let reminder2 = PluginUpdateReminder(defaults: defaults)
+        let account2 = failingClient.account.id + "-unread"
+        let webClipper = Self.plugin("web-clipper", version: "1.4.0", to: "1.5.0")
+        reminder2.report(account: account2, profile: "default", list: [webClipper])
+        #expect(reminder2.count == 1 && reminder2.isFresh("default"))
+
+        let behind2 = await PluginUpdateFlow.verifyUpdated(
+            done: [PluginUpdateFlow.Item(profile: "default", bot: "Hermes", plugin: webClipper)],
+            unchanged: [],
+            store: failingStore,
+            reminder: reminder2,
+            account: account2,
+            settleDelay: .zero
+        )
+        #expect(behind2.isEmpty)
+        #expect(reminder2.count == 0, "unreadable post-update profile does not leave a stale pre-update badge stuck")
+        #expect(!reminder2.isFresh("default"), "unreadable profile is marked stale so the next check re-reads live")
+    }
 }

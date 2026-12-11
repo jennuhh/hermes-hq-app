@@ -57,13 +57,20 @@ enum HQAccessibility {
 
     /// Reads the system's settings into the thread-safe copy. Main actor.
     static func sync() {
-        let now = Flags(reduceMotion: UIAccessibility.isReduceMotionEnabled, reduceTransparency: UIAccessibility.isReduceTransparencyEnabled,
-                        boldText: UIAccessibility.isBoldTextEnabled, buttonShapes: UIAccessibility.buttonShapesEnabled,
-                        voiceOver: UIAccessibility.isVoiceOverRunning,
-                        systemBoldsFonts: fontIsAlreadyBold(HQFont.system(ofSize: 17)))
-        flags.withLock { $0 = now }
+        let settings = Flags(reduceMotion: UIAccessibility.isReduceMotionEnabled, reduceTransparency: UIAccessibility.isReduceTransparencyEnabled,
+                             boldText: UIAccessibility.isBoldTextEnabled, buttonShapes: UIAccessibility.buttonShapesEnabled,
+                             voiceOver: UIAccessibility.isVoiceOverRunning,
+                             systemBoldsFonts: flags.withLock { $0.systemBoldsFonts })
+        // The settings are in place before the probe's font is made: the font factory reads Bold Text back from here.
+        flags.withLock { $0 = settings }
         primed.withLock { $0 = true }
+        let bolded = fontIsAlreadyBold(boldProbeFont)
+        flags.withLock { $0.systemBoldsFonts = bolded }
     }
+
+    /// The font asked whether the system has made its fonts heavier: the app's 17 pt text, [portal] and in Portal the
+    /// system's own font (`HQFont.boldProbe`).
+    nonisolated static var boldProbeFont: UIFont { HQFont.boldProbe }
 
     nonisolated private static var live: Flags {
         if !primed.withLock({ $0 }), Thread.isMainThread { MainActor.assumeIsolated { sync() } }
@@ -94,6 +101,13 @@ enum HQAccessibility {
         if UserDefaults.standard.bool(forKey: "HQA11yWithoutColour") { return true }
         #endif
         return UIAccessibility.shouldDifferentiateWithoutColor
+    }
+    /// On/Off Labels (`-HQA11yOnOffLabels YES` in DEBUG builds): a switch the app draws itself draws its I and O.
+    static var onOffLabels: Bool {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "HQA11yOnOffLabels") { return true }
+        #endif
+        return UIAccessibility.isOnOffSwitchLabelsEnabled
     }
     /// VoiceOver or Switch Control: someone who cannot swipe needs every gesture as an action.
     static var assistiveTouching: Bool { voiceOver || UIAccessibility.isSwitchControlRunning }

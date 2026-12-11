@@ -225,7 +225,7 @@ final class WorkspaceUITests: MorePagesCase {
         bring(entry("private"))
         entry("private").tap()
         XCTAssertTrue(app.staticTexts["Can’t Open This Folder"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.staticTexts["The computer running Hermes doesn’t allow Hermes HQ to read this folder."].exists)
+        XCTAssertTrue(app.staticTexts["The computer running Hermes doesn’t allow HQ to read this folder."].exists)
         XCTAssertTrue(app.cells["workspace.state"].buttons["Try Again"].exists)
         shot("files-folder-error")
         back()

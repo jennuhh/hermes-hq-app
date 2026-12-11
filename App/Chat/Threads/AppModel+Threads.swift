@@ -37,6 +37,11 @@ final class BotChatThreads: ChatThreadsHost {
         return model.threadStore.start(text: text, memo: memo, in: chat, bot: bot, anchor: anchor)
     }
 
+    func startQueued(_ item: QueuedMessage, under anchor: ChatMessage?) async -> Bool {
+        guard let chat, let model, let bot = model.botStore?.bot(named: chat.profile) else { return false }
+        return await model.threadStore.startQueued(item, in: chat, bot: bot, anchor: anchor)
+    }
+
     func open(_ key: String, from screen: ChatViewController) {
         model?.openThread(key, from: screen)
     }
@@ -53,6 +58,11 @@ final class BotChatThreads: ChatThreadsHost {
     func optOutBusyRouting() {
         guard let chat else { return }
         model?.threadStore.optOutBusyRouting(for: chat)
+    }
+
+    func removeFailed(_ key: String) -> String? {
+        guard let chat else { return nil }
+        return model?.threadStore.removeFailed(key, in: chat)
     }
 
     var tint: ThreadTint {

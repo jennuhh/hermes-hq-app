@@ -20,6 +20,10 @@ import UIKit
     private weak var list: UICollectionView?
     private var watches: [NSKeyValueObservation] = []
     private var scheduled = false
+    private var lastVisiblePaths: [IndexPath] = []
+    private var lastBoundsSize: CGSize = .zero
+    private var lastContentSize: CGSize = .zero
+    private var lastThemeGen: Int = -1
     private static let key = malloc(1)!
 
     /// Once per list. Harmless in the Desktop Look (it writes nothing there) and after a change of look.
@@ -55,6 +59,16 @@ import UIKit
 
     private func fit() {
         guard !Theme.isDesktop, let list, list.window != nil else { return }
+        let visiblePaths = list.indexPathsForVisibleItems
+        let gen = ThemeTable.generation
+        if visiblePaths == lastVisiblePaths && list.bounds.size == lastBoundsSize
+            && list.contentSize == lastContentSize && gen == lastThemeGen {
+            return
+        }
+        lastVisiblePaths = visiblePaths
+        lastBoundsSize = list.bounds.size
+        lastContentSize = list.contentSize
+        lastThemeGen = gen
         for case let cell as UICollectionViewListCell in list.visibleCells {
             guard let path = list.indexPath(for: cell), path.section < list.numberOfSections else { continue }
             let count = list.numberOfItems(inSection: path.section)
@@ -72,6 +86,10 @@ import UIKit
     private weak var table: UITableView?
     private var watches: [NSKeyValueObservation] = []
     private var scheduled = false
+    private var lastVisiblePaths: [IndexPath] = []
+    private var lastBoundsSize: CGSize = .zero
+    private var lastContentSize: CGSize = .zero
+    private var lastThemeGen: Int = -1
     private static let key = malloc(1)!
     private static let countKey = malloc(1)!
 
@@ -109,6 +127,16 @@ import UIKit
     /// keeps taking back is left as the table has it (as `MacSelection.fitCardCornersLater`, Mac download 447).
     private func fit() {
         guard !Theme.isDesktop, let table, table.window != nil else { return }
+        let visiblePaths = table.indexPathsForVisibleRows ?? []
+        let gen = ThemeTable.generation
+        if visiblePaths == lastVisiblePaths && table.bounds.size == lastBoundsSize
+            && table.contentSize == lastContentSize && gen == lastThemeGen {
+            return
+        }
+        lastVisiblePaths = visiblePaths
+        lastBoundsSize = table.bounds.size
+        lastContentSize = table.contentSize
+        lastThemeGen = gen
         for cell in table.visibleCells {
             guard let path = table.indexPath(for: cell) else { continue }
             let count = table.numberOfRows(inSection: path.section)

@@ -20,7 +20,7 @@ extension ChatPromptCell {
         let view = askViews.view ?? makeAskView()
         askViews.row = row
         view.isHidden = false
-        view.frame = contentView.bounds
+        view.frame = overlayFrame
         // Place interactive choice row backgrounds right above `card` and below every TextDrawView so drawn text
         // renders razor-sharp above highlight washes, tags, chips, and reply paper.
         contentView.insertSubview(view, aboveSubview: askHostCard)
@@ -41,17 +41,9 @@ extension ChatPromptCell {
     func askContextMenu() -> UIMenu? {
         guard let row = askViews.row else { return nil }
         let ask = row.ask
-        var actions: [UIAction] = [
-            UIAction(title: "Copy Question", image: UIImage(systemName: "doc.on.doc")) { _ in
-                UIPasteboard.general.string = ask.question
-                Haptics.play(.light)
-            }
-        ]
+        var actions: [UIAction] = [copyAction("Copy Question", ask.question, id: "ask.copyQuestion")]
         if !ask.quote.isEmpty {
-            actions.append(UIAction(title: "Copy Quote", image: UIImage(systemName: "text.quote")) { _ in
-                UIPasteboard.general.string = ask.quote
-                Haptics.play(.light)
-            })
+            actions.append(copyAction("Copy Quote", ask.quote, id: "ask.copyQuote", image: "text.quote"))
         }
         let copyableReply: String? = {
             if let r = row.reply, !r.isEmpty { return r }
@@ -59,10 +51,7 @@ extension ChatPromptCell {
             return nil
         }()
         if let reply = copyableReply {
-            actions.append(UIAction(title: "Copy Reply", image: UIImage(systemName: "arrowshape.turn.up.left")) { _ in
-                UIPasteboard.general.string = reply
-                Haptics.play(.light)
-            })
+            actions.append(copyAction("Copy Reply", reply, id: "ask.copyReply", image: "arrowshape.turn.up.left"))
         }
         if let link = ask.link {
             actions.append(UIAction(title: link.title, image: UIImage(systemName: "arrow.up.right")) { [weak self] _ in
@@ -80,12 +69,13 @@ extension ChatPromptCell {
     private func makeAskView() -> AskCardView {
         let view = AskCardView()
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        // [asks] Taps go through while this card's strip is open: the screen closes it first, then acts.
         view.onChoice = { [weak self] index in
-            guard let self, let row = self.askViews.row, row.answerable, !row.answering, !row.editingReply else { return }
+            guard let self, let row = self.askViews.row, row.answerable else { return }
             self.handler?.askCard(row, chose: index)
         }
         view.onOther = { [weak self] in
-            guard let self, let row = self.askViews.row, row.answerable, !row.answering, !row.editingReply else { return }
+            guard let self, let row = self.askViews.row, row.answerable else { return }
             self.handler?.askCardOther(row)
         }
         view.onLink = { [weak self] in
@@ -97,7 +87,7 @@ extension ChatPromptCell {
             self.handler?.askCardToggle(rowId: row.rowId, key: AskRowsInput.quoteExpandKey(row.rowId))
         }
         view.onReply = { [weak self] button in
-            guard let self, let row = self.askViews.row, row.answerable, !row.answering, !row.editingReply, row.reply != nil else { return }
+            guard let self, let row = self.askViews.row, row.answerable, row.reply != nil else { return }
             self.handler?.askCardReply(row, tapped: button)
         }
         view.onShowAll = { [weak self] in

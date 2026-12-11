@@ -181,10 +181,8 @@ nonisolated final class BrowserCloseOnce: Sendable {
             // A profile copy can take minutes on a big profile: the transfer lane allows up to 600 s.
             data = try await transfers.transfer(method, path, query: query, body: try body?.encoded(),
                                                 contentType: "application/json", timeout: timeout)
-        } else if let live = rest as? LiveGatewayClient {
-            data = try await live.rest(method, path, query: query, body: try body?.encoded(), timeout: timeout)
         } else {
-            data = try await rest.rest(method, path, query: query, body: try body?.encoded())
+            data = try await rest.rest(method, path, query: query, body: try body?.encoded(), timeout: timeout)
         }
         return try JSONValue.parse(data)
     }

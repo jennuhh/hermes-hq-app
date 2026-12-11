@@ -316,23 +316,29 @@ public static class TalkFeature
                 Controller.NoteExternalQuestion(_ctx.WaitsOnUser);
         }
 
-        private void OnTalkStateChanged(TalkState state) =>
+        private void OnTalkStateChanged(TalkState state)
+        {
+            if (_disposed || AppShutdown.Stopping) return;
             _queue.TryEnqueue(() => ApplyState(state));
+        }
 
-        private void OnTalkLevelChanged(double level) =>
+        private void OnTalkLevelChanged(double level)
+        {
+            if (_disposed || AppShutdown.Stopping) return;
             _queue.TryEnqueue(() =>
             {
-                if (_disposed) return;
+                if (_disposed || AppShutdown.Stopping) return;
                 if (_ownsDock) _dockView.SetLevel(level);
                 else _awayPill.SetLevel(level);
             });
+        }
 
         private void OnRecordCompleted(VoiceChatRecord record)
         {
-            if (record.ChatScope != Scope) return;
+            if (record.ChatScope != Scope || _disposed || AppShutdown.Stopping) return;
             _queue.TryEnqueue(() =>
             {
-                if (_disposed) return;
+                if (_disposed || AppShutdown.Stopping) return;
                 if (_ctx.Page is ChatPage page) page.ShowNotice(record.Caption, TimeSpan.FromSeconds(4));
             });
         }

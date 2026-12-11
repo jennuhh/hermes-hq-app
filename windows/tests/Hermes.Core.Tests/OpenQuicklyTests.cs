@@ -227,8 +227,8 @@ public class OpenQuicklyTests
         var file = Path.Combine(RepoRoot(), "App", "Mac", "MacOpenQuickly.swift");
         if (!Directory.Exists(Path.Combine(RepoRoot(), "App"))) return;
         var swift = File.ReadAllText(file);
-        foreach (var s in new[] { "\"No recent chats\"", "\"No results for \\u{201C}", "\"Recent\"", "\"Open Quickly\"", "max(72, (height * 0.1).rounded())",
-                     "equalToConstant: 640", "min(max(view.bounds.height - chrome, 100), 460)", "groups.isEmpty ? 80" })
+        foreach (var s in new[] { "\"No recent chats\"", "\"No results for \\u{201C}", "\"Recent\"", "\"Open Quickly\"", "max(156, (height * 0.1).rounded())",
+                     "equalToConstant: dp(640)", "min(max(view.bounds.height - chrome, 100), 460)", "groups.isEmpty ? dp(80)" })
             Assert.Contains(s, swift);
         var ui = File.ReadAllText(Path.Combine(RepoRoot(), "App", "Pages", "More", "MoreSearchUI.swift"));
         Assert.Contains("func recent(limit: Int = 8)", ui);

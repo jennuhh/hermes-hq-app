@@ -31,7 +31,7 @@ struct DraftCardsTests {
     func input(_ messages: [ChatMessage], edits: [String: String] = [:], editing: String? = nil, expanded: Set<String> = []) -> ChatRowBuilder.Input {
         var input = ChatRowBuilder.Input(messages: messages, isRunning: false, botName: "Hermes", expanded: expanded, now: Date(),
                                          scope: "t", modelName: nil, prompts: nil)
-        input.drafts = DraftRowsInput(answers: DraftCards.answers(messages), edits: edits, editing: editing)
+        input.drafts = DraftRowsInput(answers: DraftCards.answersByRow(messages), edits: edits, editing: editing)
         return input
     }
 
@@ -175,7 +175,9 @@ struct DraftCardsTests {
         }
     }
 
-    @Test func aShortLastMessageBringsTheOnesBeforeIt() throws {
+    /// [drafts] The preview is the newest message, two lines of it: the draft and Send lead the card; the button
+    /// opens the rest.
+    @Test func onlyTheNewestMessagePreviews() throws {
         func layout(_ thread: [JSONValue]) throws -> PromptRowLayout {
             let row = try #require(card([bot(threaded(.array(thread)))]))
             guard case .prompt(let layout) = PromptLayout.draft(row, gap: 6, width: 402, category: .large).content else { throw CancellationError() }
@@ -183,18 +185,17 @@ struct DraftCardsTests {
         }
         func says(_ who: String, _ words: String) -> JSONValue { .object(["from": .string(who), "text": .string(words)]) }
         func has(_ layout: PromptRowLayout, _ words: String) -> Bool { layout.texts.contains { $0.text.text.string.contains(words) } }
-        // A quick back-and-forth: "ok?" alone says nothing, so the messages before it show too. All of it fits: no button.
-        let chat = try layout([says("Dana", "Are the Q3 numbers final?"), says("Luis", "Tomorrow morning."), says("Dana", "ok?")])
-        #expect(has(chat, "Are the Q3 numbers final?") && has(chat, "Tomorrow morning.") && has(chat, "ok?") && has(chat, "Luis"))
-        #expect(chat.draft?.threadFrame == nil && chat.draft?.quote != nil)
-        // More messages than the preview holds: the newest ones, and the button counts them all.
-        let busy = try layout((1...9).map { says("Dana", "Short note \($0).") })
-        #expect(has(busy, "Short note 9.") && has(busy, "Short note 6.") && !has(busy, "Short note 5."))
+        let chat = try layout([says("Juno", "Are the Q3 numbers final?"), says("Wren", "Tomorrow morning."), says("Juno", "ok?")])
+        #expect(has(chat, "ok?") && !has(chat, "Are the Q3 numbers final?") && !has(chat, "Tomorrow morning."))
+        #expect(chat.draft?.threadTitle == "Show Conversation (3)" && chat.draft?.threadFrame != nil && chat.draft?.quote != nil)
+        let busy = try layout((1...9).map { says("Juno", "Short note \($0).") })
+        #expect(has(busy, "Short note 9.") && !has(busy, "Short note 8."))
         #expect(busy.draft?.threadTitle == "Show Conversation (9)" && busy.draft?.threadFrame != nil)
         // One message that fits whole: nothing more to open. One that doesn't: "Show Whole Message".
         #expect(try layout([says("Ivy", "Thanks!")]).draft?.threadFrame == nil)
         let long = (1...40).map { "Line \($0) of the email." }.joined(separator: "\n")
-        #expect(try layout([says("Ivy", long)]).draft?.threadTitle == "Show Whole Message")
+        let whole = try layout([says("Ivy", long)])
+        #expect(whole.draft?.threadTitle == "Show Whole Message" && !has(whole, "Line 10 of"))
         // An email's greeting and the lines it quotes don't take the preview's room.
         let email = DraftThreadText.flat("Hi Alex,\n\nThe proposal is attached.\nCan you sign by Friday?\n> On Monday you wrote:\n> Send it over.")
         #expect(email.words == "The proposal is attached. Can you sign by Friday?" && !email.whole)
@@ -231,25 +232,30 @@ struct DraftCardsTests {
         #expect(DraftCards.bubbleWords(skipped) == "Don’t send it")
     }
 
-    @Test func onlyTheAppsOwnFirstLineIsAnAnswer() {
+    @Test func onlyTheAppsOwnFirstLineIsAnAnswer() throws {
         #expect(DraftCards.answer(in: "please [Hermes HQ draft d-0123abcd: send]") == nil)
         #expect(DraftCards.answer(in: "[Hermes HQ draft d-XYZ: send]") == nil)
         #expect(DraftCards.answer(in: "Send it") == nil)
         #expect(DraftCards.bubbleWords("Send it") == nil)
         #expect(DraftCards.answer(in: "[Hermes HQ draft d-0123abcd: send]")?.answer == .send(body: nil))
         // Only your messages answer, and the newest answer wins.
-        let quoted = ChatMessage(id: "a", role: .assistant, parts: [.text("[Hermes HQ draft d-0123abcd: send]")], timestamp: nil, rowId: 1)
-        #expect(DraftCards.answers([quoted]).isEmpty)
-        let both = [you("[Hermes HQ draft d-0123abcd: skip]\nDon't send this draft."), you("[Hermes HQ draft d-0123abcd: send]\nGo:\n\nwords", id: "m3")]
-        #expect(DraftCards.answers(both) == ["d-0123abcd": .send(body: "words")])
+        let draft = try #require(DraftCards.draft(call()))
+        let row = DraftCards.rowId(messageId: "m1", callId: "c1")
+        let quoted = ChatMessage(id: "a", role: .assistant, parts: [.text(DraftCards.skipMessage(draft))], timestamp: nil, rowId: 3)
+        #expect(DraftCards.answersByRow([bot(call()), quoted]).isEmpty)
+        let both = [bot(call()), you(DraftCards.skipMessage(draft)), you(DraftCards.sendMessage(draft, body: "words"), id: "m3")]
+        #expect(DraftCards.answersByRow(both) == [row: .send(body: "words")])
+        // An answer naming no card drawn before it settles nothing.
+        #expect(DraftCards.answersByRow([you(DraftCards.skipMessage(draft)), bot(call())]).isEmpty)
     }
 
     @Test func anAnswerWaitingInTheQueueCountsAndReadsShort() throws {
         let draft = try #require(DraftCards.draft(call()))
         let waiting = DraftCards.sendMessage(draft, body: body)
-        #expect(DraftCards.answers([bot(call())], queued: [waiting]) == [draft.id: .send(body: body)])
+        let row = DraftCards.rowId(messageId: "m1", callId: "c1")
+        #expect(DraftCards.answersByRow([bot(call())], queued: [waiting]) == [row: .send(body: body)])
         // The queued answer is the newer one.
-        #expect(DraftCards.answers([you(DraftCards.skipMessage(draft))], queued: [waiting]) == [draft.id: .send(body: body)])
+        #expect(DraftCards.answersByRow([bot(call()), you(DraftCards.skipMessage(draft))], queued: [waiting]) == [row: .send(body: body)])
         #expect(ChatQueueCard.rowText(QueuedMessage(id: "q1", text: waiting, display: waiting)).text == "Send it")
         #expect(ChatQueueCard.rowText(QueuedMessage(id: "q2", text: "plain\nwords")).text == "plain words")
     }
@@ -295,9 +301,12 @@ struct DraftCardsTests {
         #expect(sent.edited)
         #expect(!sent.editing)
 
-        let skipped = try #require(card([bot(call()), you(DraftCards.skipMessage(draft))], edits: [draft.id: "ignored"]))
+        let skipped = try #require(card([bot(call()), you(DraftCards.skipMessage(draft))]))
         #expect(skipped.state == .skipped)
         #expect(skipped.body == body)
+        // [drafts] A Don't Send can be taken back: an edit made after it shows, and Edit / Send apply again.
+        let reopened = try #require(card([bot(call()), you(DraftCards.skipMessage(draft))], edits: [draft.id: "Friday at 3?"], editing: draft.id))
+        #expect(reopened.state == .skipped && reopened.sendable && reopened.editing && reopened.body == "Friday at 3?")
     }
 
     @Test func theChatDrawsTheCardAndShortAnswerBubbles() throws {
@@ -506,7 +515,8 @@ struct DraftCardsTests {
             if case .prompt(let p) = row.kind, case .draft(let d) = p.kind { return d.state }
             return nil
         }
-        #expect(correctedStates == [.superseded, .waiting])
+        // [drafts] A later draft to someone else on the same app leaves the first one live (it may still be wanted).
+        #expect(correctedStates == [.waiting, .waiting])
 
         // Two sibling drafts in the same assistant turn to different people stay live together.
         var sibA = call(app: "Slack", to: "#finance", body: "Finance note.")
@@ -543,21 +553,24 @@ struct DraftCardsTests {
         let oneTurn = try #require(card([m1, you("Did Dana reply yet?", id: "u1")]))
         #expect(oneTurn.state == .waiting)
 
-        // Two normal human turns fold it quietly as Left unsent.
+        // Two normal human turns fold it quietly: "Slack draft to #finance", nothing more.
         let staleMessages = [m1, you("Did Dana reply yet?", id: "u1"), you("Okay let's check Monday's agenda instead.", id: "u2")]
         let staleRow = try #require(card(staleMessages))
         #expect(staleRow.state == .stale && staleRow.isQuietFolded)
-        #expect(PromptLayout.draftStatus(staleRow) == "Left unsent")
+        #expect(PromptLayout.draftStatus(staleRow) == nil)
         let collapsed = PromptLayout.draft(staleRow, gap: 6, width: 402, category: .large)
         guard case .prompt(let cl) = collapsed.content, let cd = cl.draft else { Issue.record("collapsed"); return }
         #expect(cl.cardFrame == nil && cd.buttons.isEmpty && cd.toggleFrame != nil)
-        #expect(cl.accessibility.contains("Left unsent"))
+        #expect(cl.texts.map(\.text.text.string) == ["Slack draft to #finance"])
+        #expect(!cl.accessibility.contains("Left unsent"))
         #expect(collapsed.height < 56)
 
+        // [drafts] Opened, it is the waiting card again: whole, with its three buttons and Show Less to fold it.
         let opened = try #require(card(staleMessages, expanded: [staleRow.rowId]))
         let expanded = PromptLayout.draft(opened, gap: 6, width: 402, category: .large)
         guard case .prompt(let el) = expanded.content, let ed = el.draft else { Issue.record("expanded"); return }
-        #expect(el.cardFrame != nil && ed.buttons.isEmpty && ed.toggleExpanded && expanded.height > collapsed.height)
+        #expect(el.cardFrame != nil && Set(ed.buttons.map(\.0)) == [.skip, .edit, .send] && expanded.height > collapsed.height)
+        #expect(ed.showAllTitle == "Show Less" && ed.showAllFrame != nil)
 
         // Partial rebuild folds it live when the second human turn lands.
         var model = ChatRowModel()
@@ -577,5 +590,153 @@ struct DraftCardsTests {
             ChatMessage(id: "m2", role: .assistant, parts: [.tool(c2), .text("Your email to Dana is ready for review. Nothing has been sent.")], timestamp: nil, rowId: 2),
         ]))
         #expect(!rows.contains { if case .bubble = $0.kind { return true } else { return false } })
+    }
+
+    // MARK: Answers by card ([drafts])
+
+    func states(_ messages: [ChatMessage]) -> [DraftCardRow.State] {
+        ChatRowBuilder.build(input(messages)).compactMap { row -> DraftCardRow.State? in
+            if case .prompt(let p) = row.kind, case .draft(let d) = p.kind { return d.state }
+            return nil
+        }
+    }
+
+    func message(_ id: String, _ calls: ToolCall...) -> ChatMessage {
+        ChatMessage(id: id, role: .assistant, parts: calls.map { ChatPart.tool($0) }, timestamp: nil, rowId: 1)
+    }
+
+    @Test func theSameWordsDraftedAgainAfterSendStartFresh() throws {
+        let text = call(app: "Text", to: "555-0142", body: "Running 10 min late, start without me")
+        let draft = try #require(DraftCards.draft(text))
+        let messages = [message("m1", text), you(DraftCards.sendMessage(draft, body: draft.body), id: "u1"),
+                        you("Thanks.", id: "u2"), message("m3", text)]
+        #expect(states(messages) == [.sent, .waiting])
+        #expect(DraftCards.answersByRow(messages)[DraftCards.rowId(messageId: "m3", callId: "c1")] == nil)
+    }
+
+    @Test func aCcOnlyRedraftAfterDontSendStartsFresh() throws {
+        let first = call(app: "Email", to: "dana@example.com", subject: "Q3", body: "The numbers are in.")
+        var args = try #require(ChatJSON.parse(string: first.argsText ?? "")?.object)
+        args["cc"] = .string("wren@example.com")
+        var redraft = first
+        redraft.argsText = ChatJSON.stringify(.object(args))
+        let draft = try #require(DraftCards.draft(first))
+        #expect(DraftCards.draft(redraft)?.id == draft.id, "cc isn't part of the id")
+        let messages = [message("m1", first), you(DraftCards.skipMessage(draft), id: "u1"),
+                        you("Add wren@example.com in Cc and redo it.", id: "u2"), message("m3", redraft)]
+        #expect(states(messages) == [.skipped, .waiting])
+        #expect(DraftCards.answersByRow(messages).keys.sorted() == [DraftCards.rowId(messageId: "m1", callId: "c1")])
+    }
+
+    @Test func anAnswerSettlesTheNewestCardBeforeIt() throws {
+        let c = call()
+        let draft = try #require(DraftCards.draft(c))
+        let messages = [message("m1", c), message("m2", c), you(DraftCards.sendMessage(draft, body: body), id: "u1"), message("m3", c)]
+        #expect(DraftCards.answersByRow(messages) == [DraftCards.rowId(messageId: "m2", callId: "c1"): .send(body: body)])
+        // Queued (behind a running reply): the newest card with the id.
+        let queued = DraftCards.answersByRow([message("m1", c), message("m3", c)], queued: [DraftCards.skipMessage(draft)])
+        #expect(queued == [DraftCards.rowId(messageId: "m3", callId: "c1"): .skip])
+    }
+
+    @Test func twoCallsToOnePlaceInOneMessageBothStayLive() {
+        var a = call(to: "#finance", body: "Q3 numbers attached.")
+        a.id = "c1"
+        var b = call(to: "#finance", body: "Also: invoices close Friday.")
+        b.id = "c2"
+        #expect(states([message("m1", a, b)]) == [.waiting, .waiting])
+        // A revision to the same place in a later message still supersedes, with or without a turn of yours between.
+        var c = call(to: "#finance", body: "Q3 numbers attached, invoices close Friday.")
+        c.id = "c3"
+        #expect(states([message("m1", a), message("m2", c)]) == [.superseded, .waiting])
+        #expect(states([message("m1", a), you("Merge them into one.", id: "u1"), message("m2", c)]) == [.superseded, .waiting])
+    }
+
+    @Test func aDraftToSomeoneElseOnTheSameAppLeavesTheFirstLive() {
+        var finance = call(app: "Slack", to: "#finance", body: "Q3 numbers attached.")
+        finance.id = "c1"
+        var person = call(app: "Slack", to: "Juno", body: "Can you check the Q3 sheet?")
+        person.id = "c2"
+        #expect(states([message("m1", finance), you("Great, now also write one to Juno.", id: "u1"), message("m2", person)]) == [.waiting, .waiting])
+    }
+
+    @Test func onlyARevisedDraftIsReadOnlyWhenOpened() throws {
+        var first = call(body: "First version.")
+        first.id = "c1"
+        var second = call(body: "Second version.")
+        second.id = "c2"
+        let messages = [message("m1", first), message("m2", second)]
+        let rows = ChatRowBuilder.build(input(messages, expanded: [DraftCards.rowId(messageId: "m1", callId: "c1")]))
+        let revised = try #require(rows.compactMap { row -> DraftCardRow? in
+            if case .prompt(let p) = row.kind, case .draft(let d) = p.kind { return d }
+            return nil
+        }.first)
+        #expect(revised.state == .superseded && revised.expanded && !revised.sendable)
+        guard case .prompt(let layout) = PromptLayout.draft(revised, gap: 6, width: 402, category: .large).content else { Issue.record("layout"); return }
+        #expect(layout.draft?.buttons.isEmpty == true && layout.accessibility.contains("Revised below"))
+    }
+
+    @Test func aLongToListShowsWholeInTheOneLineHeader() throws {
+        let people = (1...12).map { "person\($0)@example.com" }.joined(separator: ", ")
+        let row = try #require(card([bot(call(app: "Email", to: people))]))
+        guard case .prompt(let layout) = PromptLayout.draft(row, gap: 6, width: 402, category: .large).content else { Issue.record("layout"); return }
+        #expect(layout.texts.contains { $0.text.text.string.contains("person12@example.com") })
+    }
+
+    @Test func editsOutliveTheApp() throws {
+        let suite = "hq.tests.draftEdits.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let draft = try #require(DraftCards.draft(call()))
+        DraftEdits(defaults: defaults).set("Friday at 3?", scope: "t", draft: draft)
+        let relaunched = DraftEdits(defaults: defaults)
+        #expect(relaunched.rowsInput([], scope: "t").edits == [draft.id: "Friday at 3?"])
+        #expect(relaunched.rowsInput([], scope: "other").edits.isEmpty)
+        relaunched.set(nil, scope: "t", draft: draft)   // answered
+        #expect(DraftEdits(defaults: defaults).rowsInput([], scope: "t").edits.isEmpty)
+        // Something unreadable on disk is nothing.
+        defaults.set("not a list", forKey: DraftEdits.defaultsKey)
+        #expect(DraftEdits(defaults: defaults).rowsInput([], scope: "t").edits.isEmpty)
+        // The newest `maxKept` are kept; the oldest goes.
+        let many = DraftEdits(defaults: defaults)
+        for i in 0...DraftEdits.maxKept { many.set("words \(i)", scope: "s\(i)", draft: draft) }
+        let back = DraftEdits(defaults: defaults)
+        #expect(back.rowsInput([], scope: "s0").edits.isEmpty)
+        #expect(back.rowsInput([], scope: "s1").edits == [draft.id: "words 1"])
+        #expect(back.rowsInput([], scope: "s\(DraftEdits.maxKept)").edits == [draft.id: "words \(DraftEdits.maxKept)"])
+    }
+
+    /// Send settles your edit only once it is in the chat for good: a refused or taken-back Send leaves the card live
+    /// again, and it must still hold your words.
+    @Test func anEditIsForgottenOnceItsSendIsInTheChat() throws {
+        let suite = "hq.tests.draftEdits.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let c = call()
+        let draft = try #require(DraftCards.draft(c))
+        let edits = DraftEdits(defaults: defaults)
+        edits.set("Friday at 3?", scope: "t", draft: draft)
+        let send = DraftCards.sendMessage(draft, body: "Friday at 3?")
+        func kept() -> Bool { edits.rowsInput([], scope: "t").edits == [draft.id: "Friday at 3?"] }
+        edits.forgetSent([bot(c)], scope: "t")
+        #expect(kept(), "not sent yet (or taken back from the queue)")
+        var pending = you(send)
+        pending.isPending = true
+        edits.forgetSent([bot(c), pending], scope: "t")
+        #expect(kept(), "not acknowledged: it may still be refused")
+        var marked = you(send)
+        marked.error = "Delivery unconfirmed"
+        edits.forgetSent([bot(c), marked], scope: "t")
+        #expect(kept())
+        edits.forgetSent([bot(c), you(DraftCards.skipMessage(draft))], scope: "t")
+        #expect(kept(), "Don't Send keeps it")
+        // The same words drafted again are a new card: an earlier Send doesn't settle its edit.
+        let again = ChatMessage(id: "m3", role: .assistant, parts: [.tool(c)], timestamp: nil, rowId: 3)
+        edits.forgetSent([bot(c), you(send), again], scope: "t")
+        #expect(kept())
+        edits.forgetSent([bot(c), you(send)], scope: "other")
+        #expect(kept(), "another chat's Send")
+        edits.forgetSent([bot(c), you(send)], scope: "t")
+        #expect(edits.rowsInput([], scope: "t").edits.isEmpty)
+        #expect(DraftEdits(defaults: defaults).rowsInput([], scope: "t").edits.isEmpty)
     }
 }

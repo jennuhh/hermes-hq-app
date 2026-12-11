@@ -25,13 +25,33 @@ final class MemoMicControl: UIControl {
     var onDisc = false {
         didSet {
             guard onDisc != oldValue else { return }
-            glyph.image = UIImage(systemName: "mic", withConfiguration: onDisc ? ComposerGlassButton.discConfiguration
-                                                                            : UIImage.SymbolConfiguration(pointSize: MacIdiom.half(20), weight: .regular))
+            glyph.image = micImage
             disc.isHidden = !onDisc || contentHidden
             applyPressed()
             PointerEffects.outlineDidLayout(self)
         }
     }
+    /// [compact-composer] On Mac Compact, the mic wears a quiet circular disc inside the Grok pill.
+    var compactBoxDisc = false {
+        didSet {
+            guard compactBoxDisc != oldValue else { return }
+            updateBoxDisc()
+            setNeedsLayout()
+        }
+    }
+    /// [portal] In the desktop's card the glyph is the desktop's size (`PortalComposer.micShare`).
+    var portalGlyph = false { didSet { if portalGlyph != oldValue { glyph.image = micImage } } }
+    private var micImage: UIImage? {
+        let size = MacIdiom.half(20) * (portalGlyph ? PortalComposer.micShare : 1)
+        return UIImage(systemName: "mic", withConfiguration: onDisc ? ComposerGlassButton.discConfiguration
+                                                                 : UIImage.SymbolConfiguration(pointSize: size, weight: .regular))
+    }
+    private let boxDisc: UIView = {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.isHidden = true
+        return view
+    }()
     private let disc: ComposerGlassDisc = {
         let view = ComposerGlassDisc()
         view.isHidden = true
@@ -45,6 +65,7 @@ final class MemoMicControl: UIControl {
         didSet {
             glyph.alpha = contentHidden ? 0 : 1
             disc.isHidden = !onDisc || contentHidden
+            boxDisc.isHidden = !compactBoxDisc || onDisc || contentHidden
             if contentHidden { pressedCircle.alpha = 0 } else { applyPressed() }
             PointerEffects.outlineDidLayout(self)
         }
@@ -55,9 +76,14 @@ final class MemoMicControl: UIControl {
         pressedCircle.backgroundColor = ChatPalette.fill3
         pressedCircle.isUserInteractionEnabled = false
         pressedCircle.alpha = 0
+        addSubview(boxDisc)
         addSubview(disc)
         addSubview(pressedCircle)
-        glyph.image = UIImage(systemName: "mic", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(20), weight: .regular))
+        updateBoxDisc()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: MemoMicControl, _) in
+            view.updateBoxDisc()
+        }
+        glyph.image = micImage
         glyph.tintColor = ChatPalette.composerGlyph
         glyph.contentMode = .center
         glyph.isUserInteractionEnabled = false
@@ -89,6 +115,9 @@ final class MemoMicControl: UIControl {
         super.layoutSubviews()
         pressedCircle.frame = bounds.insetBy(dx: dp(4), dy: dp(4))
         pressedCircle.layer.cornerRadius = pressedCircle.bounds.width / 2
+        let macDisc = MacMessageBox.circle
+        boxDisc.frame = CGRect(x: (bounds.width - macDisc) / 2, y: (bounds.height - macDisc) / 2, width: macDisc, height: macDisc)
+        boxDisc.layer.cornerRadius = macDisc / 2
         disc.bounds = CGRect(origin: .zero, size: pressedCircle.frame.size)   // (the press scales it: no frame)
         disc.center = CGPoint(x: pressedCircle.frame.midX, y: pressedCircle.frame.midY)
         glyph.frame = bounds
@@ -107,6 +136,11 @@ final class MemoMicControl: UIControl {
             accessibilityHint = DeviceWord.isMac ? "Click and hold to dictate, release to send. Or click to dictate hands-free."
                                                  : "Hold to dictate, let go to send. Or tap to dictate hands-free."
         }
+    }
+
+    private func updateBoxDisc() {
+        boxDisc.isHidden = !compactBoxDisc || onDisc || contentHidden
+        boxDisc.backgroundColor = ChatPalette.fill3
     }
 
     private func applyPressed() {

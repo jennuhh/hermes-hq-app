@@ -53,6 +53,12 @@ nonisolated struct ModelPanelState: Sendable, Equatable {
     var favorites: [Row]
     var recents: [Row]
     var offline: Bool
+    /// Explicit override when known from `ModelPrefs` (true even before the catalog loads); nil falls back to `favorites`.
+    var isCurrentFavorite: Bool? = nil
+    /// Whether Hermes-specific model settings (Fast, Approvals, YOLO) are shown in the panel. False on OpenClaw.
+    var showsSettings: Bool = true
+
+    var currentIsFavorite: Bool { isCurrentFavorite ?? favorites.contains(where: \.current) }
 }
 
 /// One provider's models in the Switch Model menu.
@@ -98,8 +104,7 @@ nonisolated enum ModelPanelModel {
     /// so a model is starred where it is picked. With nothing starred yet it is the section's only row, and says where
     /// every other model is starred.
     static func starRow(name: String, favorite: Bool, noFavorites: Bool) -> (title: String, subtitle: String?, image: String) {
-        favorite ? ("Remove \(name) from Favorites", nil, "star.slash")
-            : ("Add \(name) to Favorites", noFavorites ? "Or star any model in Search All Models" : nil, "star")
+        favorite ? ("Remove from Favorites", nil, "star.slash") : ("Add to Favorites", nil, "star")
     }
 
     /// What a thinking level means, under the ring.
@@ -174,7 +179,8 @@ nonisolated enum ModelPanelModel {
                                    : (efforts.contains(ModelNames.defaultReasoningEffort) ? ModelNames.defaultReasoningEffort : efforts.first ?? ""),
                                fastSupported: input.fastSupported, fastOn: input.fastOn,
                                approvalMode: input.approvalMode, yolo: input.yolo,
-                               favorites: favorites, recents: recents, offline: input.offline)
+                               favorites: favorites, recents: recents, offline: input.offline,
+                               isCurrentFavorite: input.isCurrentFavorite)
     }
 }
 
@@ -355,7 +361,7 @@ extension ModelPanelModel {
         }
         let opus = choice("claude-opus-5-5[1m]", "Opus 5.5", "anthropic", "Anthropic")
         let input = ModelMenuInput(current: opus, recents: [choice("gemini-3-pro", "Gemini 3 Pro", "gemini", "Google")],
-                                   favorites: [opus, choice("gpt-5.5", "GPT-5.5", "openai-codex", "OpenAI Codex"),
+                                   favorites: [opus, choice("gpt-5.5", "GPT 5.5", "openai-codex", "OpenAI Codex"),
                                                choice("grok-5", "Grok 5", "xai", "xAI"),
                                                choice("claude-sonnet-5", "Sonnet 5", "anthropic", "Anthropic")],
                                    reasoningLevels: ModelNames.reasoningEfforts, reasoningCurrent: "high", canTurnOff: true,

@@ -91,9 +91,17 @@ A product's id: `"p-" +` first 8 hex of SHA-256 over `title\nstore\nurl` (each t
   "ship_to": {"name": "…", "address": "…"},    // optional
   "pay_with": "Visa ending 4242",    // optional, ≤ 60: as the checkout page names it; never a full number
   "arrives": "Fri, Nov 20",          // optional, ≤ 60
-  "note": "…"                        // optional, ≤ 160 (a code that was applied, a return window)
+  "note": "…",                       // optional, ≤ 160 (a code that was applied, a return window)
+  "approve_url": "https://app.link.com/activity/approve/lsrq_…"   // optional (0.9.98): see below
 }
 ```
+
+`approve_url` (add-on 0.9.98): the page where the person approves this payment at a payment service (a Stripe Link
+spend request). The app keeps it only when it is a public https link (the guard every card link passes) with no
+spaces, ≤ 2048 characters, on link.com or paypal.com; otherwise the card keeps a plain Pay (the bot writes the link
+while it reads store pages, so the app's payment button never opens another host). The button then reads **Approve in
+Link** or **Approve in PayPal** (VoiceOver: "Approve $140.39 in Link"); a tap sends Pay's answer
+(§2.3, Approve's words), then opens the page (the service's app when it is installed). It is not part of the order id.
 
 Answer at once: `{"order": "waiting", "id": "o-xxxxxxxx", "note": WAITING_NOTE}`. The bot ends its reply with one
 short line and stops. It must not press the store's final button until the answer arrives.
@@ -112,14 +120,17 @@ total needs a new card; never call it for something the person did not ask to bu
 | Notify Me (out of stock) | `[Hermes HQ shopping p-…: watch stock]` ↵ `Tell me when this is back in stock: <title>[ (<options>)] at <store>.` ↵ `<url>` ↵ `Set up a scheduled job that checks every 6 hours (use your price watch job if you have one) and tells me only when it is available.` | Notify me: `<title>` |
 | Notify Me of a Price Drop | `[Hermes HQ shopping p-…: watch price]` ↵ `Tell me when the price of this drops below <price>: <title> at <store>.` ↵ `<url>` ↵ same job sentence, "only when it drops". | Notify me of a price drop: `<title>` |
 | Pay | `[Hermes HQ order o-…: pay]` ↵ `Place this order now: <store>, total <total>. Pay exactly this total. If the total on the page is different now, stop and show me a new order card.` | Pay `<total>` |
+| Approve (an order with `approve_url`) | `[Hermes HQ order o-…: pay]` ↵ `Approve this order in Link: <store>, total <total>. I'm approving it in Link now. Once it says approved, place the order at exactly this total.` | Approve in Link · `<total>` |
 | Cancel | `[Hermes HQ order o-…: cancel]` ↵ `Don't place this order. Nothing should be charged.` | Cancel order |
 | a follow-up | its text | its text |
 
 The card's state is read back from the transcript (as `DraftCards.answers` does), so it is the same after a relaunch
 and on another device: an order card is **waiting** until a later user message opens with its `[Hermes HQ order
-<id>: pay|cancel]`, then **approved** ("You approved $140.39") or **cancelled** ("Cancelled. Nothing was charged.").
+<id>: pay|cancel]`, then **approved** ("You approved $140.39"; "Sent to Link for approval" for an order with `approve_url`, kept only for a Link or PayPal page) or **cancelled** ("Cancelled. Nothing was charged.").
 An older waiting order card with a newer `order_card` call after it in the chat is **replaced** ("A newer order
-replaced this one"), with no buttons. A product's Buy / Notify Me that was sent shows as a quiet "Asked to buy" /
+replaced this one"), with no buttons. A bare Link approval address in a reply
+(`https://app.link.com/activity/approve/…`) reads as "Approve in Link": a chip alone on its paragraph, the linked words
+inside a sentence or a list (Copy keeps the address). A product's Buy / Notify Me that was sent shows as a quiet "Asked to buy" /
 "Watching" line on its page, read back the same way.
 
 ## 3. App

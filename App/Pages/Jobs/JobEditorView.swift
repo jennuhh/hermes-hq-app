@@ -48,6 +48,7 @@ struct JobEditorView: View {
                     scheduleSection
                     deliverySections.id("job.editor.deliver")
                     if model.showsModelRow { modelSection }
+                    if model.isOpenClaw { openClawOptionsSection }
                 }
                 if !model.isEdit { runNowSection.id("job.editor.end") }
             }
@@ -75,6 +76,54 @@ struct JobEditorView: View {
     }
 
     private var offersBlueprints: Bool { !model.isEdit && !model.blueprints.isEmpty }
+
+    @ViewBuilder private var openClawOptionsSection: some View {
+        if model.isOpenClawReadOnly {
+            Section {
+                Label("Admin scope (`operator.admin`) is required to save OpenClaw cron changes.", systemImage: "lock.shield")
+                    .font(Font.hq(.footnote))
+                    .foregroundStyle(Color.hqOrange)
+            }
+            .jobCard(cardGutter)
+        }
+        Section {
+            Picker("Session Target", selection: $model.form.ocSessionTarget) {
+                Text("Isolated").tag("isolated")
+                Text("Main Session").tag("main")
+                Text("Current").tag("current")
+            }
+            Picker("Wake Mode", selection: $model.form.ocWakeMode) {
+                Text("Now").tag("now")
+                Text("Next Heartbeat").tag("next-heartbeat")
+            }
+            TextField("Timezone (IANA, e.g. America/Chicago)", text: $model.form.ocScheduleTz)
+                .font(Font.hq(.body))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            if model.form.ocSessionTarget != "main" {
+                Picker("Thinking", selection: $model.form.ocThinking) {
+                    Text("Default").tag("")
+                    Text("Off").tag("off")
+                    Text("Low").tag("low")
+                    Text("Medium").tag("medium")
+                    Text("High").tag("high")
+                }
+                TextField("Timeout seconds (optional)", text: $model.form.ocTimeoutSeconds)
+                    .keyboardType(.numberPad)
+            }
+            TextField("Delivery Target / Peer (optional)", text: $model.form.ocDeliveryTo)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            TextField("Delivery Thread ID (optional)", text: $model.form.ocDeliveryThreadId)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Toggle("Best-effort delivery", isOn: $model.form.ocDeliveryBestEffort)
+            Toggle("Delete job after run", isOn: $model.form.ocDeleteAfterRun)
+        } header: {
+            HQSectionLabel { Text("OpenClaw Options") }
+        }
+        .jobCard(cardGutter)
+    }
 
     /// The first section's header carries `job.editor.top` (UI tests scroll back to it).
     private enum Top { case bot, templates, prompt }
@@ -112,7 +161,7 @@ struct JobEditorView: View {
         Section {
             VStack(alignment: .leading, spacing: dp(4)) {
                 Label("Couldn’t save the job", systemImage: "exclamationmark.triangle.fill")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                 Text(failure)
                     .font(Font.hq(.subheadline))
                     .fixedSize(horizontal: false, vertical: true)
@@ -144,7 +193,7 @@ struct JobEditorView: View {
                         .padding(dp(4))
                     // The largest sizes: one line that shrinks, never a name broken mid-word.
                     Text(bot.name)
-                        .font(Font.hq(.caption).weight(chosen && !DeviceWord.isMac ? .semibold : .regular))   // [type] Mac: the tile's ring shows the choice
+                        .font(Font.hq(.caption, weight: chosen && !DeviceWord.isMac ? .semibold : .regular))   // [type] Mac: the tile's ring shows the choice
                         // On the glass the names are in full ink, the chosen one too (the grey read 3:1 over
                         // the blur, the tint on the chosen tile's tinted glass 2.2:1 in the dark).
                         .foregroundStyle(Theme.isDesktop ? (chosen ? Color.hqTintText : Color.hqLabel2) : Color.hqLabel)
@@ -648,7 +697,7 @@ struct JobEditorView: View {
             if optional {
                 Spacer(minLength: 8)
                 // On the glass in full ink, regular against the semibold title (label 3 read under 2:1 over the blur).
-                Text("Optional").textCase(nil).fontWeight(.regular)
+                Text("Optional").textCase(nil).hqWeight(.regular)
                     .foregroundStyle(onGlass ? Color(uiColor: HQPalette.glassInk2) : Color.hqLabel3)
             }
         }
@@ -796,7 +845,7 @@ struct JobChip: View {
         let shape = RoundedRectangle(cornerRadius: desk ? DesktopRows.radius : chipH / 2, style: .continuous)
         Button(action: action) {
             Text(title)
-                .font(Font.hq(.subheadline).weight(selected && !DeviceWord.isMac ? .semibold : .medium))   // [type] Mac: the fill shows the choice
+                .font(Font.hq(.subheadline, weight: selected && !DeviceWord.isMac ? .semibold : .medium))   // [type] Mac: the fill shows the choice
                 .foregroundStyle(selected && !desk ? Color.hqOnTint : Color.hqLabel)
                 .lineLimit(1)
                 .fixedSize()
@@ -840,12 +889,12 @@ struct JobTemplateCard: View {
                 Image(systemName: symbol)
                     .font(Font.hqSystem(size: tile * 0.52, weight: .semibold))
                     // The tint's text ink: the plain tint on its 14 % square read 2.4:1 over the dark glass.
-                    .foregroundStyle(selected ? Color.hqOnTint : Color.hqTintText)
+                    .foregroundStyle(selected ? Color.hqOnTintFill : Color.hqTintText)
                     .frame(width: tile, height: tile)
                     .background(RoundedRectangle(cornerRadius: desk ? DesktopRows.radius : tile * 0.27, style: .continuous)
-                        .fill(selected ? Color.hqTint : Color.hqTint.opacity(0.12)))
+                        .fill(selected ? Color.hqTintFill : Color.hqTintFill.opacity(0.12)))
                 Text(title)
-                    .font(Font.hq(.subheadline).weight(.medium))
+                    .font(Font.hq(.subheadline, weight: .medium))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(stacked ? 3 : 2)
                     .multilineTextAlignment(.leading)
@@ -920,11 +969,11 @@ struct JobWeekdayPicker: View {
                                 .padding(.horizontal, wide ? dp(4) : 0)
                         }
                     }
-                    .font(Font.hq(.subheadline).weight(.semibold))
-                    .foregroundStyle(on && !desk ? Color.hqOnTint : (on ? Color.hqLabel : Color.hqLabel2))
+                    .font(Font.hq(.subheadline, weight: .semibold))
+                    .foregroundStyle(on && !desk ? Color.hqOnTintFill : (on ? Color.hqLabel : Color.hqLabel2))
                     .frame(width: wide ? nil : side, height: side)
                     .frame(minWidth: side)
-                    .background(shape.fill(on ? (desk ? Color(uiColor: HQPalette.cellPressed) : Color.hqTint) : (desk ? Color.clear : Color.hqFill3)))
+                    .background(shape.fill(on ? (desk ? Color(uiColor: HQPalette.cellPressed) : Color.hqTintFill) : (desk ? Color.clear : Color.hqFill3)))
                     .overlay(shape.strokeBorder(desk ? (on ? Color.hqLabel3 : Color.hqStroke) : Color.clear, lineWidth: HQShape.hairline))
                     .frame(minWidth: wide ? 44 : nil, maxWidth: .infinity, minHeight: dp(44))
                     .contentShape(Rectangle())

@@ -98,7 +98,7 @@ struct ProviderAccountsSection: View {
                     Text("Accounts")
                     if pooled {
                         Text("Auto-Switch")
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .textCase(nil)
                             .tracking(0)
                             .foregroundStyle(Color.hqTint)
@@ -140,7 +140,7 @@ struct ProviderAccountsSection: View {
                         .foregroundStyle(Color.hqLabel)
                     if account.inherited {
                         Text("Inherited")
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .foregroundStyle(Color.hqLabel2)
                             .padding(.horizontal, dp(6))
                             .padding(.vertical, dp(2))
@@ -347,14 +347,14 @@ private struct ProviderAccountRow: View {
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1)
                     Text(item.kindBadge)
-                        .font(Font.hq(.caption2).weight(.medium))
+                        .font(Font.hq(.caption2, weight: .medium))
                         .foregroundStyle(Color.hqLabel2)
                         .padding(.horizontal, dp(6))
                         .padding(.vertical, dp(2))
                         .background(Capsule().fill(Color.hqFill3))
                     if showActiveBadge && item.isPrimary {
                         Text("Active")
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .foregroundStyle(Color(uiColor: .systemGreen))
                             .padding(.horizontal, dp(6))
                             .padding(.vertical, dp(2))
@@ -606,7 +606,7 @@ private struct AddProviderAccountView: View {
                     HStack(spacing: dp(8)) {
                         Image(systemName: "apple.terminal")
                         Text("Sign In in Terminal")
-                            .fontWeight(.semibold)
+                            .hqWeight(.semibold)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, dp(6))
@@ -619,7 +619,7 @@ private struct AddProviderAccountView: View {
         } footer: {
             HQSectionFooter {
                 Text(onOpenTerminal != nil
-                     ? "Opens Hermes HQ’s Terminal and runs the sign-in flow automatically. When you finish and close Terminal, the new account appears here right away."
+                     ? "Opens HQ’s Terminal and runs the sign-in flow automatically. When you finish and close Terminal, the new account appears here right away."
                      : "Run this command on \(HostWord.phrase), complete the browser sign-in, then pull to refresh.")
             }
         }
@@ -642,7 +642,7 @@ private struct AddProviderAccountView: View {
             HQSectionLabel { Text("\(providerName) API Key") }
         } footer: {
             HQSectionFooter {
-                Text("Saved directly in \(providerName)’s rotation on \(HostWord.phrase), never stored in Hermes HQ.")
+                Text("Saved directly in \(providerName)’s rotation on \(HostWord.phrase), never stored in HQ.")
             }
         }
 
@@ -653,7 +653,7 @@ private struct AddProviderAccountView: View {
                 HStack(spacing: dp(8)) {
                     if saving { ProgressView().controlSize(.small) }
                     Text(saving ? "Adding Key…" : "Add API Key")
-                        .fontWeight(.semibold)
+                        .hqWeight(.semibold)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, dp(6))
@@ -748,7 +748,7 @@ private struct OAuthPKCESignInView: View {
                             UIApplication.shared.open(url)
                         } label: {
                             Label("Open Sign-In Page in Browser", systemImage: "safari")
-                                .fontWeight(.semibold)
+                                .hqWeight(.semibold)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, dp(6))
                         }
@@ -761,7 +761,7 @@ private struct OAuthPKCESignInView: View {
                                 .foregroundStyle(Color.hqLabel2)
                             Spacer()
                             Text(userCode)
-                                .font(Font.hq(.body).monospaced())
+                                .font(Font.hqMono(.body))
                                 .foregroundStyle(Color.hqLabel)
                         }
                         .hqRowPadding(4)
@@ -774,7 +774,7 @@ private struct OAuthPKCESignInView: View {
                     TextField("Paste callback URL or code", text: $code)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .font(Font.hq(.body).monospaced())
+                        .font(Font.hqMono(.body))
                         .accessibilityIdentifier("pkce-signin.code")
                     Button {
                         submitCode(session)
@@ -782,7 +782,7 @@ private struct OAuthPKCESignInView: View {
                         HStack(spacing: dp(8)) {
                             if submitting { ProgressView().controlSize(.small) }
                             Text(submitting ? "Completing Sign-In…" : "Complete Sign-In")
-                                .fontWeight(.semibold)
+                                .hqWeight(.semibold)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, dp(6))

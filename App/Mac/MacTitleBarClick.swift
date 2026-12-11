@@ -17,6 +17,7 @@ final class MacTitleBarClick: NSObject, UIGestureRecognizerDelegate {
     static let gap: CGFloat = MacIdiom.pt(54)
 
     static func install(on window: UIWindow) {
+        guard !(window.gestureRecognizers ?? []).contains(where: { $0.name == "hq.mac.titleBarDoubleClick" }) else { return }
         let click = UITapGestureRecognizer(target: shared, action: #selector(doubleClicked(_:)))
         click.numberOfTapsRequired = 2
         click.cancelsTouchesInView = false
@@ -36,7 +37,11 @@ final class MacTitleBarClick: NSObject, UIGestureRecognizerDelegate {
         guard let window = gestureRecognizer.view as? UIWindow else { return false }
         // The strip AppKit answers itself would zoom twice (zoom, then back): leave it to AppKit.
         let point = touch.location(in: window)
-        return point.y >= Self.titleStrip(window) && Self.isWindowTop(touch.view, at: point, in: window)
+        let strip = Self.titleStrip(window)
+        // [perf] Reject clicks below the top chrome band immediately before walking the superview chain.
+        let upperLimit = max(strip + Self.gap, MacGlassShell.topBarHeight + dp(12)) + dp(120)
+        guard point.y >= strip, point.y <= upperLimit else { return false }
+        return Self.isWindowTop(touch.view, at: point, in: window)
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -100,14 +105,10 @@ final class MacTitleBarClick: NSObject, UIGestureRecognizerDelegate {
     /// The AppKit window showing `window`: the one listing it among its UIWindows, else the key window (the first
     /// click of the double-click made it key).
     private static func nsWindow(for window: UIWindow) -> NSObject? {
+        if let cached = MacGlassShell.nsWindow(for: window) { return cached }
         guard let type: AnyObject = NSClassFromString("NSApplication"),
               let app = type.perform(NSSelectorFromString("sharedApplication"))?.takeUnretainedValue() as? NSObject
         else { return nil }
-        let windows = app.value(forKey: "windows") as? [NSObject] ?? []
-        let uiWindows = NSSelectorFromString("uiWindows")
-        if let host = windows.first(where: {
-            $0.responds(to: uiWindows) && (($0.value(forKey: "uiWindows") as? [UIWindow])?.contains { $0 === window } ?? false)
-        }) { return host }
         return app.value(forKey: "keyWindow") as? NSObject
     }
 }

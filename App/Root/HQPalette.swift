@@ -28,6 +28,21 @@ nonisolated enum HQPalette {
         #endif
         return page.resolvedColor(with: traits)
     }
+    /// [portal] A list standing beside the chat on the Mac (Sessions, Bots): `panePage`, and in Portal the desktop's
+    /// panel, its sidebar surface under the panel grain (`PortalChrome.paintsPanel`; `PortalGrainView(.panel)` goes
+    /// behind the rows). `listPanelRows` is the list's own background over it: clear there, so the grain shows.
+    static let listPanel = UIColor { @Sendable traits in
+        let dark = traits.userInterfaceStyle == .dark
+        guard ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self], { PortalChrome.paintsPanel($0.state) }) else {
+            return panePage.resolvedColor(with: traits)
+        }
+        let share = HQAccessibility.reduceTransparency ? 1 : PortalChrome.panelShare(dark: dark)
+        return ChatPalette.sidebar.resolvedColor(with: traits).withAlphaComponent(share)
+    }
+    static let listPanelRows = UIColor { @Sendable traits in
+        ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self], { PortalChrome.paintsPanel($0.state) })
+            ? .clear : panePage.resolvedColor(with: traits)
+    }
     /// Grouped / inspector pane surface inside the Mac floating glass canvas: a subtle translucent tint over
     /// `macCanvas` when window transparency is active, instead of an opaque grey block; `HQPalette.groupedPage` elsewhere.
     static let paneGroupedPage = UIColor { @Sendable traits in
@@ -45,6 +60,10 @@ nonisolated enum HQPalette {
     static let iconTile = ThemedColor.make(\.iconTile)
     static let label3 = ThemedColor.make(\.label3)
     static let tint = ThemedColor.make(\.tint)
+    /// [portal] The accent as a fill and the ink on it (`ThemeTokens.tintFill`): a switch that is on, a primary
+    /// button, a picked segment, a selection's ring. `tint` and `onTint` everywhere but Portal dark.
+    static let tintFill = ThemedColor.make(\.tintFill)
+    static let onTintFill = ThemedColor.make(\.onTintFill)
     /// [message-colour] The Mac's chosen row: the tint, or the message colour picked on Chat Bubbles.
     static let chosenRow = ThemedColor.make(\.chosenRow)
     /// Tint as small text (times on unread rows).
@@ -55,8 +74,25 @@ nonisolated enum HQPalette {
     /// Hermes / Desktop Look chrome surface shared by top navigation bars and the docked bottom bar:
     /// crisp bright card glass in light mode (over softly tinted grouped pages) and lifted `elevated` in dark mode.
     static let barSurface = UIColor { @Sendable traits in
+        #if targetEnvironment(macCatalyst)
+        // [mac-polish-1209] Owner, choice A: on the default skins the Desktop bar is the chat canvas's own
+        // colour (22 dark, white light; `MacGlassShell.canvasBaseColor`), so the header band is not a second, bluer
+        // grey. It was the skin's `page`, darker and bluer (15,17,21 over the 22 canvas in dark). Named skins keep theirs.
+        if ThemeResolver.neutralStrokes,
+           ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self], { $0.state.desktopLook && $0.isDefaultSkin }) {
+            return MacGlassShell.canvasBaseColor.resolvedColor(with: traits)
+        }
+        #else
+        // [portal] On the iPhone and iPad in Portal the bars are the desktop app's window canvas, the ground its rail
+        // and title band stand on (`ThemeResolver.portalCanvas`: #0D0D1B in dark, #F2F2F2 in light, measured on its
+        // native window). The look's `elevated` there is the desktop's floating menu (#202033), a slate grey no bar
+        // of the desktop's is drawn in.
         let dark = traits.userInterfaceStyle == .dark
-        return (dark ? ChatPalette.elevated : HQPalette.card).resolvedColor(with: traits)
+        if ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self], { $0.state.isPortalDesktop }) {
+            return ThemeResolver.portalCanvas(dark: dark).uiColor
+        }
+        #endif
+        return (traits.userInterfaceStyle == .dark ? ChatPalette.elevated : HQPalette.card).resolvedColor(with: traits)
     }
     static let separator = ThemedColor.make(\.separator)
     #if targetEnvironment(macCatalyst)
@@ -80,9 +116,51 @@ nonisolated enum HQPalette {
     /// Orange text (needs you) and the needs-you badge.
     static let orange = ThemedColor.make(\.orange)
     static let red = ThemedColor.make(\.red)
+    static let green = ThemedColor.make(\.green)
     static let muted = ThemedColor.make(\.muted)
     /// [desktoplook] Outlines in the Desktop Look (the separator colour otherwise).
     static let stroke = ThemedColor.make(\.strokeSecondary)
+    /// [design-system] Interactive control surfaces (resting, hover, active) and semantic soft washes.
+    static let control = ThemedColor.make(\.control)
+    static let controlHover = ThemedColor.make(\.controlHover)
+    static let controlActive = ThemedColor.make(\.controlActive)
+    static let accentSoft = ThemedColor.make(\.accentSoft)
+    static let successSoft = ThemedColor.make(\.successSoft)
+    static let warningSoft = ThemedColor.make(\.warningSoft)
+    static let dangerSoft = ThemedColor.make(\.dangerSoft)
+    /// [portal] The line round a secondary button and round a text or search field: the look's outline, and in
+    /// Portal the desktop's own two, shares of the ink (`PortalChrome.controlStroke`, `fieldStroke`).
+    static let controlStroke = portalLine { PortalChrome.controlStroke(dark: $0) }
+    static let fieldStroke = portalLine { PortalChrome.fieldStroke(dark: $0) }
+    private static func portalLine(_ share: @escaping @Sendable (Bool) -> CGFloat) -> UIColor {
+        UIColor { @Sendable traits in
+            let portal = traits.accessibilityContrast != .high && !HQAccessibility.overrides.contrast
+                && ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) { PortalChrome.drawsControls($0.state) }
+            guard portal else { return stroke.resolvedColor(with: traits) }
+            return label.resolvedColor(with: traits).withAlphaComponent(share(traits.userInterfaceStyle == .dark))
+        }
+    }
+    /// [portal] The line round a grouped card (a list section's outline, a settings group's box): the look's
+    /// outline, and none in Portal, whose cards are their fill alone (`PortalChrome.plainCards`). High Contrast and
+    /// iOS Increase Contrast keep the outline.
+    static let groupStroke = UIColor { @Sendable traits in
+        let plain = traits.accessibilityContrast != .high && !HQAccessibility.overrides.contrast
+            && ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) { PortalChrome.plainCards($0.state) }
+        return plain ? .clear : stroke.resolvedColor(with: traits)
+    }
+    /// A picked card's ring and tick (`ThemeTokens.selectionRing`). [portal] Portal's brand ring is 2.1:1 on its dark
+    /// card, so iOS Increase Contrast puts the readable accent back here, as High Contrast does in the token.
+    static let selectionRing: UIColor = {
+        let ring = ThemedColor.make(\.selectionRing)
+        return UIColor { @Sendable traits in
+            let strong = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+            return (strong ? tintText : ring).resolvedColor(with: traits)
+        }
+    }()
+    /// [portal] A row's line under its title and a section's name (`ThemeTokens.detail`, `section`): label 2
+    /// everywhere but Portal.
+    static let detail = ThemedColor.make(\.detail)
+    static let section = ThemedColor.make(\.section)
     /// [desktoplook] Text or a glyph on the tint.
     static let onTint = ThemedColor.make(\.onTint)
     /// [desktoplook] The page behind grouped lists (More, Settings, forms, sheets): use it wherever
@@ -205,6 +283,12 @@ enum ListBarAppearance {
         let grouped = objc_getAssociatedObject(item, &groupedBarKey) != nil
         // [desktoplook] The look's frost, no hairline (App/Theme/ThemeChrome.swift). Over the page at rest it reads as
         // the page; rows scrolled under it blur.
+        // [openclaw-look] The Chats tab on an OpenClaw gateway in the look: the mockup's clear bar and large title.
+        if OCLookBar.tabActive(item) {
+            OCLookBar.applyTabBar(to: item)
+            dropLookTitle(item)
+            return
+        }
         if Theme.isDesktop {
             let rest = ThemeChrome.solidBar(solid: true), scrolled = ThemeChrome.solidBar(solid: true)   // pinned: see `pinTitle`
             #if !targetEnvironment(macCatalyst)
@@ -222,8 +306,10 @@ enum ListBarAppearance {
                 }
             }
             #else
+            // [mac-polish-1209] Owner, choice A: the neutral pane divider grey for the bar's rule.
+            let hairline: UIColor = ThemeResolver.neutralStrokes ? HQPalette.paneLine : ChatPalette.strokeSecondary
             for bar in [rest, scrolled] {
-                DesktopFrost.barAppearance(bar, color: HQPalette.barSurface, hairline: ChatPalette.strokeSecondary)
+                DesktopFrost.barAppearance(bar, color: HQPalette.barSurface, hairline: hairline)
             }
             #endif
             // [mac] Stress test 2026-10-28 #57: the right pane's bars are the look's frost (`ThemeChrome.apply`) and the
@@ -334,6 +420,9 @@ enum ListBarAppearance {
         for appearance in appearances {
             appearance.titleTextAttributes[.font] = MacType.pageTitle   // [mac] Stress test 2026-10-28 #52
             appearance.largeTitleTextAttributes[.font] = MacType.pageTitle
+            let kern = ThemeChrome.titleAttributes(MacType.pageTitle)[.kern]   // [portal] the display face's tracking
+            appearance.titleTextAttributes[.kern] = kern
+            appearance.largeTitleTextAttributes[.kern] = kern
             // [Mac UI check 2026-11-13] The label colour, as `MacPlaceTitle`'s titles (the look's own ink).
             appearance.titleTextAttributes[.foregroundColor] = HQPalette.label
             appearance.largeTitleTextAttributes[.foregroundColor] = HQPalette.label
@@ -416,7 +505,7 @@ private final class EdgeHostScrollView: UIScrollView {
     #else
     /// [desktop-hard-edge] Owner 2026-11-15 on 1023: "You missed the background to the pills at the top." In the Desktop
     /// Look the system's hard edge ended at the bar's foot whatever its reach said, leaving Sessions' chips and Tasks'
-    /// pills over sharp rows. In the look the band is ours, as the Mac chat's `barBlur`: a frost from the top down the
+    /// pills over sharp rows. In the look the band is ours: a frost from the top down the
     /// whole header (the bar and the strip under it), cut off straight with a hairline, once rows are under it.
     private let desktopBand = UIVisualEffectView(effect: DesktopFrost.blur())
     /// [tinted-top-band] Owner 2026-11-22 (a recording of Sessions on a dark skin): the band came in as a neutral grey
@@ -446,7 +535,7 @@ private final class EdgeHostScrollView: UIScrollView {
             desktopVeil.backgroundColor = HQPalette.barSurface
         } else {
             if desktopBand.effect == nil { desktopBand.effect = DesktopFrost.blur() }
-            desktopVeil.backgroundColor = DesktopFrost.tint(HQPalette.barSurface, alpha: DesktopFrost.barTintAlpha)
+            desktopVeil.backgroundColor = DesktopFrost.barVeil(HQPalette.barSurface, alpha: DesktopFrost.barTintAlpha)   // [portal] as the bars'
         }
         desktopLine.backgroundColor = ChatPalette.strokeSecondary
     }
@@ -539,6 +628,10 @@ private final class EdgeHostScrollView: UIScrollView {
         #if targetEnvironment(macCatalyst)
         let hidden = scrolledUnder <= 0
         #else
+        if page == nil { page = sequence(first: self as UIResponder, next: \.next).first { $0 is UIViewController } as? UIViewController }
+        // [openclaw-look] The OpenClaw Chats tab in the look has no band at rest (chats.png): the look's band comes
+        // only once rows are under the bar and the pills, as the iOS look's edge does.
+        let restsBare = scrolledUnder <= 0 && (page.map { OCLookBar.tabActive($0.navigationItem) } ?? false)
         let desktop = Theme.isDesktop
         let hidden = scrolledUnder <= 0 || desktop   // [desktop-hard-edge] the look's band is `desktopBand`
         let bandFrame = CGRect(x: frame.minX, y: frame.minY, width: bounds.width, height: headerBottom)
@@ -552,7 +645,7 @@ private final class EdgeHostScrollView: UIScrollView {
         desktopLine.backgroundColor = ChatPalette.strokeSecondary
         // Keep the top bar's frosted chrome surface and bottom hairline visible at rest as well as while scrolling
         // so the top navigation bar mirrors the docked bottom bar instead of blending into the page.
-        let hideBand = !desktop
+        let hideBand = !desktop || restsBare
         if desktopBand.isHidden != hideBand {
             desktopBand.isHidden = hideBand
         }
@@ -638,7 +731,17 @@ extension Color {
     static var hqLabel2: Color { themed(\.label2) }
     static var hqLabel3: Color { themed(\.label3) }
     static var hqTint: Color { themed(\.tint) }
+    /// [portal] `HQPalette.tintFill` and the ink on it.
+    static var hqTintFill: Color { themed(\.tintFill) }
+    static var hqOnTintFill: Color { themed(\.onTintFill) }
+    /// A picked card's ring and tick (`ThemeTokens.selectionRing`): `hqTintText` everywhere but Portal.
+    static var hqSelectionRing: Color { Theme.touch(); return Color(uiColor: HQPalette.selectionRing) }
     static var hqTintText: Color { themed(\.tintText) }
+    /// [portal] `HQPalette.detail` and `section`: `hqLabel2` everywhere but Portal.
+    static var hqDetail: Color { themed(\.detail) }
+    static var hqSection: Color { themed(\.section) }
+    /// [portal] `HQPalette.groupStroke`: `hqStroke` everywhere but Portal.
+    static var hqGroupStroke: Color { Theme.touch(); return Color(uiColor: HQPalette.groupStroke) }
     static var hqTabSelected: Color { themed(\.tabSelected) }
     static var hqTabIdle: Color { themed(\.tabIdle) }
     static var hqFill3: Color { themed(\.fill3) }
@@ -649,6 +752,13 @@ extension Color {
     static var hqMuted: Color { themed(\.muted) }
     static var hqGroupedCard: Color { themed(\.groupedCard) }
     static var hqStroke: Color { themed(\.strokeSecondary) }
+    static var hqControl: Color { themed(\.control) }
+    static var hqControlHover: Color { themed(\.controlHover) }
+    static var hqControlActive: Color { themed(\.controlActive) }
+    static var hqAccentSoft: Color { themed(\.accentSoft) }
+    static var hqSuccessSoft: Color { themed(\.successSoft) }
+    static var hqWarningSoft: Color { themed(\.warningSoft) }
+    static var hqDangerSoft: Color { themed(\.dangerSoft) }
     static var hqOnTint: Color { themed(\.onTint) }
     /// The chat's bubbles (Theme › Bubble Corners previews them).
     static var hqMeBubble: Color { themed(\.meBubble) }
@@ -751,8 +861,15 @@ private struct GroupedPageModifier: ViewModifier {
 
 private struct HQInkSwitchStyle: ToggleStyle {
     let color: Color?
+    /// [portal] The desktop app's own switch, drawn by the Mac form's (`MacSwitch`): the iPhone and iPad have no
+    /// other way to a 36 × 20 track, iOS's switch takes a colour and nothing else.
+    var portal = false
+    @Environment(\.colorSchemeContrast) private var contrast
     @ViewBuilder func makeBody(configuration: Configuration) -> some View {
-        if let color {
+        // Not under the system's Increase Contrast: iOS's own switch has the outline and marks that asks for.
+        if portal, contrast != .increased {
+            MacSwitchStyle().makeBody(configuration: configuration)
+        } else if let color {
             Toggle(configuration)
                 .toggleStyle(.switch)
                 .tint(color)
@@ -768,7 +885,7 @@ extension View {
     /// controls keep the accent). Always keeps one modifier type so switching between skins with and without
     /// `inkSwitch` never changes a `List`'s structural identity.
     func hqInkSwitches() -> some View {
-        toggleStyle(HQInkSwitchStyle(color: Theme.inkSwitch.map { Color(uiColor: $0) }))
+        toggleStyle(HQInkSwitchStyle(color: Theme.inkSwitch.map { Color(uiColor: $0) }, portal: PortalChrome.drawsControls(ThemeTable.current.state)))
     }
 }
 

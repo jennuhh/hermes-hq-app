@@ -109,7 +109,7 @@ enum HQSectionHeaderStyle {
     static var top: CGFloat { dp(HQSpace.s20) }
     static var bottom: CGFloat { dp(HQSpace.s6) }
     /// The Native look's name: Subheadline semibold (the Mac's section header token there).
-    static var titleFont: Font { DeviceWord.isMac ? MacType.sectionHeaderFont : Font.hq(.subheadline).weight(.semibold) }
+    static var titleFont: Font { DeviceWord.isMac ? MacType.sectionHeaderFont : Font.hq(.subheadline, weight: .semibold) }
     static var countFont: Font { Font.hq(.subheadline) }
 
     // MARK: UIKit
@@ -127,7 +127,7 @@ enum HQSectionHeaderStyle {
         content.textProperties.transform = .none
         content.textProperties.adjustsFontForContentSizeCategory = true
         if Theme.isDesktop, let text {   // [desktoplook2] the desktop's label
-            content.attributedText = NSAttributedString(string: text.uppercased(), attributes: DesktopLayout.labelAttributes())
+            content.attributedText = NSAttributedString(string: DesktopLayout.labelText(text), attributes: DesktopLayout.labelAttributes())
         }
         return content
     }

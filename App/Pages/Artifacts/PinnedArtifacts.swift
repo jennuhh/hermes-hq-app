@@ -44,12 +44,12 @@ struct PinCardView: View {
     }
 
     var body: some View {
-        let desktop = Theme.isDesktop
-        let radius = HQShape.radius(14, .card)
+        let radius = EditorialCard.Tier.card.radius
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         VStack(spacing: 0) {
             // The picture lies over a flexible area and is cut to it: a filled image never sizes the card.
             Rectangle()
-                .fill(picture.flatMap { fills ? nil : PinPictures.edgeColor($0) }.map { Color(uiColor: $0) } ?? Color.hqFill3)
+                .fill(picture.flatMap { fills ? nil : PinPictures.edgeColor($0) }.map { Color(uiColor: $0) } ?? Color(uiColor: EditorialCard.wellFill))
                 .overlay {
                     if let picture {
                         if fills {
@@ -60,25 +60,27 @@ struct PinCardView: View {
                     } else if busy {
                         ProgressView()
                     } else {
-                        Image(systemName: failed ? Self.goneGlyph(pin) : Self.glyph(pin)).hqSymbolFont(30, weight: .light, cap: 44)
-                            .foregroundStyle(Color.hqLabel3)
+                        EditorialIconWell(symbol: failed ? Self.goneGlyph(pin) : Self.glyph(pin),
+                                          color: failed ? HQPalette.label3 : HQPalette.tint,
+                                          side: HQFont.scaled(44), weight: .regular)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay { if let working { TileChangingVeil(words: working) } }
                 .clipped()
-            .overlay(alignment: .bottom) { Rectangle().fill(Color.hqStroke).frame(height: HQShape.line(0.5)) }
+            .overlay(alignment: .bottom) { Rectangle().fill(Color(uiColor: EditorialCard.wellEdge)).frame(height: HQShape.hairline) }
             .overlay(alignment: .topTrailing) { TileHealthMark(health: health).padding(dp(8)) }
             HStack(spacing: dp(8)) {
                 // At the accessibility sizes the name has the row (the picture above says what it is).
                 if !typeSize.isAccessibilitySize {
                     // Mac polish #46: a picture that's gone wears the broken mark here too, in grey, not the blue photo.
-                    Image(systemName: failed ? Self.goneGlyph(pin) : pin.isPage ? "safari" : Self.glyph(pin))
-                        .hqSymbolFont(15, cap: 22).foregroundStyle(failed ? Color.hqLabel3 : Color.hqTint)
+                    EditorialIconWell(symbol: failed ? Self.goneGlyph(pin) : pin.isPage ? "safari" : Self.glyph(pin),
+                                      color: failed ? HQPalette.label3 : HQPalette.tint,
+                                      side: HQFont.scaled(26), weight: .medium)
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(pin.name)
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1).truncationMode(.middle)
                     Text(subtitle)
@@ -96,17 +98,10 @@ struct PinCardView: View {
             .padding(.vertical, typeSize.isAccessibilitySize ? dp(10) : dp(7))
             .fixedSize(horizontal: false, vertical: true)
         }
-        .background(Color(uiColor: ProjectPageHeader.fill))
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .overlay { PinHoverFill(hover: hover, shape: RoundedRectangle(cornerRadius: radius, style: .continuous)) }
-        .overlay {
-            if desktop {
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline)
-            }
-        }
-        .overlay { if ringed { TileChangedRing().clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous)) } }
-        .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .hqEditorialCard(.card)
+        .overlay { PinHoverFill(hover: hover, shape: shape) }
+        .overlay { if ringed { TileChangedRing().clipShape(shape) } }
+        .contentShape(shape)
     }
 }
 
@@ -173,6 +168,8 @@ struct PinTileView: View {
     var editing = false
     /// [live-tiles] The tile's page running live (its picture stays under it until the page has drawn).
     var live: WKWebView? = nil
+    /// [mac-tiles] How much the live page is grown, as its picture is (`ArtifactsViewController.tileZoom`).
+    var liveZoom: CGFloat = 1
     /// [tiles-v2] True when this tile wants to run live but is temporarily static because the 8-live-tile cap is full.
     var liveCapped = false
     /// [mac] The pointer is over it (`PinHover`).
@@ -187,9 +184,8 @@ struct PinTileView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tilted = false
 
-    /// [tile-soft] Owner 2026-11-17 (another app's home page: "I like the art direction"): a tile is a soft card with
-    /// big round corners (it was 18), as the kit's Soft look draws its page.
-    static var radius: CGFloat { HQShape.radius(26, .card) }
+    /// [editorial-cards] Shared dashboard tile radius (`EditorialCard.Tier.tile`, 22 pt on Native, aligned with `ProjectCard.radius`).
+    static var radius: CGFloat { EditorialCard.Tier.tile.radius }
 
     /// The handle's box in the tile's bottom-right corner (the page starts a resize from a touch inside it).
     static let handleBox: CGFloat = MacIdiom.pt(44)
@@ -206,7 +202,7 @@ struct PinTileView: View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         VStack(spacing: dp(6)) {
             Rectangle()
-                .fill(picture.flatMap { fills ? nil : PinPictures.edgeColor($0) }.map { Color(uiColor: $0) } ?? Color(uiColor: ProjectPageHeader.fill))
+                .fill(picture.flatMap { fills ? nil : PinPictures.edgeColor($0) }.map { Color(uiColor: $0) } ?? Color(uiColor: EditorialCard.surface))
                 .overlay {
                     if let picture {
                         if fills {
@@ -217,12 +213,13 @@ struct PinTileView: View {
                     } else if busy {
                         ProgressView()
                     } else {
-                        VStack(spacing: dp(8)) {
-                            Image(systemName: failed ? PinCardView.goneGlyph(pin) : PinCardView.glyph(pin)).hqSymbolFont(26, weight: .light, cap: 40)
-                                .foregroundStyle(failed ? Color.hqLabel3 : Color.hqTint)
+                        VStack(spacing: dp(10)) {
+                            EditorialIconWell(symbol: failed ? PinCardView.goneGlyph(pin) : PinCardView.glyph(pin),
+                                              color: failed ? HQPalette.label3 : HQPalette.tint,
+                                              side: HQFont.scaled(44), weight: .medium)
                             if !showsName && (failed || !pin.isPage && pin.kind != .image) {
                                 Text(pin.name)
-                                    .font(Font(Self.nameFont as CTFont).weight(.medium))
+                                    .font(Font.hqWeighted(Self.nameFont, .semibold))
                                     .foregroundStyle(Color.hqLabel)
                                     .multilineTextAlignment(.center)
                                     .lineLimit(3).truncationMode(.middle)
@@ -232,14 +229,13 @@ struct PinTileView: View {
                     }
                 }
                 .overlay {
-                    if let live, !editing { LiveTileHost(web: live) }   // [live-tiles]
+                    if let live, !editing { LiveTileHost(web: live, zoom: liveZoom) }   // [live-tiles]
                 }
                 .overlay { if let working { TileChangingVeil(words: working) } }   // [tiles]
                 .overlay { if ringed { TileChangedRing() } }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipShape(shape)
+                .hqEditorialTileFrame(radius: radius)
                 .overlay { PinHoverFill(hover: hover, shape: shape) }
-                .overlay { if Theme.isDesktop { shape.strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline) } }
                 .overlay(alignment: .topLeading) {
                     if editing, let unpin {
                         Button(action: unpin) {
@@ -420,8 +416,8 @@ final class PinPictures {
     private var diskAsked: Set<String> = []
     /// The theme + shape keys each pin's page was asked in this run.
     private var keysAsked: [String: Set<String>] = [:]
-    /// Each pin's newest page picture in any shape: it stands in (fitted) while a new size's picture draws.
-    private var latest: [String: UIImage] = [:]
+    /// Each pin's newest page picture and its visual theme: another shape may stand in, never another theme.
+    private var latest: [String: (themeKey: String, image: UIImage)] = [:]
     /// A pin's picture landed (its id).
     var onUpdate: ((String) -> Void)?
 
@@ -459,7 +455,7 @@ final class PinPictures {
             if !thumbs.pageIsCurrent(account, key, generation: generation) {
                 thumbs.keepPage(hit, account, key, generation: generation, askedAt: .distantPast)
             }
-            latest[pin.id] = hit
+            latest[pin.id] = (themeKey, hit)
             return hit
         }
         let kept = thumbs.page(account, key)
@@ -478,7 +474,7 @@ final class PinPictures {
                 switch result {
                 case .image(let image):
                     self.thumbs.keepPage(image, self.account, key, generation: generation, askedAt: askedAt)
-                    self.latest[pin.id] = image
+                    self.latest[pin.id] = (themeKey, image)
                     self.onUpdate?(pin.id)
                 case .failed:
                     // Not drawable at this generation: a page that fails isn't asked again at once.
@@ -489,11 +485,10 @@ final class PinPictures {
                 }
             }
         }
-        // The last picture stays up while a newer one draws.
-        if let kept { latest[pin.id] = kept }
-        let oppTraits = Self.oppositeTraits(traits)
-        let oppKey = pageKey(pin, themeKey: HTMLPageSheet.themeKey(oppTraits), shape: shape)
-        return kept ?? thumbs.page(account, oppKey) ?? latest[pin.id]
+        // Keep stale content or another size only in the requested visual theme. A light picture here can outlive
+        // a mode change while draws queue, then appear again whenever a capped live view gives way to its picture.
+        if let kept { latest[pin.id] = (themeKey, kept) }
+        return kept ?? shown(pin, traits: traits)
     }
 
     private static func oppositeTraits(_ traits: UITraitCollection) -> UITraitCollection {
@@ -541,8 +536,11 @@ final class PinPictures {
         }
     }
 
-    /// [tiles] The picture the tile shows now (the last one drawn), if any.
-    func shown(_ pin: ArtifactPin) -> UIImage? { latest[pin.id] }
+    /// The last picture drawn in this theme (it may be another size).
+    func shown(_ pin: ArtifactPin, traits: UITraitCollection) -> UIImage? {
+        guard let last = latest[pin.id], last.themeKey == HTMLPageSheet.themeKey(traits) else { return nil }
+        return last.image
+    }
 
     /// Pages whose head was asked for this run (`readHead`).
     private var headsAsked: Set<String> = []
@@ -588,14 +586,28 @@ final class PinPictures {
 
     /// Draw the pins' pages again (pull to refresh, or their chat was read again): a bot rewrites its page in place.
     /// `drawnBefore`: only pages last drawn before then (one drawn since the chat was listed is already fresh).
-    func redraw(_ pins: [ArtifactPin], drawnBefore: Date = .distantFuture) {
+    /// True when a page was queued to draw again.
+    @discardableResult
+    func redraw(_ pins: [ArtifactPin], drawnBefore: Date = .distantFuture) -> Bool {
+        var bumped: Set<MediaContext> = []
         for pin in pins {
             if pin.kind == .image { previews.clearFailure(pin.record.id) }
-            guard pin.isPage, !(keysAsked[pin.id] ?? []).contains(where: { thumbs.pageDrawnSince(account, $0, drawnBefore) })
-            else { continue }
+            guard pin.isPage, !drawnRecently(pin, since: drawnBefore) else { continue }
             // A new generation for the pin's chat: the next ask draws it again (an open card in that chat redraws too).
-            PageSnapshots.noteTurnEnded(context(pin))
+            let ctx = context(pin)
+            if bumped.insert(ctx).inserted { PageSnapshots.noteTurnEnded(ctx) }
         }
+        return !bumped.isEmpty
+    }
+
+    /// A page picture asked for at or after `since` (any shape or look). Never drawn counts as not recent.
+    func drawnRecently(_ pin: ArtifactPin, since: Date) -> Bool {
+        (keysAsked[pin.id] ?? []).contains { thumbs.pageDrawnSince(account, $0, since) }
+    }
+
+    /// Drawn within the last `seconds` (the kept file is still the one that picture was made from).
+    func drawnRecently(_ pin: ArtifactPin, within seconds: TimeInterval) -> Bool {
+        drawnRecently(pin, since: Date().addingTimeInterval(-seconds))
     }
 
     private func pageKey(_ pin: ArtifactPin, themeKey: String, shape: PageSnapshots.Shape) -> String {

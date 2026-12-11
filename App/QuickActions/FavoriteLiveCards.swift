@@ -21,7 +21,7 @@ struct FavoriteSectionHeaderView: View {
             HQSectionTitle(title.isEmpty ? "Section" : title, count: collapsed && itemCount > 0 ? itemCount : nil)
             Spacer(minLength: 8)
             Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                .font(Font.hq(.caption).weight(.semibold))
+                .font(Font.hq(.caption, weight: .semibold))
                 .foregroundStyle(Color.hqLabel3)
                 .accessibilityHidden(true)
         }
@@ -60,7 +60,7 @@ struct QuickTileMiniFace: View {
                         .offset(x: dp(6), y: -4)
                 } else if let feedback {
                     Image(systemName: feedback.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                        .font(Font.hq(.caption2).weight(.bold))
+                        .font(Font.hq(.caption2, weight: .bold))
                         .foregroundStyle(feedback.ok ? Color.hqGreen : Color.hqRed)
                         .background(Circle().fill(Color(uiColor: HQPalette.card)))
                         .offset(x: dp(5), y: -4)
@@ -70,7 +70,7 @@ struct QuickTileMiniFace: View {
                 }
             }
             Text(name.isEmpty ? " " : name)
-                .font(Font.hq(.caption).weight(.semibold))
+                .font(Font.hq(.caption, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
@@ -103,7 +103,7 @@ struct TileBadgePill: View {
                 .background(Circle().fill(Color.hqFill3))
         } else if let text = badge.text, !text.isEmpty {
             Text(text)
-                .font(Font.hq(.caption2).weight(.bold))
+                .font(Font.hq(.caption2, weight: .bold))
                 .monospacedDigit()
                 .foregroundStyle(.white)
                 .padding(.horizontal, dp(6))
@@ -127,11 +127,11 @@ private struct LiveCardHeader<Trailing: View>: View {
     var body: some View {
         HStack(spacing: dp(8)) {
             Image(systemName: symbol)
-                .font(Font.hq(.footnote).weight(.semibold))
+                .font(Font.hq(.footnote, weight: .semibold))
                 .foregroundStyle(tint)
                 .accessibilityHidden(true)
             Text(title)
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(1)
             if let detail, !detail.isEmpty {
@@ -213,7 +213,7 @@ struct FavoriteTasksCard: View {
                     HStack(spacing: dp(6)) {
                         if !model.isGatewayOnline {
                             Text("Cached")
-                                .font(Font.hq(.caption2).weight(.medium))
+                                .font(Font.hq(.caption2, weight: .medium))
                                 .foregroundStyle(Color.hqLabel2)
                                 .padding(.horizontal, dp(6))
                                 .padding(.vertical, dp(2))
@@ -221,7 +221,7 @@ struct FavoriteTasksCard: View {
                         }
                         if frame.total > 0 {
                             Text("\(frame.total)")
-                                .font(Font.hq(.caption).weight(.semibold))
+                                .font(Font.hq(.caption, weight: .semibold))
                                 .monospacedDigit()
                                 .foregroundStyle(frame.waiting > 0 ? Color.hqOrange : Color.hqLabel2)
                                 .padding(.horizontal, dp(8))
@@ -263,7 +263,7 @@ struct FavoriteTasksCard: View {
                     let headline = TasksWidgetLayout.headline(frame, view: title)
                     HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                         Text("\(headline.number)")
-                            .font(Font.hq(.title2).weight(.bold))
+                            .font(Font.hq(.title2, weight: .bold))
                             .monospacedDigit()
                             .foregroundStyle(headline.waiting ? Color.hqOrange : Color.hqLabel)
                         Text(headline.waiting ? "waiting" : "open")
@@ -332,7 +332,7 @@ struct FavoriteTasksCard: View {
                 HStack(spacing: dp(6)) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(row.title)
-                            .font(Font.hq(compact ? .caption : .footnote).weight(.semibold))
+                            .font(Font.hq(compact ? .caption : .footnote, weight: .semibold))
                             .foregroundStyle(row.done ? Color.hqLabel2 : Color.hqLabel)
                             .strikethrough(row.done, color: Color.hqLabel3)
                             .lineLimit(1)
@@ -375,7 +375,7 @@ struct FavoriteGoalCard: View {
                     GoalRing(fraction: goal.fraction, color: goal.color, size: HQFont.scaled(size == .small ? 32 : 38), quiet: goal.greyRing)
                     VStack(alignment: .leading, spacing: dp(2)) {
                         Text(tile.name.isEmpty ? goal.title : tile.name)
-                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .font(Font.hq(.subheadline, weight: .semibold))
                             .foregroundStyle(goal.quiet ? Color.hqLabel2 : Color.hqLabel)
                             .lineLimit(size == .small ? 2 : 1)
                         HStack(spacing: dp(4)) {
@@ -385,7 +385,7 @@ struct FavoriteGoalCard: View {
                                 .lineLimit(1)
                             if let pace = goal.pace {
                                 Text("· \(pace.words)")
-                                    .font(Font.hq(.caption).weight(.medium))
+                                    .font(Font.hq(.caption, weight: .medium))
                                     .foregroundStyle(pace.tone.ink)
                                     .lineLimit(1)
                             }
@@ -481,7 +481,7 @@ struct FavoriteNeedsYouCard: View {
             ) {
                 if !items.isEmpty {
                     Text("\(items.count)")
-                        .font(Font.hq(.caption).weight(.semibold))
+                        .font(Font.hq(.caption, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(urgentCount > 0 ? Color.hqOrange : Color.hqLabel2)
                         .padding(.horizontal, dp(8))
@@ -489,7 +489,7 @@ struct FavoriteNeedsYouCard: View {
                         .background(Capsule().fill(urgentCount > 0 ? Color.hqOrange.opacity(0.12) : Color.hqFill3))
                 } else if let subs = model.activeSubagents, subs > 0 {
                     Text("\(subs) active")
-                        .font(Font.hq(.caption2).weight(.semibold))
+                        .font(Font.hq(.caption2, weight: .semibold))
                         .foregroundStyle(Color.hqTintText)
                 }
             }
@@ -525,7 +525,7 @@ struct FavoriteNeedsYouCard: View {
                                     .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
                             } else {
                                 Image(systemName: item.symbol)
-                                    .font(Font.hq(.footnote).weight(.semibold))
+                                    .font(Font.hq(.footnote, weight: .semibold))
                                     .foregroundStyle(item.urgent ? Color.hqRed : Color.hqTint)
                                     .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
                             }
@@ -533,7 +533,7 @@ struct FavoriteNeedsYouCard: View {
                                 HStack(spacing: dp(4)) {
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(item.title)
-                                            .font(Font.hq(.footnote).weight(.semibold))
+                                            .font(Font.hq(.footnote, weight: .semibold))
                                             .foregroundStyle(Color.hqLabel)
                                             .lineLimit(1)
                                         Text(item.detail)
@@ -550,7 +550,7 @@ struct FavoriteNeedsYouCard: View {
                             if case .jobAttention(let key) = item.kind, let onRetryJob, size != .small {
                                 Button { onRetryJob(key, item.title) } label: {
                                     Text("Retry")
-                                        .font(Font.hq(.caption2).weight(.semibold))
+                                        .font(Font.hq(.caption2, weight: .semibold))
                                         .foregroundStyle(Color.hqTintText)
                                         .padding(.horizontal, dp(8))
                                         .padding(.vertical, dp(4))
@@ -559,7 +559,7 @@ struct FavoriteNeedsYouCard: View {
                                 .buttonStyle(.plain)
                             } else {
                                 Image(systemName: "chevron.right")
-                                    .font(Font.hq(.caption2).weight(.semibold))
+                                    .font(Font.hq(.caption2, weight: .semibold))
                                     .foregroundStyle(Color.hqLabel3)
                                     .accessibilityHidden(true)
                             }
@@ -663,10 +663,10 @@ struct FavoriteBotCard: View {
         Button(action: action) {
             HStack(spacing: dp(4)) {
                 Image(systemName: symbol)
-                    .font(Font.hq(.caption2).weight(.semibold))
+                    .font(Font.hq(.caption2, weight: .semibold))
                     .foregroundStyle(tint)
                 Text(title)
-                    .font(Font.hq(.caption).weight(.semibold))
+                    .font(Font.hq(.caption, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
             }
@@ -769,7 +769,7 @@ struct FavoriteChatSessionCard: View {
                     .frame(width: HQFont.scaled(28), height: HQFont.scaled(28))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(botLabel)
-                        .font(Font.hq(.caption).weight(.semibold))
+                        .font(Font.hq(.caption, weight: .semibold))
                         .foregroundStyle(Color.hqLabel2)
                         .lineLimit(1)
                     if let branch = session?.branch, !branch.isEmpty {
@@ -846,7 +846,7 @@ struct FavoriteJobCard: View {
             }
             let compactLines = (size.isWideSpan && size.rowSpan == 1) ? 1 : 2
             Text(statusText)
-                .font(Font.hq(.footnote).weight(.medium))
+                .font(Font.hq(.footnote, weight: .medium))
                 .foregroundStyle(failed ? Color.hqRed : Color.hqLabel)
                 .lineLimit(compactLines)
             Text(scheduleLine)
@@ -857,7 +857,7 @@ struct FavoriteJobCard: View {
             if !dimmed {
                 Button { onRunNow(jobKey, title) } label: {
                     Label(running ? "Running…" : "Run Now", systemImage: "play.fill")
-                        .font(Font.hq(.caption).weight(.semibold))
+                        .font(Font.hq(.caption, weight: .semibold))
                         .foregroundStyle(Color.hqTintText)
                         .padding(.horizontal, dp(10))
                         .padding(.vertical, dp(6))
@@ -907,7 +907,7 @@ struct FavoriteJobCard: View {
                                 .frame(width: dp(7), height: dp(7))
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(entry.title)
-                                    .font(Font.hq(.footnote).weight(.semibold))
+                                    .font(Font.hq(.footnote, weight: .semibold))
                                     .foregroundStyle(Color.hqLabel)
                                     .lineLimit(1)
                                 Text(subtitle)
@@ -919,7 +919,7 @@ struct FavoriteJobCard: View {
                             if (entry.failed || entry.overdue) && !entry.running && size != .small && !dimmed {
                                 Button { onRunNow(entry.job.key, entry.title) } label: {
                                     Text("Retry")
-                                        .font(Font.hq(.caption2).weight(.semibold))
+                                        .font(Font.hq(.caption2, weight: .semibold))
                                         .foregroundStyle(Color.hqTintText)
                                         .padding(.horizontal, dp(8))
                                         .padding(.vertical, dp(4))
@@ -968,7 +968,7 @@ struct FavoriteKanbanCard: View {
                             let count = snap.counts[col] ?? 0
                             if count > 0 {
                                 Text("\(KanbanModel.label(col)) \(count)")
-                                    .font(Font.hq(.caption2).weight(.semibold))
+                                    .font(Font.hq(.caption2, weight: .semibold))
                                     .monospacedDigit()
                                     .foregroundStyle(col == "blocked" ? Color.hqOrange : Color.hqLabel2)
                                     .padding(.horizontal, dp(8))
@@ -1043,11 +1043,11 @@ struct FavoriteGatewayStatusCard: View {
                 HStack(spacing: dp(6)) {
                     if degraded && size != .small {
                         Text("\(downCount) down")
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .foregroundStyle(Color.hqOrange)
                     } else if !online && status != nil {
                         Text("Offline")
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .foregroundStyle(Color.hqRed)
                     }
                     Circle().fill(statusDot).frame(width: dp(9), height: dp(9))
@@ -1057,7 +1057,7 @@ struct FavoriteGatewayStatusCard: View {
             if let status {
                 HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                     Text(degraded ? "Degraded" : status.gatewayWords)
-                        .font(Font.hq(.title3).weight(.semibold))
+                        .font(Font.hq(.title3, weight: .semibold))
                         .foregroundStyle(degraded ? Color.hqOrange : Color.hqLabel)
                         .lineLimit(1)
                     if size != .small {
@@ -1122,7 +1122,7 @@ struct FavoriteGatewayStatusCard: View {
     private func statChip(label: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(value)
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(Color.hqLabel)
             Text(label)
@@ -1149,7 +1149,7 @@ struct FavoriteUsageCard: View {
         VStack(alignment: .leading, spacing: dp(8)) {
             LiveCardHeader(symbol: "chart.bar.fill", tint: Color.hqTint, title: title) {
                 Text("\(days)d")
-                    .font(Font.hq(.caption2).weight(.semibold))
+                    .font(Font.hq(.caption2, weight: .semibold))
                     .foregroundStyle(Color.hqLabel2)
                     .padding(.horizontal, dp(6))
                     .padding(.vertical, dp(2))
@@ -1161,7 +1161,7 @@ struct FavoriteUsageCard: View {
                 HStack(alignment: .firstTextBaseline, spacing: size == .small ? dp(10) : dp(14)) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(UsageFormat.compact(report.tokens))
-                            .font(Font.hq(.title3).weight(.bold))
+                            .font(Font.hq(.title3, weight: .bold))
                             .monospacedDigit()
                             .foregroundStyle(Color.hqLabel)
                             .lineLimit(1)
@@ -1173,7 +1173,7 @@ struct FavoriteUsageCard: View {
                     if hasCost, let cost = report.cost {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(UsageFormat.cost(cost))
-                                .font(Font.hq(.subheadline).weight(.semibold))
+                                .font(Font.hq(.subheadline, weight: .semibold))
                                 .monospacedDigit()
                                 .foregroundStyle(Color.hqLabel)
                                 .lineLimit(1)
@@ -1186,7 +1186,7 @@ struct FavoriteUsageCard: View {
                     if (!hasCost || size != .small), let sessions = report.sessions, sessions > 0 {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(UsageFormat.compact(sessions))
-                                .font(Font.hq(.subheadline).weight(.semibold))
+                                .font(Font.hq(.subheadline, weight: .semibold))
                                 .monospacedDigit()
                                 .foregroundStyle(Color.hqLabel)
                                 .lineLimit(1)
@@ -1250,7 +1250,7 @@ struct FavoriteApprovalsCard: View {
             ) {
                 if !items.isEmpty {
                     Text("\(items.count)")
-                        .font(Font.hq(.caption).weight(.bold))
+                        .font(Font.hq(.caption, weight: .bold))
                         .monospacedDigit()
                         .foregroundStyle(Color.hqOrange)
                         .padding(.horizontal, dp(8))
@@ -1268,7 +1268,7 @@ struct FavoriteApprovalsCard: View {
                         }
                         VStack(alignment: .leading, spacing: 1) {
                             Text(first.title)
-                                .font(Font.hq(.footnote).weight(.semibold))
+                                .font(Font.hq(.footnote, weight: .semibold))
                                 .foregroundStyle(Color.hqLabel)
                                 .lineLimit(size == .small ? 2 : 1)
                             Text(first.detail)
@@ -1284,19 +1284,19 @@ struct FavoriteApprovalsCard: View {
                         HStack(spacing: dp(8)) {
                             Button { model.answerApproval(first.id, choice: .once) } label: {
                                 Label("Allow", systemImage: "checkmark")
-                                    .font(Font.hq(.caption).weight(.semibold))
-                                    .foregroundStyle(Color.hqOnTint)
+                                    .font(Font.hq(.caption, weight: .semibold))
+                                    .foregroundStyle(Color.hqOnTintFill)
                                     .padding(.horizontal, dp(10))
                                     .padding(.vertical, dp(6))
                                     .frame(maxWidth: .infinity)
-                                    .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqTint))
+                                    .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqTintFill))
                             }
                             .buttonStyle(.plain)
                             .disabled(first.answering)
 
                             Button { model.answerApproval(first.id, choice: .deny) } label: {
                                 Text("Deny")
-                                    .font(Font.hq(.caption).weight(.semibold))
+                                    .font(Font.hq(.caption, weight: .semibold))
                                     .foregroundStyle(Color.hqRed)
                                     .padding(.horizontal, dp(10))
                                     .padding(.vertical, dp(6))
@@ -1309,7 +1309,7 @@ struct FavoriteApprovalsCard: View {
                     } else if let profile = first.profile {
                         Button { onOpenBot(profile) } label: {
                             Label("Answer Question", systemImage: "bubble.left.fill")
-                                .font(Font.hq(.caption).weight(.semibold))
+                                .font(Font.hq(.caption, weight: .semibold))
                                 .foregroundStyle(Color.hqTintText)
                                 .padding(.horizontal, dp(10))
                                 .padding(.vertical, dp(6))
@@ -1323,7 +1323,7 @@ struct FavoriteApprovalsCard: View {
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: dp(4)) {
                     Text("No Approvals Waiting")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     Text("Tool permissions and bot questions show here for one-tap answers.")
                         .font(Font.hq(.caption))
@@ -1367,7 +1367,7 @@ struct FavoriteActiveRunsCard: View {
                     HStack(spacing: dp(6)) {
                         ProgressView().controlSize(.mini)
                         Text("\(runs.count)")
-                            .font(Font.hq(.caption).weight(.semibold))
+                            .font(Font.hq(.caption, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(Color.hqTintText)
                     }
@@ -1378,7 +1378,7 @@ struct FavoriteActiveRunsCard: View {
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: dp(4)) {
                     Text("All Quiet")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     Text("Running bots and background helpers stream live here.")
                         .font(Font.hq(.caption))
@@ -1395,7 +1395,7 @@ struct FavoriteActiveRunsCard: View {
                                     .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(run.title)
-                                        .font(Font.hq(.footnote).weight(.semibold))
+                                        .font(Font.hq(.footnote, weight: .semibold))
                                         .foregroundStyle(Color.hqLabel)
                                         .lineLimit(1)
                                     Text(run.detail)
@@ -1406,7 +1406,7 @@ struct FavoriteActiveRunsCard: View {
                                 Spacer(minLength: 2)
                                 if run.isSubagent && size != .small {
                                     Text("Helper")
-                                        .font(Font.hq(.caption2).weight(.medium))
+                                        .font(Font.hq(.caption2, weight: .medium))
                                         .foregroundStyle(Color.hqLabel2)
                                         .padding(.horizontal, dp(6))
                                         .padding(.vertical, dp(2))
@@ -1449,7 +1449,7 @@ struct FavoriteInlineAskCard: View {
                 HeadImage(raw: bot?.head, profile: profile, size: HQFont.scaled(24))
                     .frame(width: HQFont.scaled(24), height: HQFont.scaled(24))
                 Text(title)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
                 if state == nil && size != .small {
@@ -1496,7 +1496,7 @@ struct FavoriteInlineAskCard: View {
                 HStack(spacing: dp(8)) {
                     Button { onOpenChat(profile) } label: {
                         Label("Open Chat", systemImage: "arrow.up.forward")
-                            .font(Font.hq(.caption).weight(.semibold))
+                            .font(Font.hq(.caption, weight: .semibold))
                             .foregroundStyle(Color.hqTintText)
                             .padding(.horizontal, dp(10))
                             .padding(.vertical, dp(6))
@@ -1561,7 +1561,7 @@ struct FavoriteLivePeekCard: View {
             LiveCardHeader(symbol: "display", tint: active.isEmpty ? Color.hqLabel2 : tealTint, title: title) {
                 if !active.isEmpty {
                     Text("Live")
-                        .font(Font.hq(.caption2).weight(.bold))
+                        .font(Font.hq(.caption2, weight: .bold))
                         .foregroundStyle(tealTint)
                         .padding(.horizontal, dp(8))
                         .padding(.vertical, dp(2))
@@ -1580,7 +1580,7 @@ struct FavoriteLivePeekCard: View {
                         .frame(width: HQFont.scaled(24), height: HQFont.scaled(24))
                     VStack(alignment: .leading, spacing: 1) {
                         Text(first.botName)
-                            .font(Font.hq(.footnote).weight(.semibold))
+                            .font(Font.hq(.footnote, weight: .semibold))
                             .foregroundStyle(Color.hqLabel)
                             .lineLimit(1)
                         Text(first.browserLine ?? "Using its screen")
@@ -1593,11 +1593,11 @@ struct FavoriteLivePeekCard: View {
                         if first.usingComputer { onOpenScreen(first.profile) } else { onOpenBrowser(first.profile) }
                     } label: {
                         Text("Watch")
-                            .font(Font.hq(.caption).weight(.semibold))
-                            .foregroundStyle(Color.hqOnTint)
+                            .font(Font.hq(.caption, weight: .semibold))
+                            .foregroundStyle(Color.hqOnTintFill)
                             .padding(.horizontal, dp(10))
                             .padding(.vertical, dp(6))
-                            .background(Capsule().fill(Color.hqTint))
+                            .background(Capsule().fill(Color.hqTintFill))
                     }
                     .buttonStyle(.plain)
                 }
@@ -1608,7 +1608,7 @@ struct FavoriteLivePeekCard: View {
                     HStack(spacing: dp(8)) {
                         Button { onOpenBrowser(lead.id) } label: {
                             Label("Watch Browser", systemImage: "safari.fill")
-                                .font(Font.hq(.caption).weight(.semibold))
+                                .font(Font.hq(.caption, weight: .semibold))
                                 .foregroundStyle(Color.hqLabel)
                                 .padding(.horizontal, dp(10))
                                 .padding(.vertical, dp(6))
@@ -1618,7 +1618,7 @@ struct FavoriteLivePeekCard: View {
                         .buttonStyle(.plain)
                         Button { onOpenScreen(lead.id) } label: {
                             Label("Bot Screen", systemImage: "display")
-                                .font(Font.hq(.caption).weight(.semibold))
+                                .font(Font.hq(.caption, weight: .semibold))
                                 .foregroundStyle(Color.hqLabel)
                                 .padding(.horizontal, dp(10))
                                 .padding(.vertical, dp(6))
@@ -1642,6 +1642,9 @@ struct FavoriteLivePeekCard: View {
 
 // MARK: - 15. Live Proactivity Card
 
+// [proactivity-080] One row layout for every kind of item: icon, title, a "why or when" line, and one named action
+// (Start, Done, Helpful, Open). Tapping a row opens the bot's chat at its newest deck, not the web page. "Not This" is
+// in each row's long-press menu on every tile size. The header turns orange only when something waits on you.
 struct FavoriteProactivityCard: View {
     var tile: QuickTile
     var model: FavoritesLiveModel
@@ -1654,6 +1657,16 @@ struct FavoriteProactivityCard: View {
     var onStartTask: (String, ProactiveDeckCards.Task) -> Void
     var onCheckIn: (String) -> Void
     var onTurnOn: (String) -> Void
+    /// [proactivity-080] Opens the bot's chat at its newest deck. Nil (previews): rows open the Proactivity page.
+    var onOpenChat: ((String) -> Void)? = nil
+    /// [proactivity-080] A short notice after Not This ("Hidden · Fewer like this", maybe with Undo).
+    var onNotice: ((Notice) -> Void)? = nil
+
+    /// [proactivity-080] What the card asks its page to say.
+    struct Notice {
+        var words: String
+        var action: (title: String, run: () -> Void)?
+    }
 
     enum Entry: Identifiable {
         case task(ProactiveDeckCards.Task)
@@ -1667,6 +1680,77 @@ struct FavoriteProactivityCard: View {
             case .loop(let l): "loop:\(l.id)"
             }
         }
+    }
+
+    /// [proactivity-080] A row's one action, named in words (the old lone checkmark meant either Helpful or Done).
+    enum RowAction: Equatable {
+        case start, done, helpful, open
+
+        var title: String {
+            switch self {
+            case .start: "Start"
+            case .done: "Done"
+            case .helpful: "Helpful"
+            case .open: "Open"
+            }
+        }
+    }
+
+    enum RowTone: Equatable { case waiting, info, overdue, quiet }
+
+    /// [proactivity-080] Everything a row draws, worked out once so every kind of item shares one layout.
+    struct RowLook: Equatable {
+        var symbol: String
+        var tone: RowTone
+        var title: String
+        /// Why it is here, or when it is due.
+        var detail: String?
+        var action: RowAction
+    }
+
+    static func look(_ entry: Entry, zone: TimeZone = .current, now: Date = Date()) -> RowLook {
+        switch entry {
+        case .task(let task):
+            let why = task.source ?? task.pitch
+            return RowLook(symbol: ProactiveDeckCards.glyph(for: task.icon), tone: .waiting, title: task.title,
+                           detail: why.isEmpty ? nil : why, action: .start)
+        case .find(let find):
+            return RowLook(symbol: find.symbol, tone: find.urgent ? .waiting : .info, title: find.title,
+                           detail: findDetail(find), action: find.hasDraft ? .open : (find.isSaidInChat ? .helpful : .done))
+        case .loop(let loop):
+            let overdue = loop.isOverdue(now: now)
+            let when = loop.subtitle(now: now, zone: zone)
+            return RowLook(symbol: overdue ? "exclamationmark.circle" : "circle", tone: overdue ? .overdue : .quiet,
+                           title: loop.title, detail: (when?.isEmpty ?? true) ? nil : when, action: .done)
+        }
+    }
+
+    static func findDetail(_ find: ProactivityBeta.Find) -> String {
+        if find.urgent { return "Time-sensitive" }
+        if find.isSaidInChat { return "Sent to chat" }
+        if let why = find.why, !why.isEmpty { return why }
+        if !find.summary.isEmpty { return find.summary }
+        return "Waiting for you"
+    }
+
+    /// [proactivity-080] The usage metric, the same words as the Settings page: "Nudges Today" (against Extra Nudges a
+    /// Day; today's count, which resets at the plugin's local midnight) when finds go to chat, else "Suggestions Today".
+    /// Shown and spoken with the same words.
+    static func usageMetric(_ status: ProactivityBeta.Status) -> (label: String, value: String) {
+        (ProactivityBeta.usageTodayLabel(status), ProactivityBeta.messagesTodayWords(status))
+    }
+
+    /// [proactivity-080] The header's color: orange only while something waits on you.
+    enum HeaderTone: Equatable { case muted, busy, waiting }
+
+    static func headerTone(enabled: Bool, checking: Bool, waiting: Int) -> HeaderTone {
+        guard enabled else { return .muted }
+        if checking { return .busy }
+        return waiting > 0 ? .waiting : .muted
+    }
+
+    static func waitingCount(_ overview: ProactivityBeta.Overview) -> Int {
+        max(overview.status.waiting, overview.pendingTasks.count + overview.waitingFinds.count)
     }
 
     static func visibleLimit(for total: Int, size: QuickTileSize) -> Int {
@@ -1717,7 +1801,7 @@ struct FavoriteProactivityCard: View {
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: dp(4)) {
                     Text("Not Installed")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     Text("Install Proactivity in Settings for morning check-ins and open items.")
                         .font(Font.hq(.caption))
@@ -1728,7 +1812,7 @@ struct FavoriteProactivityCard: View {
                 if size != .small && !dimmed {
                     Button { onOpenSettings(profile) } label: {
                         Label("Set Up Proactivity", systemImage: ProactivityBeta.symbol)
-                            .font(Font.hq(.caption).weight(.semibold))
+                            .font(Font.hq(.caption, weight: .semibold))
                             .foregroundStyle(Color.hqTintText)
                             .padding(.horizontal, dp(10))
                             .padding(.vertical, dp(6))
@@ -1742,7 +1826,7 @@ struct FavoriteProactivityCard: View {
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: dp(4)) {
                     Text(model.isGatewayOnline ? "Couldn’t load" : "Offline")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     Text(model.isGatewayOnline ? message : "Connect to check Proactivity status.")
                         .font(Font.hq(.caption))
@@ -1755,7 +1839,7 @@ struct FavoriteProactivityCard: View {
                 if !overview.status.enabled {
                     offBody(profile: profile, botName: botName, busy: busy)
                 } else if size == .small {
-                    smallReadyBody(overview: overview, busy: busy)
+                    smallReadyBody(overview: overview, profile: profile, busy: busy)
                 } else {
                     expandedReadyBody(overview: overview, profile: profile, busy: busy)
                 }
@@ -1770,20 +1854,23 @@ struct FavoriteProactivityCard: View {
     @ViewBuilder
     private func header(title: String, detail: String?, phase: FavoritesLiveModel.ProactivityPhase, busy: Bool) -> some View {
         let tint: Color = {
-            guard case .ready(let overview) = phase, overview.status.enabled else { return Color.hqLabel2 }
-            if overview.status.checkingInNow || busy { return Color.hqTint }
-            if overview.status.quietHoursActive { return Color.hqLabel2 }
-            return Color.hqOrange
+            guard case .ready(let overview) = phase else { return Color.hqLabel2 }
+            switch Self.headerTone(enabled: overview.status.enabled, checking: overview.status.checkingInNow || busy,
+                                   waiting: Self.waitingCount(overview)) {
+            case .muted: return Color.hqLabel2
+            case .busy: return Color.hqTint
+            case .waiting: return Color.hqOrange
+            }
         }()
 
         LiveCardHeader(symbol: ProactivityBeta.symbol, tint: tint, title: title, detail: detail) {
             if case .ready(let overview) = phase {
                 let status = overview.status
-                let waiting = max(status.waiting, overview.pendingTasks.count + overview.waitingFinds.count)
+                let waiting = Self.waitingCount(overview)
                 HStack(spacing: dp(6)) {
                     if !model.isGatewayOnline {
                         Text("Cached")
-                            .font(Font.hq(.caption2).weight(.medium))
+                            .font(Font.hq(.caption2, weight: .medium))
                             .foregroundStyle(Color.hqLabel2)
                             .padding(.horizontal, dp(6))
                             .padding(.vertical, dp(2))
@@ -1793,22 +1880,23 @@ struct FavoriteProactivityCard: View {
                         ProgressView().controlSize(.mini)
                     } else if !status.enabled {
                         Text("Off")
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .foregroundStyle(Color.hqLabel2)
                             .padding(.horizontal, dp(8))
                             .padding(.vertical, dp(2))
                             .background(Capsule().fill(Color.hqFill3))
                     } else if waiting > 0 && size != .small {
                         Text("\(waiting)")
-                            .font(Font.hq(.caption).weight(.semibold))
+                            .font(Font.hq(.caption, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(Color.hqOrange)
                             .padding(.horizontal, dp(8))
                             .padding(.vertical, dp(2))
                             .background(Capsule().fill(Color.hqOrange.opacity(0.12)))
+                            .accessibilityLabel("\(waiting) waiting")
                     } else if status.openLoops > 0 && size != .small {
                         Text(isNarrow ? "\(status.openLoops)" : "\(status.openLoops) open")
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(Color.hqLabel2)
                             .padding(.horizontal, dp(8))
@@ -1830,7 +1918,7 @@ struct FavoriteProactivityCard: View {
         Spacer(minLength: 0)
         VStack(alignment: .leading, spacing: dp(4)) {
             Text("Proactivity Is Off")
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
             Text("Nothing is read, noted, or sent for \(botName).")
                 .font(Font.hq(.caption))
@@ -1841,12 +1929,12 @@ struct FavoriteProactivityCard: View {
         if size != .small && !dimmed {
             Button { onTurnOn(profile) } label: {
                 Label(busy ? "Turning On…" : "Turn On", systemImage: ProactivityBeta.symbol)
-                    .font(Font.hq(.caption).weight(.semibold))
-                    .foregroundStyle(Color.hqOnTint)
+                    .font(Font.hq(.caption, weight: .semibold))
+                    .foregroundStyle(Color.hqOnTintFill)
                     .padding(.horizontal, dp(10))
                     .padding(.vertical, dp(6))
                     .frame(maxWidth: .infinity)
-                    .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqTint))
+                    .background(RoundedRectangle(cornerRadius: dp(10), style: .continuous).fill(Color.hqTintFill))
             }
             .buttonStyle(.plain)
             .disabled(busy)
@@ -1854,16 +1942,16 @@ struct FavoriteProactivityCard: View {
     }
 
     @ViewBuilder
-    private func smallReadyBody(overview: ProactivityBeta.Overview, busy: Bool) -> some View {
+    private func smallReadyBody(overview: ProactivityBeta.Overview, profile: String, busy: Bool) -> some View {
         let status = overview.status
-        let waiting = max(status.waiting, overview.pendingTasks.count + overview.waitingFinds.count)
+        let waiting = Self.waitingCount(overview)
         let items = Self.entries(from: overview)
         let line = statusLine(status, busy: busy)
 
         if waiting > 0 {
             HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                 Text("\(waiting)")
-                    .font(Font.hq(.title2).weight(.bold))
+                    .font(Font.hq(.title2, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(Color.hqOrange)
                 Text("waiting")
@@ -1873,7 +1961,7 @@ struct FavoriteProactivityCard: View {
         } else if status.openLoops > 0 {
             HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                 Text("\(status.openLoops)")
-                    .font(Font.hq(.title2).weight(.bold))
+                    .font(Font.hq(.title2, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(Color.hqLabel)
                 Text("open")
@@ -1887,17 +1975,24 @@ struct FavoriteProactivityCard: View {
                     .foregroundStyle(status.checkingInNow || busy ? Color.hqTint : Color.hqGreen)
                     .accessibilityHidden(true)
                 Text(status.checkingInNow || busy ? "Checking in…" : "All Caught Up")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
             }
         }
 
+        // The first item: its title opens the chat, and its long-press menu has Not This, as on larger tiles.
         if let first = items.first {
-            Text(entryTitle(first))
-                .font(Font.hq(.caption).weight(.medium))
-                .foregroundStyle(Color.hqLabel)
-                .lineLimit(2)
+            Button { openChat(profile) } label: {
+                Text(Self.look(first).title)
+                    .font(Font.hq(.caption, weight: .medium))
+                    .foregroundStyle(Color.hqLabel)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .modifier(NotThisMenu(enabled: !dimmed) { notThis(first, profile: profile) })
         }
 
         Spacer(minLength: 0)
@@ -1918,6 +2013,7 @@ struct FavoriteProactivityCard: View {
         let checking = status.checkingInNow || busy
         let zone = ProactivityBeta.gatewayZone(status)
         let showsStatStrip = size.rowSpan > 1 && !isNarrow
+        let metric = Self.usageMetric(status)
 
         Text(line.text)
             .font(Font.hq(.caption))
@@ -1925,7 +2021,7 @@ struct FavoriteProactivityCard: View {
             .lineLimit(1)
 
         if showsStatStrip {
-            statStrip(overview: overview)
+            statStrip(overview: overview, metric: metric)
         }
 
         if items.isEmpty {
@@ -1937,7 +2033,7 @@ struct FavoriteProactivityCard: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text(checking ? "Checking in right now" : "All Caught Up")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     Text(emptyDetail(status: status, checking: checking))
                         .font(Font.hq(.caption))
@@ -1963,12 +2059,12 @@ struct FavoriteProactivityCard: View {
                     .foregroundStyle(Color.hqLabel2)
                     .lineLimit(1)
             } else if !showsStatStrip && !status.isObserveOnly {
-                Text("\(ProactivityBeta.messagesTodayWords(status)) today")
+                Text("\(metric.label) · \(metric.value)")
                     .font(Font.hq(.caption2))
                     .foregroundStyle(Color.hqLabel2)
                     .lineLimit(1)
             } else {
-                Text("Last looked \(ProactivityBeta.lastLookedWords(status.lastCheckAt))")
+                Text(ProactivityBeta.chatsScannedWords(status.lastCheckAt))
                     .font(Font.hq(.caption2))
                     .foregroundStyle(Color.hqLabel2)
                     .lineLimit(1)
@@ -1978,9 +2074,9 @@ struct FavoriteProactivityCard: View {
                 Button { onCheckIn(profile) } label: {
                     HStack(spacing: dp(4)) {
                         Image(systemName: ProactivityBeta.symbol)
-                            .font(Font.hq(.caption2).weight(.semibold))
+                            .font(Font.hq(.caption2, weight: .semibold))
                         Text(checking ? "Checking…" : (isNarrow ? "Check In" : "Check In Now"))
-                            .font(Font.hq(.caption).weight(.semibold))
+                            .font(Font.hq(.caption, weight: .semibold))
                             .lineLimit(1)
                     }
                     .foregroundStyle(checking ? Color.hqLabel2 : Color.hqTintText)
@@ -1995,22 +2091,23 @@ struct FavoriteProactivityCard: View {
         }
     }
 
-    private func statStrip(overview: ProactivityBeta.Overview) -> some View {
+    private func statStrip(overview: ProactivityBeta.Overview, metric: (label: String, value: String)) -> some View {
         let status = overview.status
-        let waiting = max(status.waiting, overview.pendingTasks.count + overview.waitingFinds.count)
+        let waiting = Self.waitingCount(overview)
         let open = max(status.openLoops, overview.openLoops.count)
         return HStack(spacing: dp(6)) {
             statPill("\(waiting) waiting", highlighted: waiting > 0)
             statPill("\(open) open", highlighted: false)
             if !status.isObserveOnly {
-                statPill("\(ProactivityBeta.messagesTodayWords(status)) sent", highlighted: false)
+                statPill("\(metric.label) · \(metric.value)", highlighted: false)
+                    .accessibilityLabel("\(metric.label), \(metric.value)")
             }
         }
     }
 
     private func statPill(_ text: String, highlighted: Bool) -> some View {
         Text(text)
-            .font(Font.hq(.caption2).weight(.semibold))
+            .font(Font.hq(.caption2, weight: .semibold))
             .monospacedDigit()
             .foregroundStyle(highlighted ? Color.hqOrange : Color.hqLabel2)
             .padding(.horizontal, dp(8))
@@ -2019,177 +2116,144 @@ struct FavoriteProactivityCard: View {
             .lineLimit(1)
     }
 
+    private func toneColor(_ tone: RowTone) -> Color {
+        switch tone {
+        case .waiting: Color.hqOrange
+        case .info: Color.hqTint
+        case .overdue: Color.hqRed
+        case .quiet: Color.hqLabel3
+        }
+    }
+
+    /// [proactivity-080] The one row: icon, title, why/when line, one action; tap opens the chat; Not This on long press.
     @ViewBuilder
     private func entryRow(_ entry: Entry, profile: String, zone: TimeZone) -> some View {
+        let look = Self.look(entry, zone: zone)
+        let acting = actingKey(entry).map { model.proactivityActingItems.contains($0) } ?? false
+        let color = toneColor(look.tone)
+        HStack(spacing: dp(8)) {
+            RoundedRectangle(cornerRadius: dp(6), style: .continuous)
+                .fill(color.opacity(0.18))
+                .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
+                .overlay {
+                    Image(systemName: look.symbol)
+                        .font(Font.hq(.caption2, weight: .semibold))
+                        .foregroundStyle(color)
+                }
+                .accessibilityHidden(true)
+
+            Button { openChat(profile) } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(look.title)
+                        .font(Font.hq(.footnote, weight: .semibold))
+                        .foregroundStyle(acting ? Color.hqLabel2 : Color.hqLabel)
+                        .strikethrough(acting, color: Color.hqLabel3)
+                        .lineLimit(1)
+                    if let detail = look.detail {
+                        Text(detail)
+                            .font(Font.hq(.caption2))
+                            .foregroundStyle(look.tone == .overdue ? Color.hqRed : Color.hqLabel2)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the chat")
+
+            if !dimmed {
+                Button { run(look.action, entry: entry, profile: profile) } label: {
+                    Text(look.action.title)
+                        .font(Font.hq(.caption2, weight: .semibold))
+                        .foregroundStyle(look.action == .start ? Color.hqOnTintFill : Color.hqTintText)
+                        .padding(.horizontal, dp(10))
+                        .padding(.vertical, dp(4))
+                        .background(Capsule().fill(look.action == .start ? Color.hqTintFill : Color.hqFill3))
+                }
+                .buttonStyle(.plain)
+                .disabled(acting)
+                .accessibilityLabel("\(look.action.title) \(look.title)")
+            }
+        }
+        .modifier(NotThisMenu(enabled: !dimmed) { notThis(entry, profile: profile) })
+    }
+
+    private func actingKey(_ entry: Entry) -> String? {
+        switch entry {
+        case .task: nil
+        case .find(let f): "find:\(f.id)"
+        case .loop(let l): "loop:\(l.id)"
+        }
+    }
+
+    private func openChat(_ profile: String) {
+        if let onOpenChat { onOpenChat(profile) } else { onOpenProactivity(profile) }
+    }
+
+    private func run(_ action: RowAction, entry: Entry, profile: String) {
+        switch (action, entry) {
+        case (.start, .task(let task)): onStartTask(profile, task)
+        case (.done, .loop(let loop)): model.resolveProactiveLoop(loop.id, profile: profile)
+        case (.done, .find(let find)), (.helpful, .find(let find)): model.acceptProactiveFind(find.id, profile: profile)
+        default: onOpenProactivity(profile)
+        }
+    }
+
+    /// [proactivity-080] Not This: an offered task is hidden (Undo for 5 seconds when the plugin can take it back), a
+    /// find dismissed, an open item dropped. A find or open item says it is gone only once the plugin has taken it,
+    /// says so plainly when it did not, and says nothing when the row was already being acted on (nothing was sent).
+    private func notThis(_ entry: Entry, profile: String) {
         switch entry {
         case .task(let task):
-            HStack(spacing: dp(8)) {
-                RoundedRectangle(cornerRadius: dp(6), style: .continuous)
-                    .fill(Color.hqOrange.opacity(0.18))
-                    .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
-                    .overlay {
-                        Image(systemName: ProactiveDeckCards.glyph(for: task.icon))
-                            .font(Font.hq(.caption2).weight(.semibold))
-                            .foregroundStyle(Color.hqOrange)
-                    }
-                    .accessibilityHidden(true)
-
-                Button { onOpenProactivity(profile) } label: {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(task.title)
-                            .font(Font.hq(.footnote).weight(.semibold))
-                            .foregroundStyle(Color.hqLabel)
-                            .lineLimit(1)
-                        Text(task.source ?? task.pitch)
-                            .font(Font.hq(.caption2))
-                            .foregroundStyle(Color.hqLabel2)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+            let canUndo = model.hideProactiveTask(task.id, profile: profile)
+            let model = model, onNotice = onNotice
+            let undo: (title: String, run: () -> Void)? = canUndo ? (ProactivityBeta.undoTitle, {
+                model.undoHideProactiveTask(task.id, profile: profile) { restored in
+                    if !restored { onNotice?(Notice(words: ProactivityBeta.undoFailedWords, action: nil)) }
                 }
-                .buttonStyle(.plain)
-
-                if !dimmed {
-                    if !isNarrow {
-                        Button { model.hideProactiveTask(task.id, profile: profile) } label: {
-                            Image(systemName: "xmark")
-                                .font(Font.hq(.caption2).weight(.semibold))
-                                .foregroundStyle(Color.hqLabel3)
-                                .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
-                                .contentShape(Rectangle().inset(by: -4))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Hide \(task.title)")
-                    }
-                    Button { onStartTask(profile, task) } label: {
-                        Text("Start")
-                            .font(Font.hq(.caption2).weight(.semibold))
-                            .foregroundStyle(Color.hqOnTint)
-                            .padding(.horizontal, dp(10))
-                            .padding(.vertical, dp(4))
-                            .background(Capsule().fill(Color.hqTint))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Start \(task.title)")
-                }
-            }
-
+            }) : nil
+            onNotice?(Notice(words: ProactivityBeta.hiddenWords, action: undo))
         case .find(let find):
-            let acting = model.proactivityActingItems.contains("find:\(find.id)")
-            HStack(spacing: dp(8)) {
-                Image(systemName: find.symbol)
-                    .font(Font.hq(.footnote).weight(.semibold))
-                    .foregroundStyle(find.urgent ? Color.hqOrange : Color.hqTint)
-                    .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
-                    .accessibilityHidden(true)
-
-                Button { onOpenProactivity(profile) } label: {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(find.title)
-                            .font(Font.hq(.footnote).weight(.semibold))
-                            .foregroundStyle(acting ? Color.hqLabel2 : Color.hqLabel)
-                            .strikethrough(acting, color: Color.hqLabel3)
-                            .lineLimit(1)
-                        Text(findSubtitle(find))
-                            .font(Font.hq(.caption2))
-                            .foregroundStyle(find.urgent ? Color.hqOrange : Color.hqLabel2)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                if !find.hasDraft && !dimmed {
-                    Button { model.acceptProactiveFind(find.id, profile: profile) } label: {
-                        Image(systemName: acting ? "checkmark.circle.fill" : "checkmark.circle")
-                            .font(Font.hq(.callout))
-                            .foregroundStyle(acting ? Color.hqGreen : Color.hqLabel3)
-                            .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
-                            .contentShape(Rectangle().inset(by: -6))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(acting)
-                    .accessibilityLabel(find.isSaidInChat ? "Mark \(find.title) Helpful" : "Mark \(find.title) Done")
-                } else {
-                    Image(systemName: "chevron.right")
-                        .font(Font.hq(.caption2).weight(.semibold))
-                        .foregroundStyle(Color.hqLabel3)
-                        .accessibilityHidden(true)
-                }
+            let onNotice = onNotice
+            model.dismissProactiveFind(find.id, profile: profile) { done in
+                onNotice?(Notice(words: done ? ProactivityBeta.hiddenWords : ProactivityBeta.notThisFailedWords, action: nil))
             }
-
         case .loop(let loop):
-            let acting = model.proactivityActingItems.contains("loop:\(loop.id)")
-            let overdue = loop.isOverdue()
-            HStack(spacing: dp(8)) {
-                Button { model.resolveProactiveLoop(loop.id, profile: profile) } label: {
-                    Image(systemName: acting ? "checkmark.circle.fill" : "circle")
-                        .font(Font.hq(.callout))
-                        .foregroundStyle(acting ? Color.hqTint : (overdue ? Color.hqRed : Color.hqLabel3))
-                        .frame(width: HQFont.scaled(22), height: HQFont.scaled(22))
-                        .contentShape(Rectangle().inset(by: -6))
-                }
-                .buttonStyle(.plain)
-                .disabled(dimmed || acting)
-                .accessibilityLabel("Mark \(loop.title) Done")
-
-                Button { onOpenProactivity(profile) } label: {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(loop.title)
-                            .font(Font.hq(.footnote).weight(.semibold))
-                            .foregroundStyle(acting ? Color.hqLabel2 : Color.hqLabel)
-                            .strikethrough(acting, color: Color.hqLabel3)
-                            .lineLimit(1)
-                        if let sub = loop.subtitle(zone: zone), !sub.isEmpty {
-                            Text(sub)
-                                .font(Font.hq(.caption2))
-                                .foregroundStyle(overdue ? Color.hqRed : Color.hqLabel2)
-                                .lineLimit(1)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+            let onNotice = onNotice
+            model.dropProactiveLoop(loop.id, profile: profile) { done in
+                onNotice?(Notice(words: done ? ProactivityBeta.removedFromOpenItemsWords : ProactivityBeta.notThisFailedWords, action: nil))
             }
         }
-    }
-
-    private func entryTitle(_ entry: Entry) -> String {
-        switch entry {
-        case .task(let t): t.title
-        case .find(let f): f.title
-        case .loop(let l): l.title
-        }
-    }
-
-    private func findSubtitle(_ find: ProactivityBeta.Find) -> String {
-        if find.urgent { return "Time-sensitive" }
-        if find.isSaidInChat { return "Sent to chat" }
-        if let why = find.why, !why.isEmpty { return why }
-        if !find.summary.isEmpty { return find.summary }
-        return "Waiting for you"
     }
 
     private func emptyDetail(status: ProactivityBeta.Status, checking: Bool) -> String {
         if checking { return "Looking across chats, tasks, and connected apps." }
         if status.lastCheckAt != nil {
-            return "Last looked \(ProactivityBeta.lastLookedWords(status.lastCheckAt)). Nothing waiting on you."
+            return "\(ProactivityBeta.chatsScannedWords(status.lastCheckAt)). Nothing waiting on you."
         }
         return "Offered tasks, finds, and open items appear here."
     }
 
+    /// [proactivity-080] The card's one status line, in the Settings headline's order and words: a timer Hermes would
+    /// not set, checking in, paused, keeping track quietly, only on the Proactivity page, quiet hours, the next
+    /// check-in, heads-ups only.
     private func statusLine(_ status: ProactivityBeta.Status, busy: Bool) -> (text: String, color: Color) {
-        if ProactivityBeta.scheduleTrouble(status) {
-            return ("Check-in couldn’t be scheduled", Color.hqOrange)
+        if let problem = ProactivityBeta.scheduleProblem(status) {
+            return (ProactivityBeta.scheduleTroubleWords(problem), Color.hqOrange)
         }
         if status.checkingInNow || busy {
             return ("Checking in now…", Color.hqTintText)
         }
+        if let paused = ProactivityBeta.pausedWords(status) {
+            return (paused, Color.hqLabel2)
+        }
         if status.isObserveOnly {
-            return ("Keeping track only", Color.hqLabel2)
+            return ("Keeping track quietly", Color.hqLabel2)
+        }
+        // [proactivity-080] Nothing is posted in chat, so no check-in is scheduled: the choice made, not a fault.
+        if ProactivityBeta.pageOnly(status) {
+            return (ProactivityBeta.pageOnlyTitle, Color.hqLabel2)
         }
         let next = ProactivityBeta.nextCheckinSummary(status)
         if status.quietHoursActive {
@@ -2200,6 +2264,26 @@ struct FavoriteProactivityCard: View {
         if let next {
             return ("Next check-in \(next)", Color.hqLabel2)
         }
-        return ("No check-in scheduled", Color.hqOrange)
+        // A heads-up-only setup is a choice, not a fault: said plainly, not in orange.
+        if ProactivityBeta.headsUpsOnly(status) { return ("Heads-ups only", Color.hqLabel2) }
+        return ("No check-in scheduled", Color.hqLabel2)
+    }
+}
+
+/// [proactivity-080] "Not This" in a row's long-press menu, and as a VoiceOver action, on every tile size.
+private struct NotThisMenu: ViewModifier {
+    var enabled: Bool
+    var action: () -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .contextMenu {
+                    Button { action() } label: { Label("Not This", systemImage: "hand.thumbsdown") }
+                }
+                .accessibilityAction(named: "Not This") { action() }
+        } else {
+            content
+        }
     }
 }

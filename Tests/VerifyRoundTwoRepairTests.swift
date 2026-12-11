@@ -35,7 +35,7 @@ struct VerifyRoundTwoRepairTests {
         let cap = ceil(line * 6 + inset.top + inset.bottom)
         // [composer-expand] The iOS look's bar holding words is two rows: the text, then the buttons' row below it.
         let rows = composer.toolbarHeight
-        return rows > 0 ? min(ceil(fitting), cap) + rows : max(ChatMetrics.control, min(ceil(fitting), cap))
+        return rows > 0 ? min(ceil(fitting), cap) + rows : max(composer.minFieldHeight, min(ceil(fitting), cap))
     }
 
     @Test func aDraftRestoredBeforeLayoutIsMeasuredAtTheFieldsRealWidth() {

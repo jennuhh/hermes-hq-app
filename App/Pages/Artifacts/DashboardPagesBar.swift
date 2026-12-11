@@ -69,13 +69,13 @@ struct DashboardPagesBand: View {
             let count = model.counts[page.id] ?? 0
             let hasIcon = page.symbol.map { !$0.isEmpty } ?? false
             let pill = SessionPill(caption: page.name, name: page.name, picked: picked && !quiet,
-                                   identifier: Self.identifier(page), hasFace: hasIcon) {
+                                   identifier: Self.identifier(page), hasFace: hasIcon, lead: hasIcon ? 10 : nil) {
                 actions.select(page.id)
             } face: {
                 if let symbol = page.symbol, !symbol.isEmpty {
                     Image(systemName: UIImage(systemName: symbol) != nil ? symbol : "rectangle.3.group")
-                        .font(Font.hq(Theme.isDesktop ? .caption : .footnote).weight(.semibold))
-                        .foregroundStyle(picked && !quiet ? Color.hqTintText : Color.hqLabel2)
+                        .font(Font.hq(Theme.isDesktop ? .caption : .footnote, weight: .semibold))
+                        .foregroundStyle(picked && !quiet ? Theme.pickedPillInk : Color.hqLabel2)
                 }
             }
             .overlay {
@@ -140,7 +140,7 @@ struct DashboardPagesBand: View {
     /// ＋'s and ⋯'s mark, in the secondary label colour (Tasks' New List).
     static func mark(_ symbol: String) -> some View {
         Image(systemName: symbol)
-            .font(Font.hq(Theme.isDesktop ? .caption : .footnote).weight(.semibold))
+            .font(Font.hq(Theme.isDesktop ? .caption : .footnote, weight: .semibold))
             .foregroundStyle(Color.hqLabel2)
             .padding(.trailing, -dp(8))
     }
@@ -199,18 +199,20 @@ struct DashboardPagesBand: View {
     }
 
     private var scrollingRail: some View {
-        ScrollViewReader { proxy in
+        let shadowRoom = dp(16)
+        return ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 HStack(spacing: dp(8)) { pills }
                     .padding(.horizontal, Theme.isDesktop ? DesktopRows.gutter : 16)
-                    .padding(.top, DesktopRows.underBar)
-                    .padding(.bottom, Theme.isDesktop ? dp(2) : dp(4))
+                    .padding(.top, DesktopRows.underBar + shadowRoom)
+                    .padding(.bottom, (Theme.isDesktop ? dp(2) : dp(4)) + shadowRoom)
                     .hqPickGlassRow()
             }
             // [rail-scroller] Owner 2026-11-18 (Mac screenshot): `.hidden` still shows the scroller with a mouse
             // attached, a grey bar over the pills. `.never` hides it there too; a trackpad swipe still scrolls.
             .scrollIndicators(.never)
-            .hqScrollEdgeFade(width: dp(20), preservesGlass: true)
+            .hqScrollEdgeFade(width: dp(20), preservesGlass: true, verticalInset: shadowRoom)
+            .padding(.vertical, -shadowRoom)
             // Only as far as it takes to show the picked name whole (no anchor), as Tasks' rail.
             .onAppear { proxy.scrollTo(model.current) }
             .onChange(of: model.current) { _, current in
@@ -233,7 +235,7 @@ private struct MorePill: View {
         let height = SessionPill<EmptyView>.height
         HStack(spacing: dp(6)) {
             DashboardPagesBand.mark("ellipsis")
-            Text("").font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
+            Text("").font(Font.hq(Theme.isDesktop ? .footnote : .subheadline, weight: .medium))
         }
         .padding(.leading, dp(10))
         .padding(.trailing, dp(12))
@@ -294,7 +296,8 @@ final class DashboardPagesHeader: NSObject, UIDropInteractionDelegate {
             height,
         ])
         host.didMove(toParent: controller)
-        host.view.clipsToBounds = true
+        // Leave unclipped so iOS 26 Liquid Glass pill shadows fade cleanly without a hard horizontal seam (matching Sessions).
+        host.view.clipsToBounds = false
         let probe = TintDimProbe()
         probe.isUserInteractionEnabled = false
         probe.changed = { [weak self] dimmed in

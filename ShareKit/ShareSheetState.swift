@@ -38,13 +38,13 @@ nonisolated enum ShareSheetState {
     }
 
     static let preparing = "Preparing…"
-    static let noBots = "Open Hermes HQ once so your bots appear here."
-    static let noChat = "Open this bot in Hermes HQ first"
+    static let noBots = "Open HQ once so your bots appear here."
+    static let noChat = "Open this bot in HQ first"
     static let botChat = "Bot Chat"
     static let photoPrivacy = "Sent without location or camera details"
     static let blockedTitle = "Can’t Share Yet"
     static let tryAgain = "Try Again"
-    static let title = "Hermes HQ"
+    static let title = "HQ"
     static let placeholder = "Add a message"
     static let sendTo = "Send to"
 

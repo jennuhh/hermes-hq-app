@@ -1,3 +1,5 @@
+using Hermes.Core.Chat;
+using Hermes.Core.Composer;
 using Hermes.Core.Model;
 using Hermes.Core.Transcripts;
 
@@ -206,7 +208,6 @@ public static class TranscriptFilter
             }
             visible = folded;
         }
-
         return new TranscriptProjection(visible, routedBriefs, hiddenCount);
     }
 
@@ -224,8 +225,13 @@ public static class TranscriptFilter
                 return false;
 
             case Role.System:
-                // Keep user-facing send/turn error cards and safety refusal notices visible.
-                if (m.Error != null || m.ContentRefusedNotice != null)
+                // Keep user-facing send/turn error cards, safety refusal notices, provider-fallback notices,
+                // and user-invoked slash/side outputs visible without flipping the following assistant reply
+                // into a non-human turn.
+                if (m.Error != null
+                    || m.ContentRefusedNotice != null
+                    || m.Id.StartsWith(ProviderWait.NoticeIdPrefix, StringComparison.Ordinal)
+                    || m.Parts.Any(p => p is SlashOutputPart or SideResultPart))
                     return false;
                 // System notices / wakes / delegations / plugin cards from non-human turns.
                 if (m.Job != null || m.PluginCard == null || lastTriggerWasNonHuman)
@@ -262,7 +268,11 @@ public static class TranscriptFilter
     {
         if (m.Parts is [SystemTurnsDividerPart] or [ArchiveDividerPart] or [FoldedRunPart]) return false;
         if (m.Role == Role.System)
-            return m.Error == null && m.ContentRefusedNotice == null && m.PluginCard == null;
+            return m.Error == null
+                && m.ContentRefusedNotice == null
+                && m.PluginCard == null
+                && !m.Id.StartsWith(ProviderWait.NoticeIdPrefix, StringComparison.Ordinal)
+                && !m.Parts.Any(p => p is SlashOutputPart or SideResultPart);
         if (m.Role == Role.User)
             return IsTaskNotificationText(m.Text);
         return false;
@@ -273,7 +283,7 @@ public static class TranscriptFilter
         if (string.IsNullOrWhiteSpace(text)) return false;
         var trimmed = text.TrimStart();
         return trimmed.StartsWith("[Task notification", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("[Task ", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("[Task update", StringComparison.OrdinalIgnoreCase)
             || trimmed.StartsWith("Task opened:", StringComparison.OrdinalIgnoreCase)
             || trimmed.StartsWith("Task notification:", StringComparison.OrdinalIgnoreCase);
     }

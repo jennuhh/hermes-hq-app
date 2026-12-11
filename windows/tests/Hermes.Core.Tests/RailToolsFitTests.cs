@@ -95,14 +95,14 @@ public class RailToolsFitTests
     {
         var root = RepoRoot();
         if (!Directory.Exists(Path.Combine(root, "App"))) return;
-        var pill = File.ReadAllText(Path.Combine(root, "App", "Kit", "UndoPill.swift"));
+        var pill = File.ReadAllText(Path.Combine(root, "App", "Kit", "HQToast.swift"));
         foreach (var s in new[] { "let (host, view, paneBar) = shownPane(given, givenView)",
-                     "pill.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8)",
-                     "pill.bottomAnchor.constraint(lessThanOrEqualTo: messageBar.topAnchor, constant: -8).isActive = true",
+                     "pill.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -dp(8) - lift)",
+                     "pill.bottomAnchor.constraint(lessThanOrEqualTo: messageBar.topAnchor, constant: -dp(8)).isActive = true",
                      "pill.centerXAnchor.constraint(equalTo: view.centerXAnchor)",
-                     "pill.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16)",
-                     "pill.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16)",
-                     "pill.wrapLines(within: view.bounds.width - 32)",
+                     "pill.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: dp(16))",
+                     "pill.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -dp(16))",
+                     "pill.wrapLines(within: view.bounds.width - dp(32))",
                      "return (split.detail, pane, (split.detail.topViewController as? ChatViewController)?.composer)" })
             Assert.Contains(s, pill);
         var header = File.ReadAllText(Path.Combine(root, "App", "Mac", "MacSidebarHeader.swift"));
@@ -110,7 +110,7 @@ public class RailToolsFitTests
         Assert.Contains("id: \"mac-sidebar.search\"", header);
         Assert.Contains("id: \"mac-sidebar.compose\"", header);
         var sidebar = File.ReadAllText(Path.Combine(root, "App", "Mac", "MacSidebar.swift"));
-        Assert.Contains("static var chrome: CGFloat { CGFloat(ThemeTable.current.state.uiScalePercent) / 100 }", sidebar);
+        Assert.Contains("static var chrome: CGFloat { uiScale * MacIdiom.design }", sidebar);
     }
 
     private static string RepoRoot()

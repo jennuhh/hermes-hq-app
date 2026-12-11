@@ -303,7 +303,7 @@ struct JobCheckRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if checked {
                     Image(systemName: "checkmark")
-                        .font(Font.hq(.body).weight(.semibold))
+                        .font(Font.hq(.body, weight: .semibold))
                         .foregroundStyle(Color.hqTint)
                         .accessibilityHidden(true)
                 }

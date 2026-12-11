@@ -77,6 +77,9 @@ internal static class SettingsPanes
         "tool-calls" => ("Tool Calls", () => ToolCalls()),
         "notifications" => ("Notifications", () => Notifications()),
         "proactivity-beta" => (ProactivityBeta.PageLabel, () => ProactivityBetaPane.Make(page)),
+        // [proactivity-080] A search hit on one of its subpages: the pane, which opens the subpage once loaded.
+        // Back rebuilds the pane through the same maker, which asks for the subpage only once.
+        _ when ProactivityBeta.SubpageFrom(target) is { } subpage => (ProactivityBeta.PageLabel, ProactivityBetaPane.Opening(page, subpage)),
         "models" => (SettingsWords.ModelsLabel, () => ModelSettingsPane.MakeHub(page)),
         "main-model" => (SettingsWords.MainModelLabel, () => ModelSettingsPane.MakeMainModel(page)),
         "fallback-models" => (SettingsWords.FallbackModelsLabel, () => ModelSettingsPane.MakeFallbackModels(page)),
@@ -203,7 +206,9 @@ internal static class SettingsPanes
                     soundRow,
                     Kit.Nav(GMic, "Voice", null, () => Go(page, "voice"), "settings.general.voice"),
                     configStore != null
-                        ? Kit.Nav(ProactivityBetaPane.Glyph, ProactivityBeta.PageLabel, "Beta", () => Go(page, "proactivity-beta"), "settings.proactivity-beta")
+                        // [proactivity-080] Its value is the last status seen: "On · Next 8:00 AM", "Paused", "Off" (blank before any).
+                        ? Kit.Nav(ProactivityBetaPane.Glyph, ProactivityBeta.PageLabel, ProactivityBetaPane.RootRowValue(),
+                            () => Go(page, "proactivity-beta"), "settings.proactivity-beta")
                         : null),
                 Kit.Section("App & Sharing", null,
                     configStore != null

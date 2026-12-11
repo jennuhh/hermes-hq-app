@@ -14,7 +14,18 @@ final class ComposerGlassButton: UIVisualEffectView {
     }
 
     private let glyph = UIImageView()
-    private let symbol: String
+    private var symbol: String
+    /// [openclaw-look] The Approvals shield follows the gateway's policy: another symbol, and a colour of its own
+    /// (nil: the bar's glyph colour, as ☰).
+    private var tintOverride: UIColor?
+
+    func setSymbol(_ name: String, tint: UIColor?) {
+        guard name != symbol || tint != tintOverride else { return }
+        symbol = name
+        tintOverride = tint
+        largeContentImage = UIImage(systemName: name)
+        recolor()
+    }
     /// [composer-expand] On a 36 pt glass disc like the +'s (the two-row bar's buttons), the glyph in label.
     var showsDisc = false { didSet { if showsDisc != oldValue { disc.isHidden = !showsDisc; recolor(); PointerEffects.outlineDidLayout(self) } } }
     private let disc: ComposerGlassDisc = {
@@ -139,10 +150,16 @@ final class ComposerGlassButton: UIVisualEffectView {
         if ComposerView.oneBox { PointerEffects.press(self, down) }
     }
 
+    /// [portal] A bare glyph's size over the mic's 20 pt (the card's Dictate: `PortalComposer.micShare`); 1: the
+    /// bar's shared `glyphConfiguration`.
+    var glyphShare: CGFloat = 1 { didSet { if glyphShare != oldValue { recolor() } } }
+
     private func recolor() {
         pressedCircle.backgroundColor = ChatPalette.fill3
-        glyph.tintColor = showsDisc ? ChatPalette.label : ChatPalette.composerGlyph
-        glyph.image = UIImage(systemName: symbol, withConfiguration: showsDisc ? Self.discConfiguration : Self.glyphConfiguration)
+        glyph.tintColor = tintOverride ?? (showsDisc ? ChatPalette.label : ChatPalette.composerGlyph)
+        let bare = glyphShare == 1 ? Self.glyphConfiguration
+                                   : UIImage.SymbolConfiguration(pointSize: MacIdiom.half(20) * glyphShare, weight: .regular)
+        glyph.image = UIImage(systemName: symbol, withConfiguration: showsDisc ? Self.discConfiguration : bare)
     }
 
     @objc private func tapped() {

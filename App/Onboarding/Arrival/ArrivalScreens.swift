@@ -123,7 +123,7 @@ private struct ArrivalBackButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "chevron.left")
-                .font(Font.hq(.body).weight(.semibold))
+                .font(Font.hq(.body, weight: .semibold))
                 .frame(width: dp(30), height: dp(30))
         }
         .buttonBorderShape(.circle)
@@ -196,7 +196,7 @@ private struct ArrivalQuietButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(Font.hq(.body).weight(.medium))
+                .font(Font.hq(.body, weight: .medium))
                 .foregroundStyle(Color.hqTint)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, minHeight: dp(44))
@@ -358,6 +358,7 @@ struct ArrivalWhereView: View {
     let back: () -> Void
     let cloud: (() -> Void)?
     let access: (() -> Void)?
+    var openClaw: (() -> Void)? = nil
 
     var body: some View {
         let copy = OnboardingCopy.Arrival.self
@@ -374,15 +375,30 @@ struct ArrivalWhereView: View {
                                      id: "onboarding.start." + OnboardingCopy.Cloud.id) { kit.tap(); cloud() }
                         .rise(entrance, 0.27)
                 }
+                if let openClaw {
+                    ArrivalChoiceRow(symbol: "bolt.horizontal.circle", title: "On OpenClaw",
+                                     text: "Scan a QR code or paste a setup code.",
+                                     id: "onboarding.start.openclaw") { kit.tap(); openClaw() }
+                        .rise(entrance, 0.31)
+                }
                 ArrivalChoiceRow(symbol: "plus", title: copy.noneTitle, text: copy.noneText,
                                  id: "onboarding.start." + OnboardingCopy.Start.noneID) { kit.tap(); go(.getHermes) }
                     .rise(entrance, 0.34)
             }
             .padding(.top, dp(24))
         } footer: {
+            // [ssh] Two quiet ways on, side by side where both fit on a line, else one under the other.
+            let ssh = ArrivalQuietButton(title: OnboardingCopy.SSH.quiet, id: "onboarding.start." + OnboardingCopy.SSH.id) { kit.tap(); go(.ssh) }
             if let access {
-                ArrivalQuietButton(title: copy.cloudflare, id: "onboarding.start." + OnboardingCopy.Start.accessID) { kit.tap(); access() }
-                    .rise(entrance, 0.45)
+                let cloudflare = ArrivalQuietButton(title: copy.cloudflare, id: "onboarding.start." + OnboardingCopy.Start.accessID) { kit.tap(); access() }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: dp(12)) { ssh.fixedSize(); cloudflare.fixedSize() }
+                    VStack(spacing: 0) { ssh; cloudflare }
+                }
+                .frame(maxWidth: .infinity)
+                .rise(entrance, 0.45)
+            } else {
+                ssh.rise(entrance, 0.45)
             }
         }
     }
@@ -604,7 +620,7 @@ struct ArrivalNoteView: View {
             ForEach(Array(OnboardingCopy.Arrival.next.enumerated()), id: \.offset) { index, line in
                 HStack(spacing: dp(14)) {
                     Text("\(index + 1)")
-                        .font(Font.hq(.subheadline).weight(.bold))
+                        .font(Font.hq(.subheadline, weight: .bold))
                         .foregroundStyle(Color.hqLabel2)
                         .frame(width: dp(30), height: dp(30))
                         .background(Circle().fill(Color(uiColor: HQPalette.fill3)))

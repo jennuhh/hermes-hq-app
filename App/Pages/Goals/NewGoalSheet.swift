@@ -206,7 +206,7 @@ struct NewGoalView: View {
                 // can offer a short name for it (and keep the sentence as the why).
                 TextField("What's your goal? Like “Run a 5K”", text: $model.title, axis: .vertical)
                     .lineLimit(1...3)
-                    .font(Font.hq(.body).weight(.medium))
+                    .font(Font.hq(.body, weight: .medium))
                     .focused($focus, equals: .title)
                     .submitLabel(.next)
                     // Return goes on to the why (a pasted line break stays out of the name).
@@ -218,7 +218,7 @@ struct NewGoalView: View {
                     .accessibilityIdentifier("goals.new.title")
                 if DeviceWord.isMac {
                     Button { model.controller?.dismiss(animated: true) } label: {
-                        Image(systemName: "xmark").font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+                        Image(systemName: "xmark").font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqLabel2)
                             .frame(width: dp(24), height: dp(24)).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -303,7 +303,7 @@ struct NewGoalView: View {
     private var whoRow: some View {
         VStack(alignment: .leading, spacing: dp(6)) {
             Text("Who's Helping?")
-                .font(Font.hq(.footnote).weight(.semibold))
+                .font(Font.hq(.footnote, weight: .semibold))
                 .foregroundStyle(Color.hqLabel2)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("goals.new.who")
@@ -338,7 +338,7 @@ struct NewGoalView: View {
                 HStack(spacing: dp(6)) {
                     HeadImage(raw: bot.head, profile: bot.id, size: dp(22)).frame(width: dp(22), height: dp(22)).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(bot.name).font(Font.hq(.footnote).weight(on && !DeviceWord.isMac ? .semibold : .regular)).lineLimit(1)
+                        Text(bot.name).font(Font.hq(.footnote, weight: on && !DeviceWord.isMac ? .semibold : .regular)).lineLimit(1)
                         if leads {
                             Text("Leads").font(Font.hq(.caption2)).lineLimit(1)
                                 .accessibilityIdentifier("goals.new.who.leads.\(bot.id)")
@@ -365,7 +365,7 @@ struct NewGoalView: View {
                     Button("Take Off", systemImage: "minus.circle") { model.toggle(bot.id) }
                 } label: {
                     Image(systemName: "chevron.down")
-                        .font(Font.hq(.caption2).weight(.semibold))
+                        .font(Font.hq(.caption2, weight: .semibold))
                         .frame(width: dp(26), height: dp(36))
                         .contentShape(Rectangle())
                 }
@@ -375,8 +375,8 @@ struct NewGoalView: View {
                 .accessibilityIdentifier("goals.new.who.menu.\(bot.id)")
             }
         }
-        .foregroundStyle(on ? Color.hqOnTint : Color.hqLabel)
-        .background(Capsule().fill(on ? Color.hqTint : Color.hqFill3))
+        .foregroundStyle(on ? Color.hqOnTintFill : Color.hqLabel)
+        .background(Capsule().fill(on ? Color.hqTintFill : Color.hqFill3))
         .contentShape(Capsule())
         .contextMenu {
             if on && !leads {
@@ -391,12 +391,12 @@ struct NewGoalView: View {
         return Button { model.justMe() } label: {
             HStack(spacing: dp(6)) {
                 Image(systemName: "person").font(Font.hq(.footnote)).accessibilityHidden(true)
-                Text(GoalBots.justMe).font(Font.hq(.footnote).weight(on && !DeviceWord.isMac ? .semibold : .regular)).lineLimit(1)
+                Text(GoalBots.justMe).font(Font.hq(.footnote, weight: on && !DeviceWord.isMac ? .semibold : .regular)).lineLimit(1)
             }
-            .foregroundStyle(on ? Color.hqOnTint : Color.hqLabel)
+            .foregroundStyle(on ? Color.hqOnTintFill : Color.hqLabel)
             .padding(.horizontal, dp(12))
             .frame(minHeight: dp(36))
-            .background(Capsule().fill(on ? Color.hqTint : Color.hqFill3))
+            .background(Capsule().fill(on ? Color.hqTintFill : Color.hqFill3))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

@@ -392,7 +392,7 @@ struct QuickAddChip: View {
             if let symbol { Image(systemName: symbol).imageScale(.small).foregroundStyle(tint ?? (set ? Color.hqTintText : Color.hqLabel2)) }
             if let words { Text(words).lineLimit(1) }
         }
-        .font(Font.hq(.footnote).weight(set && !DeviceWord.isMac ? .semibold : .regular))   // [type] Mac: the tint shows it is set
+        .font(Font.hq(.footnote, weight: set && !DeviceWord.isMac ? .semibold : .regular))   // [type] Mac: the tint shows it is set
         .foregroundStyle(set ? Color.hqTintText : Color.hqLabel)
         .padding(.horizontal, dp(12))
         .frame(minHeight: dp(34))
@@ -420,7 +420,7 @@ struct QuickAddButton: View {
                     ProgressView().controlSize(.small)
                 } else {
                     Image(systemName: "arrow.up.circle.fill")
-                        .font(Font.hq(.title).weight(.regular))
+                        .font(Font.hq(.title, weight: .regular))
                         .foregroundStyle(enabled ? Color.hqTint : Color.hqLabel3)
                 }
             }
@@ -450,7 +450,7 @@ struct NewTodoView: View {
                 VStack(alignment: .leading, spacing: dp(8)) {
                     TextField("What needs to be done?", text: $model.title, axis: .vertical)
                         .lineLimit(1...3)
-                        .font(Font.hq(.body).weight(.medium))
+                        .font(Font.hq(.body, weight: .medium))
                         .focused($focus, equals: .title)
                         .submitLabel(.done)
                         .onChange(of: model.title) { _, text in
@@ -473,7 +473,7 @@ struct NewTodoView: View {
                                 PagesHaptics.selection()
                                 model.literalTitle.toggle()
                             }
-                            .font(Font.hq(.footnote).weight(.medium))
+                            .font(Font.hq(.footnote, weight: .medium))
                             .foregroundStyle(Color.hqTintText)
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("tasks.new.literal")
@@ -589,11 +589,11 @@ struct NewTodoView: View {
             Spacer(minLength: 12)
             HStack(spacing: dp(6)) {
                 Text(value)
-                    .font(Font.hq(.subheadline).weight(set ? .medium : .regular))
+                    .font(Font.hq(.subheadline, weight: set ? .medium : .regular))
                     .foregroundStyle(set ? Color.hqTintText : Color.hqLabel2)
                     .lineLimit(1)
                 Image(systemName: chevron)
-                    .font(Font.hq(.caption2).weight(.semibold))
+                    .font(Font.hq(.caption2, weight: .semibold))
                     .foregroundStyle(Color.hqLabel3)
                     .accessibilityHidden(true)
             }
@@ -772,7 +772,7 @@ struct NewTodoView: View {
                 }
                 .padding(dp(4))
                 .overlay(Circle().stroke(selected ? Color.hqTint : .clear, lineWidth: dp(2)))
-                Text(name).font(Font.hq(.caption).weight(selected ? .semibold : .regular)).lineLimit(column ? 2 : 1)
+                Text(name).font(Font.hq(.caption, weight: selected ? .semibold : .regular)).lineLimit(column ? 2 : 1)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(selected ? Color.hqTintText : Color.hqLabel2)
             }.frame(minWidth: dp(54), maxWidth: column ? .infinity : nil, minHeight: dp(64), alignment: .top)

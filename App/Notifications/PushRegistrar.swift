@@ -132,6 +132,11 @@ import UserNotifications
             let told = await call(PushPolicy.route + AskCards.cardsPath, "PUT", nil)
             AppLog.note("asks", "told the add-on this app draws ask cards (\(told.status))")
         }
+        // [alerts] The same for notify_message: offered to bots once an app that draws rich notification cards says so.
+        if result.status == 200, !legacy, MessageAlertCards.cardsUntold(result.body) {
+            let told = await call(PushPolicy.route + MessageAlertCards.cardsPath, "PUT", nil)
+            AppLog.note("alerts", "told the add-on this app draws alert cards (\(told.status))")
+        }
         return result
     }
 

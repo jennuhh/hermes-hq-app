@@ -100,7 +100,7 @@ final class TerminalEndToEndTests: XCTestCase {
             launch(reset: true, extra: ["-HQDebugDesktopLook", desktop ? "YES" : "NO", "-hqn.appearance", dark ? "dark" : "light"])
             openTerminal(expectQuestion: nil)
             waitLive()
-            app.typeText("clear; printf '\\e[1mHermes HQ\\e[0m  \\e[31mred \\e[32mgreen \\e[33myellow \\e[34mblue \\e[35mmagenta\\e[0m\\n'; ls -G; echo $SHELL\n")
+            app.typeText("clear; printf '\\e[1mHQ\\e[0m  \\e[31mred \\e[32mgreen \\e[33myellow \\e[34mblue \\e[35mmagenta\\e[0m\\n'; ls -G; echo $SHELL\n")
             XCTAssertTrue(waitForText("notes.txt"))
             let name = (desktop ? "desktop" : "ios") + (dark ? "-dark" : "-light")
             attach("look-\(name)-keyboard")

@@ -42,6 +42,9 @@ import UIKit
     }
 
     @Test func ringViewSpinsInWindowAndStopsUnderReduceMotion() {
+        let priorVisibility = AppVisibility.shared.visibleOverride
+        AppVisibility.shared.visibleOverride = true
+        defer { AppVisibility.shared.visibleOverride = priorVisibility }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         let view = ProjectWorkingRingView(frame: CGRect(x: 0, y: 0, width: 22, height: 22))
         view.layoutIfNeeded()

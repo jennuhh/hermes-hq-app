@@ -5,7 +5,7 @@ import UIKit
 
 // [perf] The composer stream's fixes (app optimization #31–#35): work that ran with nothing to show for it.
 
-@MainActor
+@MainActor @Suite(.serialized)
 struct ComposerPerfTests {
     // MARK: #33 The status pill's dots stop once it fades out
 
@@ -25,6 +25,9 @@ struct ComposerPerfTests {
     }
 
     @Test func closingRecorderRestoresModelWithoutKeyboard() async throws {
+        let prior = ComposerStyle.debugOverride
+        ComposerStyle.debugOverride = .classic
+        defer { ComposerStyle.debugOverride = prior }
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         let host = UIViewController()
@@ -128,6 +131,9 @@ struct ComposerPerfTests {
     /// The iOS look's bar is two rows from the start (owner 2026-11-01): the text has the whole top row, so the mic
     /// giving way to Send in the row below moves nothing beside the words.
     @Test func typingKeepsTheInsetAndTheMicLayout() {
+        let prior = ComposerStyle.debugOverride
+        ComposerStyle.debugOverride = .classic
+        defer { ComposerStyle.debugOverride = prior }
         let composer = ComposerView(frame: CGRect(x: 0, y: 0, width: 402, height: 60))
         composer.micAvailable = true
         composer.layoutIfNeeded()

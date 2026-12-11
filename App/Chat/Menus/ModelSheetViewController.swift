@@ -29,6 +29,8 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
     private var positioned = false
     /// The sheet follows the connection while it is up (the web's `context.watch`): offline rows disable, stars stay.
     private var offlineWatch: Timer?
+    private var prefsObservers: [NSObjectProtocol] = []
+    private var mutatingPrefs = false
     private var shownOffline = false
     /// The width the status header was last sized at.
     private var headerWidth: CGFloat = 0
@@ -109,6 +111,7 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (sheet: ModelSheetViewController, _) in
             sheet.view.layoutIfNeeded()
             sheet.sizeHeader()
+            if sheet.state == .loaded { sheet.tableView.reloadData() }
         }
         // The cached catalog paints at once (a second open shows rows instantly); a stale one is read again.
         if context.hasCatalog {
@@ -117,6 +120,26 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
             rebuild()
         }
         load(refresh: false)
+        // Refresh in place when synced favorites or provider visibility lists arrive while the sheet is open.
+        let accountId = context.prefs.accountId
+        prefsObservers = [
+            NotificationCenter.default.addObserver(forName: ModelPrefs.didChange, object: nil, queue: .main) { [weak self] note in
+                if let changed = note.userInfo?["accountId"] as? String, changed != accountId { return }
+                MainActor.assumeIsolated {
+                    guard let self, !self.mutatingPrefs, self.state == .loaded else { return }
+                    self.folded = self.context.prefs.foldedProviders
+                    self.rebuild()
+                }
+            },
+            NotificationCenter.default.addObserver(forName: ProviderPrefsStore.didChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.state == .loaded else { return }
+                    self.models = self.context.models()
+                    self.facts = [:]
+                    self.rebuild()
+                }
+            },
+        ]
         // [model-facts] The list prices (models.dev, a day's copy on the phone) are read here too: until now only the
         // model panel and Model Prices asked for them, so a first open of this sheet had none to show.
         if listedPrices == nil {
@@ -152,6 +175,8 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         if isBeingDismissed || navigationController?.isBeingDismissed == true {
             loadTask?.cancel()
             clearRefreshNotice?.cancel()
+            prefsObservers.forEach(NotificationCenter.default.removeObserver)
+            prefsObservers = []
         }
     }
 
@@ -268,10 +293,11 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         super.viewDidLayoutSubviews()
         if tableView.tableHeaderView != nil, abs(tableView.bounds.width - headerWidth) > 0.5 { sizeHeader() }
         if tableView.tableFooterView != nil, abs(tableView.bounds.width - footerWidth) > 0.5 { sizeFooter() }
-        if abs(rowWidth - laidOutRowWidth) > 0.5 {
-            let first = laidOutRowWidth == 0
+        if rowWidth > 0, abs(rowWidth - laidOutRowWidth) > 0.5 {
+            let hadWidth = laidOutRowWidth > 0
             laidOutRowWidth = rowWidth
-            if !first, state == .loaded { tableView.reloadData() }   // a new width: which rows stack their fact may change
+            // Reload on width changes, and on the first real width if rows were already drawn while `rowWidth <= 0`.
+            if state == .loaded, hadWidth || !tableView.visibleCells.isEmpty { tableView.reloadData() }
         }
     }
 
@@ -301,14 +327,18 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
 
     private var favorites: [ModelChoice] {
         guard query.isEmpty else { return [] }
-        return ModelSheetModel.favoriteRows(models, keys: context.prefs.favorites)
+        return context.sheetFavorites()
+    }
+
+    private func buildSections() -> [ModelSection] {
+        let current = context.current()
+        var out = ModelSheetModel.sections(models, query: query, current: (current.id, current.provider))
+        if !favorites.isEmpty { out.insert(ModelSection(provider: "", title: "Favorites", models: favorites), at: 0) }
+        return out
     }
 
     private func rebuild() {
-        let current = context.current()
-        var out = ModelSheetModel.sections(models, query: query, current: (current.id, current.provider))
-        if !out.isEmpty, !favorites.isEmpty { out.insert(ModelSection(provider: "", title: "Favorites", models: favorites), at: 0) }
-        sections = out
+        sections = buildSections()
         applyState()
     }
 
@@ -350,7 +380,9 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         }
         // [provider-add] Under the last provider's models (not while searching): Add Provider….
         let hadFoot = tableView.tableFooterView != nil
-        tableView.tableFooterView = showsFoot ? addProviderFooter : nil
+        if hadFoot != showsFoot {
+            tableView.tableFooterView = showsFoot ? addProviderFooter : nil
+        }
         if showsFoot { updateFootNote() }
         if hadFoot != showsFoot { updateOfflineHeader() }   // the scope line moves between the head and the foot
         tableView.reloadData()
@@ -506,7 +538,9 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
     private func applyFolds(_ next: Set<String>) {
         let changed = sections.indices.filter { !sections[$0].provider.isEmpty && folded.contains(sections[$0].provider) != next.contains(sections[$0].provider) }
         folded = next
+        mutatingPrefs = true
         context.prefs.setFoldedProviders(next)
+        mutatingPrefs = false
         AppLog.note("chatui", "models: \(next.count) provider(s) folded")
         guard state == .loaded, query.isEmpty, !changed.isEmpty else { return }
         tableView.performBatchUpdates {
@@ -557,17 +591,81 @@ final class ModelSheetViewController: UIViewController, UITableViewDataSource, U
         MenusSheet.close(self) { pick(model) }
     }
 
-    /// Stars or unstars without picking (works offline: favourites live on this phone). The tapped row stays where it
-    /// was on screen while Favorites grows or shrinks above it.
+    /// Stars or unstars without picking (works offline: favourites live on this phone). Updates only the Favorites
+    /// section and the tapped model's star in place so unaffected rows never recycle or flicker, while keeping the
+    /// tapped row at its on-screen position.
     private func toggleStar(_ model: ModelChoice, from cell: UITableViewCell, section provider: String) {
         Haptics.play(.selection)
         let before = cell.convert(cell.bounds, to: nil).minY
+        mutatingPrefs = true
         context.prefs.toggleFavorite(provider: model.provider, model: model.id)
-        rebuild()
-        tableView.layoutIfNeeded()
-        guard let s = sections.firstIndex(where: { $0.provider == provider }),
-              let r = sections[s].models.firstIndex(where: { $0.key == model.key }) else { return }
-        tableView.hqHoldRow(at: IndexPath(row: r, section: s), onScreenAt: before)
+        mutatingPrefs = false
+
+        let next = buildSections()
+        guard state == .loaded, !sections.isEmpty, !next.isEmpty else {
+            sections = next
+            applyState()
+            tableView.layoutIfNeeded()
+            if let s = sections.firstIndex(where: { $0.provider == provider }),
+               let r = sections[s].models.firstIndex(where: { $0.key == model.key }) {
+                tableView.hqHoldRow(at: IndexPath(row: r, section: s), onScreenAt: before)
+            }
+            return
+        }
+
+        let hadFav = sections.first?.provider.isEmpty == true
+        let hasFav = next.first?.provider.isEmpty == true
+        let oldFavs = hadFav ? sections[0].models : []
+        let newFavs = hasFav ? next[0].models : []
+
+        UIView.performWithoutAnimation {
+            if hadFav && hasFav {
+                let diff = newFavs.map(\.key).difference(from: oldFavs.map(\.key))
+                let deletes = diff.removals.compactMap { change -> IndexPath? in
+                    if case .remove(let offset, _, _) = change { return IndexPath(row: offset, section: 0) }
+                    return nil
+                }
+                let inserts = diff.insertions.compactMap { change -> IndexPath? in
+                    if case .insert(let offset, _, _) = change { return IndexPath(row: offset, section: 0) }
+                    return nil
+                }
+                if !deletes.isEmpty || !inserts.isEmpty {
+                    tableView.performBatchUpdates {
+                        sections = next
+                        if !deletes.isEmpty { tableView.deleteRows(at: deletes, with: .none) }
+                        if !inserts.isEmpty { tableView.insertRows(at: inserts, with: .none) }
+                    }
+                } else {
+                    sections = next
+                }
+            } else if !hadFav && hasFav {
+                tableView.performBatchUpdates {
+                    sections = next
+                    tableView.insertSections(IndexSet(integer: 0), with: .none)
+                }
+            } else if hadFav && !hasFav {
+                tableView.performBatchUpdates {
+                    sections = next
+                    tableView.deleteSections(IndexSet(integer: 0), with: .none)
+                }
+            } else {
+                sections = next
+            }
+
+            let targetKey = ModelPrefs.lowercasedKey(model.key)
+            for path in tableView.indexPathsForVisibleRows ?? [] {
+                guard path.section < sections.count, path.row < sections[path.section].models.count else { continue }
+                let rowModel = sections[path.section].models[path.row]
+                guard ModelPrefs.lowercasedKey(rowModel.key) == targetKey,
+                      let visible = tableView.cellForRow(at: path) as? ModelRowCell else { continue }
+                visible.updateFavorite(context.prefs.isFavorite(rowModel), model: rowModel)
+            }
+
+            if let s = sections.firstIndex(where: { $0.provider == provider }),
+               let r = sections[s].models.firstIndex(where: { $0.key == model.key }) {
+                tableView.hqHoldRow(at: IndexPath(row: r, section: s), onScreenAt: before)
+            }
+        }
     }
 
     #if DEBUG
@@ -721,6 +819,7 @@ final class ModelRowCell: UITableViewCell {
             contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: dp(40)),
         ])
         check.contentMode = .center
+        hqSolidOnGlass()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -731,11 +830,24 @@ final class ModelRowCell: UITableViewCell {
     /// What a row's fixed parts take of its width: the margins, the checkmark's column, the gaps and the star.
     static let rowChrome: CGFloat = MacIdiom.pt(108)
 
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        title.preferredMaxLayoutWidth = 0
+    }
+
+    /// Single-line width of `text` in `font`, independent of any prior multiline layout on a reused label.
+    private static func singleLineWidth(_ text: String, font: UIFont) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
+
     func configure(_ model: ModelChoice, subtitle provider: String?, fact found: (text: String, spoken: String)? = nil,
                    usageChip: UsageMultiplierChip? = nil, rowWidth: CGFloat = 0, selected: Bool, favorite: Bool, offline: Bool) {
-        title.font = selected ? HQFont.preferred(.headline) : HQFont.preferred(.body)
+        let titleFont = selected ? HQFont.preferred(.headline) : HQFont.preferred(.body)
+        let factFont = HQFont.preferred(.footnote)
+        title.font = titleFont
+        fact.font = factFont
+        title.preferredMaxLayoutWidth = 0
         title.text = model.name
-        fact.text = found?.text
         fact.textColor = {
             switch usageChip {
             case .free: return .systemGreen
@@ -750,18 +862,34 @@ final class ModelRowCell: UITableViewCell {
         }()
         // The fact stands beside the name only when both fit on one line; otherwise (a long name, the larger text
         // sizes) it joins the line under the name, so a name never wraps to make room for its price.
-        let beside = found != nil && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-            && (rowWidth <= 0 || title.intrinsicContentSize.width + fact.intrinsicContentSize.width + Self.rowChrome <= rowWidth)
+        // Measure single-line widths directly from the strings rather than `intrinsicContentSize`, which on a
+        // multiline label can reflect a reused cell's previous layout width.
+        let isAccessibility = UITraitCollection.current.preferredContentSizeCategory.isAccessibilityCategory
+            || traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        let beside: Bool
+        if let found, !isAccessibility {
+            beside = rowWidth <= 0
+                || Self.singleLineWidth(model.name, font: titleFont) + Self.singleLineWidth(found.text, font: factFont) + Self.rowChrome <= rowWidth
+        } else {
+            beside = false
+        }
         let text = beside ? provider : [provider, found?.text].compactMap { $0 }.joined(separator: " · ").nilIfEmpty
-        if !beside { fact.text = nil }
+        fact.text = beside ? found?.text : nil
         fact.isHidden = !beside
         title.textColor = offline ? ChatPalette.label2 : ChatPalette.label
-        // The row draws its own card each time (tester 2026-10-26: some rows showed the page through them
-        // after the list reloaded; never reproduced). Left to the table, a reused row can come back without one.
-        backgroundConfiguration = defaultBackgroundConfiguration()
         subtitle.text = text
         subtitle.isHidden = text == nil
         check.isHidden = !selected
+        updateFavorite(favorite, model: model)
+        selectionStyle = offline ? .none : .default
+        isAccessibilityElement = false
+        title.accessibilityTraits = selected ? [.button, .selected] : .button
+        accessibilityIdentifier = "models.row.\(model.provider)::\(model.id)"
+        title.accessibilityLabel = model.name + (provider.map { ", \($0)" } ?? "") + (found.map { ", \($0.spoken)" } ?? "")
+        title.accessibilityValue = selected ? "Current" : nil
+    }
+
+    func updateFavorite(_ favorite: Bool, model: ModelChoice) {
         let symbol = favorite ? "star.fill" : "star"
         // Body-sized, so it grows with Dynamic Type (the 44 pt button stays the touch target).
         star.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)), for: .normal)
@@ -770,11 +898,5 @@ final class ModelRowCell: UITableViewCell {
         star.accessibilityLabel = "Favorite \(model.name)"
         star.accessibilityTraits = favorite ? [.button, .selected] : .button
         star.accessibilityIdentifier = "models.star.\(model.provider)::\(model.id)"
-        selectionStyle = offline ? .none : .default
-        isAccessibilityElement = false
-        title.accessibilityTraits = selected ? [.button, .selected] : .button
-        accessibilityIdentifier = "models.row.\(model.provider)::\(model.id)"
-        title.accessibilityLabel = model.name + (provider.map { ", \($0)" } ?? "") + (found.map { ", \($0.spoken)" } ?? "")
-        title.accessibilityValue = selected ? "Current" : nil
     }
 }

@@ -230,7 +230,7 @@ final class CapabilitiesModel {
 
     private func startSkillEvents() {
         guard eventsTask == nil, let client = store?.client else { return }
-        let stream: AsyncStream<GatewayEvent> = (client as? LiveGatewayClient)?.events(matching: ["skills.changed"]) ?? client.events()
+        let stream: AsyncStream<GatewayEvent> = client.events(matching: ["skills.changed"])
         eventsTask = Task { [weak self] in
             for await event in stream {
                 guard let self else { return }

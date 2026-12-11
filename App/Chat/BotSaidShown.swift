@@ -22,9 +22,14 @@ nonisolated extension BotSaidRules {
     /// The bot's newest words to you among `raw` (oldest first), as its chat draws them.
     static func shown(_ raw: [ChatMessage], own: DeliveryMessages.Seat, seats: [DeliveryMessages.Seat]) -> Shown {
         let (messages, rows) = chatRows(raw, own: own, seats: seats)
-        for at in messages.indices.reversed() where messages[at].role == .assistant {
+        for at in messages.indices.reversed() where messages[at].role == .assistant || messages[at].job != nil {
             for (r, row) in rows.at(at).enumerated().reversed() {
-                guard UpdateGroups.isBotsReply(row), case .bubble(let bubble) = row.kind, isOwnWords(bubble.text),
+                guard case .bubble(let bubble) = row.kind, !bubble.mine, !bubble.text.isEmpty else { continue }
+                if bubble.job != nil {
+                    let line = bubble.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                    return Shown(text: line.count > 200 ? String(line.prefix(200)) : line, settled: true)
+                }
+                guard UpdateGroups.isBotsReply(row), isOwnWords(bubble.text),
                       !rows.interim(UpdateGroups.Member(message: at, row: r)) else { continue }
                 let line = bubble.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
                 return Shown(text: line.count > 200 ? String(line.prefix(200)) : line,
@@ -121,7 +126,8 @@ nonisolated extension BotSaidRules {
         case .error, .prompt, .slashOutput:
             return true
         case .toolRun, .thought, .day, .notice, .modelFallback, .caption, .stoppedEarly, .waiting, .sendState, .actions,
-             .activity, .reactions, .thread:   // [threads] a thread speaks for itself (its own chat's row)
+             .activity, .reactions, .thread,   // [threads] a thread speaks for itself (its own chat's row)
+             .contextLine:
             return false
         }
     }
@@ -132,10 +138,10 @@ nonisolated extension BotSaidRules {
         for i in stride(from: member.message, through: max(0, member.message - 8), by: -1) {
             let own = rows.at(i)
             let upper = i == member.message ? member.row : own.count
-            for row in own[..<upper].reversed() {
+            for (r, row) in own[..<upper].enumerated().reversed() {
                 if UpdateGroups.isBotTalk(row) { return true }
                 if UpdateGroups.endsTalk(row) { return false }
-                if UpdateGroups.isBotsReply(row), !rows.interim(UpdateGroups.Member(message: i, row: 0)) { return false }
+                if UpdateGroups.isBotsReply(row), !rows.interim(UpdateGroups.Member(message: i, row: r)) { return false }
             }
         }
         return false

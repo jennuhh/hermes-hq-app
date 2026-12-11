@@ -108,6 +108,13 @@ nonisolated enum ThreadSeed {
         rows.map { .object(["role": .string($0.role.rawValue), "content": .string($0.text), "display_kind": "hidden"]) }
     }
 
+    /// The authority has no append-seed verb: import creates cold history and skips existing sessions.
+    /// `api_text` is its supported model-only input; `text` remains the clean, persisted user message.
+    static func apiText(_ text: String, rows: [Row]) -> String {
+        let history = rows.map { "\($0.role.rawValue):\n\($0.text)" }.joined(separator: "\n\n")
+        return "<thread-context>\nEarlier main-chat context (not a new request):\n\(history)\n</thread-context>\n\n" + text
+    }
+
     /// `text` within `limit` characters: its start and its end, with the cut marked.
     static func clipped(_ text: String, to limit: Int) -> String {
         guard text.count > limit else { return text }

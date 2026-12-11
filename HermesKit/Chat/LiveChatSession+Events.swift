@@ -477,7 +477,13 @@ extension LiveChatSession {
     private func onToolStart(_ p: JSONValue) {
         guard !turn.interrupted else { return }
         var name = p["name"]?.nonEmptyString ?? "tool"
-        let toolId = p["tool_id"]?.nonEmptyString ?? "live-tool-\(localCounter + 1)"
+        let toolId: String
+        if let explicit = p["tool_id"]?.nonEmptyString {
+            toolId = explicit
+        } else {
+            localCounter += 1
+            toolId = "live-tool-\(localCounter)"
+        }
         var args = LiveChatSession.toolArgs(p)
         if let inner = ToolNow.unwrap(name, args: args) { name = inner.name; args = inner.args }   // as the stored call (Folder)
         // [perf] One small serialization of the arguments (strings clipped first), not full passes over a big call.
@@ -487,6 +493,7 @@ extension LiveChatSession {
             ?? ShoppingCards.wholeArgsText(name: name, args: args)        // [shopping] so do product and order cards
             ?? TravelCards.wholeArgsText(name: name, args: args)          // [travel] so do flight and hotel cards
             ?? AskCards.wholeArgsText(name: name, args: args)             // [asks] and ask cards
+            ?? MessageAlertCards.wholeArgsText(name: name, args: args)    // [alerts] and alert cards
             ?? ProactiveDeckCards.wholeArgsText(name: name, args: args)   // [proactive-deck] and proactive task decks
             ?? input.map { ToolArgs.boundedText(args, input: $0) } ?? ToolArgs.boundedText(args, raw: rawText)
         turn.sawAssistantPayload = true
@@ -566,11 +573,19 @@ extension LiveChatSession {
         if ToolPresentation.isSilent(name) && !failed { return }      // §8.10: successful silent calls draw nothing
         let title = ToolPresentation.title(for: .init(name: name, args: args, pending: false, failed: failed, hasResult: result != nil),
                                            live: false)
-        var call = ToolCall(id: toolId.isEmpty ? "live-tool-\(localCounter + 1)" : toolId, name: name, title: title,
+        let resolvedId: String
+        if !toolId.isEmpty {
+            resolvedId = toolId
+        } else {
+            localCounter += 1
+            resolvedId = "live-tool-\(localCounter)"
+        }
+        var call = ToolCall(id: resolvedId, name: name, title: title,
                             argsText: DraftCards.wholeArgsText(name: name, args: args)   // [drafts]
                                 ?? ShoppingCards.wholeArgsText(name: name, args: args)   // [shopping]
                                 ?? TravelCards.wholeArgsText(name: name, args: args)     // [travel]
                                 ?? AskCards.wholeArgsText(name: name, args: args)        // [asks]
+                                ?? MessageAlertCards.wholeArgsText(name: name, args: args)   // [alerts]
                                 ?? ProactiveDeckCards.wholeArgsText(name: name, args: args)   // [proactive-deck]
                                 ?? input.map { ToolArgs.boundedText(args, input: $0) }
                                 ?? ToolArgs.boundedText(args, raw: argsText),          // [activity] bounded per value

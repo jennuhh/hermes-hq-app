@@ -278,14 +278,26 @@ import UIKit
     }
 
     #if targetEnvironment(macCatalyst)
+    private static var backingWindowCacheKey: UInt8 = 0
+    private final class WeakNSWindowBox {
+        weak var value: NSObject?
+        init(_ value: NSObject) { self.value = value }
+    }
+
     private static func backingNSWindow(for window: UIWindow) -> NSObject? {
+        if let box = objc_getAssociatedObject(window, &backingWindowCacheKey) as? WeakNSWindowBox,
+           let cached = box.value {
+            return cached
+        }
         guard let appClass = NSClassFromString("NSApplication") as? NSObject.Type,
               let app = appClass.value(forKey: "sharedApplication") as? NSObject,
               let windows = app.value(forKey: "windows") as? [NSObject] else { return nil }
         let uiWindowsSel = NSSelectorFromString("uiWindows")
-        return windows.first {
+        guard let found = windows.first(where: {
             $0.responds(to: uiWindowsSel) && (($0.value(forKey: "uiWindows") as? [UIWindow])?.contains { $0 === window } ?? false)
-        }
+        }) else { return nil }
+        objc_setAssociatedObject(window, &backingWindowCacheKey, WeakNSWindowBox(found), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return found
     }
     #endif
 }

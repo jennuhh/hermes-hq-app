@@ -122,13 +122,13 @@ struct VoiceDiagnosticsWordingTests {
         let now = Date(timeIntervalSince1970: 1_791_688_365)   // 2026-10-11T03:12:45Z
         let events = [VoiceEvent(at: now.addingTimeInterval(-4), text: "audio session: diagnostics acquired"),
                       VoiceEvent(at: now.addingTimeInterval(-1), text: "diagnostics: test take ended 3000 ms, no speech heard")]
-        let text = VoiceReport.text(appName: "Hermes HQ", version: "1.0", build: "251", device: "iPhone17,1", system: "iOS 27.0", now: now,
+        let text = VoiceReport.text(appName: "HQ", version: "1.0", build: "251", device: "iPhone17,1", system: "iOS 27.0", now: now,
                                     rows: facts.rows, test: VoiceTestStatus.recorded(bytes: 96_044, mime: "audio/wav", input: "iPhone Microphone").reportLine,
                                     events: events, zone: zone)
         let lines = text.components(separatedBy: "\n")
-        #expect(lines[0] == "Hermes HQ voice diagnostics")
+        #expect(lines[0] == "HQ voice diagnostics")
         #expect(lines[1] == "Time: 2026-10-11T03:12:45Z")
-        #expect(lines[2] == "App: Hermes HQ 1.0 (251) · iPhone17,1 · iOS 27.0")
+        #expect(lines[2] == "App: HQ 1.0 (251) · iPhone17,1 · iOS 27.0")
         #expect(lines[3] == "Microphone permission: allowed")
         #expect(lines[4] == "Audio session: not active")
         #expect(lines[12] == "Voice memo recording: no")

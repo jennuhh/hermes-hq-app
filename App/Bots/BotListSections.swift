@@ -170,8 +170,10 @@ struct BotMenuNode: Identifiable {
     /// The menu stays open when picked (UIKit menus only).
     var keepsOpen = false
     var identifier: String? = nil
-    /// [talk] A second line under the title ("Can’t reach this bot", "Speech to Text is off").
+    /// Optional second line under the title (reserved for uniform all-2-line pickers only).
     var subtitle: String? = nil
+    /// VoiceOver hint when the visual row stays single-line.
+    var hint: String? = nil
     var kind: Kind
 
     static func action(_ title: String, _ image: String?, destructive: Bool = false, disabled: Bool = false, checked: Bool = false,
@@ -217,11 +219,13 @@ struct UIMenuBuilderResult {
                 if node.keepsOpen { attributes.insert(.keepsMenuPresented) }
                 let action = UIAction(title: node.title, image: image, attributes: attributes, state: node.checked ? .on : .off) { _ in run() }
                 if let identifier = node.identifier { action.accessibilityIdentifier = identifier }
-                if let subtitle = node.subtitle { action.subtitle = subtitle }   // [talk]
+                if let subtitle = node.subtitle { action.subtitle = subtitle }
+                if let hint = node.hint { action.accessibilityHint = hint }
                 return action
             case .submenu(let children):
                 let menu = UIMenu(title: node.title, image: image, children: elements(children))
-                if let subtitle = node.subtitle { menu.subtitle = subtitle }   // [chats-under] what it's set to
+                if let subtitle = node.subtitle { menu.subtitle = subtitle }
+                if let hint = node.hint { menu.accessibilityHint = hint }
                 return menu
             case .inline(let children):
                 return UIMenu(title: "", options: node.destructive ? [.displayInline, .destructive] : .displayInline, children: elements(children))

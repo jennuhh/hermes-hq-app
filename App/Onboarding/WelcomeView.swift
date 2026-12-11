@@ -16,7 +16,7 @@ struct WelcomeView: View {
                     WornAppIcon(side: dp(72))
                         .padding(.top, layout?.centred == true ? 0 : dp(12))
                     Text(OnboardingCopy.Welcome.headingLine1 + "\n" + OnboardingCopy.Welcome.headingLine2)
-                        .font(Font.hq(.largeTitle).weight(.hqBold))
+                        .font(Font.hq(.largeTitle, weight: .hqBold))
                         .foregroundStyle(Color.hqLabel)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)

@@ -81,7 +81,11 @@ import UIKit
     static var settingsRowHeight: CGFloat { controlHeight + 2 * settingsRowInset }
     /// [mac-idiom] 6.5 on the screen under the Mac idiom (measured): at 6 the rows came out a point shorter than the iPad
     /// idiom's, whose controls and lines are a little taller at 77 %.
-    static let settingsRowInset: CGFloat = MacIdiom.on ? 6.5 : 8
+    /// [portal] In Portal the desktop's row: 12 px above and under its words (`PortalChrome.rowPad`), as a screen
+    /// length, so a row with a line under its title is the desktop's 65.
+    static var settingsRowInset: CGFloat {
+        ThemeTable.portalDesktop ? ChatMetrics.portalPoints(PortalChrome.rowPad) : (MacIdiom.on ? 6.5 : 8)
+    }
     /// One gap between cards, whether or not the card above has a footer (#102).
     static let sectionGap: CGFloat = MacIdiom.pt(22)
     /// [mac] Stress test 2026-10-28 round 8: a size in window points that is the same in both looks: `value` at the
@@ -214,8 +218,10 @@ private struct MacSettingsRowInsets: ViewModifier {
         if settings {
             // [mac-idiom] The list's own side room is the same 16 points in both idioms, so under the Mac idiom (100 %)
             // it came out 3.5 pt wider than at the iPad idiom's 77 %: the iPad's on the screen.
+            // [portal] In Portal the desktop card's 24 px to its words (`PortalChrome.cardPadH`).
+            let side: CGFloat? = ThemeTable.portalDesktop ? ChatMetrics.portalPoints(PortalChrome.cardPadH) : (MacIdiom.on ? dp(16) : nil)
             content.listRowInsets(.vertical, MacForm.settingsRowInset)
-                .listRowInsets(.horizontal, MacIdiom.on ? dp(16) : nil)
+                .listRowInsets(.horizontal, side)
         } else { content }
     }
 }
@@ -304,9 +310,64 @@ private struct MacSwitchLabel<Label: View>: View {
 struct MacSwitch: View {
     @Binding var isOn: Bool
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.colorSchemeContrast) private var contrast
+    /// The system's On/Off Labels (Accessibility › Display & Text Size), which the drawn switch has to draw itself.
+    @State private var marks = HQAccessibility.onOffLabels
 
     var body: some View {
         let _ = Theme.touch()
+        // [portal] The desktop's switch has no outline and a 14 % off track: High Contrast and the system's Increase
+        // Contrast keep the look's stronger one (`PortalChrome.drawsControls`).
+        if PortalChrome.drawsControls(ThemeTable.current.state), contrast != .increased { portal } else { standard }
+    }
+
+    /// [portal] The desktop app's switch (`PortalChrome`): 36 × 20 on the screen under a 16 pt knob, the brand fill
+    /// under the ink on it when on, ink 14 % under a knob in the ink when off, no shadow and no outline.
+    /// × UI Scale, as the look's own switch. On the iPhone and iPad a touch 12 pt round it counts.
+    /// The desktop dims a control it can't change to 40 % whole (`PortalChrome.disabledOpacity`). Here that share
+    /// goes on the track alone, so the switch still reads as on or off (stress test 2026-10-28 #51, below): on keeps
+    /// its full knob at the trailing end, off its dimmed one in an outlined track.
+    private var portal: some View {
+        let unit = CGFloat(ThemeTable.current.state.uiScalePercent) / 100 / ChatMetrics.portalScreen
+        let size = PortalChrome.switchSize
+        let inset = (size.height - PortalChrome.switchKnob) / 2 * unit
+        let dim = enabled ? 1 : PortalChrome.disabledOpacity
+        let height = (size.height * unit).rounded()
+        return ZStack(alignment: isOn ? .trailing : .leading) {
+            Capsule()
+                .fill(isOn ? Color.hqTintFill.opacity(dim) : Color.hqLabel.opacity(PortalChrome.switchOffTrack * dim))
+                .overlay {
+                    if !isOn, !enabled {
+                        Capsule().strokeBorder(Color.hqLabel.opacity(PortalChrome.switchOffTrack), lineWidth: HQShape.hairline)
+                    }
+                }
+                .overlay(alignment: isOn ? .leading : .trailing) {
+                    // On/Off Labels: I on the on track, O on the off one, where iOS's switch draws them.
+                    if marks {
+                        Group {
+                            if isOn {
+                                Capsule().fill(Color.hqOnTintFill).frame(width: max(1, unit), height: height * 0.4)
+                            } else {
+                                Circle().strokeBorder(Color.hqLabel2, lineWidth: max(1, unit)).frame(width: height * 0.36, height: height * 0.36)
+                            }
+                        }
+                        .padding(.horizontal, height * 0.3)
+                    }
+                }
+            Circle().fill(isOn ? Color.hqOnTintFill : Color.hqLabel.opacity(dim)).padding(inset)
+        }
+        .frame(width: (size.width * unit).rounded(), height: height)
+        .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.onOffSwitchLabelsDidChangeNotification)) { _ in
+            marks = HQAccessibility.onOffLabels
+        }
+        .contentShape(Rectangle().inset(by: DeviceWord.isMac ? 0 : -12))
+        .onTapGesture {
+            guard enabled else { return }
+            HQMotion.withAnimation(.snappy(duration: HQMotion.fade)) { isOn.toggle() }
+        }
+    }
+
+    private var standard: some View {
         let height = MacForm.switchHeight
         // [Mac AAA 2026-11-16] [theme-audit] Any bright accent (including in Desktop Look) uses `Theme.inkSwitch` so
         // the white knob never sits on a bright pastel or ivory track.
@@ -320,7 +381,7 @@ struct MacSwitch: View {
         let desktop = Theme.isDesktop
         let offFill = desktop ? Color.hqLabel3.opacity(enabled ? 0.45 : 0.18) : Color.hqLabel3.opacity(enabled ? 0.75 : 0.35)
         let track: Color = isOn ? on.opacity(enabled ? 1 : 0.4) : offFill
-        ZStack(alignment: isOn ? .trailing : .leading) {
+        return ZStack(alignment: isOn ? .trailing : .leading) {
             Capsule()
                 .fill(track)
                 .overlay {
@@ -377,8 +438,8 @@ struct MacFormRow<Control: View>: View {
                 }
                 if let help, !help.isEmpty {
                     Text(help)
-                        .font(MacType.footnoteFont)
-                        .foregroundStyle(Color.hqLabel2)
+                        .font(Font.hqDetail)   // [portal] the desktop's description under a row's label
+                        .foregroundStyle(Color.hqDetail)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -415,8 +476,8 @@ struct MacFormRow<Control: View>: View {
                 // [mac] Stress test 2026-10-28 round 6: help under the label, across the row, as a switch row's is (under
                 // the control column it wrapped early, "…scoped to the / current project.", and one card had help two ways).
                 Text(help)
-                    .font(MacType.footnoteFont)
-                    .foregroundStyle(Color.hqLabel2)
+                    .font(Font.hqDetail)
+                    .foregroundStyle(Color.hqDetail)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -573,12 +634,13 @@ struct MacConfigFieldRow: View {
     @ViewBuilder private var control: some View {
         switch field.control {
         case .toggle:
-            MacSwitch(isOn: Binding(get: { field.value?.bool ?? false }, set: { store.set(field.key, .bool($0)) }))
+            MacSwitch(isOn: Binding(get: { field.value?.bool ?? false },
+                                    set: { ConfigToggleAction.set(field.key, on: $0, store: store, router: router) }))
                 .accessibilityElement()
                 .accessibilityLabel(field.label)
                 .accessibilityValue(field.value?.bool == true ? "On" : "Off")
                 .accessibilityAddTraits(.isToggle)
-                .accessibilityAction { store.set(field.key, .bool(!(field.value?.bool ?? false))) }
+                .accessibilityAction { ConfigToggleAction.set(field.key, on: !(field.value?.bool ?? false), store: store, router: router) }
         case .choice(let options, let free, _) where !free && options.count <= Self.popUpLimit:
             MacPopUp(label: field.label, selection: Binding(
                 // Reasoning effort's blank or "false" is shown as the page's editor shows it ("Medium", "None").
@@ -751,6 +813,8 @@ enum MacPushKind { case plain, prominent, destructive }
     static let radius: CGFloat = MacIdiom.half(7.5)
     /// [desktop-radius] The Desktop Look's push button corner, scaling from sharp 0 through 7.5 (at 4 pt) up to a capsule.
     static var desktopShapeRadius: CGFloat {
+        // [portal] The desktop's 3 pt button corner where its own corners are drawn (`DesktopRows.controlRadius`).
+        if ThemeTable.portalOwnShape { return DesktopRows.controlRadius }
         let base = HQShape.desktopRadius(.card)
         if base <= 4 { return (base / 4) * radius }
         let pill = (MacForm.controlHeight / 2).rounded(.up)
@@ -775,7 +839,11 @@ enum MacPushKind { case plain, prominent, destructive }
     static let stroke: UIColor = {
         let label3 = ThemedColor.make(\.label3)
         return UIColor { @Sendable traits in
-            let desktop = ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) { $0.state.desktopLook }
+            let (desktop, portal) = ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self]) {
+                ($0.state.desktopLook, PortalChrome.drawsControls($0.state))
+            }
+            // [portal] The desktop's secondary button line (`HQPalette.controlStroke`).
+            if portal { return HQPalette.controlStroke.resolvedColor(with: traits) }
             // [Mac UI check 2026-11-13] Softer in the iOS look (0.4 read as a hard bezel on its white cards).
             return label3.resolvedColor(with: traits).withAlphaComponent(desktop ? 0.55 : 0.28)
         }
@@ -799,8 +867,8 @@ enum MacPushKind { case plain, prominent, destructive }
         }
         switch kind {
         case .prominent:
-            config.background.backgroundColor = HQPalette.tint
-            config.baseForegroundColor = HQPalette.onTint
+            config.background.backgroundColor = HQPalette.tintFill
+            config.baseForegroundColor = HQPalette.onTintFill
         case .plain, .destructive:
             config.background.backgroundColor = fill
             config.background.strokeColor = stroke
@@ -880,7 +948,7 @@ struct MacAddRemoveButtons: View {
     private func cell(_ symbol: String, enabled: Bool, side: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(Font.hq(.footnote).weight(.medium))
+                .font(Font.hq(.footnote, weight: .medium))
                 .foregroundStyle(enabled && sectionEnabled ? Color.hqLabel : Color.hqLabel3)
                 .frame(width: side, height: side)
                 .contentShape(Rectangle())
@@ -973,13 +1041,20 @@ extension View {
 /// [mac] #7 (review): the Mac's field and pop-up box, one look for both.
 @MainActor enum MacField {
     /// 5 pt in Native look (and at the Hermes Look's 4 pt default), scaling cleanly with Hermes Look's Corners.
+    /// [portal] 3 pt as Portal with Corners left alone, the desktop's input.
     static var radius: CGFloat {
         guard Theme.isDesktop else { return 5 }
         let base = HQShape.desktopRadius(.field)
+        // [portal] The desktop's own input corner as it is (3 pt, `HQShape.portalRadius(.field)`); the 1 pt more
+        // belongs to the look's scale.
+        if ThemeTable.portalOwnShape { return base }
         return base == 0 ? 0 : min(14, base + 1)
     }
-    static var fill: Color { Theme.isDesktop ? Color.hqFill3 : Color.hqGroupedCard }
-    static var stroke: Color { Color.hqLabel3.opacity(Theme.isDesktop ? 0.7 : 0.5) }
+    /// [portal] In Portal the desktop's input: the field fill inside its field line (`PortalChrome.fieldStroke`;
+    /// portal-controls.css:262-266).
+    private static var portal: Bool { PortalChrome.drawsControls(ThemeTable.current.state) }
+    static var fill: Color { portal ? Color(uiColor: HQPalette.searchFill) : Theme.isDesktop ? Color.hqFill3 : Color.hqGroupedCard }
+    static var stroke: Color { portal ? Color(uiColor: HQPalette.fieldStroke) : Color.hqLabel3.opacity(Theme.isDesktop ? 0.7 : 0.5) }
     /// A placeholder in the dimmed colour (the system's was too dim to read in the Desktop Look dark).
     static func prompt(_ text: String) -> Text { Text(text).foregroundStyle(dimmed) }
     /// [mac] Stress test 2026-10-28 round 8: a placeholder, a disabled value and a switched-off row's words: plainly dimmer
@@ -1036,7 +1111,7 @@ struct MacPopUpFace: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Image(systemName: "chevron.up.chevron.down")
-                .font(Font.hq(.caption2).weight(.semibold))
+                .font(Font.hq(.caption2, weight: .semibold))
                 .foregroundStyle(enabled ? Color.hqLabel2 : MacField.dimmed)
                 .fixedSize()
                 .accessibilityHidden(true)
@@ -1105,7 +1180,7 @@ struct SettingsChevron: View {
             MacChevron()
         } else {
             Image(systemName: "chevron.right")
-                .font(Font.hq(.footnote).weight(.semibold))
+                .font(Font.hq(.footnote, weight: .semibold))
                 .foregroundStyle(Color.hqLabel3)
                 .accessibilityHidden(true)
         }
@@ -1117,7 +1192,7 @@ struct MacChevron: View {
     var body: some View {
         let _ = Theme.touch()
         Image(systemName: "chevron.right")
-            .font(Font.hq(.caption2).weight(.semibold))
+            .font(Font.hq(.caption2, weight: .semibold))
             .imageScale(.small)
             .foregroundStyle(Color.hqLabel3)
             .accessibilityHidden(true)

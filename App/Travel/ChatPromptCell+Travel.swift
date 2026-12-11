@@ -16,7 +16,7 @@ extension ChatPromptCell {
             let view = travelViews.flights ?? makeFlightsView()
             travelViews.flightsRow = row
             view.isHidden = false
-            view.frame = contentView.bounds
+            view.frame = overlayFrame
             view.configure(row, g)
             travelViews.hotels?.isHidden = true
             travelViews.hotelsRow = nil
@@ -24,7 +24,7 @@ extension ChatPromptCell {
             let view = travelViews.hotels ?? makeHotelsView()
             travelViews.hotelsRow = row
             view.isHidden = false
-            view.frame = contentView.bounds
+            view.frame = overlayFrame
             view.configure(row, g)
             travelViews.flights?.isHidden = true
             travelViews.flightsRow = nil

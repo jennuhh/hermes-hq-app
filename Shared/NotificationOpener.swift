@@ -76,7 +76,7 @@ nonisolated enum NotificationOpener {
         let renamed = content.title == "Dispatch"
         guard renamed || !content.categoryIdentifier.isEmpty, let copy = content.mutableCopy() as? UNMutableNotificationContent else { return content }
         copy.categoryIdentifier = ""
-        if renamed { copy.title = "Hermes HQ" }
+        if renamed { copy.title = "HQ" }
         return copy
     }
 

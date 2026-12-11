@@ -257,11 +257,11 @@ import Testing
         let second = await PushSetupOffer.botsWithout(store: store, bots: bots, fresh: false)
         #expect(second.isEmpty && gateway.asked == ["a"])
 
-        // A manual check from Settings (`fresh: true`) still runs every bot.
+        // A manual check from Settings (`fresh: true`) still runs every bot (and retries transient errors once per bot).
         let manual = await PushSetupOffer.botsWithoutCheck(store: store, bots: bots, fresh: true)
         #expect(manual.without.map(\.id) == ["b", "c"])
         #expect(!manual.complete, "bot a still timed out during the manual sweep")
-        #expect(gateway.asked == ["a", "a", "b", "c"])
+        #expect(gateway.asked == ["a", "a", "a", "b", "c"])
     }
 
     @Test func launchAddOnCheckRespectsAutomaticPluginChecksOptOut() async throws {

@@ -187,8 +187,9 @@ nonisolated enum ProductCardsLayout {
             g.listCard = CGRect(x: side, y: y, width: inner, height: h)
             y += h
         }
-        // Follow-ups: chips in lines under the cards.
-        if !card.products.followUps.isEmpty {
+        // Follow-ups: chips in lines under the cards, until you say something after the card ([rich-cards]: an old
+        // chip's bare "Show cheaper ones" would land out of context).
+        if !card.products.followUps.isEmpty, !card.followUpsDone {
             y += 8
             let chipH = max(32, ceil(fonts.chip.lineHeight) + MacIdiom.pt(12))
             var x = side
@@ -308,16 +309,13 @@ nonisolated enum ProductCardsLayout {
             .strikethroughColor: ChatPalette.label3]))
     }
 
-    /// "$129.99  ~~$159.99~~"; the stock alone when there's no price.
+    /// "$129.99  ~~$159.99~~"; empty when there's no price ([rich-cards] the stock is the photo's pill already).
     static func priceLine(_ p: ShoppingCards.Product, _ f: ProductFonts, was showWas: Bool = true) -> NSAttributedString {
         let out = NSMutableAttributedString()
-        if let price = ShoppingCards.priceText(p) {
+        if let price = ShoppingCards.priceText(p, display: true) {
             out.append(NSAttributedString(string: price, attributes: [.font: f.price, .foregroundColor: ChatPalette.label]))
         }
-        if showWas, let was = ShoppingCards.wasText(p) { appendWas(was, to: out, font: f.was, gap: 5) }
-        if out.length == 0, let stock = ShoppingCards.stockText(p.stock) {
-            out.append(NSAttributedString(string: stock, attributes: [.font: f.price, .foregroundColor: ChatPalette.label2]))
-        }
+        if showWas, let was = ShoppingCards.wasText(p, display: true) { appendWas(was, to: out, font: f.was, gap: 5) }
         return out
     }
 
@@ -350,11 +348,11 @@ nonisolated enum ProductCardsLayout {
     /// A list row's second line: "$13.75  ~~$24.00~~ · Demo Goods" (the rating sits at its end when it fits).
     static func listLine(_ p: ShoppingCards.Product, _ f: ProductFonts) -> NSAttributedString {
         let out = NSMutableAttributedString()
-        if let price = ShoppingCards.priceText(p) {
+        if let price = ShoppingCards.priceText(p, display: true) {
             out.append(NSAttributedString(string: price, attributes: [.font: f.metaStrong, .foregroundColor: ChatPalette.label]))
         }
         let struck = ShoppingCards.wasText(p) != nil
-        if let was = ShoppingCards.wasText(p) { appendWas(was, to: out, font: f.meta, gap: 5) }
+        if let was = ShoppingCards.wasText(p, display: true) { appendWas(was, to: out, font: f.meta, gap: 5) }
         if out.length > 0 {
             // The strike runs on over whitespace (and kerning) up to the next glyph, so after the old price the gap is
             // an unseen glyph, not a space: the strike stops at the price's last digit.
@@ -369,8 +367,8 @@ nonisolated enum ProductCardsLayout {
     /// What VoiceOver reads for a card.
     static func spokenName(_ p: ShoppingCards.Product) -> String {
         var parts = [p.title]
-        if let price = ShoppingCards.priceText(p) { parts.append(price) }
-        if let was = ShoppingCards.wasText(p) { parts.append("was \(was)") }
+        if let price = ShoppingCards.priceText(p, display: true) { parts.append(price) }
+        if let was = ShoppingCards.wasText(p, display: true) { parts.append("was \(was)") }
         if let stock = ShoppingCards.stockText(p.stock) { parts.append(stock) }
         parts.append(p.store)
         if let rating = p.rating { parts.append(String(format: "rated %.1f of 5", rating)) }
@@ -622,6 +620,7 @@ final class ProductCardView: UIControl {
     private let button = UIButton(type: .system).hqPad()
     private var ask: ShoppingCards.Ask = .buy
     private var mode: ProductCardsGeometry.Mode = .pair
+    private lazy var linkMenu = CardLinkMenu(attachedTo: self)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -680,6 +679,7 @@ final class ProductCardView: UIControl {
 
     func configure(_ p: ShoppingCards.Product, asks: Set<ShoppingCards.Ask>, geometry g: ProductCardsGeometry, first: Bool) {
         mode = g.mode
+        linkMenu.url = p.url
         let parts = ProductCardsLayout.parts(g, size: bounds.size, product: p)
         let list = g.mode == .list
         styleCard(list: list)
@@ -710,8 +710,8 @@ final class ProductCardView: UIControl {
         if let pill {
             badge.font = g.fonts.badge
             badge.text = pill.text
-            badge.textColor = pill.quiet ? ChatPalette.label : ChatPalette.onTint
-            badge.backgroundColor = pill.quiet ? ChatPalette.promptCard : ChatPalette.tint
+            badge.textColor = pill.quiet ? ChatPalette.label : ChatPalette.onTintFill
+            badge.backgroundColor = pill.quiet ? ChatPalette.promptCard : ChatPalette.tintFill
             let h = ceil(g.fonts.badge.lineHeight) + MacIdiom.pt(6)
             let w = min(parts.photo.width - dp(12), ceil((pill.text as NSString).size(withAttributes: [.font: g.fonts.badge]).width) + dp(14))
             let inset: CGFloat = g.mode == .single ? 4 : 6
@@ -729,8 +729,8 @@ final class ProductCardView: UIControl {
             ask = shown.ask
             var c: UIButton.Configuration = shown.done ? .plain() : .filled()
             if !shown.done {
-                c.baseBackgroundColor = ChatPalette.tint
-                c.baseForegroundColor = ChatPalette.onTint
+                c.baseBackgroundColor = ChatPalette.tintFill
+                c.baseForegroundColor = ChatPalette.onTintFill
             } else {
                 // What you asked, as the page's quiet line: a tinted check and the words in label 2, not a dimmed button.
                 c.baseForegroundColor = ChatPalette.label2
@@ -767,4 +767,39 @@ final class ProductCardView: UIControl {
     }
 
     func reset() { photo.reset() }
+}
+
+// MARK: - Link menu
+
+/// [rich-cards] Right-click (Mac) or long-press on a card or row that holds a link: Open <site> and Copy Link; nothing
+/// without one. Product cards, Where to Buy rows, flight rows and hotel tiles share it. Its view keeps it: an
+/// interaction holds its delegate weakly.
+final class CardLinkMenu: NSObject, UIContextMenuInteractionDelegate {
+    var url: URL?
+    private weak var view: UIView?
+
+    init(attachedTo view: UIView) {
+        self.view = view
+        super.init()
+        view.addInteraction(UIContextMenuInteraction(delegate: self))
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        guard let url else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            let open = UIAction(title: "Open \(LinkPreviewParsing.displayHost(url))", image: UIImage(systemName: "safari")) { _ in
+                guard let host = HQToast.controller(for: self?.view) ?? HQToast.frontController() else { return }
+                LinkOpener.open(url, from: host)
+            }
+            open.accessibilityIdentifier = "card.link.open"
+            let copy = UIAction(title: "Copy Link", image: UIImage(systemName: "doc.on.doc")) { _ in
+                UIPasteboard.general.url = url
+                Haptics.play(.success)
+                HQToast.copied(over: self?.view)
+            }
+            copy.accessibilityIdentifier = "card.link.copy"
+            return UIMenu(children: [open, copy])
+        }
+    }
 }

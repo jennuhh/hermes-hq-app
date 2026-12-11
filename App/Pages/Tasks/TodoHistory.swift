@@ -16,7 +16,7 @@ struct TodoHistoryView: View {
             if let watching = TodoWords.watching(task) {
                 Section {
                     HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
-                        Image(systemName: "eye").font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+                        Image(systemName: "eye").font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel2)
                             .accessibilityHidden(true)
                         Text(watching).font(Font.hq(.body)).foregroundStyle(Color.hqLabel)
                             .fixedSize(horizontal: false, vertical: true)
@@ -39,7 +39,7 @@ struct TodoHistoryView: View {
                                 HeadImage(raw: head(entry.by), profile: entry.by, size: dp(18))
                             }
                             Text(entry.by == "you" ? "You" : botName(entry.by))
-                                .font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                                .font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqLabel)
                             Spacer(minLength: 8)
                             Text(TodoWords.ago(entry.at, now: Date())).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                         }

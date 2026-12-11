@@ -404,7 +404,7 @@ struct TicketPerSocketTests {
         let service = SignInService(store: AccountStore(vault: vault))
         let account = try await service.signInWithNous(address: "http://127.0.0.1:\(Fixtures.nousPort)", browser: FixtureBrowser(),
                                                        relay: LoopbackRelay())
-        let client = service.client(for: account)
+        let client = try #require(service.client(for: account) as? LiveGatewayClient)
         defer { client.shutdown() }
         try await waitFor(client, .ready)
         let connection = client.debugConnection
@@ -449,7 +449,7 @@ struct PlaidReplayTests {
         let creds = try #require(Fixtures.credentials("plaid.json"))
         let service = SignInService(store: AccountStore(vault: vault))
         let account = try await service.signInWithPassword(address: creds.url, username: creds.username, password: creds.password)
-        let client = service.client(for: account)
+        let client = try #require(service.client(for: account) as? LiveGatewayClient)
         defer { client.shutdown() }
         try await waitFor(client, .ready)
         let events = client.events()

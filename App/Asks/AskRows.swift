@@ -36,7 +36,7 @@ nonisolated struct AskCardRow: Sendable, Hashable {
     var answer: AskCards.Answer?
     /// Delivery state of the user message that answered this card.
     var delivery: AskCards.DeliveryState = .sent
-    /// Its "Something else…" strip is open (the buttons wait).
+    /// Its "Something else…" strip is open.
     var answering: Bool
     /// [asks v2] The choice you picked whose ready reply shows inline beneath that choice row.
     var picked: Int? = nil
@@ -44,7 +44,7 @@ nonisolated struct AskCardRow: Sendable, Hashable {
     var reply: String? = nil
     /// [asks v2] `reply` isn't the bot's words any more.
     var edited = false
-    /// [asks v2] The reply is in the message field (the buttons wait).
+    /// [asks v2] The reply is in the message field.
     var editingReply = false
     /// Receipt or stale disclosure is expanded.
     var expanded = false
@@ -56,9 +56,10 @@ nonisolated struct AskCardRow: Sendable, Hashable {
     var stale = false
 
     /// Unanswered and still active (used by the offscreen waiting-ask jumper).
-    var waiting: Bool { (answer == nil || delivery == .failed) && !stale }
-    /// Unanswered (or failed to send) and eligible for interactive choice / "Something else…" taps.
-    var answerable: Bool { answer == nil || delivery == .failed }
+    var waiting: Bool { answer == nil && !stale }
+    /// Unanswered and eligible for interactive choice / "Something else…" taps. An unconfirmed answer (`.failed`)
+    /// counts as answered: it may have gone, and the bubble's own Check and retry are the only way to send it again.
+    var answerable: Bool { answer == nil }
     var isQuietFolded: Bool { stale && answer == nil && !expanded }
 }
 
@@ -77,7 +78,7 @@ nonisolated extension PromptRows {
         }()
         let answer = resolved?.answer
         let delivery = resolved?.delivery ?? .sent
-        let canAnswer = answer == nil || delivery == .failed
+        let canAnswer = answer == nil
         let stale = answer == nil && (input.asks.stale ?? AskCards.staleRowIds(input.messages)).contains(id)
         let isAnswering = canAnswer && (input.asks.answering == id || input.asks.answering == ask.id)
         var card = AskCardRow(

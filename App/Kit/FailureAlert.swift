@@ -82,10 +82,15 @@ struct FailureDetailsView: View {
     var body: some View {
         List {
             Section {
-                Text(text)
-                    .font(Font.hq(.body).monospaced())
-                    .textSelection(.enabled)
-                    .padding(.vertical, dp(12))
+                VStack(alignment: .leading, spacing: dp(HQSpace.s8)) {
+                    if let code = HQErrorReference.code(for: text) {
+                        HQBadge(text: code, tone: .danger, style: .soft)
+                    }
+                    Text(text)
+                        .font(Font.hqMono(.body))
+                        .textSelection(.enabled)
+                }
+                .padding(.vertical, dp(HQSpace.s12))
             } header: { HQSectionLabel {
                 Text(title)
             } }

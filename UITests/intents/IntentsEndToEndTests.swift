@@ -16,7 +16,7 @@ final class IntentsEndToEndTests: XCTestCase {
     private var folder = ""
     private static let environment = ProcessInfo.processInfo.environment
     private static let scheme = environment["HQN_UI_SCHEME"] ?? "hermeshq-native"
-    private static let appName = environment["HQN_UI_APP_NAME"] ?? "Hermes HQ"
+    private static let appName = environment["HQN_UI_APP_NAME"] ?? "HQ"
     private static let ivyChat = "20260929_120000_aabbcc02"
     /// The simulator's own appearance, set by scripts/e2e-intents.sh for its last pass (`xcrun simctl ui … appearance`):
     /// the Home Screen's menu and the Shortcuts app are the system's screens, and only that changes them.

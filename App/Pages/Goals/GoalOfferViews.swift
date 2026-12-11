@@ -373,8 +373,8 @@ final class GoalOfferCell: ChatBaseCell {
             config.cornerStyle = .capsule
         }
         if main {
-            config.baseBackgroundColor = ChatPalette.tint
-            config.baseForegroundColor = ChatPalette.onTint
+            config.baseBackgroundColor = ChatPalette.tintFill
+            config.baseForegroundColor = ChatPalette.onTintFill
         } else {
             config.baseForegroundColor = ChatPalette.tintText
             config.background.backgroundColor = .clear
@@ -475,7 +475,7 @@ struct GoalOfferCard: View {
                 HStack(spacing: dp(6)) {
                     HeadImage(raw: model.head, profile: offer.bot, size: dp(16)).frame(width: dp(16), height: dp(16)).accessibilityHidden(true)
                     let parts = kicker.components(separatedBy: " · ")
-                    (Text(parts.first ?? kicker).foregroundStyle(Color.hqTintText).fontWeight(.semibold)
+                    (Text(parts.first ?? kicker).foregroundStyle(Color.hqTintText).hqWeight(.semibold, in: .footnote)
                      + Text(parts.count > 1 ? " · " + parts.dropFirst().joined(separator: " · ") : "").foregroundStyle(Color.hqLabel2))
                         .font(Font.hq(.footnote))
                         .lineLimit(1)
@@ -483,10 +483,10 @@ struct GoalOfferCard: View {
             }
             HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 Image(systemName: "smallcircle.filled.circle")
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .foregroundStyle((model.goal?.tint ?? .blue).ink)
                     .accessibilityHidden(true)
-                (Text(offer.title.isEmpty ? (model.goal?.title ?? "A goal") : offer.title).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                (Text(offer.title.isEmpty ? (model.goal?.title ?? "A goal") : offer.title).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                  + Text(offer.kind == "checkin" ? "" : "  " + GoalOffers.tag(offer)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(GoalOffers.spoken(offer, goal: model.goal, botName: name))
@@ -608,7 +608,7 @@ struct GoalOfferCard: View {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(TodoInk.color(.ready)).accessibilityHidden(true)
                 }
                 Text(foot.line ?? "Answered")
-                    .font(Font.hq(.subheadline).weight(foot.good ? .semibold : .regular))
+                    .font(Font.hq(.subheadline, weight: foot.good ? .semibold : .regular))
                     .foregroundStyle(foot.good ? TodoInk.color(.ready) : Color.hqLabel2)
                     .lineLimit(2)
                 Spacer(minLength: 8)
@@ -640,7 +640,7 @@ struct GoalOfferCard: View {
         VStack(alignment: .leading, spacing: dp(4)) {
             if let header {
                 Text(header.uppercased())
-                    .font(Font.hq(.caption2).weight(.semibold))
+                    .font(Font.hq(.caption2, weight: .semibold))
                     .kerning(0.4)
                     .foregroundStyle(Color.hqLabel2)
                     .accessibilityAddTraits(.isHeader)
@@ -829,7 +829,7 @@ struct GoalStallCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: dp(8)) {
             Text(GoalViews.stallLine(stall))
-                .font(Font.hq(.footnote).weight(.semibold))
+                .font(Font.hq(.footnote, weight: .semibold))
                 .foregroundStyle(Color.hqOrange)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("goal.stall.line")

@@ -44,6 +44,16 @@ nonisolated enum DesktopRows {
     }()
     /// [desktop-radius] The Hermes Look's card/box corner radius (4 pt by default).
     static var radius: CGFloat { HQShape.desktopRadius(.card) }
+    /// A button, a segmented control, a search field: the box corner, [portal] and the desktop's 3 pt control corner
+    /// where its own corners are drawn (`--portal-radius-control`, app/redesign/tokens/shape.css:8;
+    /// portal-controls.css:11-13, :264, :503). A stored Corners value keeps `radius`.
+    static var controlRadius: CGFloat { ThemeTable.portalOwnShape ? HQShape.desktopRadius(.control) : radius }
+    /// A grouped page's card: a list section's outline with the rows clipped to it (`DesktopListOutliner`,
+    /// `MacSelection`), and a settings group's box. On the look's scale it is the card step, so every look draws what
+    /// `radius` drew here. [portal] In Portal it is the desktop's settings card, 15 pt (`HQShape.portalRadius(.group)`:
+    /// `--portal-radius-settings-card`, app/redesign/tokens/shape.css:29-30, drawn by `.portal-card`,
+    /// app/redesign/page-section.css:63-70).
+    static var groupRadius: CGFloat { HQShape.desktopRadius(.group) }
     /// The desktop's label (SESSIONS, WORK · 2): 11 pt semibold capitals tracked 0.08 em (phone-ui-desktop.css:74-75).
     static let labelSize: CGFloat = 11
     static let labelTracking: CGFloat = 0.08
@@ -104,15 +114,27 @@ nonisolated enum DesktopRows {
     static func keepsOwnLook(_ view: UIView) -> Bool { (objc_getAssociatedObject(view, ownLookKey) as? Bool) ?? false }
     private static let ownLookKey = malloc(1)!
 
-    /// The label font (UIKit).
-    static func labelFont() -> UIFont {
-        HQFont.system(ofSize: HQFont.legibleLiteral(DesktopRows.labelSize * HQFont.dynamicRatio(nil)), weight: .semibold)
+    /// [portal] A label is words as typed in Portal, where the desktop's section name is 14 px semibold with no
+    /// tracking and no capitals (`PortalChrome.wordedLabels`).
+    nonisolated static var wordedLabels: Bool { ThemeTable.portalDesktop }
+    /// A label's words: capitals, [portal] as typed in Portal.
+    nonisolated static func labelText(_ text: String) -> String { wordedLabels ? text : text.uppercased() }
+    /// A label's size before Dynamic Type: `size`, [portal] the desktop's 14 px in Portal for the look's own size.
+    nonisolated static func labelSize(_ size: CGFloat = DesktopRows.labelSize) -> CGFloat {
+        wordedLabels && size == DesktopRows.labelSize ? PortalChrome.labelSize : size
     }
 
-    /// Attributes of the desktop's label (UIKit), for bar titles and headers.
-    static func labelAttributes(color: UIColor = HQPalette.label2, size: CGFloat = DesktopRows.labelSize) -> [NSAttributedString.Key: Any] {
-        let font = HQFont.system(ofSize: HQFont.legibleLiteral(size * HQFont.dynamicRatio(nil)), weight: .semibold)
-        return [.font: font, .foregroundColor: color, .kern: font.pointSize * DesktopRows.labelTracking]
+    /// The label font (UIKit).
+    static func labelFont() -> UIFont {
+        HQFont.system(ofSize: HQFont.legibleLiteral(labelSize() * HQFont.dynamicRatio(nil)), weight: .semibold)
+    }
+
+    /// Attributes of the desktop's label (UIKit), for bar titles and headers. `color` nil: label 2, [portal] the
+    /// section ink in Portal.
+    static func labelAttributes(color: UIColor? = nil, size: CGFloat = DesktopRows.labelSize) -> [NSAttributedString.Key: Any] {
+        let font = HQFont.system(ofSize: HQFont.legibleLiteral(labelSize(size) * HQFont.dynamicRatio(nil)), weight: .semibold)
+        if wordedLabels { return [.font: font, .foregroundColor: color ?? HQPalette.section] }
+        return [.font: font, .foregroundColor: color ?? HQPalette.label2, .kern: font.pointSize * DesktopRows.labelTracking]
     }
 }
 
@@ -131,13 +153,19 @@ nonisolated enum DesktopRows {
 
 extension View {
     /// The desktop's label: capitals, tracked, semibold, secondary colour. Look off: the view as it is.
+    /// [portal] In Portal the desktop's section name: the words as typed, 14 px semibold in the section ink
+    /// (`DesktopLayout.wordedLabels`).
     @ViewBuilder func hqDesktopLabel(_ on: Bool = Theme.isDesktop, size: CGFloat = DesktopRows.labelSize,
-                                     color: Color = .hqLabel2) -> some View {
-        if on {
+                                     color: Color? = nil) -> some View {
+        if on, DesktopLayout.wordedLabels {
+            self.textCase(nil)
+                .font(Font.hqSystem(size: HQFont.legibleLiteral(DesktopLayout.labelSize(size) * HQFont.dynamicRatio(nil)), weight: .semibold))
+                .foregroundStyle(color ?? .hqSection)
+        } else if on {
             self.textCase(.uppercase)
                 .font(Font.hqSystem(size: HQFont.legibleLiteral(size * HQFont.dynamicRatio(nil)), weight: .semibold))
                 .tracking(HQFont.legibleLiteral(size * HQFont.dynamicRatio(nil)) * DesktopRows.labelTracking)
-                .foregroundStyle(color)
+                .foregroundStyle(color ?? .hqLabel2)
         } else {
             self
         }
@@ -215,18 +243,19 @@ struct DesktopSegmentStrip<Value: Hashable>: View {
     var segmentIdentifier: ((Value) -> String)? = nil
 
     var body: some View {
-        let stripRadius = min(cornerRadius ?? DesktopRows.radius, 16)
+        let stripRadius = min(cornerRadius ?? DesktopRows.controlRadius, 16)
         HStack(spacing: 0) {
             ForEach(Array(options.enumerated()), id: \.offset) { index, option in
-                if index > 0 { HQHairline(axis: .vertical, color: .hqStroke) }
+                // [mac-polish-1209] The Mac's track draws no outlines, so no dividers either (as HQSegmentedControl's).
+                if index > 0, !DeviceWord.isMac { HQHairline(axis: .vertical, color: .hqStroke) }
                 let first = index == 0, last = index == options.count - 1, radius = stripRadius
                 Button {
                     if ticks, selection != option.value { Haptics.play(.selection) }
                     selection = option.value
                 } label: {
                     Text(option.title)
-                        .font(Font.hq(.footnote).weight(selection == option.value && !DeviceWord.isMac ? .semibold : .regular))   // [type] Mac: the fill shows the choice
-                        .foregroundStyle(selection == option.value ? Color.hqLabel : Color.hqLabel2)
+                        .font(Font.hq(.footnote, weight: selection == option.value ? .semibold : .regular))   // [mac-polish-1209] chosen semibold on the Mac too, as the UIKit strip
+                        .foregroundStyle(selection == option.value ? Self.chosenInk : Color.hqLabel2)
                         .lineLimit(1)
                         .minimumScaleFactor(wholeLabels ? 1 : (DeviceWord.isMac ? 0.72 : 1))
                         .fixedSize(horizontal: wholeLabels, vertical: false)
@@ -235,10 +264,13 @@ struct DesktopSegmentStrip<Value: Hashable>: View {
                         .padding(.horizontal, wholeLabels ? 10 : (DeviceWord.isMac ? dp(3) : 0))
                         .frame(maxWidth: .infinity, minHeight: dp(32))
                         // The fill's own corners (the strip isn't clipped: a clip would cut the taller hit area below).
-                        .background(selection == option.value ? Color(uiColor: HQPalette.cellPressed) : Color.clear,
+                        // [mac-polish-1209] Mac: the chosen cell is a real thumb (HQSegmentedControl's colours) with a
+                        // hairline in light; the press tint read about 1.05:1 against the rest in dark.
+                        .background(selection == option.value ? Self.chosenFill : Color.clear,
                                     in: UnevenRoundedRectangle(topLeadingRadius: first ? radius : 0, bottomLeadingRadius: first ? radius : 0,
                                                                bottomTrailingRadius: last ? radius : 0, topTrailingRadius: last ? radius : 0,
                                                                style: .continuous))
+                        .overlay { if DeviceWord.isMac, !HQSegmentStyle.brandThumb, selection == option.value { Self.thumbEdge(first: first, last: last, radius: radius) } }   // [mac-polish-1209] the light thumb's edge
                         // [mac] Feel list B: a segment that isn't the chosen one lights under the pointer.
                         .hqPointerFill(UnevenRoundedRectangle(topLeadingRadius: first ? radius : 0, bottomLeadingRadius: first ? radius : 0,
                                                               bottomTrailingRadius: last ? radius : 0, topTrailingRadius: last ? radius : 0,
@@ -254,8 +286,23 @@ struct DesktopSegmentStrip<Value: Hashable>: View {
                 .accessibilityIdentifier(segmentIdentifier?(option.value) ?? "")
             }
         }
-        .overlay(RoundedRectangle(cornerRadius: stripRadius, style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
+        .background { if DeviceWord.isMac { RoundedRectangle(cornerRadius: stripRadius, style: .continuous).fill(Self.track) } }
+        .overlay { if !DeviceWord.isMac { RoundedRectangle(cornerRadius: stripRadius, style: .continuous).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline) } }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// [mac-polish-1209] The Mac's soft track and thumb, the same colours as `HQSegmentStyle`'s Desktop images.
+    private static var track: Color { Color(uiColor: HQSegmentStyle.desktopTrack) }
+    private static func thumbEdge(first: Bool, last: Bool, radius: CGFloat) -> some View {
+        UnevenRoundedRectangle(topLeadingRadius: first ? radius : 0, bottomLeadingRadius: first ? radius : 0,
+                               bottomTrailingRadius: last ? radius : 0, topTrailingRadius: last ? radius : 0, style: .continuous)
+            .strokeBorder(Color(uiColor: HQSegmentStyle.desktopThumbEdge), lineWidth: HQShape.hairline)
+    }
+    /// [portal] The desktop's selected tab: its brand fill and the ink on it (`HQSegmentStyle.brandThumb`).
+    private static var chosenInk: Color { HQSegmentStyle.brandThumb ? .hqOnTintFill : .hqLabel }
+    private static var chosenFill: Color {
+        if HQSegmentStyle.brandThumb { return .hqTintFill }
+        return DeviceWord.isMac ? Color(uiColor: HQSegmentStyle.desktopThumb) : Color(uiColor: HQPalette.cellPressed)
     }
 }
 
@@ -276,7 +323,7 @@ struct HQSectionLabel<Content: View>: View {
         // [ui-sizing] iOS's own header at the UI Scale in use, not the page's scaled body (`HQListText`).
         // [theme-audit] Always render section headers in the active skin's contrast-checked secondary ink.
         let _ = Theme.touch()
-        content.hqDesktopLabel().font(HQListText.header).foregroundStyle(Color.hqLabel2)
+        content.hqDesktopLabel().font(HQListText.header).foregroundStyle(DesktopLayout.wordedLabels ? Color.hqSection : Color.hqLabel2)
         #endif
     }
 }

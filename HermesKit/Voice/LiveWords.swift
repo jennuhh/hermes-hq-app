@@ -83,6 +83,8 @@ nonisolated protocol LiveWordsListening: AnyObject, Sendable {
     /// Checks whether this device can hear words in the person's language, and starts the model's download when that's
     /// all it lacks (Apple's shared model: other apps may have it already). Cheap once checked.
     /// `ask`: a chat opening gets the larger model only for someone who talks (`ParakeetWords`).
+    private static var prepareGeneration = 0
+
     static func prepare(_ ask: ParakeetWords.Ask = .use) {
         guard isOn else { return }
         #if DEBUG
@@ -90,13 +92,17 @@ nonisolated protocol LiveWordsListening: AnyObject, Sendable {
         #endif
         ParakeetWords.prepare(ask)   // [more accurate words] the larger model, when it is wanted and can be had
         guard readiness == .unknown else { return }
+        prepareGeneration += 1
+        let generation = prepareGeneration
         set(.checking)
         let wanted = LiveWordsEngine.wanted(chosen: language, preferred: Locale.preferredLanguages, keyboards: keyboardLanguages, current: .current)
         Task {
             let found = await LiveWordsEngine.find(wanted)
+            guard generation == prepareGeneration else { return }
             set(found)
             if found == .downloading {
                 let installed = await LiveWordsEngine.download(wanted)
+                guard generation == prepareGeneration else { return }
                 set(installed)
             }
         }
@@ -111,6 +117,7 @@ nonisolated protocol LiveWordsListening: AnyObject, Sendable {
     /// The choice changed: the engine is found again for it (and the larger model, which hears English only).
     static func setLanguage(_ tag: String?) {
         UserDefaults.standard.set(tag ?? "", forKey: languageKey)
+        prepareGeneration += 1
         readiness = .unknown
         ParakeetWords.languageChanged()
         prepare()

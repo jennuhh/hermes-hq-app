@@ -50,6 +50,9 @@ struct UsageDashboard: View {
                         if !usage.models.isEmpty { modelsCard }
                         if !usage.skills.isEmpty { skillsCard }
                     }
+                    if let extra = model.openClawExtra {
+                        openClawMacCards(extra)
+                    }
                 }
             }
             // [macpass-tools] Mac full pass 2026-11-14 (round 2): the Tools' one side inset (`MacInset.side`), under the
@@ -69,7 +72,7 @@ struct UsageDashboard: View {
     private var headline: some View {
         HStack(alignment: .center, spacing: dp(14)) {
             VStack(alignment: .leading, spacing: dp(2)) {
-                Text("Last \(model.shownDays) Days").font(Font.hq(.title2).weight(.hqBold)).foregroundStyle(Color.hqLabel)
+                Text("Last \(model.shownDays) Days").font(Font.hq(.title2, weight: .hqBold)).foregroundStyle(Color.hqLabel)
                     .accessibilityAddTraits(.isHeader)
                 Text("Every bot on this gateway, together.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                 if model.refreshFailed {
@@ -118,20 +121,23 @@ struct UsageDashboard: View {
     // MARK: The chart
 
     private var chartCard: some View {
-        MacDashCard(title: metric == .tokens ? "Daily Tokens" : "Daily Sessions") {
+        let secondaryTitle = model.isOpenClaw ? "Daily Messages" : "Daily Sessions"
+        let secondMetricTitle = model.isOpenClaw ? "Messages" : "Sessions"
+        return MacDashCard(title: metric == .tokens ? "Daily Tokens" : secondaryTitle) {
             Group {
                 if let day = hovered {
-                    Text("\(day.date.formatted(Self.dayFormat)) · \(UsageFormat.compact(day.tokens)) tokens · \(UsageFormat.sessions(day.sessions))")
+                    let countText = model.isOpenClaw ? "\(day.sessions) messages" : UsageFormat.sessions(day.sessions)
+                    Text("\(day.date.formatted(Self.dayFormat)) · \(UsageFormat.compact(day.tokens)) tokens · \(countText)")
                         .foregroundStyle(Color.hqLabel).monospacedDigit()
                 } else if metric == .tokens {
                     HStack(spacing: dp(14)) {
-                        key("Read", Color.hqTint)
-                        key("Written", Color.hqTint.opacity(0.4))
+                        key(model.isOpenClaw ? "Input + Cache" : "Read", Color.hqTint)
+                        key(model.isOpenClaw ? "Output" : "Written", Color.hqTint.opacity(0.4))
                     }
                 }
             }
             .font(Font.hq(.footnote))
-            HQSegmentedPicker("Show", options: Metric.allCases.map { (title: $0.rawValue, value: $0) }, selection: $metric)
+            HQSegmentedPicker("Show", options: [(title: "Tokens", value: Metric.tokens), (title: secondMetricTitle, value: Metric.sessions)], selection: $metric)
                 .labelsHidden()
             .frame(width: dp(220))
             .accessibilityIdentifier("more-usage.metric")
@@ -173,12 +179,58 @@ struct UsageDashboard: View {
     private var skillsCard: some View {
         let rows = Array(usage.skills.prefix(12))
         let top = max(1, rows.map(\.count).max() ?? 1)
-        return MacDashCard(title: "Top Skills") {
+        return MacDashCard(title: model.isOpenClaw ? "Top Tools" : "Top Skills") {
             Text("by how often bots used them").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
         } content: {
             VStack(spacing: dp(14)) {
                 ForEach(rows) { row in
                     share(name: row.id, value: UsageFormat.actions(row.count), part: Double(row.count) / Double(top), note: nil)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func openClawMacCards(_ extra: OpenClawUsageExtraModel) -> some View {
+        if !extra.quotas.isEmpty {
+            MacDashCard(title: "Provider Quotas") {
+                Text(extra.quotasRefreshing ? "Refreshing…" : "Live plan windows")
+                    .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+            } content: {
+                VStack(alignment: .leading, spacing: dp(12)) {
+                    ForEach(extra.quotas) { prov in
+                        VStack(alignment: .leading, spacing: dp(6)) {
+                            Text(prov.displayName).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
+                            ForEach(prov.windows) { w in
+                                share(
+                                    name: w.label,
+                                    value: "\(Int((w.leftFraction * 100).rounded()))% left",
+                                    part: w.leftFraction,
+                                    note: w.resetAt.map { "Resets \(UsageDates.until($0, now: Date()))" }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        MacDashCard(title: "Cache & Agent Breakdown") {
+            Text("Input \(UsageFormat.compact(extra.totalInput)) · Output \(UsageFormat.compact(extra.totalOutput)) · Cache \(UsageFormat.compact(extra.totalCacheRead + extra.totalCacheWrite))")
+                .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+        } content: {
+            VStack(spacing: dp(10)) {
+                if extra.byAgent.isEmpty {
+                    Text("No per-agent breakdown yet.").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                } else {
+                    let top = max(1, extra.byAgent.map(\.tokens).max() ?? 1)
+                    ForEach(extra.byAgent.prefix(8)) { row in
+                        share(
+                            name: row.label,
+                            value: UsageFormat.compact(row.tokens),
+                            part: Double(row.tokens) / Double(top),
+                            note: row.cost.map { UsageFormat.cost($0) }
+                        )
+                    }
                 }
             }
         }
@@ -250,10 +302,14 @@ struct UsageDashChart: View {
                         switch phase {
                         case .active(let point):
                             guard let frame = proxy.plotFrame.map({ box[$0] }),
-                                  let date: Date = proxy.value(atX: point.x - frame.minX) else { hovered = nil; return }
-                            hovered = report.daily.first { Calendar.current.isDate($0.date, inSameDayAs: date) }
+                                  let date: Date = proxy.value(atX: point.x - frame.minX) else {
+                                if hovered != nil { hovered = nil }
+                                return
+                            }
+                            let next = report.daily.first { Calendar.current.isDate($0.date, inSameDayAs: date) }
+                            if next?.id != hovered?.id { hovered = next }
                         case .ended:
-                            hovered = nil
+                            if hovered != nil { hovered = nil }
                         }
                     }
             }

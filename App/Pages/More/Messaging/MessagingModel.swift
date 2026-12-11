@@ -166,7 +166,7 @@ final class MessagingModel {
         }
         if eventsTask == nil {
             let client = context.client
-            let stream: AsyncStream<GatewayEvent> = (client as? LiveGatewayClient)?.events(matching: ["platforms.changed"]) ?? client.events()
+            let stream: AsyncStream<GatewayEvent> = client.events(matching: ["platforms.changed"])
             eventsTask = Task { [weak self] in
                 for await event in stream {
                     guard let self else { return }

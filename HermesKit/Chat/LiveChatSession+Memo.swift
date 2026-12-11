@@ -129,12 +129,13 @@ extension LiveChatSession: ChatVoiceMemos {
             && !redirectUnsupported && !SteerRule.isSlashCommand(ChatText.trimmed(typed)) && prompts.isEmpty
     }
 
-    /// The memo's bubble shows at once under the running reply (playing the local file, "Transcribing…"); it stages as
-    /// any memo send does, then steers with its prompt after any steer still in flight (sending order). Stop while it
-    /// stages hands it back as the draft (`memoStopWhileStaging`). Not taken, or staging failed: it joins the queue as a
-    /// memo item (the drain reuses this staging), so nothing recorded is lost.
+    /// The memo's bubble shows at once under the running reply (playing the local file, carrying any live transcript
+    /// already heard or "Transcribing…" when the gateway will transcribe); it stages as any memo send does, then steers
+    /// with its prompt after any steer still in flight (sending order). Stop while it stages hands it back as the draft
+    /// (`memoStopWhileStaging`). Not taken, or staging failed: it joins the queue as a memo item (the drain reuses this
+    /// staging), so nothing recorded is lost.
     func steerMemo(_ memo: MemoFile, typed: String) {
-        let steer = beginSteer(shown: MemoText.optimistic(localPath: memo.path, typed: typed))
+        let steer = beginSteer(shown: MemoText.optimistic(localPath: memo.path, words: memo.words, typed: typed))
         let localId = steer.localId
         let epoch = stopEpoch
         memoSends[localId] = MemoSendContext(memo: memo, typed: typed, epoch: epoch, accountId: account.id)
@@ -164,12 +165,13 @@ extension LiveChatSession: ChatVoiceMemos {
         }
         guard memoSends[localId] != nil else { await previous?.value; return }
         if stopEpoch != epoch { withdrawStoppedSend(localId: localId, text: context.typed); await previous?.value; return }
-        let prompt = MemoText.prompt(reference: staged.reference, typed: context.typed)
-        updateMessage(localId) { m in m.parts = [.text(prompt)] }
         if let gatewayPath = staged.gatewayPath, memoStoresAreMine {
             MemoAccountStores.shared.cache?.alias(gatewayPath, to: URL(fileURLWithPath: context.memo.path))
             MemoAccountStores.shared.shapes?.link(context.memo.path, to: gatewayPath)
+            MemoPlayer.shared.rebind(from: context.memo.path, to: gatewayPath)
         }
+        let prompt = MemoText.prompt(reference: staged.reference, typed: context.typed)
+        updateMessage(localId) { m in m.parts = [.text(prompt)] }
         memoSends[localId]?.gatewayPath = staged.gatewayPath
         memoSends[localId]?.submitted = true
         if let failure = staged.transcriptFailure, memoStoresAreMine {
@@ -217,7 +219,7 @@ extension LiveChatSession: ChatVoiceMemos {
     }
 
     func beginMemoSend(_ memo: MemoFile, typed: String, queued: Bool, attachments: [DraftAttachment] = []) {
-        beginSend(MemoText.optimistic(localPath: memo.path, typed: typed), queued: queued, attachments: attachments,
+        beginSend(MemoText.optimistic(localPath: memo.path, words: memo.words, typed: typed), queued: queued, attachments: attachments,
                   memo: MemoSendContext(memo: memo, typed: typed, attachments: attachments, epoch: stopEpoch, accountId: account.id))
     }
 
@@ -250,13 +252,15 @@ extension LiveChatSession: ChatVoiceMemos {
         guard memoSends[localId] != nil else { return }
         // Stop pressed while it staged: it never goes out; the memo comes back as the chat's draft.
         if stopEpoch != epoch { withdrawStoppedSend(localId: localId, text: context.typed, attachments: context.attachments); return }
-        // The bubble shows the transcript at once (`rewriteOptimistic`), and keeps playing the same file and waveform.
-        let prompt = MemoText.prompt(reference: staged.reference, typed: context.typed)
-        updateMessage(localId) { m in m.parts = [.text(prompt)] }
+        // Link the playback alias, waveform shape and active player before swapping the bubble's path so the local ->
+        // gateway transition is seamless (zero waveform flash, zero playback hiccup).
         if let gatewayPath = staged.gatewayPath, memoStoresAreMine {
             MemoAccountStores.shared.cache?.alias(gatewayPath, to: URL(fileURLWithPath: context.memo.path))
             MemoAccountStores.shared.shapes?.link(context.memo.path, to: gatewayPath)
+            MemoPlayer.shared.rebind(from: context.memo.path, to: gatewayPath)
         }
+        let prompt = MemoText.prompt(reference: staged.reference, typed: context.typed)
+        updateMessage(localId) { m in m.parts = [.text(prompt)] }
         memoSends[localId]?.gatewayPath = staged.gatewayPath
         memoSends[localId]?.submitted = true
         if let failure = staged.transcriptFailure, memoStoresAreMine {

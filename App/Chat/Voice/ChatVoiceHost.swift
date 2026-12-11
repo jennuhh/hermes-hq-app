@@ -36,6 +36,8 @@ import UIKit
     private var talkTipBase: CGFloat = 0
     /// Each memo's load failure as this screen last drew it.
     private var failureShown: [String: Bool] = [:]
+    /// Where the memo's live words + recorder sat right before Send closed the recorder (window coordinates).
+    private var pendingMemoLift: CGRect?
     /// The screen shows or hides the notice card (it moves the dock and the transcript's bottom with it).
     var onNoticeChange: ((_ shown: Bool) -> Void)?
 
@@ -57,8 +59,11 @@ import UIKit
         _ = MemoController.shared   // it keeps the chats' memo notices from here on
     }
 
-    /// Voice is offered in a live chat of the signed-in account.
-    var isAvailable: Bool { memos != nil && MemoAccountStores.shared.key != nil }
+    /// Voice is offered in a live chat of a signed-in account whose gateway supports voiceTalk (Hermes).
+    var isAvailable: Bool {
+        if let live = screen?.session as? LiveChatSession, !live.client.capabilities.contains(.voiceTalk) { return false }
+        return memos != nil && MemoAccountStores.shared.key != nil
+    }
 
     // MARK: Install
 
@@ -256,6 +261,9 @@ import UIKit
     func talkIntro() -> ChatPlaceholderView.Intro { isAvailable ? talk.intro() : ChatPlaceholderView.Intro() }
     func talkShowBotInfo() { if isAvailable { talk.showBotInfo() } }
     func talkPillTop(base: CGFloat) -> CGFloat { isAvailable ? talk.pillTop(base: base) : base }
+    var readAloudStripFrame: CGRect? { isAvailable ? reader.stripNaturalFrame : nil }
+    func setReadAloudCenterOffset(_ offset: CGFloat) { if isAvailable { reader.centerOffset = offset } }
+    var talkCaptionFrame: CGRect? { isAvailable ? talk.captionFrame : nil }
     /// From the composer up: the Talk tip, the Read Aloud strip, the "Voice chat ended" caption.
     func talkCaptionTop(base: CGFloat) -> CGFloat {
         // [threads] A tip that shows where voice is not offered (the thread tip needs no voice) still docks on the box.
@@ -353,8 +361,8 @@ import UIKit
     }
 
     /// The seam for the + menu, Bots "hold › Memo", the Action Button and Siri (spec §2.4): the locked recorder in this
-    /// chat (`startMemoIn` → `memoDown(…, {a11y:true})`). Set-aside (typed text going back into the field after the memo
-    /// sends on its own) isn't reachable yet: the mic only shows on an empty composer.
+    /// chat (`startMemoIn` → `memoDown(…, {a11y:true})`). Typed words stay in the composer until Send,
+    /// then travel with the memo and attachments; cancelling the take leaves the draft unchanged.
     func beginMemo(handsFree: Bool) {
         micDown(a11y: handsFree)
     }
@@ -365,6 +373,21 @@ import UIKit
     func debugPlayReview() { toggleReviewPlayback() }
     #endif
 
+    /// Commits any pending autocorrect edit in review's live-words editor before sending.
+    func commitMemoWordsEdit() {
+        composer?.heardView.commitEditing()
+    }
+
+    /// Captures the memo's frame in the composer right before Send closes it so the bubble lifts straight out of it.
+    func prepareMemoLift() {
+        pendingMemoLift = composer?.takeMemoLiftSource()
+    }
+
+    func clearMemoLift() {
+        pendingMemoLift = nil
+        composer?.cancelMemoLiftSnap()
+    }
+
     /// Send: the recorder's (locked, review), or the draft chip's with the field's words.
     private func primarySend() {
         let phase = controller.state.phase
@@ -373,19 +396,24 @@ import UIKit
             return
         }
         guard let composer, let drafts = MemoAccountStores.shared.drafts, drafts.draft(for: scope) != nil else { return }
+        let liftSource = composer.memoLiftBox()
         guard let draft = drafts.take(scope) else { return }
         let text = composer.text.trimmingCharacters(in: .whitespacesAndNewlines)
         composer.text = ""
         if MemoPlayer.shared.isCurrent(draft.path) { MemoPlayer.shared.stop() }
-        screen?.sendMemo(draft, text: text)
+        screen?.sendMemo(draft, text: text, liftSource: liftSource)
     }
 
     func memoSend(_ file: MemoFile, keyboardWasUp: Bool) {
+        let liftSource = pendingMemoLift
+        pendingMemoLift = nil
         guard let composer else { return }
         // A held memo sent with the keyboard down: nothing raises it by itself (spec §3.8). Only programmatic focus
         // waits (`ChatViewController.focusComposer`); a tap on the field always focuses it.
         if !keyboardWasUp { composer.focusSuppressedUntil = CACurrentMediaTime() + 1.5 }
-        screen?.sendMemo(file, text: "")
+        let text = composer.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        composer.text = ""
+        screen?.sendMemo(file, text: text, liftSource: liftSource)
     }
 
     // MARK: Recorder state
@@ -767,7 +795,10 @@ import UIKit
         let top = safe.top + dp(8)
         let limit = max(120, (base - safe.top) * 0.35)
         let height = bubble.height(for: width, limit: limit)
-        return CGRect(x: safe.left + side, y: max(top, base - height - dp(8)), width: width, height: height)
+        // [portal] Over the desktop's card it keeps the dock's clearance from the card's own top
+        // (`PortalComposer.dockClear`): at 8 pt from the row, two outlined boxes stood 5 pt apart.
+        let gap = ComposerView.portalCard && !DeviceWord.isMac ? PortalComposer.dockClear + PortalDockBand.boxRise : dp(8)
+        return CGRect(x: safe.left + side, y: max(top, base - height - gap), width: width, height: height)
     }
 
     /// [mac] Stress test 2026-10-28 round 8: the room the tip adds above itself on the Mac (7 + the transcript's own 7 = the bubbles' 14).

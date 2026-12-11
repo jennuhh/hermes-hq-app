@@ -126,7 +126,6 @@ import UIKit
         let parsed = TravelCards.flights(call)
         #expect(parsed != nil)
         #expect(parsed?.flights.count == 2, "http URL flight dropped")
-        #expect(parsed?.step == "Checking the fare")
         #expect(parsed?.relaxedFilters == ["Nonstop only"])
         #expect(parsed?.flights[0].routeLabel == "SFO → JFK")
         #expect(parsed?.flights[0].stopsLabel == "Nonstop")
@@ -392,5 +391,108 @@ import UIKit
         #expect(abs(scroll.contentOffset.x) < 0.5)
         view.configure(rowA, geo)
         #expect(abs(scroll.contentOffset.x - activeMetrics.stride) < 0.5)
+    }
+
+    // MARK: Honest state ([rich-cards])
+
+    /// A flight that doesn't say its stops (and has fewer than two segments) is not called "Nonstop".
+    @Test func unknownStopsAreNotNonstop() throws {
+        let base: [String: JSONValue] = ["airline": "Example Air", "origin": "SFO", "destination": "LHR", "price": 612,
+                                         "url": "https://example.com/f/1"]
+        let bare = try #require(TravelCards.flight(base))
+        #expect(bare.stops == nil && bare.stopsLabel == "")
+        var one = base
+        one["segments"] = .array([.object(["origin": "SFO", "destination": "LHR"])])
+        #expect(TravelCards.flight(one)?.stopsLabel == "")
+        #expect(TravelCards.flight(base.merging(["stops": 0]) { _, n in n })?.stopsLabel == "Nonstop")
+    }
+
+    /// The trip (or the route every row shares) is the card's one header; the Book and Watch messages carry it.
+    @Test func aFlightCardSaysItsTripOnce() throws {
+        let rows: [JSONValue] = [
+            .object(["airline": "Example Air", "origin": "SFO", "destination": "JFK", "depart_time": "8:05 AM", "arrive_time": "4:40 PM +1",
+                     "price": 348, "url": "https://example.com/f/1"]),
+            .object(["airline": "CloudJet", "origin": "SFO", "destination": "JFK", "depart_time": "10:05 AM", "price": 279,
+                     "url": "https://example.com/f/2"]),
+        ]
+        let trip = "SFO → JFK · Fri Mar 6 – Mon Mar 9 · Round trip · 2 adults"
+        let withTrip = try #require(TravelCards.flights(["trip": .string(trip), "flights": .array(rows)]))
+        #expect(withTrip.trip == trip)
+        #expect(TravelCards.header(withTrip) == trip && TravelCards.headerShowsRoute(withTrip))
+        let plain = try #require(TravelCards.flights(["flights": .array(rows)]))
+        #expect(plain.trip.isEmpty && TravelCards.sharedRoute(plain.flights) == "SFO → JFK")
+        #expect(TravelCards.header(plain) == "SFO → JFK" && TravelCards.headerShowsRoute(plain))
+        // Rows on different routes: no shared route, each row keeps its own.
+        let other: JSONValue = .object(["airline": "Example Air", "origin": "OAK", "destination": "JFK", "price": 301, "url": "https://example.com/f/3"])
+        let mixed = try #require(TravelCards.flights(["flights": .array(rows + [other])]))
+        #expect(TravelCards.sharedRoute(mixed.flights) == nil && TravelCards.header(mixed).isEmpty && !TravelCards.headerShowsRoute(mixed))
+        // The header takes the place of the step: the card is laid out with it.
+        let row = FlightsCardRow(flights: withTrip, rowId: "rf", messageId: "m1", asked: [:], expanded: false)
+        #expect(FlightsCardLayout.pieces(row, width: 358, category: .large).header > 0)
+        let book = TravelCards.message(.book, flight: withTrip.flights[0], trip: withTrip.trip)
+        #expect(book.contains("\nTrip: \(trip).\n"))
+        #expect(TravelCards.bubbleWords(book)?.hasPrefix("Book: Example Air") == true)
+        #expect(TravelCards.message(.watchPrice, flight: withTrip.flights[0], trip: withTrip.trip).contains(trip))
+        #expect(!TravelCards.message(.book, flight: withTrip.flights[0]).contains("Trip:"))
+    }
+
+    /// Book … Instead names the earlier pick and drops it, rather than sending a second plain booking.
+    @Test func bookingInsteadDropsTheEarlierPick() throws {
+        let parsed = try #require(TravelCards.flights(sampleFlightsCall()))
+        let message = TravelCards.message(.book, flight: parsed.flights[1], instead: parsed.flights[0])
+        #expect(message.contains("Instead of the Example Air SFO → JFK (08:15 – 16:45) I asked for before: drop that one."))
+        #expect(TravelCards.answer(in: message)?.id == parsed.flights[1].id)
+        #expect(TravelCards.bubbleWords(message)?.hasPrefix("Book: CloudJet") == true)
+        #expect(!TravelCards.message(.book, flight: parsed.flights[1]).contains("drop that one"))
+        let hotels = try #require(TravelCards.hotels(sampleHotelsCall()))
+        let stay = TravelCards.message(.book, hotel: hotels.hotels[1], instead: hotels.hotels[0])
+        #expect(stay.contains("The Harbor House I asked for before: drop that one."))
+
+        // After a switch the live pick is the newest booking, not the one listed last on the card.
+        let (x, z) = (parsed.flights[0], parsed.flights[1])
+        let call = sampleFlightsCall()
+        let chat = [
+            ChatMessage(id: "m1", role: .assistant, parts: [.tool(call)], timestamp: Date()),
+            ChatMessage(id: "u1", role: .user, parts: [.text(TravelCards.message(.book, flight: z))], timestamp: Date()),
+            ChatMessage(id: "u2", role: .user, parts: [.text(TravelCards.message(.book, flight: x, instead: z))], timestamp: Date()),
+        ]
+        #expect(TravelCards.lastBooked(among: [x.id, z.id], in: chat) == x.id)
+        #expect(TravelCards.lastBooked(among: [z.id], in: chat) == z.id)
+        // A Book still queued behind a running reply is the newest of all.
+        #expect(TravelCards.lastBooked(among: [x.id, z.id], in: chat, queued: [TravelCards.message(.book, flight: z)]) == z.id)
+        #expect(TravelCards.lastBooked(among: [x.id], in: Array(chat.prefix(2))) == nil)
+    }
+
+    /// An ask is credited to every card showing that option before it, so the card tapped updates and can't resend.
+    @Test func anAskMarksEveryCardShowingThatOption() throws {
+        let first = sampleFlightsCall()
+        var again = sampleFlightsCall()
+        again.id = "t-f2"
+        var later = sampleFlightsCall()
+        later.id = "t-f3"
+        let flight = try #require(TravelCards.flights(first)?.flights.first)
+        let msgs = [
+            ChatMessage(id: "m1", role: .assistant, parts: [.tool(first)], timestamp: Date()),
+            ChatMessage(id: "m2", role: .assistant, parts: [.tool(again)], timestamp: Date()),
+            ChatMessage(id: "u1", role: .user, parts: [.text(TravelCards.message(.book, flight: flight))], timestamp: Date()),
+            ChatMessage(id: "m3", role: .assistant, parts: [.tool(later)], timestamp: Date()),
+        ]
+        let answers = TravelCards.answers(msgs)
+        #expect(answers.asked(for: "m1|t-f1", ids: [flight.id])[flight.id] == [.book])
+        #expect(answers.asked(for: "m2|t-f2", ids: [flight.id])[flight.id] == [.book])
+        #expect(answers.asked(for: "m3|t-f3", ids: [flight.id]).isEmpty, "a search after the ask starts fresh")
+    }
+
+    /// The guest rating reads "4.6/5" (★ is the hotel's class), a free cancellation shows on the tile, and a watch on
+    /// a stay with only a total watches its price.
+    @Test func hotelTilesSayRatingAndFreeCancellation() throws {
+        let hotels = try #require(TravelCards.hotels(sampleHotelsCall()))
+        #expect(HotelsCardLayout.subtitle(hotels.hotels[0]) == "4.6/5 · SoHo · Free cancellation")
+        #expect(TravelCards.freeCancellation(hotels.hotels[0]) && !TravelCards.freeCancellation(hotels.hotels[1]))
+        let totalOnly = try #require(TravelCards.hotel(["name": "Example Stay", "url": "https://example.com/h/9", "total_price": 790]))
+        let watch = TravelCards.message(.watchPrice, hotel: totalOnly)
+        #expect(watch.contains("Watch the price for this hotel") && !watch.contains("nightly"))
+        #expect(TravelCards.message(.watchPrice, hotel: hotels.hotels[0]).contains("nightly rate"))
+        #expect(FlightsCardLayout.relaxedWords(try #require(TravelCards.flights(sampleFlightsCall()))) == "No exact match. Dropped: Nonstop only")
     }
 }

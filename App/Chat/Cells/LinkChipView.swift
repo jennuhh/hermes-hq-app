@@ -47,7 +47,7 @@ final class LinkChipView: UIControl {
             guard let self else { return nil }
             let box = self.bounds
             guard box.width > 0, box.height > 0 else { return nil }
-            return PointerEffects.Outline(rect: box, radius: HQShape.radius(12, .card), strong: false)
+            return PointerEffects.Outline(rect: box, radius: HQShape.radius(12, .surface), strong: false)
         }
     }
 
@@ -64,6 +64,13 @@ final class LinkChipView: UIControl {
             load?.cancel()
             // Before any read: where it goes, in words (host and path; "…" for a query it leaves out).
             hostLabel.text = LinkPreviewParsing.displayHost(url)
+            // [shopping] A payment approval page a bot pasted (a Link spend request) reads as the one thing it is
+            // for, and is never read for a preview: its own title says nothing more, and the page is yours.
+            if let approve = PaymentApproval.linkTitle(url) {
+                show(title: approve, icon: nil, symbol: "checkmark.shield")
+                setNeedsLayout()
+                return
+            }
             show(title: LinkPreviewParsing.bareLinkLabel(title: nil, target: raw), icon: nil)
             load = Task { [weak self] in
                 #if DEBUG
@@ -85,7 +92,7 @@ final class LinkChipView: UIControl {
         url = nil
     }
 
-    private func show(title: String, icon image: UIImage?) {
+    private func show(title: String, icon image: UIImage?, symbol: String = "globe") {
         titleLabel.text = title
         // [mac-audit] Owner 2026-11-02 (Mac audit #26): a page with no title of its own named its host twice, in the
         // address standing in for the title and again under it. A title that already starts with the host shows
@@ -96,7 +103,7 @@ final class LinkChipView: UIControl {
             icon.image = image
             icon.accessibilityIdentifier = "chat.link-chip.icon"
         } else {
-            icon.image = UIImage(systemName: "globe", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(DeviceWord.isMac ? 15 : 13), weight: .regular))
+            icon.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(DeviceWord.isMac ? 15 : 13), weight: .regular))
             icon.accessibilityIdentifier = "chat.link-chip.globe"
         }
         accessibilityLabel = hostLabel.isHidden ? "Link, \(title)" : "Link, \(title), \(hostLabel.text ?? url.map(LinkPreviewParsing.displayHost) ?? "")"

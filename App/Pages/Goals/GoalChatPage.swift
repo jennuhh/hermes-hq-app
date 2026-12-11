@@ -312,7 +312,7 @@ struct GoalBarView: View {
                 GoalRing(fraction: fraction, color: goal.tint, size: 20, quiet: goal.state != .active)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(goal.title.isEmpty ? "Untitled Goal" : goal.title)
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1)
                     let line = GoalViews.line(goal, tasks: model.tasks, now: Date())
@@ -322,7 +322,7 @@ struct GoalBarView: View {
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.down")
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .foregroundStyle(Color.hqLabel3)
                     .accessibilityHidden(true)
             }

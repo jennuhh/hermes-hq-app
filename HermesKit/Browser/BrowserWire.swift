@@ -41,7 +41,7 @@ nonisolated enum BrowserWire {
         parts.user = nil
         parts.password = nil
         parts.fragment = nil
-        parts.queryItems = query.filter { $0.name != "ticket" && $0.name != "token" } + [URLQueryItem(name: "ticket", value: ticket)]
+        parts.queryItems = query.filter { $0.name != "ticket" && $0.name != "token" } + [LoopbackSession.socketItem(ticket)]   // [ssh] `token=` for a Hermes without a gate
         return parts.url
     }
 
@@ -687,13 +687,13 @@ nonisolated struct BrowserEmptyCopy: Sendable, Equatable {
         case "config_error":
             return .init(title: "\(name)’s Browser Can’t Start", body: "\(name)’s settings file on \(HostWord.phrase) has a mistake in it. Once it’s fixed, the browser starts by itself.")
         case "camofox":
-            return .init(title: "Browser Can’t Be Shown", body: "\(name) uses Camofox, a browser Hermes HQ can’t show.")
+            return .init(title: "Browser Can’t Be Shown", body: "\(name) uses Camofox, a browser HQ can’t show.")
         case "remote", "fixed":
-            return .init(title: "Browser Can’t Be Shown", body: "\(name) is connected to a browser Hermes HQ can’t reach.")
+            return .init(title: "Browser Can’t Be Shown", body: "\(name) is connected to a browser HQ can’t reach.")
         case "real_profile":
             return .init(title: "No Browser Open", body: "\(name) browses with a copy of your browser profile that Hermes opens for each task. When it opens a page, you’ll see it here.")
         case "released":
-            return .init(title: "No Browser of Its Own", body: "\(name)’s browser was set up by hand, so Hermes HQ leaves it alone. When it opens a page Hermes HQ can show, you’ll see it here.")
+            return .init(title: "No Browser of Its Own", body: "\(name)’s browser was set up by hand, so HQ leaves it alone. When it opens a page HQ can show, you’ll see it here.")
         case "off":
             return .init(title: "Browser Watching Is Off", body: "The browser add-on is turned off in \(name)’s plugins. Turn it on there to watch \(name)’s browser here.",
                          action: .plugins)
@@ -774,12 +774,11 @@ nonisolated enum BrowserLinkRule {
     }
 }
 
-/// [presence] Chat ⋯ › Watch Browser (spec 3x-presence §9; R:src/phone-chat-menu.tsx:258): greyed with "Offline" under
-/// it while the link is not ready.
+/// [presence] Chat ⋯ › Watch Browser (spec 3x-presence §9): dimmed while the link is not ready.
 nonisolated enum BrowserMenuRule {
     static let title = "Watch Browser"
     static func chatItem(offline: Bool) -> (subtitle: String?, disabled: Bool) {
-        offline ? ("Offline", true) : (nil, false)
+        (nil, offline)
     }
 }
 

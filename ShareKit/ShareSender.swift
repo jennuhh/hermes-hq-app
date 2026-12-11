@@ -110,11 +110,15 @@ nonisolated final class ShareSender: NSObject, URLSessionTaskDelegate, @unchecke
 
     /// The account the sheet may share for: the Keychain's current account, signed in (cookies, or a Nous pair), and
     /// the one the app's roster belongs to. The checks run in the order the blocked screen names them (§7.8).
-    static func account(keychain: any ShareKeychainStore = SystemShareKeychain(), roster: ShareRoster?) throws -> ShareAccount {
+    static func account(keychain: any ShareKeychainStore = SystemShareKeychain(), roster: ShareRoster?,
+                        inExtension: Bool = Bundle.main.bundleURL.pathExtension == "appex") throws -> ShareAccount {
         guard let data = try keychain.read() else { throw ShareFailure.signedOut }
         guard let account = ShareAccounts.current(in: data) else { throw ShareFailure.signedOut }
         if ShareAccounts.isLegacyPasswordItem(data) { throw ShareFailure.needsApp }       // build 89: the app migrates it
         guard !account.cookies.isEmpty || account.nous != nil else { throw ShareFailure.signedOut }
+        // [ssh] The tunnel lives in the app's process. In the extension its address answers nothing (or, with the
+        // app suspended behind it, never): say so now. Inside the app (a shortcut's Ask) the tunnel is right here.
+        if account.overSSH, inExtension { throw ShareFailure.overSSH }
         guard let roster else { throw ShareFailure.noRoster }
         guard roster.account == account.key else { throw ShareFailure.otherAccount }
         return account
@@ -584,7 +588,7 @@ nonisolated final class ShareSender: NSObject, URLSessionTaskDelegate, @unchecke
     private func json(_ path: String, method: String = "GET", body: [String: Any]? = nil) async throws -> [String: Any] {
         let data = try await http(path, method: method, body: try body.map { try JSONSerialization.data(withJSONObject: $0) })
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            throw ShareFailure.refused("Your gateway answered in a way Hermes HQ doesn’t understand.")
+            throw ShareFailure.refused("Your gateway answered in a way HQ doesn’t understand.")
         }
         return object
     }

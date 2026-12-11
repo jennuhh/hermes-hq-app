@@ -18,6 +18,21 @@ import UIKit
         #expect(DesktopTabBar.wanted == (Theme.isDesktop ? .desktop : nil))
     }
 
+    /// [openclaw-look] The OpenClaw Look's floating capsule comes from each bar's own host, never a flag another tab
+    /// controller left set: off an OpenClaw gateway, or with the look off, it is never asked for.
+    @Test func theOpenClawCapsuleIsTheHostsOwn() {
+        #expect(DesktopTabBar.wanted(openClaw: false) == DesktopTabBar.wanted)
+        #expect(DesktopTabBar.openClawPhone(openClaw: false) == false)
+        #expect(DesktopTabBar.openClawPhone(openClaw: true) == Theme.isDesktop)
+        #expect(DesktopTabBar.wanted(openClaw: true) == (Theme.isDesktop ? .glass : DesktopTabBar.wanted))
+        // The mockup's 86 pt tabs, 2 pt apart, 4 pt inside the capsule, at most the room there is.
+        #expect(DesktopTabBar.openClawCapsuleWidth(room: 400, count: 3) == 3 * 86 + 2 * 2 + DesktopTabBar.Glass.inset * 2)
+        #expect(DesktopTabBar.openClawCapsuleWidth(room: 200, count: 3) == 200)
+        // A plain host (no OpenClaw account) draws the Mac's capsule whatever the look.
+        let bar = DesktopTabBar(host: UITabBarController())
+        #expect(!bar.clawPhone)
+    }
+
     @Test func roomChildrenKeepClear() {
         #expect(DesktopTabBar.Style.desktop.height == 50)
         #expect(DesktopTabBar.Style.glass.height == 72)                                // the system bar on macOS 27

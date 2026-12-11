@@ -60,6 +60,9 @@ struct ModelPanelActions {
     /// The bot's name and its Bot Info (its default, fallback and auxiliary models), opened by a tap on its face; nil
     /// where there is no Bot Info to open.
     var bot: (name: String, open: () -> Void)? = nil
+    /// [openclaw-look] An OpenClaw gateway's exec-approval policy (Ask: Off / On miss / Always); nil on a Hermes
+    /// gateway, whose Approval Mode rows are the ones above.
+    var execApprovals: ChatExecApprovals? = nil
 }
 
 final class ModelPanelView: UIView {
@@ -73,6 +76,15 @@ final class ModelPanelView: UIView {
     let style: Style
     /// The sheet that shows this page (`.sheet`): closing dismisses it.
     weak var sheetHost: UIViewController?
+    /// [compact-composer] When pushed inside `ComposerContextNavigation`, the leading disc becomes `‹ Back` and pops
+    /// instead of dismissing the whole sheet.
+    var onBack: (() -> Void)? {
+        didSet {
+            guard style == .sheet else { return }
+            closeButton.glyph = onBack != nil ? .back : .close
+            closeButton.accessibilityIdentifier = onBack != nil ? "model.panel.back" : "model.panel.close"
+        }
+    }
     /// The page's height once laid out, and each time it changes (a longer name, the offline line): the sheet fits it.
     var onHeight: ((CGFloat) -> Void)?
     private var toldHeight: CGFloat = 0
@@ -116,6 +128,17 @@ final class ModelPanelView: UIView {
     private let approvalsTile = PanelRow(symbol: "checkmark.shield.fill", name: "Approval Mode", end: .menu)
     private let skipTile = PanelRow(symbol: "shield.slash.fill", name: "YOLO", end: .toggle)
     private lazy var settings = PanelGroup(rows: [fastTile, approvalsTile, skipTile])
+    /// [openclaw-look] On an OpenClaw gateway: its own Approvals row, alone on the card (Fast, Approval Mode and YOLO
+    /// are Hermes'). Why a read or a save failed shows under the card.
+    private let execTile = PanelRow(symbol: "checkmark.shield.fill", name: "Approvals", end: .menu)
+    private lazy var execSettings = PanelGroup(rows: [execTile])
+    private let execError = UILabel()
+    private var execWatch: NSObjectProtocol?
+    private var exec: ChatExecApprovals? { state.showsSettings ? nil : actions.execApprovals }
+
+    isolated deinit {
+        if let execWatch { NotificationCenter.default.removeObserver(execWatch) }
+    }
     /// Each block, for the staggered entrance.
     private var blocks: [[UIView]] = []
 
@@ -159,6 +182,18 @@ final class ModelPanelView: UIView {
         return panel
     }
 
+    /// [compact-composer] Builds a `ModelCardSheet` ready to push inside `ComposerContextNavigation`, with `‹ Back`
+    /// returning to the + sheet while hand-offs (Usage, Prices, All Models, Bot Info) dismiss the whole navigation sheet.
+    static func makeEmbeddedSheet(from chip: ModelChip?, face: (raw: JSONValue?, profile: String),
+                                  actions: ModelPanelActions, onBack: @escaping () -> Void) -> (panel: ModelPanelView, sheet: ModelCardSheet)? {
+        guard let state = actions.state() else { return nil }
+        let panel = ModelPanelView(actions: actions, chip: chip, state: state, floor: 0, face: face, style: .sheet)
+        let sheet = ModelCardSheet(panel: panel)
+        panel.sheetHost = sheet
+        panel.onBack = onBack
+        return (panel, sheet)
+    }
+
     /// The page's back swipes, held while the panel is open (owner 2026-10-31: a drag right on the thinking ring pulled
     /// the whole page off to go back; the bar drags sideways too). Each comes back as it was (a page that holds them itself keeps them held).
     private var heldSwipes: [(recognizer: UIGestureRecognizer, wasEnabled: Bool)] = []
@@ -188,7 +223,7 @@ final class ModelPanelView: UIView {
         if newSuperview == nil { holdSwipeBack(false) }
     }
 
-    fileprivate init(actions: ModelPanelActions, chip: ModelChip, state: ModelPanelState, floor: CGFloat,
+    fileprivate init(actions: ModelPanelActions, chip: ModelChip?, state: ModelPanelState, floor: CGFloat,
                      face: (raw: JSONValue?, profile: String), style: Style = .card) {
         self.style = style
         self.actions = actions
@@ -278,10 +313,22 @@ final class ModelPanelView: UIView {
         tagPill.isAccessibilityElement = false
         switchButton.isAccessibilityElement = true
         switchButton.accessibilityTraits = [.button, .header]
-        switchButton.accessibilityHint = "Switches this chat's model"
         switchButton.accessibilityIdentifier = "model.panel.switch"
-        switchButton.showsMenuAsPrimaryAction = true
-        switchButton.preferredMenuElementOrder = .fixed
+        // [compact-composer] Favorite Models already live in the top header pill's glass menu, so tapping the model
+        // title inside ModelPanel opens All Models directly instead of a redundant nested menu. Classic mode keeps the
+        // Switch Model dropdown menu.
+        if ComposerStyle.isCompact {
+            switchChevrons.image = UIImage(systemName: "chevron.right")
+            switchButton.accessibilityHint = "Opens all models"
+            switchButton.showsMenuAsPrimaryAction = false
+            switchButton.menu = nil
+            switchButton.addTarget(self, action: #selector(allTapped), for: .touchUpInside)
+        } else {
+            switchChevrons.image = UIImage(systemName: "chevron.up.chevron.down")
+            switchButton.accessibilityHint = "Switches this chat's model"
+            switchButton.showsMenuAsPrimaryAction = true
+            switchButton.preferredMenuElementOrder = .fixed
+        }
         switchButton.pressed = { [weak self] down in
             guard let self else { return }
             HQMotion.animate(down ? 0.08 : 0.25) {
@@ -306,7 +353,9 @@ final class ModelPanelView: UIView {
         skipTile.note = "No prompts in this chat"
         skipTile.addTarget(self, action: #selector(skipTapped), for: .touchUpInside)
         skipTile.accessibilityIdentifier = "model.panel.skip"
-        switchButton.menu = switchMenu()
+        if !ComposerStyle.isCompact {
+            switchButton.menu = switchMenu()
+        }
         var opens: [String: (name: String, open: () -> Void)] = [
             "Price": ("Model Prices", { [weak self] in self?.handOff(to: self?.actions.openPrices ?? {}) }),
             "Plan": ("Usage & Limits", { [weak self] in self?.handOff(to: self?.actions.openUsage ?? {}) })]
@@ -325,6 +374,7 @@ final class ModelPanelView: UIView {
             makerLabel.textAlignment = .center
             factStrip.tiles = true
             settings.onSheet()
+            execSettings.onSheet()
             closeButton.accessibilityIdentifier = "model.panel.close"
             closeButton.addAction(UIAction { [weak self] _ in self?.close() }, for: .primaryActionTriggered)
             content.addSubview(closeButton)
@@ -332,6 +382,27 @@ final class ModelPanelView: UIView {
         }
         for view in [nameLabel, tagPill, makerLabel, switchChevrons, switchSpinner, switchButton, offlineLabel, face, contextCard, factStrip, thinking, settings] as [UIView] {
             content.addSubview(view)
+        }
+        // [openclaw-look] The gateway's Approvals row.
+        execTile.accessibilityIdentifier = "model.panel.exec"
+        execTile.note = "This gateway"
+        execTile.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+            completion(self?.exec?.menuItems { saved in if !saved { Haptics.play(.error) } } ?? [])
+        }])
+        execSettings.isHidden = true
+        execError.numberOfLines = 0
+        execError.font = HQFont.preferred(.footnote)
+        execError.adjustsFontForContentSizeCategory = true
+        execError.textColor = ChatPalette.red
+        execError.isHidden = true
+        execError.accessibilityIdentifier = "model.panel.exec.error"
+        content.addSubview(execSettings)
+        content.addSubview(execError)
+        if let store = actions.execApprovals {
+            execWatch = NotificationCenter.default.addObserver(forName: ChatExecApprovals.didChange, object: store, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.showExec(); self?.setNeedsLayout() }
+            }
+            Task { @MainActor in await store.load() }
         }
         restyle()
     }
@@ -401,15 +472,46 @@ final class ModelPanelView: UIView {
         showApprovals(mode: next.approvalMode, yolo: next.yolo)
         approvalsTile.isEnabled = !next.offline
         skipTile.isEnabled = !next.offline
+        settings.isHidden = !next.showsSettings
+        showExec()
         switchButton.isEnabled = !next.offline
         switchChevrons.alpha = next.offline ? 0.45 : 1
         // Usage & Limits and Model Prices read the gateway: offline their facts open nothing.
         factStrip.isEnabled = !next.offline
         contextCard.isEnabled = !next.offline
         blocks = style == .sheet
-            ? [[closeButton, nameLabel, makerLabel, switchChevrons, offlineLabel, face], [thinkingCard, thinking], [contextCard], [factStrip], [settings]]
-            : [[nameLabel, tagPill, makerLabel, switchChevrons, offlineLabel, face], [contextCard], [factStrip], [thinking], [settings]]
+            ? [[closeButton, nameLabel, makerLabel, switchChevrons, offlineLabel, face], [thinkingCard, thinking], [contextCard], [factStrip], [settings, execSettings, execError]]
+            : [[nameLabel, tagPill, makerLabel, switchChevrons, offlineLabel, face], [contextCard], [factStrip], [thinking], [settings, execSettings, execError]]
         setNeedsLayout()
+    }
+
+    /// [openclaw-look] The gateway's Approvals row: "Ask: On miss", its shield orange while nothing asks first or the
+    /// policy could not be read; the reason for a failed read or save under the card.
+    private func showExec() {
+        guard let exec else {
+            execSettings.isHidden = true
+            execError.isHidden = true
+            return
+        }
+        execSettings.isHidden = false
+        let shield = exec.shield
+        execTile.setSymbol(shield.symbol + ".fill", warning: shield.warning)
+        execTile.value = exec.saving ? "Saving…" : exec.summary
+        execTile.note = exec.canEdit ? "This gateway" : "This gateway · admin only"
+        execTile.isEnabled = !state.offline && !exec.saving
+        execError.text = exec.error
+        execError.isHidden = exec.error == nil
+    }
+
+    /// The Approvals card and the reason under it, laid out from `y`; returns the height they took (0 when away).
+    private func layoutExec(x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
+        guard !execSettings.isHidden else { return 0 }
+        let h = execSettings.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        execSettings.frame = CGRect(x: x, y: y, width: width, height: h)
+        guard !execError.isHidden else { return h }
+        let words = execError.sizeThatFits(CGSize(width: width - dp(28), height: .greatestFiniteMagnitude)).height
+        execError.frame = CGRect(x: x + dp(14), y: y + h + dp(6), width: width - dp(28), height: ceil(words))
+        return h + dp(6) + ceil(words)
     }
 
     // MARK: Fast and Approvals
@@ -528,7 +630,7 @@ final class ModelPanelView: UIView {
         }
         if groups.count == 1 { return groups[0].rows.map { menuAction($0, maker: false) } }
         return groups.map { group in
-            UIMenu(title: group.title, subtitle: group.rows.count == 1 ? "1 model" : "\(group.rows.count) models",
+            UIMenu(title: ModelNames.shortProviderName(group.title),
                    children: group.rows.map { menuAction($0, maker: false) })
         }
     }
@@ -536,7 +638,7 @@ final class ModelPanelView: UIView {
     /// [menu-stars] Favorites' last row: Add (or Remove) the chat's model. The next open lists it (or not).
     private func starAction(_ now: ModelPanelState) -> UIAction? {
         guard let toggle = actions.toggleFavorite, !now.name.isEmpty else { return nil }
-        let row = ModelPanelModel.starRow(name: now.name, favorite: now.favorites.contains { $0.current }, noFavorites: now.favorites.isEmpty)
+        let row = ModelPanelModel.starRow(name: now.name, favorite: now.currentIsFavorite, noFavorites: now.favorites.isEmpty)
         let action = UIAction(title: row.title, subtitle: row.subtitle, image: UIImage(systemName: row.image)) { _ in
             Haptics.play(.selection)
             toggle()
@@ -547,8 +649,8 @@ final class ModelPanelView: UIView {
 
     private func menuAction(_ row: ModelPanelState.Row, maker: Bool) -> UIAction {
         let action = UIAction(title: [row.name, row.tag].compactMap { $0 }.joined(separator: " "),
-                              subtitle: maker ? ModelNames.shortProviderName(row.provider) : nil,
                               state: row.current ? .on : .off) { [weak self] _ in self?.switchTo(row) }
+        if maker { action.accessibilityHint = ModelNames.shortProviderName(row.provider) }
         action.accessibilityIdentifier = "model.panel.pick.\(row.model.provider)::\(row.model.id)"
         return action
     }
@@ -646,10 +748,15 @@ final class ModelPanelView: UIView {
         thinking.frame = CGRect(x: pad, y: y, width: inner, height: thinkingH)
         y += thinkingH + Self.blockGap
 
-        // Fast and Approvals on one card, a row each.
-        let settingsH = settings.sizeThatFits(CGSize(width: inner, height: .greatestFiniteMagnitude)).height
-        settings.frame = CGRect(x: pad, y: y, width: inner, height: settingsH)
-        y += settingsH + pad
+        // Fast and Approvals on one card, a row each (hidden on OpenClaw).
+        if !settings.isHidden {
+            let settingsH = settings.sizeThatFits(CGSize(width: inner, height: .greatestFiniteMagnitude)).height
+            settings.frame = CGRect(x: pad, y: y, width: inner, height: settingsH)
+            y += settingsH + pad
+        } else {
+            y += layoutExec(x: pad, y: y, width: inner)   // [openclaw-look] the gateway's Approvals row
+            y += pad
+        }
         content.frame = CGRect(x: 0, y: 0, width: width, height: y)
         return y
     }
@@ -717,9 +824,14 @@ final class ModelPanelView: UIView {
             y += h + Self.blockGap
         }
 
-        let settingsH = settings.sizeThatFits(CGSize(width: inner, height: .greatestFiniteMagnitude)).height
-        settings.frame = CGRect(x: pad, y: y, width: inner, height: settingsH)
-        y += settingsH + 8   // the sheet adds the home indicator's room under it
+        if !settings.isHidden {
+            let settingsH = settings.sizeThatFits(CGSize(width: inner, height: .greatestFiniteMagnitude)).height
+            settings.frame = CGRect(x: pad, y: y, width: inner, height: settingsH)
+            y += settingsH + 8   // the sheet adds the home indicator's room under it
+        } else {
+            y += layoutExec(x: pad, y: y, width: inner)   // [openclaw-look] the gateway's Approvals row
+            y += 8
+        }
         content.frame = CGRect(x: 0, y: 0, width: width, height: y)
         return y
     }
@@ -830,7 +942,7 @@ final class ModelPanelView: UIView {
 
     /// An older Hermes leaves the approval mode out of the chat's info: read it, and the tile fills in.
     private func loadApprovalsIfUnknown() {
-        guard state.approvalMode.isEmpty, !state.offline else { return }
+        guard state.showsSettings, state.approvalMode.isEmpty, !state.offline else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
             await actions.loadApprovals()
@@ -891,6 +1003,10 @@ final class ModelPanelView: UIView {
 
     func close(then: (() -> Void)? = nil) {
         guard !closing else { return }
+        if style == .sheet, then == nil, let onBack {
+            onBack()
+            return
+        }
         closing = true
         if style == .sheet {
             endSheet()
@@ -899,8 +1015,9 @@ final class ModelPanelView: UIView {
                 actions.closed(handingOff)
                 then?()
             }
-            guard let sheetHost, sheetHost.presentingViewController != nil else { return done() }
-            sheetHost.dismiss(animated: true, completion: done)
+            let host = sheetHost?.navigationController ?? sheetHost
+            guard let host, host.presentingViewController != nil else { return done() }
+            host.dismiss(animated: true, completion: done)
             return
         }
         chip?.isSelected = false
@@ -1114,6 +1231,7 @@ extension ModelPanelView {
     }
     func debugTapClose() { closeButton.sendActions(for: .primaryActionTriggered) }
     var debugCloseButton: UIButton { closeButton }
+    var debugSwitchButton: UIButton { switchButton }
 
     /// Tests: the pieces stacked down the panel, in order (each a frame in the content's space).
     var debugPieces: [(name: String, view: UIView)] {
@@ -1470,13 +1588,13 @@ final class ThinkingBar: UIControl {
     private func restyle() {
         let t = traitCollection
         track.strokeColor = ChatPalette.label.resolvedColor(with: t).withAlphaComponent(0.12).cgColor
-        lit.strokeColor = ChatPalette.tint.resolvedColor(with: t).cgColor
-        litStops.fillColor = ChatPalette.onTint.resolvedColor(with: t).withAlphaComponent(0.92).cgColor
+        lit.strokeColor = ChatPalette.tintFill.resolvedColor(with: t).cgColor
+        litStops.fillColor = ChatPalette.onTintFill.resolvedColor(with: t).withAlphaComponent(0.92).cgColor
         darkStops.fillColor = ChatPalette.label.resolvedColor(with: t).withAlphaComponent(0.32).cgColor
-        knob.backgroundColor = ChatPalette.tint
-        knob.layer.borderColor = ChatPalette.onTint.resolvedColor(with: t).cgColor
+        knob.backgroundColor = ChatPalette.tintFill
+        knob.layer.borderColor = ChatPalette.onTintFill.resolvedColor(with: t).cgColor
         knob.layer.shadowColor = ChatPalette.tint.resolvedColor(with: t).cgColor
-        comets.ink = ChatPalette.onTint.resolvedColor(with: t)
+        comets.ink = ChatPalette.onTintFill.resolvedColor(with: t)
         titleLabel.font = ModelPanelView.font(.subheadline, .semibold)
         titleLabel.textColor = ChatPalette.label
         relabel(animated: false, force: true)
@@ -1886,9 +2004,12 @@ final class ThinkingBar: UIControl {
 
     // MARK: The clock
 
+    private var lastTickTimestamp: CFTimeInterval?
+
     private func startLink() {
         // Under Reduce Motion the clock still runs while a finger holds the bar, for the drive's beat (felt, not seen).
-        guard !HQMotion.reduced || (dragging && rev != nil), link == nil, window != nil else { return }
+        guard !HQMotion.reduced || (dragging && rev != nil), link == nil, window != nil, !AppVisibility.shared.isOccludedOrAway else { return }
+        lastTickTimestamp = nil
         let link = CADisplayLink(target: BarLinkProxy(self), selector: #selector(BarLinkProxy.tick(_:)))   // motion-ok: guarded by HQMotion.reduced above
         link.preferredFrameRateRange = HQMotion.interactiveFrameRate
         link.add(to: .main, forMode: .common)
@@ -1896,7 +2017,15 @@ final class ThinkingBar: UIControl {
     }
 
     fileprivate func tick(_ link: CADisplayLink) {
-        var dt = CGFloat(min(1.0 / 30, max(0, link.targetTimestamp - link.timestamp)))
+        if AppVisibility.shared.isOccludedOrAway {
+            link.invalidate()
+            self.link = nil
+            lastTickTimestamp = nil
+            return
+        }
+        let rawDt = lastTickTimestamp.map { link.timestamp - $0 } ?? (link.targetTimestamp - link.timestamp)
+        lastTickTimestamp = link.timestamp
+        var dt = CGFloat(min(1.0 / 30, max(0, rawDt)))
         #if DEBUG
         if UserDefaults.standard.string(forKey: "HQDebugWarpFreeze") != nil {
             if debugFrozen { return }
@@ -2805,11 +2934,11 @@ final class PanelGroup: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         var y: CGFloat = 0
-        let hair = HQShape.pixel(traitCollection.displayScale)
         for (i, row) in rows.enumerated() {
             let h = row.sizeThatFits(bounds.size).height
             row.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
-            if i > 0 { lines[i - 1].frame = CGRect(x: 14 + 26 + 12, y: y - hair / 2, width: bounds.width - 52, height: hair) }
+            // [mac-polish-1209] One whole screen pixel on the Mac (was half a pixel off, two soft rows at 1x).
+            if i > 0 { lines[i - 1].frame = HQShape.rule(x: 14 + 26 + 12, y: y, width: bounds.width - 52, scale: traitCollection.displayScale, in: self) }
             y += h
         }
     }

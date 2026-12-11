@@ -103,7 +103,7 @@ nonisolated final class Flag: @unchecked Sendable {
         let online = BrowserMenuRule.chatItem(offline: false)
         #expect(online.subtitle == nil && !online.disabled)
         let offline = BrowserMenuRule.chatItem(offline: true)
-        #expect(offline.subtitle == "Offline" && offline.disabled)
+        #expect(offline.subtitle == nil && offline.disabled)
     }
 
     // MARK: The viewer's session

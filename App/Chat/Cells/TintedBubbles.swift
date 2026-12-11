@@ -76,7 +76,7 @@ import UIKit
     /// Picked, the look is the iOS one, Reduce Transparency is off, and chats show a background.
     static var applies: Bool {
         // [bubble-card] Card draws your own messages (and a reply in a bot's own colour) as Tinted does.
-        (ThemeTable.bubbleStyle == .tinted || ThemeTable.bubbleStyle == .card) && !HQAccessibility.reduceTransparency && Backdrop.chats.shows
+        (ThemeTable.bubbleStyle == .tinted || ThemeTable.bubbleStyle == .card) && !HQAccessibility.reduceTransparency && Backdrop.chats.showsPicture
     }
 
     /// The soft copy of a picture, and its pixels for the contrast check.
@@ -110,6 +110,11 @@ import UIKit
         return soft
     }
 
+    private nonisolated static let sharedCIContext = CIContext(options: [
+        .cacheIntermediates: false,
+        .outputColorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any,
+    ])
+
     /// Shrunk to `longSide`, blurred by `blurPart` of it and saturated `saturation` times (Telegram's 64 px, blurred
     /// twice, 1.7).
     nonisolated static func makeSoft(_ image: CGImage, blurPart: Double = blurPart) -> Soft? {
@@ -128,7 +133,7 @@ import UIKit
         let input = CIImage(cgImage: shrunk)
         let blurred = input.clampedToExtent().applyingGaussianBlur(sigma: Double(longSide) / blurPart)
         let soft = blurred.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: saturation]).cropped(to: input.extent)
-        let ci = CIContext(options: [.cacheIntermediates: false, .outputColorSpace: space])
+        let ci = sharedCIContext
         func read(_ made: CGImage) -> [RGBA]? {
             guard let read = context() else { return nil }
             read.draw(made, in: CGRect(x: 0, y: 0, width: w, height: h))

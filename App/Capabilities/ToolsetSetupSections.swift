@@ -15,7 +15,7 @@ struct ToolsetSetupSections: View {
         switch page.setup {
         case .loading:
             Section {
-                HStack(spacing: dp(10)) { ProgressView(); Text("Loading setup…").foregroundStyle(Color.hqLabel2) }
+                HQDelayedProgressView(label: "Loading setup…", labelFont: Font.hq(.body))
             }
         case .absent:
             if !toolset.configured {
@@ -124,10 +124,9 @@ struct ToolsetSetupSections: View {
                 HStack(spacing: dp(12)) {
                     VStack(alignment: .leading, spacing: dp(4)) {
                         HStack(spacing: dp(6)) {
-                            Text(provider.name).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                            Text(provider.name).font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqLabel)
                             if !provider.badge.isEmpty {
-                                Text(provider.badge).font(Font.hq(.caption2).weight(.semibold)).foregroundStyle(Color.hqLabel2)
-                                    .padding(.horizontal, dp(8)).padding(.vertical, dp(2)).background(Color.hqFill3, in: Capsule())
+                                HQBadge(text: provider.badge, tone: .neutral, style: .soft)
                             }
                         }
                         if !provider.tag.isEmpty {
@@ -141,7 +140,7 @@ struct ToolsetSetupSections: View {
                     if page.selecting == provider.name {
                         ProgressView()
                     } else if !isWeb, provider.isActive {
-                        Image(systemName: "checkmark").font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqTint).accessibilityLabel("In use")
+                        Image(systemName: "checkmark").font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqTint).accessibilityLabel("In use")
                     }
                 }
                 .contentShape(Rectangle())
@@ -166,11 +165,11 @@ struct ToolsetSetupSections: View {
     @ViewBuilder private func capability(_ provider: ToolProvider, _ kind: String, inUse: Bool) -> some View {
         let word = kind == "search" ? "Search" : "Extract"
         if inUse {
-            Label("\(word) backend", systemImage: "checkmark").font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqTint)
+            Label("\(word) backend", systemImage: "checkmark").font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqTint)
                 .accessibilityIdentifier("toolset-in-\(kind)-\(provider.name)")
         } else if !page.readOnly {
             Button("Use for \(word)") { page.select(provider, capability: kind) }
-                .hqRowActionButtonStyle().font(Font.hq(.footnote).weight(.semibold))
+                .hqRowActionButtonStyle().font(Font.hq(.footnote, weight: .semibold))
                 .disabled(page.selecting != nil)
                 .accessibilityIdentifier("toolset-use-\(kind)-\(provider.name)")
         }
@@ -225,7 +224,7 @@ struct ToolsetSetupSections: View {
                 }
                 if case .running(let line) = page.install {
                     HStack(spacing: dp(10)) { ProgressView(); Text("Installing…").foregroundStyle(Color.hqLabel2) }
-                    if !line.isEmpty { Text(line).font(Font.hq(.caption).monospaced()).foregroundStyle(Color.hqLabel2).lineLimit(1) }
+                    if !line.isEmpty { Text(line).font(Font.hqMono(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1) }
                 } else if !page.readOnly {
                     Button(page.install == .failed ? "Run Again" : (provider.status == "ready" || page.install == .done ? "Run Setup Again" : "Run Setup")) {
                         page.runSetup(key)
@@ -252,7 +251,7 @@ struct ToolsetSetupSections: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         if page.settingModel == model.id { ProgressView() }
                         else if models.current == model.id {
-                            Image(systemName: "checkmark").font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqTint).accessibilityLabel("In use")
+                            Image(systemName: "checkmark").font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqTint).accessibilityLabel("In use")
                         }
                     }
                     .contentShape(Rectangle())
@@ -280,7 +279,7 @@ struct ToolsetSetupSections: View {
                     Button { page.pick(backend) } label: {
                         HStack(spacing: dp(12)) {
                             VStack(alignment: .leading, spacing: dp(4)) {
-                                Text(backend.label).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                                Text(backend.label).font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqLabel)
                                 if !backend.description.isEmpty {
                                     Text(backend.description).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
                                 }
@@ -293,7 +292,7 @@ struct ToolsetSetupSections: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             if page.settingBackend == backend.name { ProgressView() }
                             else if backend.active {
-                                Image(systemName: "checkmark").font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqTint).accessibilityLabel("In use")
+                                Image(systemName: "checkmark").font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqTint).accessibilityLabel("In use")
                             }
                         }
                         .contentShape(Rectangle())

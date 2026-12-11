@@ -99,6 +99,22 @@ struct TasksWidgetWriteCostTests {
 }
 
 struct TasksWidgetRowsTests {
+    @Test func futureBotChecksDoNotInflateWaitingOrTodayCounts() {
+        var item = task("Check the paper windmill", who: "bot", bot: "default", status: "ready")
+        item.nextCheck = "2026-11-04T16:00:00Z"
+        let before = frame(.today, [item])
+        #expect(before.count == 0 && before.waiting == 0)
+        #expect(before.sections.isEmpty)
+        let botsBefore = frame(.bots, [item])
+        #expect(botsBefore.count == 1 && botsBefore.waiting == 0)
+        #expect(botsBefore.sections.flatMap(\.rows).map(\.id) == [item.id])
+        let after = frame(.today, [item], at: TodoDates.moment(item.nextCheck)!)
+        #expect(after.count == 1 && after.waiting == 1)
+        #expect(after.sections.first?.title == "Waiting on You")
+        let moments = TasksWidgetWriter.moments([item], now: now, calendar: calendar)
+        #expect(moments.contains(TodoDates.moment(item.nextCheck)!.addingTimeInterval(1)))
+    }
+
     /// Today on the widget is Today on the page: Overdue, Today, Waiting on You, Next in Home, in that order with the
     /// page's rows (Done folded away, as the page folds it).
     @Test func todayIsThePagesFirstScreen() {
@@ -204,6 +220,25 @@ struct TasksWidgetLockTests {
 }
 
 struct TasksWidgetTimelineTests {
+    @Test(arguments: ["me", "together", "bot"])
+    func aDeferredTaskReturnsAtLocalStartOfDay(who: String) {
+        var item = task("Paper windmill", who: who, bot: "default", status: "ready")
+        item.starts = "2026-11-05"
+        let start = TodoDates.day("2026-11-05", calendar: calendar)!
+        let before = frame(.today, [item])
+        #expect(before.count == 0 && before.waiting == 0 && before.sections.isEmpty)
+        let view = TasksWidgetWriter.view(.today, name: "Today", input: input([item]), botName: name, now: now, calendar: calendar)
+        #expect(TasksWidgetWriter.moments([item], now: now, calendar: calendar).contains(start))
+        #expect(view.frame(at: start.addingTimeInterval(-1))?.count == 0)
+        #expect(view.frame(at: start)?.count == 1)
+        #expect(view.frame(at: start)?.waiting == 1)
+        #expect(view.frame(at: start)?.sections.flatMap(\.rows).map(\.id) == [item.id])
+        item.status = "needs_you"
+        let question = frame(.today, [item])
+        #expect(question.count == 1 && question.waiting == 1)
+        #expect(question.sections.first?.title == "Waiting on You")
+    }
+
     /// The moments the page's words change by the clock: each midnight, each due time, a bot's task growing stale.
     @Test func theTimelineMovesWhenTheWordsDo() {
         let stale = task("old", updated: "2026-10-21T11:00:00-05:00", created: "2026-10-21T11:00:00-05:00", by: "default")

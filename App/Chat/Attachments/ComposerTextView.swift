@@ -9,6 +9,9 @@ final class ComposerTextView: UITextView {
     /// [mac] Files pasted into the field: a Finder copy (which also carries the file's name as text) or a copy in
     /// Files. Nil: files aren't accepted here.
     var onPasteFiles: (([NSItemProvider]) -> Void)?
+    /// Quick text fields transfer attachment pastes/drops intact to the main composer before processing.
+    var onAttachmentHandoff: (() -> ComposerTextView?)?
+
     /// The drag over the field brings files or pictures: its drop attaches them (`UITextDropDelegate` below).
     fileprivate var dropAttaches = false
 
@@ -28,28 +31,44 @@ final class ComposerTextView: UITextView {
     /// At accessibility sizes, while the draft scrolls, the lines under the top and bottom insets fade out: a line the
     /// scroll cut through showed half drawn against the field's rounded edge.
     private var edgeFade: CAGradientLayer?
+    /// [mac] True while the composer box is running an expand/collapse spring animation: keeps the inset clip mask
+    /// locked to the live presentation bounds so it never snaps to the target height on frame 0.
+    var isAnimatingHeight = false {
+        didSet {
+            if isAnimatingHeight != oldValue, !isAnimatingHeight {
+                updateEdgeFade()
+            }
+        }
+    }
 
     override var isScrollEnabled: Bool {
         didSet {
-            if !isScrollEnabled, contentOffset != .zero { contentOffset = .zero }
+            if !isScrollEnabled, !isAnimatingHeight, contentOffset != .zero { contentOffset = .zero }
             if isScrollEnabled != oldValue { setNeedsLayout() }
         }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if !isScrollEnabled, contentOffset != .zero {
+        if !isScrollEnabled, !isAnimatingHeight, contentOffset != .zero {
             contentOffset = .zero
         }
         settleOnLastLine()
         updateEdgeFade()   // a scroll view lays out on every scroll: the mask follows the visible bounds
     }
 
+    /// [mac] Syncs the inset clip mask to the live animated bounds during a spring expand/collapse (called from a
+    /// `CADisplayLink` each frame).
+    func syncLiveEdgeFade() {
+        guard isAnimatingHeight else { return }
+        updateEdgeFade(liveBounds: layer.presentation()?.bounds)
+    }
+
     /// UIKit scrolls only the caret's own line into view, not the inset under it: with the caret on the last line the
     /// field stopped short of its foot, the line's descenders cut at the edge and half a line showing at the top. Close
     /// to the foot with the caret on the last line, the field goes the rest of the way.
     private func settleOnLastLine() {
-        guard isScrollEnabled, isFirstResponder, !isTracking, !isDecelerating, let end = selectedTextRange?.end else { return }
+        guard isScrollEnabled, !isAnimatingHeight, isFirstResponder, !isTracking, !isDecelerating, let end = selectedTextRange?.end else { return }
         let bottom = max(0, contentSize.height - bounds.height + adjustedContentInset.bottom)
         let caret = caretRect(for: end)
         let short = bottom - contentOffset.y
@@ -62,34 +81,56 @@ final class ComposerTextView: UITextView {
 
     /// [mac] The draft is clipped at the text's insets whenever it scrolls (not only at accessibility sizes).
     private static var clipsAtInsets: Bool { DeviceWord.isMac }
+    private static let clearCG = UIColor.clear.cgColor
+    private static let blackCG = UIColor.black.cgColor
+    private static let clipColors: [CGColor] = [clearCG, clearCG, blackCG, blackCG, clearCG, clearCG]
+    private var lastEdgeFadeKey: (bounds: CGRect, above: Bool, below: Bool, top: CGFloat, bottom: CGFloat, clipped: Bool)?
 
-    private func updateEdgeFade() {
-        guard isScrollEnabled, Self.clipsAtInsets || traitCollection.preferredContentSizeCategory.isAccessibilityCategory,
-              bounds.height > 0 else {
-            if edgeFade != nil { layer.mask = nil; edgeFade = nil }
+    private func updateEdgeFade(liveBounds: CGRect? = nil) {
+        let activeBounds = liveBounds ?? (isAnimatingHeight ? (layer.presentation()?.bounds ?? bounds) : bounds)
+        let needsMask = (isScrollEnabled || (isAnimatingHeight && Self.clipsAtInsets))
+            && (Self.clipsAtInsets || traitCollection.preferredContentSizeCategory.isAccessibilityCategory)
+            && activeBounds.height > 1
+        guard needsMask else {
+            if edgeFade != nil { layer.mask = nil; edgeFade = nil; lastEdgeFadeKey = nil }
             return
         }
+        let h = activeBounds.height
+        let offsetY = activeBounds.origin.y
+        let above = offsetY > -adjustedContentInset.top + 0.5
+        let below = offsetY < contentSize.height - h + adjustedContentInset.bottom - 0.5
+        // If nothing extends past either edge, drop the mask to avoid an unnecessary offscreen compositing pass.
+        guard above || below else {
+            if edgeFade != nil { layer.mask = nil; edgeFade = nil; lastEdgeFadeKey = nil }
+            return
+        }
+        let clipped = Self.clipsAtInsets && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        let top: CGFloat
+        let bottom: CGFloat
+        if clipped {
+            top = min(0.45, above ? textContainerInset.top / h : 0)
+            bottom = min(0.45, below ? textContainerInset.bottom / h : 0)
+        } else {
+            let band = min(0.3, (textContainerInset.top + (font?.lineHeight ?? 20) * 0.7) / h)
+            top = above ? band : 0
+            bottom = below ? band : 0
+        }
+        if let last = lastEdgeFadeKey,
+           last.bounds == activeBounds && last.above == above && last.below == below
+            && abs(last.top - top) < 0.0005 && abs(last.bottom - bottom) < 0.0005 && last.clipped == clipped {
+            return
+        }
+        lastEdgeFadeKey = (activeBounds, above, below, top, bottom, clipped)
         let fade = edgeFade ?? CAGradientLayer()
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        let h = bounds.height
-        // The cut line is up to a whole line tall, not just the inset: the band covers the inset and most of a line, and
-        // only on a side where the draft goes on past the edge.
-        let band = min(0.3, (textContainerInset.top + (font?.lineHeight ?? 20) * 0.7) / h)
-        let above = contentOffset.y > -adjustedContentInset.top + 0.5
-        let below = contentOffset.y < contentSize.height - h + adjustedContentInset.bottom - 0.5
-        let top = above ? band : 0, bottom = below ? band : 0
-        fade.frame = bounds
-        if Self.clipsAtInsets, !traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
-            // [mac] A scrolled draft's top line was cut flush at the box's edge: the lines stop at the box's inner
-            // padding (the text's own inset), top and foot, as a clean edge.
-            let clipTop = above ? textContainerInset.top / h : 0, clipBottom = below ? textContainerInset.bottom / h : 0
-            let clear = UIColor.clear.cgColor, black = UIColor.black.cgColor
-            fade.colors = [clear, clear, black, black, clear, clear]
-            fade.locations = [0, NSNumber(value: clipTop), NSNumber(value: clipTop), NSNumber(value: 1 - clipBottom),
-                              NSNumber(value: 1 - clipBottom), 1]
+        fade.frame = activeBounds
+        if clipped {
+            if fade.colors?.count != 6 { fade.colors = Self.clipColors }
+            fade.locations = [0, NSNumber(value: top), NSNumber(value: top), NSNumber(value: 1 - bottom),
+                              NSNumber(value: 1 - bottom), 1]
         } else {
-            fade.colors = [(above ? UIColor.clear : UIColor.black).cgColor, UIColor.black.cgColor, UIColor.black.cgColor,
-                           (below ? UIColor.clear : UIColor.black).cgColor]
+            fade.colors = [above ? Self.clearCG : Self.blackCG, Self.blackCG, Self.blackCG,
+                           below ? Self.clearCG : Self.blackCG]
             fade.locations = [0, NSNumber(value: top), NSNumber(value: 1 - bottom), 1]
         }
         if edgeFade == nil { edgeFade = fade; layer.mask = fade }
@@ -204,8 +245,8 @@ final class ComposerTextView: UITextView {
     #endif
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        if action == #selector(paste(_:)), onPasteImages != nil, UIPasteboard.general.hasImages { return true }
-        if action == #selector(paste(_:)), onPasteFiles != nil, pastedFiles(UIPasteboard.general) != nil { return true }
+        if action == #selector(paste(_:)), (onPasteImages != nil || onAttachmentHandoff != nil), UIPasteboard.general.hasImages { return true }
+        if action == #selector(paste(_:)), (onPasteFiles != nil || onAttachmentHandoff != nil), pastedFiles(UIPasteboard.general) != nil { return true }
         return super.canPerformAction(action, withSender: sender)
     }
 
@@ -219,6 +260,11 @@ final class ComposerTextView: UITextView {
 
     override func paste(_ sender: Any?) {
         let board = UIPasteboard.general
+        if board.hasImages || pastedFiles(board) != nil,
+           let handoff = onAttachmentHandoff {
+            handoff()?.paste(sender)
+            return
+        }
         if let onPasteFiles, let files = pastedFiles(board) {
             onPasteFiles(files)
             return
@@ -235,6 +281,14 @@ final class ComposerTextView: UITextView {
     }
 
     override func paste(itemProviders: [NSItemProvider]) {
+        if itemProviders.contains(where: {
+            AttachmentDrop.isFile($0.registeredTypeIdentifiers)
+                || (!AttachmentDrop.isSnippet($0.registeredTypeIdentifiers)
+                    && $0.hasItemConformingToTypeIdentifier(UTType.image.identifier))
+        }), let handoff = onAttachmentHandoff {
+            handoff()?.paste(itemProviders: itemProviders)
+            return
+        }
         // [mac] A file dropped on the field attaches, as one dropped on the chat does: the Finder's file URL, or on the
         // Mac the file's own type (a dropped .txt would otherwise type its contents into the field).
         let isFile: (NSItemProvider) -> Bool = { AttachmentDrop.isFile($0.registeredTypeIdentifiers) }
@@ -261,8 +315,8 @@ extension ComposerTextView: UITextDropDelegate {
         guard session.localDragSession == nil else { return false }
         return session.items.contains { item in
             let types = item.itemProvider.registeredTypeIdentifiers
-            if onPasteFiles != nil, AttachmentDrop.isFile(types) { return true }
-            return onPasteImages != nil && !AttachmentDrop.isSnippet(types)
+            if (onPasteFiles != nil || onAttachmentHandoff != nil), AttachmentDrop.isFile(types) { return true }
+            return (onPasteImages != nil || onAttachmentHandoff != nil) && !AttachmentDrop.isSnippet(types)
                 && item.itemProvider.hasItemConformingToTypeIdentifier(UTType.image.identifier)
         }
     }
@@ -282,4 +336,3 @@ extension ComposerTextView: UITextDropDelegate {
         paste(itemProviders: drop.dropSession.items.map(\.itemProvider))
     }
 }
-

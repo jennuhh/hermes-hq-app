@@ -8,7 +8,7 @@ extension OnboardingCopy {
     nonisolated enum Arrival {
         // MARK: Hello
 
-        static let brand = "Hermes HQ"
+        static let brand = "HQ"
         /// The heading is today's two lines (`Welcome.headingLine1`/`2`).
         static let helloLead = "Ask from anywhere. Get a ping the moment it’s done."
         static let trust = "It stays on your computer. Only you get in."
@@ -17,7 +17,7 @@ extension OnboardingCopy {
 
         static let whereEyebrow = "Step 1 of 3"
         /// The heading is today's (`Start.heading`).
-        static let whereLead = "Hermes HQ connects to the Hermes you already use."
+        static let whereLead = "HQ connects to the Hermes you already use."
         static let computerTitle = "On my computer"
         static let computerText = "A Mac, Linux, Windows or a server."
         /// The Hermes Cloud row is today's words (`Cloud.title`, `Cloud.text`).
@@ -39,7 +39,7 @@ extension OnboardingCopy {
         static var next: [(title: String, text: String)] {
             [("Hermes sets itself up", "About five minutes. Nothing for you to do."),
              ("It sends you a link", "In the same chat you sent the note to."),
-             ("\(DeviceWord.Tap) the link", "It opens Hermes HQ, ready to sign in.")]
+             ("\(DeviceWord.Tap) the link", "It opens HQ, ready to sign in.")]
         }
         /// Today's two ways on from the note (`LetHermes.haveAddress`, `LetHermes.myself`).
         static let haveAddress = OnboardingCopy.LetHermes.haveAddress
@@ -88,7 +88,7 @@ extension OnboardingCopy {
                 + "Don't use any tools, don't list what you can do, and don't mention this message."
         }
         static let pingTitle = "Get a Ping When It’s Done"
-        static var pingBody: String { "Hermes HQ can tell you the moment Hermes finishes or needs you. \(DeviceWord.system) asks next." }
+        static var pingBody: String { "HQ can tell you the moment Hermes finishes or needs you. \(DeviceWord.system) asks next." }
         static let pingOn = "Turn On"
         static let pingsOn = "Pings are on."
         /// Each goes out as a typed message would.

@@ -51,8 +51,11 @@ nonisolated enum ChatFind {
                     if !memo.rest.isEmpty { out.append(ChatFindUnit(rowId: "\(m.id)|b1", messageId: m.id, text: memo.rest)) }
                 } else if isFolded, !hasMedia, m.error == nil, m.reactions.isEmpty {
                     continue
+                } else if isHiddenEcho(text, m, at: index, in: messages) {
+                    continue
                 } else if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    out.append(ChatFindUnit(rowId: "\(m.id)|b0", messageId: m.id, text: text))
+                    // [cards] a card's answer as its bubble reads ("Pay $140.39"), never its wire words
+                    out.append(ChatFindUnit(rowId: "\(m.id)|b0", messageId: m.id, text: RosterPreview.cardBubbleWords(text) ?? text))
                 }
             case .assistant:
                 for (i, part) in m.parts.enumerated() {
@@ -63,6 +66,26 @@ nonisolated enum ChatFind {
             }
         }
         return out
+    }
+
+    /// [cards] Your answer to the card right above it, which `ChatRow` leaves out (the card shows it settled): no bubble,
+    /// so nothing to find. Mirrors ChatRow's check, without the room's undelivered and retrying marks.
+    private static func isHiddenEcho(_ text: String, _ m: ChatMessage, at index: Int, in messages: [ChatMessage]) -> Bool {
+        guard m.error == nil, m.reactions.isEmpty else { return false }
+        if let found = DraftCards.answer(in: text), DraftCards.isAdjacentAnswerEcho(messages, at: index, draftId: found.id) {
+            return true
+        }
+        if let found = AskCards.answer(in: text), !found.answer.isOther,
+           AskCards.isAdjacentAnswerEcho(messages, at: index, askId: found.id) {
+            return true
+        }
+        if let found = ClarifyLate.answer(in: text), ClarifyLate.isAdjacentAnswerEcho(messages, at: index, key: found.key) {
+            return true
+        }
+        if let found = ShoppingCards.orderAnswer(in: text), ShoppingCards.isAdjacentAnswerEcho(messages, at: index, orderId: found.id) {
+            return true
+        }
+        return false
     }
 
     /// A reply part's words as its bubble draws them, so the count only holds matches that can be shown: no hidden

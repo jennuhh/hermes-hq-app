@@ -16,7 +16,7 @@ public sealed partial class ChatViewModel : Observable, IAsyncDisposable
 
     /// Replies whose hidden steps were brought back with Show Steps (or hidden with Hide Steps), kept while open.
     private readonly HashSet<string> _revealed = [];
-    private (int Count, bool Expanded, ChatMessage Msg)? _cachedDivider;
+    private (string Scope, int Count, bool Expanded, ChatMessage Msg)? _cachedDivider;
     private string ScopeKeyInternal => $"{Session.Profile}|{Session.StoredId}";
     internal string ScopeKey => ScopeKeyInternal;
 
@@ -147,13 +147,13 @@ public sealed partial class ChatViewModel : Observable, IAsyncDisposable
             if (visible[i].Id == PresenceMode.DividerMessageId) { idx = i; break; }
         }
         if (idx < 0) return visible;
-        if (_cachedDivider is { } cached && cached.Count == hiddenCount && cached.Expanded == _revealSystemTurns)
+        if (_cachedDivider is { } cached && cached.Scope == ScopeKeyInternal && cached.Count == hiddenCount && cached.Expanded == _revealSystemTurns)
         {
             var copy = new List<ChatMessage>(visible);
             copy[idx] = cached.Msg;
             return copy;
         }
-        _cachedDivider = (hiddenCount, _revealSystemTurns, visible[idx]);
+        _cachedDivider = (ScopeKeyInternal, hiddenCount, _revealSystemTurns, visible[idx]);
         return visible;
     }
 

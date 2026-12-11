@@ -17,7 +17,7 @@ nonisolated enum RosterStateCopy {
     static let loadingBots = "Loading bots"
 
     static let cantLoadTitle = "Couldn’t Load Bots"
-    static let waitingReason = "Hermes HQ is waiting for your gateway to reconnect."
+    static let waitingReason = "HQ is waiting for your gateway to reconnect."
     static let busyReason = "Your gateway is busy, so your bots couldn’t load in time."
     static let defaultReason = "The gateway didn’t answer."
     /// The gateway answered the read with an error of its own that is not a sentence for a person.

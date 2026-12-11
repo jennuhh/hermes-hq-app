@@ -39,10 +39,10 @@ struct VerificationRoundTwoScreenTests {
     @Test func settledCodeIsHighlightedWithTheGitHubColours() throws {
         let md = "Here:\n\n```python\n# add two\ndef add(a, b):\n    return a + \"x\" + str(42)\n```"
         let plain = try #require(codeText(MarkdownRenderer.render(md, style: style)))
-        #expect(hex(color(plain, at: "def")) == "1F2328")                       // streaming: plain foreground
+        #expect(hex(color(plain, at: "def")) == "1C1C1C")                       // streaming: plain foreground
         let lit = try #require(codeText(MarkdownRenderer.render(md, style: style, highlight: true)))
-        #expect(hex(color(lit, at: "def")) == "CF222E")                         // keyword
-        #expect(hex(color(lit, at: "add(")) == "8250DF")                        // the defined function
+        #expect(hex(color(lit, at: "def")) == "C11F2A")                         // keyword
+        #expect(hex(color(lit, at: "add(")) == "794AD0")                        // the defined function
         #expect(hex(color(lit, at: "\"x\"")) == "0A3069")                       // string
         #expect(hex(color(lit, at: "# add two")) == "57606A")                   // comment (remapped)
         #expect(hex(color(lit, at: "42")) == "0550AE")                          // number
@@ -54,15 +54,15 @@ struct VerificationRoundTwoScreenTests {
 
     @Test func highlighterCoversTheLabelledLanguages() throws {
         let cases: [(String, String, String, String)] = [
-            ("js", "const x = await fetch(url) // go", "const", "CF222E"),
+            ("js", "const x = await fetch(url) // go", "const", "C11F2A"),
             ("ts", "interface Foo { a: string }", "Foo", "953800"),
-            ("swift", "func load() { let n = 3 }", "load", "8250DF"),
-            ("go", "package main\nfunc main() {}", "package", "CF222E"),
-            ("rust", "fn main() { println!(\"hi\"); }", "println!", "8250DF"),
+            ("swift", "func load() { let n = 3 }", "load", "794AD0"),
+            ("go", "package main\nfunc main() {}", "package", "C11F2A"),
+            ("rust", "fn main() { println!(\"hi\"); }", "println!", "794AD0"),
             ("json", "{\"name\": \"Ivy\", \"n\": 2, \"ok\": true}", "\"name\"", "116329"),
             ("yaml", "name: Ivy\ncount: 3 # three", "name", "116329"),
-            ("bash", "git log --oneline | head -3", "git", "8250DF"),
-            ("sql", "SELECT id FROM users WHERE n > 2", "SELECT", "CF222E"),
+            ("bash", "git log --oneline | head -3", "git", "794AD0"),
+            ("sql", "SELECT id FROM users WHERE n > 2", "SELECT", "C11F2A"),
             ("html", "<div class=\"a\">Hi</div>", "div", "116329"),
             ("css", ".card { color: red; }", "color", "0550AE"),
             ("diff", "--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new", "+new", "116329"),
@@ -90,7 +90,7 @@ struct VerificationRoundTwoScreenTests {
               let code = b.blocks.compactMap({ block -> NSAttributedString? in
                   if case .code(_, _, let t, _) = block.block { return t } else { return nil } }).first
         else { Issue.record("expected a code block"); return }
-        #expect(hex(color(code, at: "let")) == "CF222E")
+        #expect(hex(color(code, at: "let")) == "C11F2A")
     }
 
     // MARK: Copy under the latest reply (spec 06 §2.5)

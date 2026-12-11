@@ -15,7 +15,7 @@ struct ProactivityBetaTests {
     private static let fullPayload = """
     {
       "plugin": "hermes-hq-proactive",
-      "version": "0.6.0-beta.3",
+      "version": "0.7.0-beta.3",
       "beta": true,
       "enabled": true,
       "autonomy_mode": "prep",
@@ -74,9 +74,10 @@ struct ProactivityBetaTests {
 
     // MARK: Decoding
 
-    @Test func statusDecodesFull060Payload() throws {
+    @Test func statusDecodesFull070Payload() throws {
         let s = try Self.status(Self.fullPayload)
-        #expect(s.version == "0.6.0-beta.3")
+        #expect(s.version == "0.7.0-beta.3")
+        #expect(!ProactivityBeta.needsUpdate(s))
         #expect(s.enabled)
         #expect(s.timezone == "UTC")
         #expect(s.localTime == "09:30")
@@ -93,7 +94,6 @@ struct ProactivityBetaTests {
         #expect(s.waitingOffers == 2)
         #expect(s.pendingTasks == 1)
         #expect(s.waiting == 3)
-        #expect(s.hasScheduleSettings)
         #expect(s.hasNextCheckinField)
         #expect(s.inboxToChat)
         #expect(s.openLoops == 3)
@@ -212,7 +212,7 @@ struct ProactivityBetaTests {
         #expect(obs.hasNextCheckinField)
         #expect(ProactivityBeta.scheduleTrouble(obs) == false)
         #expect(ProactivityBeta.nextCheckinSummary(obs, now: Self.utcDate("2026-11-26T10:00:00Z"), locale: Self.us) == nil)
-        #expect(ProactivityBeta.headline(obs, now: Self.utcDate("2026-11-26T10:00:00Z"), locale: Self.us) == .init(words: "On · Keeping track only", tone: .on))
+        #expect(ProactivityBeta.headline(obs, now: Self.utcDate("2026-11-26T10:00:00Z"), locale: Self.us) == .init(words: "On · Keeping track quietly", tone: .on))
 
         let nullJson = #"{"enabled": true, "autonomy_mode": "prep", "next_checkin": null, "settings": {"morning_checkin": true}}"#
         let nullNext = try Self.status(nullJson)
@@ -246,26 +246,23 @@ struct ProactivityBetaTests {
         s.lastCheckinOutcome = "running"
         #expect(ProactivityBeta.headline(s, now: now, locale: Self.us).tone == .busy)
         s.briefJob = "degraded"
-        #expect(ProactivityBeta.headline(s, now: now, locale: Self.us) == .init(words: "Check-in couldn’t be scheduled", tone: .warn))
+        #expect(ProactivityBeta.headline(s, now: now, locale: Self.us) == .init(words: "Hermes refused the morning timer", tone: .warn))
         // A degraded job for a check-in that is off isn't trouble.
         s.morningCheckin = false
         s.lastCheckinOutcome = nil
         #expect(ProactivityBeta.headline(s, now: now, locale: Self.us).tone == .quiet)
         s.middayJob = "unavailable"
-        #expect(ProactivityBeta.headline(s, now: now, locale: Self.us).tone == .warn)
+        #expect(ProactivityBeta.headline(s, now: now, locale: Self.us) == .init(words: "This Hermes can’t run scheduled jobs", tone: .warn))
         s.enabled = false
         #expect(ProactivityBeta.headline(s, now: now, locale: Self.us) == .init(words: "Off · Nothing is read, noted or sent", tone: .off))
     }
 
     @Test func summaryWords() throws {
         var s = try Self.status(Self.fullPayload)
-        #expect(ProactivityBeta.bridgeSummary(s) == "3 waiting · 3 open")
-        #expect(ProactivityBeta.bridgeSummary(nil) == "Overview & settings")
         let empty = try Self.status(Self.legacyPayload)
-        #expect(ProactivityBeta.bridgeSummary(empty) == "Overview & settings")
         #expect(ProactivityBeta.openItemsWords(s) == "3 open · 1 snoozed")
         #expect(ProactivityBeta.openItemsWords(empty) == "None")
-        #expect(ProactivityBeta.usageTodayLabel(s) == "Messages Today")
+        #expect(ProactivityBeta.usageTodayLabel(s) == "Nudges Today")
         #expect(ProactivityBeta.messagesTodayWords(s) == "1 of 3")
         s.inboxToChat = false
         #expect(ProactivityBeta.usageTodayLabel(s) == "Suggestions Today")
@@ -285,19 +282,24 @@ struct ProactivityBetaTests {
         #expect(ProactivityBeta.looksWords(3) == "Every 3 hours")
     }
 
-    @Test func fallbackPageIsThe060Page() {
+    /// [proactivity-080] Nothing in it goes stale: no version (the listed page has the real one), the web page's name.
+    @Test func fallbackPageHoldsNothingStale() {
         let page = ProactivityBeta.fallbackPage
-        #expect(page.version == "0.6.0-beta.3")
+        #expect(page.version.isEmpty)
+        #expect(page.label == "Proactivity")
         #expect(page.symbol == ProactivityBeta.symbol)
         #expect(ProactivityBeta.symbol == "sun.horizon")
-        #expect(page.description == "Keeps track of what's left open in your chats and checks in each morning.")
+        #expect(page.description == ProactivityBeta.featureSentence)
     }
 
     /// The words the page shows never use the first Beta's engine names.
     @Test func pageCopyHasNoOldJargon() throws {
         let banned = ["Autonomy Mode", "Tier 0", "Tier 1", "Tier 2", "In-Turn Next-Step Anticipation", "Open-Loop & Commitment Radar",
                       "Signal-Gated Idle Sweeps", "Unified Daily Brief", "Repetition Spotter", "Pending Offers", "Open Loops",
-                      "24h Offer Budget", "Run Signal Check Now", "Hard safety fence", "calibration"]
+                      "24h Offer Budget", "Run Signal Check Now", "Hard safety fence", "calibration",
+                      // [proactivity-080] Replaced by one name each.
+                      "Dashboard Only", "Last Looked", "Last looked", "Extra Messages", "Open Proactivity Dashboard", "Sent Today",
+                      "Daytime Looks", "Messages Today", "Morning check-in days"]
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let files = ["App/Settings/ProactivityBetaPage.swift", "App/Settings/ProactivitySubpages.swift", "HermesKit/Plugins/ProactivityBeta.swift"]
         for file in files {
@@ -305,8 +307,8 @@ struct ProactivityBetaTests {
             for phrase in banned { #expect(!text.contains(phrase), "\(file) says “\(phrase)”") }
         }
         let s = try Self.status(Self.fullPayload)
-        let shown = [ProactivityBeta.headline(s, locale: Self.us).words, ProactivityBeta.bridgeSummary(s),
-                     ProactivityBeta.openItemsWords(s), ProactivityBeta.fallbackPage.description]
+        let shown = [ProactivityBeta.headline(s, locale: Self.us).words, ProactivityBeta.openItemsWords(s),
+                     ProactivityBeta.fallbackPage.description, ProactivityBeta.disclosure]
         for words in shown { for phrase in banned { #expect(!words.localizedCaseInsensitiveContains(phrase)) } }
     }
 
@@ -338,6 +340,7 @@ struct ProactivityBetaTests {
         }
         let s = try await ProactivityBetaAPI.patchSettings(client, profile: "wren", fields: ["checkin_time": .string("06:30")])
         #expect(s.checkinTime == "06:30")
+        #expect(s.firstScanStarted == false)
         let call = try #require(client.log.first)
         #expect(call.method == "PATCH")
         #expect(call.path == "/api/plugins/hermes-hq-proactive/settings")
@@ -365,10 +368,36 @@ struct ProactivityBetaTests {
         let entries = SettingsSearch.index(schema: [:])
         for query in ["proactive", "proactivity", "open loops", "daily brief", "morning check-in", "midday check-in",
                       "quiet hours", "open items", "daytime looks", "pace", "watch for", "leave alone",
-                      "what it may read", "where it tells you", "how it speaks up"] {
+                      "what it may read", "where it tells you", "how it speaks up",
+                      // [proactivity-080]
+                      "pause", "pause until tomorrow", "night-before", "heads-up", "speak up", "extra nudges", "active days"] {
             let hits = SettingsSearch.results(query, in: entries)
             #expect(hits.contains { $0.target == .root("proactivity-beta") && $0.label == "Proactivity (Beta)" }, "\(query)")
         }
+    }
+
+    /// [proactivity-080] Search lands on a subpage, and every subpage id opens (the navigator knows it).
+    @Test func settingsSearchOpensProactivitySubpages() {
+        let entries = SettingsSearch.index(schema: [:])
+        let expected: [(String, String)] = [
+            ("put overdue items first", "advanced"), ("hourly chat check", "advanced"), ("teammate bots", "advanced"),
+            ("read mail and calendar directly", "advanced"), ("open items per message", "advanced"),
+            ("history", "history"), ("proactivity dashboard", "history"), ("open items", "history"),
+            ("quiet hours", "quiet-hours"), ("only on the proactivity page", "delivery"), ("leave alone", "guidance"),
+            ("connected apps", "sources"), ("quiet morning", "morning"),
+        ]
+        for (query, page) in expected {
+            let hits = SettingsSearch.results(query, in: entries)
+            #expect(hits.contains { $0.target == .root("proactivity-beta:\(page)") && $0.context == "Proactivity (Beta)" }, "\(query)")
+        }
+        for entry in SettingsSearch.proactivityPages {
+            guard case .root(let id) = entry.target else { Issue.record("\(entry.id)"); continue }
+            #expect(ProactivitySubpage.from(rootID: id) != nil, "\(id)")
+            #expect(SettingsNavigator.category(of: id) == .general, "\(id)")
+            #expect(MacSettingsSection.section(forRootID: id) == .proactivity, "\(id)")
+        }
+        #expect(ProactivitySubpage.from(rootID: "proactivity-beta") == nil)
+        #expect(ProactivitySubpage.from(rootID: "proactivity-beta:nope") == nil)
     }
 
     @Test func extendedSettingsDecodeAndOrganizedSummariesReadClearly() throws {
@@ -401,14 +430,15 @@ struct ProactivityBetaTests {
         }
         """
         var s = try Self.status(json)
-        #expect(s.hasMorningAllClear && s.morningAllClear == false)
-        #expect(s.hasSourcesSettings && s.scanRecentChats && s.scoutToolsEnabled)
-        #expect(s.hasWatchAllBots && s.watchAllBots == false)
-        #expect(s.hasFindsGoTo && s.findsGoTo == "ideas" && s.chatLookup == false)
-        #expect(s.hasGuidanceNotes && s.focusNote == "Invoices and renewals" && s.skipNote == "Family plans")
-        #expect(s.hasInTurnEnabled && s.inTurnEnabled == false)
+        #expect(s.morningAllClear == false)
+        #expect(s.scanRecentChats && s.scoutToolsEnabled)
+        #expect(s.watchAllBots == false)
+        #expect(s.findsGoTo == "ideas" && s.chatLookup == false)
+        #expect(s.focusNote == "Invoices and renewals" && s.skipNote == "Family plans")
+        #expect(s.inTurnEnabled == false)
+        #expect(s.overdueFirst)
 
-        // Pace detection & application.
+        // Pace detection & application (0.6 has no night-before heads-up, so Pace matches on the other three).
         #expect(ProactivityBeta.pace(for: s) == .attentive)
         ProactivityBeta.Pace.light.apply(to: &s)
         #expect(ProactivityBeta.pace(for: s) == .light)
@@ -418,10 +448,8 @@ struct ProactivityBetaTests {
         #expect(ProactivityBeta.pace(for: s) == .custom)
 
         // Summaries.
-        #expect(ProactivityBeta.morningSummary(s, locale: Self.us) == "7:30 AM · Weekdays")
-        #expect(ProactivityBeta.middaySummary(s, locale: Self.us) == "Off")
+        #expect(ProactivityBeta.morningSummary(s, locale: Self.us) == "7:30 AM")
         s.middayCheckin = true
-        #expect(ProactivityBeta.middaySummary(s, locale: Self.us) == "12:30 PM · Weekdays")
         #expect(ProactivityBeta.quietHoursSummary(s, locale: Self.us) == "10:00 PM – 8:00 AM")
         #expect(ProactivityBeta.clockZoneNote(s) == "Times use your gateway’s clock (America/Chicago).")
 
@@ -432,7 +460,7 @@ struct ProactivityBetaTests {
         #expect(ProactivityBeta.isInQuietHours("12:30", quietStart: "22:00", quietEnd: "08:00") == false)
         #expect(ProactivityBeta.isInQuietHours("03:00", quietStart: "01:00", quietEnd: "06:00") == true)
         #expect(ProactivityBeta.isInQuietHours("08:00", quietStart: "08:00", quietEnd: "08:00") == false)
-        #expect(ProactivityBeta.quietOverlapNote(s, locale: Self.us)?.contains("7:30 AM") == true)
+        #expect(ProactivityBeta.quietOverlapNote(s, locale: Self.us) == "The morning check-in still posts at 7:30 AM, inside quiet hours.")
         s.checkinTime = "08:00"
         #expect(ProactivityBeta.quietOverlapNote(s, locale: Self.us) == nil)
         s.checkinTime = "07:30"
@@ -445,18 +473,16 @@ struct ProactivityBetaTests {
         #expect(ProactivityBeta.sourcesList(s, isMainBot: true) == "Your chats, Connected apps")
         #expect(ProactivityBeta.placeWords("chat", botName: "Otto") == "In Otto’s Chat")
         #expect(ProactivityBeta.placeWords("ideas") == "Tasks › Ideas")
-        #expect(ProactivityBeta.placeWords("page") == "Dashboard Only")
-        #expect(ProactivityBeta.guidanceSummary(s) == "Both set")
+        #expect(ProactivityBeta.placeWords("page") == "Only on the Proactivity page")
+        #expect(ProactivityBeta.placeChoices(botName: "Otto").map(\.title) == ["In Otto’s Chat", "Tasks › Ideas", "Only on the Proactivity page"])
         #expect(ProactivityBeta.appendStarter("Replies I owe people", to: "") == "Replies I owe people")
         #expect(ProactivityBeta.appendStarter("Replies I owe people", to: "Invoices,") == "Invoices, Replies I owe people")
         #expect(ProactivityBeta.appendStarter("invoices", to: "Invoices") == "Invoices")
-        #expect(ProactivityBeta.modeWords("observe") == "Keep Track Only")
-        #expect(ProactivityBeta.modeWords("prep") == "Check In & Speak Up")
-        #expect(ProactivityBeta.modeWords("full") == "Speak Up, Urgent First")
 
-        // Legacy payload keeps optional feature flags false.
+        // A plugin older than the minimum asks for an update instead of showing settings it may not have.
         let legacy = try Self.status(Self.legacyPayload)
-        #expect(!legacy.hasMorningAllClear && !legacy.hasSourcesSettings && !legacy.hasWatchAllBots && !legacy.hasFindsGoTo && !legacy.hasGuidanceNotes)
+        #expect(ProactivityBeta.needsUpdate(legacy))
+        #expect(!ProactivityBeta.needsUpdate(s))
     }
 
     @Test func overviewDecodesTasksWaitingFindsOpenLoopsAndCheckIns() throws {
@@ -605,9 +631,367 @@ struct ProactivityBetaTests {
     @Test func mainPageSectionsAnswerOneQuestionEach() {
         #expect(ProactivityBeta.SectionTitle.all == ["Today", "When It Checks In", "How It Reaches You", "What It Watches"])
         #expect(Set(ProactivityBeta.SectionTitle.all).count == ProactivityBeta.SectionTitle.all.count)
-        #expect(ProactivityBeta.modeShortWords("observe") == "Track Only")
-        #expect(ProactivityBeta.modeShortWords("PREP") == "Speak Up")
-        #expect(ProactivityBeta.modeShortWords("full") == "Urgent First")
-        #expect(ProactivityBeta.modeShortWords("") == "Speak Up")
+        // [proactivity-080] Speak Up is one switch; Put Overdue Items First picks which "on" it is.
+        #expect(ProactivityBeta.speakUpMode(on: false, overdueFirst: true) == "observe")
+        #expect(ProactivityBeta.speakUpMode(on: true, overdueFirst: false) == "prep")
+        #expect(ProactivityBeta.speakUpMode(on: true, overdueFirst: true) == "full")
+    }
+
+    // MARK: 0.8.0-beta.1 [proactivity-080]
+
+    private static let payload080 = """
+    {
+      "plugin": "hermes-hq-proactive",
+      "version": "0.8.0-beta.1",
+      "enabled": true,
+      "autonomy_mode": "prep",
+      "timezone": "UTC",
+      "paused_until": "2026-11-27T00:00:00+00:00",
+      "nudges_paused_until": "2026-11-27T00:00:00+00:00",
+      "missed_checkin": {"slot": "morning", "date": "2026-11-26", "reason": "host_offline"},
+      "schedule_trouble": {"job": "evening", "kind": "refused", "message": "Hermes refused the night-before timer."},
+      "evening_job": "degraded",
+      "budgets": {"messages_used_today": 1, "messages_limit_today": 2, "messages_used_24h": 1, "messages_limit_24h": 2,
+                  "messages_reset_at": "2026-11-27T00:00:00+00:00", "offers_used_24h": 0, "offers_limit_24h": 6},
+      "inbox": {"where": "ideas", "goes_to": "ideas", "to_chat": false, "note": "No chat delivery here, so finds go to Tasks › Ideas."},
+      "next_checkin": {"at": "2026-11-27T08:00:00+00:00", "slot": "morning"},
+      "settings": {
+        "enabled": true, "autonomy_mode": "prep", "morning_checkin": true, "checkin_time": "08:00", "checkin_days": "daily",
+        "midday_checkin": false, "midday_time": "13:00", "evening_lookahead": true, "evening_time": "21:00",
+        "live_radar_hours": 3, "scout_tools_enabled": true, "finds_go_to": "chat", "paused_until": "2026-11-27T00:00:00+00:00",
+        "idle_sweep_enabled": false, "allow_llm_in_sweep": false, "scan_lookback_hours": 48, "max_context_loops": 5,
+        "stale_waiting_days": 4, "pattern_detection_enabled": true, "cli_read_enabled": true, "watch_bots": ["ivy", " wren "],
+        "quiet_start": "22:00", "quiet_end": "07:00"
+      }
+    }
+    """
+
+    @Test func statusDecodesEvery080Key() throws {
+        let s = try Self.status(Self.payload080)
+        let now = Self.utcDate("2026-11-26T10:00:00Z")
+        #expect(s.version == "0.8.0-beta.1")
+        #expect(ProactivityBeta.supports(s, since: ProactivityBeta.pauseVersion))
+        #expect(s.eveningLookahead && s.eveningTime == "21:00" && s.eveningJob == "degraded")
+        #expect(s.pausedUntil == Self.utcDate("2026-11-27T00:00:00Z"))
+        #expect(s.isPaused(now: now))
+        #expect(!s.isPaused(now: Self.utcDate("2026-11-27T00:00:01Z")))
+        #expect(s.nudgesPausedUntil == Self.utcDate("2026-11-27T00:00:00Z"))
+        #expect(s.messagesUsed24h == 1 && s.messagesLimit24h == 2)
+        #expect(s.messagesResetAt == Self.utcDate("2026-11-27T00:00:00Z"))
+        #expect(s.missedCheckin == .init(slot: "morning", date: "2026-11-26", reason: "host_offline"))
+        #expect(s.reportedScheduleTrouble == .init(job: "evening", kind: "refused", message: "Hermes refused the night-before timer."))
+        #expect(s.inboxGoesTo == "ideas" && s.findsGoTo == "chat" && !s.inboxToChat)
+        #expect(s.idleSweepEnabled == false && s.allowLLMInSweep == false)
+        #expect(s.scanLookbackHours == 48 && s.maxContextLoops == 5 && s.staleWaitingDays == 4)
+        #expect(s.patternDetection && s.cliReadEnabled)
+        #expect(s.watchBots == ["ivy", "wren"])
+        #expect(s.firstScanStarted == false)
+    }
+
+    /// Today's keys win over the 24-hour ones; a 0.7 payload (24-hour keys only) reads the same fields.
+    @Test func todaysNudgeCountWinsOverTheRollingOne() throws {
+        let both = try Self.status(#"{"budgets": {"messages_used_today": 0, "messages_limit_today": 1, "messages_used_24h": 2, "messages_limit_24h": 3}}"#)
+        #expect(both.messagesUsed24h == 0 && both.messagesLimit24h == 1)
+        let old = try Self.status(#"{"budgets": {"messages_used_24h": 2, "messages_limit_24h": 3}}"#)
+        #expect(old.messagesUsed24h == 2 && old.messagesLimit24h == 3)
+    }
+
+    @Test func olderPayloadsLeaveThe080FieldsQuiet() throws {
+        for json in [Self.fullPayload, Self.legacyPayload, "{}"] {
+            let s = try Self.status(json)
+            #expect(s.eveningLookahead == false, "no night-before heads-up before 0.7")
+            #expect(s.pausedUntil == nil && s.nudgesPausedUntil == nil && s.missedCheckin == nil)
+            #expect(s.reportedScheduleTrouble == nil && s.firstScanStarted == false)
+            #expect(s.watchBots.isEmpty && s.scanLookbackHours == 72 && s.idleSweepEnabled && !s.cliReadEnabled)
+        }
+        // A null pause and an empty setting are both "not paused".
+        let cleared = try Self.status(#"{"paused_until": null, "settings": {"paused_until": ""}}"#)
+        #expect(cleared.pausedUntil == nil)
+    }
+
+    @Test func minimumVersionAndFeatureVersions() throws {
+        var s = try Self.status("{}")
+        #expect(ProactivityBeta.minimumVersion == "0.6.0-beta.6")
+        for (version, outdated) in [("0.1.0-beta.1", true), ("0.6.0-beta.5", true), ("0.6.0-beta.6", false), ("0.6.0", false),
+                                    ("0.7.0-beta.3", false), ("0.8.0-beta.1", false), ("dev", false)] {
+            s.version = version
+            #expect(ProactivityBeta.needsUpdate(s) == outdated, "\(version)")
+        }
+        s.version = "0.7.0-beta.3"
+        #expect(ProactivityBeta.supports(s, since: ProactivityBeta.nightBeforeVersion))
+        #expect(!ProactivityBeta.supports(s, since: ProactivityBeta.pauseVersion))
+    }
+
+    @Test func paceIncludesTheNightBeforeHeadsUp() throws {
+        var s = try Self.status(Self.payload080)
+        #expect(ProactivityBeta.pace(for: s) == .standard)
+        ProactivityBeta.Pace.light.apply(to: &s)
+        #expect(s.eveningLookahead == false && s.liveRadarHours == 0 && !s.middayCheckin)
+        #expect(ProactivityBeta.pace(for: s) == .light)
+        s.eveningLookahead = true
+        #expect(ProactivityBeta.pace(for: s) == .custom, "Light has no heads-ups")
+        ProactivityBeta.Pace.attentive.apply(to: &s)
+        #expect(s.eveningLookahead && s.middayCheckin && s.liveRadarHours == 2)
+        #expect(ProactivityBeta.pace(for: s) == .attentive)
+        #expect(ProactivityBeta.Pace.light.fields?["evening_lookahead"] == .bool(false))
+        #expect(ProactivityBeta.Pace.standard.fields?["evening_lookahead"] == .bool(true))
+        #expect(ProactivityBeta.Pace.custom.fields == nil)
+        #expect(ProactivityBeta.Pace.light.detail == "A morning check-in only. No heads-ups.")
+        #expect(ProactivityBeta.Pace.standard.detail.contains("night-before heads-up"))
+    }
+
+    @Test func quietClashIncludesTheNightBeforeHeadsUpInOneSentence() throws {
+        var s = try Self.status(Self.payload080)
+        s.quietStart = "20:00"
+        s.quietEnd = "08:30"
+        let clashes = ProactivityBeta.quietClashes(s)
+        #expect(clashes == .init(morning: true, midday: false, evening: true))
+        // [proactivity-080] What the plugin really does: a check-in in quiet hours still posts at its time; the
+        // night-before heads-up is skipped (its quiet_start setting and quiet_clash say the same).
+        #expect(ProactivityBeta.quietClashWords(s, slot: "morning", locale: Self.us) == "It still posts at 8:00 AM, inside quiet hours.")
+        #expect(ProactivityBeta.quietClashWords(s, slot: "evening", locale: Self.us) == "It’s skipped while quiet hours are on.")
+        #expect(ProactivityBeta.quietOverlapNote(s, locale: Self.us)
+                == "The morning check-in still posts at 8:00 AM, inside quiet hours. The night-before heads-up is skipped while quiet hours are on.")
+        s.middayCheckin = true
+        s.middayTime = "07:00"
+        #expect(ProactivityBeta.quietClashWords(s, slot: "midday", locale: Self.us) == "It still posts at 7:00 AM, inside quiet hours.")
+        #expect(ProactivityBeta.quietOverlapNote(s, locale: Self.us)
+                == "The morning and midday check-ins still post at their times, inside quiet hours. The night-before heads-up is skipped while quiet hours are on.")
+        s.morningCheckin = false
+        s.eveningLookahead = false
+        #expect(ProactivityBeta.quietOverlapNote(s, locale: Self.us) == "The midday check-in still posts at 7:00 AM, inside quiet hours.")
+        #expect(!ProactivityBeta.quietHoursRuleWords.contains("waits until quiet hours end at"))
+        #expect(ProactivityBeta.quietHoursRuleWords.contains("still posts at its time"))
+        s.morningCheckin = true
+        s.findsGoTo = "page"
+        #expect(!ProactivityBeta.quietClashes(s).any, "only on the Proactivity page: nothing posts, so nothing clashes")
+        s.findsGoTo = "chat"
+        s.autonomyMode = "observe"
+        #expect(!ProactivityBeta.quietClashes(s).any)
+        // A plugin without the night-before heads-up never clashes on it.
+        var old = try Self.status(Self.fullPayload)
+        old.version = "0.6.0-beta.7"
+        old.eveningLookahead = true
+        old.eveningTime = "23:00"
+        #expect(ProactivityBeta.quietClashes(old).evening == false)
+    }
+
+    @Test func scheduleTroubleCoversEveryTimerAndSaysWhich() throws {
+        var s = try Self.status(Self.fullPayload)
+        s.briefJob = "on"
+        s.middayJob = "on"
+        s.eveningLookahead = true
+        s.eveningJob = "degraded"
+        #expect(ProactivityBeta.scheduleProblem(s) == .init(job: "evening", kind: "refused"))
+        #expect(ProactivityBeta.headline(s, locale: Self.us) == .init(words: "Hermes refused the night-before timer", tone: .warn))
+        s.eveningJob = "on"
+        s.scoutToolsEnabled = true
+        s.radarJob = "unavailable"
+        #expect(ProactivityBeta.scheduleProblem(s) == .init(job: "radar", kind: "unsupported"))
+        #expect(ProactivityBeta.scheduleTroubleWords(.init(job: "radar", kind: "unsupported")) == "This Hermes can’t run scheduled jobs")
+        #expect(ProactivityBeta.scheduleProblem(s)?.canRetry == false)
+        s.liveRadarHours = 0
+        #expect(ProactivityBeta.scheduleProblem(s) == nil, "daytime heads-ups off: their timer doesn't matter")
+        // The plugin's own report wins, and is ignored while Speak Up is off or it is off.
+        s.reportedScheduleTrouble = .init(job: "midday", kind: "refused")
+        #expect(ProactivityBeta.scheduleTroubleWords(ProactivityBeta.scheduleProblem(s)!) == "Hermes refused the midday timer")
+        s.autonomyMode = "observe"
+        #expect(ProactivityBeta.scheduleProblem(s) == nil)
+        s.autonomyMode = "prep"
+        s.enabled = false
+        #expect(!ProactivityBeta.scheduleTrouble(s))
+        for (job, word) in [("morning", "morning"), ("midday", "midday"), ("evening", "night-before"), ("radar", "daytime heads-up")] {
+            #expect(ProactivityBeta.jobWord(job) == word)
+        }
+        // [proactivity-080] The radar timer has one name everywhere: the plugin's and the web page's "daytime heads-up".
+        #expect(ProactivityBeta.scheduleTroubleWords(.init(job: "radar", kind: "refused")) == "Hermes refused the daytime heads-up timer")
+    }
+
+    @Test func headlineSaysPausedAndHeadsUpsOnlyIsNotAWarning() throws {
+        let now = Self.utcDate("2026-11-26T10:00:00Z")
+        var s = try Self.status(Self.payload080)
+        s.reportedScheduleTrouble = nil
+        s.eveningJob = "on"
+        #expect(ProactivityBeta.headline(s, now: now, locale: Self.us) == .init(words: "Paused until tomorrow", tone: .quiet))
+        #expect(ProactivityBeta.pausedWords(s, now: now, locale: Self.us) == "Paused until tomorrow")
+        s.pausedUntil = Self.utcDate("2026-11-30T00:00:00Z")
+        #expect(ProactivityBeta.pausedWords(s, now: now, locale: Self.us) == "Paused until Monday, 12:00 AM")
+        // [proactivity-080] A pause that ends later today (an ISO time set on the gateway) says so, as the web page does.
+        s.pausedUntil = Self.utcDate("2026-11-26T18:00:00Z")
+        #expect(ProactivityBeta.pausedWords(s, now: now, locale: Self.us) == "Paused until today, 6:00 PM")
+        s.pausedUntil = Self.utcDate("2026-11-27T09:00:00Z")
+        #expect(ProactivityBeta.pausedWords(s, now: now, locale: Self.us) == "Paused until tomorrow, 9:00 AM")
+        s.pausedUntil = nil
+        // Heads-ups only: no check-in is coming, and that is what was asked for.
+        s.morningCheckin = false
+        s.middayCheckin = false
+        s.hasNextCheckinField = true
+        s.nextCheckinAt = nil
+        #expect(ProactivityBeta.headsUpsOnly(s))
+        #expect(ProactivityBeta.headline(s, now: now, locale: Self.us) == .init(words: "On · Heads-ups only", tone: .on))
+        s.eveningLookahead = false
+        s.liveRadarHours = 0
+        #expect(ProactivityBeta.headline(s, now: now, locale: Self.us) == .init(words: "On · No check-in scheduled", tone: .warn))
+    }
+
+    /// [proactivity-080] "Only on the Proactivity page" is a choice, not a fault: the plugin schedules no check-in
+    /// (`next_checkin` null, every job off), and the page says where things go instead of an orange warning.
+    @Test func pageOnlyIsAChoiceNotAWarning() throws {
+        let now = Self.utcDate("2026-11-26T10:00:00Z")
+        var s = try Self.status(Self.payload080)
+        s.reportedScheduleTrouble = nil
+        s.eveningJob = "off"
+        s.pausedUntil = nil
+        s.findsGoTo = "page"
+        s.hasNextCheckinField = true
+        s.nextCheckinAt = nil
+        #expect(ProactivityBeta.pageOnly(s))
+        #expect(ProactivityBeta.headline(s, now: now, locale: Self.us) == .init(words: "On · Only on the Proactivity page", tone: .on))
+        #expect(ProactivityBeta.speakUpSubtitle(s, botName: "Otto") == "Check-ins, heads-ups and nudges stay on the Proactivity page")
+        s.quietHoursActive = true
+        #expect(ProactivityBeta.headline(s, now: now, locale: Self.us).words == "On · Only on the Proactivity page")
+        s.quietHoursActive = false
+        // An older plugin still posted check-ins with "page": nothing changes there.
+        s.version = "0.7.0-beta.3"
+        #expect(!ProactivityBeta.pageOnly(s))
+        #expect(ProactivityBeta.speakUpSubtitle(s, botName: "Otto") == "Check-ins, heads-ups and nudges in Otto’s chat")
+        s.version = "0.8.0-beta.1"
+        s.findsGoTo = "chat"
+        #expect(!ProactivityBeta.pageOnly(s))
+        #expect(ProactivityBeta.speakUpSubtitle(s, botName: "Otto") == "Check-ins, heads-ups and nudges in Otto’s chat")
+        s.autonomyMode = "observe"
+        #expect(ProactivityBeta.speakUpSubtitle(s, botName: "Otto") == "Keeping track quietly")
+    }
+
+    /// [proactivity-080] "Suggestions Today" reads the count since local midnight when the plugin sends it.
+    @Test func suggestionsTodayPrefersTheCountSinceMidnight() throws {
+        let both = try Self.status(#"{"inbox": {"where": "ideas", "to_chat": false}, "budgets": {"offers_used_today": 1, "offers_limit_today": 6, "offers_used_24h": 4, "offers_limit_24h": 6}}"#)
+        #expect(ProactivityBeta.usageTodayLabel(both) == "Suggestions Today")
+        #expect(ProactivityBeta.messagesTodayWords(both) == "1 of 6")
+        let old = try Self.status(#"{"inbox": {"where": "ideas", "to_chat": false}, "budgets": {"offers_used_24h": 4, "offers_limit_24h": 6}}"#)
+        #expect(ProactivityBeta.messagesTodayWords(old) == "4 of 6")
+    }
+
+    @Test func notThisWords() {
+        #expect(ProactivityBeta.removedFromOpenItemsWords == "Removed from open items")
+        #expect(ProactivityBeta.notThisFailedWords == "Couldn’t remove it. Try again.")
+    }
+
+    @Test func settingsRootRowValue() throws {
+        let now = Self.utcDate("2026-11-26T10:00:00Z")
+        #expect(ProactivityBeta.rootRowValue(nil, now: now, locale: Self.us) == nil, "blank before any status")
+        var s = try Self.status(Self.fullPayload)
+        #expect(ProactivityBeta.rootRowValue(.init(s), now: now, locale: Self.us) == "On · Next 8:00 AM")
+        s.autonomyMode = "observe"
+        #expect(ProactivityBeta.rootRowValue(.init(s), now: now, locale: Self.us) == "Paused")
+        s.autonomyMode = "prep"
+        s.pausedUntil = Self.utcDate("2026-11-27T00:00:00Z")
+        #expect(ProactivityBeta.rootRowValue(.init(s), now: now, locale: Self.us) == "Paused")
+        #expect(ProactivityBeta.rootRowValue(.init(s), now: Self.utcDate("2026-11-27T01:00:00Z"), locale: Self.us) == "On · Next 8:00 AM",
+                "the pause is over")
+        #expect(ProactivityBeta.rootRowValue(.init(s), now: Self.utcDate("2026-11-27T09:00:00Z"), locale: Self.us) == "On",
+                "the check-in it knew of has passed too")
+        s.enabled = false
+        #expect(ProactivityBeta.rootRowValue(.init(s), now: now, locale: Self.us) == "Off")
+        // The time is on the gateway's clock, kept with the snapshot.
+        let chicago = ProactivityBeta.RowSnapshot(enabled: true, observe: false, pausedUntil: nil,
+                                                  nextCheckinAt: Self.utcDate("2026-11-27T14:00:00Z"), zone: "America/Chicago")
+        #expect(ProactivityBeta.rootRowValue(chicago, now: now, locale: Self.us) == "On · Next 8:00 AM")
+        let data = try JSONEncoder().encode(chicago)
+        #expect(try JSONDecoder().decode(ProactivityBeta.RowSnapshot.self, from: data) == chicago)
+    }
+
+    @Test func specWordsAreExact() throws {
+        #expect(ProactivityBeta.featureSentence == "Proactivity lets your bot keep an eye on what you’ve left open (replies you owe, deadlines, trips) and tell you in its chat. It only reads; it never sends, books or changes anything for you.")
+        #expect(ProactivityBeta.disclosure == "It reads this bot’s 1:1 chats, its connected apps (calendar, mail, Slack, Notion) and, on your main bot, your chats with your other bots and their unanswered reports — read-only. It can optionally run read-only command-line tools. What it reads goes only to the model your bot already uses.")
+        #expect(ProactivityBeta.speakUpOffFooter == "Keeping track quietly. Nothing is posted until you turn Speak Up back on.")
+        #expect(ProactivityBeta.pauseUntilTomorrowTitle == "Pause Until Tomorrow")
+        #expect(ProactivityBeta.pausedUntilTomorrowWords == "Paused until tomorrow")
+        #expect(ProactivityBeta.extraNudgesTitle == "Extra Nudges a Day" && ProactivityBeta.extraNudgesSubtitle == "Beyond scheduled check-ins")
+        #expect(ProactivityBeta.nudgesTodayLabel == "Nudges Today" && ProactivityBeta.suggestionsTodayLabel == "Suggestions Today")
+        #expect(ProactivityBeta.chatsScannedLabel == "Chats Scanned")
+        #expect(ProactivityBeta.daytimeHeadsUpsTitle == "Daytime Heads-Ups" && ProactivityBeta.nightBeforeTitle == "Night-Before Heads-Up")
+        #expect(ProactivityBeta.pageOnlyTitle == "Only on the Proactivity page")
+        #expect(ProactivityBeta.openItemsHistoryTitle == "Open Items & History" && ProactivityBeta.webPageLabel == "Proactivity")
+        #expect(ProactivityBeta.pageLabel == "Proactivity (Beta)")
+        #expect(ProactivityBeta.updateOpenItemsTitle == "Update Open Items" && ProactivityBeta.updateOpenItemsSubtitle == "Nothing is sent")
+        #expect(ProactivityBeta.activeDaysTitle == "Active Days" && ProactivityBeta.readMailCalendarTitle == "Read Mail and Calendar Directly")
+        #expect(ProactivityBeta.hiddenWords == "Hidden · Fewer like this" && ProactivityBeta.undoTitle == "Undo")
+        #expect(ProactivityBeta.checkInStartedWords == "Check-in started" && ProactivityBeta.openChatTitle == "Open Chat")
+        #expect(ProactivityBeta.overdueFirstTitle == "Put Overdue Items First" && ProactivityBeta.speakUpTitle == "Speak Up")
+        let at = Self.utcDate("2026-11-26T09:00:00Z")
+        #expect(ProactivityBeta.chatsScannedWords(nil) == "No chats scanned yet")
+        #expect(ProactivityBeta.chatsScannedWords(at, now: at.addingTimeInterval(10)) == "Chats scanned just now")
+        #expect(ProactivityBeta.chatsScannedWords(at, now: at.addingTimeInterval(300)) == "Chats scanned 5m ago")
+        #expect(ProactivityBeta.chatsScannedWords(at, now: at.addingTimeInterval(86400)) == "Chats scanned yesterday")
+        #expect(ProactivityBeta.lookbackWords(24) == "1 day" && ProactivityBeta.lookbackWords(72) == "3 days")
+        #expect(ProactivityBeta.lookbackWords(168) == "1 week" && ProactivityBeta.lookbackWords(36) == "36 hours")
+        #expect(ProactivityBeta.lookbackChoices(including: 36) == [24, 36, 48, 72, 168, 336])
+    }
+
+    @Test func turnOnSaysTheFirstCheckinAndTheFirstScan() throws {
+        let now = Self.utcDate("2026-11-26T10:00:00Z")
+        var s = try Self.status(Self.fullPayload)
+        #expect(ProactivityBeta.firstCheckinWords(s, now: now, locale: Self.us) == "First check-in tomorrow at 8:00 AM.")
+        #expect(ProactivityBeta.turnedOnWords(s, botName: "Otto", now: now, locale: Self.us) == "First check-in tomorrow at 8:00 AM.")
+        s.firstScanStarted = true
+        #expect(ProactivityBeta.turnedOnWords(s, botName: "Otto", now: now, locale: Self.us)
+                == "First check-in tomorrow at 8:00 AM. It’s reading your recent chats now. Nothing is sent.")
+        s.nextCheckinAt = nil
+        #expect(ProactivityBeta.firstCheckinWords(s, now: now, locale: Self.us) == nil)
+        #expect(ProactivityBeta.turnedOnWords(s, botName: "Otto", now: now, locale: Self.us).hasPrefix("On for Otto."))
+        #expect(ProactivityBeta.dayAtTime(Self.utcDate("2026-11-26T13:00:00Z"), now: now, zone: Self.utc, locale: Self.us) == "today at 1:00 PM")
+    }
+
+    @Test func patchAnswerCarriesFirstScanStarted() async throws {
+        let client = PagesFakeClient { _ in
+            ["ok": true, "first_scan_started": true, "status": ["version": "0.8.0-beta.1", "enabled": true]]
+        }
+        let s = try await ProactivityBetaAPI.patchSettings(client, profile: "default", fields: ["enabled": .bool(true)])
+        #expect(s.enabled && s.firstScanStarted)
+    }
+
+    @Test func manualCheckInFailureNeverPromisesARetry() {
+        let busy = httpError(409, "You were talking to the bot, so it will bring this up at the next check.")
+        #expect(ProactivityBetaAPI.checkInErrorWords(busy) == "You were talking to the bot. Try Check In Now again in a moment.")
+        let refused = httpError(409, "Hermes did not take the message, so it will be tried again at the next check.")
+        #expect(ProactivityBetaAPI.checkInErrorWords(refused) == "Hermes did not take the message. Try Check In Now again in a moment.")
+        let raw = httpError(409, "Could not start check-in (shared_chat).")
+        #expect(ProactivityBetaAPI.checkInErrorWords(raw) == "Couldn’t start a check-in. Try Check In Now again in a moment.")
+        let plain = httpError(409, "This Hermes cannot post to the bot's chat.")
+        #expect(ProactivityBetaAPI.checkInErrorWords(plain) == "This Hermes cannot post to the bot's chat.")
+        #expect(ProactivityBetaAPI.checkInErrorWords(HTTPError(status: 409, body: nil)) == "The chat is busy right now. Try Check In Now again in a moment.")
+        #expect(!ProactivityBetaAPI.checkInErrorWords(HTTPError(status: 500, body: nil)).contains("next check"))
+    }
+
+    @Test func missedCheckinAndDeliveryNoteWords() throws {
+        #expect(ProactivityBeta.missedCheckinWords(.init(slot: "morning", date: "2026-11-26", reason: "host_offline"))
+                == "The morning check-in didn’t run because Hermes was offline.")
+        #expect(ProactivityBeta.missedCheckinWords(.init(slot: "midday", date: "", reason: "schedule_refused"))
+                == "The midday check-in didn’t run because Hermes refused its timer.")
+        #expect(ProactivityBeta.missedCheckinWords(.init(slot: "evening", date: "", reason: "other")) == "The night-before heads-up didn’t run.")
+        var s = try Self.status(Self.payload080)
+        #expect(ProactivityBeta.deliveryNote(s) == "No chat delivery here, so finds go to Tasks › Ideas.")
+        s.findsGoTo = "ideas"
+        #expect(ProactivityBeta.deliveryNote(s) == nil, "the real place is the pick")
+        let full = try Self.status(Self.fullPayload)
+        #expect(ProactivityBeta.deliveryNote(full) == nil)
+    }
+
+    @Test func gbrainSourceDecodesAndSummarizes() throws {
+        let off = try Self.status(#"{"version": "0.8.0-beta.3", "gbrain_available": true, "settings": {"scan_recent_chats": true, "scout_tools_enabled": true, "watch_all_bots": true, "gbrain_enabled": false}}"#)
+        #expect(ProactivityBeta.supports(off, since: ProactivityBeta.gbrainVersion))
+        #expect(off.gbrainAvailable && !off.gbrainEnabled)
+        #expect(ProactivityBeta.sourcesSummary(off, isMainBot: true) == "3 of 4 on")
+        #expect(ProactivityBeta.sourcesList(off, isMainBot: true) == "Your chats, Connected apps, Other bots")
+
+        let on = try Self.status(#"{"version": "0.8.0-beta.3", "gbrain_available": true, "settings": {"scan_recent_chats": true, "scout_tools_enabled": true, "watch_all_bots": true, "gbrain_enabled": true}}"#)
+        #expect(ProactivityBeta.sourcesSummary(on, isMainBot: true) == "All on")
+        #expect(ProactivityBeta.sourcesList(on, isMainBot: true) == "Your chats, Connected apps, Other bots, GBrain")
+
+        let older = try Self.status(#"{"version": "0.8.0-beta.2", "settings": {"scan_recent_chats": true, "scout_tools_enabled": true, "watch_all_bots": true}}"#)
+        #expect(!ProactivityBeta.supports(older, since: ProactivityBeta.gbrainVersion))
+        #expect(!older.gbrainAvailable && !older.gbrainEnabled)
+        #expect(ProactivityBeta.sourcesSummary(older, isMainBot: true) == "All on")
     }
 }

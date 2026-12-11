@@ -1,4 +1,4 @@
-// More › Bot Profiles (docs/spec/3x-morepages.md §10): the list (the bot's head, its name, "`id` · model · N skills",
+// More › Bot Profiles (docs/spec/3x-morepages.md §10): the list (head beside name, model and skills on their own lines,
 // search behind the bar's magnifier, pull to refresh, "N profiles") and a profile's page (facts, SOUL.md, Rename
 // Bot…, Delete Bot…). New Profile is not offered here: Bots › New Bot is the one way to make a bot (D-M9).
 
@@ -111,51 +111,67 @@ struct ProfilesListView: View {
 struct ProfileRowView: View {
     var model: ProfilesModel
     var row: ProfileRow
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let title = model.title(row)
-        let subtitle = model.subtitle(row)
+        let content = model.rowContent(row)
+        let trailingDetail = [content.model, content.skills].compactMap { $0 }.joined(separator: " · ")
         HStack(spacing: 0) {
             Button {
                 model.open(row)
             } label: {
-                // [profile-rows] Owner 2026-11-10 (design pick 28): one line a row, the model and skills at the trailing
-                // edge, a 30 pt face, 8 pt above and below. A name and words too long to share the line (and every
-                // row at the larger text sizes) keep the two-line row.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: dp(12)) {
-                        HeadImage(raw: model.bot(row)?.head, profile: row.name, size: HQFont.scaled(30))
-                            .accessibilityHidden(true)
-                        Text(title).font(Font.hq(.body)).foregroundStyle(Color.hqLabel).lineLimit(1).fixedSize()
-                        Spacer(minLength: 12)
-                        Text(subtitle).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).lineLimit(1).fixedSize()
-                    }
-                    .padding(.vertical, dp(8))
-                    HStack(spacing: dp(12)) {
-                        HeadImage(raw: model.bot(row)?.head, profile: row.name, size: dp(40))
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: dp(4)) {
-                            Text(title)
+                // Uniform row height and avatar size across Bot Profiles at standard sizes; stacks all rows together at AX sizes.
+                Group {
+                    if typeSize.isAccessibilitySize {
+                        HStack(alignment: .center, spacing: dp(12)) {
+                            HeadImage(raw: model.bot(row)?.head, profile: row.name, size: HQFont.scaled(40))
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: dp(4)) {
+                                Text(content.title)
+                                    .font(Font.hq(.body))
+                                    .foregroundStyle(Color.hqLabel)
+                                if let model = content.model {
+                                    Text(model)
+                                        .font(Font.hq(.footnote))
+                                        .foregroundStyle(Color.hqLabel2)
+                                }
+                                if let skills = content.skills {
+                                    Text(skills)
+                                        .font(Font.hq(.footnote))
+                                        .foregroundStyle(Color.hqLabel2)
+                                }
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .multilineTextAlignment(.leading)
+                        }
+                        .padding(.vertical, dp(12))
+                    } else {
+                        HStack(alignment: .center, spacing: dp(12)) {
+                            HeadImage(raw: model.bot(row)?.head, profile: row.name, size: HQFont.scaled(30))
+                                .accessibilityHidden(true)
+                            Text(content.title)
                                 .font(Font.hq(.body))
                                 .foregroundStyle(Color.hqLabel)
-                                .lineLimit(3)
-                            Text(subtitle)
-                                .font(Font.hq(.footnote))
-                                .foregroundStyle(Color.hqLabel2)
-                                // [mac] Stress test 2026-10-28 #21: one line, cut at the end, in a narrow column.
-                                .lineLimit(DeviceWord.isMac ? 1 : nil)
-                                .truncationMode(.tail)
+                                .lineLimit(1)
+                                .layoutPriority(1)
+                            Spacer(minLength: 12)
+                            if !trailingDetail.isEmpty {
+                                Text(trailingDetail)
+                                    .font(Font.hq(.footnote))
+                                    .foregroundStyle(Color.hqLabel2)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .multilineTextAlignment(.leading)
+                        .padding(.vertical, dp(8))
                     }
-                    .padding(.vertical, dp(12))
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(title), \(subtitle)")
+            .accessibilityLabel(content.accessibilityLabel)
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("profiles.row.\(row.name)")
 
@@ -209,7 +225,7 @@ struct ProfileDetailView: View {
                     HeadImage(raw: model.bot(row)?.head, profile: row.name, size: dp(56))
                         .accessibilityHidden(true)
                     Text(model.title(row))
-                        .font(Font.hq(.title3).weight(.semibold))
+                        .font(Font.hq(.title3, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -225,20 +241,22 @@ struct ProfileDetailView: View {
                         .padding(.vertical, DeviceWord.isMac ? 0 : dp(6))   // [macpass-settings2] ValueRow has the Mac form's row height
                         .accessibilityIdentifier("profiles.detail.model")
                         .disabled(model.modelChange.switching != nil)
-                    // Tester 2026-10-30: this profile's own, not only the default's under Settings › Model.
-                    link("Context Window", id: "profiles.detail.context-window") { model.openContextWindow(row, from: state.host) }   // [context-window]
-                        .profileRowPadding()
-                    link("Fallback Models", id: "profiles.detail.fallbacks") { model.openFallbacks(row, from: state.host) }
-                        .profileRowPadding()
-                    link("Auxiliary Models", id: "profiles.detail.auxiliary") { model.openAuxiliary(row, from: state.host) }
-                        .profileRowPadding()
-                    link("Subagents", id: "profiles.detail.subagents") { model.openSubagents(row, from: state.host) }
-                        .profileRowPadding()
+                    if !model.isOpenClaw {
+                        // Tester 2026-10-30: this profile's own, not only the default's under Settings › Model.
+                        link("Context Window", id: "profiles.detail.context-window") { model.openContextWindow(row, from: state.host) }   // [context-window]
+                            .profileRowPadding()
+                        link("Fallback Models", id: "profiles.detail.fallbacks") { model.openFallbacks(row, from: state.host) }
+                            .profileRowPadding()
+                        link("Auxiliary Models", id: "profiles.detail.auxiliary") { model.openAuxiliary(row, from: state.host) }
+                            .profileRowPadding()
+                        link("Subagents", id: "profiles.detail.subagents") { model.openSubagents(row, from: state.host) }
+                            .profileRowPadding()
+                    }
                 } else if let name = model.modelName(row) {
                     fact("Default Model", name, id: "model")
                 }
                 if let provider = row.provider { fact("Provider", provider, id: "provider") }
-                fact("Skills Installed", String(row.skillCount), id: "skills")
+                if !model.isOpenClaw || row.hasSkillCount { fact("Skills Installed", String(row.skillCount), id: "skills") }
                 if let path = row.path { folder(path) }
             } footer: { HQSectionFooter {
                 // [model-scope] Owner 2026-11-03: whose models these rows change, as Bot Info › Brain says.
@@ -249,6 +267,13 @@ struct ProfileDetailView: View {
             } }
             Section {
                 link("Instructions", id: "profiles.detail.soul") { model.openSoul(row, from: state.host) }
+                if model.isOpenClaw {
+                    link("Agent Files & Workspace", id: "profiles.detail.openclaw-files") { model.openOpenClawAgentFiles(row, from: state.host) }
+                    link("Skills & Tools", id: "profiles.detail.openclaw-skills") { model.openOpenClawSkills(row, from: state.host) }
+                    link("Dreaming", id: "profiles.detail.openclaw-dreaming") { model.openOpenClawDreaming(row, from: state.host) }
+                    link("Memory & Wiki", id: "profiles.detail.openclaw-memory") { model.openOpenClawMemory(row, from: state.host) }
+                    link("Memory Import", id: "profiles.detail.openclaw-memory-import") { model.openOpenClawMemoryImport(row, from: state.host) }
+                }
             } footer: { HQSectionFooter {
                 Text(BotInfoWords.instructionsFooter(botName: model.title(row)))
             } }
@@ -363,7 +388,7 @@ struct ProfileDetailView: View {
         VStack(alignment: .leading, spacing: dp(4)) {
             Text("Folder").foregroundStyle(Color.hqLabel)
             Text(path)
-                .font(Font.hq(.footnote).monospaced())
+                .font(Font.hqMono(.footnote))
                 .foregroundStyle(Color.hqLabel2)
                 .lineLimit(4)
                 .truncationMode(.middle)

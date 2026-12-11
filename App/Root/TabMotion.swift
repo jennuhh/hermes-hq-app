@@ -296,6 +296,24 @@ enum TabMotion {
         case "bag", "bag.fill": return .bag   // [marketplace-row]
         case "app.connected.to.app.below.fill": return .bag   // [composio-row] Composio: lifts and swings as the bag does
         case "key", "key.fill": return .bag   // [passwords-page] Passwords had no motion as a tab (TabMotionTests failed on main)
+        case "slider.horizontal.3",
+             "checkmark.shield", "checkmark.shield.fill",
+             "waveform",
+             "cpu", "cpu.fill",
+             "globe", "globe.fill",
+             "puzzlepiece.extension", "puzzlepiece.extension.fill",
+             "brain.head.profile", "brain.head.profile.fill",
+             "server.rack",
+             "wand.and.stars",
+             "text.bubble", "text.bubble.fill",
+             "person.crop.square", "person.crop.square.fill",
+             "ant", "ant.fill",
+             "rectangle.split.3x1", "rectangle.split.3x1.fill",
+             "moon.stars", "moon.stars.fill",
+             "hammer", "hammer.fill",
+             "waveform.path.ecg",
+             "flask", "flask.fill":
+            return .bag   // OpenClaw tab pages lift and swing as the bag does
         case "chart.bar", "chart.bar.fill": return .bars   // Usage, a Tool on the Mac (owner 2026-11-07)
         default: return nil
         }

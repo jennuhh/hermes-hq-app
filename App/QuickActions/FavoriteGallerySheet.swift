@@ -293,7 +293,7 @@ private struct FavoriteGalleryView: View {
                                         QuickTileIcon(symbol: item.symbol, color: item.color, side: HQFont.scaled(30))
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(item.title)
-                                                .font(Font.hq(.body).weight(.medium))
+                                                .font(Font.hq(.body, weight: .medium))
                                                 .foregroundStyle(Color.hqLabel)
                                                 .lineLimit(1)
                                             Text(item.detail)
@@ -303,7 +303,7 @@ private struct FavoriteGalleryView: View {
                                         }
                                         Spacer(minLength: 4)
                                         Image(systemName: "chevron.right")
-                                            .font(Font.hq(.caption).weight(.semibold))
+                                            .font(Font.hq(.caption, weight: .semibold))
                                             .foregroundStyle(Color.hqLabel3)
                                     }
                                     .padding(.horizontal, dp(14))
@@ -355,15 +355,15 @@ private struct FavoriteGalleryView: View {
             HStack(spacing: dp(14)) {
                 ZStack {
                     RoundedRectangle(cornerRadius: dp(14), style: .continuous)
-                        .fill(Color.hqTint.gradient)
+                        .fill(Color.hqTintFill.gradient)
                         .frame(width: HQFont.scaled(46), height: HQFont.scaled(46))
                     Image(systemName: "sparkles")
-                        .font(Font.hq(.title3).weight(.semibold))
-                        .foregroundStyle(Color.hqOnTint)
+                        .font(Font.hq(.title3, weight: .semibold))
+                        .foregroundStyle(Color.hqOnTintFill)
                 }
                 VStack(alignment: .leading, spacing: dp(4)) {
                     Text("Build a Custom Tile")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     Text("Describe a tracker, PR list, or live chart and Hermes builds it right here.")
                         .font(Font.hq(.caption))
@@ -372,11 +372,11 @@ private struct FavoriteGalleryView: View {
                 }
                 Spacer(minLength: 4)
                 Text("Create")
-                    .font(Font.hq(.caption).weight(.semibold))
-                    .foregroundStyle(Color.hqOnTint)
+                    .font(Font.hq(.caption, weight: .semibold))
+                    .foregroundStyle(Color.hqOnTintFill)
                     .padding(.horizontal, dp(12))
                     .padding(.vertical, dp(6))
-                    .background(Capsule().fill(Color.hqTint))
+                    .background(Capsule().fill(Color.hqTintFill))
             }
             .padding(dp(14))
             .background(
@@ -415,7 +415,7 @@ private struct FavoriteGalleryView: View {
             HStack(spacing: dp(6)) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(spec.title)
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1)
                     Text(spec.subtitle)
@@ -510,7 +510,7 @@ private struct FavoriteGalleryView: View {
                     .frame(width: dp(132), height: dp(102))
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text(preset.title)
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(1)
                     Text(preset.subtitle)
@@ -544,7 +544,7 @@ private struct FavoriteGalleryView: View {
                         .overlay(Image(systemName: "chart.xyaxis.line").foregroundStyle(Color.hqTint))
                 }
                 Text(choice.title)
-                    .font(Font.hq(.caption).weight(.semibold))
+                    .font(Font.hq(.caption, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
                     .frame(width: dp(120), alignment: .leading)

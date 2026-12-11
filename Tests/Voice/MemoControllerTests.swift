@@ -175,6 +175,10 @@ struct MemoControllerTests {
 
     @Test func fixtureRecorderContinuesInBackgroundOnlyWhenAllowed() async throws {
         try #require(UIApplication.shared.applicationState == .active, "the test host must be in front for the recorder to start")
+        defer {
+            NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+            NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        }
         let recorder = MemoRecorder()
         recorder.fixture = MemoRecorder.Fixture(permission: "granted")
         recorder.accountKey = MemoPaths.accountKey("recorder-bg-test")

@@ -282,7 +282,7 @@ public static class BriefsFeature
         var divider = (SystemTurnsDividerPart)part;
         var grid = new Grid
         {
-            MaxWidth = 900,
+            MaxWidth = Hermes.Core.Settings.ChatVisualTokens.Column,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Margin = new Thickness(16, 10, 16, 10),
             ColumnSpacing = 10,
@@ -328,13 +328,12 @@ public static class BriefsFeature
         grid.Children.Add(rightLine);
         return grid;
     }
-
     private static UIElement RenderArchiveDivider(ChatPart part, ChatMessage message)
     {
         var archive = (ArchiveDividerPart)part;
         var grid = new Grid
         {
-            MaxWidth = 900,
+            MaxWidth = Hermes.Core.Settings.ChatVisualTokens.Column,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Margin = new Thickness(16, 10, 16, 10),
             ColumnSpacing = 10,

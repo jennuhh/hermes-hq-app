@@ -669,13 +669,13 @@ struct KanbanTaskView: View {
                                 ZStack {
                                     iconBox.fill(Color.hqTint.opacity(0.12))
                                     Image(systemName: Self.fileSymbol(attachment.filename))
-                                        .font(panel ? Font.hq(.caption).weight(.medium) : Font.hq(.subheadline).weight(.medium))
+                                        .font(panel ? Font.hq(.caption, weight: .medium) : Font.hq(.subheadline, weight: .medium))
                                         .foregroundStyle(Color.hqTint)
                                 }
                                 .frame(width: panel ? dp(24) : dp(28), height: panel ? dp(24) : dp(28))
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(attachment.filename)
-                                        .font(panel ? Font.inspectorText.weight(.medium) : Font.hq(.body).weight(.medium))
+                                        .font(panel ? Font.hqWeighted(InspectorLook.textFont, .medium) : Font.hq(.body, weight: .medium))
                                         .foregroundStyle(Color.hqLabel)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
@@ -708,7 +708,7 @@ struct KanbanTaskView: View {
                 } label: {
                     Label {
                         Text(model.estimate ?? (model.busy.contains("estimate") ? "Estimating…" : "Estimate Effort"))
-                            .font(panel ? Font.inspectorText.weight(.medium) : Font.hq(.body))
+                            .font(panel ? Font.hqWeighted(InspectorLook.textFont, .medium) : Font.hq(.body))
                             .foregroundStyle(model.estimate == nil ? Color.hqTintText : Color.hqLabel)
                     } icon: {
                         if model.busy.contains("estimate") {
@@ -792,7 +792,7 @@ struct KanbanTaskView: View {
                     .padding(.bottom, panel ? dp(8) : dp(6))
             }
             Text(task.title.isEmpty ? task.id : task.title)
-                .font(panel ? Font.hq(.title3).weight(.semibold) : Font.hqSystem(.title2, design: .default, weight: .bold))
+                .font(panel ? Font.hq(.title3, weight: .semibold) : Font.hqSystem(.title2, design: .default, weight: .bold))
                 .foregroundStyle(Color.hqLabel)
                 .lineSpacing(1.5)
                 .fixedSize(horizontal: false, vertical: true)
@@ -887,11 +887,11 @@ struct KanbanTaskView: View {
             // A Mac push button, the default one: as wide as its words, at the panel's leading edge.
             Button { model.move(quick.to) } label: {
                 Text(model.busy.contains("move") ? "Moving…" : quick.label)
-                    .font(Font.hq(.subheadline).weight(.semibold))
-                    .foregroundStyle(Color.hqOnTint)   // [paper-ink]
+                    .font(Font.hq(.subheadline, weight: .semibold))
+                    .foregroundStyle(Color.hqOnTintFill)   // [paper-ink]
                     .padding(.horizontal, dp(14))
                     .frame(minHeight: MacForm.controlHeight)
-                    .background(RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : MacPush.radius, style: .continuous).fill(Color.hqTint))
+                    .background(RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : MacPush.radius, style: .continuous).fill(Color.hqTintFill))
                     .contentShape(Rectangle())
             }
             .buttonStyle(HQPressStyle.popUp)
@@ -909,7 +909,7 @@ struct KanbanTaskView: View {
             model.move(quick.to)
         } label: {
             Text(model.busy.contains("move") ? "Moving…" : quick.label)
-                .font(Font.hq(.body).weight(.semibold))
+                .font(Font.hq(.body, weight: .semibold))
                 .frame(maxWidth: .infinity, minHeight: dp(44))
         }
         .hqProminentButtonStyle()
@@ -926,7 +926,7 @@ struct KanbanTaskView: View {
                 if let who = task.assignee { HeadImage(raw: model.head(who), profile: who, size: panel ? 36 : 40) }
                 VStack(alignment: .leading, spacing: dp(4)) {
                     Text(task.assignee.map { "\(model.botName($0)) is working on it" } ?? "A bot is working on it")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     TimelineView(.everyMinute) { context in
                         let running = KanbanModel.runningFor(task.currentRunStartedAt ?? task.startedAt, now: context.date)
@@ -935,7 +935,7 @@ struct KanbanTaskView: View {
                                 .fill(Color.hqGreen)
                                 .frame(width: dp(6), height: dp(6))
                             Text(running.isEmpty ? "Started just now" : "\(running) so far")
-                                .font(Font.hq(.footnote).weight(.medium))
+                                .font(Font.hq(.footnote, weight: .medium))
                                 .monospacedDigit()
                                 .foregroundStyle(Color.hqGreen)
                         }
@@ -947,7 +947,7 @@ struct KanbanTaskView: View {
             if let summary = Self.latestUpdate(task) {
                 SettingsHairline()   // [Mac AAA 2026-11-16] whole pixels on the Mac; the iPhone keeps its Divider
                 VStack(alignment: .leading, spacing: dp(4)) {
-                    Text("Latest Update").font(Font.hq(.footnote).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+                    Text("Latest Update").font(Font.hq(.footnote, weight: .semibold)).foregroundStyle(Color.hqLabel2)
                     FoldedMarkdown(text: summary, lines: 6)
                 }
             }
@@ -964,12 +964,12 @@ struct KanbanTaskView: View {
         HStack(spacing: dp(12)) {
             Image(systemName: "checkmark.circle.fill").font(Font.hq(.title2)).foregroundStyle(Color.hqGreen)
             VStack(alignment: .leading, spacing: dp(2)) {
-                Text("Finished").font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                Text("Finished").font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                 Text(Self.when(done)).font(Font.hq(.footnote)).monospacedDigit().foregroundStyle(Color.hqLabel2)
             }
             Spacer(minLength: 8)
             Button { model.move(quick.to) } label: {
-                Text(model.busy.contains("move") ? "Moving…" : quick.label).font(Font.hq(.subheadline).weight(.semibold))
+                Text(model.busy.contains("move") ? "Moving…" : quick.label).font(Font.hq(.subheadline, weight: .semibold))
             }
             .hqRowActionButtonStyle()
             .disabled(model.busy.contains("move"))
@@ -1026,9 +1026,9 @@ struct KanbanTaskView: View {
             HStack(spacing: dp(6)) {
                 value()
                 if busy { ProgressView().controlSize(.mini) }
-                else { Image(systemName: "chevron.down").font(Font.hq(.caption2).weight(.bold)).foregroundStyle(Color.hqLabel2) }
+                else { Image(systemName: "chevron.down").font(Font.hq(.caption2, weight: .bold)).foregroundStyle(Color.hqLabel2) }
             }
-            .font(Font.hq(.subheadline).weight(.semibold))
+            .font(Font.hq(.subheadline, weight: .semibold))
             .foregroundStyle(Color.hqLabel)
             .lineLimit(1)
             .padding(.horizontal, dp(12))
@@ -1051,12 +1051,12 @@ struct KanbanTaskView: View {
                 Text(label).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                 Spacer(minLength: 4)
                 if busy { ProgressView().controlSize(.mini) }
-                else { Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption2).weight(.semibold)).foregroundStyle(Color.hqLabel3) }
+                else { Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption2, weight: .semibold)).foregroundStyle(Color.hqLabel3) }
             }
             // One height for every value, so a tile with a bot's face and one with words are the same size.
             HStack(spacing: dp(8)) { value() }
                 .frame(minHeight: dp(24))
-                .font(Font.hq(.body).weight(.semibold))
+                .font(Font.hq(.body, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(1)
         }
@@ -1219,8 +1219,8 @@ struct KanbanTaskView: View {
             // area is 44 pt tall even where the capsule is 32. Tinted with the status's own colour, as on the board.
             HStack(spacing: dp(6)) {
                 Circle().fill(tone).frame(width: statusDot, height: statusDot)
-                Text(KanbanModel.label(task.status)).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
-                Image(systemName: "chevron.down").font(Font.hq(.caption2).weight(.bold)).foregroundStyle(Color.hqLabel2)
+                Text(KanbanModel.label(task.status)).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
+                Image(systemName: "chevron.down").font(Font.hq(.caption2, weight: .bold)).foregroundStyle(Color.hqLabel2)
             }
             .padding(.horizontal, panel ? dp(10) : dp(12))
             .padding(.vertical, panel ? dp(4) : dp(6))
@@ -1254,13 +1254,13 @@ struct KanbanTaskView: View {
                 HStack(spacing: dp(10)) {
                     Circle().fill(tone).frame(width: statusDot, height: statusDot)
                     Text(detail.linkTitles[id] ?? linked?.title ?? id)
-                        .font(panel ? Font.inspectorText.weight(.medium) : Font.hq(.body))
+                        .font(panel ? Font.hqWeighted(InspectorLook.textFont, .medium) : Font.hq(.body))
                         .foregroundStyle(Color.hqLabel)
                         .lineLimit(2)
                     Spacer(minLength: 8)
                     if let linked {
                         Text(KanbanModel.label(linked.status))
-                            .font(Font.hq(.caption).weight(.medium))
+                            .font(Font.hq(.caption, weight: .medium))
                             .foregroundStyle(tone)
                             .padding(.horizontal, dp(8))
                             .padding(.vertical, dp(2))
@@ -1327,7 +1327,7 @@ struct KanbanTaskView: View {
                         .foregroundStyle(Color.hqLabel2)
                     Button("Save") { model.saveBody() }
                         .textCase(nil)
-                        .fontWeight(.semibold)
+                        .hqWeight(.semibold)
                         .foregroundStyle(Color.hqTintText)
                         .disabled(model.busy.contains("body"))
                         .keyboardShortcut(.return, modifiers: .command)   // ⌘Return saves the description, as in New Job
@@ -1350,7 +1350,7 @@ struct KanbanTaskView: View {
                                                         line: KanbanModel.eventText(kind: event.kind, payload: event.payload), botName: model.botName)
                     HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                         Image(systemName: Self.eventSymbol(event.kind))
-                            .font(Font.hq(.footnote).weight(.medium))
+                            .font(Font.hq(.footnote, weight: .medium))
                             .foregroundStyle(Self.eventTone(event.kind))
                             .frame(width: dp(20))
                         VStack(alignment: .leading, spacing: dp(2)) {
@@ -1381,7 +1381,7 @@ struct KanbanTaskView: View {
                             .frame(width: dp(20))
                         VStack(alignment: .leading, spacing: dp(2)) {
                             Text(outcome.replacingOccurrences(of: "_", with: " ").capitalized + (run.profile.map { " · \(model.botName($0))" } ?? ""))
-                                .fontWeight(.medium)
+                                .hqWeight(.medium)
                                 .foregroundStyle(failed ? Color.hqRed : Color.hqLabel)
                             if let note = run.error ?? run.summary {
                                 Text(note).font(Font.hq(.footnote)).foregroundStyle(run.error != nil ? Color.hqRed : Color.hqLabel2)
@@ -1478,7 +1478,7 @@ struct KanbanTaskView: View {
                 VStack(alignment: .leading, spacing: dp(4)) {
                     HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                         Text(comment.author == "desktop" ? "You" : model.botName(comment.author))
-                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .font(Font.hq(.subheadline, weight: .semibold))
                             .foregroundStyle(Color.hqLabel)
                         Text(KanbanModel.ago(comment.createdAt))
                             .font(Font.hq(.footnote))
@@ -1554,7 +1554,7 @@ struct KanbanTaskView: View {
                 let requeueShape = HQPill(desktop: Theme.isDesktop)
                 Button { model.sendComment(requeue: true) } label: {
                     Label("Post and Start Over", systemImage: "arrow.counterclockwise")
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .foregroundStyle(Color.hqTintText)
                         .padding(.horizontal, dp(12))
                         .padding(.vertical, dp(6))
@@ -1624,7 +1624,7 @@ private struct PanelPopUpFace<Leading: View>: View {
                     .truncationMode(.middle)
             }
             Image(systemName: "chevron.up.chevron.down")
-                .font(Font.hq(.caption2).weight(.semibold))
+                .font(Font.hq(.caption2, weight: .semibold))
                 .foregroundStyle(enabled ? Color.hqLabel2 : MacField.dimmed)
                 .fixedSize()
                 .accessibilityHidden(true)
@@ -1814,7 +1814,7 @@ private struct TaskCallout: View {
             HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 Image(systemName: severity == "error" ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
                     .foregroundStyle(tone)
-                Text(title).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(tone)
+                Text(title).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(tone)
             }
             if !detail.isEmpty {
                 VStack(alignment: .leading, spacing: dp(4)) {
@@ -1823,7 +1823,7 @@ private struct TaskCallout: View {
                         .lineSpacing(1.5)
                     if long {
                         Button(open ? "Show Less" : "Show More") { Haptics.play(.selection); open.toggle() }
-                            .font(Font.hq(.footnote).weight(.semibold)).tint(tone).buttonStyle(.borderless)
+                            .font(Font.hq(.footnote, weight: .semibold)).tint(tone).buttonStyle(.borderless)
                     }
                 }
             }
@@ -1834,11 +1834,11 @@ private struct TaskCallout: View {
                         if panel {
                             Button { model.move(primary.to) } label: {
                                 Text(model.busy.contains("move") ? "Moving…" : primary.label)
-                                    .font(Font.hq(.subheadline).weight(.semibold))
-                                    .foregroundStyle(Color.hqOnTint)
+                                    .font(Font.hq(.subheadline, weight: .semibold))
+                                    .foregroundStyle(Color.hqOnTintFill)
                                     .padding(.horizontal, dp(14))
                                     .frame(minHeight: MacForm.controlHeight)
-                                    .background(RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : MacPush.radius, style: .continuous).fill(Color.hqTint))
+                                    .background(RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : MacPush.radius, style: .continuous).fill(Color.hqTintFill))
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(HQPressStyle.popUp)
@@ -1848,7 +1848,7 @@ private struct TaskCallout: View {
                         } else {
                             Button { model.move(primary.to) } label: {
                                 Text(model.busy.contains("move") ? "Moving…" : primary.label)
-                                    .font(Font.hq(.subheadline).weight(.semibold))
+                                    .font(Font.hq(.subheadline, weight: .semibold))
                                     .frame(maxWidth: actions.isEmpty ? .infinity : nil, minHeight: dp(30))
                                     .padding(.horizontal, actions.isEmpty ? 0 : dp(6))
                             }
@@ -1870,7 +1870,7 @@ private struct TaskCallout: View {
                             if action.kind == "cli_hint", let command = action.command {
                                 Label { VStack(alignment: .leading) { Text(action.label); Text("Copies \(command)").font(Font.hq(.caption)) } } icon: { Image(systemName: "doc.on.doc") }
                             } else {
-                                Text(action.label).font(Font.hq(.subheadline).weight(.semibold)).frame(minHeight: panel ? dp(24) : dp(30))
+                                Text(action.label).font(Font.hq(.subheadline, weight: .semibold)).frame(minHeight: panel ? dp(24) : dp(30))
                             }
                         }
                         .hqBorderedButtonStyle()
@@ -1903,7 +1903,7 @@ struct FoldedMarkdown: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             if open || AttributedTextView.exceeds(attributed, lines: lines, width: width) {
                 Button(open ? "Show Less" : "Show More") { Haptics.play(.selection); HQMotion.withAnimation(.snappy) { open.toggle() } }
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .buttonStyle(.borderless)
             }
         }

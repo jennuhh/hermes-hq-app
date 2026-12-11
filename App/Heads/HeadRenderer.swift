@@ -136,9 +136,41 @@ nonisolated enum HeadRenderer {
         ctx.scaleBy(x: 1, y: -1)
         ctx.setShouldAntialias(true)
         ctx.interpolationQuality = .high
+        #if targetEnvironment(macCatalyst)
+        if let snap = macEdgeSnap(layout, pixels: CGFloat(pixels), scale: scale, side: side) { ctx.concatenate(snap) }
+        #endif
         draw(layout, in: ctx, side: CGFloat(pixels), parts: parts)
         return ctx.makeImage()
     }
+
+    #if targetEnvironment(macCatalyst)
+    /// [mac-polish-1209] A small Shapes head on the Mac (< 64 pt, no board): the shape's outer box sat about half a
+    /// point inside its square (a 26 pt row face drew 18.5 to 43.5 pt), so on a 1x screen its straight sides fell
+    /// between two pixel columns and drew a half-strength rim. This stretches the drawing by at most half a screen pixel
+    /// each side so the box's four edges land on whole screen pixels (`MacIdiom.backing`, 1 at 1x). Vector drawing,
+    /// not a resampled picture, so nothing blurs. Body and eyes get the same map, so the eyes stay in place on it.
+    /// `pixels`: the bitmap's side; `scale`: its pixels per point.
+    private static func macEdgeSnap(_ layout: ShapeHeadLayout, pixels: CGFloat, scale: CGFloat, side: CGFloat) -> CGAffineTransform? {
+        guard MacIdiom.on, side < 64, layout.board == nil, !layout.outline.isEmpty else { return nil }
+        var box = outlinePath(layout.outline).boundingBoxOfPath
+        if layout.rim != nil { box = box.insetBy(dx: -7, dy: -7) }   // half the 14-unit rim stroke
+        if let p = layout.placement {
+            box = box.applying(CGAffineTransform(a: p.k, b: 0, c: 0, d: p.k, tx: p.tx, ty: p.ty))
+        }
+        let unit = pixels / 1024
+        let grid = max(1, scale / MacIdiom.backing)   // bitmap pixels per screen pixel
+        func axis(_ lo: CGFloat, _ hi: CGFloat) -> (k: CGFloat, t: CGFloat)? {
+            let a = lo * unit, b = hi * unit
+            guard b - a > grid * 4 else { return nil }
+            let a2 = (a / grid).rounded() * grid, b2 = (b / grid).rounded() * grid
+            let k = (b2 - a2) / (b - a)
+            return (k, a2 - a * k)
+        }
+        guard let x = axis(box.minX, box.maxX), let y = axis(box.minY, box.maxY),
+              abs(x.k - 1) > 0.0005 || abs(y.k - 1) > 0.0005 || abs(x.t) > 0.01 || abs(y.t) > 0.01 else { return nil }
+        return CGAffineTransform(a: x.k, b: 0, c: 0, d: y.k, tx: x.t, ty: y.t)
+    }
+    #endif
 }
 
 nonisolated extension HeadRenderer {

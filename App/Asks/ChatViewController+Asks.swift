@@ -41,12 +41,6 @@ import UIKit
         texts[scope + "|" + AskRowsInput.editKey(rowId, index)] = (words?.isEmpty == false && words != AskCards.reply(ask, index: index)) ? words : nil
     }
 
-    /// [asks v2] Forget an answered card's picks and edits.
-    func forget(scope: String, rowId: String, ask: AskCards.Ask) {
-        picks[scope + "|" + rowId] = nil
-        for i in ask.choices.indices { texts[scope + "|" + AskRowsInput.editKey(rowId, i)] = nil }
-    }
-
     func setEditing(_ rowId: String?, scope: String) { editing = rowId.map { scope + "|" + $0 } }
 
     func activeRowId(in scope: String) -> String? {
@@ -72,8 +66,9 @@ extension ChatViewController {
         guard now != askAnswersShown else { return [] }
         let changed = Set(now.keys).union(askAnswersShown.keys).filter { now[$0] != askAnswersShown[$0] }
         askAnswersShown = now
-        // Auto-dismiss an open composer strip if its ask was just answered from another device/queue.
-        if let activeRow = AskAnswering.shared.activeRowId(in: scope), now[activeRow] != nil {
+        // Auto-dismiss an open composer strip if its ask was just answered from another device/queue; any other change
+        // leaves it (and what you're typing) alone.
+        if let activeRow = AskAnswering.shared.activeRowId(in: scope), changed.contains(activeRow), now[activeRow] != nil {
             (composer.editBanner as? ComposerEditBanner)?.onCancel?()
         }
         return messages.filter { m in
@@ -90,8 +85,16 @@ extension ChatViewController {
         toggleExpandedKey(key, forRowId: rowId)
     }
 
+    /// [asks] A tap on a card whose own strip ("Answering: …" or "Editing Reply") is open closes the strip first, as
+    /// opening one on another card does; the choices never sit there looking live but deaf.
+    private func closeOwnAskStrip(_ card: AskCardRow) {
+        guard AskAnswering.shared.activeRowId(in: scope) == card.rowId else { return }
+        (composer.editBanner as? ComposerEditBanner)?.onCancel?()
+    }
+
     func askCard(_ card: AskCardRow, chose index: Int) {
         guard card.answerable else { return }
+        closeOwnAskStrip(card)
         // [asks v2] A choice with a ready reply toggles its inline accordion preview (nothing sent yet).
         if AskCards.reply(card.ask, index: index) != nil {
             let next: Int? = card.picked == index ? nil : index
@@ -115,10 +118,16 @@ extension ChatViewController {
         switch button {
         case .send:
             guard let text = AskCards.sendMessage(card.ask, index: index, reply: reply) else { return }
+            closeOwnAskStrip(card)   // an unsaved edit in the field is let go; the card's words are what you saw
             AppLog.trace("asks", "ask \(AppLog.tag(card.ask.id)) choice \(index + 1) send\(card.edited ? " edited" : "") \(logTag)")
             Haptics.play(.selection)
             answerAsk(card, text)
         case .edit:
+            // Already in the field: keep what you've changed there.
+            if AskAnswering.shared.editing == scope + "|" + card.rowId {
+                focusComposer()
+                return
+            }
             beginAskReplyEdit(card, index: index, reply: reply)
         case .skip:
             break
@@ -155,6 +164,12 @@ extension ChatViewController {
             Haptics.play(.selection)
             save(text)
         }
+        // Leaving the chat mid-edit keeps your words on the card, as a draft's edit does; a blank field changes nothing.
+        banner.onLeave = { [weak self] in
+            guard let self else { return }
+            let text = ComposerKeyboard.sendText(self.composer.text)
+            if text.isEmpty { close(self) } else { save(text) }
+        }
         composer.editBanner = banner
         composer.editingQueued = true
         composer.text = reply
@@ -176,6 +191,11 @@ extension ChatViewController {
     /// "Something else…": clears any open v2 pick and opens a strip over the message field.
     func askCardOther(_ card: AskCardRow) {
         guard card.answerable else { return }
+        // Its own strip already open: keep what you've typed there.
+        if AskAnswering.shared.current == scope + "|" + card.rowId {
+            focusComposer()
+            return
+        }
         (composer.editBanner as? ComposerEditBanner)?.onCancel?()
         if card.picked != nil {
             AskAnswering.shared.pick(nil, scope: scope, rowId: card.rowId)
@@ -215,15 +235,15 @@ extension ChatViewController {
     /// Your answer goes into the chat as a message of yours; keeps scroll position calm when answering an inline card
     /// above the fold (so multi-ask streams or expanded stale folds never yank the reader away).
     private func answerAsk(_ card: AskCardRow, _ text: String) {
-        let live = AskCards.answersByRow(session.messages, queued: askQueuedTexts)
-        if let existing = live[card.rowId], existing.delivery != .failed {
+        // Any answer already there (an unconfirmed one too: it may have gone) stops a second send; the bubble's own
+        // Check and retry are the way to resend it.
+        if AskCards.answersByRow(session.messages, queued: askQueuedTexts)[card.rowId] != nil {
             rebuildMessage(card.messageId)
             return
         }
-        let shouldHold = !isScrolledToBottom
-        if shouldHold { holdRowIfNeeded(card.rowId) }
-        sendFromCard(text, display: text, scrollToBottom: !shouldHold)
-        AskAnswering.shared.forget(scope: scope, rowId: card.rowId, ask: card.ask)
+        // Picks and edits stay: if the send doesn't happen or the queued answer is taken back, the card comes back as
+        // you left it (an answered card never reads them).
+        sendFromCard(text, display: text, holding: card.rowId)
         rebuildMessage(card.messageId)
     }
 

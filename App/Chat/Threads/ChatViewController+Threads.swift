@@ -9,6 +9,8 @@ import UIKit
     /// Starts one with `text` (and optional voice `memo`) as its first message, hung under `anchor`; its key, nil when it could not start.
     @discardableResult func start(text: String, under anchor: ChatMessage?) -> String?
     @discardableResult func start(text: String, memo: MemoFile?, under anchor: ChatMessage?) -> String?
+    /// Rich queued sends keep their queue row until the first prompt has been accepted.
+    func startQueued(_ item: QueuedMessage, under anchor: ChatMessage?) async -> Bool
     /// Opens the thread's own chat (pushed on the iPhone, beside the chat on the Mac).
     func open(_ key: String, from screen: ChatViewController)
     /// A thread changed (a reply arrived, it got its title, one was started on another device).
@@ -21,14 +23,18 @@ import UIKit
     func busyRoutingBanner() -> ThreadBusyBanner?
     /// §9: user tapped "Wait in Main" on the proactive busy-thread strip.
     func optOutBusyRouting()
+    /// Removes only a failed, never-created thread and returns its unsent words.
+    func removeFailed(_ key: String) -> String?
 }
 
 extension ChatThreadsHost {
     @discardableResult func start(text: String, memo: MemoFile?, under anchor: ChatMessage?) -> String? {
         start(text: text, under: anchor)
     }
+    func startQueued(_ item: QueuedMessage, under anchor: ChatMessage?) async -> Bool { false }
     func busyRoutingBanner() -> ThreadBusyBanner? { nil }
     func optOutBusyRouting() {}
+    func removeFailed(_ key: String) -> String? { nil }
 }
 
 /// Where a thread was last drawn: under which message, open or folded.
@@ -156,6 +162,18 @@ extension ChatViewController {
         host.start(text: text, under: anchor)
     }
 
+    /// Keep the main reply running; remove the queued item only after the thread accepts it.
+    func sendQueuedInThread(_ id: String) async {
+        guard let host = threadsHost, let queue = session as? LiveChatSession else { return }
+        menus?.closeModelPanel()
+        let anchor = ThreadRules.composerAnchor(in: session.messages, running: session.isRunning)
+        followNewestEnd()
+        let moved = await queue.moveQueuedToThread(id) { item in
+            await host.startQueued(item, under: anchor)
+        }
+        if !moved { showNotice("Couldn’t start a thread. Your message is still queued.") }
+    }
+
     // MARK: Reply in Thread
 
     /// A message a thread can hang under: yours or the bot's, with words, in a chat that has threads.
@@ -170,6 +188,7 @@ extension ChatViewController {
         guard let message = session.messages.last(where: { $0.id == messageId }), canThread(under: message) else { return }
         if sendOverride != nil { (composer.editBanner as? ComposerEditBanner)?.onCancel?() }
         replyQuote = nil
+        composer.replyBanner = nil
         let excerpt = ChatTranscript.readableText(ChatTranscript.blocks(message))
             .split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         let banner = ComposerEditBanner.threading(excerpt: excerpt)
@@ -210,6 +229,21 @@ extension ChatViewController {
     /// A thread's row was tapped (open or folded).
     func openThread(key: String) {
         threadsHost?.open(key, from: self)
+    }
+
+    func failedThreadMenu(key: String) -> UIMenu? {
+        guard let thread = threadsHost?.threads().first(where: { $0.id == key }),
+              thread.storedId == nil, thread.problem != nil else { return nil }
+        let remove = UIAction(title: "Remove", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+            guard let self, let text = self.threadsHost?.removeFailed(key) else { return }
+            // Never replace a newer draft: append the recovered words instead.
+            if !text.isEmpty, self.composer.text != text {
+                self.composer.text = self.composer.text.isEmpty ? text : self.composer.text + "\n\n" + text
+            }
+            self.focusComposer()
+        }
+        remove.accessibilityIdentifier = "thread.removeFailed"
+        return UIMenu(children: [remove])
     }
 
     func chatCellOpenThread(key: String) { openThread(key: key) }

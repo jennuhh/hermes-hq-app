@@ -175,10 +175,11 @@ internal sealed class PluginScreen(CapabilitiesModel model, PluginInfo plugin) :
         if (p.Key != null && !model.ReadOnly) first.Add(Kit.SwitchRow($"On for {model.BotName}", p.Enabled, on => model.SetPlugin(p, on), !model.PluginBusy.Contains(p.Name)));
         page.Children.Add(Kit.Section(null, first, p.HasDesktopHalf && !p.IsKanban ? "Part of this plugin shows only in Hermes on a computer." : null));
         if (_notice is { } n) page.Children.Add(Kit.Section(null, [Kit.Notice(n, Kit.Check)]));
-        if (!model.ReadOnly && (p.UpdateAvailable || p.CanUninstall))
+        var hasUpdate = PluginUpdateReminder.ShowsUpdate(_profile, p);
+        if (!model.ReadOnly && (hasUpdate || p.CanUninstall))
         {
             var rows = new List<UIElement>();
-            if (p.UpdateAvailable)
+            if (hasUpdate)
             {
                 var target = PluginUpdateFlow.DisplayUpdateVersion(p);
                 rows.Add(Kit.Row(_busy ? "Updating…" : $"Update to {target ?? "the Latest Version"}", click: _busy ? null : Update));

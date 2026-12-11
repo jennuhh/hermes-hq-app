@@ -58,7 +58,7 @@ struct DispatchMemoIntent: AppIntent {
     static let isDiscoverable = false
     static let title: LocalizedStringResource = "Send a Memo to Bot"
     // DECISION I11: intent metadata is extracted at build time and cannot read the display name.
-    static let description: IntentDescription? = IntentDescription("Opens the chat and starts a voice memo. You review or send it in Hermes HQ.")
+    static let description: IntentDescription? = IntentDescription("Opens the chat and starts a voice memo. You review or send it in HQ.")
     static let supportedModes: IntentModes = .foreground(.immediate)
 
     @Parameter(title: "Bot") var bot: DispatchBotEntity

@@ -14,19 +14,21 @@ extension TodoListColor {
     /// The colour as drawn: the system's own, so it follows light, dark and Increase Contrast. [theme review M11]
     /// Yellow, orange and green are deeper shades in light (the system's read at 1.5 to 2.2:1 on a white card, about
     /// 4.5:1 now), and the system's own in dark.
-    var ink: Color {
+    var uiInk: UIColor {
         switch self {
-        case .blue: return Color(uiColor: .systemBlue)
-        case .green: return Color(uiColor: Self.lightShade(0x248A3D, dark: .systemGreen))
-        case .orange: return Color(uiColor: Self.lightShade(0xB85400, dark: .systemOrange))
-        case .red: return Color(uiColor: .systemRed)
-        case .purple: return Color(uiColor: .systemPurple)
-        case .pink: return Color(uiColor: .systemPink)
-        case .teal: return Color(uiColor: .systemTeal)
-        case .yellow: return Color(uiColor: Self.lightShade(0x9A6700, dark: .systemYellow))
-        case .gray: return Color(uiColor: .systemGray)
+        case .blue: return .systemBlue
+        case .green: return Self.lightShade(0x248A3D, dark: .systemGreen)
+        case .orange: return Self.lightShade(0xB85400, dark: .systemOrange)
+        case .red: return .systemRed
+        case .purple: return .systemPurple
+        case .pink: return .systemPink
+        case .teal: return .systemTeal
+        case .yellow: return Self.lightShade(0x9A6700, dark: .systemYellow)
+        case .gray: return .systemGray
         }
     }
+
+    var ink: Color { Color(uiColor: uiInk) }
 
     private static func lightShade(_ light: UInt32, dark: UIColor) -> UIColor {
         UIColor { @Sendable traits in traits.userInterfaceStyle == .dark ? dark.resolvedColor(with: traits) : UIColor(hex: light) }
@@ -56,7 +58,7 @@ struct TaskListPillMark: View {
         let ink = picked ? Color.hqOnTint : (inColour ? (color?.ink ?? Color.hqLabel2) : Color.hqLabel2)
         if let icon = icon ?? (inColour ? nil : TodoListIcons.fallback) {
             Image(systemName: icon)
-                .font(Font.hq(Theme.isDesktop ? .caption : .footnote).weight(.medium))
+                .font(Font.hq(Theme.isDesktop ? .caption : .footnote, weight: .medium))
                 .foregroundStyle(ink)
                 .accessibilityHidden(true)
         } else {
@@ -93,7 +95,7 @@ struct TaskMoreRow: View {
     var body: some View {
         HStack(spacing: dp(4)) {
             Text(text)
-            Image(systemName: "chevron.right").font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2).weight(.semibold)).accessibilityHidden(true)
+            Image(systemName: "chevron.right").font(DeviceWord.isMac ? MacGlyph.closeFont(weight: .semibold) : Font.hq(.caption2, weight: .semibold)).accessibilityHidden(true)
         }
         .font(Font.hq(.footnote))
         .foregroundStyle(Color.hqTintText)
@@ -117,11 +119,7 @@ enum TaskCardButtons {
 /// A card's fill and crisp border on the Tasks & Goal pages (offer cards): always stands out from the page.
 struct TaskCardBackground: ViewModifier {
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : 14, style: .continuous)
-        content.background {
-            shape.fill(Color(uiColor: ChatPalette.promptCard))
-                .overlay { shape.strokeBorder(Color(uiColor: ChatPalette.promptEdge), lineWidth: HQShape.hairline) }
-        }
+        content.hqEditorialCard(.card, softOverBackdrop: true)
     }
 }
 
@@ -156,12 +154,12 @@ struct TaskOfferCard: View {
                         .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + HQFont.preferred(.subheadline).capHeight / 2 }
                 } else {
                     Image(systemName: "tray.and.arrow.down")
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .foregroundStyle(Color.hqTintText)
                         .accessibilityHidden(true)
                 }
                 Text(model.title)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
@@ -241,7 +239,7 @@ struct TaskCloseOfferCard: View {
         VStack(alignment: .leading, spacing: dp(10)) {
             HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                 Image(systemName: "checkmark.circle")
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
                     .foregroundStyle(TodoInk.color(.ready))
                     .accessibilityHidden(true)
                 Text(line)
@@ -431,9 +429,9 @@ struct TaskListEditView: View {
                 } label: {
                     Image(systemName: icon)
                         .font(.system(size: HQFont.scaled(16), weight: .medium))   // a11y-font-ok, scale-ok: an icon inside its tile; both follow UI Scale
-                        .foregroundStyle(picked ? Color.hqOnTint : Color.hqLabel)
+                        .foregroundStyle(picked ? Color.hqOnTintFill : Color.hqLabel)
                         .frame(width: HQFont.scaled(36), height: HQFont.scaled(36))
-                        .background(Circle().fill(picked ? (color?.ink ?? Color.hqTint) : Color.hqFill3))
+                        .background(Circle().fill(picked ? (color?.ink ?? Color.hqTintFill) : Color.hqFill3))
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)

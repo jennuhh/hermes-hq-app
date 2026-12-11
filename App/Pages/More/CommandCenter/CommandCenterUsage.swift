@@ -19,7 +19,10 @@ extension MorePages {
 @MainActor
 enum UsagePage {
     static func make(context: MorePages.Context) -> UIViewController {
-        let model = UsagePageModel(api: CommandCenterAPI(client: context.client))
+        let model = UsagePageModel(
+            api: CommandCenterAPI(client: context.client),
+            openClawExtra: context.account.isOpenClaw ? OpenClawUsageExtraModel(client: context.client, pinScope: context.account.id) : nil
+        )
         let page = MorePageController(title: CommandCenterNames.usage, identifier: "more-usage.page", UsagePageView(model: model))
         page.retained = [model]
         page.keyRefresh = { [weak model] in Task { await model?.read() } }   // [Mac UI check 2026-11-13] ⌘R, as a pull (the Mac has no pull)
@@ -37,6 +40,8 @@ final class UsagePageModel {
     }
 
     @ObservationIgnored let api: CommandCenterAPI
+    let openClawExtra: OpenClawUsageExtraModel?
+    var isOpenClaw: Bool { openClawExtra != nil }
 
     var days = 30 {
         didSet { if days != oldValue { PagesHaptics.selection(); Task { await read() } } }   // a pick (spec 1x §2.6)
@@ -50,8 +55,9 @@ final class UsagePageModel {
     @ObservationIgnored private var readSerial = 0
     @ObservationIgnored private var appeared = false
 
-    init(api: CommandCenterAPI) {
+    init(api: CommandCenterAPI, openClawExtra: OpenClawUsageExtraModel? = nil) {
         self.api = api
+        self.openClawExtra = openClawExtra
     }
 
     func appear() {
@@ -69,6 +75,9 @@ final class UsagePageModel {
         let serial = readSerial, asked = days
         busy = true
         defer { if serial == readSerial { busy = false } }
+        if let extra = openClawExtra {
+            Task { await extra.loadAll() }
+        }
         do {
             let report = try await api.usage(days: asked)
             guard serial == readSerial else { return }
@@ -110,6 +119,14 @@ struct UsagePageView: View {
                 MoreErrorState(title: "Couldn’t Load \(CommandCenterNames.usage)", reason: reason) { model.retry() }
             // [macpass r4 tools] Also with nothing used yet: picking a period with no usage swapped the whole page for the
             // phone's list (a centred "Period" menu row), so the range switch moved and changed kind under the pointer.
+            // [openclaw-look] An OpenClaw gateway's page is the web's Usage, laid out once for both looks (usage.html):
+            // the Reporting range card first, then the Daily Token Usage card. It takes the place of the Hermes list
+            // (Period, three tiles, Daily tokens, By model) and of the Mac dashboard, whose numbers it holds too.
+            case .ready where model.openClawExtra != nil:
+                if let extra = model.openClawExtra {
+                    OpenClawUsagePage(model: extra, staleNote: model.refreshFailed ? model.refreshFailedText : nil,
+                                      retry: { model.retry() }, refresh: { await model.read() })
+                }
             case .ready where DeviceWord.isMac && width >= UsageDashboard.wideAt && model.usage != nil:
                 if let usage = model.usage { UsageDashboard(model: model, usage: usage) }
             case .ready:
@@ -122,7 +139,7 @@ struct UsagePageView: View {
                     .accessibilityIdentifier("more-usage.list")
             }
         }
-        .background(Color.hqGroupedPage)
+        .background(model.isOpenClaw ? OCColor.page : Color.hqGroupedPage)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 }
@@ -202,7 +219,7 @@ struct UsageSections: View {
                             LabeledContent(row.id, value: UsageFormat.actions(row.count))
                         }
                     } header: { HQSectionLabel {
-                        Text("Top Skills")
+                        Text(model.isOpenClaw ? "Top Tools" : "Top Skills")
                     } }
                 }
             }
@@ -217,7 +234,7 @@ struct UsageSections: View {
         layout {
             ForEach(items, id: \.0) { title, value, key in
                 VStack(alignment: .leading, spacing: dp(4)) {
-                    Text(value).font(Font.hq(.title2).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                    Text(value).font(Font.hq(.title2, weight: .semibold)).foregroundStyle(Color.hqLabel)
                         .lineLimit(1).minimumScaleFactor(0.7).monospacedDigit()
                     Text(title).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
                 }

@@ -5,6 +5,7 @@ import Foundation
 nonisolated enum HelperStatusRows {
     struct Group {
         var requestID: String
+        var requestIndex: Int = 0
         var anchor: Int
         var span: ClosedRange<Int>
         var helpers: [SubagentProgress] = []
@@ -75,6 +76,8 @@ nonisolated enum HelperStatusRows {
         var groups: [Group] = []
         /// Every safely associated roster ID, including completed/failed helpers retained by the screen.
         var coveredLiveIDs: Set<String> = []
+        /// Message index of the latest conversation boundary (user request, job, bot delivery, or ownership break).
+        var latestBoundaryIndex: Int? = nil
         private var calls: [Int: Set<String>] = [:]
         private var reports: Set<Int> = []
 
@@ -95,6 +98,7 @@ nonisolated enum HelperStatusRows {
             for (index, message) in messages.enumerated() {
                 if isBoundary(message) {
                     // Deliveries and scheduled runs start their own work, never a continuation of your request.
+                    latestBoundaryIndex = index
                     request = message.role == .user && message.sender == nil && message.job == nil ? index : nil
                     groupIndex = nil
                     continue
@@ -108,6 +112,7 @@ nonisolated enum HelperStatusRows {
                         slots[s].requestEnd = message.timestamp
                         slots[s].hasEnd = true
                     }
+                    latestBoundaryIndex = index
                     request = nil
                     groupIndex = nil
                 }
@@ -126,7 +131,7 @@ nonisolated enum HelperStatusRows {
                     guard !base.isEmpty else { continue }
                     if groupIndex == nil {
                         groupIndex = groups.count
-                        groups.append(Group(requestID: messages[request].id, anchor: index, span: index...index))
+                        groups.append(Group(requestID: messages[request].id, requestIndex: request, anchor: index, span: index...index))
                     }
                     let g = groupIndex!
                     calls[index, default: []].insert(call.id)
@@ -259,6 +264,38 @@ nonisolated enum HelperStatusRows {
         }
 
         func group(requestID: String) -> Group? { groups.first { $0.requestID == requestID } }
+
+        /// Inline helper row IDs for the latest turn's groups that cover a live or failed helper (`"<anchorId>|helpers"`).
+        /// Used to detect when an in-turn helper line scrolls out of the viewport without rebuilding the plan per scroll tick.
+        func latestHelperAnchorRowIDs(messages: [ChatMessage]) -> Set<String> {
+            guard let latest = latestBoundaryIndex else { return [] }
+            var out: Set<String> = []
+            for group in groups where group.requestIndex == latest && messages.indices.contains(group.anchor) {
+                if group.helpers.contains(where: { coveredLiveIDs.contains($0.id) }) {
+                    out.insert("\(messages[group.anchor].id)|helpers")
+                }
+            }
+            return out
+        }
+
+        /// Matched helper IDs whose inline transcript line is still right in front of the user (the latest turn's
+        /// inline row, and when a laid-out viewport is supplied, only while that row is visible on screen). Helpers
+        /// from earlier requests — or whose inline line has scrolled off-screen — stay uncovered so the Activity pill
+        /// above the composer surfaces them instead of leaving the bot appearing stuck while working.
+        func shelfCoveredIDs(visibleRowIDs: Set<String>? = nil, messages: [ChatMessage]) -> Set<String> {
+            guard let latest = latestBoundaryIndex else { return [] }
+            var out: Set<String> = []
+            for group in groups where group.requestIndex == latest {
+                if let visibleRowIDs, !visibleRowIDs.isEmpty {
+                    guard messages.indices.contains(group.anchor),
+                          visibleRowIDs.contains("\(messages[group.anchor].id)|helpers") else { continue }
+                }
+                for helper in group.helpers where coveredLiveIDs.contains(helper.id) {
+                    out.insert(helper.id)
+                }
+            }
+            return out
+        }
 
         func rows(at index: Int, input: ChatRowBuilder.Input, voiceFolded: Bool = false) -> [ChatRow] {
             var result: [ChatRow] = []

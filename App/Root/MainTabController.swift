@@ -21,17 +21,22 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     /// (MainTabController+LaunchChat.swift). What it still waits for, if anything.
     var launchChatSettled = false
     var launchChatWatch: LaunchChatWatch?
+    /// [start-page] The start page the launch put up, while nothing else has been on show since: it is not written
+    /// over the chat remembered for the next launch (opening the app and quitting forgets nothing).
+    weak var launchStartScreen: ChatViewController?
     /// [desktoplook] The docked tab bar of the Desktop Look (App/Theme/DesktopTabBar.swift); not in the view tree with
     /// the look off. [mac] On the Mac it stands in for the system bar in the iOS look too, as a glass capsule.
     private(set) lazy var desktopTabBar = DesktopTabBar(host: self)
 
     /// [customtabs] Every tab built, shown or not: the bar shows the ones Settings › Tabs keeps, in its order.
     private(set) var builtTabs: [UIViewController] = []
+    /// Cached OpenClaw Side Chat (/btw) models per session key, opened as a sheet from chat.
+    private var openClawSideChatModels: [String: OpenClawSideChatModel] = [:]
 
     override func setViewControllers(_ viewControllers: [UIViewController]?, animated: Bool) {
-        // [taborder] Every set goes in the owner's order (Settings › Tabs), whoever builds the list.
+        // [taborder] Every set goes in the owner's order for this gateway (Settings › Tabs), whoever builds the list.
         builtTabs = viewControllers ?? []
-        let shown = TabOrder.arranged(builtTabs, tabs: TabOrder.tabs) { $0.tabBarItem.tag }
+        let shown = TabOrder.arranged(builtTabs, tabs: TabOrder.tabs(for: services.account?.id)) { $0.tabBarItem.tag }
         lendHiddenLists(shown: shown)
         #if targetEnvironment(macCatalyst)
         // [mac-layout] The sidebar's Tools (More's working pages) aren't in Settings › Tabs: they follow the places,
@@ -73,13 +78,7 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         #if DEBUG
         // [customtabs] `-HQDebugResetTabs YES`: UI tests start from the default tabs (not the argument's own key, which
         // would hold the tabs for the whole run).
-        if UserDefaults.standard.bool(forKey: "HQDebugResetTabs") { UserDefaults.standard.removeObject(forKey: TabOrder.key) }
-        #endif
-        #if targetEnvironment(macCatalyst)
-        // [mac] Mac polish #6: Settings saved as a sidebar place (Add to Sidebar offered it) is dropped: on the Mac it is
-        // a window of its own. Before the tabs are made, so nothing listens for the change yet.
-        let settingsPlace = TabChoice.page(PagesTabs.settingsRowID)
-        if TabOrder.tabs.contains(settingsPlace) { TabOrder.tabs = TabOrder.tabs.filter { $0 != settingsPlace } }
+        if UserDefaults.standard.bool(forKey: "HQDebugResetTabs") { TabOrder.resetAll() }
         #endif
         installTabs(fresh: false)
         restoreLaunchChat()          // [restore] the last chat, over the list it was opened from
@@ -159,8 +158,15 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     /// search, collapsed sections and anything else held for the old account go with them) and the selected tab stays.
     func installTabs(fresh: Bool) {
         let selected = fresh ? selectedIndex : 0
-        #if targetEnvironment(macCatalyst)
         let selectedTag = fresh ? selectedViewController?.tabBarItem.tag : nil
+        #if targetEnvironment(macCatalyst)
+        // [mac] Mac polish #6: Settings saved as a sidebar place (Add to Sidebar offered it) is dropped for this gateway:
+        // on the Mac it is a window of its own.
+        let settingsPlace = TabChoice.page(PagesTabs.settingsRowID)
+        let currentOrder = TabOrder.tabs(for: services.account?.id)
+        if currentOrder.contains(settingsPlace) {
+            _ = TabOrder.set(currentOrder.filter { $0 != settingsPlace }, for: services.account?.id)
+        }
         #endif
         // A switch made from More › Settings › Gateway lands back on that page (MEM gateway-switcher: "a switch must land
         // on the page it was made from"); the Settings pages read the new gateway when they show.
@@ -172,26 +178,21 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         }
         // Set before `viewControllers`: assigning them loads this controller's view. A roster change also refreshes
         // the Sessions rows, which show their owner's name and head (`BotsViewController` holds `onBotsChange`).
+        // Coalesce chrome/sidebar/workspace-bar updates to once per run-loop turn so back-to-back bot+session updates
+        // (e.g. pressing Send or a 250 ms step tick) never rebuild Mac chrome twice synchronously.
         botsViewController.onDataChange = { [weak self] in
-            self?.updateBadges()
-            #if targetEnvironment(macCatalyst)
-            if self?.split?.isViewLoaded == true {
-                self?.split?.macSidebar.botsChanged()   // [bots-rail] the rail's heads
-                self?.split?.macWorkspaceBar.sync()
-            }
-            #endif
+            self?.scheduleChromeRefresh(bots: true, sessionsProjects: false)
             self?.sessionsViewController.setNeedsReload(animated: false)
         }
         sessionsViewController.onDataChange = { [weak self] in
-            self?.updateBadges()
-            self?.botsViewController.setNeedsReload(animated: false)   // [chats-under] the chats under the bots
+            guard let self else { return }
+            self.botsViewController.setNeedsReload(animated: false)   // [chats-under] the chats under the bots
             #if targetEnvironment(macCatalyst)
-            // [chats-under] The Mac's are under the sidebar's bot rows.
-            if let self, let split = self.split, split.isViewLoaded {
-                if self.botsViewController.listsChatsUnderBots || split.macSidebar.hasChatRows { split.macSidebar.botsChanged() }
-                split.macWorkspaceBar.sync()
-            }
+            let needsBots = self.botsViewController.listsChatsUnderBots || (self.split?.isViewLoaded == true && self.split?.macSidebar.hasChatRows == true)
+            #else
+            let needsBots = false
             #endif
+            self.scheduleChromeRefresh(bots: needsBots, sessionsProjects: true)
         }
         #if targetEnvironment(macCatalyst)
         botsViewController.onRoomsChange = { [weak self] in
@@ -206,22 +207,28 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         bots.tabBarItem = UITabBarItem(title: "Bots", image: TabIcons.bot, tag: 0)
         bots.tabBarItem.accessibilityIdentifier = "tab-bots"
         let sessions = Self.navigation(sessionsViewController)
-        sessions.tabBarItem = UITabBarItem(title: "Sessions", image: TabIcons.barSymbol("bubble.left.and.bubble.right"), tag: 1)
+        sessions.tabBarItem = UITabBarItem(title: DeviceWord.isMac ? "Chats" : "Sessions", image: TabIcons.barSymbol("bubble.left.and.bubble.right"), tag: 1)
         sessions.tabBarItem.accessibilityIdentifier = "tab-sessions"
         // [m2/pages] Jobs, Kanban/Artifacts and More follow Bots and Sessions; cold launch reopens the last tab. A gateway
         // switch makes them again for the new account (the old PagesTabs cancels its work when released).
         pages = PagesTabs(services: services, makeChat: makeChat, host: self)
-        setViewControllers([bots, sessions] + (pages?.tabs ?? []), animated: false)
+        let isOpenClaw = services.account?.isOpenClaw == true
+        if isOpenClaw {
+            sessions.tabBarItem = UITabBarItem(title: "Chats", image: TabIcons.barSymbol("bubble.left.and.bubble.right"), tag: 1)
+            sessions.tabBarItem.accessibilityIdentifier = "tab-sessions"
+        }
+        let primaryTabs: [UIViewController] = isOpenClaw ? [sessions] : [bots, sessions]
+        setViewControllers(primaryTabs + (pages?.tabs ?? []), animated: false)
+        if isOpenClaw {
+            botsViewController.loadViewIfNeeded()
+        }
         if !fresh { pages?.restoreSelection() }
         if fresh {
             pages?.skipRestore()
             pages?.adoptMoreStack(carried)
-            #if targetEnvironment(macCatalyst)
-            // [mac-sidebar] The place by what it is: the tab controller's five children are not the sidebar's order.
+            // Keep the tab by what it is (each gateway can have its own tab bar layout, and on the Mac the tab
+            // controller's five children are not the sidebar's order).
             if let tag = selectedTag, let place = placedTab(tagged: tag) { show(place) } else { selectedIndex = min(selected, (viewControllers?.count ?? 1) - 1) }
-            #else
-            selectedIndex = min(selected, (viewControllers?.count ?? 1) - 1)
-            #endif
             // Both lists listen from the start (as `viewDidLoad` does at launch).
             botsViewController.loadViewIfNeeded()
             sessionsViewController.loadViewIfNeeded()
@@ -400,7 +407,8 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
 
     /// Settings › Tabs changed: the stacks again, in the new order and with the page tabs now chosen, the tab on show
     /// kept (a tab hidden while on show leaves its place to More, where its page now is).
-    @objc private func tabOrderChanged() {
+    @objc private func tabOrderChanged(_ note: Notification) {
+        if let accountId = note.object as? String, accountId != services.account?.id { return }
         guard !builtTabs.isEmpty else { return }
         let shown = selectedViewController
         let before = placedTabs
@@ -530,6 +538,7 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         view.backgroundColor = HQPalette.panePage
         applyTabBarAppearance()
         NotificationCenter.default.addObserver(self, selector: #selector(themeDidChange), name: Theme.didChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleOpenClawSideChat(_:)), name: .hqOpenClawOpenSideChat, object: nil)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitAccessibilityContrast.self]) { (self: MainTabController, _) in
             self.applyTabBarAppearance()
         }
@@ -546,6 +555,34 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
 
     @objc private func themeDidChange() {
         applyTabBarAppearance()
+    }
+
+    @objc private func handleOpenClawSideChat(_ note: Notification) {
+        guard let account = services.account, account.isOpenClaw,
+              let client = (services as? PagesServices)?.gateway,
+              let info = note.userInfo,
+              let key = info["sessionKey"] as? String else { return }
+        let title = (info["title"] as? String) ?? "Chat"
+        let model: OpenClawSideChatModel
+        if let existing = openClawSideChatModels[key] {
+            model = existing
+        } else {
+            model = OpenClawSideChatModel(client: client, sessionKey: key, sessionTitle: title)
+            openClawSideChatModels[key] = model
+        }
+        if let quote = info["quote"] as? String, !quote.isEmpty { model.stageSelection(quote) }
+        if let q = (info["question"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty {
+            Task { await model.ask(q) }
+        }
+        var presenter: UIViewController = split ?? self
+        while let next = presenter.presentedViewController { presenter = next }
+        let vc = OpenClawSideChatViewController(model: model) { [weak presenter] in
+            presenter?.dismiss(animated: true)
+        }
+        vc.modalPresentationStyle = .pageSheet
+        vc.sheetPresentationController?.detents = [.large()]
+        vc.sheetPresentationController?.prefersGrabberVisible = true
+        presenter.present(vc, animated: true)
     }
 
     override func viewIsAppearing(_ animated: Bool) {
@@ -573,19 +610,56 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         #endif
     }
 
+    private var chromeRefreshScheduled = false
+    private var chromeRefreshNeedsBots = false
+    private var chromeRefreshNeedsProjects = false
+
+    private func scheduleChromeRefresh(bots: Bool, sessionsProjects: Bool) {
+        if bots { chromeRefreshNeedsBots = true }
+        if sessionsProjects { chromeRefreshNeedsProjects = true }
+        guard !chromeRefreshScheduled else { return }
+        chromeRefreshScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.chromeRefreshScheduled = false
+            let runBots = self.chromeRefreshNeedsBots
+            let runProjects = self.chromeRefreshNeedsProjects
+            self.chromeRefreshNeedsBots = false
+            self.chromeRefreshNeedsProjects = false
+            self.updateBadges()
+            #if targetEnvironment(macCatalyst)
+            if let split = self.split, split.isViewLoaded {
+                if runBots { split.macSidebar.botsChanged() }
+                if runProjects { split.macSidebar.sessionsProjectsChanged() }
+                split.macWorkspaceBar.sync()
+            }
+            #endif
+        }
+    }
+
     /// Tab badges count unread bots and unread listed sessions (never messages: `message_count` includes tool rows;
     /// hidden background runs excluded, spec 02 §9.3).
     func updateBadges() {
         var bots = BotList.unreadCount(services.bots)
         var sessions = SessionList.unreadCount(services.sessions)
+        var needsYou = SessionList.needsYouCount(services.sessions)
         #if DEBUG
         // `-HQDebugTabBadges "<bots>,<sessions>"`: fixed counts for screenshots of the badges in the bars.
         if let forced = UserDefaults.standard.string(forKey: "HQDebugTabBadges")?.split(separator: ",").compactMap({ Int($0) }), forced.count == 2 {
-            (bots, sessions) = (forced[0], forced[1])
+            (bots, sessions, needsYou) = (forced[0], forced[1], 0)
         }
         #endif
-        controller(for: .bots)?.tabBarItem.badgeValue = BadgeMath.backTitle(bots)
-        controller(for: .sessions)?.tabBarItem.badgeValue = BadgeMath.backTitle(sessions)
+        let botsBadge = BadgeMath.backTitle(bots)
+        if let botsItem = controller(for: .bots)?.tabBarItem, botsItem.badgeValue != botsBadge {
+            botsItem.badgeValue = botsBadge
+        }
+        let sessionsItem = controller(for: .sessions)?.tabBarItem
+        let nextSessionsBadge = needsYou > 0 ? BadgeMath.backTitle(needsYou) : BadgeMath.backTitle(sessions)
+        let nextSessionsColor: UIColor? = needsYou > 0 ? HQPalette.orange : nil
+        if let sessionsItem {
+            if sessionsItem.badgeValue != nextSessionsBadge { sessionsItem.badgeValue = nextSessionsBadge }
+            if sessionsItem.badgeColor != nextSessionsColor { sessionsItem.badgeColor = nextSessionsColor }
+        }
         badgeOverlay?.refresh()
         setBackCount(bots + sessions)
         updateIssueBadge()
@@ -710,7 +784,7 @@ enum TabIcons {
             case (.bot, false):
                 return TabIcons.glyph(pointSize: pointSize, line: line, rect: nil, paths: [moved[0], SVGPathData.path(botHead)] + moved.dropFirst() + cutouts)
             case (.kanban, false):
-                return TabIcons.glyph(pointSize: pointSize, line: line, rect: CGRect(x: 3, y: 3, width: dp(18), height: dp(18)), paths: cutouts)
+                return TabIcons.glyph(pointSize: pointSize, line: line, rect: CGRect(x: 3, y: 3, width: 18, height: 18), paths: cutouts)
             }
         }
 
@@ -767,6 +841,23 @@ enum TabIcons {
             symbolNames.setObject(outlineName as NSString, forKey: plain)
         }
         return image
+    }
+
+    /// [openclaw-look] A tab's line glyph for the OpenClaw Look's capsule (chats.html `.tabs svg.i`: outline icons at
+    /// 23 pt): the outline of the system bar's filled symbol (Chats' two bubbles, More's ringed dots), or the app's own
+    /// bars' redrawn glyph (Jobs' calendar, its running ring, Bots, Kanban). Named for the tab motion as the others are.
+    static func lineSymbol(of image: UIImage?, pointSize: CGFloat) -> UIImage? {
+        if let image, image === jobs || spinner(of: image) != nil || glyph(of: image) != nil {
+            return redrawn(image, pointSize: pointSize)
+        }
+        if let name = symbolName(of: image) {
+            let plain = name.hasSuffix(".fill") ? String(name.dropLast(5)) : name
+            if let line = UIImage(systemName: plain) {
+                symbolNames.setObject(plain as NSString, forKey: line)
+                return line
+            }
+        }
+        return redrawn(image, pointSize: pointSize)
     }
 
     /// Pages a tab can show (Settings › Tabs) whose symbol has no `.fill`: a solid relative, or for a glyph of lines
@@ -869,9 +960,18 @@ enum TabIcons {
     /// The parts of a running icon (`jobsRunning` or a redrawn still), nil for any other image.
     static func spinner(of image: UIImage?) -> Spinner? { image.flatMap { spinners.object(forKey: $0)?.spinner } }
 
+    private struct JobsSpinnerKey: Hashable {
+        let pointSize: Int
+        let weight: Int
+        let systemBar: Bool
+    }
+    private static var jobsSpinnerCache: [JobsSpinnerKey: Spinner] = [:]
+
     /// The calendar with its clock cut out, and where the ring goes. `systemBar`: drawn to sit where the system tab bar
     /// puts the idle symbol.
     static func jobsSpinner(pointSize: CGFloat, weight: UIImage.SymbolWeight = .regular, systemBar: Bool = false) -> Spinner {
+        let key = JobsSpinnerKey(pointSize: Int((pointSize * 10).rounded()), weight: weight.rawValue, systemBar: systemBar)
+        if let hit = jobsSpinnerCache[key] { return hit }
         let (base, origin, size) = jobsCanvas(pointSize: pointSize, weight: weight, systemBar: systemBar)
         // The clock badge in the symbol's own drawing (measured at 120 pt: centre 77 % across, 68 % down, radius 19 %
         // of the height, cut 23 %).
@@ -885,6 +985,7 @@ enum TabIcons {
         }.withRenderingMode(.alwaysTemplate)
         let spinner = Spinner(still: still, centre: centre, radius: radius, line: max(1.5, radius * 0.42))
         spinners.setObject(SpinnerBox(spinner), forKey: still)
+        jobsSpinnerCache[key] = spinner
         return spinner
     }
 

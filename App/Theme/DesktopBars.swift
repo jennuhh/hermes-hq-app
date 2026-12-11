@@ -51,7 +51,7 @@ enum DesktopBars {
     /// 2026-10-24); a new image does not lay the bar out again.
     fileprivate static func imageSet(on button: UIBarButtonItem) {
         guard objc_getAssociatedObject(button, glyphKey) != nil else { return }
-        quietGlyph(button, desktop: true, size: lastPointSize)
+        quietGlyph(button, desktop: true, size: lastPointSize, ink: button.tintColor ?? HQPalette.label2)
     }
 
     /// A window, or a page not in one (another tab: `ThemeChrome.restyle`).
@@ -83,10 +83,19 @@ enum DesktopBars {
     static func flattenButtons(of item: UINavigationItem, desktop: Bool, traits: UITraitCollection? = nil) {
         if let traits { lastPointSize = pointSize(traits) }
         let size = lastPointSize
+        let ink = OCLookBar.glyphInk(for: item)          // [openclaw-look] an OpenClaw page's bar: its bright ink
+        // [openclaw-look] The OpenClaw Chats tab in the look, off the Mac: its buttons at the iOS look's size in the bar's
+        // ink, on the one capsule `OCLookBar` draws behind them (chats.png). Only while that bar is really drawn: the
+        // look off, and the Mac (review 2026-12-09: its Chats bar lost the look's quiet glyphs and the Q22 search
+        // accent), keep exactly what they had, and the tints this set are given back once, when the mockup bar goes.
+        let tabLook = desktop && !DeviceWord.isMac && OCLookBar.tabActive(item)
+        let inked = objc_getAssociatedObject(item, tabInkKey) != nil
         for button in (item.leftBarButtonItems ?? []) + (item.rightBarButtonItems ?? []) {
             flattenBackground(of: button, desktop: desktop)
-            quietGlyph(button, desktop: desktop, size: size)
+            quietGlyph(button, desktop: desktop && !tabLook, size: size, ink: ink)
+            if tabLook || inked { tabInk(button, on: tabLook) }
         }
+        if tabLook != inked { objc_setAssociatedObject(item, tabInkKey, tabLook ? true : nil, .OBJC_ASSOCIATION_RETAIN) }
     }
 
     /// A prominent item (Save, Create, Add) keeps its capsule in the look, in the accent (the look's bar tint is grey):
@@ -106,7 +115,7 @@ enum DesktopBars {
         }
         let accented = objc_getAssociatedObject(button, accentKey) != nil
         if desktop, prominent, !accented, button.tintColor == nil {
-            button.tintColor = HQPalette.tint
+            button.tintColor = HQPalette.tintFill   // [portal] the brand fill under iOS's white title
             objc_setAssociatedObject(button, accentKey, true, .OBJC_ASSOCIATION_RETAIN)
         } else if accented, !(desktop && prominent) {
             button.tintColor = nil
@@ -115,6 +124,18 @@ enum DesktopBars {
     }
 
     private static let accentKey = malloc(1)!
+    private static let tabInkKey = malloc(1)!
+
+    /// [openclaw-look] A Chats tab button's glyph: the bar's ink in the look, its own (none; the Filter's `.label`) after.
+    private static func tabInk(_ button: UIBarButtonItem, on: Bool) {
+        if let custom = button.customView as? UIButton {
+            let want: UIColor = on ? OCLookBar.ink : .label   // system-ink-ok: the Filter's own tint (`PageBarCapsule`)
+            if custom.tintColor != want { custom.tintColor = want }
+        } else if button.style != .prominent {
+            let want: UIColor? = on ? OCLookBar.ink : nil
+            if button.tintColor != want { button.tintColor = want }
+        }
+    }
 
     /// [mac] Mac polish #67: the iOS look's items without their glass as soon as a page sets them (`DesktopBack`'s
     /// hooks), not only when the bar next lays out: after Read Replies Aloud the chat's ⋯ and Inspector sat in a white
@@ -179,13 +200,16 @@ enum DesktopBars {
     /// Filter button turning filled) is noticed: it becomes the new original and is made smaller in turn, and the look
     /// going off leaves the screen's own image in place.
     /// The size follows the text size (`pointSize(_:)`), so a new text size makes it again from the original.
-    private static func quietGlyph(_ button: UIBarButtonItem, desktop: Bool, size: CGFloat) {
-        if let custom = button.customView as? UIButton { quietGlyph(custom, desktop: desktop, size: size); return }
+    private static func quietGlyph(_ button: UIBarButtonItem, desktop: Bool, size: CGFloat, ink: UIColor) {
+        if let custom = button.customView as? UIButton { quietGlyph(custom, desktop: desktop, size: size, ink: ink); return }
         let original = objc_getAssociatedObject(button, glyphKey) as? UIImage
         let quieted = objc_getAssociatedObject(button, quietKey) as? UIImage
         if desktop {
             let resize = original != nil && button.image === quieted
-            if resize, objc_getAssociatedObject(button, quietSizeKey) as? CGFloat == size { return }
+            if resize, objc_getAssociatedObject(button, quietSizeKey) as? CGFloat == size {
+                if button.tintColor != ink { button.tintColor = ink }   // [openclaw-look] marked or not since
+                return
+            }
             guard let image = resize ? original : button.image, image.isSymbolImage, button.style != .prominent,
                   button.customView == nil, original != nil || button.tintColor == nil else { return }
             let small = image.applyingSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: size, weight: glyphWeight(button)))
@@ -193,7 +217,7 @@ enum DesktopBars {
             objc_setAssociatedObject(button, quietKey, small, .OBJC_ASSOCIATION_RETAIN)
             objc_setAssociatedObject(button, quietSizeKey, size, .OBJC_ASSOCIATION_RETAIN)
             button.image = small
-            button.tintColor = HQPalette.label2
+            button.tintColor = ink
         } else if let original {
             // Forgotten first, so putting the image back is not taken for a screen's new image (`imageSet(on:)`).
             objc_setAssociatedObject(button, glyphKey, nil, .OBJC_ASSOCIATION_RETAIN)
@@ -210,7 +234,7 @@ enum DesktopBars {
     /// The plain items' 15 pt regular image still gets the bar's large scale on top (the bar's own configuration, see
     /// `PageBarCapsule.barGlyph`), so the button asks for that scale too: without it Sessions' Filter drew a size smaller
     /// than Bots' (owner 2026-10-24).
-    private static func quietGlyph(_ custom: UIButton, desktop: Bool, size: CGFloat) {
+    private static func quietGlyph(_ custom: UIButton, desktop: Bool, size: CGFloat, ink: UIColor) {
         let stashed = objc_getAssociatedObject(custom, customTintKey) as? UIColor
         if desktop {
             if stashed == nil {
@@ -218,7 +242,7 @@ enum DesktopBars {
                 objc_setAssociatedObject(custom, customSymbolKey, custom.preferredSymbolConfigurationForImage(in: .normal),
                                          .OBJC_ASSOCIATION_RETAIN)
             }
-            custom.tintColor = HQPalette.label2
+            custom.tintColor = ink
             custom.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: size, weight: macThinStep(.regular), scale: .large),
                                                    forImageIn: .normal)
         } else if let stashed {
@@ -314,10 +338,13 @@ extension DesktopBars {
         let saved = objc_getAssociatedObject(bar, doneKey) as? NSNumber
         if desktop {
             if saved == nil { objc_setAssociatedObject(bar, doneKey, NSNumber(value: field.borderStyle.rawValue), .OBJC_ASSOCIATION_RETAIN) }
-            field.backgroundColor = ChatPalette.editor
-            field.layer.cornerRadius = DesktopRows.radius
+            // [portal] The desktop's input: the field fill inside its field line on a 3 pt corner
+            // (portal-controls.css:262-266; `HQPalette.fieldStroke`, `DesktopRows.controlRadius`).
+            let portal = PortalChrome.drawsControls(ThemeTable.current.state)
+            field.backgroundColor = portal ? HQPalette.searchFill : ChatPalette.editor
+            field.layer.cornerRadius = DesktopRows.controlRadius
             field.layer.borderWidth = HQShape.hairline
-            field.layer.borderColor = ChatPalette.strokeSecondary.resolvedColor(with: bar.traitCollection).cgColor
+            field.layer.borderColor = (portal ? HQPalette.fieldStroke : ChatPalette.strokeSecondary).resolvedColor(with: bar.traitCollection).cgColor
             field.layer.cornerCurve = .continuous
             field.borderStyle = .none
             field.clipsToBounds = true
@@ -370,7 +397,9 @@ extension UINavigationBar {
             DesktopBack.note(self)                          // 2026-10-30: a count's fitted Back in the iOS look
             DesktopBack.applyBacks(self)
         }
+        OCLookBar.sync(self)                                // [openclaw-look] an OpenClaw page's page-coloured bar
         hqDesktopLayoutSubviews()          // the original (the implementations were exchanged)
+        OCLookBar.placeDiscs(in: self)                      // [openclaw-look] …and its round buttons
     }
 }
 

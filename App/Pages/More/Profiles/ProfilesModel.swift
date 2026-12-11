@@ -85,8 +85,9 @@ final class ProfilesModel {
         guard watch == nil else { return }
         watch = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(250))
                 guard let self, !Task.isCancelled else { return }
+                guard AppVisibility.shared.isVisible else { continue }
                 self.sync()
             }
         }
@@ -112,6 +113,7 @@ final class ProfilesModel {
 
     // MARK: Rows
 
+    var isOpenClaw: Bool { context.account.isOpenClaw }
     var readOnly: Bool { ProfilesAccess.readOnly(context) }
     var canWrite: Bool { !readOnly && online }
 
@@ -124,20 +126,16 @@ final class ProfilesModel {
     }
 
     func modelName(_ row: ProfileRow) -> String? {
-        if let bot = bot(row), let editing, let label = editing.modelInfo(bot).model, !label.isEmpty { return label }
-        return row.model
+        rowContent(row).model
     }
 
-    /// "12 skills": says what the number counts (UX study #50: Star Map counts every skill on its map). Item 4: no
-    /// internal profile name in the subtitle (the title already names the bot), so this stays short enough not to
-    /// break across lines at larger text ("12 / skills installed" did).
+    func rowContent(_ row: ProfileRow) -> ProfileRowContent {
+        let label = bot(row).flatMap { editing?.modelInfo($0).model }
+        return ProfileRowContent(title: title(row), row: row, modelLabel: label)
+    }
+
+    /// Keep the existing zero/singular/plural wording for the skills count.
     static func skills(_ count: Int) -> String { count == 0 ? "No skills" : count == 1 ? "1 skill" : "\(count) skills" }
-
-    /// "`<model>` · `N skills`", without the internal profile name (item 4, Mac UX stress test #59: the id isn't a
-    /// name; it stays on the detail page as Bot ID).
-    func subtitle(_ row: ProfileRow) -> String {
-        ([modelName(row)].compactMap { $0 } + [Self.skills(row.skillCount)]).joined(separator: " · ")
-    }
 
     var shown: [ProfileRow] {
         let words = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -207,12 +205,94 @@ final class ProfilesModel {
         (page ?? host)?.navigationController?.pushViewController(editor, animated: true)
     }
 
+    func openOpenClawAgentFiles(_ row: ProfileRow, from page: UIViewController?) {
+        PagesHaptics.selection()
+        let vc = OpenClawAgentFilesScreen.make(client: context.client, account: context.account, bots: bots, initialAgentId: row.name)
+        (page ?? host)?.navigationController?.pushViewController(vc, animated: true)
+    }
+
+    func openOpenClawDreaming(_ row: ProfileRow, from page: UIViewController?) {
+        PagesHaptics.selection()
+        let vc = OpenClawDreamingScreen.make(client: context.client, account: context.account, bots: bots, initialAgentId: row.name)
+        (page ?? host)?.navigationController?.pushViewController(vc, animated: true)
+    }
+
+    func openOpenClawMemory(_ row: ProfileRow, from page: UIViewController?) {
+        PagesHaptics.selection()
+        let vc = OpenClawMemoryWikiScreen.make(client: context.client, account: context.account, bots: bots, initialAgentId: row.name)
+        (page ?? host)?.navigationController?.pushViewController(vc, animated: true)
+    }
+
+    func openOpenClawSkills(_ row: ProfileRow, from page: UIViewController?) {
+        PagesHaptics.selection()
+        let vc = OpenClawSkillsScreen.make(client: context.client, account: context.account, agentId: row.name)
+        (page ?? host)?.navigationController?.pushViewController(vc, animated: true)
+    }
+
+    func openOpenClawMemoryImport(_ row: ProfileRow, from page: UIViewController?) {
+        PagesHaptics.selection()
+        let vc = OpenClawMemoryImportScreen.make(client: context.client, account: context.account, bots: bots, initialAgentId: row.name)
+        (page ?? host)?.navigationController?.pushViewController(vc, animated: true)
+    }
+
     // MARK: Rename
 
     func rename(_ row: ProfileRow, state: ProfileDetailState? = nil, from presenter: UIViewController?) {
         guard canChange(row) else { return }
+        if isOpenClaw {
+            // OpenClaw `agents.update` changes display name (free-form, <= 64 chars), NEVER `agentId`.
+            TextPrompt.present(
+                title: "Rename Agent",
+                text: title(row),
+                placeholder: title(row),
+                action: "Save",
+                maxLength: 64,
+                requireChange: true,
+                selectText: true,
+                problem: { raw in
+                    raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Enter a name." : nil
+                },
+                from: presenter ?? host
+            ) { [weak self] name in
+                self?.sendOpenClawDisplayRename(row, to: name, state: state, from: presenter)
+            }
+            return
+        }
         ProfileRenamePrompt.present(current: row.name, existing: rows.map(\.name), from: presenter ?? host) { [weak self] name in
             self?.sendRename(row, to: name, state: state, from: presenter)
+        }
+    }
+
+    private func sendOpenClawDisplayRename(_ row: ProfileRow, to rawName: String, state: ProfileDetailState?, from presenter: UIViewController?) {
+        guard renaming == nil else { return }
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != title(row) else { return }
+        renaming = row.name
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await self.api.rename(row.name, to: trimmed)
+                self.renaming = nil
+                PagesHaptics.success()
+                // Preserve immutable `row.name` (`agentId`) and keep any SoulDraftStore intact!
+                if let index = self.rows.firstIndex(where: { $0.name == row.name }) {
+                    self.rows[index].displayName = trimmed
+                    state?.row = self.rows[index]
+                }
+                state?.host?.title = trimmed
+                self.context.services.refreshBots()
+                await self.refresh()
+                if let fresh = self.row(named: row.name) { state?.row = fresh }
+            } catch {
+                self.renaming = nil
+                FailureAlert.present(
+                    title: "Couldn’t Rename",
+                    reason: OpenClawErrors.message(for: error),
+                    detail: "\(error)",
+                    from: presenter ?? self.host,
+                    whole: true
+                )
+            }
         }
     }
 
@@ -275,6 +355,28 @@ final class ProfilesModel {
             self.load()
         }
     }
+}
+
+/// The same ordered lines are drawn on every platform and spoken by VoiceOver.
+struct ProfileRowContent {
+    let title: String
+    let model: String?
+    let skills: String?
+
+    init(title: String, row: ProfileRow, modelLabel: String? = nil) {
+        self.title = title
+        if let modelLabel, !modelLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            model = modelLabel
+        } else if let raw = row.model?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            model = row.provider.map { ModelNames.displayModelName(raw, provider: $0) } ?? ModelNames.displayModelName(raw)
+        } else {
+            model = nil
+        }
+        skills = row.hasSkillCount ? ProfilesModel.skills(row.skillCount) : nil
+    }
+
+    var lines: [String] { [title, model, skills].compactMap { $0 } }
+    var accessibilityLabel: String { [title, model, skills].compactMap { $0 }.joined(separator: ", ") }
 }
 
 /// The profile a detail page shows (a rename gives it a new id while the page stays).

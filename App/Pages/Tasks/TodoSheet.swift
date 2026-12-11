@@ -165,12 +165,24 @@ final class TodoSheetModel {
 
     func glimpse() -> Glimpse? {
         guard let session = chat?.session else { return nil }
+        let media = session as? any ChatAttachmentSending
+        func hasPhoto(_ message: ChatMessage) -> Bool {
+            media?.attachments(for: message.id).contains { $0.kind == .image } == true
+        }
         guard let message = session.messages.last(where: {
-            ($0.role == .user || $0.role == .assistant) && !ChatText.trimmed($0.plainText).isEmpty
+            ($0.role == .user || $0.role == .assistant) && (!ChatText.trimmed($0.plainText).isEmpty || hasPhoto($0))
         }) else { return nil }
-        let text = message.role == .user ? (TodoWords.askShown(message.plainText) ?? message.plainText) : message.plainText
+        let text = Self.glimpseText(message, hasPhoto: hasPhoto(message))
         let words = text.split(whereSeparator: \.isNewline).joined(separator: " ").replacingOccurrences(of: "**", with: "")
         return Glimpse(id: message.id, mine: message.role == .user, words: ChatText.trimmed(words), at: message.timestamp)
+    }
+
+    nonisolated static func glimpseText(_ message: ChatMessage, hasPhoto: Bool) -> String {
+        guard message.role == .user else { return message.plainText }
+        let clean = Hydration.strippingTurnContext(message.plainText)
+        let text = TodoWords.askShown(clean) ?? clean
+        if hasPhoto, ChatText.trimmed(text).isEmpty || ChatText.trimmed(text) == AttachmentSender.defaultQuestion { return "Photo" }
+        return text
     }
 
     /// The newest message you've seen (the chat on show, or already there when the task opened).
@@ -849,16 +861,16 @@ final class TodoSheetHost: UIHostingController<HQScaledRoot<TodoSheetView>> {
 
         // Status: the five, as the page's capsule had them; Done is Mark Done (the page goes, the list offers Undo).
         let statuses = ["open", "working", "ready", "needs_you", "done"]
-        var details: [UIMenuElement] = [
-            UIMenu(title: "Status", subtitle: TodoWords.statusLabel(task.status), image: UIImage(systemName: TodoSheetView.statusSymbol(task.status)),
-                   children: [UIMenu(options: [.displayInline, .singleSelection], children: statuses.map { status in
-                       UIAction(title: TodoWords.statusLabel(status), image: UIImage(systemName: TodoSheetView.statusSymbol(status)),
-                                state: task.status == status ? .on : .off) { _ in
-                           guard status != task.status else { return }
-                           if status == "done" { model.markDone() } else { model.setStatus(status) }
-                       }
-                   })]),
-        ]
+        let statusMenu = UIMenu(title: "Status", image: UIImage(systemName: TodoSheetView.statusSymbol(task.status)),
+                                children: [UIMenu(options: [.displayInline, .singleSelection], children: statuses.map { status in
+                                    UIAction(title: TodoWords.statusLabel(status), image: UIImage(systemName: TodoSheetView.statusSymbol(status)),
+                                             state: task.status == status ? .on : .off) { _ in
+                                        guard status != task.status else { return }
+                                        if status == "done" { model.markDone() } else { model.setStatus(status) }
+                                    }
+                                })])
+        statusMenu.accessibilityValue = TodoWords.statusLabel(task.status)
+        var details: [UIMenuElement] = [statusMenu]
         // [tasks-first] Who does it, Repeat and the notes have their own rows on the page (one place for each).
         if task.whoKind != .me {
             let name = model.botName(task.helper)
@@ -981,7 +993,7 @@ struct TodoSheetView: View {
         var out = AttributedString(text)
         if let colon = text.firstIndex(of: ":"), text.distance(from: text.startIndex, to: colon) <= 12,
            let range = out.range(of: String(text[...colon])) {
-            out[range].font = Font.hq(.subheadline).weight(.semibold)
+            out[range].font = Font.hq(.subheadline, weight: .semibold)
             out[range].foregroundColor = Color.hqLabel
         }
         return out
@@ -1015,15 +1027,15 @@ struct TodoSheetView: View {
     static func madeLook(_ made: TodoMade) -> (symbol: String, color: Color) {
         switch made.kind {
         case "file":
-            let blue = Color(red: 0.04, green: 0.52, blue: 1)
+            let blue = Color.hqTint
             switch (made.ref as NSString).pathExtension.lowercased() {
             case "png", "jpg", "jpeg", "heic", "gif", "webp": return ("photo.fill", blue)
             case "pdf": return ("doc.richtext.fill", blue)
             case "csv", "xlsx", "xls", "numbers", "tsv": return ("tablecells.fill", blue)
             default: return ("doc.text.fill", blue)
             }
-        case "link": return ("link", Color(red: 0.19, green: 0.69, blue: 0.31))
-        default: return ("note.text", Color(red: 1, green: 0.62, blue: 0.04))
+        case "link": return ("link", Color.hqGreen)
+        default: return ("note.text", Color.hqOrange)
         }
     }
 
@@ -1125,7 +1137,7 @@ struct TodoNoteView: View {
 
     private func noteLabel(_ words: String, symbol: String) -> some View {
         HStack(spacing: dp(6)) { Image(systemName: symbol).accessibilityHidden(true); Text(words) }
-            .font(Font.hq(.subheadline).weight(.semibold))
+            .font(Font.hq(.subheadline, weight: .semibold))
             .frame(maxWidth: .infinity, minHeight: dp(40))
     }
 }

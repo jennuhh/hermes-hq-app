@@ -917,7 +917,7 @@ final class BotStore {
 
     /// [offline] §4.2: with a list on show and the gateway known down, a refresh fails at once ("Waiting for your
     /// gateway.") instead of waiting out `readyWait`; the reconnect reads again (`handle(_ event:)`).
-    static let waitingMessage = "Hermes HQ is waiting for your gateway to reconnect."
+    static let waitingMessage = "HQ is waiting for your gateway to reconnect."
     private func failWaitingIfDown() -> Bool {
         guard socketOpenedAt == nil, phase != .none, client.isGatewayDown else { return false }
         lastAttemptEnded = .now

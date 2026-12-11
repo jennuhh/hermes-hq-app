@@ -26,7 +26,7 @@ nonisolated enum TerminalWire {
         parts.user = nil
         parts.password = nil
         parts.fragment = nil
-        parts.queryItems = query.filter { $0.name != "ticket" && $0.name != "token" } + [URLQueryItem(name: "ticket", value: ticket)]
+        parts.queryItems = query.filter { $0.name != "ticket" && $0.name != "token" } + [LoopbackSession.socketItem(ticket)]   // [ssh] `token=` for a Hermes without a gate
         return parts.url
     }
 

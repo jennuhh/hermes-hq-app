@@ -75,7 +75,7 @@ import Testing
             #expect(entry.installCommand == "hermes plugins install mrcharlesiv/hermes-hq-plugins/\(entry.name)")
             #expect(entry.disclosure?.isEmpty == false, "\(entry.name) says what it reads and where that goes")
             #expect(!entry.about.contains("Disclosure"))
-            #expect(entry.maintainer == "Hermes HQ")
+            #expect(entry.maintainer == "HQ")
         }
         let proactivity = try #require(ours.first { $0.name == "hermes-hq-proactive" })
         #expect(proactivity.title == "Proactivity" && proactivity.tierWord == "Beta")
@@ -84,10 +84,19 @@ import Testing
         #expect(proactivity.name == ProactivityBeta.pluginName, "the same plugin Settings › Proactivity (Beta) installs")
         #expect(proactivity.installCommand == "hermes plugins install \(ProactivityBeta.pluginSource)")
         #expect(proactivity.setupNote?.contains("Settings › Proactivity (Beta)") == true, "it is off after an install; the note says where its switch is")
-        #expect(proactivity.providesTools.count == 7 && proactivity.providesTools.allSatisfy { $0.hasPrefix("proactive_") })
+        // [proactivity-080] The tools 0.8 really adds, and the same disclosure every turn-on screen shows.
+        #expect(proactivity.providesTools == ["proactive_task_deck", "proactive_loop_resolve", "proactive_cli_read",
+                                              "proactive_radar_alert", "proactive_not_this"])
+        #expect(proactivity.disclosure == ProactivityBeta.disclosure)
+        #expect(!proactivity.about.contains("writes a short brief"))
         #expect(PluginCatalogEntry.hermesHQ(matching: "").map(\.name) == ours.map(\.name))
         #expect(PluginCatalogEntry.hermesHQ(matching: "  proactiv ").map(\.name) == ["hermes-hq-proactive"])
         #expect(PluginCatalogEntry.hermesHQ(matching: "morning brief").map(\.name) == ["hermes-hq-proactive"])
+        let gbrain = try #require(ours.first { $0.name == "hermes-hq-gbrain" })
+        #expect(gbrain.title == "GBrain" && gbrain.tierWord == "Beta" && gbrain.category == .memory)
+        #expect(gbrain.addsPage && gbrain.providesTools == ["gbrain_query", "gbrain_get_page", "gbrain_recall", "gbrain_remember", "gbrain_put_page"])
+        #expect(gbrain.disclosure == PluginCatalogEntry.gbrainDisclosure)
+        #expect(PluginCatalogEntry.hermesHQ(matching: "gbrain").map(\.name) == ["hermes-hq-gbrain"])
         #expect(PluginCatalogEntry.hermesHQ(matching: "spotify").isEmpty)
         // A listed plugin's words are untouched by the extra fields.
         let mem0 = try entries()[0]

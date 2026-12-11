@@ -13,6 +13,8 @@ final class ChatQueueCard: UIView {
     var onEdit: ((String) -> Void)?
     /// L463: Stop and Send (a reply runs), Delete (throw it away), and whether Send Now is offered for a row.
     var onStopAndSend: ((String) -> Void)?
+    var onSendInThread: ((String) -> Void)?
+    var canSendInThread: ((QueuedMessage) -> Bool)?
     var onDelete: ((String) -> Void)?
     var canSendNow: ((QueuedMessage) -> Bool)?
     /// Whether Edit is offered for a row (its typed words; photos and files beside them stay as they are).
@@ -159,7 +161,7 @@ final class ChatQueueCard: UIView {
             rest.spacing = stack.spacing
             rest.translatesAutoresizingMaskIntoConstraints = false
             let scroll = UIScrollView()
-            scroll.showsVerticalScrollIndicator = true
+            scroll.showsVerticalScrollIndicator = false
             scroll.addSubview(rest)
             let fit = scroll.heightAnchor.constraint(equalTo: rest.heightAnchor)
             fit.priority = .defaultHigh
@@ -236,6 +238,7 @@ final class ChatQueueCard: UIView {
             // [voice record] A voice chat's words waiting behind a reply read as their line will ("Voice Chat · 4:12").
             if let record = VoiceChatRecord.parse(item.text) { return (record.title, true) }
             let words = DraftCards.bubbleWords(item.text) ?? ShoppingCards.bubbleWords(item.text) ?? TravelCards.bubbleWords(item.text) ?? AskCards.bubbleWords(item.text)   // [travel] [asks]
+                ?? MessageAlertCards.bubbleWords(item.text)   // [alerts]
                 ?? ProactiveDeckCards.bubbleWords(item.text)   // [proactive-deck]
                 ?? ClarifyLate.bubbleWords(item.text) ?? (item.display ?? item.text).replacingOccurrences(of: "\n", with: " ")
             // Nothing at all to show (no words, nothing attached, no memo): the web's "Empty Message" (spec §15.3).
@@ -303,6 +306,7 @@ final class ChatQueueCard: UIView {
         // Tapping the words opens the same menu as ⋯ (spec §15.3); nothing here takes the keyboard.
         let body = QueueWordsButton(content: wordsRow)
         body.menu = menu
+        body.preferredMenuElementOrder = .fixed
         body.showsMenuAsPrimaryAction = true
         PointerEffects.outline(body) { [weak body] in
             guard let body else { return nil }
@@ -362,16 +366,24 @@ final class ChatQueueCard: UIView {
         return row
     }
 
-    /// The web's menu (spec §15.3), shared by ⋯ and the row's words: Send Now (when offered), Stop and Send (while a
-    /// reply runs), Edit (a row's typed words; off while another row is being edited), Delete (off while it is going out).
+    /// Shared by ⋯ and the row's words: Send in a Thread (where available), Send Now, Stop and Send, Edit and Delete.
+    /// A thread takes the whole queued message; Send Now only joins steerable text to the current reply.
     /// While a row is being edited the sends wait for Save or Cancel.
-    private func rowMenu(_ item: QueuedMessage, sending: Bool) -> UIMenu {
+    func rowMenu(_ item: QueuedMessage, sending: Bool) -> UIMenu {
         var children: [UIMenuElement] = []
         let steers = canSendNow?(item) ?? true
+        if running, editing == nil, !sending, QueueThreadRule.allows(item), canSendInThread?(item) == true {
+            let thread = UIAction(title: "Send in a Thread", image: UIImage(systemName: "bubble.left.and.text.bubble.right")) { [weak self] _ in
+                Haptics.play(.selection)
+                self?.onSendInThread?(item.id)
+            }
+            thread.accessibilityHint = "Starts a new thread with this message"
+            thread.accessibilityIdentifier = "queue.thread"
+            children.append(thread)
+        }
         if steers, editing == nil, !sending {
             let send = UIAction(title: "Send Now", image: UIImage(systemName: "arrow.up")) { [weak self] _ in self?.onSendNow?(item.id) }
-            // While a reply runs the two sends differ: say how.
-            if running { send.subtitle = "Adds it to the current reply" }
+            if running { send.accessibilityHint = "Adds it to the current reply" }
             children.append(send)
         }
         if running, editing == nil, !sending {
@@ -379,7 +391,7 @@ final class ChatQueueCard: UIView {
                 Haptics.play(.rigid)
                 self?.onStopAndSend?(item.id)
             }
-            stopAndSend.subtitle = "Stops the reply, then sends this"
+            stopAndSend.accessibilityHint = "Stops the reply, then sends this"
             children.append(stopAndSend)
         }
         if canEdit?(item) ?? false, editing != item.id {   // [activity] a goal continuation has no words of yours to edit
@@ -410,6 +422,7 @@ final class ChatQueueCard: UIView {
         config.contentInsets = .zero
         let button = QueueRowButton(configuration: config).hqPad()
         button.menu = menu
+        button.preferredMenuElementOrder = .fixed
         button.showsMenuAsPrimaryAction = true
         // VoiceOver names the message it is for ("More, Fix the typo"); Voice Control still answers to "More".
         button.accessibilityLabel = QueueWords.moreLabel(words)

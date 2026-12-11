@@ -184,7 +184,7 @@ struct ModelChooserView: View {
                             VStack(alignment: .leading, spacing: dp(2)) {
                                 Text(catalog.modelName(provider, model)).foregroundStyle(Color.hqLabel)
                                 if catalog.modelName(provider, model) != model {
-                                    Text(model).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                                    Text(model).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                                 }
                             }
                             Spacer()
@@ -290,7 +290,7 @@ struct MainModelView: View {
                 } header: { HQSectionLabel {
                     Text("\(row.name) Key")
                 } } footer: { HQSectionFooter {
-                    Text("Saved on \(HostWord.phrase) as \(keyEnv). Hermes HQ never keeps it.")
+                    Text("Saved on \(HostWord.phrase) as \(keyEnv). HQ never keeps it.")
                 } }
             }
             if store.config != nil {
@@ -543,8 +543,8 @@ final class BotDefaultModel {
 extension SettingsRouter {
     /// [model-scope] Settings' own model pages are the gateway's default profile's: its bot's name, and whether the
     /// roster has others (each with its own models in Bot Info › Brain).
-    var defaultBotName: String? { services.bots.first { $0.id == "default" }?.name }
-    var hasOtherBots: Bool { ((services as? SettingsServices)?.rosterCount ?? 0) > 1 }
+    var defaultBotName: String? { services.bots.first { $0.id == (botSettingsOverride?.profile ?? "default") }?.name }
+    var hasOtherBots: Bool { botSettingsOverride == nil && ((services as? SettingsServices)?.rosterCount ?? 0) > 1 }
 
     /// A model chooser's scope line: `bot`'s own page (opened from its Bot Info), else Settings' own (the default bot's).
     func modelScope(bot: String?) -> String {
@@ -613,7 +613,7 @@ struct FallbackModelsView: View {
                             Text("\(index + 1).").foregroundStyle(Color.hqLabel2).monospacedDigit()
                             VStack(alignment: .leading, spacing: dp(2)) {
                                 Text(catalog.modelName(entry.provider, entry.model)).foregroundStyle(Color.hqLabel)
-                                Text(catalog.providerName(entry.provider)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                                Text(catalog.providerName(entry.provider)).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                             }
                         }
                         .hqRowPadding(4)   // [mac] Stress test 2026-10-28 round 9: the list's one room on the Mac

@@ -79,7 +79,7 @@ struct MacHermesUpdateView: View {
             if let versions = update.versions { MacUpdateVersions(text: versions, id: "hermes-update.versions") }
             // Which machine this is, so a gateway is never taken for a Nous agent (or the other way round).
             Label(update.place, systemImage: update.kind == .cloud ? "cloud" : "server.rack")
-                .font(Font.hq(.footnote).weight(.medium))
+                .font(Font.hq(.footnote, weight: .medium))
                 .foregroundStyle(Color.hqLabel2)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("hermes-update.place")
@@ -183,7 +183,7 @@ struct MacAddOnUpdateView: View {
             if update.showsChanges {
                 VStack(alignment: .leading, spacing: dp(8)) {
                     Text(update.setUp ? "What’s Included" : "What’s Changing")
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .foregroundStyle(Color.hqLabel2)
                     ForEach(update.changes) { MacAddOnChangesCard(item: $0, setUp: update.setUp) }
                 }
@@ -238,7 +238,8 @@ struct MacAddOnUpdateView: View {
             if update.offersRestartChoice { restartChooser }
             Spacer()
             push("Not Now", id: "addon-update.close") { update.close() }
-            push(update.setUp ? "Set Up" : "Update", id: "addon-update.go", prominent: true) { update.confirm() }
+            let goTitle = update.setUp ? "Set Up" : (update.pluginRun && update.plugins.count > 1 ? "Update All" : "Update")
+            push(goTitle, id: "addon-update.go", prominent: true) { update.confirm() }
         case .working:
             if let started = update.steps.first?.started { MacUpdateElapsed(since: started) }
             Spacer()
@@ -305,7 +306,7 @@ private struct MacAddOnChangesCard: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text(item.title)
-                        .font(Font.hq(.body).weight(.semibold))
+                        .font(Font.hq(.body, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                     if let note = item.note {   // [plugin-updates] which bots get it
                         Text(note)
@@ -341,7 +342,7 @@ private struct MacAddOnChangesCard: View {
                 ForEach(shownLines, id: \.version) { change in
                     HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                         Text(change.version)
-                            .font(Font.hq(.caption).weight(.semibold))
+                            .font(Font.hq(.caption, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(Color.hqLabel2)
                             .lineLimit(1)
@@ -362,7 +363,7 @@ private struct MacAddOnChangesCard: View {
                         withAnimation(HQMotion.swiftUI(.smooth(duration: HQMotion.move))) { expanded.toggle() }
                     } label: {
                         Text(expanded ? "Show Fewer" : "Show \(hiddenCount) Earlier \(hiddenCount == 1 ? "Update" : "Updates")")
-                            .font(Font.hq(.footnote).weight(.medium))
+                            .font(Font.hq(.footnote, weight: .medium))
                             .foregroundStyle(Color.hqTint)
                     }
                     .buttonStyle(.plain)

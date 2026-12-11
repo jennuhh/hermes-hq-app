@@ -11,9 +11,12 @@ import UIKit
 /// [mac] #52: one font per text role.
 @MainActor enum MacType {
     /// A page's title in its bar (the bar's own appearance draws it; see `MacWindow.pageBar`).
-    static var pageTitle: UIFont { HQFont.preferred(.headline) }
+    /// [portal] In Portal the desktop's display face at its panel heading's size (`HQFont.barDisplayTitle`).
+    static var pageTitle: UIFont { HQFont.barDisplayTitle() ?? titleWords }
+    /// Words set at a title's size that are not a title (a sheet's Done): the look's text face in every look.
+    static var titleWords: UIFont { HQFont.preferred(.headline).pagesWeight(.medium) }
     /// A section's header in the iOS look (the Desktop Look keeps its tracked capitals, `hqDesktopLabel`).
-    static var sectionHeader: UIFont { HQFont.preferred(.subheadline).pagesWeight(.semibold) }
+    static var sectionHeader: UIFont { HQFont.preferred(.subheadline).pagesWeight(.medium) }
     /// A row's title.
     static var row: UIFont { HQFont.preferred(.body) }
     /// A row's value or subtitle.
@@ -21,7 +24,7 @@ import UIKit
     /// A section's footer and any help line under a control.
     static var footnote: UIFont { HQFont.preferred(.footnote) }
     /// An empty or error state's title and its line.
-    static var emptyTitle: UIFont { HQFont.preferred(.title3).pagesWeight(.semibold) }
+    static var emptyTitle: UIFont { HQFont.preferred(.title3).pagesWeight(.medium) }
     static var emptyBody: UIFont { HQFont.preferred(.subheadline) }
     /// An empty state's symbol: one size everywhere (was 23 to 44).
     static var emptySymbol: UIImage.SymbolConfiguration {
@@ -41,11 +44,11 @@ import UIKit
     }
 
     // SwiftUI twins.
-    static var sectionHeaderFont: Font { Font.hq(.subheadline).weight(.semibold) }
+    static var sectionHeaderFont: Font { Font.hq(.subheadline, weight: .medium) }
     static var rowFont: Font { Font.hq(.body) }
     static var valueFont: Font { Font.hq(.subheadline) }
     static var footnoteFont: Font { Font.hq(.footnote) }
-    static var emptyTitleFont: Font { Font.hq(.title3).weight(.semibold) }
+    static var emptyTitleFont: Font { Font.hq(.title3, weight: .medium) }
     static var emptyBodyFont: Font { Font.hq(.subheadline) }
     static var emptySymbolFont: Font { Font.system(size: HQFont.scaled(34), weight: .regular) }
 }
@@ -141,27 +144,27 @@ nonisolated enum MacRadius {
     /// Close `×` inside tabs and chips — floor (13 app pt → 10 screen pt).
     static var closeSize: CGFloat { (13 * chromeScale).rounded() }
 
-    static func bar(weight: UIImage.SymbolWeight = .medium) -> UIImage.SymbolConfiguration {
+    static func bar(weight: UIImage.SymbolWeight = .regular) -> UIImage.SymbolConfiguration {
         UIImage.SymbolConfiguration(pointSize: barSize, weight: weight)
     }
-    static func accessory(weight: UIImage.SymbolWeight = .semibold) -> UIImage.SymbolConfiguration {
+    static func accessory(weight: UIImage.SymbolWeight = .medium) -> UIImage.SymbolConfiguration {
         UIImage.SymbolConfiguration(pointSize: accessorySize, weight: weight)
     }
-    static func close(weight: UIImage.SymbolWeight = .bold) -> UIImage.SymbolConfiguration {
+    static func close(weight: UIImage.SymbolWeight = .medium) -> UIImage.SymbolConfiguration {
         UIImage.SymbolConfiguration(pointSize: closeSize, weight: weight)
     }
 
-    static func barFont(weight: Font.Weight = .medium) -> Font {
+    static func barFont(weight: Font.Weight = .regular) -> Font {
         Font.system(size: barSize, weight: weight)
     }
-    static func accessoryFont(weight: Font.Weight = .semibold) -> Font {
+    static func accessoryFont(weight: Font.Weight = .medium) -> Font {
         Font.system(size: accessorySize, weight: weight)
     }
-    static func closeFont(weight: Font.Weight = .bold) -> Font {
+    static func closeFont(weight: Font.Weight = .medium) -> Font {
         Font.system(size: closeSize, weight: weight)
     }
     static func inlineFont(_ style: Font.TextStyle, weight: Font.Weight = .regular) -> Font {
-        Font.hq(style).weight(weight)
+        Font.hq(style, weight: weight)
     }
 }
 
@@ -262,15 +265,15 @@ struct HQSectionFooter<Content: View>: View {
         // [mac] Stress test 2026-10-28 round 8: the iOS look too. The system's footer grey was 117 on the 236 page,
         // 3.9:1; the look's secondary label colour reads at about 7:1 there. HQPalette is unchanged, as is the iPhone.
         let _ = Theme.touch()
-        content.font(MacType.footnoteFont).foregroundStyle(Color.hqLabel2)
+        content.font(Font.hqDetail).foregroundStyle(Color.hqDetail)   // [portal] the desktop's description in Portal
         #else
         // [ui-sizing] A footnote, not the page's scaled body (`HQListText`): iOS's own at a UI Scale, the look's in the
         // Desktop Look; nothing set at 100 % in the iOS look.
         // [theme-audit] Always render section footers in the active skin's contrast-checked secondary ink.
         let _ = Theme.touch()
         content
-            .font(HQListText.scaledRoot ? (Theme.isDesktop ? .hq(.footnote) : HQListText.footer) : nil)
-            .foregroundStyle(Color.hqLabel2)
+            .font(HQListText.scaledRoot ? (Theme.isDesktop ? .hqDetail : HQListText.footer) : nil)   // [portal] as the Mac's
+            .foregroundStyle(Color.hqDetail)
         #endif
     }
 }

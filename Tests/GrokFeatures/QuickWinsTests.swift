@@ -240,12 +240,11 @@ import UIKit
             Issue.record("Expected pie chart")
         }
 
-        let cls = MermaidParser.parse("classDiagram\nAnimal <|-- Duck\nDuck : +swim()")
-        if case .generic(let title, let lines) = cls?.kind {
-            #expect(title == "Class Diagram")
-            #expect(lines.count == 2)
-        } else {
-            Issue.record("Expected generic fallback")
+        // [mermaid-honest] A kind the app can't draw stays an ordinary code card, never a picture of its source.
+        #expect(MermaidParser.parse("classDiagram\nAnimal <|-- Duck\nDuck : +swim()") == nil)
+        #expect(MermaidParser.parse("gantt\ntitle Plan\nsection One\nTask A :a1, 2026-01-05, 3d") == nil)
+        for head in ["erDiagram", "mindmap", "timeline", "journey"] {
+            #expect(MermaidParser.parse("\(head)\n  one\n  two") == nil, "\(head)")
         }
     }
 

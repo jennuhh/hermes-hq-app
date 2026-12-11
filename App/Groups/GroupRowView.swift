@@ -75,7 +75,9 @@ struct GroupRowView: View {
                     HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                         HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                             Text(room.name)
-                                .font(Font.hq(desk ? DesktopRows.titleStyle : Density.compact ? .callout : .body).weight(.semibold))
+                                // [mac-polish-1209] Mac: regular at rest, medium while unread, so the list isn't all bold; the iPhone keeps semibold.
+                                .font(Font.hq(desk ? DesktopRows.titleStyle : Density.compact ? .callout : .body,
+                                              weight: DeviceWord.isMac ? (room.unread ? .medium : .regular) : .semibold))
                                 .foregroundStyle(Color.hqLabel)
                                 .lineLimit(large ? nil : 1)
                             // Hidden, as a hidden bot's row says (audit 05-10).
@@ -179,7 +181,7 @@ struct GroupTileView: View {
                 .modifier(TileHalo(press: press))
             HStack(alignment: .top, spacing: dp(4)) {
                 Text(room.name)
-                    .font(Font.hq(.footnote).weight(.medium))
+                    .font(Font.hq(.footnote, weight: .medium))
                     .foregroundStyle(Color.hqLabel)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)

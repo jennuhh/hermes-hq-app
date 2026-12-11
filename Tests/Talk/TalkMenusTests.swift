@@ -51,13 +51,15 @@ struct TalkMenusTests {
         let items = flat(TalkMenus.optionNodes(readsAloud: false, dictation: .speechToTextOff) { _ in })
         let dictate = items.first { $0.identifier == "voice.options.dictate" }
         #expect(dictate?.disabled == true)
-        #expect(dictate?.subtitle == "Speech to Text is off")
-        // The UIKit menu carries the subtitle and the disabled state.
+        #expect(dictate?.subtitle == nil)
+        #expect(dictate?.hint == "Speech to Text is off")
+        // The UIKit menu stays single-line while carrying the hint and disabled state.
         let menu = BotMenuNode.uiMenu(TalkMenus.optionNodes(readsAloud: true, dictation: .speechToTextOff) { _ in }, title: "Voice with Ivy").menu
         #expect(menu.title == "Voice with Ivy")
         let actions = menu.children.flatMap { ($0 as? UIMenu)?.children ?? [$0] }.compactMap { $0 as? UIAction }
         let action = actions.first { $0.accessibilityIdentifier == "voice.options.dictate" }
-        #expect(action?.subtitle == "Speech to Text is off")
+        #expect(action?.subtitle == nil)
+        #expect(action?.accessibilityHint == "Speech to Text is off")
         #expect(action?.attributes.contains(.disabled) == true)
         let read = actions.first { $0.accessibilityIdentifier == "voice.options.read-replies" }
         #expect(read?.state == .on)
@@ -109,11 +111,11 @@ struct TalkMenusTests {
     /// Mac stress #42: the intro no longer says the conversation stops when the app goes away (it carries on since
     /// 3x-talk-background.md), and the info form's pause row no longer counts leaving the app.
     @Test func theIntroSaysTalkGoesOnInTheBackground() {
-        let intro = TalkIntroSheet.rows(.intro, name: "Ivy", app: "Hermes HQ", sendOnRelease: true)
+        let intro = TalkIntroSheet.rows(.intro, name: "Ivy", app: "HQ", sendOnRelease: true)
         #expect(intro.count == 4)
         #expect(intro[3] == .init(symbol: "iphone", title: "Keeps Going in the Background",
-                                  body: "Lock your iPhone or switch apps and the conversation carries on. Quitting Hermes HQ ends it."))
-        let info = TalkIntroSheet.rows(.info, name: "Ivy", app: "Hermes HQ", sendOnRelease: true)
+                                  body: "Lock your iPhone or switch apps and the conversation carries on. Quitting HQ ends it."))
+        let info = TalkIntroSheet.rows(.info, name: "Ivy", app: "HQ", sendOnRelease: true)
         #expect(info.last?.body.hasPrefix("A call, Siri or 2 minutes of silence pauses the conversation.") == true)
         #expect(!(intro + info).contains { $0.body.contains("stops if") || $0.body.contains("leaving") })
     }
@@ -124,7 +126,7 @@ struct TalkMenusTests {
         let row = ComposerPlusMenu.pickers(count: 0, camera: {}, photos: {}, files: {}, hasCamera: false)
         let camera = row.children.first as? UIAction
         #expect(row.children.count == 3)
-        #expect(camera?.title == "Camera" && camera?.subtitle == "Unavailable" && camera?.attributes.contains(.disabled) == true)
+        #expect(camera?.title == "Camera" && camera?.subtitle == nil && camera?.accessibilityHint == "Unavailable" && camera?.attributes.contains(.disabled) == true)
         #expect(ComposerPlusMenu.pickers(count: 0, camera: {}, photos: {}, files: {}, hasCamera: true).children.first?.title == "Camera")
     }
 }

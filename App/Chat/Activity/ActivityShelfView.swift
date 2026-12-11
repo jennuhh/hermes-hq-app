@@ -14,7 +14,7 @@ final class ActivityShelfView: UIView {
         didSet { if summaryIcon?.name != oldValue?.name || summaryIcon?.tint != oldValue?.tint { setNeedsLayout() } }
     }
     private let callNotice = UIView()
-    private var showsCallNotice: Bool { !expanded && summaryIcon != nil }
+    var showsCallNotice: Bool { !expanded && summaryIcon != nil }
     private let overview = UIScrollView()
     private(set) var pieces: [ShelfPieceKind: ShelfPieceView] = [:]
     var onToggle: (() -> Void)?
@@ -25,6 +25,8 @@ final class ActivityShelfView: UIView {
     var summary = ActivityPill(entries: [])
     var maxCardHeight: CGFloat = 300 { didSet { if maxCardHeight != oldValue { setNeedsLayout() } } }
     var maxHeight: CGFloat = .greatestFiniteMagnitude { didSet { if maxHeight != oldValue { setNeedsLayout() } } }
+    /// Horizontal offset applied to the folded pill when paired beside `JumpButton` so the pair centres as one unit.
+    var pillCenterOffset: CGFloat = 0 { didSet { if abs(pillCenterOffset - oldValue) > 0.25 { setNeedsLayout() } } }
     static let gap: CGFloat = MacIdiom.pt(6)
     /// The folded pill's glass inside its 44 pt tap area, above and below (34 pt of glass).
     static let pillMargin: CGFloat = MacIdiom.half(5)
@@ -67,9 +69,13 @@ final class ActivityShelfView: UIView {
         callNotice.isUserInteractionEnabled = false
         callNotice.isAccessibilityElement = false
         callNotice.layer.cornerCurve = .continuous
-        callNotice.layer.shadowOpacity = 0.10
-        callNotice.layer.shadowRadius = dp(6)
-        callNotice.layer.shadowOffset = CGSize(width: 0, height: dp(2))
+        if !DeviceWord.isMac {
+            // [refine 2026-12-08] No drop shadow on the Mac: the notice is a solid card that already stands off the
+            // rows by its own fill. The iPhone keeps it.
+            callNotice.layer.shadowOpacity = 0.10
+            callNotice.layer.shadowRadius = dp(6)
+            callNotice.layer.shadowOffset = CGSize(width: 0, height: dp(2))
+        }
         addSubview(callNotice)
         // The header is outside the glass so the invisible 5 pt margins remain tappable.
         addSubview(summaryHeader)
@@ -150,8 +156,12 @@ final class ActivityShelfView: UIView {
     @objc private func toggled() { Haptics.play(.selection); onToggle?() }
     @objc private func collapseAllTapped() { Haptics.play(.selection); onCollapseAll?() }
 
+    private var collapseHovering = false
+
     @objc private func collapseHovered(_ recognizer: UIHoverGestureRecognizer) {
         let over = recognizer.state == .began || recognizer.state == .changed
+        guard over != collapseHovering else { return }
+        collapseHovering = over
         UIView.animate(withDuration: HQMotion.hover, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { // motion-ok: tint only
             self.collapseAll.tintColor = over ? ChatPalette.label : ChatPalette.label2
         }
@@ -290,13 +300,14 @@ final class ActivityShelfView: UIView {
         prepareHeader(width: w)
         let headerH = headerHeight(width: w)
         let actualW = expanded || direct ? w : min(w, summaryHeader.fittingWidth)
-        let x = ((bounds.width - actualW) / 2).rounded()
+        let shift = (expanded || direct) ? 0 : pillCenterOffset
+        let x = ((bounds.width - actualW) / 2 + shift).rounded()
         let margin: CGFloat = expanded ? 0 : Self.pillMargin
         glass.frame = CGRect(x: x, y: margin, width: actualW, height: max(0, bounds.height - 2 * margin))
         summaryHeader.frame = CGRect(x: x, y: 0, width: actualW, height: headerH)
         if direct {
             callNotice.frame = summaryHeader.frame
-            let radius = HQShape.radius(18, .card)
+            let radius = HQShape.radius(18, .toolCard)
             callNotice.layer.cornerRadius = radius
             callNotice.layer.shadowPath = UIBezierPath(roundedRect: callNotice.bounds, cornerRadius: radius).cgPath
         }
@@ -349,7 +360,9 @@ final class ActivityShelfView: UIView {
             rule.isHidden = index >= rows.count
             if index < rows.count {
                 overview.bringSubviewToFront(rule)
-                rule.frame = CGRect(x: 14, y: rows[rows.startIndex + index] - hair / 2, width: max(0, actualW - 28), height: hair)
+                // [mac-polish-1209] One whole screen pixel on the Mac (was half a pixel off, two soft rows at 1x).
+                rule.frame = HQShape.rule(x: 14, y: rows[rows.startIndex + index], width: max(0, actualW - 28),
+                                          scale: traitCollection.displayScale, in: overview)
             }
         }
         let contentH = detail == nil ? frames.values.map(\.maxY).max() ?? 0 : 0
@@ -420,7 +433,7 @@ final class ShelfPieceView: UIView {
         // The goal's ⋯ sits over the header's trailing end, a sibling (the header is one accessibility element).
         addSubview(header.more)
         scroll.alwaysBounceVertical = false
-        scroll.showsVerticalScrollIndicator = true
+        scroll.showsVerticalScrollIndicator = false
         scroll.accessibilityIdentifier = "chat.shelf.detail.\(kind)"
         scroll.isHidden = true
         scroll.accessibilityElementsHidden = true
@@ -653,9 +666,15 @@ final class ShelfHeader: UIControl {
     /// They wrap now (an open card's header always may; a chip unless told to keep to one line).
     private var wrapsNow: Bool { requiresFullText || (isLarge && !(compact && !open)) }
 
+    private var labelToken = 0
+
     fileprivate func updateFonts() {
         let size = min(HQFont.preferred(.subheadline, compatibleWith: traitCollection).pointSize, 22)
-        label.font = HQFont.face(ofSize: size, weight: callBadge ? .semibold : .regular)
+        let nextFont = HQFont.face(ofSize: size, weight: callBadge ? .semibold : .regular)
+        if label.font != nextFont {
+            label.font = nextFont
+            labelToken &+= 1
+        }
         valueLabel.font = HQFont.face(ofSize: size)
         label.numberOfLines = wrapsNow ? maximumWrappedLines : 1
         let config = UIImage.SymbolConfiguration(pointSize: (size * 0.7).rounded(), weight: .semibold)
@@ -673,7 +692,7 @@ final class ShelfHeader: UIControl {
     /// The words, an optional right-aligned value, and whether a spinner (in `color`) leads them. `spoken` keeps a
     /// row's full sentence for VoiceOver ("Goal active · Turn 3/20") while it draws as "Goal ··· Active · Turn 3/20".
     func set(words: String, value: String? = nil, spoken: String? = nil, spinner color: UIColor?) {
-        if label.text != words { label.text = words; setNeedsLayout() }
+        if label.text != words { label.text = words; labelToken &+= 1; setNeedsLayout() }
         let value = value?.isEmpty == false ? value : nil
         if valueLabel.text != value { valueLabel.text = value; valueLabel.isHidden = value == nil; setNeedsLayout() }
         if let color {
@@ -696,15 +715,22 @@ final class ShelfHeader: UIControl {
     }
 
     func setOpen(_ open: Bool, animated: Bool) {
+        let changed = self.open != open
         self.open = open
-        label.numberOfLines = wrapsNow ? maximumWrappedLines : 1
-        more.isHidden = !(showsMore && open)
-        leadingDot.isHidden = !(showsLeadingDot && open)
+        let lines = wrapsNow ? maximumWrappedLines : 1
+        if label.numberOfLines != lines { label.numberOfLines = lines }
+        let hideMore = !(showsMore && open)
+        if more.isHidden != hideMore { more.isHidden = hideMore }
+        let hideDot = !(showsLeadingDot && open)
+        if leadingDot.isHidden != hideDot { leadingDot.isHidden = hideDot }
         accessibilityValue = open ? "expanded" : "collapsed"
         let angle: CGFloat = switch chevronStyle { case .disclosure: open ? .pi / 2 : 0; case .expand: open ? .pi : 0; case .back, .hidden: 0 }
-        let turn = { self.chevron.transform = CGAffineTransform(rotationAngle: angle) }
-        if animated && !HQMotion.reduced { HQMotion.ease(HQMotion.pane, changes: turn) } else { turn() }
-        setNeedsLayout()
+        let target = CGAffineTransform(rotationAngle: angle)
+        if chevron.transform != target {
+            let turn = { self.chevron.transform = target }
+            if animated && !HQMotion.reduced { HQMotion.ease(HQMotion.pane, changes: turn) } else { turn() }
+        }
+        if changed { setNeedsLayout() }
     }
 
     /// 44 pt; at accessibility sizes the words wrap and the header grows.
@@ -771,7 +797,7 @@ final class ShelfHeader: UIControl {
         let labelH = wrapsNow ? ceil(label.sizeThatFits(CGSize(width: wordsW, height: .greatestFiniteMagnitude)).height) : ceil(label.font.lineHeight)
         label.frame = CGRect(x: x, y: (h - labelH) / 2, width: wordsW, height: labelH)
         // Sand luminous text-mask shimmer on live running steps (`--sand-shimmer`).
-        Shimmer.set(spinner != nil && window != nil && !isHidden, on: label, font: label.font)
+        Shimmer.set(spinner != nil && window != nil && !isHidden, on: label, font: label.font, contentToken: labelToken)
         guard chevronStyle != .back, chevronStyle != .hidden else { return }
         if valueLabel.isHidden && !isRow {
             chevron.frame = CGRect(x: label.frame.maxX + dp(6), y: (h - 16) / 2, width: chevW - 4, height: dp(16))
@@ -789,7 +815,7 @@ final class ShelfHeader: UIControl {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        Shimmer.set(spinner != nil && window != nil && !isHidden, on: label, font: label.font)
+        Shimmer.set(spinner != nil && window != nil && !isHidden, on: label, font: label.font, contentToken: labelToken)
     }
 
     override var isHighlighted: Bool { didSet { alpha = isHighlighted ? 0.6 : 1 } }

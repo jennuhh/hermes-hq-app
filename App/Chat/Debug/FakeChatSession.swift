@@ -57,6 +57,8 @@ class FakeChatSession: ChatSessionModel, ChatSessionDetails {
         if ChatDemo.flag("-HQDemoShopping") { messages += FakeChatSession.shoppingMessages }   // [shopping]
         if ChatDemo.flag("-HQDemoTravel") { messages += FakeChatSession.travelMessages }       // [travel]
         if ChatDemo.flag("-HQDemoAskCard") { messages += FakeChatSession.askMessages }         // [asks]
+        if ChatDemo.flag("-HQDemoSlackAlert") || ChatDemo.flag("-HQDemoAlerts") { messages += FakeChatSession.alertMessages }   // [alerts]
+        if ChatDemo.flag("-HQDemoDeck") { messages += FakeChatSession.deckMessages }           // [proactive-deck]
     }
 
     /// `-HQDemoSkippedQuestion` [questions]: a question that went unanswered while you were away (its card offers Answer
@@ -169,6 +171,7 @@ class FakeChatSession: ChatSessionModel, ChatSessionDetails {
                 if case .sent = found.answer { return "Sent it." }   // [asks v2] a ready reply approved
                 return "Got it. Drafting the reply now."
             }
+            ?? MessageAlertCards.reply(in: text).map { _ in "Got it — drafted your reply on Slack." }   // [alerts]
         if let found = DraftCards.answer(in: text).map({ $0.answer == .skip ? "Okay, I won’t send it." : "Sent." }) ?? shopping {
             // [drafts] An answer to a draft card: one short line back, as a bot that sent it (or left it) says.
             schedule(1.2) { [weak self] in
@@ -979,6 +982,49 @@ class FakeChatSession: ChatSessionModel, ChatSessionDetails {
         ]
     }
 
+    /// [portal] `-HQDemoRichReply`: one reply holding bold, italic, inline code, a list, a shell block, a table and a
+    /// quote, the parts the desktop app's reference capture shows (invented words, demo bots only).
+    static func richReplyThread(now: Date = Date()) -> [ChatMessage] {
+        let reply = "Here is a short summary of the **release checklist** for the *staging* deploy. Run `make verify` first, "
+            + "then follow the steps below.\n\n1. Tag the build and push it to the staging registry.\n"
+            + "2. Run the smoke suite against `staging.example.com`.\n3. Watch error rates for ten minutes before promoting.\n\n"
+            + "```bash\n# promote the tagged build\n./scripts/promote.sh --env staging --tag v2.4.1\n"
+            + "curl -fsS https://staging.example.com/healthz\n```\n\n"
+            + "| Step | Owner | Status |\n|---|---|---|\n| Tag build | otto | Done |\n| Smoke suite | ivy | Running |\n"
+            + "| Promote | wren | Waiting |\n\n> Roll back with `./scripts/promote.sh --rollback` if the health check fails.\n\n"
+            + "Let me know if you want the *full* runbook as a file."
+        return [
+            ChatMessage(id: "rr-u1", role: .user, parts: [.text("What is the release checklist for the staging deploy?")],
+                        timestamp: now.addingTimeInterval(-120), rowId: nil),
+            ChatMessage(id: "rr-a1", role: .assistant, parts: [.text(reply)], timestamp: now.addingTimeInterval(-60), rowId: nil),
+        ]
+    }
+
+    /// [type] `-HQDemoProse`: everyday reading — multi-paragraph replies, a heading, a list and short answers (the
+    /// typography pass is judged on it, 2026-12-07; invented words, demo bots only).
+    static func proseThread(now: Date = Date()) -> [ChatMessage] {
+        func at(_ minutesAgo: Double) -> Date { now.addingTimeInterval(-minutesAgo * 60) }
+        let a1 = "Yes, I think that should be me. Herald is good at catching things, but it shouldn't also be the one "
+            + "tracking them to the finish.\n\nHere's how it would work. When Herald spots something that needs you, it hands "
+            + "the item to me instead of pinging you directly. If the item belongs to another bot, like a follow-up for Ivy or "
+            + "a bill for Wren, I pass it to that bot. Anything without an owner stays with me. I keep the full list and show "
+            + "you one item at a time with the smallest next step, and I keep following up until it's closed.\n\n"
+            + "Want me to set that up with Herald?"
+        let a3 = "## What changes\n\n- **New items** come to me first, not to you.\n- **Owned items** go straight to Ivy, "
+            + "Wren or Juno.\n- **Urgent items** can still ping you directly.\n\nHerald has already logged 18 open items "
+            + "from today. The most urgent is a carrier compliance ticket (#170366) due Monday. I'll start with that one "
+            + "when you're ready."
+        return [
+            ChatMessage(id: "pr-u1", role: .user, parts: [.text("When Herald spots something that needs me, should a bot own it until it's done? Would that be you?")],
+                        timestamp: at(12), rowId: nil),
+            ChatMessage(id: "pr-a1", role: .assistant, parts: [.text(a1)], timestamp: at(11), rowId: nil),
+            ChatMessage(id: "pr-u2", role: .user, parts: [.text("Yes.")], timestamp: at(4), rowId: nil),
+            ChatMessage(id: "pr-a2", role: .assistant, parts: [.text("On it. I'm telling Herald to send attention items to me from now on.")],
+                        timestamp: at(4), rowId: nil),
+            ChatMessage(id: "pr-a3", role: .assistant, parts: [.text(a3)], timestamp: at(2), rowId: nil),
+        ]
+    }
+
     /// [wide-tables] `-HQDemoWideTable`: a three-column table of long rows, as the tester's (2026-11-06), with words
     /// before and after it.
     static func wideTableThread(now: Date = Date()) -> [ChatMessage] {
@@ -997,6 +1043,51 @@ class FakeChatSession: ChatSessionModel, ChatSessionDetails {
                         timestamp: now.addingTimeInterval(-120), rowId: nil),
             ChatMessage(id: "wt-a1", role: .assistant, parts: [.text(reply)], timestamp: now.addingTimeInterval(-60), rowId: nil),
         ]
+    }
+
+    /// [tables] `-HQDemoTables`: the tables bots send most (a short comparison, money and numbers, a status list with
+    /// links and code, and a wide one), for judging the table card's design (owner 2026-12-07).
+    static func tablesThread(now: Date = Date()) -> [ChatMessage] {
+        let compare = """
+        Here's how the three plans compare:
+
+        | Plan | Price | Storage | Support |
+        |---|---:|---|---|
+        | Basic | $8 | 50 GB | Email |
+        | Plus | $15 | 500 GB | Chat |
+        | Pro | $29 | 2 TB | Phone, 24/7 |
+
+        **Plus** is the best value if you need more than 50 GB.
+        """
+        let numbers = """
+        Last week's runs, by bot:
+
+        | Bot | Runs | Failed | Avg time | Cost |
+        |---|---:|---:|---:|---:|
+        | otto | 142 | 3 | 12.4 s | $4.18 |
+        | herald | 88 | 0 | 8.1 s | $2.02 |
+        | ivy | 61 | 7 | 31.9 s | $6.75 |
+        | wren | 23 | 1 | 5.6 s | $0.41 |
+        | juno | 9 | 0 | 44.0 s | $1.12 |
+        """
+        let status = """
+        Where each item stands:
+
+        | Item | Status | Owner | Link |
+        |---|---|---|---|
+        | Sign-in page | ✅ Done | otto | [PR 412](https://example.com/412) |
+        | `export.csv` dates | 🟡 In review | ivy | [PR 418](https://example.com/418) |
+        | Dark mode icons | 🔴 Blocked | wren | waiting on assets |
+        | Onboarding copy | ⚪️ Not started | — | — |
+        """
+        return [
+            ChatMessage(id: "tb-u1", role: .user, parts: [.text("Compare the plans for me")], timestamp: now.addingTimeInterval(-600), rowId: nil),
+            ChatMessage(id: "tb-a1", role: .assistant, parts: [.text(compare)], timestamp: now.addingTimeInterval(-590), rowId: nil),
+            ChatMessage(id: "tb-u2", role: .user, parts: [.text("How did the bots do last week?")], timestamp: now.addingTimeInterval(-400), rowId: nil),
+            ChatMessage(id: "tb-a2", role: .assistant, parts: [.text(numbers)], timestamp: now.addingTimeInterval(-390), rowId: nil),
+            ChatMessage(id: "tb-u3", role: .user, parts: [.text("And the release list?")], timestamp: now.addingTimeInterval(-200), rowId: nil),
+            ChatMessage(id: "tb-a3", role: .assistant, parts: [.text(status)], timestamp: now.addingTimeInterval(-190), rowId: nil),
+        ] + wideTableThread(now: now)
     }
 
     /// [transcript] `-HQDemoMath`: a reply of formulas a tester named (2026-11-09): inline, display, aligned, cases
@@ -1106,7 +1197,10 @@ class FakeChatSession: ChatSessionModel, ChatSessionDetails {
         if ChatDemo.flag("-HQDemoThreads") { return threadsThread() }   // [threads]
         if ChatDemo.flag("-HQDemoMath") { return mathThread() }
         if ChatDemo.flag("-HQDemoWideTable") { return wideTableThread() }
+        if ChatDemo.flag("-HQDemoTables") { return tablesThread() }   // [tables]
         if ChatDemo.flag("-HQDemoLinks") { return linksThread() }
+        if ChatDemo.flag("-HQDemoProse") { return proseThread() }   // [type]
+        if ChatDemo.flag("-HQDemoRichReply") { return richReplyThread() }   // [portal]
         if ChatDemo.flag("-HQDemoBusy") { return busyThread() }
         if ChatDemo.flag("-HQDemoUpdates") { return updatesThread() }
         if ChatDemo.flag("-HQDemoIdle") { return idleThread() }

@@ -233,7 +233,7 @@ struct ActivityReviewTests {
         let m = ChatMessage(id: "a", role: .assistant, parts: [.tool(delegate), .tool(image), .text("ok")], timestamp: Date(timeIntervalSince1970: 100), rowId: 2)
         let entry = TranscriptEntry(messages: [m], meta: [:], savedAt: Date(timeIntervalSince1970: 200))
         let data = entry.encoded()
-        #expect(Array(data.prefix(4)) == Array("HQT6".utf8))
+        #expect(Array(data.prefix(4)) == Array("HQT7".utf8))
         let back = try TranscriptEntry.decode(data)
         #expect(toolCalls(back.messages.first).map(\.card) == [delegate.card, image.card])
         // A file an earlier build wrote (integration: HQT3 merges the attachments and activity formats; older files

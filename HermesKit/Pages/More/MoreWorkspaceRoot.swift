@@ -139,7 +139,7 @@ nonisolated enum MoreWorkspaceRoot {
         if starts("ENOENT") { return Words(title: "Folder Not Found", body: "\(folder) no longer exists on \(HostWord.phrase).") }
         if starts("EACCES") || starts("EPERM") {
             return Words(title: "Can’t Open This Folder",
-                         body: "\(HostWord.sentence) doesn’t allow Hermes HQ to read \(chatFolder ? "this chat’s folder" : "this folder").")
+                         body: "\(HostWord.sentence) doesn’t allow HQ to read \(chatFolder ? "this chat’s folder" : "this folder").")
         }
         if starts("ENOTDIR") { return Words(title: "Not a Folder", body: "\(folder) is a file on \(HostWord.phrase), not a folder.") }
         return Words(title: "Couldn’t Read This Folder", body: reason.isEmpty ? "\(HostWord.sentence) did not say why." : reason)

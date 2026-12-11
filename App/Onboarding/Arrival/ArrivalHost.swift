@@ -116,7 +116,7 @@ import UIKit
 
     /// After the first sign-in: reads the bots (briefly: never a guess), then shows Hermes is here over the stage.
     /// `sayHello` gets the arriving bot's profile name.
-    func arrive(client: LiveGatewayClient, flow: OnboardingFlow, sayHello: @escaping (String) -> Void) {
+    func arrive(client: any GatewayClient, flow: OnboardingFlow, sayHello: @escaping (String) -> Void) {
         connect.arriving = true
         Task { @MainActor [weak self, weak flow] in
             let roster = await Self.readRoster(client, budget: 2.5)
@@ -142,7 +142,7 @@ import UIKit
 
     /// The roster from `GET /api/profiles` (the socket isn't up before the app opens). The read's own timeout is the
     /// budget: past it nothing is known, and nothing is guessed. (No task group: `ChildTasksTests` keeps them out.)
-    nonisolated static func readRoster(_ client: LiveGatewayClient, budget: Double) async -> ArrivalRoster {
+    nonisolated static func readRoster(_ client: any GatewayClient, budget: Double) async -> ArrivalRoster {
         guard let data = try? await client.rest("GET", "/api/profiles", body: nil, timeout: budget),
               let json = try? JSONDecoder().decode(JSONValue.self, from: data) else { return ArrivalRoster() }
         let rows = json["profiles"]?.array ?? json.array ?? []

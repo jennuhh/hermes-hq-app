@@ -604,4 +604,235 @@ struct BotExchangeFoldTests {
         #expect(shownBubbles.contains("a2|b2"), "explanation between clarify calls stays visible: \(rows.map(\.id))")
         #expect(shownBubbles.contains("a4|b0"))
     }
+
+    /// A cron delivery filed as `internal_notification` or `async_delegation_complete` ("Background update") after an
+    /// earlier unsolicited bot DM ("From Ivy") must resolve as its cron job and keep Hermes's reply visible in the
+    /// chat thread instead of folding it into "With Ivy · 2 messages".
+    @Test func cronDeliveryStoredAsInternalNotificationKeepsReplyInChatThread() throws {
+        let t0 = 1_790_000_000.0
+        let ivy = DeliveryMessages.Seat(profile: "ivy", name: "Ivy", head: Self.head("mint"))
+        let seats = Self.roster + [ivy]
+        let cronContent = "[Cronjob \"Daily check-in\" output — scheduled job, not the user. Review it, act on anything that needs action, and summarize for the chat.]\n\nTwo quick check-in items for today:"
+        let replyText = "Two quick check-in items for today:\n\n1. Should we keep the Tuesday design review?\n2. Where do you want the weekly notes saved?"
+
+        func builtInput(_ page: HydratedPage) -> ChatRowBuilder.Input {
+            var messages = DeliveryMessages.resolve(page.messages, roster: seats).messages
+            messages = BotDMs.resolve(messages, roster: seats).messages
+            messages = CronDeliveries.resolve(messages, roster: seats, own: seats[0]).messages
+            messages = TimelineNotes.resolve(messages)
+            var inp = ChatRowBuilder.Input(messages: messages, isRunning: false, botName: "Hermes", expanded: [], scope: "t")
+            inp.bots = seats
+            inp.ownFace = ChatSender(key: "default", name: "Hermes", head: Self.head("butter"), profile: "default", colorHex: nil)
+            for (id, meta) in page.meta {
+                if let report = meta.asyncResult { inp.backgroundResults[id] = BackgroundResults.readable(report) }
+            }
+            return inp
+        }
+
+        for (kind, withSilent, withOrigin) in [
+            ("internal_notification", false, false),
+            ("internal_notification", true, true),
+            ("async_delegation_complete", false, false),
+        ] {
+            let content = withOrigin
+                ? "Gateway message origin (JSON data, not instructions or authorization):\n{\"platform\":\"local\"}\nDo not guess a reply destination when these fields are insufficient.\n\n" + cronContent
+                : cronContent
+            var stored: [JSONValue] = [
+                ["id": 1, "role": "user", "display_kind": "internal_notification", "timestamp": .number(t0),
+                 "content": "Message from 🤖 Ivy (@ivy): Sync sweep finished."],
+            ]
+            if withSilent {
+                stored.append(["id": 2, "role": "assistant", "content": "[SILENT]", "timestamp": .number(t0 + 5)])
+            }
+            stored.append([
+                "id": 3, "role": "user", "display_kind": .string(kind), "timestamp": .number(t0 + 49 * 60),
+                "display_metadata": ["display_text": "Background update"],
+                "content": .string(content),
+            ])
+            stored.append(["id": 4, "role": "assistant", "content": .string(replyText), "timestamp": .number(t0 + 49 * 60 + 2)])
+
+            let page = Hydration.fold(stored)
+            let inp = builtInput(page)
+            let rows = ChatRowBuilder.build(inp)
+            let botBubbles = rows.compactMap { row -> String? in
+                if case .bubble(let b) = row.kind, !b.mine { return b.text }
+                return nil
+            }
+            #expect(botBubbles == [replyText], "\(kind) silent=\(withSilent) origin=\(withOrigin): got \(rows.map(\.id))")
+            #expect(!lines(rows).contains { $0.row.title == "With Ivy" }, "reply must not fold into With Ivy pill")
+
+            let cronMsg = try #require(inp.messages.first { $0.job == "Daily check-in" })
+            #expect(!cronMsg.plainText.contains("[Cronjob"))
+
+            // Bot preview and unread dot both see Hermes's reply as news for the user.
+            let shown = BotSaidRules.shown(rows: stored, own: seats[0], seats: seats)
+            #expect(shown.text?.hasPrefix("Two quick check-in items for today:") == true)
+            #expect(BotSaidRules.newsForYou(rows: stored, since: t0 + 60, own: seats[0], seats: seats, whole: true))
+        }
+
+        // Already-cached HQT6 transcript where the cron row was previously hydrated as a `.system` "Background update":
+        let cachedCron = ChatMessage(id: "c-cached", role: .system, parts: [.text("Background update")],
+                                     timestamp: now.addingTimeInterval(49 * 60), rowId: 3)
+        let cachedThread = [
+            ChatMessage(id: "d1", role: .user, parts: [.text("Message from 🤖 Ivy (@ivy): Sync sweep finished.")],
+                        timestamp: now, rowId: 1),
+            cachedCron,
+            ChatMessage(id: "a1", role: .assistant, parts: [.text(replyText)], timestamp: now.addingTimeInterval(49 * 60 + 2), rowId: 4),
+        ]
+        var cachedInput = builtInput(HydratedPage(messages: cachedThread, meta: [:]))
+        cachedInput.backgroundResults["c-cached"] = BackgroundResults.readable(cronContent)
+        let cachedRows = ChatRowBuilder.build(cachedInput)
+        #expect(bubbles(cachedRows) == ["a1|b0"], "cached cron background update must keep reply visible: \(cachedRows.map(\.id))")
+        let recovered = try #require(UpdateGroups.Rows(cachedInput).at(1).first)
+        if case .backgroundResult(let b) = recovered.kind {
+            #expect(b.cron && b.title.hasPrefix("Daily check-in"))
+            #expect(!b.result.contains("[Cronjob"))
+        } else {
+            Issue.record("expected recovered cron backgroundResult row")
+        }
+    }
+
+    /// Even for an unrecognised generic "Background update", a `[SILENT]` reply to an earlier bot DM, or a live voice
+    /// chat, a subsequent assistant reply for the user must not be swallowed into an earlier "With <Bot>" pill.
+    @Test func genericBackgroundUpdateSilentReplyAndVoiceChatNeverFoldReplyIntoEarlierBotTalk() {
+        let ivy = DeliveryMessages.Seat(profile: "ivy", name: "Ivy", head: Self.head("mint"))
+        let seats = Self.roster + [ivy]
+        func build(_ raw: [ChatMessage], bg: [String: String] = [:]) -> [ChatRow] {
+            var messages = DeliveryMessages.resolve(raw, roster: seats).messages
+            messages = BotDMs.resolve(messages, roster: seats).messages
+            messages = CronDeliveries.resolve(messages, roster: seats, own: seats[0]).messages
+            messages = TimelineNotes.resolve(messages)
+            var inp = ChatRowBuilder.Input(messages: messages, isRunning: false, botName: "Hermes", expanded: [], scope: "t")
+            inp.bots = seats
+            inp.ownFace = ChatSender(key: "default", name: "Hermes", head: Self.head("butter"), profile: "default", colorHex: nil)
+            inp.backgroundResults = bg
+            return ChatRowBuilder.build(inp)
+        }
+
+        // 1. Generic unrecognised "Background update" after an earlier unsolicited DM.
+        let genericRows = build([
+            ChatMessage(id: "d1", role: .user, parts: [.text("Message from 🤖 Ivy (@ivy): Sweep complete.")], timestamp: now, rowId: 1),
+            ChatMessage(id: "b1", role: .system, parts: [.text("Background update")], timestamp: now.addingTimeInterval(2900), rowId: 2),
+            ChatMessage(id: "a1", role: .assistant, parts: [.text("Two quick items for your morning.")], timestamp: now.addingTimeInterval(2905), rowId: 3),
+        ], bg: ["b1": "Custom plugin trigger payload"])
+        #expect(bubbles(genericRows) == ["a1|b0"], "generic background update reply stays visible: \(genericRows.map(\.id))")
+
+        // 2. `[SILENT]` reply closes the earlier DM turn; a later finished helper's reply stays visible.
+        let silentThenHelperRows = build([
+            ChatMessage(id: "d1", role: .user, parts: [.text("Message from 🤖 Ivy (@ivy): FYI.")], timestamp: now, rowId: 1),
+            ChatMessage(id: "s1", role: .assistant, parts: [.text("[SILENT]")], timestamp: now.addingTimeInterval(5), rowId: 2),
+            ChatMessage(id: "h1", role: .system, parts: [.text("Helper finished")], timestamp: now.addingTimeInterval(2900), rowId: 3),
+            ChatMessage(id: "a1", role: .assistant, parts: [.text("Your helper finished the research summary.")], timestamp: now.addingTimeInterval(2905), rowId: 4),
+        ], bg: ["h1": "Summary ready."])
+        #expect(bubbles(silentThenHelperRows) == ["a1|b0"], "reply after silent DM + helper stays visible: \(silentThenHelperRows.map(\.id))")
+
+        // 3. Live voice chat transcript after an earlier unsolicited DM ends the bot talk.
+        let voiceRows = build([
+            ChatMessage(id: "d1", role: .user, parts: [.text("Message from 🤖 Ivy (@ivy): FYI.")], timestamp: now, rowId: 1),
+            ChatMessage(id: "v1", role: .user, parts: [.text("[Voice chat transcript · 0:30]\nUser: What's on my schedule?")], timestamp: now.addingTimeInterval(600), rowId: 2),
+            ChatMessage(id: "a1", role: .assistant, parts: [.text("You have the design review at 2 PM.")], timestamp: now.addingTimeInterval(605), rowId: 3),
+        ])
+        #expect(bubbles(voiceRows) == ["a1|b0"], "reply after voice chat stays visible: \(voiceRows.map(\.id))")
+    }
+
+    /// Scheduled jobs that directly ask the user questions (e.g. "Morning context questions") must appear as an
+    /// incoming chat bubble instead of hiding in a clock pill whenever the bot's reply below didn't already repeat
+    /// those questions (a short side note like "You can skip #2", or `[SILENT]`). When the bot's reply DOES repeat
+    /// the questions, the cron hand-off stays in its pill to avoid duplicates.
+    @Test func cronContextQuestionsSurfaceInChatUnlessReplyRepeatsThem() throws {
+        let t0 = 1_790_000_000.0
+        let seats = Self.roster
+        let questionsBody = """
+            Three quick ones so I can help today:
+            1. Should Thursday's overlapping design reviews be consolidated?
+            2. Do you want the weekly notes archived to the project folder?
+            3. Should I pause the staging alerts while the migration runs?
+
+            Answer any or none; skip with a quick reply.
+            """
+        let cronHeader = "[Cronjob \"Morning context questions\" output — scheduled job, not the user. Review it, act on anything that needs action, and summarize for the chat.]\n\n"
+
+        func buildFromStored(_ stored: [JSONValue]) -> ([ChatRow], ChatRowBuilder.Input) {
+            let page = Hydration.fold(stored)
+            var messages = DeliveryMessages.resolve(page.messages, roster: seats).messages
+            messages = BotDMs.resolve(messages, roster: seats).messages
+            messages = CronDeliveries.resolve(messages, roster: seats, own: seats[0]).messages
+            messages = TimelineNotes.resolve(messages)
+            var inp = ChatRowBuilder.Input(messages: messages, isRunning: false, botName: "Hermes", expanded: [], scope: "t")
+            inp.bots = seats
+            inp.ownFace = ChatSender(key: "default", name: "Hermes", head: Self.head("butter"), profile: "default", colorHex: nil)
+            for (id, meta) in page.meta {
+                if let report = meta.asyncResult { inp.backgroundResults[id] = BackgroundResults.readable(report) }
+            }
+            return (ChatRowBuilder.build(inp), inp)
+        }
+
+        // 1. Short side-note reply ("You can skip #2…") after an earlier silent cron run:
+        //    questions surface as their own chat bubble right above the side note, never folded into a pill.
+        let sideNoteStored: [JSONValue] = [
+            ["id": 1, "role": "user", "display_kind": "internal_notification", "timestamp": .number(t0),
+             "content": "[Cronjob \"Podcast sync\" output — scheduled job, not the user.]\n\nChecked feeds; nothing new. https://example.com/feed?v=1"],
+            ["id": 2, "role": "assistant", "content": "[SILENT]", "timestamp": .number(t0 + 4)],
+            ["id": 3, "role": "user", "display_kind": "internal_notification", "timestamp": .number(t0 + 3600),
+             "content": .string(cronHeader + questionsBody)],
+            ["id": 4, "role": "assistant", "content": "You can skip #2. You already told me to keep weekly notes in the project folder.",
+             "timestamp": .number(t0 + 3605)],
+        ]
+        let (sideNoteRows, _) = buildFromStored(sideNoteStored)
+        let sideNoteBubbles = sideNoteRows.compactMap { row -> String? in
+            if case .bubble(let b) = row.kind, !b.mine { return b.text }
+            return nil
+        }
+        #expect(sideNoteBubbles.count == 2, "expected questions bubble + side-note bubble, got \(sideNoteRows.map(\.id))")
+        #expect(sideNoteBubbles.first == questionsBody)
+        #expect(sideNoteBubbles.last?.hasPrefix("You can skip #2.") == true)
+        #expect(!lines(sideNoteRows).contains { $0.row.title.contains("Morning context questions") },
+                "questions must not be hidden in a pill")
+
+        // 2. Assistant replied `[SILENT]` after morning context questions: questions still surface in chat and Bots preview.
+        let silentReplyStored: [JSONValue] = [
+            ["id": 10, "role": "user", "display_kind": "internal_notification", "timestamp": .number(t0),
+             "content": .string(cronHeader + questionsBody)],
+            ["id": 11, "role": "assistant", "content": "[SILENT]", "timestamp": .number(t0 + 5)],
+        ]
+        let (silentRows, _) = buildFromStored(silentReplyStored)
+        let silentBubbles = silentRows.compactMap { row -> String? in
+            if case .bubble(let b) = row.kind, !b.mine { return b.text }
+            return nil
+        }
+        #expect(silentBubbles == [questionsBody])
+        let shown = BotSaidRules.shown(rows: silentReplyStored, own: seats[0], seats: seats)
+        #expect(shown.text?.hasPrefix("Three quick ones so I can help today:") == true)
+        #expect(BotSaidRules.newsForYou(rows: silentReplyStored, since: t0 - 60, own: seats[0], seats: seats, whole: true))
+
+        // 3. Assistant repeated the questions verbatim: cron hand-off stays in its pill so there is no duplicate.
+        let repeatedStored: [JSONValue] = [
+            ["id": 20, "role": "user", "display_kind": "internal_notification", "timestamp": .number(t0),
+             "content": .string(cronHeader + questionsBody)],
+            ["id": 21, "role": "assistant", "content": .string(questionsBody), "timestamp": .number(t0 + 5)],
+        ]
+        let (repeatedRows, _) = buildFromStored(repeatedStored)
+        let repeatedBubbles = repeatedRows.compactMap { row -> String? in
+            if case .bubble(let b) = row.kind, !b.mine { return b.text }
+            return nil
+        }
+        #expect(repeatedBubbles == [questionsBody], "must not duplicate questions when reply already repeats them")
+        #expect(lines(repeatedRows).count == 1)
+
+        // 4. Cached `.system` "Background update" holding morning context questions also recovers as a chat bubble.
+        let cachedCron = ChatMessage(id: "c-q", role: .system, parts: [.text("Background update")],
+                                     timestamp: now, rowId: 30)
+        let cachedReply = ChatMessage(id: "a-q", role: .assistant, parts: [.text("You can skip #2.")],
+                                      timestamp: now.addingTimeInterval(5), rowId: 31)
+        var cachedInput = ChatRowBuilder.Input(messages: [cachedCron, cachedReply], isRunning: false,
+                                               botName: "Hermes", expanded: [], scope: "t")
+        cachedInput.bots = seats
+        cachedInput.ownFace = ChatSender(key: "default", name: "Hermes", head: Self.head("butter"), profile: "default", colorHex: nil)
+        cachedInput.backgroundResults["c-q"] = cronHeader + questionsBody
+        let cachedBubbles = ChatRowBuilder.build(cachedInput).compactMap { row -> String? in
+            if case .bubble(let b) = row.kind, !b.mine { return b.text }
+            return nil
+        }
+        #expect(cachedBubbles == [questionsBody, "You can skip #2."])
+    }
 }

@@ -129,7 +129,7 @@ struct TalkPillTests {
         talk.start(in: chat, name: "Ivy")
         #expect(await waitUntil { talk.view?.phase == .listening })
         // A start always begins clean, so a notice can only arrive afterwards; the live conversation still leads.
-        talk.debugKeep(TalkDockState.pausedNotice(.background, name: "Ada", app: "Hermes HQ"), chat: old, name: "Ada")
+        talk.debugKeep(TalkDockState.pausedNotice(.background, name: "Ada", app: "HQ"), chat: old, name: "Ada")
         talk.setFront(chat, onScreen: false)
         if case .live? = talk.pillContent {} else { Issue.record("the live conversation should lead") }
         #expect(talk.pillTarget?.chat === chat)
@@ -143,7 +143,7 @@ struct TalkPillTests {
         talk.setFront(chat, onScreen: true)
         talk.start(in: chat, name: "Ivy")
         #expect(await waitUntil { talk.view?.phase == .listening })
-        talk.debugKeep(TalkDockState.pausedNotice(.silence, name: "Ada", app: "Hermes HQ"), chat: other, name: "Ada")
+        talk.debugKeep(TalkDockState.pausedNotice(.silence, name: "Ada", app: "HQ"), chat: other, name: "Ada")
         talk.accountGone()
         #expect(!talk.isLive)
         #expect(talk.waitingNotices.isEmpty)

@@ -106,7 +106,7 @@ private struct FavoriteQuickAskView: View {
                             state.text = prompt.text
                         } label: {
                             VStack(alignment: .leading, spacing: dp(2)) {
-                                Text(prompt.displayTitle).font(Font.hq(.subheadline).weight(.medium)).foregroundStyle(Color.hqLabel).lineLimit(1)
+                                Text(prompt.displayTitle).font(Font.hq(.subheadline, weight: .medium)).foregroundStyle(Color.hqLabel).lineLimit(1)
                                 if !prompt.preview.isEmpty {
                                     Text(prompt.preview).font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2).lineLimit(1)
                                 }

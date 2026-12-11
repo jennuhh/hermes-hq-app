@@ -60,7 +60,8 @@ final class ConnectAppsController: UIHostingController<HQScaledRoot<ConnectAppsR
             }]
         }
         let status = model.keys.status()
-        let key = UIAction(title: "Composio Key", subtitle: status.hint.isEmpty ? "Saved on this \(DeviceWord.name)" : "•••• \(status.hint)",
+        let keyTitle = status.hint.isEmpty ? "Composio Key Saved" : "Composio Key · •••• \(status.hint)"
+        let key = UIAction(title: keyTitle,
                            image: UIImage(systemName: "key"), attributes: .disabled) { _ in }
         let open = UIAction(title: "Open Composio", image: UIImage(systemName: "safari")) { _ in
             LinkOpener.openOutside(URL(string: "https://platform.composio.dev")!)
@@ -173,7 +174,7 @@ struct ConnectNotice: View {
             Image(systemName: notice.isError ? "exclamationmark.circle.fill" : "info.circle.fill").foregroundStyle(notice.isError ? Color.red : Color.orange)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: dp(4)) {
-                Text(notice.title).font(Font.hq(.subheadline).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                Text(notice.title).font(Font.hq(.subheadline, weight: .semibold)).foregroundStyle(Color.hqLabel)
                 Text(notice.message).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -200,7 +201,7 @@ struct ConnectAppsSetupView: View {
                     HStack(spacing: dp(10)) {
                         ForEach(ComposioCatalog.hero, id: \.self) { AppLogo(slug: $0, name: $0, size: dp(48)) }
                     }
-                    Text("Let Your Bots Use Your Apps").font(Font.hq(.title2).weight(.hqBold)).foregroundStyle(Color.hqLabel).multilineTextAlignment(.center)
+                    Text("Let Your Bots Use Your Apps").font(Font.hq(.title2, weight: .hqBold)).foregroundStyle(Color.hqLabel).multilineTextAlignment(.center)
                     // [connect-find] Owner 2026-11-11: say first that a Composio API key is all this takes.
                     Text(Self.blurb)
                         .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
@@ -213,7 +214,7 @@ struct ConnectAppsSetupView: View {
             if model.gatewayKeyProfile != nil {
                 Section {
                     Button { triedGatewayKey = true; pasteNotice = nil; model.setUp(typed: nil) } label: {
-                        Text(model.settingUp ? "Setting Up…" : "Use the Key on Your Gateway").font(Font.hq(.body).weight(.semibold))
+                        Text(model.settingUp ? "Setting Up…" : "Use the Key on Your Gateway").font(Font.hq(.body, weight: .semibold))
                             .frame(maxWidth: DeviceWord.isMac ? nil : .infinity, minHeight: DeviceWord.isMac ? nil : 30)
                     }
                     .hqProminentButtonStyle()
@@ -255,7 +256,7 @@ struct ConnectAppsSetupView: View {
                 } label: {
                     HStack(spacing: dp(8)) {
                         if model.settingUp { ProgressView().accessibilityLabel("Checking Your Key") }
-                        Text("Continue").font(Font.hq(.body).weight(.semibold))
+                        Text("Continue").font(Font.hq(.body, weight: .semibold))
                     }
                     .frame(maxWidth: DeviceWord.isMac ? nil : .infinity, minHeight: DeviceWord.isMac ? nil : 30)
                 }
@@ -373,7 +374,7 @@ struct ConnectAppsHomeView: View {
             if let connected = model.connected {
                 if connected.isEmpty {
                     VStack(alignment: .leading, spacing: dp(4)) {
-                        Text("Connect Your First App").font(Font.hq(.title3).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                        Text("Connect Your First App").font(Font.hq(.title3, weight: .semibold)).foregroundStyle(Color.hqLabel)
                         Text("\(DeviceWord.Tap) an app below to sign in to it. Then choose which bots can use it.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -397,7 +398,7 @@ struct ConnectAppsHomeView: View {
         let words = model.botsRow
         return HStack(spacing: dp(12)) {
             if model.onBots.isEmpty {
-                Image(systemName: "plus").font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqTint).frame(width: plusSide, height: plusSide)
+                Image(systemName: "plus").font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqTint).frame(width: plusSide, height: plusSide)
                     .background(Color.hqFill3, in: Circle()).accessibilityHidden(true)
             } else {
                 HStack(spacing: -dp(8)) { ForEach(model.onBots.prefix(3)) { HeadImage(raw: $0.head, profile: $0.id, size: dp(30)) } }.accessibilityHidden(true)
@@ -658,8 +659,8 @@ struct ConnectAppsBotsView: View {
                 if let notice = model.botsNotice { Section { ConnectNotice(notice: notice).accessibilityIdentifier("connect-apps.bots-notice") } }
                 Section {
                     HStack(spacing: dp(12)) {
-                        Image(systemName: "person.2.fill").font(Font.hqSystem(size: 14, weight: .semibold)).foregroundStyle(Color.hqOnTint).frame(width: dp(29), height: dp(29))
-                            .background(Color.hqTint, in: RoundedRectangle(cornerRadius: dp(8))).accessibilityHidden(true)
+                        Image(systemName: "person.2.fill").font(Font.hqSystem(size: 14, weight: .semibold)).foregroundStyle(Color.hqOnTintFill).frame(width: dp(29), height: dp(29))
+                            .background(Color.hqTintFill, in: RoundedRectangle(cornerRadius: dp(8))).accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: dp(4)) {
                             Text("All Bots").foregroundStyle(Color.hqLabel)
                             Text("Includes bots you create later").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
@@ -677,7 +678,7 @@ struct ConnectAppsBotsView: View {
                     .padding(.vertical, dp(4))
                 } footer: { HQSectionFooter {
                     Text(model.allBots
-                         ? "Every bot can use your apps. When you add a bot, Hermes HQ gives it your apps too; a bot made on another computer gets them the next time Hermes HQ opens."
+                         ? "Every bot can use your apps. When you add a bot, HQ gives it your apps too; a bot made on another computer gets them the next time HQ opens."
                          : "Or choose bots one by one. A bot that’s on can use every app you connect.")
                 } }
             }
@@ -711,7 +712,7 @@ struct ConnectAppsBotsView: View {
                 if case .failed(let on, let reason) = state {
                     Text("Couldn’t turn \(on ? "on" : "off"): \(reason)").font(Font.hq(.caption)).foregroundStyle(Color.hqRed).fixedSize(horizontal: false, vertical: true)
                     if !model.readOnly {
-                        Button("Try Again") { model.setBot(bot, on: on) }.hqBorderedButtonStyle().font(Font.hq(.footnote).weight(.semibold))
+                        Button("Try Again") { model.setBot(bot, on: on) }.hqBorderedButtonStyle().font(Font.hq(.footnote, weight: .semibold))
                             .accessibilityIdentifier("connect-bot-retry-\(bot.id)")
                     }
                 }
@@ -722,7 +723,7 @@ struct ConnectAppsBotsView: View {
             } else if model.readOnly {
                 if state == .on { Image(systemName: "checkmark").foregroundStyle(Color.hqTint).accessibilityLabel("On") }
             } else if model.allBots, state == .on {
-                Image(systemName: "checkmark").font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqTint).accessibilityLabel("On")
+                Image(systemName: "checkmark").font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqTint).accessibilityLabel("On")
             } else {
                 Toggle("", isOn: Binding(get: { state == .on }, set: { model.setBot(bot, on: $0) }))
                     .labelsHidden()
@@ -787,7 +788,7 @@ struct ConnectAppView: View {
                         .overlay(alignment: .bottomTrailing) {
                             if fine { badge("checkmark.circle.fill", .green) } else if toolkit.needsSignIn { badge("exclamationmark.triangle.fill", .orange) }
                         }
-                    Text(name).font(Font.hq(.title2).weight(.hqBold)).foregroundStyle(Color.hqLabel)
+                    Text(name).font(Font.hq(.title2, weight: .hqBold)).foregroundStyle(Color.hqLabel)
                     if fine {
                         Text("Connected").font(Font.hq(.headline)).foregroundStyle(Color.hqGreen).accessibilityIdentifier("connect-app.connected")
                         Text(model.allBots ? "All your bots can use it now."
@@ -854,7 +855,7 @@ struct ConnectAppView: View {
                 Button { signIn() } label: {
                     HStack(spacing: dp(8)) {
                         if connect.phase != .idle { ProgressView() }
-                        Text(connect.label ?? (toolkit.needsSignIn ? "Sign In to \(name) Again" : "Connect \(name)")).font(Font.hq(.body).weight(.semibold))
+                        Text(connect.label ?? (toolkit.needsSignIn ? "Sign In to \(name) Again" : "Connect \(name)")).font(Font.hq(.body, weight: .semibold))
                     }
                     .frame(maxWidth: DeviceWord.isMac ? nil : .infinity, minHeight: DeviceWord.isMac ? nil : 30)
                 }
@@ -873,7 +874,7 @@ struct ConnectAppView: View {
                 case .unfinished: Text("Sign-in not finished. \(DeviceWord.Tap) Connect to try again.").accessibilityIdentifier("connect-app.outcome")
                 case .needsOwnApp: ownAppNotice
                 default:
-                    Label("You sign in to \(name) in a secure \(DeviceWord.isMac ? "browser window" : "Safari sheet"). Composio keeps the sign-in; Hermes HQ never sees your password.", systemImage: "lock.fill")
+                    Label("You sign in to \(name) in a secure \(DeviceWord.isMac ? "browser window" : "Safari sheet"). Composio keeps the sign-in; HQ never sees your password.", systemImage: "lock.fill")
                         .font(Font.hq(.footnote))
                 }
             }
@@ -884,7 +885,7 @@ struct ConnectAppView: View {
     private var ownAppNotice: some View {
         VStack(alignment: .leading, spacing: dp(6)) {
             Text(ComposioSignIn.ownAppMessage(name)).foregroundStyle(Color.hqRed)
-            Link("Open Composio Dashboard", destination: ComposioSignIn.dashboard).font(Font.hq(.footnote).weight(.semibold))
+            Link("Open Composio Dashboard", destination: ComposioSignIn.dashboard).font(Font.hq(.footnote, weight: .semibold))
                 .accessibilityIdentifier("connect-app.open-dashboard")
         }
         .accessibilityIdentifier("connect-app.outcome")
@@ -1247,7 +1248,7 @@ struct ConnectAccountView: View {
         Section {
             VStack(spacing: dp(8)) {
                 AppLogo(slug: toolkit.slug, name: toolkit.name, logo: toolkit.logo, size: dp(64))
-                Text(title).font(Font.hq(.title3).weight(.hqBold)).foregroundStyle(Color.hqLabel).multilineTextAlignment(.center)
+                Text(title).font(Font.hq(.title3, weight: .hqBold)).foregroundStyle(Color.hqLabel).multilineTextAlignment(.center)
                     .lineLimit(2).truncationMode(.middle).accessibilityIdentifier("connect-account.title")
                 if account.needsSignIn {
                     Text("Needs a new sign-in").font(Font.hq(.headline)).foregroundStyle(Color.hqOrange)
@@ -1268,7 +1269,7 @@ struct ConnectAccountView: View {
                 Button { signIn(host()?.view.window) } label: {
                     HStack(spacing: dp(8)) {
                         if connect.phase != .idle { ProgressView() }
-                        Text(connect.label ?? "Sign In Again").font(Font.hq(.body).weight(.semibold))
+                        Text(connect.label ?? "Sign In Again").font(Font.hq(.body, weight: .semibold))
                     }
                     .frame(maxWidth: DeviceWord.isMac ? nil : .infinity, minHeight: DeviceWord.isMac ? nil : 30)
                 }

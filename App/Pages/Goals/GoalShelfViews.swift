@@ -111,7 +111,7 @@ struct GoalShelfView: View {
         Button(action: all) {
             HStack(spacing: dp(4)) {
                 Text(GoalShelf.allWords(cards.count))
-                Image(systemName: "chevron.right").font(Font.hq(.caption).weight(.semibold)).accessibilityHidden(true)
+                Image(systemName: "chevron.right").font(Font.hq(.caption, weight: .semibold)).accessibilityHidden(true)
             }
             .font(Font.hq(.footnote))   // board 1: smaller than the heading, as a group's date is
             .monospacedDigit()
@@ -142,7 +142,7 @@ struct GoalShelfCardView: View {
     private var ringSize: CGFloat { HQFont.scaled(textRing) }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.isDesktop ? DesktopRows.radius : 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: EditorialCard.Tier.card.radius, style: .continuous)
         let wraps = typeSize.isAccessibilitySize
         Button(action: open) {
             VStack(alignment: .leading, spacing: dp(8)) {
@@ -152,7 +152,7 @@ struct GoalShelfCardView: View {
                     GoalRing(fraction: card.fraction, color: card.color, size: ringSize)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(card.title)
-                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .font(Font.hq(.subheadline, weight: .semibold))
                             .foregroundStyle(Color.hqLabel)
                             .lineLimit(wraps ? nil : 1)
                             .fixedSize(horizontal: false, vertical: wraps)
@@ -182,10 +182,7 @@ struct GoalShelfCardView: View {
             .padding(.vertical, dp(12))
             .frame(width: width, alignment: .leading)
             .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
-            .background {
-                shape.fill(Color(uiColor: ProjectPageHeader.fill))
-                    .overlay { if Theme.isDesktop { shape.strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline) } }
-            }
+            .hqEditorialCard(.card, softOverBackdrop: true)
             .hqPointerFill(shape)
             .contentShape(shape)
         }

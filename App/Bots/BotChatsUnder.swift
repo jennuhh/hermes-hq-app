@@ -706,7 +706,7 @@ struct BotChatRowView: View {
             // [Mac AAA rest 2026-11-17] A chat with no title yet was a blank row with only its time: it is named as its
             // Sessions row (and the Mac sidebar) names it, the title, else its first words, else "Untitled Chat".
             Text(SessionRowView.title(session))
-                .font(Font.hq(Density.compact && !Theme.isDesktop ? .subheadline : .callout).weight(session.unread ? .semibold : .regular))
+                .font(Font.hq(Density.compact && !Theme.isDesktop ? .subheadline : .callout, weight: session.unread ? .semibold : .regular))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -768,8 +768,8 @@ struct BotChatsMoreView: View {
 
     var body: some View {
         HStack(spacing: dp(4)) {
-            Text("\(count) more").font(Font.hq(.subheadline).weight(.medium))
-            Image(systemName: "chevron.right").font(Font.hq(.caption).weight(.semibold))
+            Text("\(count) more").font(Font.hq(.subheadline, weight: .medium))
+            Image(systemName: "chevron.right").font(Font.hq(.caption, weight: .semibold))
         }
         .foregroundStyle(Color.hqTintText)
         .padding(.leading, BotChatsMetrics.textX)
@@ -795,8 +795,7 @@ extension BotChatsChoice {
                                      pick: @escaping (BotChatsChoice?) -> Void) -> [BotMenuNode] {
         var modes: [BotMenuNode] = []
         if let own {
-            var same = BotMenuNode.action("Same as All Bots", nil, checked: !own) { pick(nil) }
-            same.subtitle = all.summary
+            let same = BotMenuNode.action("Same as All Bots", nil, checked: !own) { pick(nil) }
             modes.append(same)
         }
         let checks = own ?? true
@@ -804,7 +803,6 @@ extension BotChatsChoice {
             var node = BotMenuNode.action(mode.title, nil, checked: checks && current.mode == mode) {
                 pick(BotChatsChoice(mode: mode, count: current.count))
             }
-            node.subtitle = mode.detail
             node.identifier = "chats-under.\(mode.rawValue)"
             modes.append(node)
         }

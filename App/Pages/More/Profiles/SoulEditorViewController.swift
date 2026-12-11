@@ -130,9 +130,14 @@ final class SoulEditorViewController: UIViewController, UITextViewDelegate, Esca
         super.viewDidAppear(animated)
         editBar.hostDidAppear()
         linkTimer?.invalidate()
-        linkTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.linkTick() }
+        let timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard AppVisibility.shared.isVisible else { return }
+                self?.linkTick()
+            }
         }
+        timer.tolerance = 0.25
+        linkTimer = timer
         linkTick()
     }
 
@@ -150,6 +155,7 @@ final class SoulEditorViewController: UIViewController, UITextViewDelegate, Esca
     }
 
     isolated deinit {
+        linkTimer?.invalidate()
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
     }
 

@@ -1,0 +1,4 @@
+/* [rename] The app's shown name (project.yml HQ_DISPLAY_NAME). On the Mac, copies installed before the rename stay "Hermes HQ.app" (project.yml); the Finder,
+   Dock, Spotlight, menu bar and About read these. */
+"CFBundleDisplayName" = "HQ";
+"CFBundleName" = "HQ";

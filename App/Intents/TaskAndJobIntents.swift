@@ -70,7 +70,7 @@ nonisolated enum ShortcutTasksFilter: String, AppEnum {
 struct AddTaskIntent: AppIntent {
     static let title: LocalizedStringResource = "Add Task"
     static let description: IntentDescription? = IntentDescription(
-        "Add a task to your Tasks list without opening Hermes HQ. Pick a bot to have it help, or leave Bot empty for a task of your own.",
+        "Add a task to your Tasks list without opening HQ. Pick a bot to have it help, or leave Bot empty for a task of your own.",
         categoryName: "Tasks")
     static let supportedModes: IntentModes = .background
 
@@ -147,7 +147,7 @@ struct AddTaskIntent: AppIntent {
 struct GetTasksIntent: AppIntent {
     static let title: LocalizedStringResource = "Get Tasks"
     static let description: IntentDescription? = IntentDescription(
-        "Get your open tasks from Hermes HQ, optionally filtered by view or search text.",
+        "Get your open tasks from HQ, optionally filtered by view or search text.",
         categoryName: "Tasks")
     static let supportedModes: IntentModes = .background
 
@@ -176,7 +176,7 @@ struct GetTasksIntent: AppIntent {
 struct CompleteTaskIntent: AppIntent {
     static let title: LocalizedStringResource = "Complete Task"
     static let description: IntentDescription? = IntentDescription(
-        "Mark an open task done in Hermes HQ by its title or ID.",
+        "Mark an open task done in HQ by its title or ID.",
         categoryName: "Tasks")
     static let supportedModes: IntentModes = .background
 
@@ -297,7 +297,7 @@ nonisolated struct ShortcutJobQuery: EntityStringQuery {
 struct RunJobIntent: AppIntent {
     static let title: LocalizedStringResource = "Run Job"
     static let description: IntentDescription? = IntentDescription(
-        "Run one of your jobs now, without opening Hermes HQ. Its schedule doesn’t change. Turn on Wait for Result to get what the run wrote for the next action.",
+        "Run one of your jobs now, without opening HQ. Its schedule doesn’t change. Turn on Wait for Result to get what the run wrote for the next action.",
         categoryName: "Jobs")
     static let supportedModes: IntentModes = .background
 
@@ -313,7 +313,7 @@ struct RunJobIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
         guard let record = JobShortcutCatalog.jobs().first(where: { $0.key == job.id }) else {
-            throw AskBotError.message("That job isn’t in Hermes HQ any more. Open Jobs so the list updates, then pick it again.")
+            throw AskBotError.message("That job isn’t in HQ any more. Open Jobs so the list updates, then pick it again.")
         }
         let ran = try await Self.run(record, wait: waitForResult)
         return .result(value: ran.value, dialog: IntentDialog(stringLiteral: ran.said))
@@ -326,7 +326,7 @@ struct RunJobIntent: AppIntent {
         let path = CronRunOnce.jobPath(record.id)
         let owner = [URLQueryItem(name: "profile", value: record.owner)]
         let before = try await ShortcutGateway.send("GET", path, query: owner, what: "the job")
-        guard let state = try? JSONValue.parse(before.data) else { throw AskBotError.message("Your gateway answered in a way Hermes HQ doesn’t understand.") }
+        guard let state = try? JSONValue.parse(before.data) else { throw AskBotError.message("Your gateway answered in a way HQ doesn’t understand.") }
         let paused = state["enabled"]?.bool == false || state["state"]?.string == "paused"
         let started = Date().timeIntervalSince1970
         let trigger = await Result.of {
@@ -379,7 +379,7 @@ nonisolated enum ShortcutGateway {
 
     /// The gateway's `detail`, else a sentence for the status (pure: the tests read it).
     static func refusal(_ answer: ShareRESTAnswer, what: String) -> String {
-        if answer.status == 404 { return "Your gateway doesn’t have \(what). Update the Hermes HQ add-on, or open Hermes HQ to check." }
+        if answer.status == 404 { return "Your gateway doesn’t have \(what). Update the HQ add-on, or open HQ to check." }
         if let value = try? JSONValue.parse(answer.data) {
             if let text = value["detail"]?.string, !text.isEmpty { return text }
             if let text = value["detail"]?["message"]?.string, !text.isEmpty { return text }

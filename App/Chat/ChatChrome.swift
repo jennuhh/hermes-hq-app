@@ -1,23 +1,65 @@
 import UIKit
 
+/// [refine 2026-12-08] The one surface of the small things that float over the Mac's transcript (the status capsule,
+/// the notice, the jump arrow, the reply / edit banner). Owner: "we have AI-slopped the UI on the mac app". Each was
+/// Liquid Glass laid over a page-coloured plate: glass, which exists to show what is behind it, on a backing put there
+/// so nothing shows. The Mac draws the plate alone now, with one faint line so it reads on the page: the page's colour
+/// and the message box's line in the iOS look; in the Desktop Look the fill, line and corner the look already gave
+/// these once it had flattened their glass (`ThemeChrome.solidify`), so that look draws as before. No shadow.
+/// The iPhone and the iPad keep their glass.
+enum MacFloatSurface {
+    /// The effect of the view that holds such a thing's words: none on the Mac, glass elsewhere.
+    static func glass() -> UIVisualEffect? { DeviceWord.isMac ? nil : UIGlassEffect(style: .regular) }
+
+    /// `radius`: the plate's own corner (half its height for a capsule). `fill`: the iOS look's surface (the page's
+    /// colour; the menu surface for a list that opens over the chat). Called from the owner's layout pass, so the line
+    /// follows light and dark and the look.
+    static func style(_ plate: UIView, radius: CGFloat, traits: UITraitCollection, fill: UIColor = ChatPalette.page) {
+        let desktop = Theme.isDesktop
+        plate.backgroundColor = desktop ? ChatPalette.editor : fill
+        plate.layer.borderWidth = desktop ? HQShape.hairline : HQShape.pixel(traits.displayScale)
+        plate.layer.borderColor = (desktop ? ChatPalette.strokeSecondary : MacMessageBox.line).resolvedColor(with: traits).cgColor
+        plate.layer.cornerRadius = desktop ? min(radius, HQShape.desktopRadius(.card)) : radius
+        plate.layer.cornerCurve = .continuous
+    }
+}
+
 /// Jump to latest (spec 06 §4.4): a 44 pt interactive glass circle with a down chevron. The spec shows no count and
 /// no dot (the owner rejected unread numbers); `showsCount` exists for the brief's optional count, off by default.
 final class JumpButton: UIView {
     static var showsCount = false
     var onTap: (() -> Void)?
     private let glass: UIVisualEffectView = {
-        let effect = UIGlassEffect(style: .regular)
-        effect.isInteractive = true
-        let view = UIVisualEffectView(effect: effect)
+        let view = UIVisualEffectView(effect: JumpButton.jumpGlass(tinted: false))
         view.cornerConfiguration = .capsule()
         return view
     }()
+    /// [refine 2026-12-08] The Mac's iOS look draws no glass here: the circle is `backing` alone (`MacFloatSurface`).
+    private static func jumpGlass(tinted: Bool) -> UIVisualEffect? {
+        guard !DeviceWord.isMac else { return nil }
+        let effect = UIGlassEffect(style: .regular)
+        effect.isInteractive = true
+        if tinted { effect.tintColor = ChatPalette.tint }
+        return effect
+    }
     private let chevron = UIImageView()
     private let countLabel = UILabel()
-    /// [Mac AAA 2026-11-17] The page's colour under the glass on the Mac (the iOS look), as the Find bar's and the
-    /// activity pill's: over a dark message the glass alone took its colour and its words read through.
+    /// [Mac AAA 2026-11-17] The page's colour on the Mac (the iOS look), as the Find bar's and the activity pill's: over
+    /// a dark message glass alone took its colour and its words read through. [refine 2026-12-08] It is the whole
+    /// circle now, with one faint line; "Approval needed" and "Question waiting" are the accent's own capsule.
     private let backing = UIView()
     private(set) var isShown = false
+    /// Called whenever `isShown` transitions, so paired centred bubbles can slide aside or re-centre smoothly.
+    var onShownChange: ((_ shown: Bool, _ animated: Bool) -> Void)?
+    /// When paired beside a centred pill, matches its visible height (e.g. 34 pt beside the folded activity pill,
+    /// 44 pt beside a prompt chip) while keeping the 44×44 touch target. Nil uses each look's default diameter.
+    var matchedVisualHeight: CGFloat? {
+        didSet {
+            guard matchedVisualHeight != oldValue else { return }
+            updateArrowSymbol()
+            setNeedsLayout()
+        }
+    }
     /// Capsule modes for the floating jump control: plain jump-to-latest circle, "Approval needed", or
     /// "Question waiting" when a live ask card is scrolled out of sight (no dot or badge count).
     enum Mode: Equatable {
@@ -92,18 +134,41 @@ final class JumpButton: UIView {
         countLabel.alpha = desktop ? 0 : 1
         if desktop {
             let accent = mode.isCapsule
-            circle.color = ChatPalette.editor
-            circle.tintAlpha = 0.88
+            let portal = ThemeTable.portalDesktop
+            circle.color = portal ? ChatPalette.elevated : ChatPalette.editor
+            circle.tintAlpha = portal ? 1 : 0.88
             circle.layer.borderWidth = accent ? 1.5 : HQShape.hairline
-            circle.layer.borderColor = (accent ? ChatPalette.tint : ChatPalette.strokeSecondary).resolvedColor(with: traitCollection).cgColor
+            let idleStroke = portal ? HQPalette.controlStroke : ChatPalette.strokeSecondary
+            circle.layer.borderColor = (accent ? ChatPalette.tint : idleStroke).resolvedColor(with: traitCollection).cgColor
             flatArrow.image = UIImage(systemName: "arrow.down",
                                       withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(15), weight: .semibold))
             flatArrow.tintColor = accent ? ChatPalette.tint : ChatPalette.label2
             flatArrow.isHidden = accent
             flatLabel.isHidden = !accent
+            if portal {
+                let shadow = PortalChrome.popoverShadow(dark: traitCollection.userInterfaceStyle == .dark)
+                flat.layer.shadowColor = UIColor.black.cgColor
+                flat.layer.shadowOpacity = shadow.opacity
+                flat.layer.shadowOffset = CGSize(width: 0, height: 3)
+                flat.layer.shadowRadius = 8
+            } else {
+                flat.layer.shadowOpacity = 0
+            }
         }
+        updateArrowSymbol()
         invalidateIntrinsicContentSize()
         setNeedsLayout()
+    }
+
+    private func updateArrowSymbol() {
+        let glassD = matchedVisualHeight ?? ChatMetrics.jumpSize
+        let glassSize: CGFloat = glassD <= MacIdiom.pt(36) ? MacIdiom.half(15) : MacIdiom.half(18)
+        chevron.image = UIImage(systemName: "arrow.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: glassSize, weight: .semibold))
+        if desktop {
+            let flatD = matchedVisualHeight ?? Self.desktopDiameter
+            let flatSize: CGFloat = flatD <= MacIdiom.pt(36) ? MacIdiom.half(15) : MacIdiom.half(17)
+            flatArrow.image = UIImage(systemName: "arrow.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: flatSize, weight: .semibold))
+        }
     }
 
     /// The tap area's height: 44 pt in both looks.
@@ -111,6 +176,9 @@ final class JumpButton: UIView {
 
     /// The look's circle, in the button's coordinates (tests).
     var flatCircleFrame: CGRect { circle.frame }
+
+    /// The visible glass/flat circle or capsule frame in the button's coordinates (tests).
+    var visibleShapeFrame: CGRect { desktop ? circle.frame : glass.frame }
 
     func setApproval(_ on: Bool) {
         setMode(on ? .approval : .latest)
@@ -121,10 +189,7 @@ final class JumpButton: UIView {
         mode = next
         let capsule = next.isCapsule
         defer { if desktop { applyLook(); onSizeChange?() } }   // [desktop-frost] the round button's accent
-        let effect = UIGlassEffect(style: .regular)
-        effect.isInteractive = true
-        if capsule { effect.tintColor = ChatPalette.tint }
-        glass.effect = effect
+        glass.effect = Self.jumpGlass(tinted: capsule)
         approvalLabel.text = next.title
         flatLabel.text = next.title
         approvalLabel.isHidden = !capsule
@@ -142,8 +207,6 @@ final class JumpButton: UIView {
         super.init(frame: frame)
         if DeviceWord.isMac {
             backing.isUserInteractionEnabled = false
-            backing.backgroundColor = ChatPalette.page
-            backing.cornerConfiguration = .capsule()
             addSubview(backing)
         }
         addSubview(glass)
@@ -167,15 +230,16 @@ final class JumpButton: UIView {
         flatLabel.isHidden = true
         countLabel.font = HQFont.digits(12, weight: .semibold, like: .caption1, cap: 18)
         countLabel.adjustsFontForContentSizeCategory = true
-        countLabel.textColor = ChatPalette.onTint
-        countLabel.backgroundColor = ChatPalette.tint
+        countLabel.textColor = ChatPalette.onTintFill
+        countLabel.backgroundColor = ChatPalette.tintFill
         countLabel.textAlignment = .center
         countLabel.layer.cornerRadius = dp(10)
         countLabel.layer.masksToBounds = true
         countLabel.isHidden = true
         addSubview(countLabel)
+        // Tap on self so the entire 44×44 touch target stays tappable even when the drawn circle shrinks to match a 34 pt pill.
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
-        glass.addGestureRecognizer(tap)
+        addGestureRecognizer(tap)
         // [mac] Feel list B: the jump button lights under the pointer, in either look.
         PointerEffects.surface(glass, capsule: true, host: glass.contentView)
         PointerEffects.surface(flat, capsule: true, above: circle.backing, host: circle)
@@ -186,7 +250,6 @@ final class JumpButton: UIView {
         circle.addSubview(flatArrow)
         circle.addSubview(flatLabel)
         flat.addSubview(circle)
-        flat.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
         addSubview(flat)
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -201,6 +264,9 @@ final class JumpButton: UIView {
             view.setNeedsLayout()
             view.onSizeChange?()
         }
+        if DeviceWord.isMac {   // [refine 2026-12-08] the circle's line follows light and dark
+            registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: JumpButton, _) in view.setNeedsLayout() }
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -209,18 +275,30 @@ final class JumpButton: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        glass.frame = bounds
-        backing.frame = bounds
+        let glassD = min(matchedVisualHeight ?? bounds.height, bounds.width, bounds.height)
+        let glassW = mode.isCapsule ? bounds.width : glassD
+        glass.frame = CGRect(x: ((bounds.width - glassW) / 2).rounded(), y: ((bounds.height - glassD) / 2).rounded(), width: glassW, height: glassD)
+        backing.frame = glass.frame
         backing.isHidden = desktop || !DeviceWord.isMac || glass.isHidden
+        if !backing.isHidden {
+            MacFloatSurface.style(backing, radius: glass.frame.height / 2, traits: traitCollection)
+            if mode.isCapsule {   // the accent's capsule under the white words: no line
+                backing.backgroundColor = ChatPalette.tint
+                backing.layer.borderWidth = 0
+            }
+        }
         if desktop {
             flat.frame = bounds
-            let d = min(Self.desktopDiameter, bounds.width, bounds.height)
-            // The plain jump is the 36 pt circle; an approval or waiting ask, a capsule as wide as the tap area.
+            let d = min(matchedVisualHeight ?? Self.desktopDiameter, bounds.width, bounds.height)
+            // The plain jump is the circle matching the paired pill (or 36 pt solo); an approval or waiting ask, a capsule.
             let w = mode.isCapsule ? max(d, bounds.width - (ChatMetrics.jumpSize - d)) : d
-            circle.frame = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - d) / 2, width: w, height: d)
+            circle.frame = CGRect(x: ((bounds.width - w) / 2).rounded(), y: ((bounds.height - d) / 2).rounded(), width: w, height: d)
             circle.layer.cornerRadius = d / 2
             flatArrow.frame = circle.bounds
             flatLabel.frame = circle.bounds.insetBy(dx: dp(8), dy: 0)
+            if ThemeTable.portalDesktop {
+                flat.layer.shadowPath = UIBezierPath(roundedRect: circle.frame, cornerRadius: d / 2).cgPath
+            }
         }
         chevron.frame = glass.contentView.bounds
         approvalLabel.frame = glass.contentView.bounds
@@ -246,6 +324,7 @@ final class JumpButton: UIView {
     func setShown(_ shown: Bool, animated: Bool = true) {
         guard shown != isShown else { return }
         isShown = shown
+        onShownChange?(shown, animated)
         if shown {
             isHidden = false
             if animated && !HQMotion.reduced {
@@ -280,6 +359,124 @@ final class JumpButton: UIView {
     override func accessibilityActivate() -> Bool { onTap?(); return true }
 }
 
+/// Pure horizontal/vertical placement solver for `JumpButton`:
+/// - When no centred bubble is present, sits centred above the composer/dock.
+/// - When a centred bubble is present (folded activity pill, tucked prompt chip, read-aloud strip, group paused or
+///   continue capsule, away voice pill) and the combined `[ bubble ] + gap + [ jump ]` pair fits within the column
+///   margins, treats the bubble and jump button as one combined centred entity: matches the jump circle's visible
+///   height to the pill's height, shifts the bubble left when `jumpShown` is true (leaving it dead-centred when
+///   hidden), and places the jump button immediately to its right.
+/// - If the pair doesn't fit on one line, steps above all bubbles, centred.
+struct JumpButtonLayout {
+    enum BubbleID: Hashable {
+        case activityShelf
+        case promptChip
+        case readAloudStrip
+        case roomPaused
+        case roomContinue
+        case talkAwayPill
+    }
+
+    struct Bubble: Equatable {
+        let id: BubbleID
+        /// Natural (unshifted) horizontal centre in `chat.view` coordinates.
+        let naturalCenterX: CGFloat
+        /// Visible horizontal width of the bubble.
+        let width: CGFloat
+        /// Distance of the bubble's full frame bottom edge above `memoNotice.topAnchor`.
+        let bottomAboveNotice: CGFloat
+        /// Full frame height (e.g. 44 pt touch target).
+        let height: CGFloat
+        /// Visible glass/pill height (e.g. 34 pt for folded activity pill, 44 pt for prompt chip).
+        let visualHeight: CGFloat
+        /// Top edge above `memoNotice.topAnchor` (used if jump button must step above it).
+        let topAboveNotice: CGFloat
+    }
+
+    struct Result: Equatable {
+        /// Horizontal offset of `jumpButton` from `columnCenterX` (0 = centred).
+        let centerXOffset: CGFloat
+        /// Positive distance of `jumpButton.bottomAnchor` above `memoNotice.topAnchor`.
+        let bottomAboveNotice: CGFloat
+        /// Which bubble the jump button is paired beside, or nil when solo or stacked above.
+        let pairedBubbleID: BubbleID?
+        /// Horizontal shift applied to `pairedBubbleID` when `jumpShown` is true (negative = left); 0 when hidden.
+        let pairedBubbleShiftX: CGFloat
+        /// Target visible height for `jumpButton`'s drawn circle/capsule when paired, or nil for default size.
+        let matchedVisualHeight: CGFloat?
+    }
+
+    static func solve(
+        columnCenterX: CGFloat,
+        minLeadingX: CGFloat,
+        maxTrailingX: CGFloat,
+        jumpWidth: CGFloat,
+        jumpHeight: CGFloat,
+        defaultCircleInset: CGFloat,
+        isCapsule: Bool,
+        jumpShown: Bool,
+        soloBottomGap: CGFloat,
+        aboveBubbleGap: CGFloat,
+        bubbleHorizontalGap: CGFloat = ChatMetrics.jumpBubbleGap,
+        minBottomMargin: CGFloat = 4,
+        floorAboveNotice: CGFloat,
+        bubbles: [Bubble]
+    ) -> Result {
+        let active = bubbles
+            .filter { $0.topAboveNotice > floorAboveNotice + 0.5 }
+            .sorted { $0.bottomAboveNotice < $1.bottomAboveNotice }
+
+        guard !active.isEmpty else {
+            return Result(centerXOffset: 0, bottomAboveNotice: floorAboveNotice + soloBottomGap,
+                          pairedBubbleID: nil, pairedBubbleShiftX: 0, matchedVisualHeight: nil)
+        }
+
+        let minBottom = floorAboveNotice + minBottomMargin
+
+        for candidate in active {
+            let matchedHeight = min(jumpHeight, max(MacIdiom.pt(32), candidate.visualHeight.rounded()))
+            let visualJumpW = isCapsule ? max(matchedHeight, jumpWidth - 2 * defaultCircleInset) : matchedHeight
+            let pairWidth = candidate.width + bubbleHorizontalGap + visualJumpW
+            let pairMinX = (columnCenterX - pairWidth / 2).rounded()
+            let pairMaxX = pairMinX + pairWidth
+            guard pairMinX >= minLeadingX - 0.5 && pairMaxX <= maxTrailingX + 0.5 else { continue }
+
+            let bubbleTargetCenterX = pairMinX + candidate.width / 2
+            let bubbleShiftX = (bubbleTargetCenterX - candidate.naturalCenterX).rounded()
+            let jumpTargetCenterX = pairMaxX - visualJumpW / 2
+            let jumpLeading = jumpTargetCenterX - visualJumpW / 2
+            let jumpTrailing = jumpTargetCenterX + visualJumpW / 2
+
+            let midY = candidate.bottomAboveNotice + candidate.height / 2
+            let bottom = max(minBottom, (midY - jumpHeight / 2).rounded())
+            let visualBottom = bottom + (jumpHeight - matchedHeight) / 2
+            let visualTop = visualBottom + matchedHeight
+
+            let collides = active.contains { other in
+                guard other.id != candidate.id else { return false }
+                let otherMinX = other.naturalCenterX - other.width / 2
+                let otherMaxX = other.naturalCenterX + other.width / 2
+                let hOverlap = jumpLeading < otherMaxX - 0.5 && jumpTrailing > otherMinX + 0.5
+                let vOverlap = visualBottom < other.topAboveNotice - 0.5 && visualTop > other.bottomAboveNotice + 0.5
+                return hOverlap && vOverlap
+            }
+            if !collides {
+                return Result(
+                    centerXOffset: (jumpTargetCenterX - columnCenterX).rounded(),
+                    bottomAboveNotice: bottom,
+                    pairedBubbleID: candidate.id,
+                    pairedBubbleShiftX: jumpShown ? bubbleShiftX : 0,
+                    matchedVisualHeight: matchedHeight
+                )
+            }
+        }
+
+        let highestTop = active.map(\.topAboveNotice).max() ?? floorAboveNotice
+        return Result(centerXOffset: 0, bottomAboveNotice: highestTop + aboveBubbleGap,
+                      pairedBubbleID: nil, pairedBubbleShiftX: 0, matchedVisualHeight: nil)
+    }
+}
+
 /// A chat's project identity shown in the header subtitle for a project chat.
 struct ChatProjectBadge: Equatable {
     var name: String
@@ -287,8 +484,22 @@ struct ChatProjectBadge: Equatable {
     var color: UIColor? = nil
 }
 
-/// The title in the bar (spec 06 §4.1): a glass rounded rectangle (r 14, 44 pt tall) holding the head (left of the
-/// name, added at integration through `accessory`) and the name in 17 semibold (capped at 22).
+/// [compact-composer] The active model shown under the bot name in the full-capsule header pill, paired with its
+/// proper vector provider logo (no effort text, no verbose context tags).
+struct ChatModelBadge: Equatable {
+    var providerSlug: String
+    var modelId: String
+    var name: String
+
+    init(providerSlug: String, modelId: String, name: String) {
+        self.providerSlug = providerSlug
+        self.modelId = modelId
+        self.name = ModelNames.spacesInsteadOfDashes(name)
+    }
+}
+
+/// The title in the bar (spec 06 §4.1): a full-capsule glass pill (44 pt tall) holding the head (left of the
+/// name, added at integration through `accessory`), the name, and an optional subtitle or model badge.
 final class ChatTitleView: UIView {
     var onTap: (() -> Void)?
     /// [Mac UI check 2026-11-13] V24: what a click on the title opens, shown when the pointer rests on it (the Mac's
@@ -306,7 +517,7 @@ final class ChatTitleView: UIView {
         let effect = UIGlassEffect(style: .regular)
         effect.isInteractive = true
         let view = UIVisualEffectView(effect: effect)
-        view.cornerConfiguration = .corners(radius: .fixed(dp(14)))
+        view.cornerConfiguration = .capsule()
         return view
     }()
     private let nameLabel = UILabel()
@@ -322,7 +533,7 @@ final class ChatTitleView: UIView {
     var subtitle: String? {
         didSet {
             guard subtitle != oldValue else { return }
-            let had = oldValue != nil || subtitleProject != nil
+            let had = oldValue != nil || subtitleProject != nil || subtitleModel != nil
             let has = hasSubtitle
             updateSubtitle()
             if had != has { updateFont() }   // [ui-sizing] the pair's fit
@@ -336,7 +547,7 @@ final class ChatTitleView: UIView {
     var subtitleProject: ChatProjectBadge? {
         didSet {
             guard subtitleProject != oldValue else { return }
-            let had = subtitle != nil || oldValue != nil
+            let had = subtitle != nil || oldValue != nil || subtitleModel != nil
             let has = hasSubtitle
             updateSubtitle()
             if had != has { updateFont() }   // [ui-sizing] the pair's fit
@@ -346,7 +557,44 @@ final class ChatTitleView: UIView {
             onSizeChange?()
         }
     }
-    private var hasSubtitle: Bool { subtitle != nil || subtitleProject != nil }
+    /// [compact-composer] The active model shown under the bot name with its proper vector provider logo.
+    var subtitleModel: ChatModelBadge? {
+        didSet {
+            guard subtitleModel != oldValue else { return }
+            let hadModel = oldValue != nil
+            let had = subtitle != nil || subtitleProject != nil || hadModel
+            let has = hasSubtitle
+            if had != has || hadModel != (subtitleModel != nil) { updateFont() }
+            updateSubtitle()
+            updateLabel()
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+            onSizeChange?()
+        }
+    }
+    /// [openclaw-chat] A small dot before the subtitle: the iPhone's "otto" over "• Main" (Main's blue, green while a
+    /// turn runs). Nil draws no dot.
+    var subtitleDot: UIColor? {
+        didSet {
+            guard subtitleDot != oldValue else { return }
+            updateSubtitle()
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+        }
+    }
+    /// [openclaw-chat] The title is the bot over its chat ("otto" over "• Main" or a side chat's name): the tight pair
+    /// the model line uses, with or without the dot.
+    var crumbPair = false {
+        didSet {
+            guard crumbPair != oldValue else { return }
+            updateFont()
+            updateSubtitle()
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+        }
+    }
+    /// [openclaw-chat] The breadcrumb is one line: it says the bot itself, and its dot says a turn runs.
+    private var hasSubtitle: Bool { crumb == nil && (subtitle != nil || subtitleProject != nil || subtitleModel != nil) }
     /// The rendered subtitle text (tests).
     var shownSubtitleText: String? { subtitleLabel.isHidden ? nil : (subtitleLabel.attributedText?.string ?? subtitleLabel.text) }
     /// Whether the rendered subtitle carries an inline glyph attachment (tests).
@@ -362,24 +610,49 @@ final class ChatTitleView: UIView {
             subtitleLabel.text = nil
             return
         }
-        guard let project = subtitleProject, let font = subtitleLabel.font else {
+        guard let font = subtitleLabel.font, subtitleProject != nil || subtitleModel != nil || subtitleDot != nil else {
             subtitleLabel.attributedText = nil
             subtitleLabel.text = subtitle
             return
         }
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ChatPalette.label2]
         let out = NSMutableAttributedString()
-        if let emoji = project.emoji, !emoji.isEmpty {
-            out.append(NSAttributedString(string: emoji + "\u{2009}", attributes: attrs))
-        } else if let icon = UIImage(systemName: "folder.fill",
-                                     withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small)) {
-            let tint = (project.color ?? ChatPalette.label2).resolvedColor(with: traitCollection)
-            out.append(NSAttributedString(attachment: NSTextAttachment(image: icon.withTintColor(tint, renderingMode: .alwaysOriginal))))
-            out.append(NSAttributedString(string: "\u{2009}", attributes: attrs))
+        if let dot = subtitleDot {
+            // The mock-up's 6 pt dot beside 11 pt words: the dot keeps that ratio to the line's size.
+            let side = max(dp(5), (font.pointSize * 6 / 11).rounded())
+            let color = dot.resolvedColor(with: traitCollection)
+            let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
+                color.setFill()
+                UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: side, height: side)).fill()
+            }
+            let attachment = NSTextAttachment(image: image)
+            attachment.bounds = CGRect(x: 0, y: ((font.capHeight - side) / 2).rounded(), width: side, height: side)
+            out.append(NSAttributedString(attachment: attachment))
+            out.append(NSAttributedString(string: "\u{2005}", attributes: attrs))
         }
-        out.append(NSAttributedString(string: project.name, attributes: attrs))
+        if let project = subtitleProject {
+            if let emoji = project.emoji, !emoji.isEmpty {
+                out.append(NSAttributedString(string: emoji + "\u{2009}", attributes: attrs))
+            } else if let icon = UIImage(systemName: "folder.fill",
+                                         withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small)) {
+                let tint = (project.color ?? ChatPalette.label2).resolvedColor(with: traitCollection)
+                out.append(NSAttributedString(attachment: NSTextAttachment(image: icon.withTintColor(tint, renderingMode: .alwaysOriginal))))
+                out.append(NSAttributedString(string: "\u{2009}", attributes: attrs))
+            }
+            out.append(NSAttributedString(string: project.name, attributes: attrs))
+        }
         if let subtitle, !subtitle.isEmpty {
-            out.append(NSAttributedString(string: " · " + subtitle, attributes: attrs))
+            if out.length > 0, subtitleProject != nil { out.append(NSAttributedString(string: " · ", attributes: attrs)) }
+            out.append(NSAttributedString(string: subtitle, attributes: attrs))
+        }
+        if let model = subtitleModel, !model.name.isEmpty {
+            if out.length > 0 { out.append(NSAttributedString(string: " · ", attributes: attrs)) }
+            let logoSide = ceil(font.pointSize)
+            let logo = ProviderLogo.image(provider: model.providerSlug, modelId: model.modelId, size: logoSide, traits: traitCollection)
+            let attachment = NSTextAttachment(image: logo)
+            attachment.bounds = CGRect(x: 0, y: ((font.capHeight - logoSide) / 2).rounded(), width: logoSide, height: logoSide)
+            out.append(NSAttributedString(attachment: attachment))
+            out.append(NSAttributedString(string: "\u{2009}" + model.name, attributes: attrs))
         }
         subtitleLabel.attributedText = out
     }
@@ -409,13 +682,22 @@ final class ChatTitleView: UIView {
         }
     }
     /// [tasks-first] A menu the title opens on a tap, in place of `onTap` (a task's page: the list the task is in,
-    /// to move it). A small up-and-down chevron follows the name while it has one.
+    /// to move it; or in Compact mode the chat header's model switcher + Bot Info menu).
     var menu: UIMenu? {
         didSet {
-            menuButton.menu = menu
-            menuButton.isHidden = menu == nil
+            syncMenuButton()
             guard (menu == nil) != (oldValue == nil) else { return }
             accessibilityHint = menu == nil ? nil : "Shows a menu"
+            setName()
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+        }
+    }
+    /// Draws a small up-and-down chevron after the title while `menu != nil` (on for task list selectors; off for the
+    /// clean Compact chat header capsule).
+    var showsMenuChevron = true {
+        didSet {
+            guard showsMenuChevron != oldValue else { return }
             setName()
             invalidateIntrinsicContentSize()
             setNeedsLayout()
@@ -440,15 +722,121 @@ final class ChatTitleView: UIView {
         }
     }
 
+    // MARK: [openclaw-chat] The Mac's breadcrumb (App/Chat/ChatCrumb.swift)
+
+    /// "otto / Main" in place of the name and its line; nil draws the title as ever.
+    var crumb: ChatCrumb? {
+        didSet {
+            guard crumb != oldValue else { return }
+            who.words = crumb?.helpersWords
+            syncMenuButton()
+            if (crumb == nil) != (oldValue == nil) {
+                // The breadcrumb's first run (the bot, in grey) became the label's own colour: the plain title is
+                // strong ink again.
+                if crumb == nil { nameLabel.attributedText = nil; nameLabel.textColor = ChatPalette.label; nameLabel.text = title }
+                updateSubtitle()
+                updateFont()
+            }
+            setName()
+            // The Desktop Look draws the name in `applyLook`: drawn now, so the bar measures the breadcrumb, not the
+            // old title.
+            if Theme.isDesktop { applyLook() }
+            updateLabel()
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+            onSizeChange?()
+        }
+    }
+    /// The chat's menu, hung from the chat's name in the breadcrumb (a `menu` set for the whole title comes first).
+    var crumbMenu: UIMenu? {
+        didSet {
+            syncMenuButton()
+            guard (crumbMenu == nil) != (oldValue == nil), crumb != nil else { return }
+            setName()
+            if Theme.isDesktop { applyLook() }   // the chevron comes or goes before the bar measures the title
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+            onSizeChange?()
+        }
+    }
+    /// The bot's small face among who is in the chat.
+    var crumbFace: UIView? {
+        get { who.face }
+        set { who.face = newValue }
+    }
+    private let who = ChatCrumbWho()
+    /// Where the chat's name starts in the breadcrumb's line (the menu hangs from there on).
+    private var crumbLead: CGFloat = 0
+    /// The breadcrumb as drawn (tests).
+    var shownCrumbText: String? { crumb == nil ? nil : nameLabel.attributedText?.string }
+
+    private var whoWidth: CGFloat {
+        guard let crumb, crumb.helpers > 0 else { return 0 }
+        return ChatCrumbWho.gap + ceil(who.intrinsicContentSize.width)
+    }
+
+    private func syncMenuButton() {
+        let shown = menu ?? (crumb != nil ? crumbMenu : nil)
+        menuButton.menu = shown
+        menuButton.isHidden = shown == nil
+    }
+
+    /// The breadcrumb's line: the bot in grey, the slash, the chat's dot, then the chat's name in strong ink with the
+    /// title's own marks (a pull request, the muted bell) and the chevron its menu hangs from.
+    private func crumbText(_ crumb: ChatCrumb, size: CGFloat, system: Bool) -> NSAttributedString {
+        let plain = system ? HQFont.system(ofSize: size, weight: .regular) : HQFont.face(ofSize: size, weight: .regular)
+        let strong = system ? HQFont.system(ofSize: size, weight: .semibold) : HQFont.face(ofSize: size, weight: .semibold)
+        let out = NSMutableAttributedString(attributedString: crumb.lead(font: plain, traits: traitCollection))
+        crumbLead = ceil(out.size().width)
+        out.append(nameText(crumb.chat, attributes: [.font: strong, .foregroundColor: ChatPalette.label]))
+        if menu == nil, crumbMenu != nil,
+           let mark = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(font: plain, scale: .small)) {
+            out.append(NSAttributedString(string: "\u{2004}", attributes: [.font: plain]))
+            out.append(NSAttributedString(attachment: NSTextAttachment(image: mark.withTintColor(ChatPalette.label2.resolvedColor(with: traitCollection), renderingMode: .alwaysOriginal))))
+        }
+        return out
+    }
+
+    /// The breadcrumb's line as wide as its words, who is in the chat after it, and the menu over the chat's name.
+    private func placeCrumb(from x: CGFloat, width: CGFloat) {
+        guard crumb != nil else {
+            who.isHidden = true
+            return
+        }
+        let whoW = whoWidth
+        let nameW = min(ceil(nameLabel.intrinsicContentSize.width), max(0, width - whoW))
+        nameLabel.textAlignment = .natural
+        nameLabel.frame = CGRect(x: x, y: 0, width: nameW, height: bounds.height)
+        who.isHidden = whoW == 0
+        if whoW > 0 {
+            let size = who.intrinsicContentSize
+            who.frame = CGRect(x: x + nameW + ChatCrumbWho.gap, y: ((bounds.height - size.height) / 2).rounded(),
+                               width: max(0, min(size.width, bounds.width - x - nameW - ChatCrumbWho.gap)), height: size.height)
+        }
+        if menu == nil, crumbMenu != nil {
+            let lead = min(crumbLead, nameW)
+            menuButton.frame = CGRect(x: x + lead - dp(4), y: 0, width: nameW - lead + dp(8), height: bounds.height)
+        }
+    }
+
     private func updateLabel() {
+        if let crumb {
+            accessibilityLabel = (crumb.spoken + [pullRequest.map { "Pull request: " + $0.summary }, muted ? "Muted" : nil].compactMap { $0 })
+                .joined(separator: ", ")
+            return
+        }
         accessibilityLabel = [title, pullRequest.map { "Pull request: " + $0.summary }, muted ? "Muted" : nil,
-                              subtitleProject.map { "Project: \($0.name)" }, subtitle].compactMap { $0 }.joined(separator: ", ")
+                              subtitleProject.map { "Project: \($0.name)" }, subtitle, subtitleModel?.name].compactMap { $0 }.joined(separator: ", ")
     }
 
     /// The name with the muted bell after it (Desktop Look draws its capitals in `applyLook`, on every layout).
     private func setName() {
         if Theme.isDesktop { setNeedsLayout(); return }
-        if muted || menu != nil || pullRequest != nil, let font = nameLabel.font {
+        if let crumb, let font = nameLabel.font {   // [openclaw-chat]
+            nameLabel.attributedText = crumbText(crumb, size: font.pointSize, system: false)
+            return
+        }
+        if muted || (menu != nil && showsMenuChevron) || pullRequest != nil, let font = nameLabel.font {
             nameLabel.attributedText = nameText(title, attributes: [.font: font, .foregroundColor: ChatPalette.label])
         } else if nameLabel.attributedText?.containsAttachments(in: NSRange(location: 0, length: nameLabel.attributedText?.length ?? 0)) == true
                     || nameLabel.text != title {
@@ -468,7 +856,7 @@ final class ChatTitleView: UIView {
             name.insert(NSAttributedString(attachment: mark), at: 0)
         }
         // The muted bell, then the menu's chevron, each a hair after the name.
-        for symbol in [muted ? "bell.slash" : nil, menu != nil ? "chevron.up.chevron.down" : nil].compactMap({ $0 }) {
+        for symbol in [muted ? "bell.slash" : nil, (menu != nil && showsMenuChevron) ? "chevron.up.chevron.down" : nil].compactMap({ $0 }) {
             guard let mark = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small)) else { continue }
             name.append(NSAttributedString(string: "\u{2009}", attributes: attributes))
             name.append(NSAttributedString(attachment: NSTextAttachment(image: mark.withTintColor(ChatPalette.label2, renderingMode: .alwaysOriginal))))
@@ -486,6 +874,8 @@ final class ChatTitleView: UIView {
         subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.isHidden = true
         glass.contentView.addSubview(subtitleLabel)
+        who.isHidden = true
+        glass.contentView.addSubview(who)   // [openclaw-chat]
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         glass.addGestureRecognizer(tap)
         addSubview(menuButton)   // over the glass: with a menu, the tap is the menu's
@@ -520,7 +910,7 @@ final class ChatTitleView: UIView {
             view.onSizeChange?()
         }
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: ChatTitleView, _) in
-            if view.subtitleProject != nil { view.updateSubtitle() }
+            if view.subtitleProject != nil || view.subtitleModel != nil || view.subtitleDot != nil { view.updateSubtitle() }
         }
     }
 
@@ -547,14 +937,20 @@ final class ChatTitleView: UIView {
         1
         #endif
     }
+    /// [compact-composer] 28 pt inside the 44 pt full capsule leaves an even ~7–8 pt halo around the rounded-square
+    /// bot face (matching Mac's 28 pt face and keeping corners clear of the 22 pt capsule curve).
     private var faceSide: CGFloat {
-        #if targetEnvironment(macCatalyst)
         min((28 * Self.macChrome).rounded(), Self.rowHeight - dp(6))
+    }
+    private var desktopFaceSide: CGFloat {
+        #if targetEnvironment(macCatalyst)
+        // [mac-polish-1209] An even 20 pt on the Mac (26 design points at 77 %): 22 × 0.77 drew a 17 pt face whose
+        // odd side put its edges between pixels, a soft fringe on a 1x screen.
+        return (26 * Self.macChrome / 2).rounded() * 2
         #else
-        min((34 * Self.macChrome).rounded(), Self.rowHeight - dp(4))
+        return (22 * Self.macChrome).rounded()
         #endif
     }
-    private var desktopFaceSide: CGFloat { (22 * Self.macChrome).rounded() }
     #if targetEnvironment(macCatalyst)
     private let islandChevron = UIImageView()
     private var islandHovered = false
@@ -562,7 +958,7 @@ final class ChatTitleView: UIView {
         let inside = recognizer.state == .began || recognizer.state == .changed
         guard inside != islandHovered else { return }
         islandHovered = inside
-        let showChevron = inside && !Theme.isDesktop && menu == nil
+        let showChevron = inside && !Theme.isDesktop && menu == nil && crumb == nil
         let targetAlpha: CGFloat = showChevron ? 1 : 0
         let targetShift: CGAffineTransform = showChevron ? .identity : CGAffineTransform(translationX: -4, y: 0)
         if HQMotion.reduced {
@@ -585,15 +981,24 @@ final class ChatTitleView: UIView {
         // scaled for UI Scale a second time, and with the name over it the pair outgrew the 44 pt glass from about
         // 125 %: the bot's line hung under the pill. With a subtitle both shrink together until they fit; 17 + 13 at
         // 100 % already does.
-        var sub = min(HQFont.preferred(.footnote, compatibleWith: traitCollection).pointSize, 18 * grow)
+        // [openclaw-chat] The iPhone's "otto" over "• Main" takes the model line's tight pair too (the mock-up's 15 + 11).
+        let tight = subtitleModel != nil || crumbPair
+        let subStyle: UIFont.TextStyle = tight ? .caption1 : .footnote
+        var sub = min(HQFont.preferred(subStyle, compatibleWith: traitCollection).pointSize, (tight ? 16 : 18) * grow)
+        if tight, !DeviceWord.isMac {
+            size = min(size, 15 * grow)   // tight, airy 2-line hierarchy inside the 44 pt full capsule
+        }
+        // [openclaw-chat] The chat's name is a clear step under the bot's, the mock-up's 11 to 15.
+        if crumbPair { sub = min(sub, size * 11 / 15) }
         if hasSubtitle {
             let room: CGFloat = Self.rowHeight - 4, lines = (size + sub) * 1.2
             if lines > room { size *= room / lines; sub *= room / lines }
         }
-        nameLabel.font = HQFont.face(ofSize: size, weight: .semibold)
-        subtitleLabel.font = HQFont.face(ofSize: sub)
-        if muted || pullRequest != nil { setName() }
-        if subtitleProject != nil { updateSubtitle() }
+        nameLabel.font = HQFont.face(ofSize: size, weight: .medium)
+        subtitleLabel.font = HQFont.face(ofSize: sub, weight: .regular)
+        if muted || pullRequest != nil || (menu != nil && showsMenuChevron) || crumb != nil { setName() }
+        if subtitleProject != nil || subtitleModel != nil || subtitleDot != nil { updateSubtitle() }
+        who.updateFont()
         invalidateIntrinsicContentSize()
     }
 
@@ -620,14 +1025,23 @@ final class ChatTitleView: UIView {
             let accessoryW: CGFloat = showsAccessory ? desktopFaceSide + dp(7) : 0
             var nameW = ceil(nameLabel.intrinsicContentSize.width)
             if hasSubtitle { nameW = max(nameW, ceil(subtitleLabel.intrinsicContentSize.width)) }
-            return CGSize(width: min(maxWidth, 10 + accessoryW + nameW + 10), height: Self.rowHeight)
+            return CGSize(width: min(maxWidth, 10 + accessoryW + nameW + whoWidth + 10), height: Self.rowHeight)
         }
-        let accessoryW: CGFloat = showsAccessory ? faceSide + (MacIdiom.on ? 8 : dp(10)) : 0
-        let pad: CGFloat = showsAccessory ? (MacIdiom.on ? 6 : 5) : 14
-        let trailingPad: CGFloat = MacIdiom.on ? 18 : 14
+        let accessoryW: CGFloat = showsAccessory ? faceSide + (MacIdiom.on ? 8 : dp(9)) : 0
+        let pad: CGFloat = showsAccessory ? (MacIdiom.on ? 6 : 11) : 16
+        let trailingPad: CGFloat = MacIdiom.on ? 18 : 16
         var nameW = ceil(nameLabel.intrinsicContentSize.width)
-        if hasSubtitle { nameW = max(nameW, ceil(subtitleLabel.intrinsicContentSize.width)) }
-        return CGSize(width: min(maxWidth, pad + accessoryW + nameW + trailingPad), height: Self.rowHeight)
+        if hasSubtitle {
+            var subW = ceil(subtitleLabel.intrinsicContentSize.width)
+            if subtitleModel != nil, !DeviceWord.isMac {
+                // Keep the capsule jewel-like even for an unusually long custom model name without restricting long
+                // session titles (the full model name stays visible in the tap menu and + Model card).
+                let modelCap: CGFloat = (subtitleProject == nil && subtitle == nil) ? dp(124) : dp(164)
+                subW = min(subW, modelCap)
+            }
+            nameW = max(nameW, subW)
+        }
+        return CGSize(width: min(maxWidth, pad + accessoryW + nameW + whoWidth + trailingPad), height: Self.rowHeight)
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize { intrinsicContentSize }
@@ -644,14 +1058,14 @@ final class ChatTitleView: UIView {
         nameLabel.textAlignment = alignment
         subtitleLabel.textAlignment = alignment
         if Theme.isDesktop { layoutDesktop(); return }
-        var x: CGFloat = showsAccessory ? (MacIdiom.on ? 6 : 5) : 14
+        var x: CGFloat = showsAccessory ? (MacIdiom.on ? 6 : 11) : 16
         accessory?.isHidden = !showsAccessory
         if let accessory, showsAccessory {
             let side = faceSide
             accessory.frame = CGRect(x: x, y: (bounds.height - side) / 2, width: side, height: side)
-            x += side + (MacIdiom.on ? 8 : dp(10))
+            x += side + (MacIdiom.on ? 8 : dp(9))
         }
-        let trailingPad: CGFloat = MacIdiom.on ? 18 : 14
+        let trailingPad: CGFloat = MacIdiom.on ? 18 : 16
         let width = max(0, bounds.width - x - trailingPad)
         if hasSubtitle, let nameFont = nameLabel.font, let subFont = subtitleLabel.font {
             // Name over the bot's name, centred as a pair in the 44 pt glass.
@@ -662,10 +1076,11 @@ final class ChatTitleView: UIView {
         } else {
             nameLabel.frame = CGRect(x: x, y: 0, width: width, height: bounds.height)
         }
+        placeCrumb(from: x, width: width)
         #if targetEnvironment(macCatalyst)
         let chevSize: CGFloat = 12
         islandChevron.frame = CGRect(x: bounds.width - chevSize - 4, y: (bounds.height - chevSize) / 2, width: chevSize, height: chevSize)
-        islandChevron.isHidden = Theme.isDesktop || menu != nil
+        islandChevron.isHidden = Theme.isDesktop || menu != nil || crumb != nil
         #endif
     }
 
@@ -686,8 +1101,8 @@ final class ChatTitleView: UIView {
             glass.layer.borderWidth = 0
             rule.backgroundColor = HQPalette.tintText.resolvedColor(with: traitCollection).cgColor
             let font = HQFont.system(ofSize: 13.5 * HQFont.dynamicRatio(traitCollection), weight: .semibold)
-            nameLabel.attributedText = nameText(title,
-                                                attributes: [.font: font, .foregroundColor: ChatPalette.label])
+            nameLabel.attributedText = crumb.map { crumbText($0, size: font.pointSize, system: true) }
+                ?? nameText(title, attributes: [.font: font, .foregroundColor: ChatPalette.label])
             desktopDrawn = true
         } else if desktopDrawn {
             desktopDrawn = false
@@ -699,6 +1114,7 @@ final class ChatTitleView: UIView {
             nameLabel.text = title
             nameLabel.textColor = ChatPalette.label
             updateFont()
+            if crumb != nil { setName() }   // [openclaw-chat] the breadcrumb again, in this look's type
         }
         #if targetEnvironment(macCatalyst)
         // [mac] Stress test 2026-10-28 #50: a Mac toolbar's title is plain words, not a glass pill (Kanban's and
@@ -712,7 +1128,9 @@ final class ChatTitleView: UIView {
         accessory?.isHidden = !showsAccessory
         if let accessory, showsAccessory {
             let side = desktopFaceSide
-            accessory.frame = CGRect(x: x, y: (bounds.height - side) / 2, width: side, height: side)
+            // [mac-polish-1209] On the Mac the face's corner on a whole point, so its edges land on whole pixels.
+            let faceX = MacIdiom.on ? x.rounded() : x, faceY = MacIdiom.on ? ((bounds.height - side) / 2).rounded() : (bounds.height - side) / 2
+            accessory.frame = CGRect(x: faceX, y: faceY, width: side, height: side)
             x += side + dp(7)
         }
         let width = max(0, bounds.width - x - 10)
@@ -724,6 +1142,7 @@ final class ChatTitleView: UIView {
         } else {
             nameLabel.frame = CGRect(x: x, y: 0, width: width, height: bounds.height)
         }
+        placeCrumb(from: x, width: width)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         rule.frame = CGRect(x: 0, y: bounds.height - dp(2), width: bounds.width, height: dp(2))
@@ -733,6 +1152,8 @@ final class ChatTitleView: UIView {
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
         if Theme.isDesktop { applyLook() }
+        // [openclaw-chat] The breadcrumb's dot and chevron are pictures in Light's or Dark's colour: drawn again.
+        else if crumb != nil, previous?.hasDifferentColorAppearance(comparedTo: traitCollection) != false { setName() }
     }
 
     @objc private func tapped() {
@@ -752,8 +1173,10 @@ final class ChatTitleView: UIView {
 /// The status line under the title (spec 06 §4.1): a small glass capsule with three working dots and the words.
 /// The transcript reserves its height whether or not it shows, so it never moves anything.
 final class ChatStatusPill: UIView {
+    /// Weak registry of status pills currently attached to a window (lets `ConnectionBanner` check in O(1) instead of walking the full UIWindow tree).
+    static let activePills = NSHashTable<ChatStatusPill>.weakObjects()
     private let glass: UIVisualEffectView = {
-        let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+        let view = UIVisualEffectView(effect: MacFloatSurface.glass())
         view.cornerConfiguration = .capsule()
         return view
     }()
@@ -764,7 +1187,9 @@ final class ChatStatusPill: UIView {
     var onSignIn: (() -> Void)? { didSet { updateTappable() } }
     /// [Mac AAA 2026-11-17] The words came or went (the chat moves a notice under them).
     var onChange: (() -> Void)?
-    /// [Mac AAA 2026-11-17] The page's colour under the glass on the Mac (the activity pill's backing).
+    /// [Mac AAA 2026-11-17] The page's colour on the Mac (the activity pill's backing). [refine 2026-12-08] It is the
+    /// capsule's one surface there: no glass over it, and no band across the chat behind it (`MacFloatSurface`). It
+    /// hugs the words, which is what keeps them readable over a message.
     private let backing = UIView()
     /// [Mac AAA 2026-11-17] The Mac's capsule is the activity pill's sibling: its height (34), padding (14), text size
     /// and weight, the working dots before the words with its glyph's 4 pt gap, the page under its glass. The owner:
@@ -780,9 +1205,8 @@ final class ChatStatusPill: UIView {
         super.init(frame: frame)
         if Self.mac {
             backing.isUserInteractionEnabled = false
-            backing.backgroundColor = ChatPalette.page
-            backing.cornerConfiguration = .capsule()
             addSubview(backing)
+            registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: ChatStatusPill, _) in view.setNeedsLayout() }
         }
         addSubview(glass)
         label.lineBreakMode = .byTruncatingTail
@@ -813,6 +1237,11 @@ final class ChatStatusPill: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window != nil {
+            Self.activePills.add(self)
+        } else {
+            Self.activePills.remove(self)
+        }
         syncDots()
     }
 
@@ -875,9 +1304,15 @@ final class ChatStatusPill: UIView {
         setNeedsLayout()
         // [perf] The dots' repeating animations stop once the pill has faded out (or while the dots are hidden), so an
         // idle chat runs none; `animateDots` restarts them when the working words come back.
-        UIView.animate(withDuration: HQMotion.fade, animations: { self.alpha = text == nil ? 0 : 1 }, completion: { _ in   // motion-ok: opacity only
-            if self.text == nil { self.stopDots() }
-        })
+        let targetAlpha: CGFloat = text == nil ? 0 : 1
+        if window != nil && UIView.areAnimationsEnabled {
+            UIView.animate(withDuration: HQMotion.fade, animations: { self.alpha = targetAlpha }, completion: { _ in   // motion-ok: opacity only
+                if self.text == nil { self.stopDots() }
+            })
+        } else {
+            alpha = targetAlpha
+            if text == nil { stopDots() }
+        }
         if text != nil && !(quiet || attention) { animateDots() } else if text != nil { stopDots() }
         onChange?()
     }
@@ -906,7 +1341,10 @@ final class ChatStatusPill: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         glass.frame = bounds
-        backing.frame = bounds.insetBy(dx: 1, dy: 1)
+        if Self.mac {
+            backing.frame = bounds
+            MacFloatSurface.style(backing, radius: bounds.height / 2, traits: traitCollection)
+        }
         var x: CGFloat = Self.pad
         if dots.first?.isHidden == false {
             let mid = (bounds.height - dotSize) / 2
@@ -945,7 +1383,7 @@ final class ChatStatusPill: UIView {
 /// chat's working notices ("Switching to …", with a spinner) until they are replaced.
 final class ChatNoticeToast: UIView {
     private let glass: UIVisualEffectView = {
-        let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+        let view = UIVisualEffectView(effect: MacFloatSurface.glass())
         view.cornerConfiguration = .capsule()
         return view
     }()
@@ -962,7 +1400,7 @@ final class ChatNoticeToast: UIView {
     }
     /// MENUS (spec 1x §5.3): leads a notice that stays while something runs ("Switching to …").
     private let spinner = UIActivityIndicatorView(style: .medium)
-    /// [mac] Shown, until `hide()`: the chat draws a page-coloured backing behind it meanwhile.
+    /// [mac] Shown, until `hide()`: the chat steps the Earlier pill and the Find bar down under it meanwhile.
     private(set) var isShowing = false
     var onShowingChange: (() -> Void)?
 
@@ -971,11 +1409,11 @@ final class ChatNoticeToast: UIView {
         isUserInteractionEnabled = false
         alpha = 0
         #if targetEnvironment(macCatalyst)
-        // [Mac AAA 2026-11-17] The status capsule's sibling on the Mac: the page's colour under the glass, its height and
-        // its words (the activity pill's), so a notice and the status line read as one family.
-        backgroundColor = ChatPalette.page
-        layer.cornerCurve = .continuous
+        // [Mac AAA 2026-11-17] The status capsule's sibling on the Mac: the page's colour, its height and its words (the
+        // activity pill's), so a notice and the status line read as one family. [refine 2026-12-08] The page's colour
+        // is its one surface: no glass over it (`MacFloatSurface`, styled in `layoutSubviews`).
         heightAnchor.constraint(greaterThanOrEqualToConstant: ChatMetrics.statusLineHeight).isActive = true
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (view: ChatNoticeToast, _) in view.setNeedsLayout() }
         #endif
         addSubview(glass)
         glass.translatesAutoresizingMaskIntoConstraints = false
@@ -1037,7 +1475,8 @@ final class ChatNoticeToast: UIView {
     #if targetEnvironment(macCatalyst)
     override func layoutSubviews() {
         super.layoutSubviews()
-        layer.cornerRadius = bounds.height / 2   // [Mac AAA 2026-11-17] the backing in the glass capsule's shape
+        // [Mac AAA 2026-11-17] A capsule (two lines: the same round ends). [refine 2026-12-08] Its one surface.
+        MacFloatSurface.style(self, radius: bounds.height / 2, traits: traitCollection)
     }
     #endif
 
@@ -1234,6 +1673,14 @@ final class ChatEdgeStandIn: UIView {
         didSet { if hard != oldValue { updateColors() } }
     }
 
+    /// [openclaw-look] The OpenClaw Look's chat top (the Main chat mockup, chat.html: the bar stands on the page's own
+    /// colour, the conversation and the contour lines start under it, "the top of the chat fades softly under the bar.
+    /// No hard band"): the page colour whole down to the bar's foot, then run out to nothing over the last `tail` points.
+    /// Zero: off (the iOS look's see-through fade).
+    var pageBarTail: CGFloat = 0 {
+        didSet { if pageBarTail != oldValue { updateColors(); setNeedsLayout() } }
+    }
+
     /// Draws a whisper bottom hairline at the foot of the hard translucent sheet (used in Native mode when the
     /// extra-chats banner owns the header edge).
     var showsHairline = false {
@@ -1265,11 +1712,13 @@ final class ChatEdgeStandIn: UIView {
             if solid {
                 veil = 1
             } else if nativeSheet {
-                veil = picture.showsPicture ? 0.55 : 0.65
+                veil = picture.showsOwnPicture ? 0.55 : 0.65
             } else if macGlass {
                 veil = keeps ? 0.45 : 0.42
             } else {
-                veil = DesktopFrost.barTintAlpha
+                // [portal] The iPhone's and iPad's chat header is the canvas near whole in Portal (`DesktopFrost.barShare`).
+                veil = DesktopFrost.barShare(DesktopFrost.barTintAlpha, portal: ThemeTable.portalDesktop,
+                                             dark: traitCollection.userInterfaceStyle == .dark)
             }
             wash.colors = [page.withAlphaComponent(veil).cgColor, page.withAlphaComponent(veil).cgColor]
             wash.locations = [0, 1]
@@ -1294,7 +1743,18 @@ final class ChatEdgeStandIn: UIView {
         // [top-bar-soft] Owner 2026-11-17, of the kept band: "you can't even see through it. It's just solid … the whole
         // point is … a blur that fades away". Kept, it is the blur alone on a picture and a light veil of the page
         // colour over it otherwise (the clock stays readable); the conversation and the picture show through it.
-        let veil: CGFloat = picture.showsPicture ? 0 : 1
+        let veil: CGFloat = picture.showsOwnPicture ? 0 : 1
+        if pageBarTail > 0 {
+            // [openclaw-look] Whole under the clock and the bar (the mockup's nav is the page), soft under its foot.
+            // No blur: its material's own tint outlived the wash in the tail, a lighter strip under the bar's foot.
+            blur.isHidden = true
+            wash.colors = [page.cgColor, page.cgColor, page.withAlphaComponent(0).cgColor]
+            placeStops()
+            #if DEBUG
+            accessibilityValue = solid ? "opaque=1" : "opaque=0"
+            #endif
+            return
+        }
         wash.colors = solid
             ? [page.cgColor, page.cgColor, page.withAlphaComponent(0).cgColor]
             : keeps ? [page.withAlphaComponent(0.5 * veil).cgColor, page.withAlphaComponent(0.25 * veil).cgColor, page.withAlphaComponent(0).cgColor]
@@ -1327,7 +1787,11 @@ final class ChatEdgeStandIn: UIView {
     private func placeStops() {
         guard !hard else { return }
         let solid = HQAccessibility.reduceTransparency
-        if keeps, bounds.height > 0 {
+        if pageBarTail > 0, bounds.height > 0 {
+            let foot = NSNumber(value: Double(max(0, (bounds.height - pageBarTail) / bounds.height)))
+            blurMask.locations = [0, foot, 1]
+            wash.locations = [0, foot, 1]
+        } else if keeps, bounds.height > 0 {
             let whole = min((window?.safeAreaInsets.top ?? 0) * 0.75, bounds.height * 0.5)
             let hold = NSNumber(value: Double(solid ? max(0, (bounds.height - Self.keptRun) / bounds.height) : whole / bounds.height))
             blurMask.locations = [0, hold, 1]
@@ -1372,5 +1836,55 @@ final class ChatEdgeStandIn: UIView {
         UIView.animate(withDuration: HQMotion.fade, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {   // motion-ok: opacity only
             self.alpha = 0
         }
+    }
+}
+
+/// [portal] The band under the message box on the iPhone and iPad in Portal: the stage itself (its colour and, in
+/// light, its grain) from the screen's foot up to a short fade above the box, as the desktop docks its composer ("the
+/// band under the card is the stage itself ... so the transcript never shows through beneath the edge", fading in
+/// over `--portal-composer-dock-fade`, 1rem: app/chat/stage.css:26-34, :44-50; tokens/space.css:213). The system's
+/// soft edge there blurred the rows into the gap under the box. The Mac ends its rows behind the box instead
+/// (`macTranscriptOverlayBoundary`). The Hermes Look draws no chat picture, so the stage is all that is under it.
+/// The desktop's fade is 16 px; the app's newest row rests 8 pt over the composer, 5 pt over the box, so the fade
+/// has that room and no more, or the row's last line would stand dimmed inside it.
+final class PortalDockBand: UIView {
+    /// The box's rise over the composer's top (`ComposerView.boxRise` on the iPhone and iPad).
+    static let boxRise: CGFloat = 3
+    /// The run above the box over which the band comes in at rest (keeps the newest row crisp).
+    static var fade: CGFloat { max(0, ChatMetrics.composerContentGap - boxRise) }
+    /// Taller soft fade used while scrolled away from the bottom so lines scrolling behind the jump button soften
+    /// cleanly into the stage instead of colliding sharply with the floating circle.
+    static let scrolledFade: CGFloat = 48
+    /// True while the transcript is scrolled up and the jump button floats above the composer.
+    var scrolled = false {
+        didSet {
+            guard scrolled != oldValue else { return }
+            setNeedsLayout()
+        }
+    }
+    var activeFade: CGFloat { scrolled ? Self.scrolledFade : Self.fade }
+    private let grain = PortalGrainView(.stage)
+    private let fadeMask = CAGradientLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        backgroundColor = ChatPalette.page
+        grain.frame = bounds
+        addSubview(grain)
+        fadeMask.colors = [UIColor.clear.cgColor, UIColor.black.cgColor, UIColor.black.cgColor]
+        layer.mask = fadeMask
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fadeMask.frame = bounds
+        fadeMask.locations = [0, NSNumber(value: bounds.height > 0 ? min(1, Double(activeFade / bounds.height)) : 0), 1]
+        CATransaction.commit()
     }
 }

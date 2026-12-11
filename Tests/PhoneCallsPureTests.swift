@@ -695,7 +695,7 @@ struct PhoneCallPresentationTests {
         call.duration = 124
         let stored = PhoneResultMessage(call)
         let card = try #require(PhoneResultCard(stored: stored.text))
-        #expect(card.title == "Call Finished · 2m 04s")
+        #expect(card.title == "+1 212 555 0142 · Finished, 2m 04s")
         #expect(card.subtitle == "Corner Bistro booked a table at 7:15.")
         #expect(card.mark == .success)
         #expect(card.localCall(in: []) == nil)
@@ -709,7 +709,8 @@ struct PhoneCallPresentationTests {
         let parsed = try #require(PhoneResultCard(stored: PhoneResultMessage(noSummary).text))
         #expect(parsed.name == "Corner Bistro")
         #expect(parsed.goal == "Move my appointment")
-        #expect(parsed.subtitle == "Corner Bistro · +1 212 555 0142\nMove my appointment")
+        #expect(parsed.title == "Corner Bistro · Finished, 1m 32s")
+        #expect(parsed.subtitle == "+1 212 555 0142\nMove my appointment")
         #expect(parsed.questions.count == 2)
         #expect(parsed.transcriptLines == ["Assistant: Hello"])
         let message = ChatMessage(id: "result", role: .user, parts: [.text(stored.text)], timestamp: nil, rowId: nil)
@@ -719,6 +720,27 @@ struct PhoneCallPresentationTests {
         let input = ChatRowBuilder.Input(messages: shown, isRunning: false, botName: "Hermes", expanded: [])
         let rows = ChatRowBuilder.build(input)
         #expect(rows.contains { if case .phoneResult(let drawn, _) = $0.kind { return drawn == card }; return false })
+    }
+
+    @Test func resultCardNamesWhoWasCalled() throws {
+        // [phone-card] Two calls in a row, each with a summary: each card says which place answered.
+        var bistro = PhoneChatTextTests.ended([])
+        bistro.name = "Example Bistro"
+        bistro.summary = "They have a table at 7. Ask for the patio."
+        var cafe = PhoneCallRecord(id: "d", sessionID: "s2", to: "+12125550143", purpose: "Book a table",
+                                   placedAt: Date(timeIntervalSince1970: 0), hangupCommandID: "h2")
+        cafe.state = .ended; cafe.outcome = .finished; cafe.settled = true
+        cafe.summary = "They're fully booked."
+        cafe.duration = 48
+        let first = try #require(PhoneResultCard(stored: PhoneResultMessage(bistro).text))
+        let second = try #require(PhoneResultCard(stored: PhoneResultMessage(cafe).text))
+        #expect(first.title == "Example Bistro · Finished, 1m 32s")
+        #expect(first.subtitle == "They have a table at 7.")
+        #expect(second.title == "+1 212 555 0143 · Finished, 48s")
+        // VoiceOver hears words, not "1m" and a dot.
+        #expect(first.spoken == "Call to Example Bistro finished, 1 minute 32 seconds. They have a table at 7.")
+        #expect(second.spoken == "Call to +1 212 555 0143 finished, 48 seconds. They're fully booked.")
+        #expect(PhoneChatCardContent.result(first).spoken == first.spoken)
     }
 
     @Test func insightsOnlyUseCompletedPlainStrings() throws {

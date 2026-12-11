@@ -33,6 +33,69 @@ import Testing
         #expect(SessionLatestRules.latest([]) == nil)
     }
 
+    @Test func photoPreviewHidesDefaultCaptionAndTurnContext() {
+        let memory = "<memory-context>\n[System note: recalled memory, NOT new user input]\n- demo preference\n</memory-context>"
+        let notes = [
+            "(Hermes HQ: if you use your browser and meet a sign-in, sign in yourself: browser_vault fill a saved login. Enter codes securely.)",
+            "(Hermes HQ: for websites use your own browser tools, which the user can watch in Watch Browser. Sign in yourself.)",
+        ]
+        for note in notes {
+            let context = memory + "\n\n" + note + "\n\n[Proactivity]\nTask: Demo task · abc123"
+            for caption in [AttachmentSender.defaultQuestion, "Look at this"] {
+                let expected = caption == AttachmentSender.defaultQuestion ? "Photo" : caption
+                let flattened = caption + "\n\n[Image attached at: /tmp/a.jpg]\n[screenshot]\n" + context
+                let array: JSONValue = .array([
+                    ["type": "text", "text": .string(caption)],
+                    ["type": "image_url", "image_url": ["url": "/tmp/a.jpg"]],
+                    ["type": "text", "text": .string(context)],
+                ])
+                for content in [JSONValue.string(flattened), array] {
+                    #expect(SessionLatestRules.latest([["id": 1, "role": "user", "content": content]]) == expected)
+                }
+            }
+        }
+        #expect(SessionLatestRules.latest([["id": 1, "role": "user", "content": "Text-only control",
+                                           "api_content": .string(memory)]]) == "Text-only control")
+        #expect(SessionLatestRules.latest([["id": 1, "role": "user", "content": .string(AttachmentSender.defaultQuestion)]])
+                == AttachmentSender.defaultQuestion, "the same words without a photo are genuinely typed")
+    }
+
+    @Test func taskGlimpseHidesPhotoScaffolding() {
+        let context = "\n<memory-context>\nDemo memory\n</memory-context>\n"
+            + "(Hermes HQ: for websites use your own browser tools. Sign in yourself.)\n[Proactivity]\nTask: Demo task · abc123"
+        for caption in ["", AttachmentSender.defaultQuestion, "Look at this"] {
+            let message = ChatMessage(id: "photo", role: .user, parts: [.text(caption + context)], timestamp: nil, rowId: nil)
+            #expect(TodoSheetModel.glimpseText(message, hasPhoto: true) == (caption == "Look at this" ? caption : "Photo"))
+        }
+        let typed = ChatMessage(id: "text", role: .user, parts: [.text(AttachmentSender.defaultQuestion)], timestamp: nil, rowId: nil)
+        #expect(TodoSheetModel.glimpseText(typed, hasPhoto: false) == AttachmentSender.defaultQuestion)
+    }
+
+    @Test func oldPhotoPreviewCacheIsReadAgain() async throws {
+        let client = BotsFakeGatewayClient()
+        client.onREST { _, path, _, _ in
+            if path.hasSuffix("/messages") {
+                return try JSONValue.object(["messages": [["id": 1, "role": "user",
+                    "content": "What do you see in this image?\n[Image attached at: /tmp/a.jpg]\n[screenshot]"]]]).encoded()
+            }
+            return Self.sidebar(1_791_000_000)
+        }
+        var timing = SessionStoreTiming.fast
+        timing.readsLatest = true
+        let store = SessionStore(client: client, account: .botsTestAccount, cacheDirectory: BotsTest.tempDirectory(), timing: timing)
+        #expect(await BotsTest.waitUntil { store.sessions.first?.preview == "Photo" })
+        let reads = client.restCalls.filter { $0.path.hasSuffix("/messages") }.count
+        let legacy = Data(#"{"at":1791000000,"text":"What do you see in this image?","role":"user","count":4}"#.utf8)
+        let cached = try JSONDecoder().decode(SessionLatestMessage.self, from: legacy)
+        #expect(cached.projectionVersion == nil)
+        store.device.latest[SessionStore.writeKey(id: "s1", profile: "ivy")] = cached
+        store.refreshLatest()
+        #expect(await BotsTest.waitUntil { client.restCalls.filter { $0.path.hasSuffix("/messages") }.count > reads })
+        #expect(await BotsTest.waitUntil { store.sessions.first?.preview == "Photo" })
+        store.stop()
+        RosterDiskWriter.shared.flush()
+    }
+
     @Test func rowShowsNewestMessageAndRereadsWhenActivityMoves() async throws {
         let client = BotsFakeGatewayClient()
         let active = LockedBox(1_791_000_000.0)

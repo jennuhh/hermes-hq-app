@@ -39,6 +39,7 @@ import Foundation
 
     typealias Dial = @MainActor ([URLQueryItem]) async throws -> any TerminalSocketing
     private let dial: Dial
+    private let visibility: AppVisibility
     private var socket: (any TerminalSocketing)?
     private var runner: Task<Void, Never>?
     private var size = (cols: 80, rows: 24)
@@ -57,8 +58,9 @@ import Foundation
     /// Waits between failed dials: 0.5, 1, 2, 4, then 8 s.
     static var backoff: (Int) -> Duration = { failures in .milliseconds(500 * (1 << min(max(failures - 1, 0), 4))) }
 
-    init(session: String, dial: @escaping Dial) {
+    init(session: String, visibility: AppVisibility = .shared, dial: @escaping Dial) {
         self.session = session
+        self.visibility = visibility
         self.dial = dial
     }
 
@@ -189,8 +191,8 @@ import Foundation
     /// Suspends while backgrounded/occluded so a disconnected shell never spins an 8 s reconnect timer in the background.
     private func pause(_ delay: Duration) async {
         guard !dialNow, !Task.isCancelled else { dialNow = false; return }
-        if AppVisibility.shared.isOccludedOrAway {
-            await PowerPolls.waitUntilVisible()
+        if visibility.isOccludedOrAway {
+            await PowerPolls.waitUntilVisible(visibility)
             guard !Task.isCancelled, !closed else { return }
             if dialNow { dialNow = false; return }
         }

@@ -146,10 +146,16 @@ nonisolated final class Broadcast<Element: Sendable>: Sendable {
     }
 
     func yield(_ element: Element) {
-        state.withLock { state in
+        let targets = state.withLock { state -> [AsyncStream<Element>.Continuation] in
+            var matching: [AsyncStream<Element>.Continuation] = []
+            matching.reserveCapacity(state.subscribers.count)
             for subscriber in state.subscribers.values where subscriber.wants?(element) ?? true {
-                subscriber.continuation.yield(element)
+                matching.append(subscriber.continuation)
             }
+            return matching
+        }
+        for continuation in targets {
+            continuation.yield(element)
         }
     }
 

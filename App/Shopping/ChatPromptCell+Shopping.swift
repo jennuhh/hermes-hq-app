@@ -18,7 +18,7 @@ extension ChatPromptCell {
             let view = shoppingViews.products ?? makeProductsView()
             shoppingViews.productsRow = row
             view.isHidden = false
-            view.frame = contentView.bounds
+            view.frame = overlayFrame
             view.configure(row, g)
             shoppingViews.orderButtons?.isHidden = true
             shoppingViews.orderRow = nil
@@ -26,7 +26,7 @@ extension ChatPromptCell {
             let buttons = shoppingViews.orderButtons ?? makeOrderButtons()
             shoppingViews.orderRow = row
             buttons.isHidden = false
-            buttons.frame = contentView.bounds
+            buttons.frame = overlayFrame
             buttons.configure(g)
             shoppingViews.products?.isHidden = true
             shoppingViews.productsRow = nil

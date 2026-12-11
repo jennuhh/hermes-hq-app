@@ -1289,7 +1289,7 @@ final class MacPickHeader: UITableViewHeaderFooterView, UIContextMenuInteraction
         let font: UIFont
         if Theme.isDesktop {
             let attributes = DesktopLayout.labelAttributes()
-            words = NSMutableAttributedString(string: title.uppercased(), attributes: attributes)
+            words = NSMutableAttributedString(string: DesktopLayout.labelText(title), attributes: attributes)
             font = attributes[.font] as? UIFont ?? HQFont.preferred(.footnote)
         } else {
             // [Mac AAA 2026-11-16] The Mac's section-heading size (`MacType.sectionHeader`), as the slash drawer's and

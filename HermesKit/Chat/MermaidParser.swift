@@ -66,7 +66,6 @@ nonisolated struct MermaidDiagram: Hashable, Sendable {
         case sequence(participants: [String], messages: [SequenceMessage])
         case state(nodes: [FlowNode], edges: [FlowEdge])
         case pie(title: String, showData: Bool, slices: [PieSlice])
-        case generic(title: String, lines: [String])
     }
 
     var source: String
@@ -78,7 +77,6 @@ nonisolated struct MermaidDiagram: Hashable, Sendable {
         case .sequence: "Sequence Diagram"
         case .state: "State Diagram"
         case .pie: "Pie Chart"
-        case .generic(let title, _): title.isEmpty ? "Mermaid Diagram" : title
         }
     }
 }
@@ -145,25 +143,8 @@ nonisolated enum MermaidParser {
             return nil
         }
 
-        // Known Mermaid diagram types rendered via structured block fallback.
-        let knownPrefixes: [(String, String)] = [
-            ("classdiagram", "Class Diagram"),
-            ("erdiagram", "ER Diagram"),
-            ("gantt", "Gantt Chart"),
-            ("journey", "User Journey"),
-            ("gitgraph", "Git Graph"),
-            ("mindmap", "Mindmap"),
-            ("timeline", "Timeline"),
-            ("quadrantchart", "Quadrant Chart"),
-            ("xychart", "XY Chart"),
-            ("sankey", "Sankey Diagram"),
-            ("c4context", "C4 Diagram"),
-        ]
-        for (prefix, title) in knownPrefixes where lower.hasPrefix(prefix) {
-            let body = Array(lines.dropFirst()).prefix(24).map { $0 }
-            guard !body.isEmpty else { return nil }
-            return MermaidDiagram(source: source, kind: .generic(title: title, lines: body))
-        }
+        // [mermaid-honest] Any other kind (gantt, class, ER, mindmap, timeline, journey…) is not drawn: it stays an
+        // ordinary code card (selectable, copyable, whole) rather than a picture of its first lines of source.
         return nil
     }
 

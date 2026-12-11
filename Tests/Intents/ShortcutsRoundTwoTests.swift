@@ -75,7 +75,7 @@ import Testing
         #expect(JobShortcutCatalog.resultText(runs: [titled], startedAfter: 990, job: "Digest") == "Digest for Friday")
         // Only an older run: nothing new to hand on.
         #expect(JobShortcutCatalog.resultText(runs: [old], startedAfter: 990, job: "Digest")
-                == "“Digest” ran. Its result is in the job’s Run History in Hermes HQ.")
+                == "“Digest” ran. Its result is in the job’s Run History in HQ.")
     }
 
     @Test func aRefusalIsTheGatewaysOwnReason() {
@@ -84,7 +84,7 @@ import Testing
         let nested = ShareRESTAnswer(status: 409, data: Data(#"{"detail":{"message":"Job is already running"}}"#.utf8))
         #expect(ShortcutGateway.refusal(nested, what: "the job") == "Job is already running")
         #expect(ShortcutGateway.refusal(ShareRESTAnswer(status: 409, data: Data()), what: "the job") == "That’s already running.")
-        #expect(ShortcutGateway.refusal(ShareRESTAnswer(status: 404, data: Data()), what: "Tasks").contains("Update the Hermes HQ add-on"))
+        #expect(ShortcutGateway.refusal(ShareRESTAnswer(status: 404, data: Data()), what: "Tasks").contains("Update the HQ add-on"))
         #expect(ShortcutGateway.refusal(ShareRESTAnswer(status: 500, data: Data("<html>".utf8)), what: "the task")
                 == "Your gateway didn’t accept the task (500).")
     }

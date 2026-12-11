@@ -15,7 +15,7 @@ extension ComposerUITests {
     /// Don't use start(): it taps the field, which masks a selector that only appears on keyboard layout.
     @MainActor func testModelSelectorReturnsFromBotInfoWithoutOpeningKeyboard() throws {
         let account = try FixtureAccount.load()
-        let app = IPad.launch(account, arguments: ["-HQDebugModelPanelSample", "YES"])
+        let app = IPad.launch(account, arguments: ["-HQDebugModelPanelSample", "YES", "-HQDebugComposerStyle", "classic"])
         IPad.openBot(app)
         let chip = app.buttons["composer.model"]
         for _ in 0..<2 {
@@ -34,7 +34,7 @@ extension ComposerUITests {
 
     /// A drag along the thinking bar sets the level (right harder, left softer) and the page stays put.
     @MainActor func test29_ADragAlongTheThinkingBarKeepsThePage() throws {
-        let (account, app) = try start(arguments: ["-HQDebugModelPanelSample", "YES"])
+        let (account, app) = try start(arguments: ["-HQDebugModelPanelSample", "YES", "-HQDebugComposerStyle", "classic"])
         _ = IPad.focusField(app)
         let bubble = app.buttons["composer.model"]
         XCTAssertTrue(bubble.waitForExistence(timeout: 10), "the model bubble shows in the two-row bar")
@@ -67,7 +67,7 @@ extension ComposerUITests {
     /// switch for this chat through config.set yolo. Owner 2026-11-01 ("Do the weak points"): the two reaches are two
     /// rows, each saying how far it goes. Fast sits above them.
     @MainActor func test31_ApprovalsFromTheModelPanel() throws {
-        let (account, app) = try start(arguments: ["-HQDebugModelPanelSample", "YES"])
+        let (account, app) = try start(arguments: ["-HQDebugModelPanelSample", "YES", "-HQDebugComposerStyle", "classic"])
         _ = IPad.focusField(app)
         let bubble = app.buttons["composer.model"]
         XCTAssertTrue(bubble.waitForExistence(timeout: 10), "the model bubble shows in the two-row bar")
@@ -108,7 +108,7 @@ extension ComposerUITests {
     /// (the bot's own models), the Price fact opens Model Prices, and the name opens Switch Model. Each closes the panel
     /// first. No Prompts and no chat actions in it: those are the ⋯'s.
     @MainActor func test32_TheWaysOutOfTheModelPanel() throws {
-        let (_, app) = try start(arguments: ["-HQDebugModelPanelSample", "YES"])
+        let (_, app) = try start(arguments: ["-HQDebugModelPanelSample", "YES", "-HQDebugComposerStyle", "classic"])
         _ = IPad.focusField(app)
         let bubble = app.buttons["composer.model"]
         XCTAssertTrue(bubble.waitForExistence(timeout: 10))
@@ -161,7 +161,7 @@ extension ComposerUITests {
     /// 2026-11-01), its bubble there with the keys down and after the panel closes; the card rests above it. The
     /// Desktop Look has no bubble: the card rises in place.
     @MainActor func test33_TheMoreMenuOpensTheModelPanel() throws {
-        for (look, arguments) in [("ios", ["-HQDebugDesktopLook", "NO"]), ("desktop", ["-HQDebugDesktopLook", "YES"])] {
+        for (look, arguments) in [("ios", ["-HQDebugDesktopLook", "NO", "-HQDebugComposerStyle", "classic"]), ("desktop", ["-HQDebugDesktopLook", "YES"])] {
             // Not start(): it puts the caret in the field, and nothing here takes the keys away again.
             let account = try FixtureAccount.load()
             try account.control("/__composer/reset", [:])
@@ -206,7 +206,7 @@ extension ComposerUITests {
     /// The panel left open from before the first message closes on its send (tester, 2026-11-06: "when I
     /// send the message I'd like this to close automatically").
     @MainActor func test34_SendingClosesTheModelPanel() throws {
-        let (_, app) = try start(arguments: ["-HQDebugModelPanelSample", "YES"])
+        let (_, app) = try start(arguments: ["-HQDebugModelPanelSample", "YES", "-HQDebugComposerStyle", "classic"])
         // Typed first, then the panel for the thinking level (it takes the keys' place), then Send under it.
         IPad.focusField(app).typeText("Hello from under the panel")
         let bubble = app.buttons["composer.model"]

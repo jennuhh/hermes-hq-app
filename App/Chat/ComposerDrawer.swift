@@ -643,7 +643,7 @@ final class ComposerDrawerController: NSObject, UITableViewDataSource, UITableVi
 /// outlined box on the editor surface (ThemeChrome `solidify`), like every other panel the chat floats.
 final class ComposerDrawerPanel: UIView, KeepsKeyboardOnTap {
     let glass: UIVisualEffectView = {
-        let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+        let view = UIVisualEffectView(effect: MacFloatSurface.glass())   // [refine 2026-12-08] none on the Mac
         view.cornerConfiguration = .corners(radius: .fixed(dp(18)))
         view.clipsToBounds = true
         return view
@@ -658,11 +658,10 @@ final class ComposerDrawerPanel: UIView, KeepsKeyboardOnTap {
         super.init(frame: frame)
         accessibilityIdentifier = "composer.drawer"
         #if targetEnvironment(macCatalyst)
-        // [Mac UI check 2026-11-13] L9: a backing under the glass, so the chat's words don't read through the rows (the
-        // Desktop Look's flat box covers it).
-        backgroundColor = ChatPalette.popupVeil
-        layer.cornerRadius = dp(18)
-        layer.cornerCurve = .continuous
+        // [Mac UI check 2026-11-13] L9: a backing, so the chat's words don't read through the rows.
+        // [refine 2026-12-08] It is the list's one surface on the Mac: the opaque menu surface with one faint line
+        // (`layoutSubviews`). Liquid Glass over a 92 % veil gave a rim and a sheen but nothing to see through, and the
+        // veil's 8 % is what let a coloured message tint the list. The Desktop Look keeps its flat outlined box.
         #endif
         addSubview(glass)
         glass.translatesAutoresizingMaskIntoConstraints = false
@@ -675,7 +674,7 @@ final class ComposerDrawerPanel: UIView, KeepsKeyboardOnTap {
         table.sectionHeaderHeight = UITableView.automaticDimension
         table.estimatedSectionHeaderHeight = 28
         table.keyboardDismissMode = .none
-        table.showsVerticalScrollIndicator = true
+        table.showsVerticalScrollIndicator = false
         table.register(ComposerDrawerCell.self, forCellReuseIdentifier: ComposerDrawerCell.reuse)
         table.register(ComposerDrawerHeader.self, forHeaderFooterViewReuseIdentifier: ComposerDrawerHeader.reuse)
         table.accessibilityIdentifier = "composer.drawer.list"
@@ -695,11 +694,26 @@ final class ComposerDrawerPanel: UIView, KeepsKeyboardOnTap {
             heightConstraint,
         ])
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self, ThemeGenerationTrait.self, UITraitUserInterfaceStyle.self]) {
-            (view: ComposerDrawerPanel, _) in view.onTraitsChange?()
+            (view: ComposerDrawerPanel, _) in
+            view.setNeedsLayout()
+            view.onTraitsChange?()
         }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    #if targetEnvironment(macCatalyst)
+    private var rowsCorner: CGFloat = -1
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        MacFloatSurface.style(self, radius: dp(18), traits: traitCollection, fill: ChatPalette.elevated)
+        if rowsCorner != layer.cornerRadius {   // the rows are cut to the surface's own corner
+            rowsCorner = layer.cornerRadius
+            glass.cornerConfiguration = .corners(radius: .fixed(rowsCorner))
+        }
+    }
+    #endif
 
     /// The panel's height: its rows, at most 5.5 of them (the screen's own room above the composer caps it further:
     /// a required limit keeps the field and 44 pt of transcript visible).
@@ -740,7 +754,7 @@ final class ComposerDrawerHeader: UITableViewHeaderFooterView {
         #if targetEnvironment(macCatalyst)
         // [mac-popups] The Mac pop-overs' section names (MacPickHeader): the Desktop Look's tracked capitals.
         if Theme.isDesktop {
-            content.attributedText = NSAttributedString(string: title.uppercased(), attributes: DesktopLayout.labelAttributes())
+            content.attributedText = NSAttributedString(string: DesktopLayout.labelText(title), attributes: DesktopLayout.labelAttributes())
             content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(10), leading: dp(16), bottom: dp(4), trailing: dp(16))
         }
         #endif
@@ -796,7 +810,7 @@ final class ComposerDrawerCell: UITableViewCell {
         let titleFont: UIFont
         switch face {
         case .command: titleFont = HQFont.face(size: body.pointSize, weight: .semibold, family: ThemeTable.current.state.desktopLook
-                                                   ? ThemeTable.current.state.skin.sansFamily : nil)
+                                                   ? ThemeTable.current.state.effectiveSansFamily : nil)
         case .ref: titleFont = HQFont.monoFace(ofSize: body.pointSize)
         case .plain: titleFont = body
         }

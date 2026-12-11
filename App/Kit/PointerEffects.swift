@@ -49,9 +49,9 @@ private final class PointerFillView: UIView {}
     /// glass view's content view, the circle inside a larger tap area).
     /// Nothing on the iPhone and the iPad, which draw the system's effect.
     /// [Mac AAA 2026-11-17] `pill`: as `capsule`, but in the Desktop Look the look's 4 pt box (`HQPill`'s rule).
-    static func surface(_ view: UIView, radius: CGFloat? = nil, capsule: Bool = false, pill: Bool = false, above: UIView? = nil, host: UIView? = nil) {
+    static func surface(_ view: UIView, radius: CGFloat? = nil, capsule: Bool = false, pill: Bool = false, modelPill: Bool = false, above: UIView? = nil, host: UIView? = nil) {
         #if targetEnvironment(macCatalyst)
-        MacHover.surface(view, shape: pill ? .pill : capsule ? .capsule : radius.map { .rounded($0) } ?? .own, above: above, host: host)
+        MacHover.surface(view, shape: modelPill ? .modelPill : pill ? .pill : capsule ? .capsule : radius.map { .rounded($0) } ?? .own, above: above, host: host)
         #endif
     }
 
@@ -473,7 +473,9 @@ private final class ButtonPointer: NSObject, UIPointerInteractionDelegate {
     /// What a control's fill is cut to: a disc round an icon button (a capsule when it is clearly wider than tall), the
     /// view's own corners, a capsule, or corners of a given radius.
     /// `pill`: a capsule with the Desktop Look off, its 4 pt box with it on (read when shown, so it follows the look).
-    enum Shape { case button, scouted, own, capsule, pill, rounded(CGFloat) }
+    /// `modelPill` is `pill` in every look but Portal, where the composer's model pill has its own 8 pt corner
+    /// (`HQShape.Role.pill`).
+    enum Shape { case button, scouted, own, capsule, pill, modelPill, rounded(CGFloat) }
 
     private weak var list: UIScrollView?
     private weak var hovered: UIView?
@@ -903,6 +905,10 @@ private final class ButtonPointer: NSObject, UIPointerInteractionDelegate {
                 small = true
                 fill.frame = box
                 fill.layer.cornerRadius = HQShape.radius(box.height / 2, .capsule)
+            case .modelPill:
+                small = true
+                fill.frame = box
+                fill.layer.cornerRadius = HQShape.radius(box.height / 2, .pill)
             case .rounded(let radius):
                 small = false
                 fill.frame = box

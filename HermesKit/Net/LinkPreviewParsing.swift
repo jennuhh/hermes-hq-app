@@ -164,7 +164,8 @@ nonisolated enum LinkPreviewParsing {
         if !fetched.isEmpty {
             return fetched.lowercased().contains(bare(hostname).lowercased()) ? fetched : "\(fetched) · \(host)"
         }
-        var path = components.percentEncodedPath
+        // [link-chip] Read as written ("example.com/a b", not "a%20b"); the link itself keeps its encoded form.
+        var path = components.path
         if path == "/" { path = "" }
         if path.hasSuffix("/") { path.removeLast() }
         let more = (components.percentEncodedQuery?.isEmpty == false) || (components.fragment?.isEmpty == false)

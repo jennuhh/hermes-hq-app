@@ -46,11 +46,20 @@ nonisolated enum ModelNames {
         (rx(#"\bDeepseek\b"#), "DeepSeek"), (rx(#"\bGlm\b"#), "GLM"), (rx(#"\bMinimax\b"#), "MiniMax"),
         (rx(#"\bOpenai\b"#), "OpenAI"), (rx(#"\bErnie\b"#), "ERNIE"), (rx(#"\bMimo\b"#), "MiMo"), (rx(#"\bBge\b"#), "BGE"),
         (rx(#"\bVl\b"#), "VL"), (rx(#"\bIt\b"#), "IT"), (rx(#"\bFp8\b"#), "FP8"), (rx(#"\bAi\b"#), "AI"),
+        (rx(#"\bOss\b"#), "OSS"),
     ]
     private static let claudePrefix = rx("^claude-", .caseInsensitive)
     private static let digitHyphenDigit = rx(#"(\d)-(?=\d)"#)
     private static let gptPrefix = rx("^gpt-", .caseInsensitive)
     private static let geminiPrefix = rx("^gemini-", .caseInsensitive)
+    private static let dashSeparators = rx(#"[-–—]+"#)
+
+    /// Replaces any hyphen/dash runs with spaces and collapses repeated whitespace so displayed model names always read
+    /// cleanly with spaces instead of dashes (e.g. "GPT-5.4-mini" → "GPT 5.4 mini").
+    static func spacesInsteadOfDashes(_ text: String) -> String {
+        Rx.replace(spaces, in: Rx.replace(dashSeparators, in: text, with: " "), with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     /// Upper-cases the first character of every word (JS `\b\w`), then trims.
     static func titleCase(_ text: String) -> String {
@@ -67,15 +76,18 @@ nonisolated enum ModelNames {
         if Rx.matches(claudePrefix, base) {
             var s = Rx.replace(claudePrefix, in: base, with: "")
             s = Rx.replace(digitHyphenDigit, in: s, with: "$1.")
-            s = s.replacingOccurrences(of: "-", with: " ")
+            s = spacesInsteadOfDashes(s)
             return applyVendorCasing(titleCase(s))
         }
-        if Rx.matches(gptPrefix, base) { return Rx.replace(gptPrefix, in: base, with: "GPT-") }
+        if Rx.matches(gptPrefix, base) {
+            let s = spacesInsteadOfDashes(Rx.replace(gptPrefix, in: base, with: "GPT "))
+            return applyVendorCasing(titleCase(s))
+        }
         if Rx.matches(geminiPrefix, base) {
-            let s = Rx.replace(geminiPrefix, in: base, with: "Gemini ").replacingOccurrences(of: "-", with: " ")
+            let s = spacesInsteadOfDashes(Rx.replace(geminiPrefix, in: base, with: "Gemini "))
             return applyVendorCasing(titleCase(s))
         }
-        return applyVendorCasing(titleCase(base.replacingOccurrences(of: "-", with: " ")))
+        return applyVendorCasing(titleCase(spacesInsteadOfDashes(base)))
     }
 
     /// A variant tag and a GGUF quant, in either order (`…-flash-Q4_K_XL`, `…-Q4_K_XL-flash`).
@@ -152,19 +164,19 @@ nonisolated enum ModelNames {
         base = Rx.replace(ggufWord, in: base, with: "")
         let pretty = prettifyBase(base)
         let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (pretty.isEmpty ? (trimmed.isEmpty ? "No model" : trimmed) : pretty, tags.joined(separator: " "))
+        return (pretty.isEmpty ? (trimmed.isEmpty ? "No model" : spacesInsteadOfDashes(trimmed)) : pretty, tags.joined(separator: " "))
     }
 
-    /// "Opus 4.5", "GPT-5.5 Fast", "Sonnet 5 1M"; "No model" for "".
+    /// "Opus 4.5", "GPT 5.5 Fast", "Sonnet 5 1M"; "No model" for "".
     static func displayModelName(_ model: String) -> String {
         // [provider-manager] A name the owner gave this model (Settings › Providers), when it is the only one given it.
-        if let own = ProviderPrefs.active.modelName(anyProvider: model) { return own }
+        if let own = ProviderPrefs.active.modelName(anyProvider: model) { return spacesInsteadOfDashes(own) }
         return builtInModelName(model)
     }
 
     /// [provider-manager] A model's name under one provider: the owner's for it there, else the usual one.
     static func displayModelName(_ model: String, provider: String) -> String {
-        ProviderPrefs.active.modelName(provider: provider, model: model) ?? displayModelName(model)
+        ProviderPrefs.active.modelName(provider: provider, model: model).map(spacesInsteadOfDashes) ?? displayModelName(model)
     }
 
     /// The name made from the id alone (no owner's name): the original a rename goes back to.
@@ -198,6 +210,109 @@ nonisolated enum ModelNames {
         var words = name.split(separator: " ").map(String.init).filter { !Rx.matches(fillerWord, $0) }
         if words.count > 1, words[0].lowercased() == "meta", words[1].lowercased().hasPrefix("llama") { words.removeFirst() }
         return words.count < 2 ? name : words.joined(separator: " ")
+    }
+
+    private static let headerNoiseWord = rx(
+        #"^(?:instruct|it|hf|base|abliterated|obliterated|uncensored|heretic|merged|distill|distilled|preview|experimental|exp|beta|alpha|latest|free|online|nitro|floor|exacto|turbo|extended|highspeed|thinking|reasoning|ud|a\d+(?:\.\d+)?b|\d{4}|\d{6}|\d{8}|fp\d+|bf16|f16|nvfp4|int\d+|w\d+a\d+|awq|gptq|gguf|mlx|exl\d|\d+-?bit|i?q\d(?:_[a-z0-9]+)*)$"#,
+        .caseInsensitive
+    )
+    private static let headerTierWord = rx(#"^(?:pro|max|mini|nano|air|lite|plus|ultra|codex|\d+(?:\.\d+)?b)$"#, .caseInsensitive)
+    /// A bare release number after "GPT" ("6", "6.2"), and the words after it that say what a model does rather than
+    /// what it is called, so "GPT 4 Vision" keeps its family.
+    private static let headerVersionWord = rx(#"^\d+(?:\.\d+)?$"#)
+    private static let headerNameWord = rx(#"^[a-z]{3,}$"#, .caseInsensitive)
+    private static let headerRoleWord = rx(
+        #"^(?:vision|audio|realtime|search|transcribe|tts|image|omni|chat|api|deep|research|high|medium|low|oss)$"#,
+        .caseInsensitive
+    )
+    private static let geminiLineWord = rx(#"^(?:pro|flash|lite|ultra|nano)$"#, .caseInsensitive)
+    private static let redundantVendorPairs: [(String, Set<String>)] = [
+        ("meta", ["llama"]),
+        ("nvidia", ["llama", "nemotron"]),
+        ("google", ["gemini", "gemma"]),
+        ("openai", ["gpt", "o1", "o3", "o4"]),
+        ("anthropic", ["claude", "opus", "sonnet", "haiku"]),
+        ("alibaba", ["qwen"]),
+        ("qwen", ["qwen"]),
+        ("mistral", ["mixtral", "codestral", "devstral", "magistral"]),
+        ("mistralai", ["mistral", "mixtral", "codestral", "devstral", "magistral"]),
+        ("moonshot", ["kimi"]),
+        ("moonshotai", ["kimi"]),
+        ("zhipu", ["glm"]),
+        ("zai", ["glm"]),
+        ("xiaomi", ["mimo"]),
+        ("nous", ["hermes"]),
+        ("nousresearch", ["hermes"]),
+    ]
+    private static let derivativeFamilies: Set<String> = ["nemotron", "hermes", "dolphin", "wizardlm", "solar", "command"]
+
+    /// [compact-composer] Ultra-compact Family + Version badge for the full-capsule chat header pill (keeping the pill
+    /// tight and jewel-like even for long open-weights or community-fork IDs; the full name stays in the tap menu and
+    /// + Model card). Honors explicit user renames in Settings › Providers.
+    /// Examples: "deepseek-v4.1-flash-0731-abliterated" → "DeepSeek V4.1",
+    /// "Qwen/Qwen3-235B-A22B-Instruct-2507-FP8" → "Qwen3 235B",
+    /// "nvidia/Llama-3.1-Nemotron-Ultra-253B-Instruct-Abliterated" → "Nemotron Ultra",
+    /// "gemini-2.5-pro" → "Pro 2.5", "claude-opus-4-6[1m]" → "Opus 4.6", "gpt-6.2-sol" → "Sol 6.2".
+    static func headerBadgeName(_ model: String, provider: String = "") -> String {
+        if let own = ProviderPrefs.active.modelName(provider: provider, model: model)
+            ?? ProviderPrefs.active.modelName(anyProvider: model) {
+            return spacesInsteadOfDashes(own)
+        }
+        let bare = spacesInsteadOfDashes(modelDisplayParts(model).name)
+        guard !bare.isEmpty else { return bare }
+
+        let rawWords = bare.split(separator: " ").map(String.init)
+        if rawWords.count == 1 { return rawWords[0] }
+
+        // Strip noise/date/quant/fork words while keeping "Chat" if it's a 2-word name like "DeepSeek Chat".
+        var words = rawWords.filter { token in
+            if token.lowercased() == "chat" { return rawWords.count <= 2 }
+            return !Rx.matches(headerNoiseWord, token)
+        }
+        if words.isEmpty { words = rawWords }
+
+        // Drop redundant leading vendor word when a distinct family name follows (e.g. "Meta Llama 3.3").
+        if words.count > 2 {
+            let first = words[0].lowercased(), second = words[1].lowercased()
+            if redundantVendorPairs.contains(where: { $0.0 == first && $0.1.contains(where: { second.hasPrefix($0) }) }) {
+                words.removeFirst()
+            }
+        }
+
+        // A GPT model with a name of its own leads with it, the way Claude's do: the provider logo beside the badge
+        // already says GPT, and the name is the part that tells one model from the next (a tester, 2026-12-09:
+        // "gpt-6.2-sol" read "GPT 6.2", "gpt-6-luna" read "GPT 6"). "GPT 6.2 Sol" → "Sol 6.2".
+        // Gemini's named models read the same way ("gemini-4-neon" → "Neon 4", "gemini-4-carbon" → "Carbon 4").
+        if words.count > 2, ["gpt", "gemini"].contains(words[0].lowercased()), Rx.matches(headerVersionWord, words[1]),
+           Rx.matches(headerNameWord, words[2]), !Rx.matches(headerTierWord, words[2]), !Rx.matches(headerRoleWord, words[2]),
+           !Rx.matches(geminiLineWord, words[2]) {
+            words = [words[2], words[1]] + words.dropFirst(3)
+        }
+
+        // Gemini's lines lead the same way ("gemini-2.5-flash" → "Flash 2.5", "gemini-3-pro-preview" → "Pro 3"): the
+        // logo says Gemini, and the line is what was being cut (owner, 2026-12-09). A trailing "-flash" is read off as
+        // a variant tag before the name is made, so it comes back from there.
+        if words.count >= 2, words[0].lowercased() == "gemini", Rx.matches(headerVersionWord, words[1]) {
+            var line = Array(words.dropFirst(2).prefix { Rx.matches(geminiLineWord, $0) })
+            if line.isEmpty, modelVariantTag(model) == "Flash" { line = ["Flash"] }
+            if !line.isEmpty { return (line + [words[1]]).joined(separator: " ") }
+        }
+
+        // Promote a well-known derivative brand embedded after its base model ("Llama 3.1 Nemotron Ultra 253B" → "Nemotron Ultra").
+        if words.count > 2,
+           let derivIdx = words.dropFirst().firstIndex(where: { derivativeFamilies.contains($0.lowercased()) }) {
+            let tail = Array(words[derivIdx...])
+            if tail.count >= 2 { words = tail }
+        }
+
+        if words.count <= 2 { return words.joined(separator: " ") }
+
+        // Keep a crisp 3rd tier/size token when the total stays ultra-compact (≤ 14 chars, e.g. "Gemini 2.5 Pro", "Llama 3.3 70B").
+        if Rx.matches(headerTierWord, words[2]) {
+            let three = words.prefix(3).joined(separator: " ")
+            if three.count <= 14 { return three }
+        }
+        return words.prefix(2).joined(separator: " ")
     }
 
     // MARK: Providers

@@ -94,7 +94,7 @@ struct JobRowView: View {
         case .running: lead = Text(leadWords).foregroundStyle(Color.hqTintText)
         case .failed: lead = Text(leadWords).foregroundStyle(Color.hqRed)
         case .overdue: lead = Text(leadWords).foregroundStyle(Color.hqOrange)
-        case .paused: lead = Text(leadWords).foregroundStyle(Color.hqLabel2).fontWeight(.semibold)
+        case .paused: lead = Text(leadWords).foregroundStyle(Color.hqLabel2).hqWeight(.semibold, in: .footnote)
         case .none: lead = Text("")
         }
         let words = Text("\(lead)\(Text(row.subtitle).foregroundStyle(Color.hqLabel2))")
@@ -202,7 +202,7 @@ struct ShowCompletedRowView: View {
     var body: some View {
         HStack(spacing: dp(6)) {
             Text("Show \(count) Completed").font(Font.hq(.callout))
-            Image(systemName: "chevron.down").font(DeviceWord.isMac ? MacGlyph.accessoryFont() : Font.hq(.footnote).weight(.semibold))
+            Image(systemName: "chevron.down").font(DeviceWord.isMac ? MacGlyph.accessoryFont() : Font.hq(.footnote, weight: .semibold))
             Spacer()
         }
         .foregroundStyle(Color.hqTint)
@@ -330,9 +330,11 @@ final class ScopeBarItem {
     /// of four). With one bot there is no filter, so they keep a ⋯ of their own, left of Search.
     /// [bot-pills] `pills`: the bots are a pill rail under the bar (`BotPillHeader`), so the bar has no bot menu, as
     /// with one bot.
+    /// `scopeInMenuExtra`: Tasks on iPhone supplies its own Bots submenu in the deferred filters group; other
+    /// callers keep the inline scope choices, including the Mac's sidebar layouts.
     func update(scope: PagesScope, bots: [Bot], on navigationItem: UINavigationItem, extra: [UIBarButtonItem] = [],
                 search own: UIBarButtonItem? = nil, menuExtra: UIDeferredMenuElement? = nil, alone: UIBarButtonItem? = nil,
-                pills: Bool = false, me: Bool = false) {
+                pills: Bool = false, me: Bool = false, scopeInMenuExtra: Bool = false) {
         let search = own ?? navigationItem.searchBarPlacementBarButtonItem
         guard !pills, let title = ScopeMenu.title(scope: scope, bots: bots, me: me) else {
             let items = extra + [search] + [alone].compactMap { $0 }
@@ -343,7 +345,7 @@ final class ScopeBarItem {
         let current = scope.effective(bots: bots)
         // Mac pass 2026-11-14: `compact` is in it, so Tasks' table (words) and column (glyph) each get their own; the
         // table kept the column's filter glyph, as the bots alone had not changed.
-        let signature = ([current, compact ? "glyph" : "words"] + PagesNames.scopeChoices(bots).map { "\($0.id)\u{1F}\($0.name)" })
+        let signature = ([current, compact ? "glyph" : "words", scopeInMenuExtra ? "nested" : "inline"] + PagesNames.scopeChoices(bots).map { "\($0.id)\u{1F}\($0.name)" })
             .joined(separator: "\u{1E}")
         if signature != self.signature {
             self.signature = signature
@@ -357,8 +359,11 @@ final class ScopeBarItem {
                 item.image = nil
             }
             let menu = ScopeMenu.make(scope: scope, bots: bots, me: me) { _ in }
-            item.menu = menuExtra.map { UIMenu(children: [UIMenu(options: [.displayInline, .singleSelection], children: menu.children),
-                                                          UIMenu(options: .displayInline, children: [$0])]) } ?? menu
+            item.menu = menuExtra.map { extra in
+                if scopeInMenuExtra { return UIMenu(children: [extra]) }
+                return UIMenu(children: [UIMenu(options: [.displayInline, .singleSelection], children: menu.children),
+                                         UIMenu(options: .displayInline, children: [extra])])
+            } ?? menu
             item.accessibilityLabel = "Showing \(title). Change"
             applyLook()
         }
@@ -401,7 +406,7 @@ enum ScopeMenu {
             PagesHaptics.selection(); scope.set(PagesScope.all); changed(PagesScope.all)
         }]
         if me {
-            items.append(UIAction(title: "Me", image: UIImage(systemName: "person"), state: current == PagesScope.me ? .on : .off) { _ in
+            items.append(UIAction(title: "Just Me", image: UIImage(systemName: "person"), state: current == PagesScope.me ? .on : .off) { _ in
                 PagesHaptics.selection(); scope.set(PagesScope.me); changed(PagesScope.me)
             })
         }
@@ -414,10 +419,17 @@ enum ScopeMenu {
         return UIMenu(options: .singleSelection, children: items)
     }
 
+    /// Tasks on iPhone keeps scope alongside its other filter submenus.
+    static func filter(scope: PagesScope, bots: [Bot]) -> UIMenu {
+        let choices = make(scope: scope, bots: bots, me: true) { _ in }
+        return UIMenu(title: "Bots", subtitle: title(scope: scope, bots: bots, me: true),
+                      image: UIImage(systemName: "person.2"), options: .singleSelection, children: choices.children)
+    }
+
     static func title(scope: PagesScope, bots: [Bot], me: Bool = false) -> String? {
         guard bots.count >= 2 else { return nil }
         let current = scope.effective(bots: bots)
-        if me && current == PagesScope.me { return "Me" }
+        if me && current == PagesScope.me { return "Just Me" }
         return current == PagesScope.all ? "All Bots" : PagesNames.botName(current, bots: bots)
     }
 }

@@ -27,7 +27,7 @@ import UIKit
         [
             "Touch and hold an empty spot on your Home Screen.",
             "Tap Edit, then Add Widget.",
-            "Find Hermes HQ, then tap Tile.",
+            "Find HQ, then tap Tile.",
             "Pick a size and tap Add Widget.",
             "Touch and hold the new widget, tap Edit Widget, and choose “\(name)”.",
         ]
@@ -50,12 +50,12 @@ struct AddToHomeScreenView: View {
                             .frame(height: symbolSize + 4)
                             .accessibilityHidden(true)
                         Text("“\(name)” on Your Home Screen")
-                            .font(Font.hq(.title2).weight(.hqBold))
+                            .font(Font.hq(.title2, weight: .hqBold))
                             .foregroundStyle(Color.hqLabel)
                             .multilineTextAlignment(.center)
                             .accessibilityAddTraits(.isHeader)
                             .accessibilityIdentifier("add-to-home.headline")
-                        Text("A Tile widget shows this tile as it last looked in Hermes HQ, and opens it when you tap it.")
+                        Text("A Tile widget shows this tile as it last looked in HQ, and opens it when you tap it.")
                             .font(Font.hq(.subheadline))
                             .foregroundStyle(Color(uiColor: HQPalette.glassInk2))   // [glass-audit] strong ink on the glass
                             .multilineTextAlignment(.center)
@@ -71,7 +71,7 @@ struct AddToHomeScreenView: View {
                     ForEach(Array(AddToHomeScreenSheet.steps(name: name).enumerated()), id: \.offset) { index, step in
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
                             Text("\(index + 1)")
-                                .font(Font.hq(.body).weight(.semibold))
+                                .font(Font.hq(.body, weight: .semibold))
                                 .monospacedDigit()
                                 .foregroundStyle(Color.hqTintText)
                                 .frame(minWidth: 18, alignment: .leading)

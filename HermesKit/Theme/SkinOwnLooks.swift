@@ -205,10 +205,35 @@ nonisolated extension SkinCatalog {
                               replyEdge: RGBA(hex: 0x888888).alpha(0.24), tableHead: RGBA(hex: 0x1E1E1E),
                               replyGlassTint: 0.85, subtle: RGBA(hex: 0xA1A1A1), muted: RGBA(hex: 0x737373),
                               reply: RGBA(hex: 0x161616), grouped: RGBA(hex: 0x080808), meText: .white)),
+        // [portal] Hermes Portal in the Native Look: the redesigned desktop app's colours (the values and their
+        // sources are `ThemeResolver.portalDesktop`'s) laid into this look's slots. The page is its stage (#0D0D23,
+        // #F9F9F9), the card its card of grouped rows on that stage, grouped pages its page body, a pressed row its
+        // selected row. A reply's bubble is its inline card in a transcript (ink 5 % / 2 % on the stage), and a code
+        // card and a table's head its conversation fill, the same share again, on that bubble. The grey is its ink, so
+        // the four fills are its control steps (pressed, hover, rest, field) and the lines its 10 % hairline;
+        // secondary and muted words are its 80 / 64 % and 70 / 60 % rungs. Your message is this look's own solid box:
+        // the desktop's brand fill with the ink it writes on it (#F2F2F2, 8.2:1). The glass share is the catalog's
+        // usual one.
+        "portal": SkinOwnLook.Pair(
+            light: SkinOwnLook(page: RGBA(hex: 0xF9F9F9), card: RGBA(hex: 0xEDEDED), pressed: RGBA(hex: 0xE3E3E3),
+                               meBubble: RGBA(hex: 0x0000F2), codeFill: RGBA(hex: 0xF0F0F1), grey: RGBA(hex: 0x171719),
+                               fillAlphas: [0.08, 0.05, 0.03, 0.02], separator: RGBA(hex: 0x171719).alpha(0.10),
+                               replyEdge: RGBA(hex: 0x171719).alpha(0.10), tableHead: RGBA(hex: 0xF0F0F1),
+                               replyGlassTint: 0.85, subtle: RGBA(hex: 0x171719).alpha(0.80), muted: RGBA(hex: 0x171719).alpha(0.64),
+                               reply: RGBA(hex: 0xF5F5F5), grouped: RGBA(hex: 0xFCFCFC), meText: RGBA(hex: 0xF2F2F2)),
+            dark: SkinOwnLook(page: RGBA(hex: 0x0D0D23), card: RGBA(hex: 0x0A0A1B), pressed: RGBA(hex: 0x242438),
+                              meBubble: RGBA(hex: 0x0000F2), codeFill: RGBA(hex: 0x242437), grey: RGBA(hex: 0xF2F2F2),
+                              fillAlphas: [0.10, 0.08, 0.05, 0.04], separator: RGBA(hex: 0xF2F2F2).alpha(0.10),
+                              replyEdge: RGBA(hex: 0xF2F2F2).alpha(0.10), tableHead: RGBA(hex: 0x242437),
+                              replyGlassTint: 0.85, subtle: RGBA(hex: 0xF2F2F2).alpha(0.70), muted: RGBA(hex: 0xF2F2F2).alpha(0.60),
+                              reply: RGBA(hex: 0x19192D), grouped: RGBA(hex: 0x0E0E22), meText: RGBA(hex: 0xF2F2F2))),
     ]
 
     /// Skin-matched code syntax palettes; each colour is checked against the skin's code surface for 4.5:1 readability
     /// in `ThemeResolver.syntax`. Nous, GitHub, and iOS System intentionally remain on GitHub's syntax palette.
+    /// [portal] So does Hermes Portal: the redesigned desktop app highlights with GitHub's own themes
+    /// (components/chat/shiki-config.ts:9, dark through the filter of styles.css:2567-2569), which are `SyntaxPalette`'s
+    /// values exactly.
     static let syntaxColours: [String: SyntaxColours.Pair] = [
         // [paper-code] Paper's code (owner 2026-11-16, "needs a lot of work"): muted and warm in place of GitHub's bright
         // blue, purple and red. Keywords terracotta, strings olive, constants and types amber-brown, functions the ink,

@@ -87,7 +87,7 @@ nonisolated struct SessionSearchScope: Equatable, Sendable {
             let project = SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: projectsByProfile)
             if !projects.isEmpty { return projects.contains(project) }
             if archivedProjects.contains(project) { return false }
-            if keptProjects.contains(project), chip == .working || session.status != .needsInput { return false }
+            if keptProjects.contains(project), (chip != nil && chip != .needsYou) || session.status != .needsInput { return false }
         }
         return true
     }
@@ -98,8 +98,10 @@ nonisolated struct SessionSearchScope: Equatable, Sendable {
         }
         if let chip, projects.isEmpty, statuses.isEmpty, bot == nil {
             return switch chip {
-            case .new: ("New", "Search new chats")
+            case .needsYou: ("Needs You", "Search chats needing input")
             case .working: ("Working", "Search working chats")
+            case .new: ("New", "Search new chats")
+            case .done: ("Done", "Search archived chats")
             }
         }
         if projects.isEmpty, statuses.isEmpty, chip == nil, pullRequest == nil, let botName { return (botName, SessionsSearchWords.placeholder(botName: botName)) }

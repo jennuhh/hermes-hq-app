@@ -80,20 +80,14 @@ final class PhotoHeadsEndToEndTests: XCTestCase {
         // The Desktop Look docks its own tab bar.
         let docked = app.buttons["tab-sessions"]
         (docked.exists ? docked : app.tabBars.buttons["Sessions"]).tap()
-        let ivy = app.buttons["sessions.chip.ivy"]
-        XCTAssertTrue(ivy.waitForExistence(timeout: 10), "the bot chips show")
-        XCTAssertTrue(waitUntil(timeout: 5) { (Pixels(ivy)?.longestRun(of: .photoA) ?? 0) > 20 }, "Ivy's chip is photo A")
-        let pixels = try XCUnwrapPixels(ivy)
-        let face = try XCTUnwrap(pixels.box(of: .photoA), "photo A's field")
-        XCTAssertEqual(face.width, face.height, accuracy: 1.5, "a square tile: \(face)")
-        assertAppIconCorner(pixels, face, .photoA)
-        let notes = app.buttons["sessions.chip.notes"]
-        if notes.exists, let other = Pixels(notes) {
-            XCTAssertLessThan(other.longestRun(of: .photoA), 8, "Notes has no picture: its head")
-        }
-        // Picked, the ring is the tile's rounded square (a circle would cut the photo's corners).
-        ivy.tap()
-        XCTAssertTrue(waitUntil(timeout: 3) { ivy.isSelected }, "Ivy's chip is picked")
+        let scope = app.buttons["pages.scope"]
+        XCTAssertTrue(scope.waitForExistence(timeout: 10), "the bot scope dropdown shows")
+        scope.tap()
+        let ivyItem = app.buttons.matching(NSPredicate(format: "label == 'Ivy' OR label BEGINSWITH 'Ivy,'")).firstMatch
+        XCTAssertTrue(ivyItem.waitForExistence(timeout: 5), "Ivy appears in the bot scope menu")
+        ivyItem.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { scope.label == "Ivy" && scope.isSelected }, "Ivy is picked in the scope pill")
+        XCTAssertTrue(waitUntil(timeout: 5) { (Pixels(scope)?.longestRun(of: .photoA) ?? 0) > 12 }, "Ivy's scope pill shows photo A")
         shot(app, "sessions-chips-photo")
     }
 

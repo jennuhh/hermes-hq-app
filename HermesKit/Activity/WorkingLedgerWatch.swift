@@ -29,12 +29,40 @@ import Foundation
     private(set) var storedIds: Set<String> = []
     /// [roster-working] The bots whose chats `subagent.roster` is asked about ("" or "default" = the default bot).
     var profiles: () -> [String] = { [] }
+    /// [v1.0.0] One live task inside `SubagentRosterEntry.tasks`.
+    nonisolated struct SubagentRosterTask: Equatable, Hashable, Sendable, Identifiable {
+        var subagentId: String
+        var goal: String
+        var status: String
+        var startedAt: Double
+        var id: String { subagentId }
+
+        static func read(_ value: JSONValue) -> SubagentRosterTask? {
+            guard let id = value["subagent_id"]?.string, !id.isEmpty else { return nil }
+            return SubagentRosterTask(
+                subagentId: id,
+                goal: value["goal"]?.string ?? "",
+                status: value["status"]?.string ?? "running",
+                startedAt: value["started_at"]?.double ?? 0
+            )
+        }
+    }
+
+    nonisolated struct RosterWork: Equatable, Sendable {
+        var subagents: Int
+        var background: Int
+        /// [v1.0.0] Active subagent task descriptors (`SubagentRosterEntry.tasks`).
+        var tasks: [SubagentRosterTask] = []
+    }
+
     /// [roster-working] Stored ids of chats holding a running background command or helper, by `subagent.roster`
     /// (Hermes core, the call Hermes Desktop's sidebar reads). A turn that ended leaves its background build running:
     /// the chat's own capsule said so, its row didn't (owner 2026-11-19, "it was working, but in my session list it
     /// did not say that it was working"). Not cut by `turnEnded`: the turn's end doesn't end its background work.
     private(set) var backgroundIds: Set<String> = []
-    private var backgroundBy: [String: Set<String>] = [:]
+    /// [roster-working] Helper and background-command counts by stored session id, for descriptive list rows.
+    private(set) var rosterWork: [String: RosterWork] = [:]
+    private var backgroundBy: [String: [String: RosterWork]] = [:]
     private var rosterMissingSince: Date?
     private var wanted = false
     private var loop: Task<Void, Never>?
@@ -139,7 +167,9 @@ import Foundation
         pokeTimer?.cancel()
         pokeTimer = nil
         backgroundBy = [:]
-        if !storedIds.isEmpty || !backgroundIds.isEmpty { storedIds = []; backgroundIds = []; onChange?() }
+        if !storedIds.isEmpty || !backgroundIds.isEmpty || !rosterWork.isEmpty {
+            storedIds = []; backgroundIds = []; rosterWork = [:]; onChange?()
+        }
     }
 
     /// [roster-working] One `subagent.roster` read per bot: the chats holding a running background command or helper.
@@ -154,7 +184,7 @@ import Foundation
             do {
                 let answer = try await client.call("subagent.roster", params, timeout: .seconds(10))
                 rosterMissingSince = nil
-                next[name] = Self.rosterIds(answer)
+                next[name] = Self.rosterCounts(answer)
             } catch let error as RPCError where error.code == -32601 {
                 AppLog.trace("sessions", "working ledger: this gateway has no subagent.roster, asked again later")
                 rosterMissingSince = now()
@@ -166,22 +196,52 @@ import Foundation
             guard !Task.isCancelled else { return }
         }
         backgroundBy = next
-        let ids = next.values.reduce(into: Set<String>()) { $0.formUnion($1) }
-        guard ids != backgroundIds else { return }
+        var merged: [String: RosterWork] = [:]
+        for perProfile in next.values {
+            for (sid, counts) in perProfile {
+                if var existing = merged[sid] {
+                    existing.subagents += counts.subagents
+                    existing.background += counts.background
+                    var seen = Set(existing.tasks.map(\.subagentId))
+                    for task in counts.tasks where seen.insert(task.subagentId).inserted {
+                        existing.tasks.append(task)
+                    }
+                    merged[sid] = existing
+                } else {
+                    merged[sid] = counts
+                }
+            }
+        }
+        let ids = Set(merged.keys)
+        guard ids != backgroundIds || merged != rosterWork else { return }
         AppLog.trace("sessions", "working ledger: \(ids.count) chat(s) with background work")
         backgroundIds = ids
+        rosterWork = merged
         onChange?()
+    }
+
+    /// `{"sessions": [{"session_id", "subagents", "background", "tasks": [...]}]}` → stored ids with live counts & tasks.
+    nonisolated static func rosterCounts(_ json: JSONValue) -> [String: RosterWork] {
+        var out: [String: RosterWork] = [:]
+        for row in json["sessions"]?.array ?? [] {
+            guard let id = row["session_id"]?.string, !id.isEmpty else { continue }
+            let count = { (key: String) -> Int in
+                if case .number(let n)? = row[key], n.isFinite, n > 0 { return Int(n.rounded(.down)) }
+                return 0
+            }
+            let tasks = (row["tasks"]?.array ?? []).compactMap(SubagentRosterTask.read)
+            let subagents = max(count("subagents"), tasks.count)
+            let background = count("background")
+            if subagents > 0 || background > 0 || !tasks.isEmpty {
+                out[id] = RosterWork(subagents: subagents, background: background, tasks: tasks)
+            }
+        }
+        return out
     }
 
     /// `{"sessions": [{"session_id", "subagents", "background"}]}` → the stored ids with either still running.
     nonisolated static func rosterIds(_ json: JSONValue) -> Set<String> {
-        var out = Set<String>()
-        for row in json["sessions"]?.array ?? [] {
-            guard let id = row["session_id"]?.string, !id.isEmpty else { continue }
-            let count = { (key: String) -> Double in if case .number(let n)? = row[key] { return n } else { return 0 } }
-            if count("background") > 0 || count("subagents") > 0 { out.insert(id) }
-        }
-        return out
+        Set(rosterCounts(json).keys)
     }
 
     /// One read of both routes. Nil from a route means it wasn't read (missing, or failed): what it said last stays.

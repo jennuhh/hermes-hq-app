@@ -184,8 +184,8 @@ import Testing
                                     "cpuExceptions": 1, "alerts.opened": 7, "alerts.noKey": 1, "hangCount": 4, "peakMemoryBytes": 212 * 1_048_576],
                                    time: hhmm)
         #expect(rows.map { "\($0.label) [\($0.raw ?? "")]: \($0.value)" } == [
-            "Crashes reported by iOS [crashes]: 2 · last 04:03", "Crashes caught by Hermes HQ [caughtCrashes]: 1",
-            "Hermes HQ stopped responding [mainHangs]: 3", "Longest unresponsive stretch [mainHangLongestSeconds]: 2.5 s",
+            "Crashes reported by iOS [crashes]: 2 · last 04:03", "Crashes caught by HQ [caughtCrashes]: 1",
+            "HQ stopped responding [mainHangs]: 3", "Longest unresponsive stretch [mainHangLongestSeconds]: 2.5 s",
             "CPU limit reports [cpuExceptions]: 1", "Alerts opened [alerts.opened]: 7", "Alerts unread: no key on this phone [alerts.noKey]: 1",
             "Hangs, last iOS daily report [hangCount]: 4", "Peak memory, last iOS daily report [peakMemoryBytes]: 212 MB"])
     }
@@ -319,7 +319,7 @@ import Testing
         let at = utc(4, 3)
         let text = R.text(sections: [.init(title: "App", rows: [R.Row("Version", "1.0 (14)")]), .init(title: "Gateway", rows: [R.Row("Most open at once", "2", "peak")])],
                           errors: [.init(message: "TypeError: boom", count: 5, at: at), .init(message: "Error: once", count: 1, at: nil)], now: utc(4, 4))
-        #expect(text.hasPrefix("Hermes HQ diagnostics\n2026-09-27T04:04:00.000Z\n\nApp\n  Version: 1.0 (14)\n\nGateway\n  Most open at once [peak]: 2\n\n"))
+        #expect(text.hasPrefix("HQ diagnostics\n2026-09-27T04:04:00.000Z\n\nApp\n  Version: 1.0 (14)\n\nGateway\n  Most open at once [peak]: 2\n\n"))
         #expect(text.hasSuffix("Recent errors (6)\n  TypeError: boom (×5 · last 2026-09-27T04:03:00.000Z)\n  Error: once"))
         #expect(R.text(sections: [], errors: []).hasSuffix("Recent errors (0)\n  None since launch"))
     }

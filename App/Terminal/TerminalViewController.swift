@@ -955,7 +955,7 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
         if DesktopTabBar.wanted == nil {
             if hide, host.isTabBarHidden { return }   // already away (a page under this one asked for that): not ours to bring back
             host.setTabBarHidden(hide, animated: true)
-        } else if DesktopTabBar.wanted == .desktop || DesktopTabBar.paperPhone {   // [paper-solid] Paper's own phone bar too
+        } else if DesktopTabBar.wanted == .desktop || DesktopTabBar.paperPhone {   // [paper-solid] Paper's phone bar too (the OpenClaw Look's capsule is in the look: `.desktop`)
             host.desktopTabBar.isHidden = hide
         } else {
             return
@@ -1000,8 +1000,8 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
         case .needsAddOn:
             config = card("arrow.down.circle", "Update the Add-on",
                           updateAsked
-                            ? "Once the Hermes HQ add-on on \(computerName) is updated and Hermes has restarted, try again."
-                            : "The Terminal needs version 0.9.25 or later of the Hermes HQ add-on on \(computerName).",
+                            ? "Once the HQ add-on on \(computerName) is updated and Hermes has restarted, try again."
+                            : "The Terminal needs version 0.9.25 or later of the HQ add-on on \(computerName).",
                           button: updateAsked ? "Try Again" : "Update Add-on") { [weak self] in self?.updateAddOn() }
         case .connection(let phase):
             let tab = self.frontTab
@@ -1063,7 +1063,7 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
                         "This shell was opened somewhere else in the app.", button: "Open Here", action: retry)
         case .off:
             return card("terminal", "Turned Off on \(computerName)",
-                        "The Terminal was turned off on that computer. To turn it back on, delete terminal.off from the Hermes HQ add-on’s data folder there.")
+                        "The Terminal was turned off on that computer. To turn it back on, delete terminal.off from the HQ add-on’s data folder there.")
         case .unsupported:
             return card("exclamationmark.triangle", "No Terminal Here",
                         "\(computerName) can’t open a terminal. On a Windows computer, run hermes pm repair there, then restart Hermes.")
@@ -1075,7 +1075,7 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
         case .blocked:
             // The Hermes HQ edge from before 2026-11-02 answered /terminal 404; the connect command updates it.
             return card("shield.lefthalf.filled", "Terminal Blocked on the Way",
-                        "Something between this \(DeviceWord.name) and \(computerName) turned the Terminal away. If you set up the connection with the Hermes HQ connect command, run that command again on \(computerName) to update it, then try again.",
+                        "Something between this \(DeviceWord.name) and \(computerName) turned the Terminal away. If you set up the connection with the HQ connect command, run that command again on \(computerName) to update it, then try again.",
                         button: "Try Again", action: retry)
         case .unreachable:
             return card("exclamationmark.triangle", "Can’t Reach the Shell",
@@ -1217,10 +1217,14 @@ final class TerminalViewController: UIViewController, TerminalViewDelegate {
             UIAction(title: "Default Size", attributes: TerminalSettings.fontSize == TerminalSettings.defaultSize ? .disabled : []) { [weak self] _ in
                 self?.textSize(0)
             },
-            UIMenu(title: "Font", subtitle: TerminalSettings.face.title, image: UIImage(systemName: "textformat"),
-                   children: TerminalSettings.Face.allCases.map { face in
-                       UIAction(title: face.title, state: face == TerminalSettings.face ? .on : .off) { [weak self] _ in self?.setFace(face) }
-                   }),
+            {
+                let font = UIMenu(title: "Font", image: UIImage(systemName: "textformat"),
+                                  children: TerminalSettings.Face.allCases.map { face in
+                                      UIAction(title: face.title, state: face == TerminalSettings.face ? .on : .off) { [weak self] _ in self?.setFace(face) }
+                                  })
+                font.accessibilityValue = TerminalSettings.face.title
+                return font
+            }(),
         ])
         let lock = UIAction(title: "Require \(TerminalUnlock.name)", image: UIImage(systemName: TerminalUnlock.symbol),
                             state: TerminalSettings.requiresUnlock ? .on : .off) { [weak self] _ in

@@ -108,6 +108,66 @@ struct HelperStatusSheetTests {
         #expect(!chat.activity.shelf.summary.entries.contains { $0.kind == .subagents })
     }
 
+    @Test func earlierRequestLiveHelperShowsInActivityShelf() {
+        let session = fixture()
+        let chat = ChatViewController(session: session)
+        chat.loadViewIfNeeded()
+        chat.activity.updateShelf(animated: false)
+        // On the active request, the inline helper line represents fixture-live without duplicating it on the shelf.
+        #expect(!chat.activity.shelf.summary.entries.contains { $0.kind == .subagents })
+        // Once the user moves on to a newer request, the earlier helper's inline line scrolls into history,
+        // so the Activity pill above the composer must surface the still-running helper.
+        let later = (session.messages.last?.timestamp ?? Date()).addingTimeInterval(30)
+        session.messages.append(contentsOf: [
+            ChatMessage(id: "fixture-followup", role: .user, parts: [.text("Check the greenhouse weather.")], timestamp: later, rowId: 5),
+            ChatMessage(id: "fixture-followup-reply", role: .assistant, parts: [.text("Clear skies at the observatory.")], timestamp: later + 2, rowId: 6),
+        ])
+        chat.activity.sessionChanged()
+        let plan = HelperStatusRows.Plan(chat.input())
+        #expect(plan.coveredLiveIDs.contains("fixture-live"), "transcript ownership still tracks the earlier request")
+        #expect(plan.shelfCoveredIDs(messages: session.messages).isEmpty, "earlier request is no longer covered on the shelf")
+        let entry = chat.activity.shelf.summary.entries.first { $0.kind == .subagents }
+        #expect(entry?.words == "1 helper")
+        #expect(entry?.isRunning == true)
+    }
+
+    @Test func scrolledOffLatestHelperIsUncoveredForActivityShelf() {
+        let session = fixture()
+        let chat = ChatViewController(session: session)
+        let plan = HelperStatusRows.Plan(chat.input())
+        let anchors = plan.latestHelperAnchorRowIDs(messages: session.messages)
+        #expect(anchors == ["fixture-batch-one|helpers"])
+        #expect(plan.shelfCoveredIDs(visibleRowIDs: ["fixture-batch-one|helpers", "fixture-batch-two|text"], messages: session.messages)
+            .contains("fixture-live"))
+        #expect(!plan.shelfCoveredIDs(visibleRowIDs: ["fixture-batch-two|text"], messages: session.messages)
+            .contains("fixture-live"), "a helper whose inline row scrolled off-screen stays uncovered so the pill shows it")
+    }
+
+    @Test func earlierRequestFailedHelperShowsInActivityShelf() {
+        let session = fixture()
+        session.messages.removeAll { $0.id == "fixture-report" }
+        var failed = session.activity.subagents[0]
+        failed.id = "delegate-tool:fixture-call-one:0"
+        failed.status = .failed
+        failed.summary = "The invented cedar ledger was unavailable."
+        session.activity.subagents = [failed]
+        session.activity.unreadHelperFailures = [failed]
+        let chat = ChatViewController(session: session)
+        chat.loadViewIfNeeded()
+        chat.activity.updateShelf(animated: false)
+        // Still covered while request 1 is the latest request.
+        #expect(!chat.activity.shelf.summary.entries.contains { $0.kind == .subagents })
+        let later = (session.messages.last?.timestamp ?? Date()).addingTimeInterval(30)
+        session.messages.append(
+            ChatMessage(id: "fixture-followup", role: .user, parts: [.text("Any update on the glasshouse?")], timestamp: later, rowId: 5)
+        )
+        session.activity.subagents = []
+        chat.activity.sessionChanged()
+        let entry = chat.activity.shelf.summary.entries.first { $0.kind == .subagents }
+        #expect(entry?.words == "1 helper failed")
+        #expect(entry?.needsAttention == true)
+    }
+
     @Test func disclosurePreservesReportsDraftsAndNativeHelperControls() async throws {
         let session = fixture()
         let client = FakeGatewayClient()

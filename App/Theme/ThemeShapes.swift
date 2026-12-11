@@ -5,18 +5,48 @@ import SwiftUI
 import UIKit
 
 nonisolated enum HQShape {
-    enum Role { case inline, control, card, bubble, field, capsule, tile, group, sheet }
+    /// [portal] `surface` and `toolCard` are the redesigned desktop app's own steps (`portalRadius`); in any other look
+    /// both are `card`, so a call that names one draws what it drew as a card. `pill` and `tag` are the two pills the
+    /// desktop gives a corner of its own (the model pill, a badge); in any other look both are `capsule`.
+    nonisolated enum Role: CaseIterable { case inline, control, card, bubble, field, capsule, pill, tag, tile, group, sheet, surface, toolCard }
 
     /// The desktop's corners scaled proportionally from `base` (default `ThemeTable.desktopRadius`, 4 pt by default,
     /// matching phone-ui-desktop.css:59-66 at 4 pt: inline 2, control/tile 3, card/bubble/field/capsule/group 4, sheet 8).
-    static func desktopRadius(_ role: Role, base: CGFloat = CGFloat(ThemeTable.desktopRadius)) -> CGFloat {
-        let r = max(0, base)
+    /// [portal] With no `base` given, the redesigned desktop app's own corner for the role where they are drawn
+    /// (`ThemeState.portalOwnShape`: Portal with Appearance › Corners left alone). A `base` given is always the scale.
+    /// The desktop's corners are lengths measured on its screen (a 6 px code card, a 15 px settings card), so they
+    /// are drawn as screen points (`ChatMetrics.portalPoints`): through `dp` the Mac drew each at 77 %.
+    static func desktopRadius(_ role: Role, base: CGFloat? = nil) -> CGFloat {
+        if base == nil, ThemeTable.portalOwnShape { return ChatMetrics.portalPoints(portalRadius(role)) }
+        let r = max(0, base ?? CGFloat(ThemeTable.desktopRadius))
         // [mac-idiom] In design points: the corners were tuned on the iPad idiom's 77 %.
         switch role {
         case .inline: return dp((r * 0.5).rounded())
         case .control, .tile: return dp((r * 0.75).rounded())
-        case .card, .bubble, .field, .capsule, .group: return dp(r)
+        case .card, .bubble, .field, .capsule, .pill, .tag, .group, .surface, .toolCard: return dp(r)
         case .sheet: return dp(r == 0 ? 0 : (r <= 4 ? r * 2 : min(28, r + 4)))
+        }
+    }
+
+    /// [portal] The redesigned desktop app's corner for a role, in its own pixels (app/redesign/tokens/shape.css; the
+    /// rem values at the 16px root, styles.css:494). Chip, control, card and floating are what the look's scale gives
+    /// at its 4 pt default; the rest are steps that scale has no place for.
+    static func portalRadius(_ role: Role) -> CGFloat {
+        switch role {
+        case .inline, .tag: 2          // --portal-radius-chip, shape.css:6 (a badge: portal-controls.css:638-640)
+        // --portal-radius-control, shape.css:8: "Buttons, inputs, selects" (:7). A form field is an input. `capsule`
+        // is derived: the desktop has no one pill (a badge is 2 px, the model pill 8, an avatar fully round), and
+        // what the app still draws with this role are its small buttons and status pills, the desktop's controls.
+        case .control, .field, .capsule: 3
+        case .card: 4                  // --portal-radius-card, shape.css:10
+        case .bubble, .surface: 6      // --portal-radius-surface, shape.css:17 (redesign.css:666, :845, :1433, :1482)
+        // --portal-radius-floating, shape.css:19; the composer's model and effort pills take it too
+        // (portal-composer.css:1127-1131).
+        case .sheet, .pill: 8
+        case .tile, .toolCard: 12      // --portal-radius-tile, shape.css:13 (redesign.css:892, :1295, :1424)
+        // --portal-radius-settings-card = --portal-radius-frame, shape.css:29-30: a grouped page's card
+        // (`DesktopRows.groupRadius`).
+        case .group: 15
         }
     }
 
@@ -69,6 +99,26 @@ nonisolated enum HQShape {
         #endif
     }
 
+    /// [mac-polish-1209] A one-pixel horizontal rule centred on `y` (in its own view's points). On the Mac its top is
+    /// snapped to a whole screen pixel of that view, so it draws as one sharp row: placed at `y - pixel / 2` it
+    /// straddled two rows at half strength on a 1x screen (table and list row lines). iPhone and iPad: unchanged.
+    /// `view`: the view whose coordinates `y` is in. Given, the top snaps through the window's coordinates (as the
+    /// message box does, `pixelNudge`), so a view whose own origin sits between pixels still gets one sharp row;
+    /// without it, its own coordinates.
+    @MainActor static func rule(x: CGFloat, y: CGFloat, width: CGFloat, scale: CGFloat, in view: UIView? = nil) -> CGRect {
+        let hairline = pixel(scale)
+        var top = y - hairline / 2
+        #if targetEnvironment(macCatalyst)
+        if let view, view.window != nil {
+            top += pixelNudge(view.convert(CGPoint(x: x, y: top), to: nil).y)
+        } else {
+            let perPoint = MacTypeSteps.catalyst * macBacking
+            top = (top * perPoint).rounded() / perPoint
+        }
+        #endif
+        return CGRect(x: x, y: top, width: width, height: hairline)
+    }
+
     #if targetEnvironment(macCatalyst)
     /// [Mac AAA 2026-11-16] How far to move a line whose edge is at `at` (window points) so it starts on a whole screen
     /// pixel: a point position lands at `at × 0.77 × backing` screen pixels, so a one-pixel line placed on UIKit's own
@@ -79,14 +129,60 @@ nonisolated enum HQShape {
         return (pixels.rounded() - pixels) / perPoint
     }
 
-    /// Screen pixels per Mac point where the app's key window is (1 on a 1080p display, 2 on a Retina one).
-    /// With no key window (at launch, or while another app is in front) `mainScreen` can be nil: the first screen
-    /// answers then, so a line is not drawn for the wrong kind of display.
+    // [mac-polish-1209] `dp()`, `MacIdiom.half` and every hairline read this thousands of times per layout, so the
+    // read is a plain load with no lock: the value is written only by `refreshMacBacking` (first use, and the screen /
+    // backing notifications), and a whole CGFloat load or store is a single aligned 8-byte access. The lock serialises
+    // the rare refresh only. It is no longer cleared on every app activation (the key window's screen moved it back and
+    // forth mid-session).
+    // Multi-display caveat: a Mac with a 1x and a Retina display can still change the value when a window moves between
+    // them (NSWindowDidChangeBackingProperties). Sizes worked out after that use the new screen's pixels, while values
+    // already frozen (static lets, constraint constants) keep the old ones until they are rebuilt or the app restarts;
+    // at worst some edges land on half points on the 1x screen, as before this change. One display: never changes.
+    nonisolated(unsafe) private static var cachedMacBacking: CGFloat = 0
+    nonisolated(unsafe) private static var macBackingObserved = false
+    private static let macBackingLock = NSLock()
+
+    /// Screen pixels per Mac point where the app's windows are (1 on a 1080p display, 2 on a Retina one). Lock-free
+    /// read of the cached value; computed once, refreshed only when the screens or a window's backing change.
     static var macBacking: CGFloat {
-        let screens = NSClassFromString("NSScreen") as? NSObject.Type
-        let screen = (screens?.value(forKey: "mainScreen") as? NSObject) ?? (screens?.value(forKey: "screens") as? [NSObject])?.first
-        let scale = (screen?.value(forKey: "backingScaleFactor") as? NSNumber).map { CGFloat($0.doubleValue) } ?? 2
-        return max(1, scale)
+        let cached = cachedMacBacking
+        if cached > 0 { return cached }
+        return refreshMacBacking(window: nil)
+    }
+
+    /// [mac-polish-1209] Works out pixels per point (from `window`'s backing when a notification names one, else the
+    /// main screen), stores it, and on first use installs the notifications that call it again.
+    @discardableResult private static func refreshMacBacking(window: NSObject?) -> CGFloat {
+        macBackingLock.lock()
+        defer { macBackingLock.unlock() }
+        if !macBackingObserved {
+            macBackingObserved = true
+            NotificationCenter.default.addObserver(
+                forName: Notification.Name("NSApplicationDidChangeScreenParametersNotification"), object: nil,
+                queue: nil) { _ in refreshMacBacking(window: nil) }
+            NotificationCenter.default.addObserver(
+                forName: Notification.Name("NSWindowDidChangeBackingPropertiesNotification"), object: nil,
+                queue: nil) { note in refreshMacBacking(window: note.object as? NSObject) }
+        }
+        #if DEBUG
+        // [mac-polish-1209] -HQDebugMacBacking 1: lay out for a 1x screen on a Retina one, so a capture shows the 1x
+        // layout's half-point edges as odd pixel rows (checks on a machine without a 1x display).
+        let forced = UserDefaults.standard.double(forKey: "HQDebugMacBacking")
+        if forced >= 1 {
+            cachedMacBacking = forced
+            return forced
+        }
+        #endif
+        var factor = (window?.value(forKey: "backingScaleFactor") as? NSNumber).map { CGFloat($0.doubleValue) }
+        if factor == nil {
+            let screens = NSClassFromString("NSScreen") as? NSObject.Type
+            let screen = (screens?.value(forKey: "mainScreen") as? NSObject)
+                ?? (screens?.value(forKey: "screens") as? [NSObject])?.first
+            factor = (screen?.value(forKey: "backingScaleFactor") as? NSNumber).map { CGFloat($0.doubleValue) }
+        }
+        let scale = max(1, factor ?? 2)
+        cachedMacBacking = scale
+        return scale
     }
     #endif
 

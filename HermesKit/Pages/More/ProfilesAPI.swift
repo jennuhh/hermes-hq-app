@@ -15,6 +15,8 @@ nonisolated struct ProfileRow: Identifiable, Hashable, Sendable {
     var model: String?
     var provider: String?
     var skillCount: Int
+    /// Missing counts are not the same as a known zero.
+    var hasSkillCount: Bool = true
     /// `display_name`, else `bot_title` (the roster's title wins on screen when the bot is listed).
     var displayName: String?
 
@@ -31,6 +33,7 @@ nonisolated struct ProfileRow: Identifiable, Hashable, Sendable {
         if name == "default" { isDefault = true }
         model = Self.text(json["model"])
         provider = Self.text(json["provider"])
+        hasSkillCount = json["skill_count"]?.int != nil
         skillCount = max(0, json["skill_count"]?.int ?? 0)
         displayName = Self.text(json["display_name"]) ?? Self.text(json["bot_title"])
     }

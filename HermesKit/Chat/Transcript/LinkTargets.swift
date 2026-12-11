@@ -228,9 +228,11 @@ nonisolated enum SpokenMarkdown {
     private static let tableRule = TRx(#"^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ \t]*$\n?"#, [.anchorsMatchLines])
     private static let pipes = TRx(#"[ \t]*\|[ \t]*"#)
 
-    static func plain(_ markdown: String) -> String {
+    /// `keepsLoneLinks`: a paragraph that is only a web address is read too. A bot's settled reply draws that address
+    /// as a link chip, which VoiceOver reads as its own element, so by default the words leave it out.
+    static func plain(_ markdown: String, keepsLoneLinks: Bool = false) -> String {
         // [transcript] F17: "Formula: " + its source; code blocks and tables read as their summaries (§1.1).
-        let markdown = summarizingBlocks(MathText.spoken(markdown))
+        let markdown = approvalLinks(summarizingBlocks(MathText.spoken(keepsLoneLinks ? markdown : withoutLoneLinks(markdown))))
         guard markdown.contains(where: { "*_`#[>~|-".contains($0) }) else { return markdown }
         var text = fence.replace(markdown, with: "")
         text = image.replace(text, with: "$1")
@@ -254,8 +256,47 @@ nonisolated enum SpokenMarkdown {
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// [shopping] A payment approval link the reply draws as "Approve in Link" is read that way too.
+    private static let webAddress = TRx(#"https://[^\s<>"'`*)\]]+"#)
+    static func approvalLinks(_ text: String) -> String {
+        guard text.contains("link.com/activity/approve/") else { return text }
+        let ns = text as NSString
+        var out = text
+        for m in webAddress.re.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed() {
+            var address = ns.substring(with: m.range)
+            while let last = address.last, ".,;:!?".contains(last) { address.removeLast() }
+            guard let words = PaymentApproval.linkTitle(address) else { continue }
+            out = (out as NSString).replacingCharacters(in: NSRange(location: m.range.location, length: (address as NSString).length), with: words)
+        }
+        return out
+    }
+
     /// The characters of a code block read after its summary.
     static let codePreview = 300
+
+    /// [link-chip] Drops a paragraph that is only an `https://` address (the chip under the reply speaks for it). Code
+    /// fences are left as they are.
+    static func withoutLoneLinks(_ markdown: String) -> String {
+        guard markdown.contains("https://") else { return markdown }
+        let lines = markdown.components(separatedBy: "\n")
+        func blank(_ i: Int) -> Bool { i < 0 || i >= lines.count || lines[i].trimmingCharacters(in: .whitespaces).isEmpty }
+        func lone(_ line: String) -> Bool {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            guard t.hasPrefix("https://"), t.count <= 2048, !t.contains(where: \.isWhitespace) else { return false }
+            return URL(string: t)?.host?.contains(".") == true
+        }
+        var out: [String] = []
+        var fence: Character?
+        for (i, line) in lines.enumerated() {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if let mark = t.first, mark == "`" || mark == "~", t.hasPrefix(String(repeating: mark, count: 3)) {
+                fence = fence == nil ? mark : (fence == mark ? nil : fence)
+            }
+            if fence == nil, blank(i - 1), blank(i + 1), lone(line) { continue }
+            out.append(line)
+        }
+        return out.joined(separator: "\n")
+    }
 
     /// Code blocks and tables as docs/spec/3x-transcript.md §1.1 reads them, so VoiceOver doesn't spell out a whole
     /// listing or every cell: a fence is "Code, Python, 12 lines: " and its first 300 characters (on one line), a
@@ -287,6 +328,12 @@ nonisolated enum SpokenMarkdown {
                 i += 1   // the closing fence
                 while body.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { body.removeLast() }
                 guard !body.isEmpty else { continue }
+                // [mermaid-a11y] A diagram reads as what it is ("Flowchart diagram"), never its syntax.
+                if MermaidParser.isMermaidLanguage(String(trimmed.dropFirst(mark.count))) {
+                    let kind = MermaidParser.parse(body.joined(separator: "\n"))?.kindLabel
+                    out.append(kind.map { $0.lowercased().hasSuffix("diagram") ? $0 : "\($0) diagram" } ?? "Diagram")
+                    continue
+                }
                 let head = "Code, " + (language.map { "\($0), " } ?? "") + plural(body.count, "line")
                 let code = body.joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
                 out.append(head + ": " + String(code.prefix(codePreview)))

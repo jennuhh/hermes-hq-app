@@ -395,7 +395,7 @@ struct ManagedAppView: View {
             Section {
                 VStack(alignment: .leading, spacing: dp(4)) {
                     Text(target.state == .expired ? "The sign-in link expired." : "The sign-in did not finish.")
-                        .font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                        .font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqLabel)
                     Text(target.detail.isEmpty ? (target.state == .expired ? "Links stay open for a short while. Start again to get a new one." : "Nothing was connected.") : target.detail)
                         .font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
                 }
@@ -423,7 +423,7 @@ struct ManagedAppView: View {
                 } label: {
                     HStack(spacing: dp(8)) {
                         if busy { ProgressView() }
-                        Text(busy && verb == .connect ? "Opening sign-in…" : verb.title).font(Font.hq(.body).weight(.semibold))
+                        Text(busy && verb == .connect ? "Opening sign-in…" : verb.title).font(Font.hq(.body, weight: .semibold))
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, dp(4))
@@ -564,7 +564,7 @@ struct ManagedAppView: View {
                 VStack(alignment: .leading, spacing: dp(6)) {
                     Text("Your organisation turned \(locked.count) tool\(locked.count == 1 ? "" : "s") off.").font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel)
                     Button("Open the Connectors Admin") { LinkOpener.openOutside(URL(string: "https://portal.nousresearch.com/connectors")!) }
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .accessibilityIdentifier("managed-org-admin")
                 }
                 .padding(.vertical, dp(4))
@@ -615,7 +615,7 @@ struct ManagedAppView: View {
             HStack {
                 Toggle(isOn: Binding(get: { page.tools.allSatisfy { $0.deprecated || locked.contains($0.slug) || !page.draftOff.contains($0.slug) } },
                                      set: { page.setAll($0) })) {
-                    Text("All Tools").font(Font.hq(.body).weight(.semibold))
+                    Text("All Tools").font(Font.hq(.body, weight: .semibold))
                 }
                 .accessibilityHint("Turn every tool on or off")
                 .accessibilityIdentifier("managed-tool-switch-all")
@@ -678,14 +678,12 @@ struct AccountRow: View {
     var body: some View {
         HStack(spacing: dp(12)) {
             VStack(alignment: .leading, spacing: dp(4)) {
-                Text(account.name).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                Text(account.name).font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqLabel)
                 if account.alias != nil, !account.label.isEmpty {
                     Text(account.label).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(1)
                 }
                 if let words = account.statusWords {
-                    Text(words).font(Font.hq(.caption).weight(.semibold)).foregroundStyle(tint)
-                        .padding(.horizontal, dp(8)).padding(.vertical, dp(2))
-                        .background(tint.opacity(0.12), in: Capsule())
+                    HQBadge(text: words, tone: statusTone, style: .soft, showsDot: statusTone != .neutral)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -711,12 +709,12 @@ struct AccountRow: View {
         if let remove { Button("Remove…", systemImage: "trash", role: .destructive, action: remove) }
     }
 
-    private var tint: Color {
-        if account.disabled { return Color.hqLabel2 }
+    private var statusTone: HQTone {
+        if account.disabled { return .neutral }
         switch account.status {
-        case "revoked": return .red
-        case "expired", "failed": return .orange
-        default: return Color.hqLabel2
+        case "revoked": return .danger
+        case "expired", "failed": return .warning
+        default: return .neutral
         }
     }
 }

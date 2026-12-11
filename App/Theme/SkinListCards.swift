@@ -214,9 +214,67 @@ import UIKit
 @MainActor enum BareRowCorners {
     private static let unclippedKey = malloc(1)!
     private static let verifyPendingKey = malloc(1)!
+    private static let cacheKey = malloc(1)!
 
-    static func apply(_ cell: UICollectionViewListCell) {
-        let bare = Theme.isDesktop ? cell.hqBareRow : SkinListCards.isBareRow(cell)
+    private final class CacheEntry {
+        let customID: ObjectIdentifier?
+        let customSize: CGSize
+        let customBgID: ObjectIdentifier?
+        let customSublayers: Int
+        let customSubviews: Int
+        let fillID: ObjectIdentifier?
+        let hasEffect: Bool
+        let bareFlag: Bool
+        let desktop: Bool
+        let themeGen: Int
+        let result: Bool
+        init(customID: ObjectIdentifier?, customSize: CGSize, customBgID: ObjectIdentifier?, customSublayers: Int, customSubviews: Int,
+             fillID: ObjectIdentifier?, hasEffect: Bool, bareFlag: Bool, desktop: Bool, themeGen: Int, result: Bool) {
+            self.customID = customID; self.customSize = customSize; self.customBgID = customBgID
+            self.customSublayers = customSublayers; self.customSubviews = customSubviews
+            self.fillID = fillID; self.hasEffect = hasEffect; self.bareFlag = bareFlag
+            self.desktop = desktop; self.themeGen = themeGen; self.result = result
+        }
+    }
+
+    static func apply(_ cell: UICollectionViewListCell, forceRecheck: Bool = false) {
+        let desktop = Theme.isDesktop
+        let bare: Bool
+        if desktop {
+            bare = cell.hqBareRow
+        } else if cell.hqBareRow {
+            bare = true
+        } else {
+            let bg = cell.backgroundConfiguration
+            let custom = bg?.customView
+            let customID = custom.map(ObjectIdentifier.init)
+            let customSize = custom?.bounds.size ?? .zero
+            let customBgID = custom?.backgroundColor.map(ObjectIdentifier.init)
+            let customSublayers = custom?.layer.sublayers?.count ?? 0
+            let customSubviews = custom?.subviews.count ?? 0
+            let fillID = bg?.backgroundColor.map(ObjectIdentifier.init)
+            let hasEffect = bg?.visualEffect != nil
+            let gen = ThemeTable.generation
+            if !forceRecheck,
+               let cached = objc_getAssociatedObject(cell, cacheKey) as? CacheEntry,
+               cached.customID == customID, cached.customSize == customSize,
+               cached.customBgID == customBgID, cached.customSublayers == customSublayers, cached.customSubviews == customSubviews,
+               cached.fillID == fillID, cached.hasEffect == hasEffect,
+               cached.bareFlag == cell.hqBareRow, cached.desktop == desktop, cached.themeGen == gen {
+                bare = cached.result
+            } else {
+                let computed = SkinListCards.isBareRow(cell)
+                // Only cache once customView (if present) has non-zero bounds so pre-layout checks still re-run.
+                if custom == nil || (customSize.width > 0.5 && customSize.height > 0.5) {
+                    let entry = CacheEntry(customID: customID, customSize: customSize, customBgID: customBgID,
+                                           customSublayers: customSublayers, customSubviews: customSubviews,
+                                           fillID: fillID, hasEffect: hasEffect, bareFlag: cell.hqBareRow, desktop: desktop,
+                                           themeGen: gen, result: computed)
+                    objc_setAssociatedObject(cell, cacheKey, entry, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+                }
+                bare = computed
+            }
+        }
         if bare {
             if cell.clipsToBounds {
                 objc_setAssociatedObject(cell, unclippedKey, true, .OBJC_ASSOCIATION_RETAIN)
@@ -224,7 +282,7 @@ import UIKit
             }
             // If bareness came from an unpainted SwiftUI `customView`, re-verify after the current run-loop turn in
             // case SwiftUI commits its background layer (e.g. `.hqSheetRows()`) right after layoutSubviews.
-            if !Theme.isDesktop, !cell.hqBareRow, cell.backgroundConfiguration?.customView != nil {
+            if !desktop, !forceRecheck, !cell.hqBareRow, cell.backgroundConfiguration?.customView != nil {
                 verifyLater(cell)
             }
         } else if isUnclipped(cell) {
@@ -236,6 +294,7 @@ import UIKit
     static func resetOnReuse(_ cell: UICollectionViewListCell) {
         cell.hqBareRow = false
         objc_setAssociatedObject(cell, verifyPendingKey, nil, .OBJC_ASSOCIATION_RETAIN)
+        objc_setAssociatedObject(cell, cacheKey, nil, .OBJC_ASSOCIATION_RETAIN)
         if isUnclipped(cell) {
             objc_setAssociatedObject(cell, unclippedKey, nil, .OBJC_ASSOCIATION_RETAIN)
             if !cell.clipsToBounds { cell.clipsToBounds = true }
@@ -249,7 +308,7 @@ import UIKit
             MainActor.assumeIsolated {
                 guard let cell else { return }
                 objc_setAssociatedObject(cell, verifyPendingKey, nil, .OBJC_ASSOCIATION_RETAIN)
-                apply(cell)
+                apply(cell, forceRecheck: true)
             }
         }
     }
@@ -273,13 +332,17 @@ private extension UICellConfigurationState {
 extension UICollectionViewListCell {
     @objc dynamic func hqSkinUpdateConfiguration(using state: UICellConfigurationState) {
         hqSkinUpdateConfiguration(using: state)
-        if let fixed = SkinListCards.adjusted(backgroundConfiguration, cell: self, pressed: state.hqPressed) { backgroundConfiguration = fixed }
+        if let bg = backgroundConfiguration, let fixed = SkinListCards.adjusted(bg, cell: self, pressed: state.hqPressed) {
+            backgroundConfiguration = fixed
+        }
         BareRowCorners.apply(self)
     }
 
     @objc dynamic func hqSkinLayoutSubviews() {
         hqSkinLayoutSubviews()
-        if let fixed = SkinListCards.adjusted(backgroundConfiguration, cell: self, pressed: configurationState.hqPressed) { backgroundConfiguration = fixed }
+        if let bg = backgroundConfiguration, let fixed = SkinListCards.adjusted(bg, cell: self, pressed: configurationState.hqPressed) {
+            backgroundConfiguration = fixed
+        }
         BareRowCorners.apply(self)
     }
 
@@ -292,11 +355,13 @@ extension UICollectionViewListCell {
 extension UITableViewCell {
     @objc dynamic func hqSkinTableUpdateConfiguration(using state: UICellConfigurationState) {
         hqSkinTableUpdateConfiguration(using: state)
-        if let fixed = SkinListCards.adjusted(backgroundConfiguration, cell: self, pressed: state.hqPressed) { backgroundConfiguration = fixed }
+        guard !(self is ChatBaseCell), let bg = backgroundConfiguration else { return }
+        if let fixed = SkinListCards.adjusted(bg, cell: self, pressed: state.hqPressed) { backgroundConfiguration = fixed }
     }
 
     @objc dynamic func hqSkinTableLayoutSubviews() {
         hqSkinTableLayoutSubviews()
-        if let fixed = SkinListCards.adjusted(backgroundConfiguration, cell: self, pressed: configurationState.hqPressed) { backgroundConfiguration = fixed }
+        guard !(self is ChatBaseCell), let bg = backgroundConfiguration else { return }
+        if let fixed = SkinListCards.adjusted(bg, cell: self, pressed: configurationState.hqPressed) { backgroundConfiguration = fixed }
     }
 }

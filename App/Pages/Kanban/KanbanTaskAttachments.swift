@@ -163,7 +163,7 @@ struct KanbanAddAttachmentRow: View {
                         .frame(width: panel ? dp(24) : dp(28), height: panel ? dp(24) : dp(28))
                         .accessibilityHidden(true)
                     Text("Add Attachment")
-                        .font(panel ? Font.inspectorText.weight(.medium) : Font.hq(.subheadline).weight(.medium))
+                        .font(panel ? Font.hqWeighted(InspectorLook.textFont, .medium) : Font.hq(.subheadline, weight: .medium))
                         .foregroundStyle(Color.hqTintText)
                 }
                 // The whole row opens the menu, not only its words.

@@ -171,10 +171,43 @@ nonisolated struct NousTokens: Codable, Sendable, Hashable {
     }
 }
 
+/// Credentials and persistent Ed25519 device identity for an OpenClaw gateway sign-in (Keychain only).
+nonisolated struct OpenClawCredentials: Codable, Sendable, Hashable {
+    /// Shared gateway auth token (optional if authenticating via password, bootstrapToken, or deviceToken).
+    var token: String? = nil
+    /// Single-use setup bootstrap token from `/pair qr` or `openclaw qr` (cleared once deviceToken is issued).
+    var bootstrapToken: String? = nil
+    /// Shared gateway password (optional alternative to `token`).
+    var password: String? = nil
+    /// Device-scoped token returned in `hello-ok.auth.deviceToken` after pairing approval.
+    var deviceToken: String? = nil
+    /// Raw 32-byte Curve25519/Ed25519 signing private key for `connect.challenge` device auth.
+    var devicePrivateKey: Data
+    /// OpenClaw client id used when this keypair was paired (e.g. `"openclaw-ios"` or `"openclaw-macos"`).
+    var clientId: String
+
+    init(token: String? = nil, bootstrapToken: String? = nil, password: String? = nil, deviceToken: String? = nil,
+         devicePrivateKey: Data, clientId: String) {
+        self.token = token
+        self.bootstrapToken = bootstrapToken
+        self.password = password
+        self.deviceToken = deviceToken
+        self.devicePrivateKey = devicePrivateKey
+        self.clientId = clientId
+    }
+
+    var hasSecret: Bool {
+        !(token?.isEmpty ?? true)
+            || !(bootstrapToken?.isEmpty ?? true)
+            || !(password?.isEmpty ?? true)
+            || !(deviceToken?.isEmpty ?? true)
+    }
+}
+
 /// One saved account (the web app's `Credentials`, minus the password, which is never persisted).
 nonisolated struct StoredAccount: Codable, Sendable, Hashable {
     var url: String
-    /// Password accounts: the typed username. Nous accounts: "nous:" + user id.
+    /// Password accounts: the typed username. Nous accounts: "nous:" + user id. OpenClaw accounts: "openclaw".
     var username: String
     var cookies: [SavedCookie]? = nil
     var provider: String? = nil
@@ -182,38 +215,59 @@ nonisolated struct StoredAccount: Codable, Sendable, Hashable {
     var nous: NousTokens? = nil
     /// [cf-access] The gateway's Cloudflare Access service token, when it stands behind one (`CloudflareAccess`).
     var access: CloudflareAccess? = nil
+    /// Gateway runtime (`.hermes` when omitted for backward compatibility with existing Keychain items).
+    var engine: GatewayEngine? = nil
+    /// OpenClaw token/password + Ed25519 device identity when `resolvedEngine == .openclaw`.
+    var openclaw: OpenClawCredentials? = nil
+    /// [ssh] The SSH tunnel this gateway is reached through (`SSHTunnel`); `url` is then the tunnel's local end.
+    var ssh: SSHTunnel? = nil
 
     init(url: String, username: String, cookies: [SavedCookie]? = nil, provider: String? = nil, label: String? = nil,
-         nous: NousTokens? = nil, access: CloudflareAccess? = nil) {
+         nous: NousTokens? = nil, access: CloudflareAccess? = nil, engine: GatewayEngine? = nil,
+         openclaw: OpenClawCredentials? = nil, ssh: SSHTunnel? = nil) {
         self.url = url; self.username = username; self.cookies = cookies; self.provider = provider
-        self.label = label; self.nous = nous; self.access = access
+        self.label = label; self.nous = nous; self.access = access; self.ssh = ssh
+        self.engine = engine ?? (openclaw != nil ? .openclaw : nil)
+        self.openclaw = openclaw
     }
 
     /// [cf-access] The headers every request to this gateway carries besides its session.
     var accessHeaders: [String: String] { access?.headers ?? [:] }
 
     var key: String { GatewayAddress.accountKey(url: url, username: username) }
+    /// Resolved gateway engine (nil in older Keychain records means `.hermes`).
+    var resolvedEngine: GatewayEngine { engine ?? (openclaw != nil || username == Self.openClawUsername ? .openclaw : .hermes) }
+    var isOpenClaw: Bool { resolvedEngine == .openclaw }
     /// A browser sign-in (a bearer pair): Nous, or [own-login] the gateway's own login provider.
-    var isNous: Bool { nous != nil || username.hasPrefix("nous:") }
-    /// Holds a session a launch can resume (cookies or a bearer pair).
-    var hasSession: Bool { !(cookies ?? []).isEmpty || nous != nil }
+    var isNous: Bool { !isOpenClaw && (nous != nil || username.hasPrefix("nous:")) }
+    /// Holds a session a launch can resume (cookies, bearer pair, or OpenClaw credentials).
+    var hasSession: Bool {
+        if isOpenClaw { return openclaw != nil }
+        return !(cookies ?? []).isEmpty || nous != nil
+    }
 
     /// The contract's account value. `id` is `<url>|<username>` (filesystem-safe after hashing; never a secret).
     var gatewayAccount: GatewayAccount? {
         guard let base = URL(string: url) else { return nil }
-        let host = base.host(percentEncoded: false) ?? url
+        // [ssh] The address is this device's loopback: the computer's own name says where the gateway is.
+        let host = ssh?.host ?? base.host(percentEncoded: false) ?? url
         let name = label?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return GatewayAccount(id: url + "|" + username, baseURL: base, kind: isNous ? .nous : .password,
-                              username: isNous ? nil : username, label: name?.isEmpty == false ? name! : host,
-                              provider: isNous ? (nous?.provider ?? provider) : nil)
+        let kind: GatewayAccount.Kind = isOpenClaw ? .openclaw : (isNous ? .nous : .password)
+        return GatewayAccount(id: url + "|" + username, baseURL: base, kind: kind,
+                              username: kind == .password ? username : nil,
+                              label: name?.isEmpty == false ? name! : host,
+                              provider: isNous ? (nous?.provider ?? provider) : nil,
+                              engine: resolvedEngine)
     }
 
     /// What a refused session leaves behind: the prefilled sign-in form's address and username.
     var withoutSession: StoredAccount {
-        StoredAccount(url: url, username: username, provider: provider, label: label, access: access)   // [cf-access] kept
+        StoredAccount(url: url, username: username, provider: provider, label: label, access: access,
+                      engine: isOpenClaw ? .openclaw : nil, ssh: ssh)   // [cf-access] [ssh] kept
     }
 
     static func nousUsername(userId: String) -> String { "nous:" + userId }
+    static let openClawUsername = "openclaw"
 }
 
 /// The Keychain item's JSON: `{current, accounts}`, most recently used first (spec 01 §2.4).

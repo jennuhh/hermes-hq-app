@@ -21,7 +21,10 @@ import UIKit
 
 final class ThemeSettingsController: UIHostingController<HQScaledRoot<ThemeSettingsView>> {
     init(services: (any AppServices)?) {
-        super.init(rootView: HQScaledRoot(ThemeSettingsView(installer: DesktopThemeInstallerModel(services: services))))
+        super.init(rootView: HQScaledRoot(ThemeSettingsView(
+            installer: DesktopThemeInstallerModel(services: services),
+            openClawThemeSync: OpenClawThemeSyncViewModel(services: services)
+        )))
         title = "Theme"
         navigationItem.largeTitleDisplayMode = .never
         view.accessibilityIdentifier = "settings.theme"
@@ -45,13 +48,13 @@ final class ThemeSettingsController: UIHostingController<HQScaledRoot<ThemeSetti
 
 struct ThemeSettingsView: View {
     @State var installer: DesktopThemeInstallerModel
+    @State var openClawThemeSync: OpenClawThemeSyncViewModel = OpenClawThemeSyncViewModel(services: nil)
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var systemContrast
     private var theme: Theme { Theme.shared }
 
-    static var lookNote: String { "Draws Hermes HQ like the Hermes desktop app: your theme’s own colors on every screen, square corners and solid bars instead of glass. \(DeviceWord.onlyHere)" }
-    static let contrastNote = "Sets your messages, boxes, lines and secondary text further apart from the page, in your theme’s own colors. For themes that look flat."
+    static let contrastNote = "High Contrast deepens borders, boxes, and secondary text."
     /// [density] Both looks on the iPhone and iPad too (it was the Desktop Look's only, the iOS look staying at 100 %).
     static var scaleNote: String { DeviceWord.isMac ? macScaleNote : "Makes text, faces and rows larger or smaller, in both looks, on top of the text size set in \(DeviceWord.settingsApp). \(DeviceWord.onlyHere)" }
     /// Concise note for Appearance › Text Size (device scope lives once in Appearance's bottom footer).
@@ -75,6 +78,9 @@ struct ThemeSettingsView: View {
     static let macScaleNote = "Makes text, faces and rows larger or smaller, in both looks. View › Make Text Bigger (⌘+) and Make Text Smaller (⌘−) change it too. Set on this Mac only."
     // UX study #70: plain words for "Desktop palettes only. The selected mode is applied on top."
     static let gridNote = "Themes include the Hermes desktop app's themes and app-only options. Light or Dark (set in Appearance) applies on top."
+    /// [openclaw-themes] The grid on OpenClaw's side holds OpenClaw's own themes only.
+    static let openClawGridNote = "Themes are OpenClaw’s own, from its Control UI. Light or Dark (set in Appearance) applies on top."
+    static func gridNote(_ side: ThemeSide) -> String { side == .openClaw ? openClawGridNote : gridNote }
 
     var body: some View {
         page(theme.state)
@@ -95,9 +101,10 @@ struct ThemeSettingsView: View {
                     VStack(alignment: .leading, spacing: dp(24)) {
                         VStack(alignment: .leading, spacing: dp(8)) {
                             grid(state)
-                            gridFooter(state).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                            gridFooter(state).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                         }
-                        DesktopGroup(footer: nil) { DesktopThemeRows(model: installer) }
+                        // [openclaw-themes] Hermes HQ's themes for the Hermes desktop app: Hermes's side only.
+                        if state.side == .hermes { DesktopGroup(footer: nil) { DesktopThemeRows(model: installer) } }
                     }
                     // [mac] Stress test 2026-10-28 round 6: the Mac form's readable width and inset (`hqMacForm`), as on
                     // every other Settings page; the grid spanned the whole pane.
@@ -120,11 +127,15 @@ struct ThemeSettingsView: View {
                     } footer: { HQSectionFooter {
                         gridFooter(state)
                     } }
-                    Section {
-                        DesktopThemeRows(model: installer)
-                    } header: { HQSectionLabel {
-                        Text("Hermes Desktop App")
-                    } }
+                    if state.side == .hermes {   // [openclaw-themes] as above
+                        Section {
+                            DesktopThemeRows(model: installer)
+                        } header: { HQSectionLabel {
+                            Text("Hermes Desktop App")
+                        } }
+                    } else if state.side == .openClaw {
+                        OpenClawThemeSyncSection(model: openClawThemeSync)
+                    }
                 }.hqMacSettingsRowInsets() }
                 .hqMacForm(settings: true)   // [mac] Stress test 2026-10-28 #8, #53: the readable width, one inset, small switches
                 .hqGroupedPage()   // [desktoplook] the page follows the skin
@@ -138,10 +149,41 @@ struct ThemeSettingsView: View {
         .onAppear { installer.refresh() }
     }
 
+    /// Appearance › Look's note on Corners. [portal] As Portal the default is not one radius everywhere: it keeps the
+    /// desktop app's own corners (`ThemeState.portalOwnShape`), and any other value is the look's scale again.
+    static func cornersNote(_ state: ThemeState) -> String {
+        let look = state.side.lookName   // [openclaw-themes]
+        let standard = ThemeState.defaultDesktopRadius
+        guard state.isPortalDesktop else { return "Corners sets the border radius across \(look) (\(standard) pt is the default)." }
+        return "Corners adjusts roundness (\(standard) pt uses the Hermes desktop app’s defaults)."
+    }
+
     static func desktopChatsNote(_ state: ThemeState) -> String {
-        let base = "How round your messages and the text box are. Follows Hermes Look’s Corners (\(state.desktopRadius) pt) unless changed here."
+        let look = state.side.lookName   // [openclaw-themes]
+        // [portal] With Corners left alone, messages and the text box keep the desktop app's own two corners. Keyed
+        // as the text box is drawn (`ThemeState.portalOwnCorners`, `appliedComposerCorners`): a corner picked here,
+        // the desktop's own 6 pt included, rounds both alike until Reset.
+        let own = "the Hermes desktop app’s own \(ThemeState.portalSurfaceRadius) pt for messages and \(ThemeState.portalComposerRadius) pt for the text box"
+        let follows = state.portalOwnCorners ? "Uses \(own) unless changed here."
+            : state.portalOwnShape ? "Set here to \(state.appliedDesktopCorners) pt for messages and the text box alike. Reset goes back to \(own)."
+            : "Follows \(look)’s Corners (\(state.desktopRadius) pt) unless changed here."
+        let base = "How round your messages and the text box are. \(follows)"
+        let flat = state.side == .openClaw ? "OpenClaw is the Control UI’s flat box" : "Hermes is the desktop app’s flat box"
         return ThemeState.textBoxIsFixed ? base
-            : "\(base) Liquid Glass is the \(DeviceWord.name)’s own text box, rounded to match; Hermes is the desktop app’s flat box."
+            : "\(base) Liquid Glass is the \(DeviceWord.name)’s own text box, rounded to match; \(flat)."
+    }
+
+    /// [portal] What Chat Bubbles › Corners shows in the Hermes Look with its slider at `points`: the text box's corner
+    /// in the preview, and whether Reset is offered. The same test the text box is drawn by
+    /// (`ThemeState.appliedComposerCorners`): the desktop app's own 12 pt only while no corner is picked here. A stored
+    /// pick that equals the desktop's own 6 pt (kept from before Portal, or synced from an older build) is still a
+    /// pick: the text box is 6 pt in the chat and in the preview, and Reset is offered so it can be cleared. A drag
+    /// that lands on 6 pt from another pick is let go as "nothing picked", so it previews the 12 pt it will draw.
+    static func chatCorners(_ state: ThemeState, points: Int) -> (composer: Int, reset: Bool) {
+        let standard = state.desktopCornersStandard
+        let pickedAtStandard = state.portalOwnShape && state.cornersChosen && state.appliedDesktopCorners == standard
+        let own = state.portalOwnShape && points == standard && !pickedAtStandard
+        return (own ? ThemeState.portalComposerRadius : points, points != standard || pickedAtStandard)
     }
 
     /// [a11y] iOS Increase Contrast (the debug override too) turns High Contrast on: the switch shows it, and is held.
@@ -152,7 +194,7 @@ struct ThemeSettingsView: View {
     }
 
     private func grid(_ state: ThemeState) -> some View {
-        SkinGrid(selected: state.skinID, dark: scheme == .dark, oneColumn: typeSize.isAccessibilitySize) { id in
+        SkinGrid(selected: state.skinID, dark: scheme == .dark, oneColumn: typeSize.isAccessibilitySize, side: state.side) { id in
             Haptics.play(.selection)
             theme.pick(skin: id)
         }
@@ -160,7 +202,7 @@ struct ThemeSettingsView: View {
 
     private func gridFooter(_ state: ThemeState) -> some View {
         VStack(alignment: .leading, spacing: dp(6)) {
-            Text(Self.gridNote)
+            Text(Self.gridNote(state.side))
             if state.skin.hasOneLook {
                 Text("\(state.skin.label) has one look, so Light and Dark draw the same.")
                     .accessibilityIdentifier("theme.oneLookNote")
@@ -193,8 +235,8 @@ struct ChatBubblesSettingsView: View {
 
     static var note: String {
         GlassBubbles.offered
-            ? "How round the corners of messages in chats are, and how they’re filled: Solid, Liquid Glass in your theme’s colors, or Tinted with the colors of your Chat Background. 12 pt is the standard. With Reduce Transparency on, messages stay solid. The Hermes Look has its own Corners, here once it is on. \(DeviceWord.onlyHere)"
-            : "How round the corners of messages in chats are, and whether they’re Tinted with the colors of your Chat Background. 12 pt is the standard. With Reduce Transparency on, messages stay solid. The Hermes Look has its own Corners, here once it is on. \(DeviceWord.onlyHere)"
+            ? "How round the corners of messages in chats are, and how they’re filled: Solid, Liquid Glass in your theme’s colors, or Tinted with the colors of your Chat Background. 12 pt is the standard. With Reduce Transparency on, messages stay solid. The \(ThemeSide.current.lookName) has its own Corners, here once it is on. \(DeviceWord.onlyHere)"
+            : "How round the corners of messages in chats are, and whether they’re Tinted with the colors of your Chat Background. 12 pt is the standard. With Reduce Transparency on, messages stay solid. The \(ThemeSide.current.lookName) has its own Corners, here once it is on. \(DeviceWord.onlyHere)"
     }
     /// [bubbles-note] One-line summary of each bubble style.
     static func styleLine(_ style: BubbleStyle) -> String {
@@ -236,23 +278,23 @@ struct ChatBubblesSettingsView: View {
     /// (when High Contrast is on), and its Text Box style.
     @ViewBuilder private func desktopSection(_ state: ThemeState) -> some View {
         Section {
-            BubbleCornersRow(stored: state.appliedDesktopCorners, standard: state.desktopRadius,
+            BubbleCornersRow(stored: state.appliedDesktopCorners, standard: state.desktopCornersStandard,
                              style: .solid, composer: state.boxComposer ? .box : .glass,
-                             plainReply: state.appliedPlainReplies) { points in
+                             look: state, plainReply: state.appliedPlainReplies) { points in
                 theme.setBubbleCorners(points)
             }
             .hqRowPadding(4)
 
             replyBubblesRow(
                 state,
-                disabledNote: state.contrastApplies ? nil : "Hermes Look draws replies straight on the page unless High Contrast is on."
+                disabledNote: state.contrastApplies ? nil : "\(state.side.lookName) draws replies straight on the page unless High Contrast is on."
             )
 
             // [mac] The Mac keeps its own message box: no Text Box choice there.
             if !ThemeState.textBoxIsFixed {
                 VStack(alignment: .leading, spacing: dp(10)) {
                     Text("Text Box").foregroundStyle(Color.hqLabel).fixedSize()   // [ui-sizing] whole beside its segments
-                    HQSegmentedPicker("Text Box", options: [("Hermes", DesktopComposer.box), ("Liquid Glass", DesktopComposer.glass)],
+                    HQSegmentedPicker("Text Box", options: [(state.side.lookShortName, DesktopComposer.box), ("Liquid Glass", DesktopComposer.glass)],
                                       selection: Binding(get: { state.desktopComposer }, set: { next in
                                           guard next != state.desktopComposer else { return }
                                           Haptics.play(.selection)
@@ -413,11 +455,11 @@ struct ChatBubblesSettingsView: View {
                 } label: {
                     HStack(spacing: dp(8)) {
                         Text("Add a Chat Background for \(style.title)")
-                            .font(Font.hq(.footnote).weight(.medium))
+                            .font(Font.hq(.footnote, weight: .medium))
                             .foregroundStyle(Color.hqTintText)
                         Spacer(minLength: 4)
                         Image(systemName: "chevron.right")
-                            .font(Font.hq(.caption).weight(.semibold))
+                            .font(Font.hq(.caption, weight: .semibold))
                             .foregroundStyle(Color.hqTintText)
                     }
                     .padding(.horizontal, dp(12))
@@ -441,6 +483,9 @@ private struct BubbleCornersRow: View {
     var style: BubbleStyle
     /// [desktop-corners] Set in the Desktop Look: its preview, with the text box this look draws.
     var composer: DesktopComposer?
+    /// [portal] Set in the Desktop Look, with `composer`: the state the preview's text box and Reset are worked out
+    /// from (`ThemeSettingsView.chatCorners`).
+    var look: ThemeState?
     /// [plain-replies] Reply Bubbles off: the preview's reply has no bubble, as in the chat.
     var plainReply = false
     /// Active message color pick (for live Bot's Face preview).
@@ -454,10 +499,13 @@ private struct BubbleCornersRow: View {
 
     var body: some View {
         let points = Int((draft ?? Double(stored)).rounded())
+        let shown = look.map { ThemeSettingsView.chatCorners($0, points: points) }
         VStack(alignment: .leading, spacing: dp(10)) {
             // [tinted-bubbles] On the Chat Background where there is one: the styles are told apart on it.
             if let composer {
-                DesktopCornersPreview(radius: CGFloat(points), composer: composer, boxedReply: !plainReply)
+                DesktopCornersPreview(radius: CGFloat(points), composer: composer,
+                                      composerRadius: CGFloat(shown?.composer ?? points),
+                                      boxedReply: !plainReply)
             } else {
                 ChatGroundPanel { ground in
                     BubbleCornersPreview(radius: CGFloat(points), style: style, ground: ground,
@@ -468,13 +516,13 @@ private struct BubbleCornersRow: View {
                 Text("Corners").foregroundStyle(Color.hqLabel)
                 Spacer(minLength: 8)
                 Text("\(points) pt").monospacedDigit().foregroundStyle(Color.hqLabel2)
-                if points != standard {
+                if shown?.reset ?? (points != standard) {
                     Button("Reset") {
                         Haptics.play(.selection)
                         draft = nil
                         commit(standard)
                     }
-                    .font(Font.hq(.footnote).weight(.medium))
+                    .font(Font.hq(.footnote, weight: .medium))
                     .foregroundStyle(Color.hqTintText)
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("theme.bubbleCornersReset")
@@ -498,7 +546,7 @@ private struct BubbleCornersRow: View {
                     if !editing { finish() }
                 }
                 // The theme's accent, as UI Scale's segments: the Mac drew the track grey otherwise, in an active window.
-                .tint(Color.hqTint)
+                .tint(Color.hqTintFill)   // [portal] a slider's track is a fill
                 .accessibilityValue("\(points) points")
                 .accessibilityIdentifier("theme.bubbleCorners")
 
@@ -732,6 +780,8 @@ extension BubbleCornersPreview {
 private struct DesktopCornersPreview: View {
     var radius: CGFloat
     var composer: DesktopComposer
+    /// The text box's corner: `radius`, [portal] or the desktop app's own (`ThemeState.appliedComposerCorners`).
+    var composerRadius: CGFloat
     /// High Contrast boxes replies unless Reply Bubbles is off (`ChatCells.swift`).
     var boxedReply = false
 
@@ -769,21 +819,23 @@ private struct DesktopCornersPreview: View {
         }
     }
 
-    private func box(height: CGFloat) -> RoundedRectangle { RoundedRectangle(cornerRadius: min(radius, height / 2)) }
+    private func box(height: CGFloat, radius: CGFloat? = nil) -> RoundedRectangle {
+        RoundedRectangle(cornerRadius: min(radius ?? self.radius, height / 2))
+    }
 
     @ViewBuilder private var textBox: some View {
         switch composer {
         case .glass:
             // Two rows, as the iOS look's bar: the words across the top, + and the circle below.
-            let shape = RoundedRectangle(cornerRadius: min(26, radius + 4))
+            let shape = RoundedRectangle(cornerRadius: min(26, composerRadius + 4))
             VStack(alignment: .leading, spacing: dp(4)) {
                 Text("Message").font(Font.hq(.body)).foregroundStyle(Color.hqLabel2).padding(.horizontal, dp(16)).padding(.top, dp(12))
                 HStack {
                     Image(systemName: "plus").font(.system(size: dp(15), weight: .semibold)).foregroundStyle(Color.hqLabel)   // a11y-font-ok: a small picture of the bar, its glyphs drawn at the bar's own sizes
                         .frame(width: dp(36), height: dp(36)).hqComposerGlass(in: Circle())
                     Spacer()
-                    Image(systemName: "waveform").font(.system(size: dp(15), weight: .semibold)).foregroundStyle(Color.hqOnTint)   // a11y-font-ok: as above
-                        .frame(width: dp(36), height: dp(36)).hqComposerGlass(tint: Color.hqTint.opacity(0.68), in: Circle())
+                    Image(systemName: "waveform").font(.system(size: dp(15), weight: .semibold)).foregroundStyle(Color.hqOnTintFill)   // a11y-font-ok: as above
+                        .frame(width: dp(36), height: dp(36)).hqComposerGlass(tint: Color.hqTintFill.opacity(0.68), in: Circle())
                 }
                 .padding(dp(8))
             }
@@ -798,8 +850,8 @@ private struct DesktopCornersPreview: View {
             }
             .padding(.horizontal, dp(12))
             .frame(height: dp(46))
-            .background(Color(uiColor: ChatPalette.editor), in: box(height: dp(46)))
-            .overlay(box(height: dp(46)).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
+            .background(Color(uiColor: ChatPalette.editor), in: box(height: dp(46), radius: composerRadius))
+            .overlay(box(height: dp(46), radius: composerRadius).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
         }
     }
 }
@@ -832,7 +884,8 @@ struct DesktopLabel: View {
     }
 }
 
-/// One group of the Desktop Look: rows on the page inside a 4 pt outlined box, its note under it.
+/// One group of the Desktop Look: rows on the page inside an outlined box (`DesktopRows.groupRadius`: 4 pt, [portal]
+/// the desktop's 15 pt settings card in Portal), its note under it.
 private struct DesktopGroup<Content: View>: View {
     var footer: String?
     @ViewBuilder var content: Content
@@ -845,10 +898,11 @@ private struct DesktopGroup<Content: View>: View {
                 .padding(.horizontal, DeviceWord.isMac ? MacInset.side : 14)
                 .padding(.vertical, dp(12))
                 .frame(maxWidth: .infinity, minHeight: DeviceWord.isMac ? MacForm.settingsRowHeight : nil, alignment: .leading)
-                .background(Color.hqPage, in: RoundedRectangle(cornerRadius: DesktopRows.radius))
-                .overlay(RoundedRectangle(cornerRadius: DesktopRows.radius).strokeBorder(Color.hqStroke, lineWidth: HQShape.hairline))
+                // [portal] A Portal card is its fill with no line round it, so it takes the card's fill, not the page's.
+                .background(ThemeTable.portalDesktop ? Color.hqGroupedCard : Color.hqPage, in: RoundedRectangle(cornerRadius: DesktopRows.groupRadius))
+                .overlay(RoundedRectangle(cornerRadius: DesktopRows.groupRadius).strokeBorder(Color.hqGroupStroke, lineWidth: HQShape.hairline))
             if let footer {
-                Text(footer).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                Text(footer).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, DeviceWord.isMac ? MacInset.side : 0)
             }
@@ -862,10 +916,19 @@ struct SkinGrid: View {
     var selected: String
     var dark: Bool
     var oneColumn: Bool
+    /// [openclaw-themes] The current side's themes only.
+    var side: ThemeSide = Theme.shared.state.side
     var pick: (String) -> Void
 
-    private var adaptive: [Skin] { SkinCatalog.all.filter { !$0.hasOneLook } }
-    private var darkOnly: [Skin] { SkinCatalog.all.filter { $0.hasOneLook } }
+    /// [portal] The side's themes, less the card that would draw exactly as another does (`SkinCatalog.offered`).
+    private var offered: [Skin] {
+        var state = Theme.shared.state
+        state.side = side
+        state.skinID = selected
+        return SkinCatalog.offered(in: state)
+    }
+    private var adaptive: [Skin] { offered.filter { !$0.hasOneLook } }
+    private var darkOnly: [Skin] { offered.filter { $0.hasOneLook } }
 
     var body: some View {
         // Not a LazyVGrid: Mac download 479 died "stuck in a recursive layout loop" (self-sizing rows not returning the
@@ -886,12 +949,18 @@ struct SkinGrid: View {
 
     private func group(title: String, skins: [Skin], count: Int) -> some View {
         VStack(alignment: .leading, spacing: dp(10)) {
-            Text(title.uppercased())
-                .font(Font.hq(.caption).weight(.semibold))
-                .tracking(0.6)
-                .foregroundStyle(Color.hqLabel2)
-                .padding(.horizontal, dp(4))
-                .accessibilityAddTraits(.isHeader)
+            Group {
+                if DesktopLayout.wordedLabels {
+                    Text(title).hqDesktopLabel(true)   // [portal] the section's name as typed, as every other page's
+                } else {
+                    Text(title.uppercased())
+                        .font(Font.hq(.caption, weight: .semibold))
+                        .tracking(0.6)
+                        .foregroundStyle(Color.hqLabel2)
+                }
+            }
+            .padding(.horizontal, dp(4))
+            .accessibilityAddTraits(.isHeader)
             Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 12) {
                 ForEach(Array(stride(from: 0, to: skins.count, by: count)), id: \.self) { start in
                     GridRow(alignment: .top) {
@@ -916,7 +985,9 @@ private struct SkinCard: View {
     var isSelected: Bool
     var action: () -> Void
 
-    private var spokenLabel: String { [skin.label, skin.onlyModeTag, skin.description].compactMap { $0 }.joined(separator: ", ") }
+    /// [portal] What the card says under the name: the skin's own line, as it draws in the look that is on.
+    private var summary: String { skin.description(in: Theme.shared.state) }
+    private var spokenLabel: String { [skin.label, skin.onlyModeTag, summary].compactMap { $0 }.joined(separator: ", ") }
 
     private var name: some View { Text(skin.label).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel) }
 
@@ -966,11 +1037,18 @@ private struct SkinCard: View {
                     }
                     Spacer(minLength: 0)
                     if isSelected {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.hqTintText)
-                            .accessibilityHidden(true)
+                        // [portal] Use `hqOnTint` over `hqSelectionRing` (dark ink on #8585FF in dark, white on #0000F2 in light).
+                        if Theme.shared.state.isPortalDesktop {
+                            Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette)
+                                .foregroundStyle(Color.hqOnTint, Color.hqSelectionRing)
+                                .accessibilityHidden(true)
+                        } else {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.hqTintText)
+                                .accessibilityHidden(true)
+                        }
                     }
                 }
-                Text(skin.description).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                Text(summary).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                     .lineLimit(3).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             }
             .padding(dp(12))
@@ -978,7 +1056,7 @@ private struct SkinCard: View {
             .frame(maxWidth: .infinity, minHeight: desktop ? dp(150) : dp(124), alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(desktop ? Color.hqPage : Color(uiColor: HQPalette.card)))
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(isSelected ? Color.hqTintText : Color.hqStroke, lineWidth: isSelected ? 2 : HQShape.hairline))
+                .strokeBorder(isSelected ? Color.hqSelectionRing : Color.hqStroke, lineWidth: isSelected ? 2 : HQShape.hairline))
             .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -1010,7 +1088,7 @@ private struct SkinModeTag: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(text)
-        .font(Font.hq(.caption).weight(.semibold))
+        .font(Font.hq(.caption, weight: .semibold))
         .foregroundStyle(Color.hqLabel)
         .lineLimit(1)
         .fixedSize()
@@ -1036,10 +1114,10 @@ private struct SkinPreview: View {
             VStack(alignment: .leading, spacing: dp(6)) {
                 HStack(spacing: dp(6)) {
                     if accentBar {
-                        RoundedRectangle(cornerRadius: dp(4)).fill(colour(tokens.tint)).frame(minWidth: dp(14), maxWidth: dp(30), minHeight: dp(12), maxHeight: dp(12))
+                        RoundedRectangle(cornerRadius: dp(4)).fill(colour(tokens.tintFill)).frame(minWidth: dp(14), maxWidth: dp(30), minHeight: dp(12), maxHeight: dp(12))
                         Capsule().fill(colour(tokens.label)).frame(minWidth: dp(10), maxWidth: dp(54), minHeight: dp(6), maxHeight: dp(6))
                     } else {
-                    Circle().fill(colour(tokens.tint)).frame(width: dp(12), height: dp(12))
+                    Circle().fill(colour(tokens.tintFill)).frame(width: dp(12), height: dp(12))
                     Capsule().fill(colour(tokens.label)).frame(width: dp(54), height: dp(6))
                     }
                     Spacer(minLength: 0)
@@ -1173,14 +1251,14 @@ struct DesktopThemeRows: View {
         Group {
             VStack(alignment: .leading, spacing: dp(8)) {
                 titled {
-                    Text("Hermes HQ Themes for Desktop").font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                    Text("HQ Themes for Desktop").font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqLabel)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("theme.desktop.title")
                 } trailing: {
                     if targets.count == 1 { addButton(targets[0]) }
                 }
                 Text(DesktopThemeInstall.description(targets: targets))
-                    .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                    .font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                     .accessibilityIdentifier("theme.desktop.description")
                 if targets.count == 1 { note(targets[0]) }
             }
@@ -1211,7 +1289,7 @@ struct DesktopThemeRows: View {
                         .textSelection(.enabled)
                 } else {
                     Text(model.copied ? DesktopThemeInstall.copiedNote : DesktopThemeInstall.elsewhereNote)
-                        .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                        .font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                         .accessibilityIdentifier("theme.desktop.elsewhere")
                 }
                 Button { model.copyLink() } label: {
@@ -1247,7 +1325,7 @@ struct DesktopThemeRows: View {
     @ViewBuilder private func note(_ row: GatewayAccountRow) -> some View {
         switch model.phase(row) {
         case .added:
-            Text(DesktopThemeInstall.addedNote).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+            Text(DesktopThemeInstall.addedNote).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                 .accessibilityIdentifier("theme.desktop.note.\(row.id)")
         case .failed(let status):
             Text(DesktopThemeInstall.failureWords(status)).font(Font.hq(.footnote)).foregroundStyle(Color.hqRed)

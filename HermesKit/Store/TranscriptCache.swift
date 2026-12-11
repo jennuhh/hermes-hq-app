@@ -23,7 +23,11 @@ nonisolated final class TranscriptCache: Sendable {
         var entryBytes = 256 * 1024
         var maxEntries = 64
         var totalBytes = 16 * 1024 * 1024
+        #if targetEnvironment(macCatalyst)
+        var memoryEntries = 32
+        #else
         var memoryEntries = 8
+        #endif
         var writeDelay: Duration = .milliseconds(100)
     }
 
@@ -304,6 +308,7 @@ nonisolated final class TranscriptCache: Sendable {
                 // call (its cards are on `call.card`, which no rung of the ladder cuts).
                 guard case .tool(var call) = part, call.name != DraftCards.tool, !ShoppingCards.tools.contains(call.name),
                       !TravelCards.tools.contains(call.name), call.name != AskCards.tool,
+                      !MessageAlertCards.tools.contains(call.name),
                       call.name != ProactiveDeckCards.tool else { return part }
                 call.argsText = call.argsText.map { ChatText.clip($0, max: 512) }
                 return .tool(call)

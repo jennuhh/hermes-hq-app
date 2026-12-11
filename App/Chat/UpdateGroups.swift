@@ -246,7 +246,7 @@ nonisolated enum UpdateGroups {
             var talked = false, answered = false
             ahead: for i in m.message..<min(messages.count, m.message + UpdateGroups.reach + 1) {
                 for (r, row) in at(i).enumerated() where i > m.message || r > m.row {
-                    if UpdateGroups.endsTalk(row) { break ahead }
+                    if UpdateGroups.endsTalk(row) || UpdateGroups.isGenericUpdateTrigger(row) { break ahead }
                     if UpdateGroups.isTalk(row) { talked = true }
                     // A later reply written to the other bot isn't the answer that lets this one fold: with only
                     // such replies after it, this is the last thing the bot said to you.
@@ -258,7 +258,7 @@ nonisolated enum UpdateGroups {
             for i in stride(from: m.message, through: max(0, m.message - UpdateGroups.reach), by: -1) {
                 let own = at(i)
                 for row in own[..<(i == m.message ? m.row : own.count)].reversed() {
-                    if UpdateGroups.endsTalk(row) { return false }
+                    if UpdateGroups.endsTalk(row) || UpdateGroups.isGenericUpdateTrigger(row) { return false }
                     if UpdateGroups.isTalk(row) { return true }
                 }
             }
@@ -299,6 +299,7 @@ nonisolated enum UpdateGroups {
             return m.parts.contains { part in
                 guard case .tool(let call) = part else { return false }
                 return call.name == "clarify" || call.name == AskCards.tool || call.name == DraftCards.tool
+                    || MessageAlertCards.tools.contains(call.name)
                     || call.name == ProactiveDeckCards.tool || ShoppingCards.tools.contains(call.name)
                     || TravelCards.tools.contains(call.name)
             }
@@ -307,17 +308,24 @@ nonisolated enum UpdateGroups {
         private func findWritesToBot(_ message: Int) -> Bool {
             guard !input.messages[message].isStreaming, !messageAsksUser(message),
                   let first = at(message).first(where: UpdateGroups.isBotsReply), case .bubble(let b) = first.kind else { return false }
+            var sawWorkFinished = false
             for i in stride(from: message - 1, through: max(0, message - 8), by: -1) {
+                if UpdateGroups.isSilentReply(input.messages[i]) { return false }
                 for (r, row) in at(i).enumerated().reversed() {
                     guard case .backgroundResult(let from) = row.kind, UpdateGroups.isBotTalk(row) else {
-                        if UpdateGroups.isSmall(row), !UpdateGroups.endsTalk(row) { continue }
+                        if UpdateGroups.skipsBeforeBotReply(row) {
+                            if UpdateGroups.isWorkFinished(row) { sawWorkFinished = true }
+                            continue
+                        }
                         return false
                     }
                     guard !from.sentTo else { return false }
                     // #601: `bot_mode_dm.py --run-delivery` (`process_complete`) is the other bot's reply to our own
                     // `message_agent`; Hermes never routes this turn's final answer back to that bot.
                     if from.replyToOurDM { return false }
-                    if let bot = from.face, !asked(bot, before: Member(message: i, row: r)) { return true }
+                    // A reply after finished background work (`process_complete` / helper) is a separate turn that
+                    // Hermes won't auto-route back to the earlier bot; only fold it when its words explicitly address that bot.
+                    if !sawWorkFinished, let bot = from.face, !asked(bot, before: Member(message: i, row: r)) { return true }
                     let title = BackgroundResults.split(from.title).head
                     let names = [from.face?.name, from.face?.profile, title.hasPrefix("From ") ? String(title.dropFirst(5)) : nil]
                     return BotDMs.speaksTo(names.compactMap { $0 }, in: b.text) || BotDMs.isInternalAck(b.text)
@@ -376,20 +384,57 @@ nonisolated enum UpdateGroups {
         }
     }
 
-    /// [exchange] A bubble of yours, an interactive prompt/question to you, or a scheduled job's report: each ends a
-    /// talk between bots so context around questions never folds away into "With … · N messages".
+    /// [exchange] A bubble of yours, an interactive prompt/question to you, a live voice chat, or a scheduled job's
+    /// report: each ends a talk between bots so context around questions never folds away into "With … · N messages".
     static func endsTalk(_ row: ChatRow) -> Bool {
         switch row.kind {
-        case .bubble(let b): return b.mine
-        case .backgroundResult(let b): return b.cron
+        case .bubble(let b): return b.mine || b.job != nil
+        case .backgroundResult(let b): return b.cron || b.voice
         case .prompt: return true
         default: return false
         }
     }
 
-    /// [exchange] A bubble of this chat's own bot (not a room member's).
+    /// An unrecognised "Background update" or `/btw` row (not bot talk, not finished background work, not a compaction
+    /// restate): starts a turn of its own so a reply to it never folds into an earlier bot talk.
+    static func isGenericUpdateTrigger(_ row: ChatRow) -> Bool {
+        switch row.kind {
+        case .backgroundResult(let b):
+            return b.helperRequestID == nil && !isBotTalk(row) && !isWorkFinished(row) && !b.note && !b.cron && !b.voice
+        case .notice(let text):
+            return text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "background update"
+        default:
+            return false
+        }
+    }
+
+    /// Rows that may legitimately sit between another bot's DM and this bot's reply to it: finished work lines,
+    /// benign notices (not failed turns or generic background updates), compaction restatements, and finished
+    /// background work (`process_complete` / helpers).
+    static func skipsBeforeBotReply(_ row: ChatRow) -> Bool {
+        switch row.kind {
+        case .toolRun(let t): return t.line != nil && !t.live
+        case .notice(let text):
+            return !TimelineNotes.isFailedTurn(text)
+                && text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "background update"
+        case .backgroundResult(let b):
+            return b.helperRequestID == nil && (b.note || isWorkFinished(row))
+        default:
+            return false
+        }
+    }
+
+    /// A settled `[SILENT]` reply closes the turn before it: a later reply after another trigger never answers an
+    /// earlier bot's DM. (A mirrored silent cron delivery carries `job != nil` and is not an assistant reply.)
+    static func isSilentReply(_ message: ChatMessage) -> Bool {
+        if message.silentNote { return true }
+        guard message.role == .system, message.job == nil else { return false }
+        return message.plainText.trimmingCharacters(in: .whitespacesAndNewlines) == Hydration.silentRunText
+    }
+
+    /// [exchange] A bubble of this chat's own bot (not a room member's, and not a surfaced cron question delivery).
     static func isBotsReply(_ row: ChatRow) -> Bool {
-        if case .bubble(let b) = row.kind { return !b.mine && b.sender == nil }
+        if case .bubble(let b) = row.kind { return !b.mine && b.sender == nil && b.job == nil }
         return false
     }
 
@@ -885,6 +930,91 @@ nonisolated enum UpdateGroups {
         words.replacingOccurrences(of: #"(\d) "#, with: "$1\u{00A0}", options: .regularExpression)
     }
 
+    // MARK: Step counts
+
+    /// [openclaw-chat] What a step was, for the count on a reply's work line. OpenClaw's tool names and Hermes' both
+    /// fall into these (a chat may hold steps of either after a move between gateways).
+    enum StepKind: Int, CaseIterable {
+        case command, read, edit, search, page, browser, message, image, other
+
+        /// "command" / "commands": the OpenClaw web chat's words where it has them ("2 reads", "3 commands").
+        var nouns: (one: String, many: String) {
+            switch self {
+            case .command: return ("command", "commands")
+            case .read: return ("read", "reads")
+            case .edit: return ("edit", "edits")
+            case .search: return ("search", "searches")
+            case .page: return ("page", "pages")
+            case .browser: return ("browser action", "browser actions")
+            case .message: return ("message", "messages")
+            case .image: return ("image", "images")
+            case .other: return ("step", "steps")
+            }
+        }
+    }
+
+    static func stepKind(_ name: String) -> StepKind {
+        let tool = name.trimmingCharacters(in: .whitespaces).lowercased()
+        switch tool {
+        case "exec", "bash", "shell", "process", "terminal", "execute_code", "run", "command": return .command
+        case "read", "read_file", "view", "cat", "list_files", "ls", "list": return .read
+        case "write", "edit", "multi_edit", "apply_patch", "patch", "write_file", "edit_file": return .edit
+        case "web_search", "search", "search_files", "grep", "glob", "find", "memory_search", "sessions_search",
+             "session_search_recall": return .search
+        case "web_fetch", "fetch", "web_extract", "browser_navigate": return .page
+        case "message", "sessions_send", "message_agent", "send_message": return .message
+        case "image", "image_generate", "vision_analyze": return .image
+        default: return tool == "browser" || tool.hasPrefix("browser_") || tool.hasPrefix("browser.") ? .browser : .other
+        }
+    }
+
+    /// How many kinds the line names before the rest fold into "2 more".
+    static let stepKindsShown = 3
+
+    /// "2 reads", "3 commands, 1 read", "4 commands, 2 edits, 1 read, 3 more": the steps counted by kind, the kind
+    /// there is most of first (ties in the order they first ran). Steps HQ has no word for are "steps" when they are
+    /// all there is and "more" after named kinds; so is every kind past the third. Empty for no steps. A step that
+    /// never draws (`ChatRunSummary.isSilent`) isn't counted, as on the line's "5 steps".
+    static func stepCounts(_ steps: [ToolCall]) -> String {
+        var order: [StepKind] = []
+        var counts: [StepKind: Int] = [:]
+        for step in steps where !ChatRunSummary.isSilent(step.name) || step.state == .failed {
+            let kind = stepKind(step.name)
+            if counts[kind] == nil { order.append(kind) }
+            counts[kind, default: 0] += 1
+        }
+        let total = counts.values.reduce(0, +)
+        guard total > 0 else { return "" }
+        let named = order.filter { $0 != .other }
+            .enumerated()
+            .sorted { a, b in
+                let ca = counts[a.element] ?? 0, cb = counts[b.element] ?? 0
+                return ca != cb ? ca > cb : a.offset < b.offset
+            }
+            .map(\.element)
+        guard !named.isEmpty else { return plural(total, StepKind.other.nouns) }
+        let shown = named.prefix(stepKindsShown)
+        var parts = shown.map { plural(counts[$0] ?? 0, $0.nouns) }
+        let rest = total - shown.reduce(0) { $0 + (counts[$1] ?? 0) }
+        if rest > 0 { parts.append("\(rest) more") }
+        return parts.joined(separator: ", ")
+    }
+
+    private static func plural(_ n: Int, _ nouns: (one: String, many: String)) -> String {
+        "\(n) \(n == 1 ? nouns.one : nouns.many)"
+    }
+
+    /// `words` is a count `stepCounts` makes ("3 commands, 1 read", "2 more" inside one): a work line's part that its
+    /// sheet's preview says in full already. "2 helpers" and "1 failed" are not.
+    static func isStepCounts(_ words: String) -> Bool {
+        let nouns = Set(StepKind.allCases.flatMap { [$0.nouns.one, $0.nouns.many] } + ["more"])
+        let parts = words.components(separatedBy: ", ")
+        return !parts.isEmpty && parts.allSatisfy { part in
+            guard let space = part.firstIndex(of: " "), Int(part[..<space]) != nil else { return false }
+            return nouns.contains(String(part[part.index(after: space)...]))
+        }
+    }
+
     /// A member's id in its sheet: its own row's id and this.
     static let memberSuffix = "|in"
 
@@ -914,7 +1044,10 @@ nonisolated enum UpdateGroups {
                 // preview says what its steps did, then its helpers ("Edited overview.md, ran 2 commands, delegated 1 task
                 // · 1 helper"). The line's own "3 steps" goes: it counted the helpers apart and disagreed with the list.
                 row.title = parts[0]
-                let extras = parts.dropFirst().filter { $0.range(of: #"^\d+ steps?$"#, options: .regularExpression) == nil }
+                // [openclaw-chat] …and so does an OpenClaw line's "3 commands, 1 read": the preview says it in full.
+                let extras = parts.dropFirst().filter {
+                    $0.range(of: #"^\d+ steps?$"#, options: .regularExpression) == nil && !isStepCounts($0)
+                }
                 row.preview = counted(([ChatRunSummary.summarize(t.tools, live: false)] + extras).joined(separator: " · "))
             } else if t.tools.count > 1 {
                 // A work line's preview is what its steps did, when there is more than one ("Ran 2 commands, delegated 1 task").

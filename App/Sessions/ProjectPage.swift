@@ -61,6 +61,9 @@ struct ProjectPageHeader: View {
     /// Quiet, actionable setup/error notice shown inside the header card only when something needs attention.
     var codingHealth: CodingHealth? = nil
     var onHealthAction: (() -> Void)? = nil
+    /// Option 3B compact `Switch ⌄` menu on Project Page so switching between projects takes 1 tap even without a rail.
+    var switcherProjects: [SessionProjectPill] = []
+    var onSwitchProject: ((String) -> Void)? = nil
 
     struct CodingHealth: Hashable {
         enum Kind: Hashable {
@@ -141,7 +144,7 @@ struct ProjectPageHeader: View {
     static var cardPad: CGFloat { Theme.isDesktop ? 10 : 12 }
     /// Room inside the card over the name and under the counts.
     static var cardPadV: CGFloat { Theme.isDesktop ? 8 : 10 }
-    static var cardRadius: CGFloat { HQShape.radius(18, .card) }
+    static var cardRadius: CGFloat { EditorialCard.Tier.card.radius }
     /// The least contrast (WCAG ratio) between the card and its page: about what iOS's own grouped card has on a white
     /// page (#F2F2F7, 1.11), a little under it.
     nonisolated static let cardLeast = 1.08
@@ -188,60 +191,50 @@ struct ProjectPageHeader: View {
 
     @ViewBuilder private var card: some View {
         if carded {
-            let shape = RoundedRectangle(cornerRadius: Self.cardRadius, style: .continuous)
-            shape
-                .fill(Color(uiColor: Self.fill))
-                .overlay { if Theme.isDesktop { shape.strokeBorder(Color(uiColor: HQPalette.stroke), lineWidth: HQShape.hairline) } }
+            Color.clear
+                .hqEditorialCard(.card)
                 .accessibilityHidden(true)
         }
     }
 
-    /// A count's capsule: on the card, a step off it (the page's colour in light, a raised grey in dark, as a project's
-    /// folder box on its card); off it, the list's grey.
-    private var chipFill: Color { Color(uiColor: carded ? ProjectCard.box : HQPalette.fill3) }
+    /// A count's capsule: on the card, a recessed editorial well; off it, the list's grey.
+    private var chipFill: Color { Color(uiColor: carded ? EditorialCard.wellFill : HQPalette.fill3) }
 
     var body: some View {
         let place = Self.meta(folder: folder, branch: branch, bots: bots)
-        // Keep the Mac’s chat total in the subtitle; activity belongs in the chips below it.
-        let chatTotal = DeviceWord.isMac && total > 0 ? "\(total) \(total == 1 ? "chat" : "chats")" : ""
+        let chatTotal = total > 0 ? "\(total) \(total == 1 ? "chat" : "chats")" : ""
         let meta = [place, chatTotal].filter { !$0.isEmpty }.joined(separator: " · ")
-        return VStack(alignment: .leading, spacing: carded ? dp(6) : dp(6)) {
-            // [sessions-ux] Owner 2026-11-10 ("There should be one go-to"): no New Chat here. The bar's Compose, a thumb
-            // away, starts the chat in this project (and says so: "New Chat in <project>"); the capsule beside the
-            // name was a second button for the same thing.
-            HStack(spacing: dp(4)) {
+        let tileSize = HQFont.scaled(carded ? 28 : 30)
+        return VStack(alignment: .leading, spacing: dp(6)) {
+            HStack(spacing: dp(8)) {
                 if let onLook {
                     Button(action: onLook) {
-                        ProjectLookMark(look: look, size: 18, defaultFilled: false)
-                            .frame(width: HQFont.scaled(carded ? 26 : 30), height: HQFont.scaled(carded ? 26 : 30))
-                            .background {
-                                if look.isEmpty {
-                                    RoundedRectangle(cornerRadius: HQShape.radius(8, .control), style: .continuous)
-                                        .fill(Color(uiColor: carded ? ProjectCard.box : HQPalette.fill3))
-                                }
-                            }
-                            .contentShape(Rectangle())
+                        ProjectFolderTile(key: folder, look: look, home: folder == SessionProjects.homeKey,
+                                          size: tileSize, cornerRadius: dp(8))
                     }
                     .buttonStyle(.plain)
-                    .padding(.trailing, dp(2))
                     .help("Change Icon & Color")
                     .accessibilityLabel("Change Icon and Color")
                     .accessibilityValue(look.summaryLabel)
                     .accessibilityIdentifier("sessions.projectPage.look")
-                } else if !look.isEmpty {
-                    ProjectLookMark(look: look, size: 18)
-                        .padding(.trailing, dp(2))
+                } else {
+                    ProjectFolderTile(key: folder, look: look, home: folder == SessionProjects.homeKey,
+                                      size: tileSize, cornerRadius: dp(8))
                         .accessibilityIdentifier("sessions.projectPage.look")
                 }
                 Text(name)
-                    .font(Font.hq(.title3).weight(.bold))
+                    .font(Font.hq(.title3, weight: .bold))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
+                // Show compact `Switch ⌄` on iPhone (Mac has all projects 1 click away in the sidebar).
+                if !DeviceWord.isMac, let onSwitchProject, switcherProjects.count > 1 {
+                    projectSwitcherMenu(onPick: onSwitchProject)
+                }
                 moreButton(menu)
             }
-            .frame(height: HQFont.scaled(carded ? 26 : 30))
+            .frame(height: tileSize)
             if !meta.isEmpty {
                 Text(meta)
                     .font(Font.hq(.footnote))
@@ -279,6 +272,38 @@ struct ProjectPageHeader: View {
         .padding(.horizontal, carded ? lead - Self.cardPad : 0)
         .padding(.top, carded ? dp(2) : dp(8))   // [sessions-ux] the name stood 7 pt under the pills, closer than any heading under it
         .padding(.bottom, carded ? 0 : dp(6))
+    }
+
+    /// Option 3B compact `Switch ⌄` menu beside `⋯` so jumping to another project takes 1 tap with no rail overhead.
+    private func projectSwitcherMenu(onPick: @escaping (String) -> Void) -> some View {
+        Menu {
+            ForEach(switcherProjects.filter { !$0.archived }) { project in
+                Button {
+                    onPick(project.key)
+                } label: {
+                    if project.key == folder {
+                        Label(project.label, systemImage: "checkmark")
+                    } else {
+                        Text(project.label)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: dp(4)) {
+                Text("Switch")
+                    .font(Font.hq(.caption, weight: .medium))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: dp(9), weight: .semibold))   // a11y-font-ok: compact chevron
+            }
+            .foregroundStyle(Color.hqLabel2)
+            .padding(.horizontal, dp(8))
+            .frame(minHeight: HQFont.scaled(24))
+            .background(Capsule().fill(chipFill))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Switch Project")
+        .accessibilityIdentifier("sessions.projectPage.switch")
     }
 
     /// [project-default-bot] The ⋯ at the name's end. [coding-pr-review] Owner 2026-11-21 (option B): the ⓘ left the
@@ -353,7 +378,7 @@ struct ProjectPageHeader: View {
                         .resizable().frame(width: dp(14), height: dp(14))
                         .foregroundStyle(Color(uiColor: SessionPRGlyph.color(state)))
                     Text(picked ? "\(count) \(Self.prWord(state))" : "\(count)")
-                        .font(Font.hq(.caption).weight(.medium)).monospacedDigit()
+                        .font(Font.hq(.caption, weight: .medium)).monospacedDigit()
                         .lineLimit(1).fixedSize()
                 }
                 .padding(.horizontal, picked ? dp(8) : dp(4)).frame(minHeight: dp(32))
@@ -398,12 +423,12 @@ struct ProjectPageHeader: View {
                             .accessibilityHidden(true)
                     }
                     Text("\(count)")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(dim ? Color.hqLabel3 : (bucket == .shipped && !picked ? Color.hqLabel2 : Color.hqLabel))
                 }
                 Text(bucket.label)
-                    .font(Font.hq(.caption2).weight(picked ? .semibold : .regular))
+                    .font(Font.hq(.caption2, weight: picked ? .semibold : .regular))
                     .foregroundStyle(picked ? Color.hqLabel : Color.hqLabel2)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
@@ -449,7 +474,7 @@ struct ProjectPageHeader: View {
             Spacer(minLength: 4)
             if let title = health.actionTitle, let onHealthAction {
                 Button(title, action: onHealthAction)
-                    .font(Font.hq(.caption).weight(.semibold))
+                    .font(Font.hq(.caption, weight: .semibold))
                     .foregroundStyle(Color.hqTintText)
                     .buttonStyle(.plain)
                     .fixedSize()
@@ -469,31 +494,43 @@ struct ProjectPageHeader: View {
             words || (labelActive && (count > 0 || isLit(id, count)))
         }
         return HStack(spacing: dp(6)) {
-            chip(needs, "Needs You", id: "needs", words: showLabel("needs", needs)) { Circle().fill(Color.hqOrange).frame(width: dp(7), height: dp(7)) }
-            chip(ready, "New", id: "ready", words: showLabel("ready", ready)) { Circle().fill(Color.hqTint).frame(width: dp(7), height: dp(7)) }
+            chip(needs, "Needs You", id: "needs", words: showLabel("needs", needs)) {
+                StatusDiamond(size: dp(6.5), color: Color.hqOrange)
+            }
+            chip(ready, "New", id: "ready", words: showLabel("ready", ready)) {
+                Circle().fill(Color.hqTint).frame(width: dp(7), height: dp(7))
+            }
             chip(working, "Working", id: "working", words: showLabel("working", working)) {
-                ZStack {
-                    Circle().stroke(Color.hqLabel.opacity(0.24), lineWidth: dp(2))
-                    Circle().trim(from: 0, to: 0.25).stroke(Color.hqLabel, style: StrokeStyle(lineWidth: dp(2), lineCap: .round))
-                }.frame(width: dp(9), height: dp(9))
+                if working > 0 {
+                    StatusWorkingRing(size: dp(10), lineWidth: dp(1.5), neutral: true)
+                } else {
+                    ZStack {
+                        Circle().stroke(Color.hqLabel.opacity(0.24), lineWidth: dp(1.5))
+                        Circle().trim(from: 0, to: 0.25).stroke(Color.hqLabel2, style: StrokeStyle(lineWidth: dp(1.5), lineCap: .round))
+                    }.frame(width: dp(10), height: dp(10))
+                }
             }
         }
         .fixedSize(horizontal: true, vertical: false)
     }
 
-    /// [page-count-chips] A count the page is narrowed to. New's narrowing lights New, and Needs You while it counts a chat.
-    private func isLit(_ id: String, _ count: Int) -> Bool { lit.contains(id) && (count > 0 || id != "needs") }
+    /// [page-count-chips] Each of the three chips (Needs You, New, Working) filters strictly and independently.
+    private func isLit(_ id: String, _ count: Int) -> Bool { lit.contains(id) }
 
     /// One count: its mark, the number and the word, in a small capsule. A zero is dimmed and takes no tap.
     private func chip<Mark: View>(_ count: Int, _ word: String, id: String, words: Bool = true,
                                   @ViewBuilder mark: () -> Mark) -> some View {
         let countLabel = "\(word), \(count) \(count == 1 ? "chat" : "chats")"
-        let filterHelp: String
-        if id == "working" {
-            filterHelp = isLit(id, count) ? "Clear working filter" : "Show working chats"
-        } else {
-            // Both Needs You and New open the same list (unread chats and chats waiting for input).
-            filterHelp = isLit(id, count) ? "Clear new chats filter" : "Show unread chats and chats that need your input"
+        let litNow = isLit(id, count)
+        let filterHelp: String = switch id {
+        case "needs": litNow ? "Clear needs you filter" : "Show chats waiting for your input"
+        case "working": litNow ? "Clear working filter" : "Show working chats"
+        default: litNow ? "Clear new chats filter" : "Show unread chats"
+        }
+        let ringColor: Color = switch id {
+        case "needs": Color.hqOrange
+        case "working": Color.hqLabel
+        default: Color.hqTint
         }
         return Button {
             onJump(id)
@@ -501,23 +538,22 @@ struct ProjectPageHeader: View {
             HStack(spacing: dp(6)) {
                 mark()
                 Text(words ? "\(count) \(word)" : "\(count)")
-                    .font(Font.hq(.caption).weight(.medium)).monospacedDigit()
-                    .foregroundStyle(Color.hqLabel)
+                    .font(Font.hq(.caption, weight: litNow ? .semibold : .medium)).monospacedDigit()
+                    .foregroundStyle(id == "needs" && (count > 0 || litNow) ? Color.hqOrange : Color.hqLabel)
                     .lineLimit(1)
             }
             .padding(.horizontal, dp(10))
             .frame(minHeight: HQFont.scaled(24))
-            .background(Capsule().fill(chipFill))
-            // [page-count-chips] Lit while the page is narrowed to it: the tint's ring, as a picked pill says "on".
-            .overlay { if isLit(id, count) { Capsule().strokeBorder(Color.hqTint, lineWidth: dp(1.5)) } }
+            .background(Capsule().fill(id == "needs" && litNow ? Color.hqOrange.opacity(0.18) : chipFill))
+            .overlay { if litNow { Capsule().strokeBorder(ringColor, lineWidth: dp(1.5)) } }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         // A lit count takes the tap at zero too (its last chat read): the way back to every chat.
-        .disabled(count == 0 && !isLit(id, count))
-        .opacity(count == 0 && !isLit(id, count) ? 0.45 : 1)
+        .disabled(count == 0 && !litNow)
+        .opacity(count == 0 && !litNow ? 0.40 : 1)
         .accessibilityLabel(countLabel)
-        .accessibilityAddTraits(isLit(id, count) ? .isSelected : [])
+        .accessibilityAddTraits(litNow ? .isSelected : [])
         .accessibilityIdentifier("sessions.projectPage.\(id)")
         .help(filterHelp)
         .accessibilityHint(filterHelp)
@@ -738,7 +774,7 @@ extension SessionsViewController {
     func projectCodingHealth(_ key: String) -> ProjectPageHeader.CodingHealth? {
         guard let store, store.isCodingProject(key) else { return nil }
         if store.isPRRouteUnsupported {
-            return .init(kind: .unsupported, message: "Pull request tracking needs the Hermes HQ add-on.", actionTitle: nil)
+            return .init(kind: .unsupported, message: "Pull request tracking needs the HQ add-on.", actionTitle: nil)
         }
         let rows = projectCodingRows(key)
         let unavailable = rows.filter { $0.pullRequest?.state == .unknown && $0.pullRequest?.unknownReason == .unavailable }.count
@@ -769,13 +805,9 @@ struct ProjectStateMark: View {
 
     var body: some View {
         switch state {
-        case .needsYou: Circle().fill(Color.hqOrange).frame(width: dp(7), height: dp(7))
+        case .needsYou: StatusDiamond(size: dp(6.5), color: Color.hqOrange)
         case .ready: Circle().fill(Color.hqTint).frame(width: dp(7), height: dp(7))
-        case .working:
-            ZStack {
-                Circle().stroke(Color.hqLabel.opacity(0.24), lineWidth: dp(2))
-                Circle().trim(from: 0, to: 0.25).stroke(Color.hqLabel, style: StrokeStyle(lineWidth: dp(2), lineCap: .round))
-            }.frame(width: dp(9), height: dp(9))
+        case .working: StatusWorkingRing(size: dp(10.5), lineWidth: dp(1.5), neutral: true)
         case .quiet: EmptyView()
         }
     }

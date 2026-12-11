@@ -79,6 +79,10 @@ final class JobDetailModel {
 
     func open(_ run: CronRun) {
         guard let job, let controller, let navigation = controller.navigationController, let services else { return }
+        if services.account?.isOpenClaw == true, let client = services.gateway {
+            openOpenClawRunTranscript(run, job: job, client: client, from: controller)
+            return
+        }
         switch run.opens {
         case .chat:
             let session = SessionSummary(id: run.id, profile: run.profile ?? job.owner, title: store.title(job), preview: nil,
@@ -139,6 +143,7 @@ final class JobDetailViewController: UIHostingController<HQScaledRoot<JobDetailV
     private var changeAgain = false
     private var readingRuns = false
     private var watchingList = false
+    private var watchingRun = false
 
     init(jobKey: String, store: JobsStore, actions: JobActions, services: PagesServices,
          makeChat: @escaping (any ChatSessionModel) -> UIViewController) {
@@ -153,7 +158,82 @@ final class JobDetailViewController: UIHostingController<HQScaledRoot<JobDetailV
         })
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.title = ""
-        navigationItem.rightBarButtonItem = editItem
+        // [openclaw-look] jobs-2: on an OpenClaw gateway a phone's bar holds Run now (the round play button) and a "…"
+        // menu with Edit, Clone, Pause, the scratchpad, the scheduler and Delete; the Mac's buttons stand in the head.
+        if model.isOpenClaw {
+            OCLookBar.mark(navigationItem)   // [openclaw-look] the page-coloured bar with round buttons
+            navigationItem.rightBarButtonItems = DeviceWord.isMac ? [] : [moreItem, runItem]
+        } else {
+            navigationItem.rightBarButtonItem = editItem
+        }
+    }
+
+    private lazy var runItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(image: UIImage(systemName: "play.fill"), primaryAction: UIAction { [weak self] _ in self?.model.run() })
+        item.accessibilityLabel = "Run now"
+        item.accessibilityIdentifier = "job.run"
+        return item
+    }()
+
+    private lazy var moreItem: UIBarButtonItem = {
+        let menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
+            done(self?.moreActions() ?? [])
+        }])
+        let item = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: menu)
+        item.accessibilityLabel = "More"
+        item.accessibilityIdentifier = "job.more"
+        return item
+    }()
+
+    /// The "…" menu's actions, built when it opens so Pause or Resume and the enabled states are current.
+    private func moreActions() -> [UIMenuElement] {
+        guard let job = model.job else { return [] }
+        let store = model.store
+        let busy = store.isBusy(job)
+        let paused = JobActions.isPaused(job)
+        let edit = UIAction(title: "Edit", image: UIImage(systemName: "pencil")) { [weak self] _ in self?.model.edit() }
+        if store.readOnlyGateway { edit.attributes = .disabled }
+        var main: [UIMenuElement] = [edit]
+        if !model.isOpenClawReadOnly {
+            main.append(UIAction(title: "Clone Job", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+                guard let model = self?.model else { return }
+                Task { await model.cloneOpenClawJob() }
+            })
+        }
+        let pause = UIAction(title: paused ? "Resume" : "Pause", image: UIImage(systemName: paused ? "play.circle" : "pause")) { [weak self] _ in
+            self?.model.togglePause()
+        }
+        if busy { pause.attributes = .disabled }
+        main.append(pause)
+        let sheets: [UIMenuElement] = [
+            UIAction(title: "Job Scratchpad…", image: UIImage(systemName: "note.text")) { [weak self] _ in self?.model.openOpenClawScratchpad() },
+            UIAction(title: "Scheduler Status & All Runs…", image: UIImage(systemName: "clock.arrow.circlepath")) { [weak self] _ in
+                self?.model.openOpenClawAllRuns()
+            },
+        ]
+        let delete = UIAction(title: "Delete Job", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+            self?.model.delete()
+        }
+        return [UIMenu(options: .displayInline, children: main), UIMenu(options: .displayInline, children: sheets),
+                UIMenu(options: .displayInline, children: [delete])]
+    }
+
+    /// The bar's Run now follows the job: off while a run is out or the job is busy (as the tiles were).
+    private func observeRunState() {
+        watchingRun = true
+        withObservationTracking {
+            if let job = model.job {
+                runItem.isEnabled = !(model.store.isBusy(job) || model.store.showsRunning(job) || JobWords.runIsOut(job))
+            } else {
+                runItem.isEnabled = false
+            }
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                guard self.observing else { self.watchingRun = false; return }
+                self.observeRunState()
+            }
+        }
     }
 
     @MainActor required dynamic init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -168,6 +248,7 @@ final class JobDetailViewController: UIHostingController<HQScaledRoot<JobDetailV
         super.viewWillAppear(animated)
         if !observing { observing = true; model.store.noteAppear() }
         editItem.isEnabled = !model.store.readOnlyGateway
+        if model.isOpenClaw && !DeviceWord.isMac && !watchingRun { observeRunState() }
         startRefreshing()
         watchChanges()
     }
@@ -311,7 +392,12 @@ struct JobDetailView: View {
     var body: some View {
         Group {
             if let job = model.job {
-                content(job)
+                // [openclaw-look] An OpenClaw gateway's job is the web's job page (jobs-2), drawn once for both looks.
+                if model.isOpenClaw {
+                    OpenClawJobPage(model: model, job: job, titleUnderBar: titleUnderBar)
+                } else {
+                    content(job)
+                }
             } else {
                 HQEmptyStateView(symbol: "trash", title: "Job Removed", text: "This job is no longer on your gateway.", placement: .page)
             }
@@ -421,7 +507,7 @@ struct JobDetailView: View {
         VStack(alignment: .leading, spacing: dp(6)) {
             HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
                 Text(title)
-                    .font(DeviceWord.isMac ? Font.hq(.title3).weight(.semibold) : Font.hqSystem(.title, design: .default, weight: .bold))
+                    .font(DeviceWord.isMac ? Font.hq(.title3, weight: .semibold) : Font.hqSystem(.title, design: .default, weight: .bold))
                     .foregroundStyle(Color.hqLabel)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -448,7 +534,7 @@ struct JobDetailView: View {
                 }
                 if JobWords.jobIsScriptOnly(job) {
                     Text("Script")
-                        .font(Font.hq(.caption).weight(.semibold))
+                        .font(Font.hq(.caption, weight: .semibold))
                         .foregroundStyle(Color.hqLabel2)
                         .padding(.horizontal, dp(8)).padding(.vertical, dp(2))
                         .background(Capsule().fill(Color.hqFill3))
@@ -522,7 +608,7 @@ struct JobDetailView: View {
                     else { Image(systemName: symbol).hqSymbolFont(18, weight: .semibold, cap: 28) }
                 }
                 .frame(minHeight: dp(20))
-            Text(title).font(Font.hq(.footnote).weight(.semibold))
+            Text(title).font(Font.hq(.footnote, weight: .semibold))
         }
         .frame(maxWidth: .infinity, minHeight: dp(48))
     }
@@ -539,7 +625,7 @@ struct JobDetailView: View {
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "chevron.down")
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .rotationEffect(.degrees(model.errorOpen ? 180 : 0))
                 }
                 .font(Font.hq(.subheadline))
@@ -558,12 +644,12 @@ struct JobDetailView: View {
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: dp(10))) : AnyLayout(HStackLayout(spacing: dp(10)))
             layout {
                 Button { model.edit() } label: {
-                    Text("Edit Job").font(Font.hq(.subheadline).weight(.semibold)).frame(maxWidth: .infinity, minHeight: dp(28))
+                    Text("Edit Job").font(Font.hq(.subheadline, weight: .semibold)).frame(maxWidth: .infinity, minHeight: dp(28))
                 }
                 .hqBorderedButtonStyle()
                 .accessibilityIdentifier("job.error.edit")
                 Button { model.run() } label: {
-                    Text("Run Again").font(Font.hq(.subheadline).weight(.semibold)).frame(maxWidth: .infinity, minHeight: dp(28))
+                    Text("Run Again").font(Font.hq(.subheadline, weight: .semibold)).frame(maxWidth: .infinity, minHeight: dp(28))
                 }
                 .hqProminentButtonStyle()
                 .accessibilityIdentifier("job.error.run")
@@ -651,7 +737,7 @@ private struct PromptBlock: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             if !open && AttributedTextView.exceeds(attributed, lines: 6, width: width) {
                 Button("Show All") { Haptics.play(.selection); HQMotion.withAnimation(.snappy) { open = true } }
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.hqTint)
             }

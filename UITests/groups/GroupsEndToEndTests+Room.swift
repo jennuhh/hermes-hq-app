@@ -295,6 +295,9 @@ extension GroupsEndToEndTests {
         shot(app, "room-approval")
         let once = app.buttons["approval.run"]
         check(once.waitForExistence(timeout: 5), app, "d7-run", "the card's Run button")
+        // A new approval card ignores taps for its first half second (ApprovalTapGuard): in reach, then a moment.
+        XCTAssertTrue(waitUntil(timeout: 5) { once.isHittable })
+        Thread.sleep(forTimeInterval: 0.6)
         once.tap()
         XCTAssertTrue(appears(message(app, containing: "Ivy said: Approved (once): pushed."), app, "d7-approved", timeout: 25), "Ivy goes on")
         assertNoHostedCalls()

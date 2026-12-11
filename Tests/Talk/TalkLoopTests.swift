@@ -78,7 +78,7 @@ struct TalkLoopTests {
         #expect(loop.send(.takeEnded(file: loop.file, heardSpeech: false, meterFailed: true, ms: 300)) == [.discard(file: loop.file), .beginTake])
         let effects = loop.send(.takeEnded(file: loop.file, heardSpeech: false, meterFailed: true, ms: 300))
         #expect(effects == [.discard(file: loop.file),
-                            .ended(.stopped(title: "", message: "The microphone isn’t giving a level, so Hermes HQ can’t tell when you stop talking.", detail: nil))])
+                            .ended(.stopped(title: "", message: "The microphone isn’t giving a level, so HQ can’t tell when you stop talking.", detail: nil))])
         // A long take whose meter failed is still sent.
         var long = LoopHarness()
         long.listening()

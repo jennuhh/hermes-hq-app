@@ -172,10 +172,10 @@ struct TalkBarStateTests {
     func copyWithEvents() {
         let zone = TimeZone(identifier: "UTC")!
         let at = Date(timeIntervalSince1970: 3600 * 10 + 61)
-        let notice = TalkDockState.stoppedNotice(title: "", message: String(format: TalkLoop.meterFailure, "Hermes HQ"), detail: nil)
+        let notice = TalkDockState.stoppedNotice(title: "", message: String(format: TalkLoop.meterFailure, "HQ"), detail: nil)
         let text = TalkDockState.copyText(TalkDockState.noticeText(notice),
                                           events: [VoiceEvent(at: at, text: "take ended: no level"), VoiceEvent(at: at, text: "conversation stopped")], zone: zone)
-        #expect(text == "Voice Stopped\nThe microphone isn’t giving a level, so Hermes HQ can’t tell when you stop talking.\n"
+        #expect(text == "Voice Stopped\nThe microphone isn’t giving a level, so HQ can’t tell when you stop talking.\n"
                 + "Recent voice events:\n  10:01:01  take ended: no level\n  10:01:01  conversation stopped")
         #expect(TalkDockState.copyText("only", events: []) == "only")
     }
@@ -380,7 +380,7 @@ struct TalkBarLayoutTests {
                         #expect(abs((end.minY - box.minY) - inset) < 0.5, "top padding at \(width)")
                     }
                     if desktop {
-                        #expect(boxRadius == HQShape.desktopRadius(.field) && endRadius <= boxRadius, "square-ish corners in the Desktop Look")
+                        #expect(boxRadius == ChatMetrics.talkBarRadius && endRadius <= boxRadius, "square-ish corners in the Desktop Look")
                     } else {
                         #expect(abs(endRadius - (boxRadius - inset)) < 0.5, "concentric: \(endRadius) = \(boxRadius) − \(inset)")
                     }

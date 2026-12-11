@@ -67,9 +67,9 @@ nonisolated enum MermaidRenderer {
         let targetW = max(180, maxWidth)
         let fitW = min(1.0, targetW / max(1, natural.width))
         var scale = max(minInlineScale, fitW)
-        if natural.height * scale > 360 {
-            scale = max(0.35, 360 / max(1, natural.height))
-        }
+        // [mermaid-wide] The picture is fitted whole into the canvas, so a very tall diagram draws at the height's own
+        // scale: size the canvas from that, or it sits small in the middle of a mostly blank scroll.
+        scale = min(scale, 360 / max(1, natural.height))
         // Cap inline horizontal scroll canvas width so pathological 100-node chains stay fast & bounded in memory.
         let maxCanvasW = max(targetW, targetW * 2.8)
         let desiredW = ceil(natural.width * scale)
@@ -99,9 +99,6 @@ nonisolated enum MermaidRenderer {
             let legendRows = max(1, slices.count)
             let h = (title.isEmpty ? 28 : 54) + max(200, CGFloat(legendRows) * 26 + 32)
             return CGSize(width: 460, height: h)
-        case .generic(_, let lines):
-            let h = 52 + CGFloat(max(1, lines.count)) * 22 + 16
-            return CGSize(width: 420, height: h)
         }
     }
 
@@ -231,8 +228,6 @@ nonisolated enum MermaidRenderer {
             drawSequence(sequenceLayout(participants: participants, messages: messages), palette: palette, cg: cg)
         case .pie(let title, let showData, let slices):
             drawPie(title: title, showData: showData, slices: slices, size: natural, palette: palette, cg: cg)
-        case .generic(let title, let lines):
-            drawGeneric(title: title, lines: lines, size: natural, palette: palette, cg: cg)
         }
         cg.restoreGState()
     }
@@ -931,21 +926,5 @@ nonisolated enum MermaidRenderer {
 
     private static func formatNumber(_ value: Double) -> String {
         value.rounded() == value && abs(value) < 1e15 ? String(Int(value)) : String(format: "%.1f", value)
-    }
-
-    // MARK: Generic structured fallback
-
-    private static func drawGeneric(title: String, lines: [String], size: CGSize, palette: Palette, cg: CGContext) {
-        let titleFont = HQFont.face(ofSize: 13, weight: .semibold)
-        let lineFont = HQFont.mono(ofSize: 12)
-        (title as NSString).draw(at: CGPoint(x: 18, y: 16), withAttributes: [.font: titleFont, .foregroundColor: palette.accent])
-        var y: CGFloat = 42
-        for line in lines {
-            let box = CGRect(x: 16, y: y, width: size.width - 32, height: 20)
-            let para = NSMutableParagraphStyle()
-            para.lineBreakMode = .byTruncatingTail
-            (line as NSString).draw(in: box, withAttributes: [.font: lineFont, .foregroundColor: palette.textColor, .paragraphStyle: para])
-            y += 22
-        }
     }
 }

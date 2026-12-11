@@ -197,6 +197,19 @@ extension View { func hqFont(_ style: Font.TextStyle, weight: Font.Weight? = nil
   fetch fonts and does not bundle them. Cyberpunk's sans and mono are Courier New (`presets.ts:382-383`), which iOS
   ships, so Cyberpunk in Desktop Look draws in Courier New; every other skin's sans is the system font
   (`presets.ts:45,72,135,335`).
+- **[portal]** One state is not drawn from this section's stylesheet: the Hermes Look on the Hermes side under Nous
+  (the look's default) or Hermes Portal (`ThemeState.isPortalDesktop`). It is drawn as the redesigned Hermes Agent
+  desktop app, and both skins draw it identically. There the typeface is the desktop's Mona Sans, the one font file the
+  app bundles for the look (`ThemeState.effectiveSansFamily`, `HQFont.portalSans`): its weights are the desktop's
+  (regular 500, medium and semibold 600, bold 700; light 300), digit fonts take its fixed-width figures, an italic is
+  the face slanted (it has no italic), and scripts it lacks fall to the system font. SwiftUI text asks the font
+  factory for its weight (`Font.hq(_:weight:)`, `Text.hqWeight`, `View.hqWeight`): the face's axis is set when a font
+  is made, and `.weight`, `.bold()` and `.fontWeight` on the finished font do not move it. `Font.hqMono` is the system
+  monospace, as code is. Under Bold Text the app steps the face one step up the same ladder itself (500 to 600, 600 to
+  700, 700 to 800), since iOS does not make a bundled font heavier. The accessibility fonts (`HQFont.scaled`, `style`,
+  `digits`) are set in it at the sizes they always had. Colours are
+  `ThemeResolver.portalDesktop`, corners `ThemeState.portalOwnShape`, the text box `PortalComposer`, the Mac's chrome
+  `PortalChrome`. Every other skin in the look, the OpenClaw Look and the Native Look are as this spec describes.
 
 ### 3.5 Shapes and metrics (`HQShape`)
 

@@ -15,6 +15,9 @@ nonisolated enum GatewayFailure: Error, Sendable, Hashable, CustomStringConverti
     case invalidDestination
     case missingFields
     case notHermes
+    case notOpenClaw
+    case pairingRequired(String?)  // OpenClaw device not yet approved on gateway (optional request id)
+    case bootstrapTokenInvalid     // OpenClaw /pair qr setup code expired or already redeemed
     case hostRejected
     case gatewayOutdated
     // Reachability
@@ -50,6 +53,10 @@ nonisolated enum GatewayFailure: Error, Sendable, Hashable, CustomStringConverti
     // have answered it. They reuse the stable codes `unreachable` and `timeout`.
     case heldUnreachable
     case heldTimeout
+    /// [ssh] The SSH tunnel to the computer running Hermes could not be brought up (`SSHFailure` says why).
+    case ssh(SSHFailure)
+    /// [ssh] The Hermes at the tunnel's end asks for a sign-in of its own, which a tunnel's plain http can't carry.
+    case sshGated
 
     /// Stable code (spec 01 §18).
     var code: String {
@@ -63,6 +70,9 @@ nonisolated enum GatewayFailure: Error, Sendable, Hashable, CustomStringConverti
         case .invalidDestination: "invalid-url"
         case .missingFields: "missing-fields"
         case .notHermes: "not-hermes"
+        case .notOpenClaw: "not-openclaw"
+        case .pairingRequired: "pairing-required"
+        case .bootstrapTokenInvalid: "bootstrap-token-invalid"
         case .hostRejected: "host-rejected"
         case .gatewayOutdated: "gateway-outdated"
         case .unreachable: "unreachable"
@@ -90,6 +100,41 @@ nonisolated enum GatewayFailure: Error, Sendable, Hashable, CustomStringConverti
         case .accountCurrent: "account-current"
         case .heldUnreachable: "unreachable"      // [offline]
         case .heldTimeout: "timeout"              // [offline]
+        case .ssh(let failure): Self.sshCode(failure)
+        case .sshGated: "ssh-gated"
+        }
+    }
+
+    /// [ssh] Codes of their own, so the form shows these words and not the ones written for an address.
+    private static func sshCode(_ failure: SSHFailure) -> String {
+        switch failure {
+        case .unreachable: "ssh-unreachable"
+        case .timeout: "ssh-timeout"
+        case .hostKeyChanged: "ssh-host-changed"
+        case .keyRefused: "ssh-key-refused"
+        case .passwordRefused: "ssh-password-refused"
+        case .nothingListening: "ssh-no-hermes"
+        case .portBusy: "ssh-port-busy"
+        case .keyNotInstalled: "ssh-key-not-added"
+        case .failed: "ssh-failed"
+        }
+    }
+
+    private static func sshMessage(_ failure: SSHFailure) -> String {
+        let device = DeviceWord.name
+        switch failure {
+        case .unreachable: return "Can’t reach that computer over SSH. Check its name, that it’s on, and that SSH (Remote Login) is turned on there."
+        case .timeout: return "That computer didn’t answer in time. Check that it’s on and that this \(device) can reach it."
+        case .hostKeyChanged: return "That computer’s identity isn’t the one HQ trusted when you added it, so it didn’t connect. If you reinstalled that computer, remove this Hermes and add it again."
+        case .keyRefused(let passwordAllowed):
+            return passwordAllowed
+                ? "That computer doesn’t know this \(device) yet. Type its password once and HQ adds this \(device)’s key for you, or add the key there yourself."
+                : "That computer doesn’t know this \(device) yet, and it takes no passwords. Copy this \(device)’s key and add it to ~/.ssh/authorized_keys there, then try again."
+        case .passwordRefused: return "That computer didn’t accept the user name or password."
+        case .nothingListening: return "Signed in over SSH, but Hermes isn’t answering on that computer. Start it there with “hermes serve”, then try again. If it uses another port, set it under More Options."
+        case .portBusy: return "Another app on this \(device) is using the port this Hermes was saved with. Quit it and try again, or remove this Hermes and add it again."
+        case .keyNotInstalled: return "Signed in, but couldn’t add this \(device)’s key on that computer. Copy the key and add it to ~/.ssh/authorized_keys there yourself, then try again."
+        case .failed: return "Couldn’t set up the SSH connection to that computer. Try again."
         }
     }
 
@@ -104,16 +149,25 @@ nonisolated enum GatewayFailure: Error, Sendable, Hashable, CustomStringConverti
         case .insecureURL: "Use an https:// address. Plain http:// works only for private addresses: your local network, a VPN such as Tailscale or WireGuard, and names ending in .local, .lan, .internal or .home.arpa."
         case .missingFields: "Enter the address, username and password."
         case .notHermes: "That address answered, but it isn’t Hermes. Check the address, including any :port at the end."
+        case .notOpenClaw: "That address answered, but it isn’t an OpenClaw gateway. Check the address, including :18789."
+        case .pairingRequired(let requestId):
+            if let requestId, !requestId.isEmpty {
+                "Approve this \(DeviceWord.name) on your OpenClaw gateway by running “openclaw devices approve \(requestId)”, then try again."
+            } else {
+                "Approve this \(DeviceWord.name) on your OpenClaw gateway (“openclaw devices approve”), then try again."
+            }
+        case .bootstrapTokenInvalid:
+            "This setup code has expired or was already used. Run /pair qr in your OpenClaw chat or openclaw qr in your terminal for a fresh code."
         case .hostRejected: "Your gateway doesn’t accept connections at this address yet. On \(HostWord.phrase), set HERMES_DASHBOARD_PUBLIC_URL in ~/.hermes/.env to this exact address, restart the Hermes dashboard, then try again."
-        case .gatewayOutdated: "\(HostWord.sentence) has a version of Hermes that’s too old for Hermes HQ. Update Hermes there, then try again."
+        case .gatewayOutdated: "\(HostWord.sentence) has a version of Hermes that’s too old for HQ. Update Hermes there, then try again."
         case .unreachable: "Can’t reach \(HostWord.phrase). Check that it’s on, and that Tailscale is on here too if you use it."
         case .timeout: "Hermes didn’t answer in time. The computer running it may be busy, asleep or off."
         case .tls: "This \(DeviceWord.name) doesn’t trust your gateway’s HTTPS certificate. Use a certificate from a public authority, such as Tailscale HTTPS."
         case .tailscaleOff: "Turn on Tailscale to reach \(HostWord.phrase), then try again."   // UX study #24
-        case .offline: "You’re offline. Hermes HQ reconnects when the network is back."
+        case .offline: "You’re offline. HQ reconnects when the network is back."
         case .rateLimited: "Your gateway is busy right now. Wait a minute, then try again."
         case .unavailable: "Hermes isn’t answering right now. It may be restarting — try again in a moment."
-        case .blocked: "Something in front of Hermes turned this \(DeviceWord.name) away, such as a proxy or a firewall. You’re still signed in, and Hermes HQ keeps trying."
+        case .blocked: "Something in front of Hermes turned this \(DeviceWord.name) away, such as a proxy or a firewall. You’re still signed in, and HQ keeps trying."
         case .gatewayError: "Your gateway couldn’t complete that. Try again."
         case .keychainLocked: "Unlock your \(DeviceWord.name), then try again."
         case .keychainUnreadable: "Your saved sign-in couldn’t be read. Sign in again."
@@ -123,7 +177,7 @@ nonisolated enum GatewayFailure: Error, Sendable, Hashable, CustomStringConverti
         case .nousCancelled: ""
         case .nousFailed: "Nous sign-in didn’t finish. Try again."
         case .notOwner: "This Nous account isn’t allowed in. \(DeviceWord.Tap) Use Another Nous Account and sign in with the one this Hermes was set up with."
-        case .paused: "Paused while Hermes HQ is in the background."
+        case .paused: "Paused while HQ is in the background."
         case .socketDead: "Your gateway stopped answering. Reconnecting…"
         case .responseTooLarge: "That answer is too large to open on \(DeviceWord.name)."
         case .connectionChanged: "The connection changed before your gateway answered. Try again."
@@ -131,6 +185,8 @@ nonisolated enum GatewayFailure: Error, Sendable, Hashable, CustomStringConverti
         case .accountCurrent: "Sign out of this gateway instead."
         case .heldUnreachable: "Can’t reach \(HostWord.phrase) right now. Try again."                    // [offline]
         case .heldTimeout: "\(HostWord.sentence) isn’t answering right now. Try again in a moment."        // [offline]
+        case .ssh(let failure): Self.sshMessage(failure)
+        case .sshGated: "That Hermes asks for a sign-in of its own, which doesn’t work through SSH. Go back, choose I Already Have an Address, and use the address it was set up with."
         }
     }
 
@@ -164,7 +220,7 @@ nonisolated enum GatewayFailure: Error, Sendable, Hashable, CustomStringConverti
     static func forCode(_ code: String) -> GatewayFailure? { codeTable[code] }
     private static let codeTable: [String: GatewayFailure] = {
         let all: [GatewayFailure] = [.authRejected, .sessionEnded, .noPassword, .signedOut, .invalidURL, .insecureURL,
-            .missingFields, .notHermes, .hostRejected, .gatewayOutdated, .unreachable, .timeout, .tls, .tailscaleOff,
+            .missingFields, .notHermes, .notOpenClaw, .pairingRequired(nil), .bootstrapTokenInvalid, .hostRejected, .gatewayOutdated, .unreachable, .timeout, .tls, .tailscaleOff,
             .offline, .rateLimited, .unavailable, .blocked, .gatewayError(nil), .keychainLocked, .keychainUnreadable, .keychainUnavailable,
             .keychainClearFailed, .nousUnavailable, .nousCancelled, .nousFailed, .notOwner, .paused, .socketDead,
             .responseTooLarge, .connectionChanged, .accountMissing, .accountCurrent]
@@ -177,6 +233,7 @@ nonisolated enum GatewayFailure: Error, Sendable, Hashable, CustomStringConverti
     static func from(_ error: any Error) -> GatewayFailure {
         switch error {
         case let failure as GatewayFailure: return failure
+        case let ssh as SSHFailure: return .ssh(ssh)
         case let later as RetryLater: return later.failure
         case let http as HTTPError: return from(status: http.status, body: http.body)
         case let rpc as RPCError:

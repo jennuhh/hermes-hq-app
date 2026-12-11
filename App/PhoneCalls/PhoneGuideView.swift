@@ -22,7 +22,7 @@ struct PhoneGuideView: View {
                 guideStep(
                     number: "3",
                     title: "Create your Voice API connection & AI Assistant",
-                    detail: "Use Create Voice Connection and Create Assistant right in Hermes HQ. One tap configures an Outbound Voice Profile, a Voice API (Call Control) application, your number assignment, and a tuned voice assistant."
+                    detail: "Use Create Voice Connection and Create Assistant right in HQ. One tap configures an Outbound Voice Profile, a Voice API (Call Control) application, your number assignment, and a tuned voice assistant."
                 )
                 guideStep(
                     number: "4",
@@ -53,7 +53,7 @@ struct PhoneGuideView: View {
                     symbol: "text.Append",
                     symbolFallback: "doc.text",
                     title: "Automatic Chat Summary",
-                    detail: "When the call ends, Hermes HQ posts a summary card, any questions you answered, and the transcript back into the chat so your bot knows what happened."
+                    detail: "When the call ends, HQ posts a summary card, any questions you answered, and the transcript back into the chat so your bot knows what happened."
                 )
             } header: {
                 Text("How to use Phone Calls")
@@ -62,11 +62,11 @@ struct PhoneGuideView: View {
             Section {
                 VStack(alignment: .leading, spacing: dp(6)) {
                     Text("Use Voice API (Call Control), not TeXML")
-                        .font(Font.hq(.subheadline).weight(.semibold))
-                    Text("When an AI Assistant turns on telephony in samplehost, samplehost automatically creates a TeXML Application for it. Outbound calls from Hermes HQ use samplehost's Voice API (POST /v2/calls), which rejects TeXML and SIP connections with “connection_id (Call Control App ID) is either invalid or does not exist.”")
+                        .font(Font.hq(.subheadline, weight: .semibold))
+                    Text("When an AI Assistant turns on telephony in samplehost, samplehost automatically creates a TeXML Application for it. Outbound calls from HQ use samplehost's Voice API (POST /v2/calls), which rejects TeXML and SIP connections with “connection_id (Call Control App ID) is either invalid or does not exist.”")
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel2)
-                    Text("Use Create Voice Connection in Settings › Voice & Calls › Phone Calls (Beta) so Hermes HQ sets up a real Voice API application and links your number to it. If you create one manually in the samplehost portal, go to Voice › Programmable Voice › Voice API Applications (not TeXML), attach an enabled Outbound Voice Profile allowing your country, assign your phone number to it, and set an https:// webhook URL.")
+                    Text("Use Create Voice Connection in Settings › Voice & Calls › Phone Calls (Beta) so HQ sets up a real Voice API application and links your number to it. If you create one manually in the samplehost portal, go to Voice › Programmable Voice › Voice API Applications (not TeXML), attach an enabled Outbound Voice Profile allowing your country, assign your phone number to it, and set an https:// webhook URL.")
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel2)
                 }
@@ -94,13 +94,13 @@ struct PhoneGuideView: View {
             } header: {
                 Text("Troubleshooting connection_id & TeXML errors")
             } footer: {
-                Text("Hermes HQ reads call status, events, and transcripts directly from samplehost with your API key, so no webhook server is needed.")
+                Text("HQ reads call status, events, and transcripts directly from samplehost with your API key, so no webhook server is needed.")
             }
 
             Section {
                 VStack(alignment: .leading, spacing: dp(6)) {
                     Text("Why a new samplehost account may only call your Verified Number")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                     Text("Brand-new samplehost accounts start at Level 1 verification. At Level 1, samplehost often restricts outbound calls to numbers you have verified under Verified Numbers in the samplehost portal, caps hourly call volume, or plays a brief automated-call notice.")
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel2)
@@ -120,13 +120,13 @@ struct PhoneGuideView: View {
     private func guideStep(number: String, title: String, detail: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
             Text(number)
-                .font(Font.hq(.subheadline).weight(.bold))
+                .font(Font.hq(.subheadline, weight: .bold))
                 .foregroundStyle(Color.hqTintText)
                 .frame(minWidth: dp(18), alignment: .leading)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: dp(4)) {
                 Text(title)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                 Text(detail)
                     .font(Font.hq(.footnote))
                     .foregroundStyle(Color.hqLabel2)
@@ -140,13 +140,13 @@ struct PhoneGuideView: View {
         let resolvedSymbol = UIImage(systemName: symbol) != nil ? symbol : (symbolFallback ?? "phone")
         return HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
             Image(systemName: resolvedSymbol)
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqTintText)
                 .frame(minWidth: dp(20))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: dp(4)) {
                 Text(title)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                 Text(detail)
                     .font(Font.hq(.footnote))
                     .foregroundStyle(Color.hqLabel2)

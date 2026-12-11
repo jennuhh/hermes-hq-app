@@ -80,7 +80,7 @@ extension AppModel {
             self?.openBrowser(scope, from: presenter)
         }
         menus.slotItems[.browser] = { [weak self, weak screen, weak menus] in
-            guard let self, let screen else { return [] }
+            guard let self, let screen, self.account?.isOpenClaw != true else { return [] }
             // [presence] Greyed with "Offline" under it while the link is not ready (spec 3x-presence §9); the menu is
             // built again on every open, so the state is fresh.
             let rule = BrowserMenuRule.chatItem(offline: menus?.offline ?? false)
@@ -103,6 +103,7 @@ extension AppModel {
                 self.openBrowser(self.browserScope(for: screen.session), from: screen)
                 screen.refreshInAppBrowserButton()
             }
+            if rule.disabled { watch.accessibilityHint = "Offline" }
             watch.accessibilityIdentifier = "chat.more.browser"
             return [watch]
         }
@@ -115,9 +116,13 @@ extension AppModel {
     func registerBrowserMenu() {
         if !Self.browserInfoInstalled {
             Self.browserInfoInstalled = true
-            BotInfoHooks.sections.append { [weak self] bot, host in self?.computerInfoSection(bot, host: host) }
+            BotInfoHooks.sections.append { [weak self] bot, host in
+                guard self?.account?.isOpenClaw != true else { return nil }
+                return self?.computerInfoSection(bot, host: host)
+            }
         }
         BotMenuHooks.providers[.watchBrowser] = { [weak self] bot, host in
+            guard self?.account?.isOpenClaw != true else { return nil }
             guard self?.browser != nil else { return nil }
             return .action("Watch Browser", "safari") { [weak self, weak host] in
                 guard let self, let host else { return }

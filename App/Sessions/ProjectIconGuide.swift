@@ -30,7 +30,7 @@ struct ProjectIconGuide: View {
         HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
             mark().frame(width: dp(22)).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: dp(2)) {
-                Text(title).font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                Text(title).font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqLabel)
                 Text(detail).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
             }
         }.accessibilityElement(children: .combine)

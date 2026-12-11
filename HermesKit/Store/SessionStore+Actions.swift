@@ -33,6 +33,11 @@ nonisolated struct SessionProject: Sendable, Hashable, Identifiable, Codable {  
     /// [repo-pickers] The git repositories Hermes found in it (each repo's root, not its worktree lanes): what its
     /// Repository… page offers. nil in a copy saved before they were kept.
     var repos: [String]? = nil
+    /// [v1.0.0] Paged project tree metadata from `ProjectTreeNode` (`hasMore`, `nextCursor`, `shelfSessions`, `sessionCount`).
+    var hasMore: Bool? = nil
+    var nextCursor: String? = nil
+    var shelfSessionIds: [String]? = nil
+    var sessionCount: Int? = nil
 
     /// The tree's projects a chat can move to: every project with a folder (not the folder-less "Home" bucket).
     static func decodeTree(_ json: JSONValue) -> [SessionProject] {
@@ -45,9 +50,16 @@ nonisolated struct SessionProject: Sendable, Hashable, Identifiable, Codable {  
             let repoPaths = repos.compactMap { RosterText.trimmed($0["path"]) }
             let lanes = repos.flatMap { ($0["groups"]?.array ?? []).compactMap { RosterText.trimmed($0["path"]) } }
             guard let root = own ?? repoPaths.first else { return nil }
+            let shelfIds: [String]? = node["shelfSessions"]?.array.map { arr in
+                arr.compactMap { RosterText.trimmed($0["id"]) ?? RosterText.trimmed($0) }
+            }
             return SessionProject(id: id, label: label, root: root, paths: [own].compactMap { $0 } + repoPaths + lanes,
                                   isAuto: node["isAuto"]?.bool == true || node["is_auto"]?.bool == true ? true : nil,
-                                  repos: repoPaths.isEmpty ? nil : repoPaths)
+                                  repos: repoPaths.isEmpty ? nil : repoPaths,
+                                  hasMore: node["hasMore"]?.bool ?? node["has_more"]?.bool,
+                                  nextCursor: RosterText.trimmed(node["nextCursor"]) ?? RosterText.trimmed(node["next_cursor"]),
+                                  shelfSessionIds: shelfIds,
+                                  sessionCount: node["sessionCount"]?.int ?? node["session_count"]?.int)
         }
     }
 
@@ -103,7 +115,7 @@ nonisolated enum SessionActionText {
     static let connectionLost = "The connection dropped before your gateway answered. Check that it went through, then try again."
     /// Hermes's bare `permission_denied` on a chat edit (2026-10-24): it refuses a Nous sign-in its own chats until the
     /// Hermes HQ add-on 0.9.1 is installed and the gateway restarted (hermes-hq-push own_chats.py).
-    static let refused = "Hermes says this chat belongs to another sign-in. If you made it in Hermes HQ, update Hermes’s notification add-on in Settings › Notifications, then try again."
+    static let refused = "Hermes says this chat belongs to another sign-in. If you made it in HQ, update Hermes’s notification add-on in Settings › Notifications, then try again."
     /// The same refusal on a chat stamped `basic:<username>` (2026-10-25): the old password sign-in made it, and Hermes
     /// lets only that sign-in change it. Add-on 0.9.3 hands such chats to the one sign-in the computer's owner names
     /// (`hermes_hq.password_chats_owner`); it never guesses, since on a shared gateway that would give them to everyone.
@@ -137,6 +149,7 @@ nonisolated enum SessionActionText {
     /// sign-in, when the failure is about one chat.
     static func reason(_ error: Error, owner: String? = nil) -> String {
         if let failure = error as? BotWriteError { return failure.reason }
+        if SessionWrite.isBusy(error) { return SessionWrite.busyWords }
         if let http = error as? HTTPError {
             if let body = http.body, let data = body.data(using: .utf8), let json = try? JSONValue.parse(data),
                let detail = RosterText.trimmed(json["detail"]) { return plain(detail, owner: owner) }
@@ -194,7 +207,7 @@ extension SessionStore {
         func apply(_ rows: inout [SidebarSessionRow]) {
             for index in rows.indices where rows[index].id == session.id && rows[index].profile == session.profile { change(&rows[index]) }
         }
-        apply(&recents); apply(&cron); apply(&messaging); apply(&archivedRows)
+        apply(&recents); apply(&unreadRows); apply(&cron); apply(&messaging); apply(&archivedRows)
         lastFingerprint = nil
         writeCache()
         rebuild()
@@ -204,7 +217,7 @@ extension SessionStore {
 
     /// The row as listed (any slice or the Archived view).
     func storedRow(_ session: SessionSummary) -> SidebarSessionRow? {
-        (recents + cron + messaging + archivedRows).first { $0.id == session.id && $0.profile == session.profile }
+        (recents + unreadRows + cron + messaging + archivedRows).first { $0.id == session.id && $0.profile == session.profile }
     }
 
     // MARK: - Pin
@@ -280,6 +293,7 @@ extension SessionStore {
             forgetBotShortcutRow(id: session.id, profile: session.profile, deleting: false)
             startedRows[key] = nil                      // [#440]
             recents.removeAll { $0.id == session.id && $0.profile == session.profile }
+            unreadRows.removeAll { $0.id == session.id && $0.profile == session.profile }
             if var row {
                 row.archived = true
                 archivedRows.removeAll { $0.id == row.id && $0.profile == row.profile }
@@ -368,7 +382,7 @@ extension SessionStore {
         forgetBotShortcutRow(id: session.id, profile: session.profile, deleting: true)
         forgetBotThread(id: session.id, profile: session.profile)
         func drop(_ rows: inout [SidebarSessionRow]) { rows.removeAll { $0.id == session.id && $0.profile == session.profile } }
-        drop(&recents); drop(&cron); drop(&messaging); drop(&archivedRows)
+        drop(&recents); drop(&unreadRows); drop(&cron); drop(&messaging); drop(&archivedRows)
         startedRows[Self.writeKey(id: session.id, profile: session.profile)] = nil   // [#440]
         leaving.remove(Self.writeKey(id: session.id, profile: session.profile))       // [undo-delete]
         onDeleted?(session.profile, session.id)         // [sessions-m9] its "Not Delivered:" words go with it
@@ -425,11 +439,22 @@ extension SessionStore {
 
     // MARK: - Projects
 
+    /// Whether the connected gateway advertised `ClientCapabilitiesResult.project_sessions_paging`.
+    var supportsProjectSessionsPaging: Bool {
+        (client as? ProjectSessionsPagingCapable)?.supportsProjectSessionsPaging ?? false
+    }
+
     /// The projects a chat of `profile` can move to (`projects.tree`), cached per profile.
-    func projects(for profile: String, refresh: Bool = true) async throws -> [SessionProject] {
+    /// [v1.0.0] Sends `per_project_limit` and `pinned_ids` ONLY when `project_sessions_paging` is advertised.
+    func projects(for profile: String, refresh: Bool = true, perProjectLimit: Int? = nil, pinnedIds: [String]? = nil) async throws -> [SessionProject] {
         if !refresh, let cached = projectsByProfile[profile] { return cached }
         do {
-            let answer = try await client.call("projects.tree", ["preview_limit": 3, "profile": .string(profile)], timeout: .seconds(20))
+            var params: [String: JSONValue] = ["preview_limit": 3, "profile": .string(profile)]
+            if supportsProjectSessionsPaging {
+                if let perProjectLimit, perProjectLimit > 0 { params["per_project_limit"] = .number(Double(perProjectLimit)) }
+                if let pinnedIds, !pinnedIds.isEmpty { params["pinned_ids"] = .array(pinnedIds.map(JSONValue.string)) }
+            }
+            let answer = try await client.call("projects.tree", .object(params), timeout: .seconds(20))
             let found = SessionProject.decodeTree(answer)
             // [own-folder] [own-folder-everywhere] Where the bot works is read first, so that no group on a bot's own
             // folder is ever kept as one of its projects, not even for a moment.
@@ -444,6 +469,92 @@ extension SessionStore {
             dropGoneBot(profile)
             throw error
         }
+    }
+
+    /// [v1.0.0] Cursor-paged lanes/sessions for one project (`projects.project_sessions`).
+    /// Only sends `limit` / `cursor` / `pinned_ids` when `supportsProjectSessionsPaging` is true.
+    func projectSessions(profile: String, projectId: String, limit: Int? = nil, cursor: String? = nil,
+                         pinnedIds: [String]? = nil) async throws -> ProjectSessionsPageResult {
+        var params: [String: JSONValue] = ["profile": .string(profile), "project_id": .string(projectId)]
+        if supportsProjectSessionsPaging {
+            if let limit, limit > 0 { params["limit"] = .number(Double(limit)) }
+            if let cursor, !cursor.isEmpty { params["cursor"] = .string(cursor) }
+            if let pinnedIds, !pinnedIds.isEmpty { params["pinned_ids"] = .array(pinnedIds.map(JSONValue.string)) }
+        }
+        let answer = try await client.call("projects.project_sessions", .object(params), timeout: .seconds(20))
+        return ProjectSessionsPageResult.read(answer, projectId: projectId, profile: profile)
+    }
+
+    /// [v1.0.0] Explicit project membership assignment or detach (`PATCH /api/sessions/{id}` `project_membership`).
+    func setProjectMembership(_ session: SessionSummary, projectMembership: String?) async throws {
+        try refuseWhenReadOnly()
+        let before = storedRow(session)?.projectId
+        update(session) { $0.projectId = projectMembership }
+        do {
+            _ = try await patch(session, ["project_membership": projectMembership.map(JSONValue.string) ?? .null])
+        } catch {
+            update(session) { $0.projectId = before }
+            throw error
+        }
+    }
+
+    /// [v1.0.0] Applies a `sessions.changed` delta payload (or empty legacy `{}`).
+    /// Returns true if a list refresh was queued (false when duplicate `broadcast_id` was skipped).
+    @discardableResult
+    func handleSessionsChanged(_ payload: JSONValue) -> Bool {
+        let delta = SessionsChangedDelta.read(payload)
+        if let bid = delta.broadcastId, bid == lastSessionsBroadcastId { return false }
+        if let bid = delta.broadcastId { lastSessionsBroadcastId = bid }
+
+        var droppedAny = false
+        for (profile, deletedIds) in delta.deletedByProfile {
+            func drop(_ rows: inout [SidebarSessionRow]) {
+                let before = rows.count
+                rows.removeAll { $0.profile == profile && deletedIds.contains($0.id) }
+                if rows.count != before { droppedAny = true }
+            }
+            drop(&recents); drop(&unreadRows); drop(&cron); drop(&messaging); drop(&archivedRows)
+        }
+        for change in delta.changes ?? [] {
+            let prev = profileSessionsSeq[change.profile] ?? -1
+            if change.seq > prev { profileSessionsSeq[change.profile] = change.seq }
+        }
+        if delta.affectsTree {
+            if let affected = delta.treeAffectedProfiles {
+                for profile in affected { projectsReadAt.removeValue(forKey: profile) }
+            } else {
+                projectsReadAt.removeAll()
+            }
+        }
+        if droppedAny {
+            lastFingerprint = nil
+            writeCache()
+            rebuild(force: true)
+        }
+        throttle?.mark()
+        return true
+    }
+
+    /// [v1.0.0] Applies a `projects.changed` delta payload (or empty legacy `{}`).
+    /// Invalidates affected profile project trees so the next read fetches fresh trees without waiting on the 1-minute cache.
+    @discardableResult
+    func handleProjectsChanged(_ payload: JSONValue) -> Bool {
+        let delta = ProjectsChangedDelta.read(payload)
+        if let bid = delta.broadcastId, bid == lastProjectsBroadcastId { return false }
+        if let bid = delta.broadcastId { lastProjectsBroadcastId = bid }
+        if let seqs = delta.profileSeqs {
+            for (profile, seq) in seqs {
+                let prev = profileProjectsSeq[profile] ?? -1
+                if seq > prev { profileProjectsSeq[profile] = seq }
+            }
+        }
+        if let affected = delta.affectedProfiles {
+            for profile in affected { projectsReadAt.removeValue(forKey: profile) }
+        } else {
+            projectsReadAt.removeAll()
+        }
+        throttle?.mark()
+        return true
     }
 
     /// `4064 Profile '<name>' does not exist.`: the bot was deleted; its projects (kept across launches) go too.
@@ -626,18 +737,45 @@ extension SessionStore {
 
     // MARK: - Branch
 
-    /// Branch in New Chat (`branchStoredSession`): the gateway copies the stored transcript into a new chat
-    /// (`session.branch_stored`); the new chat's stored id (else its runtime id) to open.
+    /// Branch in New Chat (`branchStoredSession`): on the session authority, `session.mutate {operation: "branch"}`;
+    /// on a legacy gateway, `session.branch_stored` copying the stored transcript into a new chat. Returns the new
+    /// chat's stored id (else its runtime id) to open.
     func branch(_ session: SessionSummary) async throws -> SessionBranch {
         try refuseWhenReadOnly()
         let parentTag = AppLog.tag(session.id)
+        if BranchMutation.isAuthority(client) {
+            let made: ChatBranchResult
+            do {
+                made = try await BranchMutation.send(client, sessionId: session.id, profile: session.profile,
+                                                     throughMessageId: nil, timeout: .seconds(60))
+            } catch {
+                AppLog.note("sessions", "branch \(parentTag): failed, \(SessionActionText.reason(error))")
+                throw error
+            }
+            AppLog.trace("sessions", "branch \(parentTag): new chat \(AppLog.tag(made.storedId))")
+            Task { [weak self] in await self?.refresh() }
+            return SessionBranch(storedId: made.storedId, profile: session.profile)
+        }
         var params: [String: JSONValue] = ["cols": 96, "source": "desktop", "profile": .string(session.profile),
                                            "parent_session_id": .string(session.id)]
         if let cwd = storedRow(session)?.cwd { params["cwd"] = .string(cwd) }
         let answer: JSONValue
         do {
             answer = try await client.call("session.branch_stored", .object(params), timeout: .seconds(60))
-        } catch let error as RPCError where error.code == -32601 {
+        } catch let error as RPCError where BranchMutation.isMissingMethod(error) {
+            if BranchMutation.isAuthority(client) {
+                let made: ChatBranchResult
+                do {
+                    made = try await BranchMutation.send(client, sessionId: session.id, profile: session.profile,
+                                                         throughMessageId: nil, timeout: .seconds(60))
+                } catch {
+                    AppLog.note("sessions", "branch \(parentTag): failed, \(SessionActionText.reason(error))")
+                    throw error
+                }
+                AppLog.trace("sessions", "branch \(parentTag): new chat \(AppLog.tag(made.storedId))")
+                Task { [weak self] in await self?.refresh() }
+                return SessionBranch(storedId: made.storedId, profile: session.profile)
+            }
             AppLog.note("sessions", "branch \(parentTag): gateway lacks branching")
             throw BotWriteError(title: "", reason: SessionActionText.branchUnsupported)
         } catch {
@@ -658,13 +796,17 @@ extension SessionStore {
     /// Compose: a new chat in `profile` (`session.create`, the profile's own model settings); its stored id, else its
     /// runtime id, to open.
     /// [project-new-chat-model] `start`: a project's own model, provider and reasoning level, when it chose any.
-    func newChat(profile: String, folder: String? = nil, start: [String: JSONValue] = [:]) async throws -> SessionBranch {
+    /// [v1.0.0] `projectId`: explicit project membership on `session.create` (retried without `project_id` on RPC 4000).
+    func newChat(profile: String, folder: String? = nil, projectId: String? = nil, start: [String: JSONValue] = [:]) async throws -> SessionBranch {
         try refuseWhenReadOnly()
+        var merged = start.merging(["profile": .string(profile), "follow_profile_config": true]) { _, own in own }
+        if let projectId, !projectId.isEmpty { merged["project_id"] = .string(projectId) }
         let made: JSONValue
         do {
-            made = try await SessionCreate.call(client, profile: profile,
-                                                start.merging(["profile": .string(profile), "follow_profile_config": true]) { _, own in own },
-                                                folder: folder, timeout: .seconds(30))
+            made = try await SessionCreate.call(client, profile: profile, merged, folder: folder, timeout: .seconds(30))
+        } catch let error as RPCError where projectId != nil && error.code == 4000 {
+            merged.removeValue(forKey: "project_id")
+            made = try await SessionCreate.call(client, profile: profile, merged, folder: folder, timeout: .seconds(30))
         } catch {
             AppLog.note("sessions", "new chat (\(profile)): failed, \(SessionActionText.reason(error))")
             throw error
@@ -782,5 +924,61 @@ extension SessionStore {
         let ranked = SessionSearch.rank(SessionSearch.merge(lists).filter { !SessionSearch.isHidden($0) }, query: query)
         AppLog.trace("sessions", "search: \(owners.count) profiles, \(ranked.count) hits, failed=\(failed)")
         return (ranked, failed)
+    }
+
+    // MARK: - OpenClaw native session actions
+
+    /// Snooze (or unsnooze when `wakeDate == nil`) an OpenClaw session via `sessions.patch`.
+    func setSnoozed(_ session: SessionSummary, until wakeDate: Date?) async throws {
+        try refuseWhenReadOnly()
+        let before = storedRow(session)?.openClawSnoozedUntil
+        let next = wakeDate?.timeIntervalSince1970
+        update(session) {
+            $0.openClawSnoozedUntil = next
+            if next != nil { $0.pinned = false }
+        }
+        do {
+            let value: JSONValue = next.map { .number($0) } ?? .null
+            _ = try await patch(session, ["snoozed_until": value])
+        } catch {
+            update(session) { $0.openClawSnoozedUntil = before }
+            throw error
+        }
+    }
+
+    /// Move an OpenClaw session into (or out of) a custom group (`category`) via `sessions.patch`.
+    func setOpenClawGroup(_ session: SessionSummary, groupId: String?) async throws {
+        try refuseWhenReadOnly()
+        let before = storedRow(session)?.openClawGroupId
+        update(session) { $0.openClawGroupId = groupId }
+        do {
+            let value: JSONValue = groupId.map(JSONValue.string) ?? .null
+            _ = try await patch(session, ["category": value])
+        } catch {
+            update(session) { $0.openClawGroupId = before }
+            throw error
+        }
+    }
+
+    /// Whole-session fork on OpenClaw 2026.10.2 via `sessions.create({ parentSessionKey, fork: true, forkFrom: "last-completed" })`.
+    func forkOpenClawSession(_ session: SessionSummary) async throws -> String {
+        try refuseWhenReadOnly()
+        let res = try await client.openClawNativeRequest("sessions.create", params: .object([
+            "parentSessionKey": .string(session.id),
+            "fork": .bool(true),
+            "forkFrom": .string("last-completed"),
+            "idempotencyKey": .string(UUID().uuidString),
+        ]), timeout: .seconds(20))
+        guard let newKey = RosterText.trimmed(res["key"] ?? res["sessionKey"]), !newKey.isEmpty else {
+            throw BotWriteError(title: "Couldn’t Fork Chat", reason: "The gateway did not return a new session key.")
+        }
+        device.openClawForkParents[newKey] = session.id
+        if device.openClawForkParents.count > 200 {
+            let live = Set(rowsById.keys)
+            device.openClawForkParents = device.openClawForkParents.filter { live.contains($0.key) || $0.key == newKey }
+        }
+        persistState()
+        readInFull()
+        return newKey
     }
 }

@@ -288,7 +288,7 @@ nonisolated enum DiagnosticsReport {
         }
         var rows = [counted("crashes", "Crashes reported by \(DeviceWord.system)")]
         // Only once they have happened, so a healthy build's list stays short.
-        for (key, label) in [("caughtCrashes", "Crashes caught by Hermes HQ"), ("mainHangs", "Hermes HQ stopped responding")]
+        for (key, label) in [("caughtCrashes", "Crashes caught by HQ"), ("mainHangs", "HQ stopped responding")]
         where (values[key] ?? 0) > 0 {
             rows.append(counted(key, label))
         }
@@ -419,7 +419,7 @@ nonisolated enum DiagnosticsReport {
     /// Plain text for a bug report: friendly labels with the raw metric names beside them, and full error times.
     /// Redacted line by line: a stray quote or a trailing key in one error must not swallow the lines after it.
     static func text(sections: [Section], errors: [ErrorGroup], earlier: [ErrorGroup] = [], reports: [NativeReport] = [], now: Date = Date()) -> String {
-        var lines = ["Hermes HQ diagnostics", iso(now), ""]
+        var lines = ["HQ diagnostics", iso(now), ""]
         for section in sections {
             lines.append(section.title)
             for row in section.rows {

@@ -7,11 +7,13 @@
 import SwiftUI
 
 struct TabOrderPage: View {
-    /// [kanban-tab-one] The gateway whose Kanban Tab choice the page shows (nil: no picker).
+    /// [kanban-tab-one] The gateway whose tab layout and Kanban Tab choice the page shows (nil: global fallback, no picker).
     var account: GatewayAccount?
     /// [kanban-tab-one] Opened from a search for the picker: the list scrolls to it and marks it a moment.
     var revealKanban = false
-    @State private var shown = TabOrder.tabs
+    /// Follows gateway switches while Settings › Tabs stays open.
+    @State private var currentAccount: GatewayAccount?
+    @State private var shown: [TabChoice]
     #if targetEnvironment(macCatalyst)
     @State private var botsInSidebar = MacSidebar.botsInSidebar   // [bots-place]
     @State private var pinnedOnly = MacSidebar.pinnedOnly         // [pinned-only]
@@ -31,18 +33,24 @@ struct TabOrderPage: View {
     init(account: GatewayAccount? = nil, revealKanban: Bool = false) {
         self.account = account
         self.revealKanban = revealKanban
+        _currentAccount = State(initialValue: account)
+        _shown = State(initialValue: TabOrder.tabs(for: account?.id))
         _kanban = State(initialValue: Self.kanbanChoice(account))
     }
 
+    private var isOpenClaw: Bool { currentAccount?.isOpenClaw == true }
+
     var body: some View {
         let pages = Self.pageChoices()
-        let more = HQTab.movable.map(TabChoice.main).filter { !shown.contains($0) } + pages.map { TabChoice.page($0.id) }.filter { !shown.contains($0) }
-        let full = shown.count >= TabOrder.limit
+        let visibleShown = isOpenClaw ? shown.filter { $0 != .main(.workspace) } : shown
+        let movable = HQTab.movable.map(TabChoice.main).filter { !isOpenClaw || $0 != .main(.workspace) }
+        let more = movable.filter { !shown.contains($0) } + pages.map { TabChoice.page($0.id) }.filter { !shown.contains($0) }
+        let full = visibleShown.count >= TabOrder.limit
         ScrollViewReader { proxy in
             List { Group {
                 Section {
-                    ForEach(shown, id: \.self) { tab in
-                        row(tab, pages: pages, isOn: true, enabled: TabOrder.canHide(tab, from: shown))
+                    ForEach(visibleShown, id: \.self) { tab in
+                        row(tab, pages: pages, isOn: true, enabled: TabOrder.canHide(tab, from: visibleShown))
                     }
                     .onMove { from, to in
                         var next = shown
@@ -82,6 +90,16 @@ struct TabOrderPage: View {
             }.hqMacSettingsRowInsets() }
             .settingsList()
             .environment(\.editMode, .constant(.active))
+            .onReceive(NotificationCenter.default.publisher(for: .hqGatewayDidSwitch)) { note in
+                let next = (note.object as? GatewayAccount) ?? MainTabController.current?.services.account
+                currentAccount = next
+                shown = TabOrder.tabs(for: next?.id)
+                kanban = Self.kanbanChoice(next)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: TabOrder.didChange)) { note in
+                if let accountId = note.object as? String, accountId != currentAccount?.id { return }
+                shown = TabOrder.tabs(for: currentAccount?.id)
+            }
             .task {
                 // [kanban-tab-one] A beat for the push to land before the list scrolls, then the mark for a moment.
                 guard revealKanban, kanban != nil else { return }
@@ -101,7 +119,7 @@ struct TabOrderPage: View {
     /// The choice to show, nil while there is none to make: the gateway's Kanban API hasn't answered yet, or it has
     /// none (a picker then would do nothing; §3.9). The Settings and More searches leave the picker's result out then.
     static func kanbanChoice(_ account: GatewayAccount?) -> KanbanTabOverride? {
-        guard let account, let availability = SettingsHooks.kanbanAvailability?(account), availability != "absent" else { return nil }
+        guard let account, !account.isOpenClaw, let availability = SettingsHooks.kanbanAvailability?(account), availability != "absent" else { return nil }
         return KanbanTabOverride.value(for: account)
     }
 
@@ -169,7 +187,7 @@ struct TabOrderPage: View {
             .accessibilityIdentifier("tab-order.plan-usage")
             .onReceive(NotificationCenter.default.publisher(for: SidebarUsageStore.shownChanged)) { _ in planUsage = SidebarUsageStore.shown }
 
-            if let account, let kanban {
+            if let account = currentAccount, let kanban {
                 let choice = Binding(get: { kanban }, set: { (value: KanbanTabOverride) in
                     Haptics.play(.selection)
                     KanbanTabOverride.set(value, for: account)
@@ -224,7 +242,7 @@ struct TabOrderPage: View {
     /// doesn't). Drawn as the Settings root drew it: the Menu over the row on the iPhone and iPad (#107).
     @ViewBuilder
     private var kanbanSection: some View {
-        if let account, let kanban {
+        if let account = currentAccount, let kanban {
             let choice = Binding(get: { kanban }, set: { (value: KanbanTabOverride) in
                 Haptics.play(.selection)
                 KanbanTabOverride.set(value, for: account)
@@ -348,8 +366,8 @@ struct TabOrderPage: View {
 
     private func save(_ next: [TabChoice]) {
         Haptics.play(.selection)
-        TabOrder.tabs = next
-        shown = TabOrder.tabs
+        TabOrder.setTabs(next, for: currentAccount?.id)
+        shown = TabOrder.tabs(for: currentAccount?.id)
     }
 
     private func row(_ tab: TabChoice, pages: [PageChoice], isOn: Bool, enabled: Bool) -> some View {
@@ -361,7 +379,7 @@ struct TabOrderPage: View {
                 VStack(alignment: .leading, spacing: dp(2)) {
                     Text(page?.title ?? Self.title(tab)).foregroundStyle(Color.hqLabel)
                     if case .page(let id) = tab, isOn, !pages.contains(where: { $0.id == id }) {
-                        Text("Not on this gateway").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                        Text("Not on this gateway").font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                     }
                 }
             } icon: {
@@ -491,7 +509,31 @@ struct TabOrderPage: View {
                                                   "kanban": ("Kanban", "rectangle.split.3x1"), "pinned": ("Tiles", "rectangle.3.group"),
                                                   "marketplace": ("Marketplace", "bag"), "passwords": ("Passwords", "key"),
                                                   ComposioRow.id: (ComposioRow.title, ComposioRow.outline),
-                                                  QuickTileStore.rowID: (IntentsText.quickActions, "star.circle")]   // [quick-actions]
+                                                  QuickTileStore.rowID: (IntentsText.quickActions, "star.circle"),
+                                                  "openclaw-workboard": ("Workboard", "rectangle.split.3x1"),
+                                                  "openclaw-dashboards": ("Dashboards", "rectangle.3.group"),
+                                                  "openclaw-live": ("Terminal, Browser & Desktop", "apple.terminal"),
+                                                  "openclaw-systems": ("Systems & Worktrees", "server.rack"),
+                                                  "openclaw-custodian": ("Ask OpenClaw", "wand.and.stars"),
+                                                  "openclaw-dreaming": ("Dreaming", "moon.stars"),
+                                                  "openclaw-activity": ("Activity", "waveform.path.ecg"),
+                                                  "openclaw-memory": ("Memory & Wiki", "brain.head.profile"),
+                                                  "openclaw-memory-import": ("Memory Import", "square.and.arrow.down"),
+                                                  "openclaw-meetings": ("Meetings & Logbook", "text.bubble"),
+                                                  "openclaw-skills": ("Skills & Tools", "sparkles"),
+                                                  "openclaw-skill-workshop": ("Skill Workshop", "hammer"),
+                                                  "openclaw-plugins": ("Plugins", "puzzlepiece.extension"),
+                                                  "openclaw-mcp": ("MCP Servers", "powerplug"),
+                                                  "openclaw-models": ("Model Providers", "cpu"),
+                                                  "openclaw-search": ("Web Search", "globe"),
+                                                  "openclaw-config": ("Gateway Config", "slider.horizontal.3"),
+                                                  "openclaw-secrets": ("Secrets & Env", "key"),
+                                                  "openclaw-approvals": ("Exec Approvals", "checkmark.shield"),
+                                                  "openclaw-questions": ("Questions", "questionmark.bubble"),
+                                                  "openclaw-voice": ("Voice & Speech", "waveform"),
+                                                  "openclaw-labs": ("Labs", "flask"),
+                                                  "openclaw-profile": ("Profile & Artifacts", "person.crop.square"),
+                                                  "openclaw-debug": ("Debug & Diagnostics", "ant")]   // [quick-actions]
         let (title, symbol) = known[id] ?? (id.capitalized, "square.dashed")
         return PageChoice(id: id, title: title, symbol: symbol)
     }

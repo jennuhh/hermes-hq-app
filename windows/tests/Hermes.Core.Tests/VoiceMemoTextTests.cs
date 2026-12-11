@@ -39,6 +39,14 @@ public class VoiceMemoTextTests
         Assert.Equal(MemoTranscript.Pending, optimistic.Transcript);
         Assert.Equal("MEDIA:\"/l/voice-memo.m4a\"\n\nand", MemoText.Optimistic("/l/voice-memo.m4a", " \n and \n"));
         Assert.Equal("and this", P(MemoText.Optimistic(local, "  and this  ")).Rest);
+        var live = P(MemoText.Optimistic(local, "  and this  ", "  Check the build logs  "));
+        Assert.Equal(local, live.Path);
+        Assert.Equal(MemoTranscript.Words("Check the build logs"), live.Transcript);
+        Assert.Equal("and this", live.Rest);
+        Assert.Equal("Check the build logs", MemoText.BubbleWords(live, pending: true, failed: false));
+        var blank = P(MemoText.Optimistic(local, "", "  \n "));
+        Assert.Equal(MemoTranscript.Pending, blank.Transcript);
+        Assert.Equal("Transcribing…", MemoText.BubbleWords(blank, pending: true, failed: false));
 
         Assert.Equal($"MEDIA:\"{Gateway}\"\n\nVoice memo transcript: (unavailable)", MemoText.Reference(Gateway, MemoSaid.Failed));
         Assert.Equal($"MEDIA:\"{Gateway}\"\n\nVoice memo transcript: (unavailable: speech-to-text is off on the gateway)",

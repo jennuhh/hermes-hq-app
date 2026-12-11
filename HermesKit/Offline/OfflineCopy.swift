@@ -30,7 +30,7 @@ nonisolated enum OfflineCopy {
     static let unreadableDetail = "Your saved sign-in could not be read."
 
     static let signInAgainTitle = "Sign In Again?"
-    static let signInAgainMessage = "Hermes HQ couldn’t read your saved sign-in. Drafts on this \(DeviceWord.name) are kept aside and won’t move to the account you sign in with."
+    static let signInAgainMessage = "HQ couldn’t read your saved sign-in. Drafts on this \(DeviceWord.name) are kept aside and won’t move to the account you sign in with."
 
     static let keychainUnreadable = "keychain-unreadable"
     static let keychainLocked = "keychain-locked"
@@ -40,24 +40,60 @@ nonisolated enum OfflineCopy {
     private static let byReason: [String: Screen] = [
         // Audit 06-10: this phone has no network path (`GatewayFailure.offline`): not the computer's fault.
         "network": Screen(title: "You’re Offline",
-                          recovery: "\(DeviceWord.Subject) isn’t connected to the internet. Hermes HQ reconnects as soon as it is."),
+                          recovery: "\(DeviceWord.Subject) isn’t connected to the internet. HQ reconnects as soon as it is."),
         "tailscale-off": Screen(title: "Turn On Tailscale",
-                                recovery: "Turn on Tailscale to reach \(HostWord.phrase). Hermes HQ reconnects as soon as it’s on."),
+                                recovery: "Turn on Tailscale to reach \(HostWord.phrase). HQ reconnects as soon as it’s on."),
         "timeout": Screen(title: "Hermes Isn’t Answering",
-                          recovery: "The computer running Hermes may be asleep or on another network. Hermes HQ keeps trying."),
+                          recovery: "The computer running Hermes may be asleep or on another network. HQ keeps trying."),
         "tls": Screen(title: "Can’t Verify Hermes",
-                      recovery: "\(DeviceWord.Subject) doesn’t trust the HTTPS certificate of \(HostWord.phrase). Hermes HQ keeps trying; if this continues, sign in with a trusted address."),
+                      recovery: "\(DeviceWord.Subject) doesn’t trust the HTTPS certificate of \(HostWord.phrase). HQ keeps trying; if this continues, sign in with a trusted address."),
         "gateway-outdated": Screen(title: "Update Hermes",
-                                   recovery: "\(HostWord.sentence) has a version of Hermes that’s too old for Hermes HQ. Update Hermes there; Hermes HQ keeps trying."),
+                                   recovery: "\(HostWord.sentence) has a version of Hermes that’s too old for HQ. Update Hermes there; HQ keeps trying."),
         "rate-limited": Screen(title: "Hermes Is Busy",
-                               recovery: "It is limiting sign-ins right now. Hermes HQ will try again shortly."),
+                               recovery: "It is limiting sign-ins right now. HQ will try again shortly."),
         "host-rejected": Screen(title: "Hermes Isn’t Accepting This Address",
-                                recovery: "Hermes no longer accepts connections at the saved address. On the computer running Hermes, check HERMES_DASHBOARD_PUBLIC_URL in ~/.hermes/.env; Hermes HQ keeps trying."),
+                                recovery: "Hermes no longer accepts connections at the saved address. On the computer running Hermes, check HERMES_DASHBOARD_PUBLIC_URL in ~/.hermes/.env; HQ keeps trying."),
         "not-hermes": Screen(title: "Can’t Reach Hermes",
-                             recovery: "The saved address answered, but not as Hermes. Hermes HQ keeps trying; check \(HostWord.phrase), or sign in with its current address."),
+                             recovery: "The saved address answered, but not as Hermes. HQ keeps trying; check \(HostWord.phrase), or sign in with its current address."),
         // [kept-session] A proxy, Cloudflare or the network answered for Hermes with a refusal of its own.
         "blocked": Screen(title: "Something Is Blocking Hermes",
-                          recovery: "The saved address answered, but something in front of Hermes turned \(DeviceWord.subject) away: a proxy, a firewall or the network you’re on. You’re still signed in, and Hermes HQ keeps trying."),
+                          recovery: "The saved address answered, but something in front of Hermes turned \(DeviceWord.subject) away: a proxy, a firewall or the network you’re on. You’re still signed in, and HQ keeps trying."),
+        keychainLocked: Screen(title: "Unlock Your \(DeviceWord.name)",
+                               recovery: "Your saved sign-in is protected until \(DeviceWord.subject) is unlocked. HQ reconnects as soon as it is."),
+        keychainUnavailable: Screen(title: "Can’t Open Your Saved Sign-In",
+                                    recovery: "\(DeviceWord.Subject) couldn’t open it just now. HQ keeps trying. Your local drafts are being kept."),
+        keychainUnreadable: Screen(title: "Can’t Read Your Saved Sign-In",
+                                   recovery: "Sign in again to continue. Drafts on this \(DeviceWord.name) are kept aside, not moved to the account you sign in with."),
+    ]
+
+    static let defaultTitle = "Can’t Reach Hermes"
+    static let defaultRecovery = "The computer running Hermes may be asleep or on another network. HQ keeps trying."
+    static let noAddressRecovery = "\(DeviceWord.Tap) Try Again to recover your saved connection before changing sign-in. Your local drafts are being kept."
+
+    /// Audit 06-11: a Nous agent has no computer to be asleep; it may be stopped (it never starts by itself) or starting.
+    static let nousRecovery = "Your Nous agent may be stopped or still starting. If it’s stopped, start it on Nous Portal. HQ keeps trying."
+    /// The status line while this phone has no network (nothing dials, so there is no countdown).
+    static let waitingForNetwork = "Waiting for a connection…"
+
+    private static let openClawByReason: [String: Screen] = [
+        "network": Screen(title: "You’re Offline",
+                          recovery: "\(DeviceWord.Subject) isn’t connected to the internet. Hermes HQ reconnects as soon as it is."),
+        "tailscale-off": Screen(title: "Turn On Tailscale",
+                                recovery: "Turn on Tailscale to reach your OpenClaw gateway. Hermes HQ reconnects as soon as it’s on."),
+        "timeout": Screen(title: "OpenClaw Isn’t Answering",
+                          recovery: "Your OpenClaw gateway may be offline, asleep, or on another network. Hermes HQ keeps trying."),
+        "tls": Screen(title: "Can’t Verify OpenClaw",
+                      recovery: "\(DeviceWord.Subject) doesn’t trust the HTTPS certificate of your OpenClaw gateway. Hermes HQ keeps trying; if this continues, sign in with a trusted address."),
+        "gateway-outdated": Screen(title: "Update OpenClaw",
+                                   recovery: "Your OpenClaw gateway is running a version that isn’t compatible with Hermes HQ. Update OpenClaw there; Hermes HQ keeps trying."),
+        "rate-limited": Screen(title: "OpenClaw Is Busy",
+                               recovery: "It is limiting connections right now. Hermes HQ will try again shortly."),
+        "host-rejected": Screen(title: "OpenClaw Isn’t Accepting This Address",
+                                recovery: "Your OpenClaw gateway no longer accepts connections at the saved address. Check your gateway address or sign in again; Hermes HQ keeps trying."),
+        "not-hermes": Screen(title: "Can’t Reach OpenClaw",
+                             recovery: "The saved address answered, but not as an OpenClaw gateway. Hermes HQ keeps trying; check your gateway or sign in with its current address."),
+        "blocked": Screen(title: "Something Is Blocking OpenClaw",
+                          recovery: "The saved address answered, but something in front of your OpenClaw gateway turned \(DeviceWord.subject) away: a proxy, a firewall, or the network you’re on. You’re still signed in, and Hermes HQ keeps trying."),
         keychainLocked: Screen(title: "Unlock Your \(DeviceWord.name)",
                                recovery: "Your saved sign-in is protected until \(DeviceWord.subject) is unlocked. Hermes HQ reconnects as soon as it is."),
         keychainUnavailable: Screen(title: "Can’t Open Your Saved Sign-In",
@@ -66,18 +102,16 @@ nonisolated enum OfflineCopy {
                                    recovery: "Sign in again to continue. Drafts on this \(DeviceWord.name) are kept aside, not moved to the account you sign in with."),
     ]
 
-    static let defaultTitle = "Can’t Reach Hermes"
-    static let defaultRecovery = "The computer running Hermes may be asleep or on another network. Hermes HQ keeps trying."
-    static let noAddressRecovery = "\(DeviceWord.Tap) Try Again to recover your saved connection before changing sign-in. Your local drafts are being kept."
-
-    /// Audit 06-11: a Nous agent has no computer to be asleep; it may be stopped (it never starts by itself) or starting.
-    static let nousRecovery = "Your Nous agent may be stopped or still starting. If it’s stopped, start it on Nous Portal. Hermes HQ keeps trying."
-    /// The status line while this phone has no network (nothing dials, so there is no countdown).
-    static let waitingForNetwork = "Waiting for a connection…"
+    static let openClawDefaultTitle = "Can’t Reach OpenClaw"
+    static let openClawDefaultRecovery = "Your OpenClaw gateway may be offline, asleep, or on another network. Hermes HQ keeps trying."
 
     /// Title and recovery for a reason (`GatewayFailure.code`); any reason without its own words gets the default pair.
     /// `nous`: the gateway is a Nous agent (`nousHosted`): "the computer running Hermes" words don't fit it.
-    static func screen(reason: String?, hasAddress: Bool, nous: Bool = false) -> Screen {
+    static func screen(reason: String?, hasAddress: Bool, nous: Bool = false, engine: GatewayEngine = .hermes) -> Screen {
+        if engine == .openclaw {
+            if let reason, let known = openClawByReason[reason] { return known }
+            return Screen(title: openClawDefaultTitle, recovery: hasAddress ? openClawDefaultRecovery : noAddressRecovery)
+        }
         if nous, hasAddress, reason == "timeout" { return Screen(title: byReason["timeout"]!.title, recovery: nousRecovery) }
         if let reason, let known = byReason[reason] { return known }
         return Screen(title: defaultTitle, recovery: !hasAddress ? noAddressRecovery : nous ? nousRecovery : defaultRecovery)

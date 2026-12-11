@@ -546,9 +546,12 @@ final class JobsViewController: UIViewController, UICollectionViewDelegate, UISe
         let now = Date()
         let next = Calendar.current.nextDate(after: now, matching: DateComponents(second: 0), matchingPolicy: .nextTime) ?? now.addingTimeInterval(60)
         let timer = Timer(fire: next, interval: 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reload(animated: false) }
+            MainActor.assumeIsolated {
+                guard AppVisibility.shared.isVisible else { return }
+                self?.reload(animated: false)
+            }
         }
-        timer.tolerance = 1
+        timer.tolerance = 5
         RunLoop.main.add(timer, forMode: .common)
         minuteTimer = timer
     }

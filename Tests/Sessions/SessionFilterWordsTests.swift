@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import HermesHQNative
 
 /// [sessions-m9] The Filter & Sort menu's words, the button and the strip (docs/spec/3x-sessions.md §5, §6).
@@ -51,23 +52,23 @@ import Testing
         #expect(project.children.last?.children.map(\.title) == ["New Project…"])
         #expect(project.children.map(\.id).prefix(2) == ["sessions.filter.project.0", "sessions.filter.project.1"])
         let show = try #require(node("sessions.filter.show", in: nodes))
-        // [sessions-fresh] Bot Faces first, on by default, under Group By Recent alone. [chats-projects] Then Projects, off
-        // by default; Project Chats in Recent (on by default) only while Projects is on.
+        // [sessions-fresh] Bot Faces first, on by default, under Group By Recent alone. [chats-projects] Then Projects,
+        // off by default; Project Chats in Recent (on by default) only while Projects is on.
         #expect(show.children.map(\.title) == ["Bot Faces", "Projects", "Outside Chats", "Background Runs", "Archived"])
-        #expect(show.children.map(\.id) == ["sessions.filter.faces", "sessions.filter.projects", "sessions.filter.outside",
-                                            "sessions.filter.runs", "sessions.filter.archived"])
+        #expect(show.children.map(\.id) == ["sessions.filter.faces", "sessions.filter.projects",
+                                            "sessions.filter.outside", "sessions.filter.runs", "sessions.filter.archived"])
         #expect(show.children.prefix(2).map(\.checked) == [true, false] && show.children.prefix(2).allSatisfy(\.keepsOpen))
         var shown = state()
         SessionFilterApply.apply(.showProjects, to: &shown, homeBot: "default")
         #expect(shown.prefs.showProjects && SessionFilterWords.filterCount(shown) == 0)
         let withProjects = try #require(node("sessions.filter.show", in: SessionFilterMenuModel.nodes(shown)))
         #expect(withProjects.children.map(\.title).prefix(3) == ["Bot Faces", "Projects", "Project Chats in Recent"])
-        #expect(withProjects.children.prefix(3).allSatisfy { $0.checked && $0.keepsOpen })
+        #expect(withProjects.children.prefix(3).map(\.checked) == [true, true, true] && withProjects.children.prefix(3).allSatisfy(\.keepsOpen))
         SessionFilterApply.clear(&shown)
         #expect(shown.prefs.showProjects, "Clear Filters keeps Show's choices")
-        // Kept with the other choices; a file from before it reads as off.
+        // Kept with the other choices; a file from before it reads as off (and legacy removed keys decode leniently).
         #expect(try JSONDecoder().decode(SessionsViewPrefs.self, from: JSONEncoder().encode(shown.prefs)).showProjects)
-        #expect(try JSONDecoder().decode(SessionsViewPrefs.self, from: Data("{\"projectChatsInRecent\":true}".utf8)).showProjects == false)
+        #expect(try JSONDecoder().decode(SessionsViewPrefs.self, from: Data("{\"projectChatsInRecent\":true,\"showBotNamesInBar\":false}".utf8)).showProjects == false)
         let byProject = SessionFilterMenuModel.nodes(state { $0.prefs.groupBy = .project })
         // [projects-switch] Owner 2026-11-15 ("an option to hide bot faces"): Bot Faces under Group By Project too.
         #expect(node("sessions.filter.faces", in: byProject) != nil)
@@ -164,15 +165,15 @@ import Testing
         #expect(SessionFilterWords.showSubtitle(checks) == shown)
         let show = try #require(node("sessions.filter.show", in: SessionFilterMenuModel.nodes(checks)))
         #expect(show.subtitle == shown, "the menu's row says the same")
-        // [sessions-fresh] Bot Faces and Project Chats in Recent (on by default) add no rows: Show's subtitle leaves them out.
-        let layout: Set<String> = ["sessions.filter.faces", "sessions.filter.projects", "sessions.filter.projectchats"]
+        // [sessions-fresh] Bot Faces, Bot Names in Bar, and Project Chats in Recent add no rows: Show's subtitle leaves them out.
+        let layout: Set<String> = ["sessions.filter.faces", "sessions.filter.botstripnames", "sessions.filter.projects", "sessions.filter.projectchats"]
         #expect(show.children.filter { $0.checked && !layout.contains($0.id) }.count == [outside, runs, archived].filter { $0 }.count)
     }
 
     @Test func showSubtitleNamesAOneCheckAsItsRowAndFollowsEachToggle() throws {
         // One check on: the subtitle is that row's own title, whatever the menu calls it.
         let rows = try #require(node("sessions.filter.show", in: SessionFilterMenuModel.nodes(state()))).children
-            .filter { !["sessions.filter.faces", "sessions.filter.projects", "sessions.filter.projectchats"].contains($0.id) }
+            .filter { !["sessions.filter.faces", "sessions.filter.botstripnames", "sessions.filter.projects", "sessions.filter.projectchats"].contains($0.id) }
         let alone: [SessionFilterState] = [state { $0.showOutsideChats = true }, state { $0.showBackgroundRuns = true },
                                            state { $0.prefs.showArchived = true }]
         #expect(alone.map(SessionFilterWords.showSubtitle) == rows.map(\.title))
@@ -307,7 +308,9 @@ import Testing
         var s = state { $0.botFilter = "research" }
         #expect(s.prefs.pills == .bots)
         SessionFilterApply.apply(.group(.project), to: &s, homeBot: "default")
-        #expect(s.prefs.pills == .projects && s.botFilter == nil)
+        // Composable Chats <-> Projects scope: switching to Projects preserves the picked bot (`2A`).
+        #expect(s.prefs.pills == .projects && s.botFilter == "research")
+        s.botFilter = nil
         s.prefs.projectFilter = ["/s"]
         #expect(SessionFilterWords.filterCount(s) == 0 && SessionFilterWords.token(s) == nil && SessionFilterWords.stripText(s) == nil)
         #expect(SessionFilterWords.filtersActive(s))
@@ -354,5 +357,23 @@ import Testing
         let shown = SessionProjects.pillEntries(Self.projects, newest: [:], order: [], favorites: [], states: states, archived: ["/t"], showArchived: true)
         #expect(shown.map(\.key) == ["/s", "/r", "/t"] && shown.last?.archived == true)
 
+    }
+
+    @MainActor @Test func uiMenuSubmenusStaySingleLine() {
+        let elements = SessionFilterMenu.elements(SessionFilterMenuModel.nodes(state())) { _, _ in }
+        let submenus = elements.compactMap { $0 as? UIMenu }.flatMap(\.children).compactMap { $0 as? UIMenu }
+        #expect(submenus.count == 6)
+        #expect(submenus.allSatisfy { $0.subtitle == nil }, "filter submenus render single-line alongside All Bots")
+        #expect(submenus.first { $0.identifier.rawValue == "sessions.filter.sort" }?.accessibilityValue == "Updated")
+        var openClaw = state()
+        openClaw.openClaw = true
+        openClaw.manageSessions = true
+        let ocElements = SessionFilterMenu.elements(SessionFilterMenuModel.nodes(openClaw)) { _, _ in }
+        let ocActions = ocElements.compactMap { $0 as? UIMenu }.flatMap(\.children).compactMap { $0 as? UIAction }
+            + ocElements.compactMap { $0 as? UIAction }
+        let manage = ocActions.first { $0.identifier.rawValue == "sessions.filter.manage" }
+        #expect(manage != nil)
+        #expect(manage?.subtitle == nil, "Manage Sessions… stays single-line with the rest of the filter menu")
+        #expect(manage?.accessibilityHint == SessionFilterMenuModel.manageSessionsSubtitle)
     }
 }

@@ -17,6 +17,7 @@ struct TileModelView: View {
     /// [tiles-v2] Live summary of scheduled tile jobs & estimated daily model runs.
     @State private var activity: TileActivitySummary?
     @State private var togglingAll = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(router: SettingsRouter, accountId: String) {
         self.router = router
@@ -31,6 +32,7 @@ struct TileModelView: View {
 
     var body: some View {
         List { Group {
+            Section { Text("All bots on this gateway").foregroundStyle(Color.hqLabel2) }
             Section {
                 choiceRow(TileModels.eachBotsModel, subtitle: nil, selected: chosen == nil, id: "tile-model.default.bots") { setDefault(nil) }
                 choiceRow(chosen.map(TileModels.name) ?? "Choose a Model…", subtitle: chosen.map { catalog.providerName($0.provider) },
@@ -49,18 +51,12 @@ struct TileModelView: View {
             } }
             if let activity, activity.totalJobs > 0 {
                 Section {
-                    VStack(alignment: .leading, spacing: dp(4)) {
-                        Text(activity.headline)
-                            .font(Font.hq(.body).weight(.medium))
-                            .foregroundStyle(Color.hqLabel)
-                        if let detail = activity.detail {
-                            Text(detail)
-                                .font(Font.hq(.footnote))
-                                .foregroundStyle(activity.failingJobs > 0 ? Color.hqRed : Color.hqLabel2)
-                        }
-                    }
-                    .hqRowPadding(4)
-                    .accessibilityIdentifier("tile-model.activity")
+                    // Uniform 1-line rows in Tile Activity; detail summary lives in the section footer.
+                    Text(activity.headline)
+                        .font(Font.hq(.body, weight: .medium))
+                        .foregroundStyle(Color.hqLabel)
+                        .hqMacFormRowHeight()
+                        .accessibilityIdentifier("tile-model.activity")
                     if !readOnly {
                         let willPause = activity.activeJobs > 0
                         Button {
@@ -73,12 +69,17 @@ struct TileModelView: View {
                                 Spacer()
                                 if togglingAll { ProgressView().controlSize(.small) }
                             }
-                            .hqRowPadding(4)
                         }
+                        .hqMacFormRowHeight()
                         .disabled(togglingAll)
                         .accessibilityIdentifier("tile-model.toggle-all")
                     }
-                } header: { HQSectionLabel { Text("Tile Activity") } }
+                } header: { HQSectionLabel { Text("Tile Activity") } } footer: { HQSectionFooter {
+                    if let detail = activity.detail {
+                        Text(detail)
+                            .foregroundStyle(activity.failingJobs > 0 ? Color.hqRed : Color.hqLabel2)
+                    }
+                } }
             }
             if applying || status != nil || readOnly {
                 Section {
@@ -107,18 +108,41 @@ struct TileModelView: View {
             Haptics.play(.selection)
             action()
         } label: {
-            HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : nil) {
-                HQRadioMark(selected: selected)
-                VStack(alignment: .leading, spacing: dp(2)) {
-                    Text(title).foregroundStyle(Color.hqLabel)
-                    if let subtitle { Text(subtitle).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2) }
+            let stacked = typeSize.isAccessibilitySize && subtitle != nil
+            if stacked {
+                HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : nil) {
+                    HQRadioMark(selected: selected)
+                    VStack(alignment: .leading, spacing: dp(2)) {
+                        Text(title).foregroundStyle(Color.hqLabel)
+                        if let subtitle { Text(subtitle).font(Font.hqDetail).foregroundStyle(Color.hqDetail) }
+                    }
+                    Spacer()
+                    HQCheckMark(selected: selected)
                 }
-                Spacer()
-                HQCheckMark(selected: selected)
+                .hqRowPadding(4)
+                .contentShape(Rectangle())
+            } else {
+                // Uniform 1-line model choice rows: provider sits trailing before the checkmark instead of mixing 1- and 2-line rows.
+                HStack(alignment: DeviceWord.isMac ? .firstTextBaseline : .center, spacing: DeviceWord.isMac ? MacForm.radioGap : dp(8)) {
+                    HQRadioMark(selected: selected)
+                    Text(title)
+                        .foregroundStyle(Color.hqLabel)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    Spacer(minLength: 12)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(Font.hq(.subheadline))
+                            .foregroundStyle(Color.hqLabel2)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    HQCheckMark(selected: selected)
+                }
+                .contentShape(Rectangle())
             }
-            .hqRowPadding(4)
-            .contentShape(Rectangle())
         }
+        .hqMacFormRowHeight()
         .accessibilityIdentifier(id)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .hqRadioRow()

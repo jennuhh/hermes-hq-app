@@ -37,10 +37,10 @@ import UIKit
                 let items: [LiveGroupedItem] = switch what {
                 case "grouped1":
                     [
-                        LiveGroupedItem(subject: LiveActivitySubject(kind: .turn, id: "default"), title: "Hermes HQ",
+                        LiveGroupedItem(subject: LiveActivitySubject(kind: .turn, id: "default"), title: "HQ",
                                         subtitle: "Running build verification across iOS targets…", phase: .working,
                                         startedAt: began, endedAt: nil, link: "\(scheme)://session/s-default", session: "s-default",
-                                        botName: "Hermes HQ", detail: nil,
+                                        botName: "HQ", detail: nil,
                                         trail: LiveStepTrail(step: "running build verification across iOS targets",
                                                              recent: ["reading LiveActivityCenter.swift"], steps: 3)),
                     ]

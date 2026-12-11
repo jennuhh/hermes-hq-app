@@ -7,13 +7,31 @@ import UIKit
 // nothing. Delete throws the row away; a voice memo asks first, as deleting a memo does everywhere else.
 
 extension ChatViewController {
+    /// [composer] The strip in progress gives way: its Cancel, or its `onLeave` when the chat is being left (a draft's
+    /// edit keeps its words). The busy-thread banner isn't a strip of yours: its Cancel is "Use Main".
+    /// Leaving the chat never loses words typed in a strip with no `onLeave` (an alert's Reply, an ask's answer, a
+    /// message's edit): they stay in the field, after what it held before. A queued message's edit is Cancel (§15.5:
+    /// its row still holds its words).
+    func endEditStrip(leaving: Bool = false) {
+        if let reply = composer.replyBanner {
+            reply.onCancel?()
+        }
+        guard let active = composer.editBanner as? ComposerEditBanner,
+              active.accessibilityIdentifier != ComposerEditBanner.busyThreadIdentifier else { return }
+        if leaving, let leave = active.onLeave { leave(); return }
+        let words = ComposerKeyboard.sendText(composer.text)
+        active.onCancel?()
+        guard leaving, active.accessibilityIdentifier != ComposerEditBanner.editingQueuedIdentifier, !words.isEmpty,
+              words != ComposerKeyboard.sendText(active.startWords), !CardWire.isAnswer(words) else { return }
+        let restored = composer.text
+        if ComposerKeyboard.sendText(restored).isEmpty { composer.text = words }
+        else if !restored.contains(words) { composer.text = restored + "\n" + words }
+    }
+
     func beginQueueEdit(_ id: String) {
         guard let queue = session as? ChatQueueing else { return }
         // One strip at a time: a message edit or a reply in progress gives way first (its draft comes back).
-        if let active = composer.editBanner as? ComposerEditBanner,
-           active.accessibilityIdentifier != ComposerEditBanner.busyThreadIdentifier {
-            active.onCancel?()
-        }
+        endEditStrip()
         guard let words = queue.beginQueuedEdit(id) else { return }
         AppLog.trace("composer", "queued \(AppLog.tag(id)) edit began \(logTag)")
         let draft = composer.text

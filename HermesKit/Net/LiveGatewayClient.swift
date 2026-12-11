@@ -189,6 +189,7 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
     func connectionStates() -> AsyncStream<ConnectionState> { stateHub.subscribe() }
 
     var latestReady: JSONValue? { ready.value }
+    var connectionState: ConnectionState { state }
 
     func appDidBecomeActive() {
         guard !closed.value else { return }
@@ -397,6 +398,7 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
     // MARK: Client activity [v0.23.4]
 
     var supportsClientActivity: Bool { connection.supportsClientActivity.value }
+    var supportsProjectSessionsPaging: Bool { connection.supportsProjectSessionsPaging.value }
 
     func setVisibleActivitySession(_ sessionId: String?, token: UUID) {
         guard !closed.value else { return }
@@ -418,6 +420,8 @@ nonisolated final class LiveGatewayClient: GatewayClient, GatewayTransfers, Gate
     var debugAuth: GatewayAuth { auth }
     #endif
 }
+
+extension LiveGatewayClient: ProjectSessionsPagingCapable {}
 
 // MARK: - File transfers ([attachments] docs/spec/1x-attachments.md §13.1)
 
@@ -463,11 +467,11 @@ extension LiveGatewayClient: GatewayFileTransfers {
     }
 
     /// Begins (or keeps) the task; false when the system grants no background time.
-    func begin(expired: @escaping @Sendable () -> Void) -> Bool {
+    func begin(name: String = "Hermes HQ socket grace", expired: @escaping @Sendable () -> Void) -> Bool {
         end()
         guard !Self.quitting else { return false }
         Self.live.add(self)
-        identifier = UIApplication.shared.beginBackgroundTask(withName: "Hermes HQ socket grace") { [weak self] in
+        identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
             expired()
             MainActor.assumeIsolated { self?.end() }
         }

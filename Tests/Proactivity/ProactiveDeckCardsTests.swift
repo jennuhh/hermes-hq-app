@@ -306,7 +306,7 @@ struct ProactiveDeckCardsTests {
         #expect(old.tasks[0].source == "Notes · Monday")
     }
 
-    @Test("the card shows a quiet source caption, and no line for a card without one")
+    @Test("the card's header says where the task came from, or the deck's intro without one, at the same height")
     @MainActor func sourceCaptionOnTheCard() throws {
         let with = Deck.Deck(id: "d1", intro: Deck.defaultIntro, tasks: [task("pt-1111111111", agenda, source: "Calendar · Thu 10:00")])
         let without = Deck.Deck(id: "d2", intro: Deck.defaultIntro, tasks: [task("pt-1111111111", agenda)])
@@ -320,17 +320,20 @@ struct ProactiveDeckCardsTests {
         }
         let gWith = ProactiveDeckLayout.geometry(tall(rowWith), gap: 8, width: 390, category: .large)
         let gWithout = ProactiveDeckLayout.geometry(tall(rowWithout), gap: 8, width: 390, category: .large)
-        let line = ProactiveDeckLayout.sourceGap + ProactiveDeckLayout.sourceHeight(gWith.sourceFont)
-        #expect(abs((gWith.cardHeight - gWithout.cardHeight) - line) < 0.5)
+        // [deck-polish] The source sits in the header row, so a card without one is no shorter.
+        #expect(gWith.cardHeight == gWithout.cardHeight)
 
         let view = ProactiveDeckView(frame: CGRect(x: 0, y: 0, width: 390, height: gWith.totalHeight))
         view.configure(tall(rowWith), gWith)
         let caption = try #require(find("proactive.deck.source", in: view) as? UILabel)
         #expect(!caption.isHidden)
         #expect(caption.text == "Calendar · Thu 10:00")
-        #expect(caption.font.pointSize < gWith.pitchFont.pointSize)
-        let start = try #require(find("proactive.deck.start", in: view))
-        #expect(caption.frame.maxY <= start.frame.minY)
+        let bare = ProactiveDeckView(frame: CGRect(x: 0, y: 0, width: 390, height: gWithout.totalHeight))
+        bare.configure(tall(rowWithout), gWithout)
+        #expect((find("proactive.deck.source", in: bare) as? UILabel)?.text == "Tasks I could help with")
+        // [deck-polish] In the header row, above the title, beside the badge.
+        let title = try #require(find("proactive.deck.card", in: view)?.subviews.compactMap { $0 as? UILabel }.first { $0.text == agenda.title })
+        #expect(caption.frame.maxY <= title.frame.minY)
         #expect(caption.frame.height > 0)
         // The spoken card says where it came from.
         guard case .prompt(let layout) = ProactiveDeckLayout.make(rowWith, gap: 8, width: 390, category: .large).content else {
@@ -339,8 +342,7 @@ struct ProactiveDeckCardsTests {
         #expect(layout.accessibility.contains("Calendar · Thu 10:00"))
 
         view.configure(tall(rowWithout), gWithout)
-        #expect(caption.isHidden)
-        #expect(caption.text == nil)
+        #expect(caption.text == "Tasks I could help with")
     }
 
     // MARK: The deferred-tool bridge (`tool_call`)
@@ -572,6 +574,49 @@ struct ProactiveDeckCardsTests {
 
     // MARK: Layout and rows
 
+    @Test("a swipe uncovers a labeled lane behind the card: Start on the left, Hide on the right, never over the card")
+    @MainActor func swipeRevealsLabeledLane() throws {
+        let deck = Deck.Deck(id: "d1", intro: Deck.defaultIntro, tasks: [task("pt-1111111111", agenda), task("pt-2222222222", quotes)])
+        let row = ProactiveDeckRow(deck: deck, rowId: "r1", messageId: "m1", startedIds: [], hiddenIds: [])
+        let g = ProactiveDeckLayout.geometry(row, gap: 8, width: 390, category: .large)
+        let view = ProactiveDeckView(frame: CGRect(x: 0, y: 0, width: 390, height: g.totalHeight))
+        view.configure(row, g)
+        let lane = try #require(find("proactive.deck.reveal", in: view))
+        let label = try #require(find("proactive.deck.reveal.label", in: view) as? UILabel)
+        #expect(lane.alpha == 0)
+        #expect(lane.frame == find("proactive.deck.card", in: view)?.frame)
+
+        let far = ProactiveDeckView.swipeDistance + 30
+        view.updateReveal(dx: far)
+        #expect(label.text == "Start")
+        #expect(lane.alpha == 1 && label.alpha == 1)
+        #expect(label.frame.minX >= 0 && label.frame.maxX <= far)   // in the space the card left, not on it
+        view.updateReveal(dx: -far)
+        #expect(label.text == "Hide")
+        #expect(label.frame.minX >= lane.bounds.width - far && label.frame.maxX <= lane.bounds.width)
+        // Short of the distance that counts, the lane is faint; past it, solid.
+        view.updateReveal(dx: ProactiveDeckView.swipeDistance - 20)
+        let fill = try #require(lane.subviews.first)
+        let faint = fill.backgroundColor?.cgColor.alpha ?? 1
+        view.updateReveal(dx: far)
+        #expect(faint < (fill.backgroundColor?.cgColor.alpha ?? 0))
+        #expect(lane.backgroundColor?.cgColor.alpha == 1)   // opaque base: the peeking cards never show through
+        // A sliver: the words wait until there is room for them.
+        view.updateReveal(dx: 14)
+        #expect(label.alpha < 0.2)
+        // [deck-spring] The first deck's flick never plays under tests. It swings out far enough for Start to be read,
+        // stays short of a real swipe, comes back past the middle far enough to hint at Hide, and settles.
+        #expect(!ProactiveDeckView.swipeHintDue)
+        let flick = ProactiveDeckView.springReach(speed: ProactiveDeckView.flickSpeed)
+        #expect(flick.out >= 56 && flick.out < ProactiveDeckView.swipeDistance)
+        #expect(flick.back < -6 && flick.back > -30)
+        let bump = ProactiveDeckView.springReach(speed: ProactiveDeckView.tapSpeed)
+        #expect(bump.out > 20 && bump.out < flick.out)
+        var x: CGFloat = 0, v = ProactiveDeckView.flickSpeed
+        for _ in 0..<240 { (x, v) = ProactiveDeckView.springStep(x: x, v: v, dt: 1.0 / 120) }   // two seconds
+        #expect(abs(x) < 0.3 && abs(v) < 6)
+    }
+
     @Test("layout transitions cleanly from stacked deck to compact settled pill")
     @MainActor func layoutDeckAndSettled() {
         let t1 = task("pt-1111111111", agenda), t2 = task("pt-2222222222", quotes)
@@ -582,14 +627,75 @@ struct ProactiveDeckCardsTests {
         let activeGeom = ProactiveDeckLayout.geometry(activeRow, gap: 8, width: 390, category: .large)
         #expect(activeGeom.settledFrame == nil)
         #expect(activeGeom.stackPeekHeight > 0)
-        #expect(activeGeom.cardHeight >= 210)
+        // [deck-polish] Laid out as the other cards: no intro bubble, Start trailing with Hide before it, under a
+        // hairline, inside the card.
+        #expect(activeGeom.introFrame == .zero)
+        #expect(activeGeom.startFrame.maxX == activeGeom.deckFrame.width - ProactiveDeckLayout.padH)
+        #expect(activeGeom.hideFrame.maxX < activeGeom.startFrame.minX)
+        #expect(activeGeom.hideFrame.minY == activeGeom.startFrame.minY)
+        #expect(activeGeom.dividerY < activeGeom.startFrame.minY)
+        #expect(activeGeom.startFrame.maxY == activeGeom.cardHeight - ProactiveDeckLayout.padV)
+        #expect(activeGeom.startFrame.height >= 44)
+        // At accessibility sizes they stack, Start first, full width.
+        let big = ProactiveDeckLayout.geometry(activeRow, gap: 8, width: 390, category: .accessibilityExtraExtraLarge)
+        #expect(big.startFrame.width == big.hideFrame.width && big.startFrame.maxY < big.hideFrame.minY)
 
         let settledRow = ProactiveDeckRow(deck: deck, rowId: "r1", messageId: "m1", startedIds: ["pt-1111111111"], hiddenIds: ["pt-2222222222"])
         #expect(settledRow.allHandled)
         let settledGeom = ProactiveDeckLayout.geometry(settledRow, gap: 8, width: 390, category: .large)
         #expect(settledGeom.settledFrame != nil)
         #expect(settledGeom.totalHeight < 70)
-        #expect(ProactiveDeckLayout.settledLabel(for: settledRow) == "Started: \(agenda.title)")
+        #expect(ProactiveDeckLayout.settledLabel(for: settledRow) == "Started: \(agenda.title) · 1 hidden")
+    }
+
+    @Test("the settled pill says what happened, in the singular for one card, and VoiceOver says the same")
+    @MainActor func settledLabels() {
+        let t1 = task("pt-1111111111", agenda), t2 = task("pt-2222222222", quotes), t3 = task("pt-3333333333", reminder)
+        let one = Deck.Deck(id: "d1", intro: Deck.defaultIntro, tasks: [t1])
+        let three = Deck.Deck(id: "d3", intro: Deck.defaultIntro, tasks: [t1, t2, t3])
+        let label = ProactiveDeckLayout.settledLabel(for:)
+        let oneHidden = ProactiveDeckRow(deck: one, rowId: "r", messageId: "m", startedIds: [], hiddenIds: [t1.id])
+        #expect(label(oneHidden) == "Task hidden")
+        let twoHidden = ProactiveDeckRow(deck: three, rowId: "r", messageId: "m", startedIds: [], hiddenIds: [t1.id, t2.id],
+                                         expiredIds: [t3.id])
+        #expect(label(twoHidden) == "Tasks hidden")
+        let mixed = ProactiveDeckRow(deck: three, rowId: "r", messageId: "m", startedIds: [t1.id], hiddenIds: [t2.id, t3.id])
+        #expect(label(mixed) == "Started: \(agenda.title) · 2 hidden")
+        guard case .prompt(let layout) = ProactiveDeckLayout.make(mixed, gap: 8, width: 390, category: .large).content else {
+            Issue.record("expected a prompt layout"); return
+        }
+        #expect(layout.accessibility == label(mixed))
+        // Nothing done and nothing left: the plugin let them lapse. No Start anywhere.
+        let lapsed = ProactiveDeckRow(deck: one, rowId: "r", messageId: "m", startedIds: [], hiddenIds: [], expiredIds: [t1.id])
+        #expect(lapsed.pendingTasks.isEmpty)
+        #expect(label(lapsed) == "No longer current")
+        #expect(ProactiveDeckLayout.geometry(lapsed, gap: 8, width: 390, category: .large).settledFrame != nil)
+        // Right after the last Hide, "Hidden · Fewer like this" stands in the settled pill's place, with Undo only when
+        // the Hide can be taken back.
+        var held = oneHidden
+        held.undoId = t1.id
+        let g = ProactiveDeckLayout.geometry(held, gap: 8, width: 390, category: .large)
+        #expect(g.undoFrame != nil && g.undoFrame == g.settledFrame)
+        #expect(ProactiveDeckLayout.undoLabel(held) == "Hidden · Fewer like this")
+        held.canUndo = true
+        #expect(ProactiveDeckLayout.undoLabel(held) == "Hidden · Fewer like this · Undo")
+        guard case .prompt(let heldLayout) = ProactiveDeckLayout.make(held, gap: 8, width: 390, category: .large).content else {
+            Issue.record("expected a prompt layout"); return
+        }
+        #expect(heldLayout.accessibility == "Hidden · Fewer like this · Undo")
+        // With cards left, the Undo sits at the end of the card's header row: the deck doesn't move when it comes or goes.
+        var active = ProactiveDeckRow(deck: three, rowId: "r", messageId: "m", startedIds: [], hiddenIds: [t1.id])
+        let plain = ProactiveDeckLayout.geometry(active, gap: 8, width: 390, category: .large)
+        #expect(plain.undoFrame == nil)
+        active.undoId = t1.id
+        let withUndo = ProactiveDeckLayout.geometry(active, gap: 8, width: 390, category: .large)
+        let undo = withUndo.undoFrame
+        #expect(undo != nil)
+        #expect(withUndo.deckFrame == plain.deckFrame)
+        #expect((undo?.minY ?? -1) >= withUndo.deckFrame.minY)
+        #expect((undo?.maxY ?? .infinity) < withUndo.deckFrame.minY + ProactiveDeckLayout.padV + withUndo.headerHeight + 6)
+        #expect((undo?.maxX ?? .infinity) <= withUndo.deckFrame.maxX)
+        #expect(withUndo.totalHeight == plain.totalHeight)
     }
 
     private func deckRows(_ messages: [ChatMessage], input states: ProactiveDeckRowsInput = .init(), running: Bool = false) -> [ProactiveDeckRow] {
@@ -666,12 +772,9 @@ struct ProactiveDeckCardsTests {
         #expect(badge != nil && !badge!.frame.isEmpty)
         #expect(card?.clipsToBounds == false)
         #expect(badge?.clipsToBounds == false)
-        if !Theme.isDesktop && !HQAccessibility.overrides.contrast {
-            #expect((card?.layer.shadowOpacity ?? 0) > 0)
-            #expect(card?.layer.shadowPath != nil)
-            #expect((badge?.layer.shadowOpacity ?? 0) > 0)
-            #expect(badge?.layer.shadowPath != nil)
-        }
+        // [deck-polish] Flat, as the other chat cards.
+        #expect(card?.layer.shadowOpacity == 0)
+        #expect(badge?.layer.shadowOpacity == 0)
         #expect(hideBtn != nil && startBtn != nil)
         #expect(hideBtn!.frame.intersects(startBtn!.frame) == false)
 
@@ -693,11 +796,17 @@ struct ProactiveDeckCardsTests {
                 #expect(View.swipe(state, translationX: x, velocityX: v) == .back)
             }
         }
-        // Ended: far or fast enough counts, in its own direction.
+        // Ended: far enough counts, in its own direction; so does a fast flick over at least half that way.
         #expect(View.swipe(.ended, translationX: View.swipeDistance + 1, velocityX: 0) == .start)
-        #expect(View.swipe(.ended, translationX: 10, velocityX: View.swipeSpeed + 1) == .start)
+        #expect(View.swipe(.ended, translationX: View.swipeDistance / 2, velocityX: View.swipeSpeed + 1) == .start)
         #expect(View.swipe(.ended, translationX: -View.swipeDistance - 1, velocityX: 0) == .hide)
-        #expect(View.swipe(.ended, translationX: -10, velocityX: -View.swipeSpeed - 1) == .hide)
+        #expect(View.swipe(.ended, translationX: -View.swipeDistance / 2, velocityX: -View.swipeSpeed - 1) == .hide)
+        // A quick twitch with no real travel does nothing (the drag that peeks at message times, a flick while reading).
+        #expect(View.swipe(.ended, translationX: 10, velocityX: View.swipeSpeed + 1) == .back)
+        #expect(View.swipe(.ended, translationX: -10, velocityX: -View.swipeSpeed - 1) == .back)
+        #expect(View.swipe(.ended, translationX: View.swipeDistance / 2 - 1, velocityX: View.swipeSpeed * 3) == .back)
+        #expect(View.swipe(.ended, translationX: -View.swipeDistance / 2, velocityX: View.swipeSpeed * 3) == .back,
+                "a flick against the drag")
         #expect(View.swipe(.ended, translationX: View.swipeDistance, velocityX: View.swipeSpeed) == .back)
         #expect(View.swipe(.ended, translationX: -40, velocityX: -100) == .back)
         // Under the finger the card only follows.
@@ -722,8 +831,8 @@ struct ProactiveDeckCardsTests {
             rowA = ProactiveDeckRow(deck: deckA, rowId: "mA|pdeckA", messageId: "mA", startedIds: [], hiddenIds: [])
             rowB = ProactiveDeckRow(deck: deckB, rowId: "mB|pdeckB", messageId: "mB", startedIds: [], hiddenIds: [])
             view = ProactiveDeckView(frame: CGRect(x: 0, y: 0, width: 390, height: 400))
-            view.onStart = { [started] row, task in started.calls.append((row.rowId, task.id)) }
-            view.onHide = { [hidden] row, task in hidden.calls.append((row.rowId, task.id)) }
+            view.onStart = { [started] row, task in started.calls.append((row.rowId, task.id)); return true }
+            view.onHide = { [hidden] row, task in hidden.calls.append((row.rowId, task.id)); return true }
             show(rowA)
         }
 
@@ -857,6 +966,27 @@ struct ProactiveDeckCardsTests {
         #expect(!changed9)
     }
 
+    @Test("a card the plugin let lapse merges as expired, and only while nothing was done to it")
+    func expiredMerge() {
+        let body = #"{"states":{"pt-1111111111":"expired","pt-2222222222":"EXPIRED","pt-3333333333":"started"}}"#
+        let parsed = Deck.parseStatesResponse(Data(body.utf8))
+        #expect(parsed == ["pt-1111111111": .expired, "pt-2222222222": .expired, "pt-3333333333": .started])
+        var states = Deck.States(started: ["pt-2222222222"], hidden: ["pt-4444444444"])
+        var remote = parsed
+        remote["pt-4444444444"] = .expired
+        let changed = states.merge(remote)
+        #expect(changed)
+        #expect(states.expired == ["pt-1111111111"], "started and hidden stay as they were")
+        #expect(states.started == ["pt-2222222222", "pt-3333333333"])
+        #expect(states.hidden == ["pt-4444444444"])
+        let again = states.merge(parsed)
+        #expect(!again)
+        // Started anywhere later still wins.
+        let started = states.start("pt-1111111111")
+        #expect(started)
+        #expect(states.expired.isEmpty)
+    }
+
     @Test("as many states are kept as the plugin returns: 500")
     func keepsFiveHundredStates() {
         #expect(Deck.statesLimit == 500)
@@ -940,6 +1070,57 @@ struct ProactiveDeckCardsTests {
         let relaunched = ProactiveDeckStore(defaults: defaults)
         #expect(relaunched.rowsInput([], scope: "account|otto") == store.rowsInput([], scope: "account|otto"))
         #expect(relaunched.states(scope: "account|otto").started == ["pt-3333333333", "pt-1111111111"])
+    }
+
+    @Test("a Hide goes to the plugin at once and shows its pill; only the newest has one, and Undo only when it can")
+    @MainActor func storeHideShowsItsPill() async {
+        let defaults = Self.freshDefaults()
+        let store = ProactiveDeckStore(defaults: defaults)
+        let client = FakeGatewayClient()
+        client.onRest { _, _ in throw URLError(.notConnectedToInternet) }
+        let scope = "account|otto"
+
+        // No version known yet: hidden, told to the plugin (waiting, as there is no signal), the pill without Undo.
+        var closed = 0
+        store.hide("pt-1111111111", scope: scope, client: client, profile: "otto") { closed += 1 }
+        var rows = store.rowsInput([], scope: scope)
+        #expect(rows.hiddenIds == ["pt-1111111111"])
+        #expect(rows.undoId == "pt-1111111111" && !rows.canUndo)
+        #expect(store.waiting(scope: scope).map(\.stored) == ["hide:pt-1111111111"], "told to the plugin at once")
+
+        // A newer Hide takes the pill; a 0.8 plugin can take it back, so it offers Undo.
+        store.noteVersion("0.8.0-beta.1", scope: scope)
+        store.hide("pt-2222222222", scope: scope, client: client, profile: "otto") { closed += 1 }
+        rows = store.rowsInput([], scope: scope)
+        #expect(rows.undoId == "pt-2222222222" && rows.canUndo)
+        #expect(store.waiting(scope: scope).map(\.stored) == ["hide:pt-1111111111", "hide:pt-2222222222"])
+        #expect(closed == 0, "replaced, not redrawn twice")
+
+        // Undo (still waiting to go out: dropped, nothing sent) brings the card back and the pill goes.
+        var said: [Bool] = []
+        store.undoHide("pt-2222222222", client: client, profile: "otto", scope: scope) { said.append($0) }
+        #expect(said == [true])
+        rows = store.rowsInput([], scope: scope)
+        #expect(rows.hiddenIds == ["pt-1111111111"] && rows.undoId == nil && !rows.canUndo)
+        #expect(store.waiting(scope: scope).map(\.stored) == ["hide:pt-1111111111"])
+
+        // The deck leaving the screen closes the pill and redraws; the Hide stays.
+        store.hide("pt-3333333333", scope: scope, client: client, profile: "otto") { closed += 1 }
+        store.closeHideOffers()
+        for _ in 0..<50 where closed == 0 { try? await Task.sleep(for: .milliseconds(20)) }
+        #expect(closed == 1)
+        rows = store.rowsInput([], scope: scope)
+        #expect(rows.undoId == nil && rows.hiddenIds == ["pt-1111111111", "pt-3333333333"])
+
+        // A chat that can't reach the plugin (the demo): nothing sent, and Undo stays on this device.
+        let demo = "demo-scope"
+        store.hide("pt-4444444444", scope: demo, client: nil, profile: nil) {}
+        #expect(store.rowsInput([], scope: demo).canUndo)
+        #expect(store.waiting(scope: demo).isEmpty)
+        var back: [Bool] = []
+        store.undoHide("pt-4444444444", client: nil, profile: nil, scope: demo) { back.append($0) }
+        #expect(back == [true])
+        #expect(store.rowsInput([], scope: demo) == ProactiveDeckRowsInput())
     }
 
     @Test("a Hide or Start the plugin did not hear waits and goes out later; one it refused for good is dropped")
@@ -1115,6 +1296,345 @@ struct ProactiveDeckLiveTests {
         #expect(calls.map(\.state) == [.failed, .failed])
         #expect(calls.allSatisfy { $0.card == nil })
         #expect(calls.allSatisfy { Deck.parse($0) == nil })
+    }
+}
+
+// MARK: - [proactivity-080] Old decks settle, expired cards settle, Undo after Hide
+
+@Suite("Proactive Task Deck (0.8.0)", .serialized)
+@MainActor
+struct ProactiveDeckSettleTests {
+    private static func freshDefaults() -> UserDefaults {
+        let name = "hq-proactive-deck-080-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    private func checkIn(_ id: String, _ call: ToolCall) -> ChatMessage {
+        ChatMessage(id: id, role: .assistant, parts: [.text("Good morning."), .tool(call)], timestamp: nil,
+                    isStreaming: false, isPending: false, error: nil)
+    }
+
+    private func deckRows(_ messages: [ChatMessage], input: ProactiveDeckRowsInput) -> [ProactiveDeckRow] {
+        var rowsInput = ChatRowBuilder.Input(messages: messages, isRunning: false, botName: "Otto", expanded: [], now: Date(), scope: "t", modelName: nil)
+        rowsInput.proactiveDecks = input
+        return ChatRowBuilder.build(rowsInput).compactMap { row -> ProactiveDeckRow? in
+            guard case .prompt(let p) = row.kind, case .proactiveDeck(let d) = p.kind else { return nil }
+            return d
+        }
+    }
+
+    /// Waits up to 2 s for `done`.
+    private func settle(_ done: () -> Bool) async {
+        for _ in 0..<100 where !done() { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    @Test("an older deck settles once a newer one is in the chat, with no help from the plugin")
+    func olderDeckSettles() throws {
+        let tuesday = deckCall(arguments([proposal(agenda), proposal(quotes)]),
+                               result: answer([admittedCard("pt-a1b2c3d4e5", agenda), admittedCard("pt-0f9e8d7c6b", quotes)]),
+                               id: "tc-tue")
+        let thursday = deckCall(arguments([proposal(reminder)]), result: answer([admittedCard("pt-79d01f7e6d", reminder)]),
+                                id: "tc-thu")
+        let messages = [checkIn("m-tue", tuesday), checkIn("m-thu", thursday)]
+        #expect(Deck.newestDeckRowId(in: messages) == "m-thu|pdecktc-thu")
+        #expect(Deck.rowId(messageId: "m-thu", callId: "tc-thu") == "m-thu|pdecktc-thu")
+
+        // A later call the plugin refused, or one still running, is no deck: it replaces nothing.
+        let refused = deckCall(arguments([proposal(agenda)]), result: ["ok": false, "error": "No valid tasks to show."], id: "tc-no")
+        let running = deckCall(arguments([proposal(agenda)]), result: nil, state: .running, id: "tc-run")
+        #expect(Deck.newestDeckRowId(in: messages + [checkIn("m-no", refused), checkIn("m-run", running)]) == "m-thu|pdecktc-thu")
+        #expect(Deck.newestDeckRowId(in: []) == nil)
+
+        let store = ProactiveDeckStore(defaults: Self.freshDefaults())
+        let input = store.rowsInput(messages, scope: "account|otto")
+        #expect(input.newestDeck == "m-thu|pdecktc-thu")
+        let rows = deckRows(messages, input: input)
+        #expect(rows.count == 2)
+        let old = try #require(rows.first { $0.messageId == "m-tue" })
+        let new = try #require(rows.first { $0.messageId == "m-thu" })
+        #expect(old.superseded && old.pendingTasks.isEmpty && old.allHandled)
+        #expect(old.settled == .outdated)
+        #expect(ProactiveDeckLayout.settledLabel(for: old) == "Replaced by newer suggestions")
+        #expect(ProactiveDeckLayout.settledSymbol(for: old) == "clock")
+        #expect(ProactiveDeckLayout.geometry(old, gap: 8, width: 390, category: .large).settledFrame != nil)
+        #expect(!new.superseded && new.pendingTasks.map(\.id) == ["pt-79d01f7e6d"])
+
+        // A card started on the old deck still reads as started there.
+        var started = input
+        started.startedIds = ["pt-a1b2c3d4e5"]
+        let oldStarted = try #require(deckRows(messages, input: started).first { $0.messageId == "m-tue" })
+        #expect(oldStarted.settled == .started)
+        #expect(ProactiveDeckLayout.settledLabel(for: oldStarted) == "Started: \(agenda.title)")
+
+        // Rows built without the newest worked out stay live, as before.
+        #expect(deckRows(messages, input: ProactiveDeckRowsInput()).allSatisfy { !$0.superseded })
+
+        // One card hidden on the old deck, the other left: it was replaced, not hidden.
+        var oneHidden = input
+        oneHidden.hiddenIds = ["pt-a1b2c3d4e5"]
+        let oldOneHidden = try #require(deckRows(messages, input: oneHidden).first { $0.messageId == "m-tue" })
+        #expect(oldOneHidden.settled == .outdated)
+        #expect(ProactiveDeckLayout.settledLabel(for: oldOneHidden) == "Replaced by newer suggestions")
+        #expect(ProactiveDeckLayout.settledSymbol(for: oldOneHidden) == "clock")
+        // Every card hidden on the old deck: hidden it is.
+        var allHidden = input
+        allHidden.hiddenIds = ["pt-a1b2c3d4e5", "pt-0f9e8d7c6b"]
+        let oldAllHidden = try #require(deckRows(messages, input: allHidden).first { $0.messageId == "m-tue" })
+        #expect(oldAllHidden.settled == .hidden)
+        #expect(ProactiveDeckLayout.settledLabel(for: oldAllHidden) == "Tasks hidden")
+
+        // The pill of a Hide made on the old deck goes once a newer deck is in: no Undo for a card no deck can offer.
+        var offered = oneHidden
+        offered.undoId = "pt-a1b2c3d4e5"
+        offered.canUndo = true
+        let oldOffered = try #require(deckRows(messages, input: offered).first { $0.messageId == "m-tue" })
+        #expect(oldOffered.undoId == nil && !oldOffered.canUndo)
+        #expect(ProactiveDeckLayout.geometry(oldOffered, gap: 8, width: 390, category: .large).undoFrame == nil)
+        offered.newestDeck = "m-tue|pdecktc-tue"
+        let liveOffered = try #require(deckRows(messages, input: offered).first { $0.messageId == "m-tue" })
+        #expect(liveOffered.undoId == "pt-a1b2c3d4e5" && liveOffered.canUndo, "still the newest: the pill stays")
+    }
+
+    @Test("a card the plugin expired is settled, never startable, and kept across launches")
+    func expiredCardsSettle() throws {
+        let json = #"{"ok":true,"states":{"pt-1111111111":"expired","pt-2222222222":"EXPIRED","pt-3333333333":"started"}}"#
+        let parsed = Deck.parseStatesResponse(Data(json.utf8))
+        #expect(parsed["pt-1111111111"] == .expired)
+        #expect(parsed["pt-2222222222"] == .expired)
+
+        var states = Deck.States(started: ["pt-3333333333"], hidden: ["pt-4444444444"])
+        let changed = states.merge(["pt-1111111111": .expired, "pt-3333333333": .expired, "pt-4444444444": .expired])
+        #expect(changed)
+        #expect(states.expired == ["pt-1111111111"], "started stays started, hidden stays hidden")
+        let restarted = states.start("pt-1111111111")
+        #expect(restarted)
+        #expect(states.expired.isEmpty && states.started.contains("pt-1111111111"))
+        let again = states.merge(["pt-1111111111": .expired])
+        #expect(!again)
+
+        let defaults = Self.freshDefaults()
+        let store = ProactiveDeckStore(defaults: defaults)
+        #expect(store.mergeRemoteStates(["pt-a1b2c3d4e5": .expired, "pt-0f9e8d7c6b": .expired], scope: "account|otto"))
+        let call = deckCall(arguments([proposal(agenda), proposal(quotes)]),
+                            result: answer([admittedCard("pt-a1b2c3d4e5", agenda), admittedCard("pt-0f9e8d7c6b", quotes)]))
+        let messages = [checkIn("m1", call)]
+        let input = store.rowsInput(messages, scope: "account|otto")
+        #expect(input.expiredIds == ["pt-a1b2c3d4e5", "pt-0f9e8d7c6b"])
+        let row = try #require(deckRows(messages, input: input).first)
+        #expect(row.pendingTasks.isEmpty && !row.superseded)
+        #expect(ProactiveDeckLayout.settledLabel(for: row) == "No longer current")
+        #expect(ProactiveDeckStore(defaults: defaults).rowsInput(messages, scope: "account|otto") == input)
+    }
+
+    @Test("Hide says so, and Undo is offered only by a plugin that can take a Hide back")
+    func undoNeedsAnUnhidePlugin() {
+        #expect(ProactivityBeta.hiddenWords == "Hidden · Fewer like this")
+        #expect(ProactivityBeta.undoTitle == "Undo")
+        #expect(ProactivityBeta.undoHideVersion == "0.8.0-beta.1")
+        #expect(Deck.undoSeconds == 5)
+        #expect(!Deck.supportsUnhide(version: nil))
+        #expect(!Deck.supportsUnhide(version: ""))
+        #expect(!Deck.supportsUnhide(version: "0.7.9"))
+        #expect(!Deck.supportsUnhide(version: "0.8.0-alpha.1"))
+        #expect(Deck.supportsUnhide(version: "0.8.0-beta.1"))
+        #expect(Deck.supportsUnhide(version: "0.8.0"))
+        #expect(Deck.supportsUnhide(version: "0.10.2"))
+        #expect(Deck.taskPath("pt-1111111111", "unhide") == "/api/plugins/hermes-hq-proactive/tasks/pt-1111111111/unhide")
+        #expect(ProactiveDeckStore.version(in: Data(#"{"version":"0.8.0-beta.1","enabled":true}"#.utf8)) == "0.8.0-beta.1")
+        #expect(ProactiveDeckStore.version(in: Data("{}".utf8)) == nil)
+
+        let store = ProactiveDeckStore(defaults: Self.freshDefaults())
+        #expect(!store.canUndoHide(scope: "account|otto"), "version not known yet")
+        store.noteVersion("0.7.4", scope: "account|otto")
+        #expect(!store.canUndoHide(scope: "account|otto"))
+        store.noteVersion("0.8.0-beta.1", scope: "account|otto")
+        #expect(store.canUndoHide(scope: "account|otto"))
+        #expect(!store.canUndoHide(scope: "account|ivy"))
+    }
+
+    @Test("Undo of a Hide that has not gone out drops it, with nothing sent")
+    func undoBeforeTheHideWentOut() async {
+        let store = ProactiveDeckStore(defaults: Self.freshDefaults())
+        let scope = "account|otto"
+        store.markHidden("pt-1111111111", scope: scope)
+        store.queue(.init(id: "pt-1111111111", start: false), scope: scope)
+        let client = FakeGatewayClient()
+        var said: [Bool] = []
+        store.undoHide("pt-1111111111", client: client, profile: "otto", scope: scope) { said.append($0) }
+        #expect(said == [true])
+        #expect(store.waiting(scope: scope).isEmpty)
+        #expect(store.states(scope: scope).hidden.isEmpty)
+        #expect(client.restLog.isEmpty)
+    }
+
+    @Test("Undo of a Hide the plugin heard asks it back; a 404 keeps it hidden and Undo goes away")
+    func undoAfterTheHideWentOut() async {
+        let store = ProactiveDeckStore(defaults: Self.freshDefaults())
+        let scope = "account|otto"
+        store.noteVersion("0.8.0-beta.1", scope: scope)
+        let client = FakeGatewayClient()
+        client.onRest { _, _ in Data("{\"ok\":true}".utf8) }
+
+        // Taken back: the plugin is asked for it, and the card stays hidden (no Start) until it answers.
+        store.markHidden("pt-1111111111", scope: scope)
+        var said: [Bool] = []
+        store.undoHide("pt-1111111111", client: client, profile: "otto", scope: scope) { said.append($0) }
+        #expect(said.isEmpty)
+        #expect(store.states(scope: scope).hidden == ["pt-1111111111"], "not startable before the plugin answers")
+        await settle { said.count == 1 }
+        #expect(said == [true])
+        #expect(store.states(scope: scope).hidden.isEmpty)
+        #expect(client.restLog.map(\.path) == ["/api/plugins/hermes-hq-proactive/tasks/pt-1111111111/unhide"])
+        #expect(client.restLog.first?.query == [URLQueryItem(name: "profile", value: "otto")])
+
+        // An older plugin has no such route: the card is hidden again, and this bot offers no Undo any more.
+        client.onRest { _, _ in throw HTTPError(status: 404, body: nil) }
+        store.markHidden("pt-2222222222", scope: scope)
+        var later: [Bool] = []
+        store.undoHide("pt-2222222222", client: client, profile: "otto", scope: scope) { later.append($0) }
+        await settle { later.count == 1 }
+        #expect(later == [false])
+        #expect(store.states(scope: scope).hidden == ["pt-2222222222"])
+        #expect(!store.canUndoHide(scope: scope))
+
+        // The plugin keeps it hidden (409): it never came back here, so Start was never offered for it.
+        let other = ProactiveDeckStore(defaults: Self.freshDefaults())
+        other.noteVersion("0.8.0-beta.1", scope: scope)
+        client.onRest { _, _ in throw HTTPError(status: 409, body: nil) }
+        other.markHidden("pt-5555555555", scope: scope)
+        var kept: [Bool] = []
+        other.undoHide("pt-5555555555", client: client, profile: "otto", scope: scope) { kept.append($0) }
+        #expect(other.states(scope: scope).hidden == ["pt-5555555555"])
+        await settle { kept.count == 1 }
+        #expect(kept == [false])
+        #expect(other.states(scope: scope).hidden == ["pt-5555555555"])
+        #expect(other.canUndoHide(scope: scope), "a 409 is this card's answer, not a missing route")
+
+        // Nothing hidden: nothing to undo.
+        var none: [Bool] = []
+        store.undoHide("pt-3333333333", client: client, profile: "otto", scope: scope) { none.append($0) }
+        #expect(none == [false])
+    }
+
+    @Test("Undo after a Hide draws the deck again: every redraw records what it drew")
+    func undoRedrawsTheDeck() {
+        let store = ProactiveDeckStore(defaults: Self.freshDefaults())
+        let scope = "account|otto"
+        let call = deckCall(arguments([proposal(agenda), proposal(quotes)]),
+                            result: answer([admittedCard("pt-a1b2c3d4e5", agenda), admittedCard("pt-0f9e8d7c6b", quotes)]))
+        let messages = [checkIn("m1", call)]
+        let decks = ["m1"]
+        var shown = ProactiveDeckRowsInput()
+
+        // The chat opens: drawn and recorded; asked again with nothing changed, nothing is drawn.
+        #expect(ProactiveDeckRowsInput.redraw(decks, now: store.rowsInput(messages, scope: scope), shown: &shown) == decks)
+        #expect(ProactiveDeckRowsInput.redraw(decks, now: store.rowsInput(messages, scope: scope), shown: &shown).isEmpty)
+
+        // Hide: drawn through the same path, so what is on screen is what is recorded.
+        store.markHidden("pt-a1b2c3d4e5", scope: scope)
+        store.queue(.init(id: "pt-a1b2c3d4e5", start: false), scope: scope)
+        let afterHide = ProactiveDeckRowsInput.redraw(decks, now: store.rowsInput(messages, scope: scope), shown: &shown)
+        #expect(afterHide == decks)
+        #expect(ProactiveDeckRowsInput.also("m1", after: afterHide).isEmpty, "drawn once, not twice")
+        #expect(shown.hiddenIds == ["pt-a1b2c3d4e5"])
+
+        // Undo puts the state from before the Hide back: that is a change from what is drawn, so the card comes back.
+        var said: [Bool] = []
+        store.undoHide("pt-a1b2c3d4e5", client: nil, profile: nil, scope: scope) { said.append($0) }
+        #expect(said == [true])
+        #expect(ProactiveDeckRowsInput.redraw(decks, now: store.rowsInput(messages, scope: scope), shown: &shown) == decks)
+        #expect(shown.hiddenIds.isEmpty)
+
+        // A tap that changed nothing still draws its own message once.
+        #expect(ProactiveDeckRowsInput.also("m1", after: []) == ["m1"])
+        #expect(ProactiveDeckRowsInput.also(nil, after: []).isEmpty)
+    }
+
+    @Test("an Undo on another device brings the card back here; a Hide still waiting here keeps it hidden")
+    func undoOnAnotherDevice() async {
+        // The plugin's list: pending is said outright (or the card is left out of a whole list, as 0.8 does).
+        let remote: [String: Deck.CardStatus] = ["pt-2222222222": .hidden, "pt-3333333333": .pending, "pt-4444444444": .expired]
+        let settled: Set<String> = ["pt-1111111111", "pt-2222222222", "pt-3333333333", "pt-4444444444"]
+        #expect(Deck.takenBack(remote, complete: true, settledHidden: settled) == ["pt-1111111111", "pt-3333333333"])
+        #expect(Deck.takenBack(remote, complete: false, settledHidden: settled) == ["pt-3333333333"],
+                "a cut list says nothing about the cards left out")
+        let whole = Deck.parseStates(Data(#"{"ok":true,"states":{"pt-2222222222":"hidden","pt-5555555555":"pending"}}"#.utf8))
+        #expect(whole?.complete == true)
+        #expect(whole?.states == ["pt-2222222222": .hidden, "pt-5555555555": .pending])
+        #expect(Deck.parseStates(Data("<html>busy</html>".utf8)) == nil, "no list: nothing is read from what is missing")
+        #expect(Deck.parseStatesResponse(Data("{}".utf8)).isEmpty)
+        let entries = (0..<Deck.statesLimit).map { #""pt-\#(String(format: "%010d", $0))":"hidden""# }.joined(separator: ",")
+        #expect(Deck.parseStates(Data(#"{"states":{\#(entries)}}"#.utf8))?.complete == false)
+
+        // The store: a Hide this device handed over is taken back; one still waiting to go out is not.
+        let store = ProactiveDeckStore(defaults: Self.freshDefaults())
+        let scope = "account|otto"
+        store.markHidden("pt-1111111111", scope: scope)
+        store.markHidden("pt-2222222222", scope: scope)
+        store.queue(.init(id: "pt-2222222222", start: false), scope: scope)
+        #expect(store.settledHidden(scope: scope) == ["pt-1111111111"])
+        #expect(!store.mergeTakenBack(["pt-1111111111"], settled: ["pt-1111111111"], scope: scope), "version unknown: not believed")
+        store.noteVersion("0.7.4", scope: scope)
+        #expect(!store.mergeTakenBack(["pt-1111111111"], settled: ["pt-1111111111"], scope: scope), "a 0.7 plugin cannot take a Hide back")
+        store.noteVersion("0.8.0-beta.1", scope: scope)
+        let before = store.settledHidden(scope: scope)
+        store.markHidden("pt-3333333333", scope: scope)   // hidden while the answer was coming
+        #expect(store.mergeTakenBack(["pt-1111111111", "pt-2222222222", "pt-3333333333"], settled: before, scope: scope))
+        #expect(store.states(scope: scope).hidden == ["pt-2222222222", "pt-3333333333"])
+
+        // Through the chat's sync: the plugin no longer lists the card as hidden, so it is back here too.
+        let mac = ProactiveDeckStore(defaults: Self.freshDefaults())
+        mac.markHidden("pt-6666666666", scope: scope)
+        mac.markHidden("pt-7777777777", scope: scope)
+        let client = FakeGatewayClient()
+        client.onRest { path, _ in
+            if path.hasSuffix("/status") { return Data(#"{"version":"0.8.0-beta.1"}"#.utf8) }
+            if path.hasSuffix("/tasks/states") { return Data(#"{"ok":true,"states":{"pt-7777777777":"hidden"}}"#.utf8) }
+            return Data(#"{"ok":true}"#.utf8)
+        }
+        var changes = 0
+        mac.sync(client: client, profile: "otto", scope: scope) { changes += 1 }
+        await settle { changes > 0 }
+        #expect(changes == 1)
+        #expect(mac.states(scope: scope).hidden == ["pt-7777777777"])
+    }
+
+    @Test("Undo the plugin answers with expired settles the card: no Start")
+    func undoOfAnExpiredCard() async {
+        #expect(Deck.unhiddenStatus(in: Data(#"{"ok":true,"task":{"card_id":"pt-1111111111","status":"expired"}}"#.utf8)) == .expired)
+        #expect(Deck.unhiddenStatus(in: Data(#"{"ok":true,"task":{"status":"pending"}}"#.utf8)) == .pending)
+        #expect(Deck.unhiddenStatus(in: Data(#"{"ok":true}"#.utf8)) == nil)
+
+        let store = ProactiveDeckStore(defaults: Self.freshDefaults())
+        let scope = "account|otto"
+        store.noteVersion("0.8.0-beta.1", scope: scope)
+        let client = FakeGatewayClient()
+        client.onRest { _, _ in Data(#"{"ok":true,"task":{"card_id":"pt-1111111111","status":"expired"}}"#.utf8) }
+        store.markHidden("pt-1111111111", scope: scope)
+        var said: [Bool] = []
+        store.undoHide("pt-1111111111", client: client, profile: "otto", scope: scope) { said.append($0) }
+        #expect(said.isEmpty && store.states(scope: scope).hidden == ["pt-1111111111"], "hidden until the plugin answers")
+        await settle { said.count == 1 }
+        #expect(said == [true])
+        #expect(store.states(scope: scope).hidden.isEmpty)
+        #expect(store.states(scope: scope).expired == ["pt-1111111111"])
+        let call = deckCall(arguments([proposal(agenda)]), result: answer([admittedCard("pt-1111111111", agenda)]))
+        let input = store.rowsInput([checkIn("m1", call)], scope: scope)
+        #expect(input.expiredIds == ["pt-1111111111"] && input.hiddenIds.isEmpty)
+    }
+
+    @Test("the check-in's line in chat names the check-in; the job names stay as Windows matches them")
+    func checkInLine() {
+        #expect(Deck.checkInLine(job: "Proactivity", body: "Check-in")?.words == "Morning check-in")
+        #expect(Deck.checkInLine(job: "Proactivity", body: "Check-in")?.sender == "Proactivity")
+        #expect(Deck.checkInLine(job: "Proactivity midday", body: "Check-in")?.words == "Midday check-in")
+        #expect(Deck.checkInLine(job: "Proactivity", body: "Proactivity Check-in (midday)")?.words == "Midday check-in")
+        #expect(Deck.checkInLine(job: "Proactivity", body: "Check-in (manual)")?.words == "Check-in you asked for")
+        #expect(Deck.checkInLine(job: "Proactivity", body: "Your flight moved to 9:40") == nil)
+        #expect(Deck.checkInLine(job: "Inbox watch", body: "Check-in") == nil)
+        #expect(DeliveryRows.title(sender: "Proactivity", text: "Morning check-in") == "Proactivity: Morning check-in")
     }
 }
 

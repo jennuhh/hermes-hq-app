@@ -235,11 +235,20 @@ nonisolated final class LogUploader: @unchecked Sendable {
         if due { kick("periodic") }
     }
 
+    /// Box for moving JSON-primitive field tuples onto the uploader's utility queue off the caller's thread.
+    private struct UncheckedFields: @unchecked Sendable {
+        let value: [(String, Any)]
+    }
+
     /// [diagnostics] One named event with short, content-free fields ("power", "mem.trim"): queued like a log line.
     func record(_ kind: String, _ fields: [(String, Any)], at date: Date = Date()) {
         guard Self.isEnabled else { return }
-        guard let line = Self.event(kind, at: date, fields) else { return }
-        queue.async { [self] in append([line]) }
+        // [perf] Move JSONSerialization + string-chunking off the calling (often MainActor) thread.
+        let boxed = UncheckedFields(value: fields)
+        queue.async { [self] in
+            guard let line = Self.event(kind, at: date, boxed.value) else { return }
+            append([line])
+        }
     }
 
     /// Cached open FileHandle + byte size for `openOutboxURL` (accessed only under `files` lock).

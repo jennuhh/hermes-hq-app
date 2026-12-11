@@ -16,6 +16,11 @@ struct BotPillRail<Extra: View>: View {
     var identifier: String
     /// [project-pills] VoiceOver's name for the row: "Projects" when its pills are projects.
     var label = "Bots"
+    /// Caption and VoiceOver label for the leading All pill.
+    var allCaption = "All"
+    var allName = "All Bots"
+    /// Optional override for the top padding above the pill row (0 when stacked under a primary control row).
+    var topPadding: CGFloat? = nil
     /// [projects-switch] Drawn before All (Sessions' Bots | Projects switch).
     var leading: AnyView? = nil
     /// [projects-switch] No All when it would stand alone beside the switch (one bot, nothing New or Working).
@@ -38,7 +43,7 @@ struct BotPillRail<Extra: View>: View {
                     // the pills (1053 to 1062 held it still at the row's start while they slid under it).
                     if let leading { leading }
                     if showsAll {
-                        SessionPill(caption: "All", name: "All Bots", picked: allPicked, identifier: allId) {
+                        SessionPill(caption: allCaption, name: allName, picked: allPicked, identifier: allId) {
                             onPickAll()
                         } face: {
                             EmptyView()
@@ -65,7 +70,7 @@ struct BotPillRail<Extra: View>: View {
                 // [top-bar-gap] Owner 2026-11-09: in the Desktop Look the bar is a frosted band with an edge, and the
                 // pills sat 8 pt under it ("the top bar is so close to the contents"). They get the room the Mac's
                 // rail already has (`DesktopRows.underBar`).
-                .padding(.top, DesktopRows.underBar)
+                .padding(.top, topPadding ?? DesktopRows.underBar)
                 .padding(.bottom, Theme.isDesktop ? dp(2) : dp(4))
                 .hqPickGlassRow()
             }

@@ -153,7 +153,7 @@ struct OnboardingCopyTests {
         // The unreadable sign-in is the offline screen's now (spec D27): its words are still the web's (`W:src/main.ts:44,362`).
         #expect(OfflineCopy.signInAgain == "Sign In Again")
         #expect(OfflineCopy.signInAgainTitle + " " + OfflineCopy.signInAgainMessage
-                == "Sign In Again? Hermes HQ couldn’t read your saved sign-in. Drafts on this \(DeviceWord.name) are kept aside and won’t move to the account you sign in with.")
+                == "Sign In Again? HQ couldn’t read your saved sign-in. Drafts on this \(DeviceWord.name) are kept aside and won’t move to the account you sign in with.")
         #expect(OnboardingCopy.device == DeviceWord.name && SignInCopy.device == DeviceWord.name)
     }
 
@@ -240,7 +240,7 @@ struct MacOnboardingCopyTests {
             let mac = OnboardingCopy.quick(kind, onMac: true)
             let words = ([mac.heading3, mac.lead3, mac.note3, mac.typeAddress] + mac.steps3).map { GuideText.plain($0) }
             for line in words {
-                #expect(!line.contains("Camera") && !line.contains("Scan") && !line.contains("iPhone") && !line.contains("Open in Hermes HQ"), "\(kind): \(line)")
+                #expect(!line.contains("Camera") && !line.contains("Scan") && !line.contains("iPhone") && !line.contains("Open in HQ"), "\(kind): \(line)")
             }
             #expect(mac.typeAddress == "Next: Sign In" && mac.steps3.contains { $0.contains("**Next: Sign In**") }, "\(kind)")
             #expect(GuideText.plain(mac.lead3).contains("Can’t scan it?"), "the setup's own line under its QR code")
@@ -336,7 +336,7 @@ struct SimpleStartCopyTests {
     @Test func aPastedMessageGivesUpItsAddress() {
         #expect(SignInAddress.pasted("  https://my-mac.tail1234.ts.net \n") == "https://my-mac.tail1234.ts.net")
         #expect(SignInAddress.pasted("my-mac.tail1234.ts.net") == "my-mac.tail1234.ts.net")
-        #expect(SignInAddress.pasted("DONE. Here it is: https://my-mac.tail1234.ts.net. Paste it into Hermes HQ and tap Sign in with Nous.")
+        #expect(SignInAddress.pasted("DONE. Here it is: https://my-mac.tail1234.ts.net. Paste it into HQ and tap Sign in with Nous.")
                 == "https://my-mac.tail1234.ts.net")
         #expect(SignInAddress.pasted("Your address is **https://my-mac.tail1234.ts.net:8443** (keep the Mac awake)") == "https://my-mac.tail1234.ts.net:8443")
         #expect(SignInAddress.pasted("it’s my-mac.tail1234.ts.net, paste that") == "my-mac.tail1234.ts.net")

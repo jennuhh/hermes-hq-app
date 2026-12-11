@@ -50,7 +50,7 @@ struct GoalPlainView: View {
                 if focus != nil {
                     Spacer()
                     Button("Done") { PagesHaptics.selection(); focus = nil }
-                        .font(Font.hq(.body).weight(.semibold))
+                        .font(Font.hq(.body, weight: .semibold))
                         .accessibilityIdentifier("goal.edit-done")
                 }
             }
@@ -141,7 +141,7 @@ struct GoalPlainView: View {
                     rowLine {
                         Text(GoalBots.justMe).foregroundStyle(Color.hqLabel).lineLimit(1)
                         if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
-                        Text("Add Bots").font(Font.hq(.subheadline).weight(.medium)).foregroundStyle(Color.hqTintText).lineLimit(1)
+                        Text("Add Bots").font(Font.hq(.subheadline, weight: .medium)).foregroundStyle(Color.hqTintText).lineLimit(1)
                             .accessibilityIdentifier("goal.who.add")
                     }
                 }
@@ -198,7 +198,7 @@ struct GoalPlainView: View {
                     if let by {
                         HeadImage(raw: model.head(by), profile: by, size: dp(16)).frame(width: dp(16), height: dp(16)).accessibilityHidden(true)
                     }
-                    (Text(model.botName(by)).fontWeight(.semibold).foregroundStyle(Color.hqLabel)
+                    (Text(model.botName(by)).hqWeight(.semibold, in: .footnote).foregroundStyle(Color.hqLabel)
                      + Text(GoalBots.standsWhen(stands, now: Date()).map { " · \($0)" } ?? "").foregroundStyle(Color.hqLabel2))
                         .font(Font.hq(.footnote))
                         .lineLimit(1)
@@ -210,7 +210,7 @@ struct GoalPlainView: View {
                                 Text("Page ›")
                             }
                         }
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .foregroundStyle(Color.hqTintText)
                         .buttonStyle(.plain)
                         .frame(minHeight: dp(30))
@@ -226,7 +226,7 @@ struct GoalPlainView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("goal.stands.text")
                 if !stands.next.isEmpty {
-                    (Text("Next: ").fontWeight(.semibold) + Text(stands.next))
+                    (Text("Next: ").hqWeight(.semibold, in: .footnote) + Text(stands.next))
                         .font(Font.hq(.footnote))
                         .foregroundStyle(Color.hqLabel)
                         .fixedSize(horizontal: false, vertical: true)
@@ -322,7 +322,7 @@ struct GoalPlainView: View {
                     if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
                     if goal.state == .paused, !model.gone {
                         Button("Resume") { model.setStatus(.active) }
-                            .font(Font.hq(.footnote).weight(.medium))
+                            .font(Font.hq(.footnote, weight: .medium))
                             .foregroundStyle(Color.hqTintText)
                             .buttonStyle(.plain)
                             .frame(minHeight: dp(32))
@@ -543,7 +543,7 @@ struct GoalPlainView: View {
             VStack(alignment: .leading, spacing: dp(10)) {
                 if GoalViews.barLine(goal, tasks: model.tasks, now: Date()) != "No plan yet" {
                     Text("No Plan Yet")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel2)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("goal.no-plan")
@@ -551,12 +551,12 @@ struct GoalPlainView: View {
                 Button { model.askForPlan() } label: {
                     HStack(spacing: dp(8)) {
                         HeadImage(raw: model.head(lead), profile: lead, size: dp(20)).frame(width: dp(20), height: dp(20)).accessibilityHidden(true)
-                        Text(words).font(Font.hq(.subheadline).weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        Text(words).font(Font.hq(.subheadline, weight: .semibold)).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                     }
-                    .foregroundStyle(Color.hqOnTint)
+                    .foregroundStyle(Color.hqOnTintFill)
                     .padding(.horizontal, dp(14))
                     .frame(minHeight: dp(40))
-                    .background(Capsule().fill(Color.hqTint))
+                    .background(Capsule().fill(Color.hqTintFill))
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -609,7 +609,7 @@ struct GoalPlainView: View {
 
     private func milestoneField(proxy: ScrollViewProxy) -> some View {
         TaskGridRow(last: true) {
-            Image(systemName: "square").font(Font.hq(.title3).weight(.light)).foregroundStyle(Color.hqLabel3)
+            Image(systemName: "square").font(Font.hq(.title3, weight: .light)).foregroundStyle(Color.hqLabel3)
         } text: {
             TextField("Milestone", text: $model.newMilestone)
                 .focused($focus, equals: .milestone)
@@ -636,7 +636,7 @@ struct GoalPlainView: View {
         TaskGridRow(last: last && !open) {
             Button { model.toggleMilestone(milestone) } label: {
                 Image(systemName: milestone.done ? "checkmark.square.fill" : "square")
-                    .font(Font.hq(.title3).weight(.light))
+                    .font(Font.hq(.title3, weight: .light))
                     .foregroundStyle(milestone.done ? Color.hqLabel3 : Color.hqLabel2)
                     .contentShape(Rectangle().inset(by: -8))
             }
@@ -649,7 +649,7 @@ struct GoalPlainView: View {
             (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(2)))
                                           : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: dp(8)))) {
                 Text(milestone.title)
-                    .font(Font.hq(.callout).weight(milestone.done ? .regular : .semibold))
+                    .font(Font.hq(.callout, weight: milestone.done ? .regular : .semibold))
                     .foregroundStyle(milestone.done ? Color.hqLabel3 : Color.hqLabel)
                     .strikethrough(milestone.done, color: Color.hqLabel3)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
@@ -752,7 +752,7 @@ struct GoalPlainView: View {
         Group {
             if model.adding == spot {
                 TaskGridRow(last: last) {
-                    Image(systemName: "circle").font(Font.hq(.title3).weight(.light)).foregroundStyle(Color.hqLabel3)
+                    Image(systemName: "circle").font(Font.hq(.title3, weight: .light)).foregroundStyle(Color.hqLabel3)
                 } text: {
                     TextField("Add a Task", text: $model.newTask)
                         .focused($focus, equals: .task)

@@ -67,7 +67,7 @@ final class MenusTests: XCTestCase {
         XCTAssertFalse(app.buttons["chat.more.info"].exists, "Info is under More")
         let model = app.buttons["chat.more.model"]
         XCTAssertTrue(model.waitForExistence(timeout: 3))
-        XCTAssertEqual(model.label, "Model, Sonnet 5 · Medium")
+        XCTAssertEqual(model.label, "Model")
         XCTAssertFalse(app.buttons["chat.more.rename"].exists, "a bot's own chat has no Rename")
         shot(app, "more-menu")
         // One background catalog read after the first open; none on the next open within 30 s.
@@ -507,7 +507,7 @@ final class MenusTests: XCTestCase {
         XCTAssertTrue(message(app, containing: "You said: /gif-search cats").waitForExistence(timeout: 8))
         XCTAssertTrue(waitUntil(timeout: 15) { !app.buttons["composer.stop"].exists })
         send(app, "/branch")
-        XCTAssertTrue(message(app, containing: "/branch isn't available in Hermes HQ yet.").waitForExistence(timeout: 5))
+        XCTAssertTrue(message(app, containing: "/branch isn't available in HQ yet.").waitForExistence(timeout: 5))
         send(app, "/config")
         XCTAssertTrue(message(app, containing: "/config is only available in the terminal interface.").waitForExistence(timeout: 5))
         send(app, "/yolo")

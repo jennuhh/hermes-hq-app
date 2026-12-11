@@ -243,6 +243,19 @@ Owner: "I do not like the circle over the bots… a box shadow behind the bots�
 Owner, after the layout study (docs/studies/2026-11-03-mac-layout.md): "Yes I like the bots in the sidebar" / no
 Activity place / "I'd like to see it all built". Mac only; the iPhone and iPad keep their layout.
 
+- **Start page** (owner 2026-12-09: "loads on a page where a user can just start a task"): a cold launch opens on a new
+  chat in the Bots place, whose list is the sidebar, so the page has the whole card: the bot's face and name, and the
+  message box in the middle of the pane with the caret in it (`MainTabController.startLaunchPage`,
+  `ChatViewController.startPage`). The bot is ⌘N's (Settings › Chat › New Chat, Hermes while that asks every time); a
+  click on the face or name lists the other bots. No chat is made on the gateway until the first message
+  (`AppModel.startChat`, `LiveChatSession.opensOnFirstSend`, as a task's chat), so a launch leaves nothing behind; on that
+  message the box settles to the foot and the page is a chat like any other. Until then it has no tab in the strip, the
+  inspector stays put away, and it is not written over the chat remembered for "Reopen Last Chat on Launch".
+  Settings › Chat › Startup & Models › **Open on a New Chat** (on by default, `LaunchStartPage`) turns it off: the last chat reopens as
+  before, and the start page shows only when there is none to reopen. Closing the Bots place's chat (⌘W) shows a start
+  page instead of "No Chat Open" (`RootSplitController.closeDetail`); closing an untouched start page leaves the pane
+  empty. A launch from an alert, a link or a shortcut opens what it names. `-HQDemoLists -HQDemoStartPage YES` shows it
+  with no gateway. Not on the iPhone or iPad. ⌘N and the sidebar's New Chat are unchanged.
 - **Sidebar**: Search (⌘K) and New Chat at the top, then the places, then **Tools** (`MacSidebar.addTools`), then the
   bots in their folding groups (`MacSidebarHeading`, folds kept in `HQMacSidebarFoldedGroups`). No Bots list column:
   `RootSplitController.listFolded` is true while Bots is on show, open or folded.

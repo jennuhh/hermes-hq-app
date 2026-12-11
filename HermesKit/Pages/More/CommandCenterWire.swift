@@ -198,6 +198,9 @@ nonisolated struct UsageReport: Sendable, Equatable {
 
     var periodDays: Int
     var tokens: Int?
+    var cacheReadTokens: Int?
+    var cacheWriteTokens: Int?
+    var totalTokensIncludingCache: Int?
     var sessions: Int?
     var cost: Double?
     var daily: [Day]
@@ -208,7 +211,19 @@ nonisolated struct UsageReport: Sendable, Equatable {
         periodDays = json["period_days"]?.int ?? asked
         let totals = json["totals"]
         let input = totals?["total_input"]?.int, output = totals?["total_output"]?.int
-        tokens = input == nil && output == nil ? nil : (input ?? 0) + (output ?? 0)
+        let cacheRead = totals?["cache_read_tokens"]?.int
+        let cacheWrite = totals?["cache_write_tokens"]?.int
+        // OpenClaw's usage translator emits `total_tokens` (including cache read/write); Hermes `analytics.py` omits it
+        // and continues using `total_input + total_output` unchanged.
+        let totalAll = totals?["total_tokens"]?.int
+        cacheReadTokens = cacheRead
+        cacheWriteTokens = cacheWrite
+        totalTokensIncludingCache = totalAll
+        if let totalAll {
+            tokens = totalAll
+        } else {
+            tokens = input == nil && output == nil ? nil : (input ?? 0) + (output ?? 0)
+        }
         sessions = totals?["total_sessions"]?.int
         cost = totals?["total_estimated_cost"]?.double.flatMap { $0.isFinite ? $0 : nil }
 

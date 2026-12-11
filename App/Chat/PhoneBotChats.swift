@@ -11,7 +11,7 @@ import UIKit
         let navigation = MenusSheet.wrap(list, title: "Chats with \(name)", closeWord: .done)
         // Unlike a picker this is a list to browse: Done explicitly closes it.
         list.navigationItem.leftBarButtonItem = nil
-        let done = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak list] _ in
+        let done = UIBarButtonItem.hqDone(action: UIAction { [weak list] _ in
             guard let list else { return }
             MenusSheet.close(list) {}
         })
@@ -145,10 +145,11 @@ private final class PhoneBotChatsController: UIViewController, UITableViewDataSo
         tableView.deselectRow(at: indexPath, animated: true)
         guard let screen, let app else { return }
         if indexPath.section == 0 {
-            // Push over the original bot screen, retaining its composer and draft for Back.
+            // Push over the original bot screen, retaining its composer and draft for Back (even when the top strip is off).
             MenusSheet.close(self) {
+                let keepBot = !DeviceWord.isMac && (screen.session as? LiveChatSession)?.isBotChat == true
                 guard let navigation = screen.navigationController, navigation.topViewController === screen,
-                      app.openNewChat(like: screen.session, draft: "", replacing: screen) else { return }
+                      app.openNewChat(like: screen.session, draft: "", replacing: screen, keepBot: keepBot) else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                     (navigation.topViewController as? ChatViewController)?.focusComposer()
                 }

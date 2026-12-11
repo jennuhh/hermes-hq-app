@@ -119,12 +119,12 @@ nonisolated enum ThemedColor {
     private static func increased(dark: Bool) -> ThemeTokens {
         func pick(_ light: RGBA, _ darkValue: RGBA) -> RGBA { dark ? darkValue : light }
         var tokens = ThemeResolver.base(dark: dark)
-        let ink = pick(RGBA(hex: 0x1F2328), RGBA(hex: 0xE6EDF3))
+        let ink = pick(RGBA(hex: 0x000000), RGBA(hex: 0xFFFFFF))
         tokens.label = ink
         tokens.label2 = ink.alpha(0.85)
         tokens.label3 = ink.alpha(0.6)
-        tokens.tint = pick(RGBA(hex: 0x0040DD), RGBA(hex: 0x409CFF))
-        tokens.tintText = pick(RGBA(hex: 0x0033B8), RGBA(hex: 0x409CFF))
+        tokens.tint = pick(RGBA(hex: 0x0040DD), RGBA(hex: 0x6BB0FF))
+        tokens.tintText = pick(RGBA(hex: 0x0033B8), RGBA(hex: 0x6BB0FF))
         // Opaque, and 3:1 against the page and a card (darker than the system's #C6C6C8, which measures 1.7:1 on
         // this skin's near-white page).
         tokens.separator = pick(RGBA(hex: 0x85858A), RGBA(hex: 0x6C6C70))

@@ -42,8 +42,9 @@ public sealed record TurnEnd(bool Failed, string Text)
         if (failed)
         {
             var surface = p?["error_surface"];
-            var error = Str(p, "error") ?? Str(p, "message") ?? Str(p, "text") ?? "";
-            return new(true, NotificationText.ErrorReason(error, code: Str(surface, "code"),
+            var parsedSurface = Hermes.Core.Chat.ChatErrorSurface.FromErrorPayload(p);
+            var error = Str(p, "error") ?? Str(p, "message") ?? Str(p, "text") ?? parsedSurface?.RecoveryNote ?? "";
+            return new(true, NotificationText.ErrorReason(error, code: Str(surface, "code") ?? Str(p, "code"),
                 provider: Str(surface, "provider_label") ?? Str(surface, "provider")));
         }
         return new(false, NotificationText.Prefix(Str(p, "text") ?? Str(p, "rendered") ?? "", 4000));

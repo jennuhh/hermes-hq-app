@@ -20,8 +20,8 @@ extension MenusTests {
         Thread.sleep(forTimeInterval: 0.5)
         openMore(app)
         _ = app.chatMoreRow("usage")
-        XCTAssertEqual(menuItem(app, "Usage & Limits").label, "Usage & Limits, Opus weekly · 6% left")
-        XCTAssertEqual(menuItem(app, "Model Prices").label, "Model Prices, $3.00 in · $15.00 out")
+        XCTAssertEqual(menuItem(app, "Usage & Limits").label, "Usage & Limits")
+        XCTAssertEqual(menuItem(app, "Model Prices").label, "Model Prices")
         shot(app, "extras-more-menu")
 
         // Prompts: empty, then a new one, then a tap puts it in the message box.
@@ -62,7 +62,7 @@ extension MenusTests {
         shot(app, "extras-hold-save-prompt")
         save.tap()
         openMore(app)
-        XCTAssertEqual(app.chatMoreRow("prompts").label, "Prompts, 2 saved")
+        XCTAssertEqual(app.chatMoreRow("prompts").label, "Prompts")
 
         // Usage & Limits: bars per window, a pool's logins, a rate limit, this chat, credits, the /usage report.
         app.buttons["chat.more.usage"].tap()

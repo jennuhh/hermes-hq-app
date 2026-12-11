@@ -168,6 +168,9 @@ final class DetailPlaceholderViewController: UIViewController {
         super.viewDidLoad()
         if view.backgroundColor == nil { view.backgroundColor = HQPalette.panePage }
         navigationItem.largeTitleDisplayMode = .never
+        #if targetEnvironment(macCatalyst)
+        clearBar()   // [mac-polish-1209] no grey band over the empty pane
+        #endif
         NotificationCenter.default.addObserver(self, selector: #selector(listChanged), name: Self.listStateChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refreshFonts), name: Theme.didChange, object: nil)
         registerForTraitChanges([ThemeGenerationTrait.self, UITraitPreferredContentSizeCategory.self]) { (vc: DetailPlaceholderViewController, _) in
@@ -178,7 +181,7 @@ final class DetailPlaceholderViewController: UIViewController {
         #endif
 
         // [design-study step 2] The one empty state's symbol, title, line and gaps (`HQEmptyState`), on every device.
-        HQEmptyState.styleSymbol(symbol, symbol: "sidebar.right")
+        HQEmptyState.styleSymbol(symbol, symbol: Self.symbolName)
         if heading.text == nil { heading.text = "Nothing Selected" }   // [mac] `follow` may have named it already
         HQEmptyState.styleTitle(heading)
         if detail.text == nil { detail.text = "Choose an item from the list." }
@@ -219,11 +222,36 @@ final class DetailPlaceholderViewController: UIViewController {
         }
     }
 
+    /// [mac-polish-1209] The empty pane's symbol. On the Mac it was the inspector's `sidebar.right`, so the pane looked
+    /// like the inspector's button; a conversation reads as "a chat opens here". The iPad keeps its neutral pane.
+    private static var symbolName: String {
+        DeviceWord.isMac ? "bubble.left.and.bubble.right" : "sidebar.right"
+    }
+
+    #if targetEnvironment(macCatalyst)
+    /// [mac-polish-1209] The pane's bar, made clear: in the Desktop Look the stack's frosted bar drew a blank grey band
+    /// across the empty pane's top, closed by a coloured rule, with nothing in it. The empty pane is one plain surface
+    /// in both looks now. Set on this page's own item, so a page that takes its place keeps the stack's bar.
+    private func clearBar() {
+        let clear = UINavigationBarAppearance()
+        clear.configureWithTransparentBackground()
+        clear.backgroundColor = nil
+        clear.backgroundEffect = nil
+        clear.shadowColor = .clear
+        clear.shadowImage = UIImage()
+        let item = navigationItem
+        item.standardAppearance = clear
+        item.scrollEdgeAppearance = clear
+        item.compactAppearance = clear
+        item.compactScrollEdgeAppearance = clear
+    }
+    #endif
+
     /// [Mac AAA 2026-11-17] The block's widest: the empty states' measure at the current UI Scale.
     private lazy var measure = stack.widthAnchor.constraint(lessThanOrEqualToConstant: MacInset.emptyMeasure)
 
     @objc private func refreshFonts() {
-        HQEmptyState.styleSymbol(symbol, symbol: "sidebar.right")
+        HQEmptyState.styleSymbol(symbol, symbol: Self.symbolName)
         HQEmptyState.styleTitle(heading)
         HQEmptyState.styleText(detail)
         view.setNeedsLayout()

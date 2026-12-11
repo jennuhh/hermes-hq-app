@@ -448,7 +448,7 @@ internal sealed class ListScreen : Screen
         if (p.Description.Length > 0) words.Children.Add(Kit.Text(p.Description, 12, secondary: true).Also(t => t.MaxLines = DensitySizes.DescriptionLines(ThemeService.State.Compact)));
         foreach (var w in p.Servers.Select(s => s.Words).OfType<string>()) words.Children.Add(Kit.Text(w, 12, color: Kit.Caution));
         foreach (var w in m.PluginWarnings.GetValueOrDefault(p.Name) ?? []) words.Children.Add(Kit.Text(McpEntryMask.Phone.Text(w), 12, color: Kit.Caution));
-        if (p.UpdateAvailable) words.Children.Add(Kit.Text("Update available", 12, color: Kit.Accent));
+        if (PluginUpdateReminder.ShowsUpdate(m.Profile, p)) words.Children.Add(Kit.Text("Update available", 12, color: Kit.Accent));
         if (p.Key == null) words.Children.Add(Kit.Text($"Update Hermes on {HostWord.UpdateTarget} to turn this plugin on or off here.", 12, secondary: true));
         var grid = new Grid { ColumnSpacing = 12 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

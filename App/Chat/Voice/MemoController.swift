@@ -211,6 +211,10 @@ struct MemoNotice: Equatable {
     func input(_ input: MemoInput) {
         let before = state
         let shownBefore = shownPhase
+        if case .send = input, before.phase == .review, let target, target.host?.canSendMemo == true, target.session != nil {
+            target.host?.commitMemoWordsEdit()
+            target.host?.prepareMemoLift()
+        }
         let (next, effects) = MemoGesture.reduce(state, input, sendOnRelease: sendOnRelease)
         state = next
         if next.phase != .ending { shownPhase = next.phase }
@@ -357,7 +361,7 @@ struct MemoNotice: Equatable {
             if let sendInterval { MemoRecorder.signposts.endInterval("memo send", sendInterval) }
             sendInterval = MemoRecorder.signposts.beginInterval("memo send")
         }
-        // [live words] The microphone tap stops with the take; the words settle while the file is saved.
+        // [live words] The microphone tap stops with the take; the words settle in parallel while the file is saved.
         let heard = takeWords(keep: action != .cancel)
         let heardFrom = (heard != nil, firstWordsMs)
         guard let id = takeId else {
@@ -366,6 +370,13 @@ struct MemoNotice: Equatable {
             input(.ended(action: .cancel))
             return
         }
+        let settling: Task<(words: String?, settleMs: Int), Never>? = heard.map { h in
+            Task {
+                let settleStart = ContinuousClock.now
+                let words = await Self.settledWords(h)
+                return (words, AppLog.ms(since: settleStart))
+            }
+        }
         let seconds = max(before.seconds, state.seconds)
         Task {
             do {
@@ -373,14 +384,15 @@ struct MemoNotice: Equatable {
                 if takeId == id { takeId = nil }
                 guard var result = saved else {
                     heard?.cancel()
+                    settling?.cancel()
                     // A cancelled take (slid away, or deleted when asked) leaves no file.
                     if let target { AppLog.trace("talk", "memo \(AppLog.tag(scope: target.scope)) ended (\(action)): \(Int(seconds))s, nothing kept") }
                     input(.ended(action: action))
                     return
                 }
-                let settleStart = ContinuousClock.now
-                result.words = await Self.settledWords(heard)
-                if let target { Self.logWords(result, scope: target.scope, listened: heardFrom.0, firstMs: heardFrom.1, settleMs: AppLog.ms(since: settleStart)) }
+                let settled = await settling?.value ?? (words: nil, settleMs: 0)
+                result.words = settled.words
+                if let target { Self.logWords(result, scope: target.scope, listened: heardFrom.0, firstMs: heardFrom.1, settleMs: settled.settleMs) }
                 if action == .review {
                     words = LiveWordsText(settled: result.words ?? "")
                     reviewHeard = result.words
@@ -392,6 +404,9 @@ struct MemoNotice: Equatable {
                     if let target { AppLog.trace("talk", "memo \(AppLog.tag(scope: target.scope)) ended for review: \(Int(result.seconds))s") }
                     return
                 }
+                if action == .send, state.phase == .ending, let target, target.host?.canSendMemo == true, target.session != nil {
+                    target.host?.prepareMemoLift()
+                }
                 input(.ended(action: action))
                 if let target {
                     AppLog.trace("talk", "memo \(AppLog.tag(scope: target.scope)) ended (\(action)): \(Int(result.seconds))s")
@@ -402,6 +417,7 @@ struct MemoNotice: Equatable {
             } catch {
                 if takeId == id { takeId = nil }
                 heard?.cancel()
+                settling?.cancel()
                 input(.ended(action: .cancel))
                 if action != .cancel, let target {
                     let reason = MemoRecorder.reason(error)
@@ -425,6 +441,7 @@ struct MemoNotice: Equatable {
             host.memoSend(file, keyboardWasUp: keyboardWasUp)
             return
         }
+        target.host?.clearMemoLift()
         deliverDraft(file, target)
         if kind == .send {
             announce(MemoNotice.savedAsDraft(bot: target.botName), scope: scope(target))

@@ -27,12 +27,12 @@ public static class MarkdownRenderer
     /// `onLink`: [artifacts] every link in the text goes here as written (a note's links to other notes, its `#fragment`
     /// headings and web links: Artifacts' linked notes). Null: web links open as before, others are plain words.
     public static void Render(string markdown, Panel into, Brush? foreground = null, string? trailing = null, Action<string>? onLink = null,
-        ChatVisualTokens.TypeRamp? chatType = null, bool streaming = false)
+        ChatVisualTokens.TypeRamp? chatType = null, bool streaming = false, Brush? emphasisInk = null)
     {
-        var previous = (_onLink, _chatType, _formulas, _size, _lineHeight, _inLink, _streaming);
-        (_onLink, _chatType, _streaming) = (onLink, chatType, streaming || StreamingContext);
+        var previous = (_onLink, _chatType, _formulas, _size, _lineHeight, _inLink, _streaming, _emphasisInk);
+        (_onLink, _chatType, _streaming, _emphasisInk) = (onLink, chatType, streaming || StreamingContext, emphasisInk);
         try { RenderBlocks(markdown, into, foreground); }
-        finally { (_onLink, _chatType, _formulas, _size, _lineHeight, _inLink, _streaming) = previous; }
+        finally { (_onLink, _chatType, _formulas, _size, _lineHeight, _inLink, _streaming, _emphasisInk) = previous; }
         if (trailing == null) return;
         var time = new Run
         {
@@ -50,6 +50,7 @@ public static class MarkdownRenderer
     /// fences stay as code cards until the turn settles, even when routed through `ReplyWords.Render`.
     [ThreadStatic] internal static bool StreamingContext;
     [ThreadStatic] private static bool _streaming;
+    [ThreadStatic] private static Brush? _emphasisInk;
 
     /// The formulas taken out of the text being drawn (MathText.Extract): their tokens draw as math runs.
     [ThreadStatic] private static IReadOnlyList<Hermes.Core.Transcripts.TakenFormula>? _formulas;
@@ -184,13 +185,16 @@ public static class MarkdownRenderer
         switch (block)
         {
             case HeadingBlock h:
-                var headingSize = _chatType?.Heading(h.Level).Size ?? (h.Level switch { 1 => 22, 2 => 19, 3 => 16.5, _ => 15 });
-                (_size, _lineHeight) = (headingSize, _chatType?.HeadingLine(h.Level) ?? Math.Ceiling(headingSize * 1.3));
+                var headingSize = _chatType != null
+                    ? Math.Round(BodySize / ChatVisualTokens.Dip * (h.Level switch { 1 => 1.18, 2 => 1.08, _ => 1.0 }), MidpointRounding.AwayFromZero) * ChatVisualTokens.Dip
+                    : (h.Level switch { 1 => 20, 2 => 17.5, 3 => 15.5, _ => 14.5 });
+                (_size, _lineHeight) = (headingSize, Math.Ceiling(headingSize / ChatVisualTokens.Dip * 1.28) * ChatVisualTokens.Dip);
                 Paragraph hp;
                 try { hp = Para(h.Inline); }
                 finally { (_size, _lineHeight) = (BodySize, BodyLineHeight); }
                 hp.FontWeight = _chatType == null ? FontWeights.SemiBold : new Windows.UI.Text.FontWeight { Weight = _chatType.Heading(h.Level).Weight };
                 hp.FontSize = headingSize;
+                if (_emphasisInk != null) hp.Foreground = _emphasisInk;
                 hp.Margin = new Thickness(0, 6, 0, 4);
                 yield return hp;
                 break;
@@ -306,9 +310,20 @@ public static class MarkdownRenderer
                 yield return br.IsHard ? new LineBreak() : new Run { Text = " " };
                 break;
             case EmphasisInline em:
-                var span = em.DelimiterChar == '~' ? new Span()
-                    : em.DelimiterCount >= 2 ? (Span)new Bold() : new Italic();
-                if (em.DelimiterChar == '~') span.TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough;
+                Span span;
+                if (em.DelimiterChar == '~')
+                {
+                    span = new Span { TextDecorations = Windows.UI.Text.TextDecorations.Strikethrough };
+                }
+                else if (em.DelimiterCount >= 2)
+                {
+                    span = new Span { FontWeight = FontWeights.Medium };
+                    if (_emphasisInk != null) span.Foreground = _emphasisInk;
+                }
+                else
+                {
+                    span = new Italic();
+                }
                 foreach (var x in Inlines(em)) span.Inlines.Add(x);
                 yield return span;
                 break;

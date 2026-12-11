@@ -13,6 +13,8 @@ nonisolated struct HistoryPagination: Sendable, Equatable {
     var hasMore: Bool?
     var nextOffset: Int?
     var total: Int?
+    /// [v1.0.0] Opaque cursor for loading older messages (`before_cursor` on `GET /api/sessions/{id}/messages`).
+    var nextCursor: String? = nil
 }
 
 nonisolated struct HistoryPage: Sendable {
@@ -24,6 +26,8 @@ nonisolated struct HistoryPage: Sendable {
     var requestedLimit: Int?
     var requestedOffset: Int
     var order: String
+    /// [v1.0.0] Row id after which this branched session diverged from its parent (`fork_after_row_id`).
+    var forkAfterRowId: Int? = nil
 
     /// Echoed `latest` (a page that ignored `order` is not a tail, §2.1).
     var isLatestTail: Bool { pagination == nil || pagination?.order == nil || pagination?.order == "latest" }
@@ -60,14 +64,20 @@ nonisolated struct HistoryRequest: Sendable, Hashable {
     var offset: Int = 0
     var order: String = "latest"
     var inlineImages: Bool? = nil
+    /// [v1.0.0] Opaque cursor from `pagination.next_cursor` for stable reverse pagination (mutually exclusive with `offset > 0` and `order=oldest`).
+    var beforeCursor: String? = nil
 
     /// Path + query for the core route. `profile` first, as the web client sends it (04 §1.4).
     func core() -> (path: String, query: [URLQueryItem]) {
         var q: [URLQueryItem] = []
         if let profile { q.append(URLQueryItem(name: "profile", value: profile)) }
         if let limit { q.append(URLQueryItem(name: "limit", value: String(limit))) }
-        if offset > 0 { q.append(URLQueryItem(name: "offset", value: String(offset))) }
-        q.append(URLQueryItem(name: "order", value: order))
+        if let beforeCursor, !beforeCursor.isEmpty {
+            q.append(URLQueryItem(name: "before_cursor", value: beforeCursor))
+        } else if offset > 0 {
+            q.append(URLQueryItem(name: "offset", value: String(offset)))
+        }
+        q.append(URLQueryItem(name: "order", value: beforeCursor == nil ? order : "latest"))
         q.append(URLQueryItem(name: "include_compacted", value: "true"))
         if let inlineImages { q.append(URLQueryItem(name: "inline_images", value: inlineImages ? "true" : "false")) }
         return ("/api/sessions/\(HistoryRequest.encodePathSegment(storedSessionId))/messages", q)
@@ -146,14 +156,16 @@ nonisolated enum HistoryAPI {
             pagination = HistoryPagination(limit: p["limit"]?.int, offset: p["offset"]?.int ?? request.offset,
                                            order: p["order"]?.string, returned: p["returned"]?.int ?? rows.count,
                                            hasMore: p["has_more"]?.bool, nextOffset: p["next_offset"]?.int,
-                                           total: p["total"]?.int)
+                                           total: p["total"]?.int,
+                                           nextCursor: p["next_cursor"]?.string.flatMap { $0.isEmpty ? nil : $0 })
         } else if request.limit != nil, root["has_more"] != nil || root["total"] != nil {
             // Legacy fixtures (F-e): `{messages,total,has_more}` = the complete transcript.
             pagination = nil
         }
         let page = HistoryPage(sessionId: root["session_id"]?.string, profile: root["profile"]?.string, rows: rows,
                            pagination: pagination, requestedLimit: request.limit, requestedOffset: request.offset,
-                           order: request.order)
+                           order: request.order,
+                           forkAfterRowId: root["fork_after_row_id"]?.positiveInt)
         AppLog.trace("history", "page \(AppLog.tag(request.storedSessionId)) (answer \(AppLog.tag(page.sessionId))): asked limit \(request.limit.map(String.init) ?? "-") offset \(request.offset); \(rows.count) rows, pagination \(pagination.map { "limit \($0.limit.map(String.init) ?? "-") offset \($0.offset) returned \($0.returned) has_more \($0.hasMore.map { "\($0)" } ?? "-") next \($0.nextOffset.map(String.init) ?? "-") total \($0.total.map(String.init) ?? "-") order \($0.order ?? "-")" } ?? "none (complete)") → more=\(page.possiblyTruncated), next offset \(page.nextOffset)")
         return page
     }
@@ -247,6 +259,32 @@ nonisolated enum HistoryAPI {
             gate.disable(account: account, epoch: epoch)
         }
         return (page, false)
+    }
+
+    /// [v1.0.0] Decodes an RPC `session.history` answer (`SessionHistoryResult`), including `fork_after_row_id`.
+    static func decodeSessionHistory(_ json: JSONValue) -> (count: Int, messages: [JSONValue], forkAfterRowId: Int?) {
+        let messages = json["messages"]?.array ?? []
+        let count = json["count"]?.int ?? messages.count
+        return (count, messages, json["fork_after_row_id"]?.positiveInt)
+    }
+
+    /// [v1.0.0] Fetches one display-visible message row with full, untruncated content
+    /// (`GET /api/sessions/{session_id}/messages/{message_id}`). Returns nil on 404.
+    @concurrent
+    static func fetchMessage(client: any GatewayClient, storedSessionId: String, messageId: Int,
+                             profile: String? = nil, inlineImages: Bool = true) async throws -> JSONValue? {
+        guard messageId > 0 else { return nil }
+        var q: [URLQueryItem] = []
+        if let profile, !profile.isEmpty { q.append(URLQueryItem(name: "profile", value: profile)) }
+        if !inlineImages { q.append(URLQueryItem(name: "inline_images", value: "false")) }
+        let path = "/api/sessions/\(HistoryRequest.encodePathSegment(storedSessionId))/messages/\(messageId)"
+        do {
+            let data = try await client.rest("GET", path, query: q, body: nil)
+            let json = try ChatJSON.parse(data)
+            return json["message"]
+        } catch let error as HTTPError where error.status == 404 {
+            return nil
+        }
     }
 
     /// The transport refused a body over its cap (Net's `GatewayFailure.responseTooLarge`, stable code

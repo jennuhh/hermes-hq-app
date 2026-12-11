@@ -4,7 +4,7 @@ import UIKit
 /// what it shows drawn by the chat's own cells standing inside this one (as the send lift's stand-in does,
 /// `ChatBubbleCell.liftStandIn`), so a thread's words look exactly like the chat's. The whole row is one button: it
 /// opens the thread's own chat.
-final class ChatThreadCell: ChatBaseCell {
+final class ChatThreadCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     static let reuse = "thread"
 
     private let press = UIControl()
@@ -13,6 +13,7 @@ final class ChatThreadCell: ChatBaseCell {
     private let tailLabel = UILabel()
     private let chevron = UIImageView()
     private let line = UIView()
+    private let preview = ThreadPreviewView()
     /// The stand-ins, kept between configures (a streaming reply reconfigures many times a second).
     private var bubbles: [ChatBubbleCell] = []
     private var waiting: [ChatWaitingCell] = []
@@ -35,16 +36,27 @@ final class ChatThreadCell: ChatBaseCell {
         line.layer.cornerRadius = ThreadRows.lineWidth / 2
         line.isUserInteractionEnabled = false
         contentView.addSubview(line)
+        contentView.addSubview(preview)
+        preview.accessibilityElementsHidden = true
         // Over everything: a thread's bubbles are read here and acted on in the thread itself.
+        press.addInteraction(UIContextMenuInteraction(delegate: self))
         press.addTarget(self, action: #selector(open), for: .touchUpInside)
         press.addTarget(self, action: #selector(pressDown), for: [.touchDown, .touchDragEnter])
         press.addTarget(self, action: #selector(pressUp), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
+        #if targetEnvironment(macCatalyst)
+        // [refine 2026-12-08] Mac: removed the hover plate the size of the whole row. It lay over the thread's header,
+        // its line and the bubbles inside it, as wide as the chat (owner: "full width backgrounds behind bubbles that
+        // pop up"). The pointer lifts the header's ink instead (`recolor`); the scout gives the row no fill.
+        MacHover.drawsOwnHover(press)
+        press.addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
+        #else
         PointerEffects.outline(press) { [weak press] in
             guard let press else { return nil }
             let box = press.bounds
             guard box.width > 0, box.height > 0 else { return nil }
             return PointerEffects.Outline(rect: box, radius: HQShape.radius(8, .control), strong: false)
         }
+        #endif
         contentView.addSubview(press)
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -58,11 +70,27 @@ final class ChatThreadCell: ChatBaseCell {
     private var tint: ThreadTint = .label2
     private var problem = false
 
+    /// [refine 2026-12-08] The Mac's pointer over the row: the name and glyph go from label 2 to the primary label and
+    /// the chevron a step up. Always false on the iPhone and iPad.
+    private var hovering = false
+
+    #if targetEnvironment(macCatalyst)
+    @objc private func hovered(_ recognizer: UIHoverGestureRecognizer) {
+        let over = recognizer.state == .began || recognizer.state == .changed
+        guard over != hovering else { return }
+        hovering = over
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        recolor()
+        CATransaction.commit()
+    }
+    #endif
+
     private func recolor() {
-        glyph.strokeColor = ChatPalette.label2.resolvedColor(with: traitCollection).cgColor
-        nameLabel.textColor = ChatPalette.label2
+        glyph.strokeColor = (hovering ? ChatPalette.label : ChatPalette.label2).resolvedColor(with: traitCollection).cgColor
+        nameLabel.textColor = hovering ? ChatPalette.label : ChatPalette.label2
         tailLabel.textColor = problem ? .systemRed : ChatPalette.label3
-        chevron.tintColor = ChatPalette.label3
+        chevron.tintColor = hovering ? ChatPalette.label2 : ChatPalette.label3
         switch tint {
         case .accent(let red, let green, let blue): line.backgroundColor = UIColor(red: red, green: green, blue: blue, alpha: 1)
         case .label: line.backgroundColor = ChatPalette.label
@@ -101,6 +129,11 @@ final class ChatThreadCell: ChatBaseCell {
         tailLabel.frame = CGRect(x: nameLabel.frame.maxX + dp(5), y: frames.header.minY,
                                  width: max(0, room - nameWidth - dp(5)), height: frames.header.height)
         line.frame = frames.line
+        preview.frame = frames.previewFrame
+        preview.isHidden = frames.previewFrame.height == 0
+        if let media = frames.preview {
+            preview.configure(media, style: ChatStyle.make(category: traitCollection.preferredContentSizeCategory))
+        }
 
         // What the thread shows: the chat's own cells, standing inside this one.
         var usedBubbles = 0, usedWaiting = 0
@@ -127,7 +160,7 @@ final class ChatThreadCell: ChatBaseCell {
         press.frame = CGRect(x: 0, y: 0, width: width, height: layout.height)
         contentView.bringSubviewToFront(press)
         recolor()
-        accessibilityLabel = [thread.name, thread.tail].compactMap { $0 }.joined(separator: ", ")
+        accessibilityLabel = [thread.name, thread.tail, thread.preview?.accessibilityText].compactMap { $0 }.joined(separator: ", ")
         accessibilityIdentifier = "chat.thread"
     }
 
@@ -140,6 +173,12 @@ final class ChatThreadCell: ChatBaseCell {
         cell.accessibilityElementsHidden = true
         contentView.insertSubview(cell, belowSubview: press)
         return cell
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        guard let menu = delegate?.chatCellRowMenu(rowId: rowId, source: press) else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
     }
 
     @objc private func open() {

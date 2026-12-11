@@ -43,12 +43,13 @@ final class GatewayPageModel {
         guard token == nil else { return }
         token = gateways?.observe { [weak self] in self?.refresh() }
         // [update-flow] Each gateway's Hermes version and whether an update is out (one read per gateway per app run;
-        // a gateway that isn't in use through its own saved session).
-        for row in rows where row.hasSession { HermesUpdateCenter.shared.refresh(row.account) }
+        // a gateway that isn't in use through its own saved session). OpenClaw gateways don't run Hermes updates.
+        for row in rows where row.hasSession && !row.account.isOpenClaw { HermesUpdateCenter.shared.refresh(row.account) }
     }
 
     /// [update-flow] A row's Hermes: its version, an update that's out (and its Update button), or the update running.
     func update(_ row: GatewayAccountRow) -> GatewayRowUpdate? {
+        if row.account.isOpenClaw { return nil }
         let center = HermesUpdateCenter.shared
         if let run = center.run(row.account.id) {
             return GatewayRowUpdate(version: nil, available: nil, run: run, update: nil, from: router.presenter)
@@ -148,7 +149,10 @@ final class GatewayPageModel {
     /// is often the same computer, so the sentence read as two).
     var connectionFooter: String {
         // [gateway-rows] Two short sentences (design pick 25 as approved).
-        "The address is where Hermes HQ finds \(HostWord.phrase). You stay signed in through the \(DeviceWord.system) Keychain."
+        if services.account?.isOpenClaw == true {
+            return "The address is where HQ finds your OpenClaw gateway. You stay signed in through the \(DeviceWord.system) Keychain."
+        }
+        return "The address is where HQ finds \(HostWord.phrase). You stay signed in through the \(DeviceWord.system) Keychain."
     }
 
     /// The gateway in use, for the Connection card's Name row (Rename without a swipe or Edit).
@@ -215,8 +219,9 @@ final class GatewayPageModel {
     func editAccess() {
         guard let app = services as? AppModel, let presenter = FailureAlert.topmost(router.presenter) else { return }
         let saved = app.cloudflareAccess
+        let target = services.account?.isOpenClaw == true ? "an OpenClaw gateway" : "a Hermes"
         let alert = UIAlertController(title: "Cloudflare Access",
-                                      message: "A service token from Cloudflare Zero Trust, for a Hermes behind Cloudflare Access. It stays in this \(DeviceWord.name)’s Keychain and goes only to \(host).",
+                                      message: "A service token from Cloudflare Zero Trust, for \(target) behind Cloudflare Access. It stays in this \(DeviceWord.name)’s Keychain and goes only to \(host).",
                                       preferredStyle: .alert)
         alert.addTextField { field in
             field.placeholder = "Client ID"; field.text = saved?.clientId
@@ -456,7 +461,7 @@ struct GatewayPageView: View {
                         Button(model.editing ? "Done" : "Edit") {
                             HQMotion.withAnimation { model.editing.toggle() }
                         }
-                        .font(Font.hq(.subheadline).weight(model.editing ? .semibold : .regular))
+                        .font(Font.hq(.subheadline, weight: model.editing ? .semibold : .regular))
                         .textCase(nil)
                         .accessibilityIdentifier("gateway.edit")
                     }
@@ -484,7 +489,7 @@ struct GatewayPageView: View {
                                     .foregroundStyle(current.label == nil ? Color.hqTintText : Color.hqLabel2)
                                 if !DeviceWord.isMac {
                                     Image(systemName: "chevron.forward")
-                                        .font(Font.hq(.footnote).weight(.semibold))
+                                        .font(Font.hq(.footnote, weight: .semibold))
                                         .foregroundStyle(Color.hqLabel3)
                                         .accessibilityHidden(true)
                                 }
@@ -637,11 +642,22 @@ struct GatewayRowView: View {
             HStack(alignment: .firstTextBaseline, spacing: DeviceWord.isMac ? MacForm.radioGap : 0) {
             HQRadioMark(selected: row.isCurrent)
             VStack(alignment: .leading, spacing: dp(4)) {
-                Text(SettingsRootModel.wrappable(row.title))
-                    .font(Font.hq(.body))
-                    .foregroundStyle(Color.hqLabel)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel(row.title)
+                HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+                    Text(SettingsRootModel.wrappable(row.title))
+                        .font(Font.hq(.body))
+                        .foregroundStyle(Color.hqLabel)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(row.title)
+                    if row.account.isOpenClaw {
+                        Text(GatewayEngine.openclaw.displayName)
+                            .font(Font.hq(.caption2, weight: .semibold))
+                            .foregroundStyle(Color.hqTintText)
+                            .padding(.horizontal, dp(6))
+                            .padding(.vertical, dp(2))
+                            .background(Capsule().fill(Color.hqTint.opacity(HQAlpha.border)))
+                            .accessibilityIdentifier("gateway-row-engine-openclaw")
+                    }
+                }
                 let subtitle = switching ? "Switching…" : removing ? "Removing…" : cloudLine ?? row.subtitle
                 if !subtitle.isEmpty {
                     Text(SettingsRootModel.wrappable(subtitle))
@@ -668,7 +684,7 @@ struct GatewayRowView: View {
             } else if row.isCurrent {
                 if !DeviceWord.isMac {
                     Image(systemName: "checkmark")
-                        .font(Font.hq(.body).weight(.semibold))
+                        .font(Font.hq(.body, weight: .semibold))
                         .foregroundStyle(Color.hqTint)
                         .accessibilityHidden(true)
                 }

@@ -33,7 +33,7 @@ nonisolated enum PhoneChatCardContent {
     var spoken: String {
         switch self {
         case .proposal(let call): call.spokenReview
-        case .result: "\(title). \(detail)"
+        case .result(let call): call.spoken
         }
     }
 }
@@ -147,10 +147,11 @@ final class PhoneChatCardControl: UIButton {
         review.isHidden = !card.isProposal
         review.font = PhoneChatCardLayout.titleFont(style)
         review.textColor = PhoneCardColors.onAccent
-        review.backgroundColor = ChatPalette.tint
+        review.backgroundColor = ChatPalette.tintFill
         review.layer.cornerRadius = HQShape.radius(16, .card)
         review.clipsToBounds = true
         accessibilityLabel = card.spoken
+        accessibilityHint = card.isProposal ? nil : "Opens the call"
         accessibilityIdentifier = card.isProposal ? "phone.chat.proposal" : "phone.chat.result"
         setNeedsLayout()
     }
@@ -191,13 +192,16 @@ extension PhoneMark {
     }
 }
 
-final class PhoneResultCell: ChatBaseCell {
+final class PhoneResultCell: ChatBaseCell, UIContextMenuInteractionDelegate {
     static let reuse = "PhoneResultCell"
     private let card = PhoneChatCardControl()
+    private var result: PhoneResultCard?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         contentView.addSubview(card)
+        // [phone-card] A hold (a right-click on the Mac), as every other card has.
+        card.addInteraction(UIContextMenuInteraction(delegate: self))
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -205,9 +209,29 @@ final class PhoneResultCell: ChatBaseCell {
     override func configure(_ row: ChatRow, layout: RowLayout) {
         super.configure(row, layout: layout)
         guard case .phoneResult(let result, let date) = row.kind, case .phoneResult(let frame) = layout.content else { return }
+        self.result = result
         card.frame = frame
         card.configure(.result(result), style: ChatStyleCache.shared.style(for: traitCollection.preferredContentSizeCategory))
         card.open = { [weak self] in self?.delegate?.chatCellOpenPhoneResult(result, sentAt: date) }
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        guard let result else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            let open = UIAction(title: "Open", image: UIImage(systemName: "phone")) { _ in self?.card.open?() }
+            let summary = UIAction(title: "Copy Summary", image: UIImage(systemName: "doc.on.doc")) { _ in
+                UIPasteboard.general.string = result.summary.flatMap { $0.isEmpty ? nil : $0 } ?? result.display
+                Haptics.play(.success)
+                HQToast.copied(over: self)   // [toast] the one "Copied"
+            }
+            let number = UIAction(title: "Copy Number", image: UIImage(systemName: "number")) { _ in
+                UIPasteboard.general.string = result.number   // the full number, ready to dial
+                Haptics.play(.success)
+                HQToast.copied(over: self)
+            }
+            return UIMenu(children: [open, summary, number])
+        }
     }
 }
 
@@ -221,12 +245,12 @@ enum PhoneCardColors {
         traits.userInterfaceStyle == .dark ? ChatPalette.orange.resolvedColor(with: traits)
             : UIColor(red: 1, green: 0.584, blue: 0, alpha: 1)
     }
-    static let onAccent = ink(on: HQPalette.tint)
+    static let onAccent = ink(on: HQPalette.tintFill)
     static let onRed = ink(on: HQPalette.red)
 
     /// Preserve the skin's ink when it reads against the fill. Bright fills may need darker ink.
     static func ink(on fill: UIColor, minimum: Double = 4.5) -> UIColor {
-        let preferred = HQPalette.onTint
+        let preferred = HQPalette.onTintFill
         return UIColor { @Sendable traits in
             func rgba(_ color: UIColor) -> RGBA? {
                 var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0

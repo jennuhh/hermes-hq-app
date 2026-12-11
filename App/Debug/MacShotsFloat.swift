@@ -121,11 +121,11 @@ extension MacShots {
         }
         if runs("reply"), let menus = chat.menus {
             // The newest reply with words (a helper's or a tool's row has none to quote).
-            for message in chat.session.messages.reversed() where message.role == .assistant && chat.composer.editBanner == nil {
+            for message in chat.session.messages.reversed() where message.role == .assistant && chat.composer.replyBanner == nil {
                 menus.beginReply(message.id)
             }
             await snap("reply-banner")
-            (chat.composer.editBanner as? ComposerEditBanner)?.onCancel?()
+            chat.composer.replyBanner?.onCancel?()
             chat.composer.textView.resignFirstResponder()
             try? await Task.sleep(for: .seconds(0.6))
         }

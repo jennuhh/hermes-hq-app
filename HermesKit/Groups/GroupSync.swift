@@ -152,7 +152,11 @@ import Foundation
     private func publish(changed: Set<String>, deleted: Set<String>) async throws -> Bool {
         guard let store else { return true }
         let read = try await client.call("profiles.list", ["include_sessions": false], timeout: readTimeout)
-        guard !closed, let row = (read["profiles"]?.array ?? []).first(where: { $0["name"]?.string == "default" }) else { return false }
+        let rows = read["profiles"]?.array ?? []
+        guard !closed,
+              let row = rows.first(where: { $0["name"]?.string == "default" })
+                ?? rows.first(where: { $0["is_default"]?.bool == true }),
+              let profileName = row["name"]?.nonEmptyString else { return false }
         let supportsSwap = row["ui_meta_revisions"]?.object != nil
         let revision = max(0, row["ui_meta_revisions"]?[GroupSnapshot.metaKey]?.int ?? 0)
         remoteRevision = revision
@@ -174,7 +178,7 @@ import Foundation
         // Never an envelope with no rooms, unless this write deletes the last one.
         if made.kept.rooms.isEmpty && deleted.isEmpty && !remote.rooms.isEmpty { return true }
         if made.kept.rooms == remote.rooms && made.kept.deleted == remote.deleted && remote.version >= 3 { return true }
-        var params: [String: JSONValue] = ["name": "default", "ui_meta": .object([GroupSnapshot.metaKey: made.json])]
+        var params: [String: JSONValue] = ["name": .string(profileName), "ui_meta": .object([GroupSnapshot.metaKey: made.json])]
         if supportsSwap { params["ui_meta_expected_revisions"] = .object([GroupSnapshot.metaKey: .number(Double(revision))]) }
         let answer = try await client.call("profiles.configure", .object(params), timeout: readTimeout)
         publishes += 1

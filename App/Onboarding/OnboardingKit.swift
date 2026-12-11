@@ -187,7 +187,7 @@ struct GuidePage<Content: View, Footer: View>: View {
         FirstRunScroll {
             VStack(alignment: .leading, spacing: dp(20)) {
                 Text(heading)
-                    .font(Font.hq(.title).weight(.hqBold))
+                    .font(Font.hq(.title, weight: .hqBold))
                     .foregroundStyle(Color.hqLabel)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
@@ -260,10 +260,10 @@ struct GuideStepRow<Content: View>: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: dp(12)) {
             Text("\(number)")
-                .font(Font.hq(.subheadline).weight(.hqBold))
-                .foregroundStyle(Color.hqOnTint)   // [paper-ink]
+                .font(Font.hq(.subheadline, weight: .hqBold))
+                .foregroundStyle(Color.hqOnTintFill)   // [paper-ink]
                 .frame(width: badge, height: badge)
-                .background(Circle().fill(Color.hqTint))
+                .background(Circle().fill(Color.hqTintFill))
                 .accessibilityHidden(true)
             content
         }
@@ -343,7 +343,7 @@ struct GuideDisclosure<Content: View>: View {
                     Text(title).font(Font.hq(.body)).multilineTextAlignment(.leading)
                     Spacer(minLength: 8)
                     Image(systemName: "chevron.right")
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .rotationEffect(.degrees(open ? 90 : 0))
                         .accessibilityHidden(true)
                 }
@@ -415,7 +415,7 @@ struct GuideTintedButton: View {
             // ViewThatFits still measures them on one line, so they sit side by side only when both fit unwrapped.
             // There the label is at least 44 pt tall too; the default sizes keep 30, so no setup screen moves.
             Text(title)
-                .font(Font.hq(.body).weight(.medium))
+                .font(Font.hq(.body, weight: .medium))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: fill ? .infinity : nil, minHeight: typeSize.isAccessibilitySize ? dp(44) : dp(30))

@@ -131,6 +131,56 @@ import UIKit
         #expect(abs(try piece("1").maxX - (columns[3] - pad)) < 0.01)
         #expect(abs(try piece("12").maxX - (columns[3] - pad)) < 0.01)
     }
+
+    /// [tables] Owner 2026-12-07 (option B): a wide table showed its first column alone, the others a swipe away. It
+    /// now narrows its columns to the card, their words wrapping, the long prose column keeping the most room.
+    @Test func aWideTableWrapsToFitTheCard() throws {
+        let style = ChatStyle.make(category: .large)
+        let markdown = """
+        | Doc item | Linear | Note |
+        |---|---|---|
+        | Claims ERROR #05 — auto attribution doesn't update the linked URL count | ABC-168 Triage | No fix merged |
+        | Claims SUG #06 — Tips view grouped by format, full card | ABC-169 Triage | Reverted `1a2b3c4` |
+        """
+        let table = try #require(MarkdownRenderer.render(markdown, style: style).blocks.compactMap { block -> MarkdownTable? in
+            if case .table(let t) = block { return t } else { return nil }
+        }.first)
+        let free = TextLayout.tableGrid(table, style: style, keep: false)
+        let fit: CGFloat = 340
+        #expect(free.grid.size.width > fit, "wider than the card unbounded")
+        let laid = TextLayout.tableGrid(table, style: style, keep: false, fit: fit)
+        #expect(laid.grid.size.width <= fit)
+        let c = laid.grid.columns
+        #expect(c[1] - c[0] > c[2] - c[1] && c[1] - c[0] > c[3] - c[2], "the prose column keeps the most room")
+        // Wrapped cells say the width they wrap at and stay inside their column; rows grow to hold them.
+        let long = try #require(laid.pieces.first { $0.text.string.hasPrefix("Claims ERROR") })
+        #expect(long.wrap != nil && long.frame.maxX <= c[1] + 0.5)
+        #expect(laid.grid.size.height > free.grid.size.height)
+        // No word breaks inside: a column is never narrower than its longest word (code with its padding included).
+        let code = try #require(laid.pieces.first { $0.text.string.contains("1a2b3c4") })
+        let codeWord = TextLayout.longestWord(code.text)
+        #expect(c[3] - c[2] - 2 * ChatMetrics.tableCellPadH >= codeWord - 0.5)
+        // A table that fits is laid out as before.
+        let small = try #require(MarkdownRenderer.render("| a | b |\n|---|---|\n| 1 | 2 |", style: style).blocks.compactMap { block -> MarkdownTable? in
+            if case .table(let t) = block { return t } else { return nil }
+        }.first)
+        let smallLaid = TextLayout.tableGrid(small, style: style, keep: false, fit: fit)
+        #expect(smallLaid.grid == TextLayout.tableGrid(small, style: style, keep: false).grid)
+        #expect(smallLaid.pieces.allSatisfy { $0.wrap == nil })
+    }
+
+    /// [tables] Owner 2026-12-07 ("I like how it was more, it just needs to be better"): code in a cell at the cell's
+    /// size, and figures of one width so a column of numbers lines up.
+    @Test func cellsKeepTheirSizeAndFiguresLineUp() throws {
+        let style = ChatStyle.make(category: .large)
+        let markdown = "| Item | Cost |\n|---|---:|\n| `export.csv` dates | $1.11 |\n| plain | $8.88 |"
+        let table = try #require(MarkdownRenderer.render(markdown, style: style).blocks.compactMap { block -> MarkdownTable? in
+            if case .table(let t) = block { return t } else { return nil }
+        }.first)
+        let codeFont = try #require(table.rows[0][0].attribute(.font, at: 1, effectiveRange: nil) as? UIFont)
+        #expect(codeFont.pointSize < style.table.pointSize, "code no bigger than the cell's words")
+        #expect(table.rows[0][1].size().width == table.rows[1][1].size().width, "1s and 8s take the same room")
+    }
 }
 
 @Suite("Table page", .serialized)

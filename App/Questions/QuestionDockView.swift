@@ -85,11 +85,20 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
     /// [questions] A question that went unanswered, answered from its card: Skip reads Cancel (it only closes the dock)
     /// and Send puts the answers in the chat as a message.
     let later: Bool
+    /// [questions] A later dock the bot stopped waiting on: the step line says so in place of "2 of 3" (the bars keep
+    /// the place), so Send's message is no surprise.
+    let note: String?
 
-    init(prompt: ClarifyPrompt, draft: ClarifyDraft, later: Bool = false) {
+    /// "otto stopped waiting · your answers will be sent as a message"
+    static func stoppedWaitingNote(_ who: String) -> String {
+        "\(who) stopped waiting · your answers will be sent as a message"
+    }
+
+    init(prompt: ClarifyPrompt, draft: ClarifyDraft, later: Bool = false, note: String? = nil) {
         self.prompt = prompt
         self.draft = draft
         self.later = later
+        self.note = note
         super.init(frame: .zero)
         build()
         showPage(draft.page, focus: false)
@@ -207,7 +216,7 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
         card.contentView.addSubview(head)
 
         pagesScroll.translatesAutoresizingMaskIntoConstraints = false
-        pagesScroll.showsVerticalScrollIndicator = true
+        pagesScroll.showsVerticalScrollIndicator = false
         pagesScroll.alwaysBounceVertical = false
         pagesScroll.keyboardDismissMode = .none
         pagesScroll.onResize = { [weak self] in self?.keepFieldInView() }
@@ -343,7 +352,9 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
             if !(card.effect is UIGlassEffect) { card.effect = UIGlassEffect(style: .regular) }
             card.backgroundColor = nil
         }
-        layer.shadowOpacity = desktop ? 0.16 : 0
+        // [refine 2026-12-08] No upward shadow on the Mac: the transcript is clipped above the dock there, so nothing
+        // lies under the panel for a shadow to lift it off, and the hairline already outlines it. The iPhone keeps it.
+        layer.shadowOpacity = desktop && !DeviceWord.isMac ? 0.16 : 0
         hairline.isHidden = !desktop
         textCard.isHidden = desktop
         textCard.backgroundColor = DockFill.textCard(traitCollection, solid: Self.wantsSolidTextCard)
@@ -625,6 +636,11 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
         // The bars say "question"; the words are the place. VoiceOver and the tests still hear "Question 2 of 3".
         stepLabel.text = count > 1 ? (stepBars.shows ? "\(draft.page + 1) of \(count)" : "Question \(draft.page + 1) of \(count)") : "Question"
         stepLabel.accessibilityLabel = count > 1 ? "Question \(draft.page + 1) of \(count)" : "Question"
+        if let note {
+            // The bars keep the place beside the note; with too many questions for bars the words keep it.
+            stepLabel.text = count > 1 && !stepBars.shows ? "Question \(draft.page + 1) of \(count) · \(note)" : note
+            stepLabel.accessibilityLabel = count > 1 ? "\(note). Question \(draft.page + 1) of \(count)" : note
+        }
         stepBars.current = draft.page
         updateFoot()
         backButton.isHidden = draft.page == 0
@@ -635,8 +651,8 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
         minimizeButton.isEnabled = sending == .none
         pages.forEach { $0.isLocked = sending != .none }
         var c = UIButton.Configuration.filled()
-        c.baseBackgroundColor = ChatPalette.tint
-        c.baseForegroundColor = ChatPalette.onTint   // [paper-ink]
+        c.baseBackgroundColor = ChatPalette.tintFill
+        c.baseForegroundColor = ChatPalette.onTintFill   // [paper-ink]
         c.cornerStyle = .capsule
         c.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: dp(24), bottom: 0, trailing: dp(24))
         c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
@@ -654,8 +670,8 @@ final class QuestionDockView: UIView, KeepsKeyboardOnTap {
         // [glass-phone] On glass a disabled Send keeps an opaque fill (the system's disabled fill is see-through).
         primaryButton.configurationUpdateHandler = Theme.isDesktop ? nil : { button in
             guard var c = button.configuration else { return }
-            c.background.backgroundColor = button.isEnabled ? ChatPalette.tint : DockFill.answers
-            c.baseForegroundColor = button.isEnabled ? ChatPalette.onTint : ChatPalette.label3
+            c.background.backgroundColor = button.isEnabled ? ChatPalette.tintFill : DockFill.answers
+            c.baseForegroundColor = button.isEnabled ? ChatPalette.onTintFill : ChatPalette.label3
             button.configuration = c
         }
         for (i, page) in pages.enumerated() { page.returnKey = i == count - 1 ? .send : .next }

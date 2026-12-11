@@ -805,7 +805,7 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
             } else if !live {
                 let stalled = session?.link == .stalled
                 emptyState = EmptyState(true, false, stalled ? "\(name)’s Browser Isn’t Responding" : "",
-                              stalled ? "It may be busy or restarting. Hermes HQ keeps trying." : (session?.link == .reconnecting ? "Reconnecting…" : "Connecting…"), nil)
+                              stalled ? "It may be busy or restarting. HQ keeps trying." : (session?.link == .reconnecting ? "Reconnecting…" : "Connecting…"), nil)
             }
         }
         showingLast = last
@@ -1042,13 +1042,18 @@ final class BrowserViewerController: UIViewController, BrowserStageHost, UITextF
     }
 
     private func tabsMenu(_ state: BrowserViewState) -> UIMenu {
-        let follow = UIAction(title: "Follow \(name)", subtitle: "Shows the tab it’s using",
+        let follow = UIAction(title: "Follow \(name)",
                               image: UIImage(systemName: "arrow.triangle.turn.up.right.circle"),
                               state: state.follow ? .on : .off) { [weak self] _ in self?.session?.follow() }
+        follow.accessibilityHint = "Shows the tab it’s using"
         let tabs = state.tabs.map { tab in
             let host = BrowserAddress(tab.url).host
-            return UIAction(title: tab.title.isEmpty ? (host.isEmpty ? "New Tab" : host) : tab.title, subtitle: host,
-                            state: !state.follow && tab.id == state.tab ? .on : .off) { [weak self] _ in self?.session?.showTab(tab.id) }
+            let raw = tab.title.isEmpty ? (host.isEmpty ? "New Tab" : host) : tab.title
+            let title = raw.count > 34 ? String(raw.prefix(33)) + "…" : raw
+            let action = UIAction(title: title,
+                                  state: !state.follow && tab.id == state.tab ? .on : .off) { [weak self] _ in self?.session?.showTab(tab.id) }
+            if !host.isEmpty { action.accessibilityHint = host }
+            return action
         }
         return UIMenu(children: [follow, UIMenu(options: .displayInline, children: tabs)])
     }

@@ -206,30 +206,37 @@ nonisolated enum McpCatalog {
         }
         return nil
     }
+    /// Hermes v1.0.0 removed the bundled MCP catalog (`GET /api/mcp/catalog` returns empty `entries`, `POST /api/mcp/catalog/install` returns `410 Gone`).
+    static let catalogRemovedReason = "The built-in MCP catalog was removed in Hermes v1.0.0. Add MCP servers directly using Add MCP Server."
+
+    static func isCatalogRemovedError(_ error: Error) -> Bool {
+        (error as? HTTPError)?.status == 410
+    }
 }
 
 extension CapabilitiesStore {
-    /// nil when the gateway predates the catalog route (404, or the web page instead of JSON): the page then shows no
-    /// catalog rather than an error.
+    /// nil when the gateway predates the catalog route (404, or the web page instead of JSON) or removed the bundled
+    /// catalog (Hermes v1.0.0 returns 410 or empty `entries: []`): the page then hides the catalog cleanly rather than showing an error.
     func mcpCatalog(_ profile: String) async throws -> [McpCatalogEntry]? {
         let data: Data
         do {
             data = try await client.rest("GET", "/api/mcp/catalog", query: query(profile), body: nil)
-        } catch let error as HTTPError where error.status == 404 && (error.body ?? "").contains("Not Found") {
+        } catch let error as HTTPError where (error.status == 404 && (error.body ?? "").contains("Not Found")) || error.status == 410 {
             return nil
         }
         return await Self.decodeCatalog(data)
     }
 
-    /// [perf] Parsed and mapped off the main thread.
+    /// [perf] Parsed and mapped off the main thread. Empty `entries` on Hermes v1.0.0 treats the gateway catalog as removed (`nil`).
     @concurrent nonisolated static func decodeCatalog(_ data: Data) async -> [McpCatalogEntry]? {
         guard let value = try? JSONValue.parseFast(data), value["entries"] != nil else { return nil }
-        return McpCatalog.entries(value)
+        let entries = McpCatalog.entries(value)
+        return entries.isEmpty ? nil : entries
     }
 
     /// Installs one entry with the keys it declares; an entry built from a git repository runs as a background action
     /// polled until it ends. Built-in entries (such as Shop Pay) fall back to `mcp.servers.add` when the gateway's own
-    /// catalog doesn't host them yet. Returns when the server is in the bot's config.
+    /// catalog doesn't host them yet or was removed (HTTP 410). Returns when the server is in the bot's config.
     func installCatalog(_ name: String, env: [String: String], profile: String, builtIn: Bool = false) async throws {
         if readOnlyGateway { throw BotWriteError(title: "Couldn’t Install", reason: BotWriteError.readOnlyReason) }
         if builtIn, let config = McpCatalog.builtInConfig(for: name) {
@@ -241,11 +248,16 @@ extension CapabilitiesStore {
         let rawStarted: Data
         do {
             rawStarted = try await client.rest("POST", "/api/mcp/catalog/install", query: query(profile), body: try? body.encoded())
-        } catch let error as HTTPError where error.status == 404 {
-            guard let config = McpCatalog.builtInConfig(for: name) else { throw error }
-            try await mcpAdd(name, config: config, bearer: nil, profile: profile)
-            await reloadMcp()
-            return
+        } catch let error as HTTPError where error.status == 404 || error.status == 410 {
+            if let config = McpCatalog.builtInConfig(for: name) {
+                try await mcpAdd(name, config: config, bearer: nil, profile: profile)
+                await reloadMcp()
+                return
+            }
+            if error.status == 410 {
+                throw BotWriteError(title: "Catalog Removed", reason: McpCatalog.catalogRemovedReason)
+            }
+            throw error
         }
         let started = try json(rawStarted)
         guard started["background"]?.bool == true, let action = RosterText.trimmed(started["action"]) else {

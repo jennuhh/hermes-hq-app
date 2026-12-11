@@ -1,6 +1,9 @@
 // desktoplook: DEBUG launch hooks for UI tests and the screenshot tour (spec 3x-desktoplook §11.3). They write the
 // stored theme state before the first frame, exactly as the Theme page would.
 //
+// - `-HQDebugThemeSide openclaw|hermes`   [openclaw-themes] that side's themes and look names whatever the account
+//                                   (screenshots without an OpenClaw gateway); comes before -HQDebugSkin, so an `oc-` id
+//                                   is picked on OpenClaw's side
 // - `-HQDebugSkin <id>`             the skin (as if picked)
 // - `-HQDebugDesktopLook YES|NO`    Desktop Look
 // - `-HQDebugHighContrast YES|NO`   High Contrast
@@ -24,6 +27,7 @@
 // - `-HQDebugAppBackground <path | id>` the same for Theme › App Background (`none` for either: as never chosen)
 // - `-HQDebugChatBackgroundDim <percent>`, `-HQDebugChatBackgroundBlur YES|NO`  its Dim and Blur (and `…AppBackground…`)
 // - `-HQDebugChatBackgroundSame YES|NO` Chat Background's Use App Background
+// - `-HQDebugChatBackgroundLines YES|NO` [openclaw-chat] the OpenClaw Look's contour lines behind chats (on until set)
 // - `-HQDebugAppBackgroundCards YES|NO` [backdrop-cards] App Background's Soft Cards
 // - `-HQDebugFlipCardsAt <seconds>`  [backdrop-cards] Soft Cards flips that long after launch (live relayout)
 // - `-HQDebugAppBackgroundCardStyle solid|glass|tinted` [soft-card-style] Soft Cards › Style
@@ -55,13 +59,27 @@
 import UIKit
 
 enum ThemeDebugHooks {
+    /// [openclaw-themes] `-HQDebugThemeSide`: the side `Theme.follow` keeps whatever the account.
+    static var forcedSide: ThemeSide? {
+        switch UserDefaults.standard.string(forKey: "HQDebugThemeSide")?.lowercased() {
+        case "openclaw": .openClaw
+        case "hermes": .hermes
+        default: nil
+        }
+    }
+
     static func applyBeforeLaunch() {
         let defaults = UserDefaults.standard
         let store = ThemeStore()
         // Hosting the unit tests: they start from the standard look whatever a UI test left stored on this simulator
         // (repair round 1: a stored Midnight made settledCodeIsHighlightedWithTheGitHubColours read Midnight's ink).
         let hostsUnitTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        if hostsUnitTests || defaults.bool(forKey: "HQDebugResetTheme") || defaults.bool(forKey: "HQDebugResetAccounts") { store.reset() }
+        if hostsUnitTests || defaults.bool(forKey: "HQDebugResetTheme") || defaults.bool(forKey: "HQDebugResetAccounts") {
+            store.reset()
+            store.setSide(.hermes)   // [openclaw-themes] Reset keeps the side (it follows the account); these start on Hermes
+            defaults.removeObject(forKey: AppearanceSetting.key)
+        }
+        if let side = forcedSide { store.setSide(side) }
         if let skin = defaults.string(forKey: "HQDebugSkin"), !skin.isEmpty { store.pick(skin: skin) }
         if defaults.object(forKey: "HQDebugDesktopLook") != nil { store.setDesktopLook(defaults.bool(forKey: "HQDebugDesktopLook")) }
         if defaults.object(forKey: "HQDebugHighContrast") != nil { store.setHighContrast(defaults.bool(forKey: "HQDebugHighContrast")) }
@@ -72,6 +90,8 @@ enum ThemeDebugHooks {
         if defaults.object(forKey: "HQDebugDesktopRadius") != nil { store.setDesktopRadius(defaults.integer(forKey: "HQDebugDesktopRadius")) }
         if defaults.object(forKey: "HQDebugDesktopCorners") != nil { store.setBubbleCorners(defaults.integer(forKey: "HQDebugDesktopCorners"), desktop: true) }
         if let composer = defaults.string(forKey: "HQDebugDesktopComposer").flatMap(DesktopComposer.init(rawValue:)) { store.setDesktopComposer(composer) }
+        if hostsUnitTests { defaults.removeObject(forKey: ComposerStyle.key); ComposerStyle.debugOverride = nil }
+        if let style = defaults.string(forKey: "HQDebugComposerStyle").flatMap(ComposerStyle.init(rawValue:)) { ComposerStyle.debugOverride = style }
         if defaults.object(forKey: "HQDebugGlassBubbles") != nil { store.setGlassBubbles(defaults.bool(forKey: "HQDebugGlassBubbles")) }
         if let style = defaults.string(forKey: "HQDebugBubbleStyle").flatMap(BubbleStyle.init(rawValue:)) { store.setBubbleStyle(style) }
         if let colour = defaults.string(forKey: "HQDebugMessageColour") { store.setMessageColour(MessageColour(stored: colour)) }
@@ -129,6 +149,11 @@ enum ThemeDebugHooks {
         if defaults.object(forKey: "HQDebugChatBackgroundSame") != nil {
             defaults.set(defaults.bool(forKey: "HQDebugChatBackgroundSame"), forKey: Backdrop.keys(.chats).sameAsApp)
         }
+        // [openclaw-chat] `-HQDebugChatBackgroundLines YES|NO`: the OpenClaw Look's contour lines behind chats.
+        if defaults.object(forKey: "HQDebugChatBackgroundLines") != nil {
+            let keys = Backdrop.keys(.chats)
+            if defaults.bool(forKey: "HQDebugChatBackgroundLines") { defaults.removeObject(forKey: keys.lookLines) } else { defaults.set(false, forKey: keys.lookLines) }
+        }
     }
 
     static func applyAfterLaunch(_ root: MainTabController) {
@@ -165,7 +190,7 @@ enum ThemeDebugHooks {
             let page: UIViewController = notifications ? NotificationsSettingsController(app: root.services as? AppModel)
                 : themePage(services: root.services)
             let navigation = UINavigationController(rootViewController: page)
-            let done = { UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak navigation] _ in
+            let done = { UIBarButtonItem.hqClose(.done, action: UIAction { [weak navigation] _ in
                 navigation?.dismiss(animated: true)
             }) }
             page.navigationItem.rightBarButtonItem = done()
@@ -218,6 +243,12 @@ enum ThemeDebugHooks {
                 let settings = SettingsRootController(services: tabs.services)
                 tabs.botsViewController.navigationController?.pushViewController(settings, animated: false)
                 openDeviceAccess(on: tabs.botsViewController.navigationController)
+                // Shared Chat settings, with demo-only services, for shortcut UI approval captures.
+                if UserDefaults.standard.bool(forKey: "HQDebugOpenChatSettings"), let stack = tabs.botsViewController.navigationController {
+                    settings.router.navigation = stack
+                    stack.pushViewController(ChatSettingsPage.make(model: settings.model, router: settings.router,
+                        actions: SettingsFileActions(router: settings.router), reveal: ChatSettingsRows.dictationShortcut), animated: false)
+                }
                 // [appearance-groups] `-HQDebugOpenAppearance YES`: Appearance's page over Settings (pictures), scrolled
                 // to `-HQDebugAppearanceReveal row:<id>` when given.
                 if UserDefaults.standard.bool(forKey: "HQDebugOpenAppearance"), let stack = tabs.botsViewController.navigationController {
@@ -236,7 +267,7 @@ enum ThemeDebugHooks {
                 return
             }
             let navigation = UINavigationController(rootViewController: themePage(services: nil))
-            navigation.topViewController?.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak navigation] _ in
+            navigation.topViewController?.navigationItem.rightBarButtonItem = UIBarButtonItem.hqClose(.done, action: UIAction { [weak navigation] _ in
                 navigation?.dismiss(animated: true)
             })
             root.present(navigation, animated: false)
@@ -257,7 +288,7 @@ enum ThemeDebugHooks {
     /// Mac 479 crash (2026-10-30): a skin picked on the open Theme page sent its List into a layout loop.
     private static func cycleSkins(from index: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            let all = SkinCatalog.all
+            let all = Theme.shared.state.side.skins   // [openclaw-themes] the grid's own list
             let skin = all[index % all.count]
             if UserDefaults.standard.bool(forKey: "HQDebugCycleScale") {
                 let presets = ThemeState.scalePresets

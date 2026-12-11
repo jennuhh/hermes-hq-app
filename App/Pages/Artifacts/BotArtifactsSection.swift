@@ -404,12 +404,23 @@ extension PagesTabs {
             // [tile-soft] `soft`: the kit's tiles the stand-in hands over (HQN_FIXTURE_TILES), in a dashboard's sizes.
             let kit = newest.filter { $0.sessionId == "s-tiles" }
             let soft = item == "soft" && !kit.isEmpty
-            for record in (soft ? kit : visual + newest).prefix(soft ? 6 : 4) where !pins.isPinned(record) { _ = pins.toggle(record) }
-            let sizes: [PinTileSize] = soft ? [.medium, .small, .small, .medium, .large, .small] : [.small, .small, .medium, .small]
+            // [mac-tiles] `-HQDebugTileNames weather,prices` picks the kit's tiles by file name, in that order, and
+            // `-HQDebugTileSizes s,m,t,b,l,x` their sizes (repeating); `-HQDebugTileShowNames YES` keeps names on.
+            let wanted = (UserDefaults.standard.string(forKey: "HQDebugTileNames") ?? "").split(separator: ",").map(String.init)
+            let picked = wanted.compactMap { name in kit.first { $0.label == name + ".html" || $0.label == name } }
+            let chosen = soft ? (picked.isEmpty ? Array(kit.prefix(6)) : picked) : Array((visual + newest).prefix(4))
+            // Newest pin first: pinned last to first, the tiles stand in the order asked.
+            for record in (picked.isEmpty ? chosen : chosen.reversed()) where !pins.isPinned(record) { _ = pins.toggle(record) }
+            var sizes: [PinTileSize] = soft ? [.medium, .small, .small, .medium, .large, .small] : [.small, .small, .medium, .small]
+            let letters: [Character: PinTileSize] = ["s": .small, "m": .medium, "t": .tall, "b": .banner, "l": .large, "x": .extraLarge]
+            let asked = (UserDefaults.standard.string(forKey: "HQDebugTileSizes") ?? "").split(separator: ",").compactMap { $0.first.flatMap { letters[$0] } }
+            if !asked.isEmpty { sizes = pins.pins.indices.map { asked[$0 % asked.count] } }
             for (pin, size) in zip(pins.pins, sizes) { pins.setSize(size, id: pin.id) }
-            if soft { ArtifactPins.showsNames = false }
+            if soft { ArtifactPins.showsNames = UserDefaults.standard.bool(forKey: "HQDebugTileShowNames") }
             stack.popViewController(animated: false)
         }
+        // [mac-tiles] `-HQDebugTileView cards` (or `list`): the Tiles page that way.
+        if let view = UserDefaults.standard.string(forKey: "HQDebugTileView").flatMap(PinsView.init(rawValue:)) { ArtifactPins.view = view }
         let page = makePinned()
         stack.pushViewController(page, animated: false)
     }

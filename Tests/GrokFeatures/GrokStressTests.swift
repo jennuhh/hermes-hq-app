@@ -277,8 +277,6 @@ nonisolated struct StressRNG: RandomNumberGenerator {
                     #expect(messages.allSatisfy { people.contains($0.from) && people.contains($0.to) }, "\(source.debugDescription)")
                 case .pie(_, _, let slices):
                     #expect(slices.allSatisfy { $0.value > 0 && $0.value.isFinite })
-                case .generic(_, let lines):
-                    #expect(!lines.isEmpty)
                 }
                 // Every one that parses must also measure without trouble.
                 let size = MermaidRenderer.naturalSize(for: diagram)
@@ -326,7 +324,6 @@ nonisolated struct StressRNG: RandomNumberGenerator {
             "sequenceDiagram\nA->>B: " + String(repeating: "long words ", count: 40) + "\nB-->>A: ok\nA->>A: self",
             "stateDiagram-v2\n[*] --> A\nA --> B: go\nB --> A: back\nB --> [*]",
             "pie showData title Parts\n\"One\" : 1\n\"Two\" : 999999999999999\n\"Three\" : 0.000000001",
-            "gantt\ntitle Plan\nsection One\nTask :a1, 2026-01-01, 30d",
         ]
         for source in sources {
             guard let diagram = MermaidParser.parse(source) else { Issue.record("did not parse: \(source.prefix(40))"); continue }
@@ -394,8 +391,6 @@ nonisolated struct StressRNG: RandomNumberGenerator {
             .sequence(participants: [], messages: [.init(from: "A", to: "B", text: "nobody declared", dashed: false, openArrow: false)]),
             .sequence(participants: ["A"], messages: []),
             .state(nodes: [], edges: []),
-            .generic(title: "", lines: []),
-            .generic(title: "T", lines: (0..<500).map { "line \($0) " + String(repeating: "w", count: 300) }),
         ]
         for (index, kind) in kinds.enumerated() {
             let diagram = MermaidDiagram(source: "hand-built \(index)", kind: kind)
@@ -448,7 +443,7 @@ nonisolated struct StressRNG: RandomNumberGenerator {
     /// `Int(1e300)` stops the app. A count a bot got wildly wrong is dropped, never trusted.
     @Test func wildNumbersAreDroppedNotTrusted() {
         for wild: JSONValue in [.number(1e300), .number(-1e300), .number(.infinity), .number(.nan), .number(-4), .number(10), "lots", .null, .bool(true), [1, 2]] {
-            #expect(TravelCards.flight(flight(["stops": wild]))?.stops == 0, "\(wild)")
+            #expect(TravelCards.flight(flight(["stops": wild]))?.stops == nil, "\(wild): unknown, never guessed as nonstop")
             #expect(TravelCards.hotel(hotel(["stars": wild]))?.stars == nil, "\(wild)")
             #expect(TravelCards.hotel(hotel(["reviews": wild, "rating": wild])) != nil, "\(wild)")
             let place = TravelCards.hotel(hotel(["latitude": wild, "longitude": wild]))
@@ -700,7 +695,7 @@ nonisolated struct StressRNG: RandomNumberGenerator {
                 for row in rows {
                     #expect(abs(row.bounds.height - FlightsCardLayout.rowHeight(type)) < 0.6, "row \(row.bounds.height) \(note)")
                     let texts = labels(row)
-                    let price = try #require(texts.first { $0.text == "$348.00" }, "the price is on the row \(note)")
+                    let price = try #require(texts.first { $0.text == "$348" }, "the price is on the row \(note)")
                     let box = price.convert(price.bounds, to: row)
                     #expect(box.width >= price.intrinsicContentSize.width - 0.6, "the price is whole \(box.width) \(note)")
                     #expect(row.bounds.insetBy(dx: -0.5, dy: -0.5).contains(box), "the price is inside its row \(box) \(note)")
@@ -1078,9 +1073,10 @@ nonisolated struct StressRNG: RandomNumberGenerator {
         // Its own link wins over the lookalike in another shop.
         let own = ShoppingCards.product(for: o.items[0], in: o, matching: history)
         #expect(own?.url.absoluteString == "https://example.com/p/cable" && own?.store == "Example Outfitters" && own?.why == [])
-        // No link of its own, and the only product of that name is another shop's: the store's site, not their page.
+        // No link of its own, and the only product of that name is another shop's: nothing to open (the order's site
+        // is its checkout, not this line's page).
         let none = ShoppingCards.product(for: o.items[1], in: o, matching: history)
-        #expect(none?.url.absoluteString == "https://example.com/checkout" && none?.store == "Example Outfitters")
+        #expect(none == nil)
         // The same product from the same store: its reasons, at the line's own link and price.
         let same = ShoppingCards.product(for: o.items[2], in: o, matching: history)
         #expect(same?.url.absoluteString == "https://example.com/p/trail-runner-2?color=navy")
@@ -1114,7 +1110,9 @@ nonisolated struct StressRNG: RandomNumberGenerator {
         let clock = ContinuousClock()
         var open: Set<Int> = []
         let took = clock.measure { open = ShoppingCards.openableItemIndices(in: big, matching: history) }
-        #expect(open.count == big.items.count && took < .seconds(2))
+        // [rich-cards] The checkout site is no line's page, so only lines matching a shown product open, and one
+        // products card keeps at most maxProducts.
+        #expect(open == Set(0..<min(ShoppingCards.maxProducts, big.items.count)) && took < .seconds(2))
         #expect(big.items.allSatisfy { $0.options.count <= ShoppingCards.maxOptions })
         for category in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
             for width in [240.0, 390, 1_024] {

@@ -181,8 +181,8 @@ final class PageCommentBox: UIViewController, UITextViewDelegate, UIPopoverPrese
         var look = UIButton.Configuration.filled()
         look.image = UIImage(systemName: "arrow.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(13), weight: .bold))
         look.cornerStyle = .capsule
-        look.baseBackgroundColor = ChatPalette.tint
-        look.baseForegroundColor = ChatPalette.onTint
+        look.baseBackgroundColor = ChatPalette.tintFill
+        look.baseForegroundColor = ChatPalette.onTintFill
         look.contentInsets = .zero
         sendButton.configuration = look
         sendButton.isEnabled = false

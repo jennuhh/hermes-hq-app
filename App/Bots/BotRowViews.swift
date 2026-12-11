@@ -22,6 +22,9 @@ struct BotAvatar: View {
         // [working-ring] The working state only: the ring's own gate reads Working Ring, so it follows the switch live.
         let arc = faceArc && BotList.showsArc(bot, ring: true)
         HeadImage(raw: bot.head, profile: bot.id, size: size, working: bot.isWorking, moods: true)
+            // [mac-polish-1209] On the Mac the badge's ring is cut out of the face, so the row behind (chosen, hovered,
+            // the panel) shows through; a ring painted in one fixed colour read as a sticker on a chosen row.
+            .modifier(BadgeCutout(spot: DeviceWord.isMac ? badgeSpot : nil))
             .workingArc(arc, shape: arc ? WorkingArc.faceShape(raw: bot.head, profile: bot.id, size: size) : .circle,
                         lineWidth: WorkingArc.faceLine, outset: WorkingArc.faceOutset)
             .overlay(alignment: .bottomTrailing) {
@@ -34,7 +37,9 @@ struct BotAvatar: View {
                 } else if status == .waking {
                     ProgressView().controlSize(.small)
                         .frame(width: Self.badgeSize(size), height: Self.badgeSize(size))
-                        .background(Circle().fill(ring ?? Color.hqPage).padding(-dp(2)))
+                        // [mac-polish-1209] On the Mac the ring is cut out of the face (`BadgeCutout`), not painted:
+                        // this read the outer `ring`, so the spinner kept a page-coloured disc on a chosen row.
+                        .background(Circle().fill(DeviceWord.isMac ? Color.clear : (ring ?? Color.hqPage)).padding(-dp(2)))
                         .offset(x: dp(2), y: 2)
                         .accessibilityHidden(true)
                 } else if status == .needsInput {
@@ -51,6 +56,21 @@ struct BotAvatar: View {
                     }
                 }
             }
+            .environment(\.hqBadgeRing, DeviceWord.isMac ? Color.clear : ring)   // [mac-polish-1209] cut out, not painted
+    }
+
+    /// [mac-polish-1209] Where the overlay's badge sits (as the branches above choose it), for `BadgeCutout`.
+    private var badgeSpot: BadgeSpot? {
+        let status = tile ? BotList.rowStatus(bot) : .idle
+        if status == .attention && !BotList.tileShowsWorkingOverProblem(bot, status: status, ringOn: ringOn) {
+            return BadgeSpot(side: Self.badgeSize(size), x: dp(2), y: 2)
+        }
+        if status == .waking { return BadgeSpot(side: Self.badgeSize(size), x: dp(2), y: 2) }
+        if status == .needsInput { return BadgeSpot(side: Self.presenceSize(size) + 2, x: 1, y: 1) }
+        switch BotList.rowBadge(bot) {
+        case .working, .computer: return BadgeSpot(side: Self.badgeSize(size), x: dp(2), y: 2)
+        case nil: return presence && bot.unread ? BadgeSpot(side: Self.presenceSize(size), x: 1, y: 1) : nil
+        }
     }
 
     /// `clamp(14, 0.36 × head, 22)`: 20 pt on a 56 pt head.
@@ -101,12 +121,12 @@ struct WorkingBadge: View {
         // UIViewRepresentable exports a zero firstTextBaseline, which pushes trailing HStacks down inside baseline-
         // aligned rows such as SessionTitleLine.
         Circle()
-            .fill(Color.hqTint)
+            .fill(Color.hqTintFill)
             .frame(width: height, height: height)
             .overlay {
                 if HQMotion.reduced {
                     HStack(spacing: gap) {
-                        ForEach(0..<3, id: \.self) { _ in Circle().fill(Color.hqOnTint).frame(width: dot, height: dot) }
+                        ForEach(0..<3, id: \.self) { _ in Circle().fill(Color.hqOnTintFill).frame(width: dot, height: dot) }
                     }
                 } else {
                     WorkingBadgeDotsView(dot: dot, gap: gap)
@@ -176,7 +196,7 @@ private struct WorkingBadgeDotsView: UIViewRepresentable {
         }
 
         private func applyColor() {
-            let color = HQPalette.onTint.resolvedColor(with: traitCollection).cgColor
+            let color = HQPalette.onTintFill.resolvedColor(with: traitCollection).cgColor
             for d in dotLayers { d.backgroundColor = color }
         }
 
@@ -247,11 +267,42 @@ struct ComputerBadge: View {
     var body: some View {
         Image(systemName: "display")
             .font(Font.hqSystem(size: height * 0.5, weight: .bold))
-            .foregroundStyle(Color.hqOnTint)   // [paper-ink] the tint's own ink: white on blue, dark on Paper's ivory
+            .foregroundStyle(Color.hqOnTintFill)   // [paper-ink] the tint's own ink: white on blue, dark on Paper's ivory
             .frame(width: height, height: height)
-            .background(Circle().fill(Color.hqTint))
+            .background(Circle().fill(Color.hqTintFill))
             .background(Circle().fill(ring ?? Color.hqPage).padding(-dp(2)))
             .accessibilityHidden(true)
+    }
+}
+
+/// [mac-polish-1209] A face badge's circle: its side and its offset from the face's bottom-trailing corner.
+struct BadgeSpot: Equatable {
+    var side: CGFloat
+    var x: CGFloat
+    var y: CGFloat
+}
+
+/// [mac-polish-1209] Cuts a badge's ring out of the face under it (a reverse mask), so whatever is behind the face
+/// shows round the badge: the badges' own rings were painted in one fixed colour and read as stickers on a chosen or
+/// hovered Mac row. The ring is a whole point wide. No spot: the face as it is.
+struct BadgeCutout: ViewModifier {
+    var spot: BadgeSpot?
+    func body(content: Content) -> some View {
+        if let spot {
+            let ring = MacIdiom.pt(2)
+            content.mask {
+                Rectangle()
+                    .overlay(alignment: .bottomTrailing) {
+                        Circle()
+                            .frame(width: spot.side + 2 * ring, height: spot.side + 2 * ring)
+                            .offset(x: spot.x + ring, y: spot.y + ring)
+                            .blendMode(.destinationOut)
+                    }
+                    .compositingGroup()
+            }
+        } else {
+            content
+        }
     }
 }
 
@@ -320,6 +371,9 @@ struct BotRowView: View {
     private var glyph: CGFloat { DeviceWord.isMac ? MacGlyph.accessorySize : rawGlyph }
 
     private var large: Bool { typeSize.isAccessibilitySize }
+    /// [mac-polish-1209] The name's weight. On the Mac a resting row is regular and an unread or working one medium
+    /// (every row was semibold, so nothing stood out); the iPhone keeps semibold.
+    private var nameWeight: Font.Weight { DeviceWord.isMac ? (bot.unread || bot.isWorking ? .medium : .regular) : .semibold }
     /// The live mute, so VoiceOver reads a timed one's end ("Muted until 6:30 PM").
     private var muteForVoiceOver: BotMute? { muted ? BotMuteCenter.shared.mute(of: bot.id) : nil }
 
@@ -338,7 +392,7 @@ struct BotRowView: View {
                     HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
                         HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                             Text(bot.name)
-                                .font(Font.hq(DesktopRows.titleStyle).weight(.semibold))
+                                .font(Font.hq(DesktopRows.titleStyle, weight: nameWeight))
                                 .foregroundStyle(Color.hqLabel)
                                 .lineLimit(1)
                             if bot.hidden {
@@ -355,7 +409,7 @@ struct BotRowView: View {
                     }
                     let line = BotList.secondLine(bot)
                     HStack(alignment: .center, spacing: dp(6)) {
-                        previewText(line)
+                        previewText(line, in: DesktopRows.previewStyle)
                             .font(Font.hq(DesktopRows.previewStyle))
                             .foregroundStyle(line.tone == .tint ? Color.hqTintText : line.tone == .attention ? Color.hqOrange : Color.hqLabel2)
                             .lineLimit(bot.step != nil && BotList.rowStatus(bot) == .working ? 1 : DesktopRows.previewLines)
@@ -417,10 +471,9 @@ struct BotRowView: View {
         HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
             HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
                 Text(bot.name)
-                    .font(Font.hq(Density.compact ? .callout : .body).weight(.semibold))
+                    .font(Font.hq(Density.compact ? .callout : .body, weight: nameWeight))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(large ? nil : 1)
-                    .hqTrailingFadeMask(enabled: DeviceWord.isMac && !large)
                 if bot.hidden {
                     Image(systemName: "eye.slash")
                         .font(Font.hqSystem(size: min(glyph, 26)))
@@ -442,12 +495,13 @@ struct BotRowView: View {
     }
 
     /// The preview with its lead ("Draft:", "From Inbox:") in the label colour (spec 02 §6.4 item 4; verify round 3).
-    private func previewText(_ line: (text: String, tone: BotList.Tone)) -> Text {
+    /// `style`: the style the line is set in (its lead is that font at a weight, `Text.hqWeight`).
+    private func previewText(_ line: (text: String, tone: BotList.Tone), in style: Font.TextStyle) -> Text {
         guard line.tone == .secondary, !bot.waking, let prefix = bot.previewPrefix, line.text.hasPrefix(prefix + " ") else { return Text(line.text) }
         let rest = String(line.text.dropFirst(prefix.count))
         // [botslist] "Not Delivered:" is red and semibold, as the Sessions row draws it (parity §3 L189).
         if prefix == RosterPreview.notDeliveredPrefix {
-            return Text("\(Text(prefix).fontWeight(.semibold).foregroundStyle(Color.hqRed))\(rest)")
+            return Text("\(Text(prefix).hqWeight(.semibold, in: style).foregroundStyle(Color.hqRed))\(rest)")
         }
         return Text("\(Text(prefix).foregroundStyle(Color.hqLabel))\(rest)")
     }
@@ -459,13 +513,12 @@ struct BotRowView: View {
             if BotList.rowStatus(bot) == .waking {
                 ProgressView().controlSize(.mini).frame(height: previewLine).accessibilityHidden(true)
             }
-            previewText(line)
+            previewText(line, in: Density.compact ? .footnote : .subheadline)
                 .font(Font.hq(Density.compact ? .footnote : .subheadline))
                 .foregroundStyle(line.tone == .tint ? Color.hqTint : line.tone == .attention ? Color.hqOrange : Color.hqLabel2)
                 // [mac] Stress test 2026-10-28: one line in both looks. [toolnow] A step's line too: the row keeps its
                 // height as the steps change.
                 .lineLimit(large ? 3 : DeviceWord.isMac || Density.compact || (bot.step != nil && BotList.rowStatus(bot) == .working) ? 1 : 2)
-                .hqTrailingFadeMask(enabled: DeviceWord.isMac && !large)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if !large { marks(topPadded: true) }
         }
@@ -505,34 +558,37 @@ struct PinnedTileView: View {
     /// [a11y] Move Earlier / Move Later: the tile drag's path for VoiceOver and Switch Control.
     var moves: [BotAccessibilityAction] = []
     /// [compact] 60 pt (was 72): the pinned row was the tallest thing on the Bots tab (owner 2026-10-17: too big).
-    static var face: CGFloat { Density.ios(60, 44) }
+    /// On Mac, compact 42 pt heads keep 4 pinned bots cleanly aligned in a single horizontal strip.
+    static var face: CGFloat { DeviceWord.isMac ? HQFont.scaled(42) : Density.ios(60, 44) }
     static let gap: CGFloat = MacIdiom.pt(6)
 
     var body: some View {
-        VStack(spacing: Theme.isDesktop ? dp(8) : Self.gap) {
+        let faceSide = DeviceWord.isMac ? Self.face : (Theme.isDesktop ? HQFont.scaled(48) : Self.face)
+        VStack(spacing: DeviceWord.isMac ? dp(4) : (Theme.isDesktop ? dp(8) : Self.gap)) {
             // Unread shows once, as the circle beside the name: the face's corner dot made it two (owner, 2026-10-28).
-            BotAvatar(bot: bot, size: Theme.isDesktop ? HQFont.scaled(48) : Self.face, tile: true, faceArc: true, presence: false)
+            BotAvatar(bot: bot, size: faceSide, tile: true, faceArc: true, presence: false)
                 .modifier(TileHalo(press: press, shape: WorkingArc.faceShape(raw: bot.head, profile: bot.id,
-                                                       size: Theme.isDesktop ? HQFont.scaled(48) : Self.face)))
-            HStack(alignment: .top, spacing: dp(4)) {
+                                                       size: faceSide)))
+            HStack(alignment: .center, spacing: dp(4)) {
                 Text(bot.name)
-                    .font(Font.hq(.footnote).weight(.medium))
+                    .font(Font.hq(DeviceWord.isMac ? .caption : .footnote, weight: .medium))
                     .foregroundStyle(Color.hqLabel)
                     .multilineTextAlignment(.center)
-                    .lineLimit(2)
+                    .lineLimit(DeviceWord.isMac ? 1 : 2)
+                    .minimumScaleFactor(DeviceWord.isMac ? 0.82 : 1)
                 if muted {
                     Image(systemName: "bell.slash.fill")
                         .font(Font.hq(.caption2))
                         .foregroundStyle(Color.hqLabel2)
-                        .padding(.top, dp(2))
                         .accessibilityHidden(true)
                 }
                 if BotList.showsUnread(bot) {
-                    Circle().fill(muted ? Color.hqLabel3 : Color.hqTint).frame(width: dp(10), height: dp(10)).padding(.top, dp(4))
+                    Circle().fill(muted ? Color.hqLabel3 : Color.hqTint).frame(width: DeviceWord.isMac ? dp(6) : dp(10), height: DeviceWord.isMac ? dp(6) : dp(10))
                 }
             }
         }
-        .padding(dp(4))
+        .padding(.vertical, dp(4))
+        .padding(.horizontal, DeviceWord.isMac ? dp(1) : dp(4))
         .frame(maxWidth: .infinity, alignment: .top)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
@@ -674,7 +730,8 @@ struct BotSectionHeaderView: View {
         HStack(spacing: dp(8)) {
             HQSectionTitle(title)   // [design-study step 2] the one section header's words
             Spacer(minLength: 0)
-            trailing(font: Font.hqSystem(size: HQFont.legibleLiteral(DesktopRows.labelSize * HQFont.dynamicRatio(nil))))
+            trailing(font: Font.hqSystem(size: HQFont.legibleLiteral(DesktopRows.labelSize * HQFont.dynamicRatio(nil))),
+                     chevron: Font.hqSystem(size: HQFont.legibleLiteral(DesktopRows.labelSize * HQFont.dynamicRatio(nil)), weight: .semibold))
         }
         .padding(.horizontal, DesktopRows.gutter)
         .frame(minHeight: dp(36))
@@ -690,7 +747,7 @@ struct BotSectionHeaderView: View {
         HStack(spacing: dp(8)) {
             HQSectionTitle(title)   // [design-study step 2] the one section header's words
             Spacer(minLength: 0)
-            trailing(font: Font.hq(.subheadline))
+            trailing(font: Font.hq(.subheadline), chevron: Font.hq(.subheadline, weight: .semibold))
         }
         .padding(.leading, ListGutter.side)
         .padding(.trailing, ListGutter.side)
@@ -705,7 +762,8 @@ struct BotSectionHeaderView: View {
 
     /// [botscaret] "4 ›" while folded, "⌄" while open: one chevron that turns, the count fading in beside it.
     /// On Mac, open section chevrons stay quiet at rest (`opacity: 0`) and fade in on hover (Sand progressive disclosure).
-    private func trailing(font: Font) -> some View {
+    /// `chevron`: `font` at semibold, made at that weight ([portal] one chained on would not move Mona Sans's axis).
+    private func trailing(font: Font, chevron: Font) -> some View {
         let restOpacity: Double = (DeviceWord.isMac && !collapsed && !headerHovered) ? 0 : Self.softOpacity
         return HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
             if collapsed {
@@ -716,7 +774,7 @@ struct BotSectionHeaderView: View {
                     .transition(.opacity)
             }
             Image(systemName: "chevron.right")
-                .font(font.weight(.semibold))
+                .font(chevron)
                 .imageScale(.small)
                 .rotationEffect(.degrees(collapsed ? 0 : 90))
         }
@@ -725,24 +783,6 @@ struct BotSectionHeaderView: View {
         .animation(HQMotion.sandEase(HQMotion.micro, fades: true), value: headerHovered)
         .animation(HQMotion.sandEase(HQMotion.fade, fades: true), value: collapsed)
         .accessibilityHidden(true)
-    }
-}
-
-extension View {
-    /// Sand soft horizontal dissolve mask: overflowing single-line titles/previews fade smoothly at the trailing edge
-    /// instead of abruptly cutting off with a hard ellipsis.
-    @ViewBuilder func hqTrailingFadeMask(width: CGFloat = 18, enabled: Bool) -> some View {
-        if enabled {
-            self.mask {
-                HStack(spacing: 0) {
-                    Color.black
-                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                        .frame(width: width)
-                }
-            }
-        } else {
-            self
-        }
     }
 }
 

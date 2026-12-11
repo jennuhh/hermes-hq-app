@@ -97,7 +97,13 @@ extension LiveChatSession {
         startRefresh(force: false)
         await refreshTask?.value
         guard checkServerRunning, observing, !turn.busy, let sid = readSessionId else { return false }
-        var params: [String: JSONValue] = ["session_id": .string(sid), "omit_messages": true]
+        var params: [String: JSONValue] = [
+            "session_id": .string(sid),
+            "cols": .number(96),
+            "source": .string("desktop"),
+            "defer_history": true,
+            "omit_messages": true,
+        ]
         if let profile = profileParam { params["profile"] = .string(profile) }
         guard let resumed = try? await client.call("session.resume", .object(params), timeout: .seconds(10)) else { return false }
         if resumed["running"]?.bool == true { return false }

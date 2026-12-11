@@ -12,7 +12,6 @@ import UIKit
     private var shelfHeight: NSLayoutConstraint?
     /// The shelf's foot over what it sits on (`shelfGap`).
     private var shelfBottom: NSLayoutConstraint?
-    private var jumpBottom: NSLayoutConstraint?
     private weak var queueCard: UIView?
     /// What the shelf sits on (its top is the shelf's bottom + the gap).
     private weak var shelfBase: UIView?
@@ -46,11 +45,13 @@ import UIKit
     private weak var helperStatusSheet: HelperStatusSheetViewController?
     private var helperRequestID: String?
     private var helperSheetSelected: String?
+    /// Inline `"<anchorId>|helpers"` row IDs on the latest turn that cover a live or failed helper; checked on scroll
+    /// in O(visibleCells) so a scrolled-off helper line surfaces in the Activity pill without rebuilding the plan.
+    private var trackedHelperAnchorRowIDs: Set<String> = []
+    private var lastVisibleHelperAnchors: Set<String> = []
     /// A done goal or a finished Previous tasks list you hid from the shelf (memory only, while the app runs; no
     /// gateway call). Keyed by the bot, the goal's title and start, or the list's items.
     private static var hiddenPieces: Set<String> = []
-    /// The jump button's width now: the round arrow, or the wider "Approval needed" capsule (L422).
-    private var jumpWidth: CGFloat = ChatMetrics.jumpSize
     private lazy var subagentsBody = SubagentsBody()
     private lazy var tasksBody = TasksBody()
     private lazy var previousBody = TasksBody()
@@ -177,11 +178,10 @@ import UIKit
 
     /// `shelfBase`: the view the shelf sits on (integration: the voice memo notice, itself on the queue card; its top is
     /// the queue card's while collapsed). Nil = the queue card.
-    func install(queueCard: UIView, jumpBottom: NSLayoutConstraint, statusAnchor: NSLayoutYAxisAnchor, shelfBase: UIView? = nil) {
+    func install(queueCard: UIView, statusAnchor: NSLayoutYAxisAnchor, shelfBase: UIView? = nil) {
         guard !installed, let chat else { return }
         installed = true
         self.queueCard = queueCard
-        self.jumpBottom = jumpBottom
         self.shelfBase = shelfBase ?? queueCard
         let view = chat.view!
         ActivityCells.register(in: chat.tableView)
@@ -552,6 +552,21 @@ import UIKit
         refreshStepsSheet()
         openStepDetail?.refresh()
         refreshHelperStatusSheet()
+        if let a = provider?.activity,
+           a.hasLiveSubagents || !a.unreadHelperFailures.isEmpty || !unreadHelperFailures.isEmpty {
+            updateShelf(animated: true)
+        }
+    }
+
+    /// Re-evaluates whether a latest-turn helper's inline row scrolled out of sight so the Activity pill surfaces it.
+    func viewportChanged() {
+        guard installed, !shelfChanging, !trackedHelperAnchorRowIDs.isEmpty,
+              let chat, chat.view.window != nil else { return }
+        let visible = Set(chat.tableView.visibleCells.compactMap { ($0 as? ChatBaseCell)?.rowId })
+        guard !visible.isEmpty else { return }
+        let shown = trackedHelperAnchorRowIDs.intersection(visible)
+        guard shown != lastVisibleHelperAnchors else { return }
+        updateShelf(animated: true)
     }
 
     private func activityChanged() {
@@ -803,6 +818,7 @@ import UIKit
                 }
             }
         }
+        viewportChanged()
         return slid
     }
 
@@ -1064,7 +1080,28 @@ import UIKit
         let a = p.activity
         rememberHelpers(a)
         let hasHelpers = !a.subagents.isEmpty || !a.liveSubagents.isEmpty || !a.unreadHelperFailures.isEmpty || !unreadHelperFailures.isEmpty
-        let coveredHelpers: Set<String> = hasHelpers ? HelperStatusRows.Plan(chat.input()).coveredLiveIDs : []
+        var coveredHelpers: Set<String> = []
+        if hasHelpers {
+            let input = chat.input()
+            let plan = HelperStatusRows.Plan(input)
+            trackedHelperAnchorRowIDs = plan.latestHelperAnchorRowIDs(messages: input.messages)
+            let visible: Set<String>?
+            if chat.view.window != nil {
+                let ids = Set(chat.tableView.visibleCells.compactMap { ($0 as? ChatBaseCell)?.rowId })
+                visible = ids.isEmpty ? nil : ids
+            } else {
+                visible = nil
+            }
+            lastVisibleHelperAnchors = visible.map { trackedHelperAnchorRowIDs.intersection($0) } ?? trackedHelperAnchorRowIDs
+            coveredHelpers = plan.shelfCoveredIDs(visibleRowIDs: visible, messages: input.messages)
+            // Keep live helpers on the shelf while the user has the Helpers detail open (reading or steering).
+            if openPieces.contains(.subagents) {
+                for child in a.liveSubagents { coveredHelpers.remove(child.id) }
+            }
+        } else {
+            trackedHelperAnchorRowIDs = []
+            lastVisibleHelperAnchors = []
+        }
         let now = Date().timeIntervalSince1970
         let idle = !chat.session.isRunning
         var goal = a.control.capability == .unsupported ? nil : a.goal
@@ -1076,6 +1113,9 @@ import UIKit
         if p.activityStore != nil {
             unreadHelperFailures = Dictionary(a.unreadHelperFailures.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         } else {
+            for child in a.unreadHelperFailures where !readHelperFailures.contains(child.id) {
+                unreadHelperFailures[child.id] = child
+            }
             for child in a.subagents {
                 if child.status == .failed && !readHelperFailures.contains(child.id) {
                     unreadHelperFailures[child.id] = child
@@ -1456,44 +1496,14 @@ import UIKit
         revealSteerRow()
     }
 
-    /// The jump button changed size (it became the wider "Approval needed" capsule, or the arrow again): it is placed
-    /// again, above the shelf if it would now come near a folded chip.
-    /// [Mac UI check 2026-11-13] L8: how far the jump button stands above its place for things docked over the
-    /// composer that are laid out by hand (the Read Aloud strip, `ChatReadAloudHost`): it sat on the strip's words.
-    var jumpLift: CGFloat = 0 {
-        didSet {
-            guard abs(jumpLift - oldValue) > 0.25, installed else { return }
-            updateJumpButton(shelfHeight: shelfHeight?.constant ?? 0)
-        }
-    }
+    /// Current shelf height constraint constant, gap above its base, and horizontal width for jump button placement.
+    var shelfHeightValue: CGFloat { shelfHeight?.constant ?? 0 }
+    var currentShelfGap: CGFloat { shelfGap }
+    var currentShelfWidth: CGFloat { shelfWidth }
 
-    func jumpWidthChanged(_ width: CGFloat) {
-        guard abs(width - jumpWidth) > 0.25 else { return }
-        jumpWidth = width
-        guard installed else { return }
-        updateJumpButton(shelfHeight: shelfHeight?.constant ?? 0)
-    }
-
-    /// The jump button: beside folded chips (where it would be with no shelf); above the shelf when a card is open, the
-    /// queue shows, the text is large, or the widest chip comes within 8 pt of it (§7.3). Its real width counts: the
-    /// approval capsule reaches much further left than the arrow.
     private func updateJumpButton(shelfHeight: CGFloat) {
-        guard let jumpBottom, let chat, let view = chat.view else { return }
-        let queueShown = !(queueCard?.isHidden ?? true)
-        // [Mac UI check 2026-11-13] V8: the Mac's arrow sits over the message box's right end now, as the iPhone's does.
-        let jumpLeading = view.bounds.width - (DeviceWord.isMac ? ChatMetrics.composerSideDown : ChatMetrics.jumpTrailing) - jumpWidth
-        // Use the new width, not the previous frame (especially when collapsing an expanded overview).
-        let crowded = estimatedChipsCrowd(jumpLeading: jumpLeading)
-        let above = shelfHeight > 0 && (shelf.hasOpenCard || queueShown || ShelfText.isLarge || crowded)
         placeShelfFoot()
-        guard DeviceWord.isMac else {
-            jumpBottom.constant = -ChatMetrics.jumpAboveComposer - (above ? shelfHeight + ActivityShelfView.gap : 0) - jumpLift
-            return
-        }
-        // [Mac AAA 2026-11-17] The arrow's circle stands the pill's 8 pt over the box (they share one foot line), and 8 pt
-        // over the pill's glass (not its tap area) when it goes above it.
-        let pill = above ? shelfGap + shelfHeight - (shelf.expanded ? 0 : ActivityShelfView.pillMargin) : 0
-        jumpBottom.constant = -(ChatMetrics.macFloatGap - chat.jumpCircleInset) - pill - jumpLift
+        chat?.placeJumpButton()
     }
 
     /// [tasks-first] Owner 2026-11-23 ("This looks a little high"): over a task's or goal's view the chat's own message
@@ -1537,12 +1547,6 @@ import UIKit
     private var shelfGap: CGFloat {
         guard DeviceWord.isMac else { return ActivityShelfView.gap }
         return ChatMetrics.macFloatGap - (shelf.expanded ? 0 : ActivityShelfView.pillMargin)
-    }
-
-    /// Before the pieces are laid out: the widest chip's estimated trailing edge.
-    private func estimatedChipsCrowd(jumpLeading: CGFloat) -> Bool {
-        let widest = shelf.collapsedWidth(for: shelfWidth)
-        return sideInset + (shelfWidth + widest) / 2 > jumpLeading - dp(8)
     }
 
     /// While the Steer field is focused, the card (shrunk to its keyboard cap) keeps the Steer row in sight inside its

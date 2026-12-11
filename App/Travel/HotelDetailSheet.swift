@@ -153,7 +153,7 @@ private struct HotelDetailView: View {
                             .overlay(alignment: .bottomTrailing) {
                                 if count > 1 {
                                     Text("\(idx + 1) / \(count)")
-                                        .font(Font.hq(.caption2).weight(.semibold))
+                                        .font(Font.hq(.caption2, weight: .semibold))
                                         .foregroundStyle(.white)
                                         .padding(.horizontal, dp(8)).padding(.vertical, dp(4))
                                         .background(Color.black.opacity(0.56), in: .capsule)
@@ -198,7 +198,7 @@ private struct HotelDetailView: View {
             action()
         } label: {
             Image(systemName: symbol)
-                .font(Font.hq(.footnote).weight(.semibold))
+                .font(Font.hq(.footnote, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .frame(width: dp(30), height: dp(30))
                 .background(.regularMaterial, in: Circle())
@@ -222,11 +222,12 @@ private struct HotelDetailView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: dp(4)) {
                     Text(hotel.name)
-                        .font(Font.hq(.title3).weight(.semibold))
+                        .font(Font.hq(.title3, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
+                    // [rich-cards] ★ is the hotel's class; the guest rating reads "4.3/5" (1,203), as on its tile.
                     let subParts: [String] = [
                         hotel.stars.map { String(repeating: "★", count: $0) },
-                        hotel.rating.map { String(format: "%.1f", $0) + (hotel.reviews.map { " (\($0))" } ?? "") },
+                        hotel.rating.map { TravelCards.ratingWords($0) + (hotel.reviews.map { " (\($0.formatted()))" } ?? "") },
                         hotel.neighborhood.isEmpty ? nil : hotel.neighborhood,
                         hotel.distance.isEmpty ? nil : hotel.distance,
                     ].compactMap { $0 }
@@ -239,26 +240,30 @@ private struct HotelDetailView: View {
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: dp(2)) {
                     if let nightly = hotel.pricePerNight {
-                        Text("\(ShoppingCards.price(nightly, currency: hotel.currency))/nt")
-                            .font(Font.hq(.headline).weight(.bold))
-                            .foregroundStyle(Color.hqLabel)
+                        // [rich-cards] `was` is the old nightly rate: struck beside the nightly price, as on the tile,
+                        // never under the total.
+                        HStack(alignment: .firstTextBaseline, spacing: dp(6)) {
+                            Text("\(ShoppingCards.price(nightly, currency: hotel.currency, display: true))/nt")
+                                .font(Font.hq(.headline, weight: .bold))
+                                .foregroundStyle(Color.hqLabel)
+                            if let was = hotel.was {
+                                Text(ShoppingCards.price(was, currency: hotel.currency, display: true))
+                                    .font(Font.hq(.caption))
+                                    .strikethrough()
+                                    .foregroundStyle(Color.hqLabel2)
+                            }
+                        }
                     }
                     if let total = hotel.totalPrice {
-                        Text("\(ShoppingCards.price(total, currency: hotel.currency)) total")
+                        Text("\(ShoppingCards.price(total, currency: hotel.currency, display: true)) total")
                             .font(Font.hq(.caption))
-                            .foregroundStyle(Color.hqLabel2)
-                    }
-                    if let was = hotel.was {
-                        Text(ShoppingCards.price(was, currency: hotel.currency))
-                            .font(Font.hq(.caption))
-                            .strikethrough()
                             .foregroundStyle(Color.hqLabel2)
                     }
                 }
             }
             if !tripContextText.isEmpty {
                 Label(tripContextText, systemImage: "calendar")
-                    .font(Font.hq(.footnote).weight(.medium))
+                    .font(Font.hq(.footnote, weight: .medium))
                     .foregroundStyle(Color.hqLabel2)
             }
             if !hotel.cancellation.isEmpty || !hotel.breakfast.isEmpty || !hotel.badge.isEmpty {
@@ -276,7 +281,7 @@ private struct HotelDetailView: View {
 
     private func pill(_ text: String, tint: Bool) -> some View {
         Text(text)
-            .font(Font.hq(.caption).weight(.medium))
+            .font(Font.hq(.caption, weight: .medium))
             .foregroundStyle(tint ? Color.hqTint : Color.hqLabel2)
             .padding(.horizontal, dp(10)).padding(.vertical, dp(6))
             .background(tint ? Color.hqTint.opacity(0.12) : Color.hqFill3, in: RoundedRectangle(cornerRadius: dp(10), style: .continuous))
@@ -290,7 +295,7 @@ private struct HotelDetailView: View {
             VStack(alignment: .leading, spacing: dp(8)) {
                 HStack {
                     Text("LOCATION")
-                        .font(Font.hq(.caption).weight(.semibold))
+                        .font(Font.hq(.caption, weight: .semibold))
                         .foregroundStyle(Color.hqLabel2)
                     Spacer()
                     Button {
@@ -303,7 +308,7 @@ private struct HotelDetailView: View {
                         if let mapURL = comps?.url { UIApplication.shared.open(mapURL) }
                     } label: {
                         Label("Open in Maps", systemImage: "map")
-                            .font(Font.hq(.caption).weight(.semibold))
+                            .font(Font.hq(.caption, weight: .semibold))
                             .foregroundStyle(Color.hqTint)
                     }
                     .buttonStyle(.plain)
@@ -344,7 +349,7 @@ private struct HotelDetailView: View {
             action()
         }) {
             Image(systemName: symbol)
-                .font(Font.hq(.footnote).weight(.semibold))
+                .font(Font.hq(.footnote, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .frame(width: dp(34), height: dp(34))
                 .hqGlassEffect(in: .circle)
@@ -371,7 +376,7 @@ private struct HotelDetailView: View {
                 HQToast.copied()   // [toast] the one "Copied"
             } label: {
                 Label("Copy Address", systemImage: "doc.on.doc")
-                    .font(Font.hq(.footnote).weight(.semibold))
+                    .font(Font.hq(.footnote, weight: .semibold))
             }
             .hqBorderedButtonStyle()
             .accessibilityIdentifier("travel.hotel.copyAddress")
@@ -383,7 +388,7 @@ private struct HotelDetailView: View {
     private var amenitiesCard: some View {
         VStack(alignment: .leading, spacing: dp(8)) {
             Text("AMENITIES")
-                .font(Font.hq(.caption).weight(.semibold))
+                .font(Font.hq(.caption, weight: .semibold))
                 .foregroundStyle(Color.hqLabel2)
             Text(hotel.amenities.joined(separator: " · "))
                 .font(Font.hq(.subheadline))
@@ -398,7 +403,7 @@ private struct HotelDetailView: View {
     private var notesCard: some View {
         VStack(alignment: .leading, spacing: dp(8)) {
             if !hotel.why.isEmpty {
-                Text("WHY IT FITS").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+                Text("WHY IT FITS").font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqLabel2)
                 ForEach(Array(hotel.why.enumerated()), id: \.offset) { _, line in
                     Label(line, systemImage: "checkmark.circle.fill")
                         .font(Font.hq(.subheadline))
@@ -406,7 +411,7 @@ private struct HotelDetailView: View {
                 }
             }
             if !hotel.caution.isEmpty {
-                Text("THINGS TO NOTE").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqOrange)
+                Text("THINGS TO NOTE").font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqOrange)
                 ForEach(Array(hotel.caution.enumerated()), id: \.offset) { _, line in
                     Label(line, systemImage: "exclamationmark.triangle.fill")
                         .font(Font.hq(.subheadline))
@@ -424,7 +429,7 @@ private struct HotelDetailView: View {
         return VStack(spacing: dp(10)) {
             if asks.contains(.book) {
                 Label("Booking Requested", systemImage: "checkmark.circle.fill")
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color.hqLabel2)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, dp(12))
@@ -440,7 +445,7 @@ private struct HotelDetailView: View {
                         confirmingSwitch = true
                     } label: {
                         Text("Book This Hotel Instead")
-                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .font(Font.hq(.subheadline, weight: .semibold))
                             .frame(maxWidth: .infinity)
                     }
                     .hqBorderedButtonStyle()
@@ -451,11 +456,11 @@ private struct HotelDetailView: View {
                 Button {
                     submit(.book)
                 } label: {
-                    let rate = hotel.pricePerNight.map { " · \(ShoppingCards.price($0, currency: hotel.currency))/nt" }
-                        ?? hotel.totalPrice.map { " · \(ShoppingCards.price($0, currency: hotel.currency)) total" }
+                    let rate = hotel.pricePerNight.map { " · \(ShoppingCards.price($0, currency: hotel.currency, display: true))/nt" }
+                        ?? hotel.totalPrice.map { " · \(ShoppingCards.price($0, currency: hotel.currency, display: true)) total" }
                         ?? ""
                     Text("Book Hotel\(rate)")
-                        .font(Font.hq(.body).weight(.semibold))
+                        .font(Font.hq(.body, weight: .semibold))
                         .frame(maxWidth: .infinity)
                 }
                 .hqProminentButtonStyle()
@@ -466,7 +471,7 @@ private struct HotelDetailView: View {
                 if canWatchRate {
                     if asks.contains(.watchPrice) {
                         Label("Watching Rate", systemImage: "bell.fill")
-                            .font(Font.hq(.footnote).weight(.semibold))
+                            .font(Font.hq(.footnote, weight: .semibold))
                             .foregroundStyle(Color.hqLabel2)
                             .frame(maxWidth: .infinity, minHeight: dp(40))
                             .background(Color(uiColor: HQPalette.sheetCard), in: .capsule)
@@ -475,7 +480,7 @@ private struct HotelDetailView: View {
                             submit(.watchPrice)
                         } label: {
                             Label("Watch Rate", systemImage: "bell")
-                                .font(Font.hq(.subheadline).weight(.medium))
+                                .font(Font.hq(.subheadline, weight: .medium))
                                 .frame(maxWidth: .infinity)
                         }
                         .hqBorderedButtonStyle()
@@ -487,7 +492,7 @@ private struct HotelDetailView: View {
                     onOpenSite()
                 } label: {
                     Label("Open Site", systemImage: "safari")
-                        .font(Font.hq(.subheadline).weight(.medium))
+                        .font(Font.hq(.subheadline, weight: .medium))
                         .frame(maxWidth: .infinity)
                 }
                 .hqBorderedButtonStyle()

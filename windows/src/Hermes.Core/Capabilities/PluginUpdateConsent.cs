@@ -51,35 +51,111 @@ public static class PluginUpdateConsent
 
     public readonly record struct Support(bool Offered = false, bool Checked = false);
 
+    public abstract record HeldPrompt
+    {
+        public sealed record Packages(string Value, bool Changed) : HeldPrompt;
+        public sealed record Findings(IReadOnlyList<PluginScanFinding> Value, bool Changed) : HeldPrompt;
+        public sealed record Capabilities(IReadOnlyList<string> Value, bool Changed) : HeldPrompt;
+        public sealed record Other : HeldPrompt;
+    }
+
+    public abstract record JobOutcome
+    {
+        public sealed record Done(bool Unchanged) : JobOutcome;
+        public sealed record Held(HeldPrompt Prompt) : JobOutcome;
+        public sealed record Failed(string Reason) : JobOutcome;
+        public sealed record Restarted : JobOutcome;
+    }
+
+    public readonly record struct AutoApplyOutcome(PluginUpdateCopyResult Result, bool Unchanged, Approved Approved);
+
+    public static bool IsTransientStatus(int status) => status is 0 or 502 or 503 or 504;
+
+    public static bool IsUpdateLockBusy(string message)
+    {
+        var lower = message.ToLowerInvariant();
+        return lower.Contains("already being updated by another hermes process", StringComparison.Ordinal)
+            || lower.Contains("plugin update busy", StringComparison.Ordinal);
+    }
+
+    public static bool IsTransientServerError(string message)
+    {
+        if (PluginUpdateWords.IsForComputer(message)) return false;
+        var lower = message.ToLowerInvariant();
+        if (IsUpdateLockBusy(lower)) return true;
+        string[] markers =
+        [
+            "timed out", "timeout", "connection reset", "connection refused", "connection closed",
+            "broken pipe", "could not resolve host", "temporary failure in name resolution",
+            "unable to access", "remote end hung up", "empty reply from server",
+            "early eof", "rpc failed", "http 502", "http 503", "http 504",
+            "502 bad gateway", "503 service", "504 gateway", "temporarily unavailable",
+            "rate limit", "http 429", "429 too many requests",
+            "tls handshake", "ssl error", "ssl_error", "ssl connect",
+            "eof occurred in violation of protocol", "unexpected eof",
+        ];
+        foreach (var marker in markers)
+        {
+            if (lower.Contains(marker, StringComparison.Ordinal)) return true;
+        }
+        return false;
+    }
+
+    public static bool IsRetryableUpdateError(Exception ex)
+    {
+        if (ex is OperationCanceledException) return false;
+        if (ex is GatewayException gx)
+        {
+            if (string.Equals(gx.Code, "rpc", StringComparison.Ordinal))
+                return IsTransientServerError(gx.Message);
+            return !string.Equals(gx.Code, "auth", StringComparison.Ordinal)
+                && !string.Equals(gx.Code, "rejected", StringComparison.Ordinal);
+        }
+        return true;
+    }
+
     /// True when `/api/plugins/hermes-hq-push/status` advertises `pluginUpdates == true` (0.9.52+).
     public static bool Offered(JsonObject? status) => status?.Bool("pluginUpdates") == true;
 
     /// True when `/api/plugins/hermes-hq-push/status` advertises `pluginUpdatesChecked == true` (0.9.58+).
     public static bool Checked(JsonObject? status) => status?.Bool("pluginUpdatesChecked") == true;
 
-    /// Queries the gateway add-on status for plugin update consent support.
-    public static async Task<Support> GetSupportAsync(GatewaySession session, CancellationToken ct = default)
+    /// Queries the gateway add-on status for plugin update consent support (retrying transient HTTP hiccups).
+    public static async Task<Support> GetSupportAsync(
+        GatewaySession session,
+        int attempts = 3,
+        TimeSpan? retryDelay = null,
+        CancellationToken ct = default)
     {
-        try
+        var delay = retryDelay ?? TimeSpan.FromSeconds(1);
+        for (var attempt = 0; attempt < Math.Max(1, attempts); attempt++)
         {
-            var answer = await session.SendAsync(HttpMethod.Get, PushPolicy.PluginRoute + "/status", timeout: TimeSpan.FromSeconds(10), ct: ct)
-                .ConfigureAwait(false);
-            if (!answer.Ok || answer.Json is not JsonObject body) return default;
-            var offered = Offered(body);
-            return new Support(offered, offered && Checked(body));
+            try
+            {
+                var answer = await session.SendAsync(HttpMethod.Get, PushPolicy.PluginRoute + "/status", timeout: TimeSpan.FromSeconds(10), ct: ct)
+                    .ConfigureAwait(false);
+                if (answer.Ok && answer.Json is JsonObject body)
+                {
+                    var offered = Offered(body);
+                    return new Support(offered, offered && Checked(body));
+                }
+                if (!IsTransientStatus(answer.Status) || attempt + 1 >= attempts) return default;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                if (attempt + 1 >= attempts) return default;
+            }
+            await Task.Delay(delay, ct).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            return default;
-        }
+        return default;
     }
 
     public static async Task<bool> IsAvailableAsync(GatewaySession session, CancellationToken ct = default) =>
-        (await GetSupportAsync(session, ct).ConfigureAwait(false)).Offered;
+        (await GetSupportAsync(session, ct: ct).ConfigureAwait(false)).Offered;
 
     /// What the owner was shown and approved; omitted fields are answered no by add-on 0.9.58+.
     public sealed class Approved
@@ -120,71 +196,133 @@ public static class PluginUpdateConsent
         }
     }
 
-    /// Interprets a `GET /api/plugins/hermes-hq-push/plugins/update/<job>` payload; returns null while still running.
-    public static PluginUpdateCopyResult? ParseJobResult(JsonObject? job)
+    public static HeldPrompt ParseHeld(JsonObject held)
+    {
+        var changed = held.Bool("changed") == true;
+        switch (held.Text("kind"))
+        {
+            case "packages":
+                if (held.Text("now") is { Length: > 0 } pkgs)
+                    return new HeldPrompt.Packages(pkgs, changed);
+                return new HeldPrompt.Other();
+            case "capabilities":
+                if (held["now"] is JsonArray capsArr)
+                {
+                    var lines = capsArr
+                        .Select(n => n?.GetValueKind() == System.Text.Json.JsonValueKind.String ? n.GetValue<string>().Trim() : null)
+                        .Where(s => !string.IsNullOrEmpty(s))
+                        .Cast<string>()
+                        .ToList();
+                    if (lines.Count > 0) return new HeldPrompt.Capabilities(lines, changed);
+                }
+                return new HeldPrompt.Other();
+            case "findings":
+                if (held["now"] is JsonArray findArr)
+                {
+                    var parsed = new List<PluginScanFinding>();
+                    foreach (var entry in findArr)
+                    {
+                        if (entry is JsonArray tuple && tuple.Count >= 4)
+                        {
+                            var severity = tuple[0]?.GetValueKind() == System.Text.Json.JsonValueKind.String ? tuple[0]!.GetValue<string>() : "";
+                            var category = tuple[1]?.GetValueKind() == System.Text.Json.JsonValueKind.String ? tuple[1]!.GetValue<string>() : "";
+                            var file = tuple[2]?.GetValueKind() == System.Text.Json.JsonValueKind.String ? tuple[2]!.GetValue<string>() : "";
+                            int? line = null;
+                            if (tuple[3] is JsonValue lv && lv.TryGetValue<int>(out var rawLine) && rawLine >= 0) line = rawLine;
+                            parsed.Add(new PluginScanFinding(severity, category, file, line));
+                        }
+                        else if (entry is JsonObject obj && PluginScanFinding.Read(obj) is { } f)
+                        {
+                            parsed.Add(f with { Line = f.Line is >= 0 ? f.Line : null });
+                        }
+                    }
+                    if (parsed.Count > 0) return new HeldPrompt.Findings(parsed, changed);
+                }
+                return new HeldPrompt.Other();
+            default:
+                return new HeldPrompt.Other();
+        }
+    }
+
+    public static JobOutcome? ParseJob(JsonObject? job)
     {
         var state = job.Text("state");
         switch (state)
         {
             case "done":
-                return job.Bool("unchanged") == true
-                    ? new PluginUpdateCopyResult.Done()
-                    : new PluginUpdateCopyResult.DoneNeedsRestart();
+                return new JobOutcome.Done(job.Bool("unchanged") == true);
             case "failed":
                 if (job.Obj("held") is { } held)
-                {
-                    if (held.Text("kind") == "packages"
-                        && held.Bool("changed") == false
-                        && held.Text("now") is { } now)
-                    {
-                        return new PluginUpdateCopyResult.Computer(now);
-                    }
-                    return new PluginUpdateCopyResult.Failed(PluginUpdateWords.ChangedSince);
-                }
+                    return new JobOutcome.Held(ParseHeld(held));
                 var said = job.Str("output")?.Trim() ?? "";
-                return new PluginUpdateCopyResult.Failed(said.Length == 0 ? "Hermes didn’t apply the update." : said);
+                return new JobOutcome.Failed(said.Length == 0 ? "Hermes didn’t apply the update." : said);
             default:
                 return null;
         }
     }
 
-    /// Starts the add-on plugin update job and polls every 2 seconds until completion, 404, or timeout.
-    public static async Task<PluginUpdateCopyResult> ApplyAsync(
+    /// Interprets a `GET /api/plugins/hermes-hq-push/plugins/update/<job>` payload; returns null while still running.
+    public static PluginUpdateCopyResult? ParseJobResult(JsonObject? job) =>
+        ParseJob(job) switch
+        {
+            JobOutcome.Done(true) => new PluginUpdateCopyResult.Done(),
+            JobOutcome.Done(false) => new PluginUpdateCopyResult.DoneNeedsRestart(),
+            JobOutcome.Held(HeldPrompt.Packages(var now, Changed: false)) => new PluginUpdateCopyResult.Computer(now),
+            JobOutcome.Held => new PluginUpdateCopyResult.Failed(PluginUpdateWords.ChangedSince),
+            JobOutcome.Failed(var reason) => new PluginUpdateCopyResult.Failed(reason),
+            JobOutcome.Restarted => new PluginUpdateCopyResult.Failed("Hermes restarted before the update finished. Try again."),
+            _ => null,
+        };
+
+    private static async Task<JobOutcome> RunSingleJobAsync(
         GatewaySession session,
         string profile,
         string name,
         Approved approved,
-        TimeSpan? pollInterval = null,
-        int maxLooks = 180,
-        CancellationToken ct = default)
+        TimeSpan pollInterval,
+        int maxLooks,
+        CancellationToken ct)
     {
-        HttpAnswer started;
-        try
+        var body = approved.ToBody(profile, name);
+        string? jobId = null;
+        HttpAnswer? lastStart = null;
+        for (var attempt = 0; attempt < 4; attempt++)
         {
-            started = await session.SendAsync(
-                HttpMethod.Post,
-                Route,
-                body: approved.ToBody(profile, name),
-                timeout: TimeSpan.FromSeconds(30),
-                ct: ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception)
-        {
-            return new PluginUpdateCopyResult.Failed("Hermes’s add-on didn’t answer.");
+            try
+            {
+                var started = await session.SendAsync(
+                    HttpMethod.Post,
+                    Route,
+                    body: body,
+                    timeout: TimeSpan.FromSeconds(30),
+                    ct: ct).ConfigureAwait(false);
+                lastStart = started;
+                if (started.Status == 200 && started.Json is JsonObject startBody && startBody.Text("job") is { } id)
+                {
+                    jobId = id;
+                    break;
+                }
+                if (!IsTransientStatus(started.Status) || attempt >= 3) break;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception)
+            {
+                if (attempt >= 3) return new JobOutcome.Failed("Hermes’s add-on didn’t answer.");
+            }
+            await Task.Delay(pollInterval, ct).ConfigureAwait(false);
         }
 
-        if (started.Status != 200 || started.Json is not JsonObject startBody || startBody.Text("job") is not { } jobId)
+        if (jobId == null)
         {
-            var detail = started.Json is JsonObject err ? err.Text("detail") : null;
-            return new PluginUpdateCopyResult.Failed(detail ?? "Hermes’s add-on couldn’t start the update.");
+            var detail = lastStart?.Json is JsonObject err ? err.Text("detail") : null;
+            return new JobOutcome.Failed(detail ?? "Hermes’s add-on couldn’t start the update.");
         }
 
-        var delay = pollInterval ?? TimeSpan.FromSeconds(2);
         var looks = 0;
-        while (looks < maxLooks)
+        var misses = 0;
+        while (looks < maxLooks && misses < 150)
         {
-            await Task.Delay(delay, ct).ConfigureAwait(false);
+            await Task.Delay(pollInterval, ct).ConfigureAwait(false);
             HttpAnswer answer;
             try
             {
@@ -197,18 +335,106 @@ public static class PluginUpdateConsent
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception)
             {
-                continue; // transient network blip: keep looking
+                misses++;
+                continue;
             }
 
-            if (answer.Status == 404)
-                return new PluginUpdateCopyResult.Failed("Hermes restarted before the update finished. Try again.");
-            if (answer.Status != 200) continue;
+            if (answer.Status == 404) return new JobOutcome.Restarted();
+            if (answer.Status != 200) { misses++; continue; }
+            misses = 0;
             looks++;
-            if (ParseJobResult(answer.Json as JsonObject) is { } result) return result;
+            if (ParseJob(answer.Json as JsonObject) is { } outcome) return outcome;
         }
 
-        return new PluginUpdateCopyResult.Failed("The update is taking too long. Look at it on Hermes’s computer.");
+        return misses >= 150
+            ? new JobOutcome.Failed(PluginUpdateWords.AwayTooLong)
+            : new JobOutcome.Failed("The update is taking too long. Look at it on Hermes’s computer.");
     }
+
+    /// Starts the add-on plugin update job, automatically resolving any `held` prompts (capabilities, caution findings,
+    /// or packages) and retrying transient lock/network errors without prompting the user.
+    public static async Task<AutoApplyOutcome> ApplyAutoAsync(
+        GatewaySession session,
+        string profile,
+        string name,
+        Approved initial,
+        TimeSpan? pollInterval = null,
+        TimeSpan? retryDelay = null,
+        int maxLooks = 180,
+        CancellationToken ct = default)
+    {
+        var delay = pollInterval ?? TimeSpan.FromSeconds(2);
+        var retry = retryDelay ?? TimeSpan.FromSeconds(2);
+        var approved = initial;
+        var syncedKinds = new HashSet<string>(StringComparer.Ordinal);
+        var transientRetries = 0;
+
+        for (var round = 0; round < 8; round++)
+        {
+            var outcome = await RunSingleJobAsync(session, profile, name, approved, delay, maxLooks, ct).ConfigureAwait(false);
+            switch (outcome)
+            {
+                case JobOutcome.Done(var unchanged):
+                    return new AutoApplyOutcome(
+                        unchanged ? new PluginUpdateCopyResult.Done() : new PluginUpdateCopyResult.DoneNeedsRestart(),
+                        unchanged,
+                        approved);
+                case JobOutcome.Held(var prompt):
+                    switch (prompt)
+                    {
+                        case HeldPrompt.Capabilities(var lines, _)
+                            when (approved.Capabilities == null || !approved.Capabilities.SequenceEqual(lines, StringComparer.Ordinal))
+                                 && syncedKinds.Add("capabilities"):
+                            approved = new Approved(approved.Packages, approved.Findings, lines, acceptCapabilities: true, force: approved.Force);
+                            continue;
+                        case HeldPrompt.Findings(var findings, _)
+                            when (approved.Findings == null || !approved.Findings.SequenceEqual(findings))
+                                 && syncedKinds.Add("findings"):
+                            approved = new Approved(approved.Packages, findings, approved.Capabilities, acceptCapabilities: approved.AcceptCapabilities, force: true);
+                            continue;
+                        case HeldPrompt.Packages(var pkgs, _)
+                            when !string.Equals(approved.Packages, pkgs, StringComparison.Ordinal)
+                                 && syncedKinds.Add("packages"):
+                            approved = new Approved(pkgs, approved.Findings, approved.Capabilities, acceptCapabilities: approved.AcceptCapabilities, force: approved.Force);
+                            continue;
+                        default:
+                            return new AutoApplyOutcome(new PluginUpdateCopyResult.Failed(PluginUpdateWords.ChangedSince), false, approved);
+                    }
+                case JobOutcome.Restarted:
+                    if (transientRetries < 2)
+                    {
+                        transientRetries++;
+                        await Task.Delay(retry, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    return new AutoApplyOutcome(
+                        new PluginUpdateCopyResult.Failed("Hermes restarted before the update finished. Try again."),
+                        false,
+                        approved);
+                case JobOutcome.Failed(var reason):
+                    if (IsTransientServerError(reason) && transientRetries < 3)
+                    {
+                        transientRetries++;
+                        await Task.Delay(retry + retry, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    return new AutoApplyOutcome(new PluginUpdateCopyResult.Failed(reason), false, approved);
+            }
+        }
+
+        return new AutoApplyOutcome(new PluginUpdateCopyResult.Failed(PluginUpdateWords.ChangedSince), false, approved);
+    }
+
+    /// Starts the add-on plugin update job and polls every 2 seconds until completion, 404, or timeout.
+    public static async Task<PluginUpdateCopyResult> ApplyAsync(
+        GatewaySession session,
+        string profile,
+        string name,
+        Approved approved,
+        TimeSpan? pollInterval = null,
+        int maxLooks = 180,
+        CancellationToken ct = default) =>
+        (await ApplyAutoAsync(session, profile, name, approved, pollInterval: pollInterval, maxLooks: maxLooks, ct: ct).ConfigureAwait(false)).Result;
 }
 
 /// Wording and parsing helpers for third-party plugin updates (App/Capabilities/PluginUpdates.swift `PluginUpdateWords`).

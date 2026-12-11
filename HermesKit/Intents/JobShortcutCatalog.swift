@@ -66,6 +66,6 @@ nonisolated enum JobShortcutCatalog {
         let fresh = runs.filter { run in startedAfter.map { (run.startedAt ?? run.lastActive ?? 0) >= $0 - 5 } ?? true }
         let newest = fresh.max { ($0.startedAt ?? $0.lastActive ?? 0) < ($1.startedAt ?? $1.lastActive ?? 0) }
         let words = [newest?.preview, newest?.title].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
-        return words ?? "“\(job)” ran. Its result is in the job’s Run History in Hermes HQ."
+        return words ?? "“\(job)” ran. Its result is in the job’s Run History in HQ."
     }
 }

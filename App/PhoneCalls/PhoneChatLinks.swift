@@ -124,28 +124,60 @@ nonisolated struct PhoneResultCard: Equatable, Sendable {
         SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    var display: String { "Call to \(name ?? phoneShown(number)): \(outcome)" }
+    var display: String { "Call to \(callee): \(outcome)" }
+    /// [phone-card] Who was called: the name the bot gave, else the number.
+    var callee: String { name ?? phoneShown(number) }
+
+    /// The summary's first sentence; without one, the number (when the title names the place) and the goal.
     var subtitle: String {
         if let summary, !summary.isEmpty {
             let range = summary.range(of: #"[.!?](?=\s|$)"#, options: .regularExpression)
             return range.map { String(summary[..<$0.upperBound]) } ?? summary
         }
-        let who = name.map { "\($0) · \(phoneShown(number))" } ?? phoneShown(number)
-        guard !goal.isEmpty else { return who }
         let oneLineGoal = goal.split(whereSeparator: \.isNewline).joined(separator: " ")
-        return "\(who)\n\(oneLineGoal)"
+        return [name == nil ? nil : phoneShown(number), oneLineGoal.isEmpty ? nil : oneLineGoal]
+            .compactMap { $0 }.joined(separator: "\n")
     }
 
-    var title: String {
-        if outcome == "finished" { return "Call Finished" }
-        if outcome.hasPrefix("finished, ") {
-            let interval = String(outcome.dropFirst("finished, ".count))
-                .replacingOccurrences(of: #"(?<=m )([0-9])(?=s$)"#, with: "0$1", options: .regularExpression)
-            return "Call Finished · " + interval
-        }
+    /// [phone-card] Who, then how it went ("Example Bistro · Finished, 1m 32s"): two cards in a row can be told apart.
+    var title: String { "\(callee) · \(outcomeTitle)" }
+
+    var outcomeTitle: String {
+        if outcome == "finished" { return "Finished" }
+        if let interval { return "Finished, " + interval }
         if outcome.hasPrefix("went to voicemail") { return "Went to Voicemail" }
         if outcome.hasPrefix("couldn't connect") { return "Couldn't Connect" }
         return outcome.prefix(1).uppercased() + outcome.dropFirst()
+    }
+
+    /// How long a finished call took, as written ("1m 32s", seconds padded: "2m 04s").
+    private var interval: String? {
+        guard outcome.hasPrefix("finished, ") else { return nil }
+        return String(outcome.dropFirst("finished, ".count))
+            .replacingOccurrences(of: #"(?<=m )([0-9])(?=s$)"#, with: "0$1", options: .regularExpression)
+    }
+
+    /// [phone-card] For VoiceOver, in words: "Call to Example Bistro finished, 1 minute 32 seconds. <summary>".
+    var spoken: String {
+        var how = outcome
+        if let comma = outcome.range(of: ", "), let words = Self.spokenDuration(String(outcome[comma.upperBound...])) {
+            how = String(outcome[..<comma.lowerBound]) + ", " + words
+        }
+        // "finished, …" and "went to voicemail" read on from the name; "no answer", "busy" after a comma.
+        let lead = how.hasPrefix("finished") || how.hasPrefix("went to") ? " " : ", "
+        let detail = subtitle.replacingOccurrences(of: "\n", with: ". ")
+        return "Call to \(callee)\(lead)\(how)." + (detail.isEmpty ? "" : " \(detail)")
+    }
+
+    /// "1m 32s" as "1 minute 32 seconds"; nil for anything that isn't a duration.
+    static func spokenDuration(_ text: String) -> String? {
+        let parts = text.split(separator: " ").map { part -> String? in
+            guard let unit = part.last, let n = Int(part.dropLast()) else { return nil }
+            let word = unit == "h" ? "hour" : unit == "m" ? "minute" : unit == "s" ? "second" : nil
+            return word.map { "\(n) \($0)\(n == 1 ? "" : "s")" }
+        }
+        guard !parts.isEmpty, parts.allSatisfy({ $0 != nil }) else { return nil }
+        return parts.compactMap { $0 }.joined(separator: " ")
     }
 
     var mark: PhoneMark {
@@ -536,7 +568,7 @@ nonisolated enum PhoneAlert: Equatable, Sendable {
             content.interruptionLevel = .timeSensitive
         case let .stillGoing(account, session, profile, call):
             content.title = "Phone Call"
-            content.body = "Your call is still going. Open Hermes HQ to follow it and answer questions."
+            content.body = "Your call is still going. Open HQ to follow it and answer questions."
             content.userInfo = [alertKey: call, "account": account, "session": session, "profile": profile ?? ""]
         }
         return content

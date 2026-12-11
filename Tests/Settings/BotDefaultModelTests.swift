@@ -184,7 +184,7 @@ private func modelSets(_ gateway: ModelGateway) -> [(query: [URLQueryItem], body
             #expect(error.reason == "Your gateway didn’t accept the change.")
         }
         do { try await store.setDefaultModel(name: "ivy", display: "Ivy", provider: "a", model: "b"); Issue.record("offline") } catch let error as BotWriteError {
-            #expect(error.reason == "Hermes HQ can’t reach your gateway right now. Try again when it’s back.")
+            #expect(error.reason == "HQ can’t reach your gateway right now. Try again when it’s back.")
         }
         #expect(store.profile(named: "ivy")?.model == "hermes-4")
         #expect(store.editing.modelWrites.isEmpty)
@@ -234,7 +234,7 @@ private func modelSets(_ gateway: ModelGateway) -> [(query: [URLQueryItem], body
         #expect(section.components(separatedBy: "Hermes").count - 1 == 2, "Mac polish #134: not Hermes three times")
         #expect(!section.contains("your bots"), "it said “The models your bots use”, which read as every bot's")
         #expect(SettingsWords.modelSectionFooter(defaultBot: nil, otherBots: false).hasPrefix("The default profile’s models"))
-        #expect(ConfigSectionView.footer("model", defaultBot: "Hermes", otherBots: true) == section, "Settings › Model shows it")
+        #expect(ConfigSectionView.footer("model", defaultBot: "Hermes", otherBots: true) == "Models for the selected bot. Tile Model applies to all bots on this gateway.")
         #expect(ConfigSectionView.footer("chat").hasSuffix("Saved on the computer running Hermes, except Largest Attachment, which is set on this \(DeviceWord.name)."),
                 "Chat notes Largest Attachment stays on this device")
         #expect(ConfigSectionView.footer("safety").hasSuffix("Saved on the computer running Hermes."), "the other sections keep theirs")

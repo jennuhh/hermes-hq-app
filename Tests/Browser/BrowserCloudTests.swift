@@ -59,7 +59,7 @@ struct BrowserCloudTests {
     @Test func aBotInTheCloudIsAChoiceNotAProblem() throws {
         let cloud = try choice(["mode": "cloud", "changeable": false, "blocked": "cloud", "can_take_over": true])
         #expect(cloud.cloud)
-        #expect(BrowserChoiceModel.explanation(cloud, name: "Wren") == nil, "no \"Hermes HQ doesn't run its browser\" notice")
+        #expect(BrowserChoiceModel.explanation(cloud, name: "Wren") == nil, "no \"HQ doesn't run its browser\" notice")
         #expect(BrowserChoiceModel.takeOverTitle(cloud, name: "Wren") == nil, "Its Own Profile is the way back, not a take-over button")
         #expect(BrowserChoiceModel.summary(cloud) == "Browser Use Cloud")
         #expect(!(try choice(["changeable": true])).cloud)

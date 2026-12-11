@@ -20,9 +20,13 @@ nonisolated struct OrderCardGeometry: @unchecked Sendable {
     /// Tappable line items (multi-product or URL-backed order items) in row coordinates.
     var items: [ItemHit] = []
     var payTitle: String
+    /// [shopping] What VoiceOver reads for Pay when its title leaves the total out ("Approve $300.00 in Link").
+    var payLabel: String? = nil
     var font: UIFont
     var stacked: Bool
     var isShopPay: Bool = false
+    /// [rich-cards] False while the call runs: Cancel and Pay are there, but can't be tapped yet.
+    var enabled = true
 }
 
 nonisolated enum OrderCardLayout {
@@ -32,9 +36,20 @@ nonisolated enum OrderCardLayout {
 
     static func title(_ o: ShoppingCards.Order) -> String { "Order at \(o.store)" }
     static func payTitle(_ o: ShoppingCards.Order) -> String {
+        // [shopping] With an approval page the button is where you approve: "Approve in Link" (the total is above it).
+        if o.approveURL != nil, let service = o.approveService { return "Approve in \(service)" }
         let total = ShoppingCards.totalText(o)
         return o.isShopPay ? "Shop Pay \(total)" : "Pay \(total)"
     }
+
+    /// VoiceOver's words for Pay when they differ from its title: "Approve $300.00 in Link".
+    static func payLabel(_ o: ShoppingCards.Order) -> String? {
+        guard o.approveURL != nil else { return nil }
+        return "Approve \(ShoppingCards.totalText(o))" + (o.approveService.map { " in \($0)" } ?? "")
+    }
+
+    /// Shop Pay's purple only when the button pays there (an Approve opens another service's page).
+    static func wearsShopPay(_ o: ShoppingCards.Order) -> Bool { o.isShopPay && o.approveURL == nil }
 
     /// "−$5.00" for a discount, "$10.40" for a charge, "Free" for nothing.
     static func amount(_ value: Double, _ currency: String) -> String {
@@ -58,7 +73,7 @@ nonisolated enum OrderCardLayout {
         let cardW = PromptLayout.cardWidth(for: width), innerW = cardW - 2 * padH
         let top = gap + dp(6), x = side + padH
         let settled = card.state != .waiting
-        let head = PromptLayout.noteHeader(title(o), glyph: "bag.circle.fill", dim: card.state == .cancelled || card.state == .replaced,
+        let head = PromptLayout.noteHeader(title(o), glyph: "bag.circle.fill", dim: [.cancelled, .replaced, .expired].contains(card.state),
                                            x: x, y: top + padV, width: innerW, category: category)
         var texts = [head.text], symbols = [head.symbol], rules: [CGRect] = []
         var spoken = [title(o)]
@@ -105,10 +120,11 @@ nonisolated enum OrderCardLayout {
         let chevronSide: CGFloat = dp(12)
         for (index, item) in o.items.enumerated() {
             let itemTop = y
-            let openable = card.openableItems.contains(index)
+            // [rich-cards] A settled card's lines open nothing: its order is done, so a page with a fresh Buy would mislead.
+            let openable = !settled && card.openableItems.contains(index)
             let reserve: CGFloat = openable ? (chevronSide + dp(6)) : 0
             let price = item.price.map { ShoppingCards.price($0, currency: o.currency) }
-            line("\(item.qty) × \(item.title)", body, openable && !settled ? ChatPalette.tintText : ink,
+            line("\(item.qty) × \(item.title)", body, openable ? ChatPalette.tintText : ink,
                  amount: price, amountFont: amountFont, amountColor: ink, trailingReserve: reserve)
             if !item.detail.isEmpty {
                 let (d, _) = PromptLayout.clamped(PromptLayout.text(item.detail, small, ChatPalette.label2), width: max(40, innerW - reserve), maxLines: category.isAccessibilityCategory ? 2 : 1)
@@ -180,16 +196,23 @@ nonisolated enum OrderCardLayout {
             y += 10
             let s = TextKitLayout(PromptLayout.text(status, statusFont, ChatPalette.label2), width: innerW - mark - 6)
             texts.append(PromptPlacedText(text: s, frame: CGRect(x: x + mark + 6, y: y + (first - lineH) / 2, width: s.size.width, height: s.size.height)))
-            let approved = card.state == .approved
+            // [shopping] Sent on to the service: a plain arrow, not the check of a payment made.
+            let approved = card.state == .approved && o.approveURL == nil
+            let glyph = switch card.state {
+            case .approved where o.approveURL != nil: "arrow.up.forward.circle"
+            case .approved: "checkmark.circle.fill"
+            case .replaced: "arrow.triangle.2.circlepath.circle"
+            case .expired: "clock"
+            default: "minus.circle"
+            }
             symbols.append(PromptSymbol(frame: CGRect(x: x, y: y + (first - mark) / 2, width: mark, height: mark),
-                                        name: approved ? "checkmark.circle.fill" : (card.state == .replaced ? "arrow.triangle.2.circlepath.circle" : "minus.circle"),
-                                        style: approved ? .picked : .blank))
+                                        name: glyph, style: approved ? .picked : .blank))
             y += max(first, s.size.height + (first - lineH) / 2)
             spoken.append(status)
         } else {
             let order: [ShoppingCards.OrderAnswer] = [.cancel, .pay]
             let h = max(44, ceil(font.lineHeight) + MacIdiom.pt(16))
-            let shopPayIconAllowance: CGFloat = o.isShopPay ? 22 : 0
+            let shopPayIconAllowance: CGFloat = wearsShopPay(o) ? 22 : 0
             let widths = [
                 ceil((title(for: .cancel, pay: pay) as NSString).size(withAttributes: [.font: font]).width) + dp(32),
                 ceil((pay as NSString).size(withAttributes: [.font: font]).width) + dp(32) + shopPayIconAllowance,
@@ -214,7 +237,8 @@ nonisolated enum OrderCardLayout {
         }
         let cardFrame = CGRect(x: side, y: top, width: cardW, height: ceil(y + padV - top))
         let layout = PromptRowLayout(cardFrame: cardFrame, texts: texts, approval: nil, symbols: symbols, rules: rules,
-                                     shopping: .order(OrderCardGeometry(buttons: placed, items: itemHits, payTitle: pay, font: font, stacked: stacked, isShopPay: o.isShopPay)),
+                                     shopping: .order(OrderCardGeometry(buttons: placed, items: itemHits, payTitle: pay, payLabel: payLabel(o), font: font,
+                                                                        stacked: stacked, isShopPay: wearsShopPay(o), enabled: !card.running)),
                                      accessibility: spoken.joined(separator: ". "))
         return RowLayout(height: ceil(cardFrame.maxY + dp(6)), content: .prompt(layout))
     }
@@ -246,6 +270,8 @@ final class OrderCardButtons: UIView {
             button.isHidden = false
             button.frame = frame
             button.configuration = config(kind, title: OrderCardLayout.title(for: kind, pay: g.payTitle), font: g.font, isShopPay: g.isShopPay)
+            button.accessibilityLabel = kind == .pay ? g.payLabel : nil
+            button.isEnabled = g.enabled
             shown.insert(kind)
             actionButtons.append(button)
         }
@@ -315,8 +341,8 @@ final class OrderCardButtons: UIView {
                 c.image = UIImage(systemName: "bag.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: max(12, font.pointSize - 2), weight: .semibold))
                 c.imagePadding = 6
             } else {
-                c.baseBackgroundColor = ChatPalette.tint
-                c.baseForegroundColor = ChatPalette.onTint
+                c.baseBackgroundColor = ChatPalette.tintFill
+                c.baseForegroundColor = ChatPalette.onTintFill
             }
         case .cancel:
             c = .plain()

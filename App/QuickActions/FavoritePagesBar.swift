@@ -49,7 +49,7 @@ struct FavoritePagesBand: View {
             } face: {
                 if let symbol = page.symbol, !symbol.isEmpty {
                     Image(systemName: QuickTileLook.symbol(symbol))
-                        .font(Font.hq(Theme.isDesktop ? .caption : .footnote).weight(.semibold))
+                        .font(Font.hq(Theme.isDesktop ? .caption : .footnote, weight: .semibold))
                         .foregroundStyle(picked && !quiet ? Theme.pickedPillInk : Color.hqLabel2)
                 }
             }
@@ -178,7 +178,7 @@ private struct FavoriteMorePill: View {
         let height = SessionPill<EmptyView>.height
         HStack(spacing: dp(6)) {
             DashboardPagesBand.mark("ellipsis")
-            Text("").font(Font.hq(Theme.isDesktop ? .footnote : .subheadline).weight(.medium))
+            Text("").font(Font.hq(Theme.isDesktop ? .footnote : .subheadline, weight: .medium))
         }
         .padding(.leading, dp(10))
         .padding(.trailing, dp(12))

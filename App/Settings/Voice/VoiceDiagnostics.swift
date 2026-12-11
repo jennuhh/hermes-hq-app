@@ -580,7 +580,7 @@ struct VoiceDiagnosticsView: View {
     private func testButton(_ title: String, id: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity, minHeight: dp(30))
@@ -601,7 +601,7 @@ struct VoiceDiagnosticsView: View {
             .accessibilityIdentifier("voice.diag.status")
         if status == .microphoneOff {
             let open = Button(PrivacySettingsLink.openTitle, action: model.openSystemSettings)
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("voice.diag.open-settings")
             if typeSize.isAccessibilitySize {

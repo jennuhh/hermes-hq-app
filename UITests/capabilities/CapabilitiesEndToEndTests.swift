@@ -233,7 +233,7 @@ final class CapabilitiesEndToEndTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["plugin-row-web-clipper"].waitForExistence(timeout: 10), "the plugins list shows")
         let row = app.descendants(matching: .any)["plugin-catalog-row-hermes-hq-proactive"]
         for _ in 0..<8 where !row.exists || !row.isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "Proactivity is listed under From Hermes HQ")
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "Proactivity is listed under From HQ")
         reach(app, row)
         shot(app, "hq-plugins-list")
         row.tap()
@@ -471,7 +471,7 @@ final class CapabilitiesEndToEndTests: XCTestCase {
         // [plugin-updates] The same sheet the app's add-on updates in: the plugin and its versions, the steps, Update.
         let go = app.buttons["addon-update.go"]
         XCTAssertTrue(go.waitForExistence(timeout: 10), "the update sheet asks first")
-        XCTAssertTrue(app.staticTexts["Update web-clipper?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Update Web Clipper?"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["addon-update.versions"].waitForExistence(timeout: 5), "from which version to which")
         sleep(2)   // the sheet fits itself to its steps
         shot(app, "plugin-update-sheet")
@@ -482,11 +482,8 @@ final class CapabilitiesEndToEndTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 5) { (mine.value as? String) == "1" }, "the switch is on")
         shot(app, "plugin-update-sheet-mine")
         go.tap()
-        // The update asks for more than the plugin had: the phone shows what and asks.
-        let ask = app.alerts.firstMatch
-        XCTAssertTrue(ask.waitForExistence(timeout: 8), "new permissions are asked for")
-        shot(app, "plugin-update-consent")
-        ask.buttons["Apply Update"].tap()
+        // Smooth update: clicking Update applies capability additions directly without an extra "Apply Update" modal.
+        XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 2), "no extra Apply Update confirmation modal")
         XCTAssertTrue(waitUntil(timeout: 10) { self.plugin("web-clipper")["update_available"] as? Bool == false }, "the gateway updated it")
         XCTAssertTrue(app.staticTexts["Restart Hermes to Finish"].waitForExistence(timeout: 10), "installed; the restart is the owner's")
         shot(app, "plugin-update-restart")
@@ -526,11 +523,11 @@ final class CapabilitiesEndToEndTests: XCTestCase {
         openMoreRow(app, "settings")
         let row = app.descendants(matching: .any)["settings.plugin-update"]
         XCTAssertTrue(row.waitForExistence(timeout: 10), "Settings has a Plugin Update Available row")
-        XCTAssertTrue(app.staticTexts["web-clipper has a newer version."].exists, "saying which plugin")
+        XCTAssertTrue(app.staticTexts["Web Clipper has a newer version."].exists, "saying which plugin")
         shot(app, "plugin-update-settings")
         row.tap()
         XCTAssertTrue(app.buttons["addon-update.go"].waitForExistence(timeout: 15), "the row opens the update sheet")
-        XCTAssertTrue(app.staticTexts["Update web-clipper?"].exists)
+        XCTAssertTrue(app.staticTexts["Update Web Clipper?"].exists)
         app.buttons["addon-update.close"].firstMatch.tap()
         XCTAssertTrue(waitUntil(timeout: 8) { row.isHittable }, "Not Now: the row stays")
     }
@@ -553,7 +550,7 @@ final class CapabilitiesEndToEndTests: XCTestCase {
         go.tap()
         let ask = app.buttons["addon-update.ask-bot-update"]
         XCTAssertTrue(ask.waitForExistence(timeout: 15), "the ending offers the main bot")
-        XCTAssertTrue(app.staticTexts["web-clipper Adds Python Packages"].exists)
+        XCTAssertTrue(app.staticTexts["Web Clipper Adds Python Packages"].exists)
         let line = app.staticTexts["addon-update.line"]
         XCTAssertTrue(line.label.contains("(readability-lxml and tzdata)"), "the packages, by name: \(line.label)")
         XCTAssertFalse(app.buttons["addon-update.retry"].exists, "no Try Again that would only fail again")
@@ -567,8 +564,8 @@ final class CapabilitiesEndToEndTests: XCTestCase {
         XCTAssertEqual(plugin("web-clipper")["update_available"] as? Bool, true, "the app itself changed nothing")
     }
 
-    /// [plugin-consent] With the add-on that can (0.9.52), an update that adds Python packages is finished from the
-    /// app: the sheet shows the packages, and on Install and Update the add-on applies it. No bot, no command.
+    /// [plugin-consent] With the add-on that can (0.9.52+), an update that adds Python packages is finished directly
+    /// from the app on Update without an extra "Install and Update" modal alert. No bot, no command.
     @MainActor func testC12d_PluginUpdateWithPackagesFromTheApp() throws {
         try control(gateway.url, "/__seed", ["python_deps": ["web-clipper": "readability-lxml==0.8.1, tzdata; platform_system == 'Windows'"],
                                              "addon_updates": true])
@@ -587,11 +584,7 @@ final class CapabilitiesEndToEndTests: XCTestCase {
         if (mine.value as? String) != "1" { mine.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
         sleep(1)
         go.tap()
-        let ask = app.alerts["web-clipper adds Python packages"]
-        XCTAssertTrue(ask.waitForExistence(timeout: 15), "the packages are shown and asked about")
-        XCTAssertTrue(ask.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "readability-lxml")).firstMatch.exists)
-        shot(app, "plugin-update-packages-ask")
-        ask.buttons["Install and Update"].tap()
+        XCTAssertFalse(app.alerts["web-clipper adds Python packages"].waitForExistence(timeout: 2), "no extra Install and Update modal")
         XCTAssertTrue(waitUntil(timeout: 20) { self.plugin("web-clipper")["update_available"] as? Bool == false }, "the add-on applied it")
         XCTAssertTrue(app.staticTexts["Restart Hermes to Finish"].waitForExistence(timeout: 15), "installed; only the restart is left")
         XCTAssertFalse(app.buttons["addon-update.ask-bot-update"].exists, "nothing handed to a bot")

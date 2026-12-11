@@ -66,8 +66,8 @@ nonisolated enum NotificationText {
     static func notification(kind: String, who: NotificationWho?, text: String?, title: String? = nil, body: String? = nil, previews: Bool = true) -> NotificationCopy {
         let passed = { (value: String?, fallback: String) in value.map { String(redact(oneLine($0)).prefix(240)) }.flatMap { $0.isEmpty ? nil : $0 } ?? fallback }
         switch kind {
-        case "test": return NotificationCopy(title: passed(title, "Hermes HQ"), body: passed(body, "Notifications are working."))
-        case "plugin": return NotificationCopy(title: passed(title, "Hermes HQ"), body: previews ? passed(body, "Notifications are working.") : "Open Hermes HQ to see what’s new")
+        case "test": return NotificationCopy(title: passed(title, "HQ"), body: passed(body, "Notifications are working."))
+        case "plugin": return NotificationCopy(title: passed(title, "HQ"), body: previews ? passed(body, "Notifications are working.") : "Open HQ to see what’s new")
         case "credits": return NotificationCopy(title: passed(title, "Credits"), body: previews ? passed(body, "Your credit balance changed.") : "Your credit balance changed")
         default: break
         }
@@ -83,11 +83,11 @@ nonisolated enum NotificationText {
                 : kind == "input" ? (from.isEmpty ? "A question is waiting for your answer" : "\(from) is waiting for your answer")
                 : reply ? (from.isEmpty ? "New reply" : "New reply from \(from)")
                 : kind == "turnError" ? (from.isEmpty ? "A reply couldn’t finish" : "\(from) couldn’t finish a reply")
-                : kind == "backgroundDone" ? "A background task finished" : "Open Hermes HQ to see what’s new"
+                : kind == "backgroundDone" ? "A background task finished" : "Open HQ to see what’s new"
             return NotificationCopy(title: "", body: line)
         }
         let fallback = approval ? "Approval needed" : kind == "input" ? "Question" : reply ? "New reply" : kind == "turnError" ? "Reply failed"
-            : kind == "backgroundDone" ? "Background task" : "Hermes HQ"
+            : kind == "backgroundDone" ? "Background task" : "HQ"
         let heading = name.isEmpty ? fallback : name
         let subtitle = group.isEmpty && chat != heading ? chat : ""
         let shown = preview(text ?? "")
@@ -100,7 +100,7 @@ nonisolated enum NotificationText {
         case "message.complete", "turnDone": line = shown.isEmpty ? "New reply" : shown
         case "turnError": line = shown.isEmpty ? "Couldn’t finish this reply" : "Couldn’t finish: \(errorSentence(preview(text ?? "", max: 150)))"
         case "backgroundDone": line = shown.isEmpty ? "A background task finished" : shown
-        default: line = shown.isEmpty ? "Open Hermes HQ to see what’s new" : shown
+        default: line = shown.isEmpty ? "Open HQ to see what’s new" : shown
         }
         return NotificationCopy(title: heading, subtitle: subtitle, body: line)
     }

@@ -17,6 +17,8 @@ final class Theme {
     private(set) var textSizeTick = 0
     @ObservationIgnored private let store: ThemeStore
     @ObservationIgnored private var textSizeWatch: NSObjectProtocol?
+    @ObservationIgnored private var boldTextWatch: NSObjectProtocol?
+    @ObservationIgnored private var boldTextDrawn = HQFont.portalBoldText
     @ObservationIgnored private var watchedWindows = Set<ObjectIdentifier>()
 
     init(store: ThemeStore = ThemeStore(lookAllowed: ThemeFeature.desktopLook)) {
@@ -34,6 +36,30 @@ final class Theme {
                 guard let self, self.state.desktopLook || self.state.scale != 1 else { return }
                 self.textSizeTick &+= 1
             }
+        }
+        boldTextWatch = NotificationCenter.default.addObserver(forName: HQAccessibility.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.boldTextChanged() }
+        }
+    }
+
+    /// [portal] Bold Text went on or off while text is set in Mona Sans. iOS does not make a bundled face heavier, so
+    /// the app makes its fonts again a step up (`HQFont.portalWeight`) and lays the screens out as for any change of
+    /// typeface. Every other state: nothing, the system's fonts are iOS's to change.
+    private func boldTextChanged() {
+        let bold = HQFont.portalBoldText
+        guard bold != boldTextDrawn else { return }
+        boldTextDrawn = bold
+        guard HQFont.sansStepsItself else { return }
+        textSizeTick &+= 1
+        generation = ThemeTable.install(ThemeResolver.resolve(state))
+        UIView.performWithoutAnimation {
+            for window in windows {
+                adopt(window)
+                window.updateTraitsIfNeeded()
+                ThemeChrome.restyle(window, layoutChanged: true)
+            }
+            NotificationCenter.default.post(name: Theme.didChange, object: self, userInfo: ["layout": true, "look": false])
+            for window in windows { window.layoutIfNeeded() }
         }
     }
 
@@ -67,7 +93,8 @@ final class Theme {
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
         let tokens = set.tokens(dark: traits.userInterfaceStyle == .dark, increaseContrast: high)
         // Start from the brand `tint` (not lightened `tintText`) so switches stay rich in the skin's own hue.
-        let raw = tokens.tint.over(tokens.page.over(.white))
+        // [portal] The fill accent: the desktop's switch track is its brand fill in both modes (portal-controls.css:604).
+        let raw = tokens.tintFill.over(tokens.page.over(.white))
         if RGBA.white.contrast(with: raw) >= 3.0 { return raw.uiColor }
         var track = raw
         var keep = 96.0
@@ -181,6 +208,19 @@ final class Theme {
         reload()
     }
 
+    /// [openclaw-themes] The active account's side: OpenClaw's themes and look name on an OpenClaw gateway, Hermes's
+    /// otherwise (no account too). Saved, so the next launch opens on it before the account is back. A DEBUG build
+    /// launched with `-HQDebugThemeSide openclaw` stays on OpenClaw whatever the account (ThemeDebugHooks).
+    func follow(openClaw: Bool) {
+        var side = ThemeSide(openClaw: openClaw)
+        #if DEBUG
+        if let forced = ThemeDebugHooks.forcedSide { side = forced }
+        #endif
+        guard store.side != side else { return }
+        store.setSide(side)
+        reload()
+    }
+
     func setHighContrast(_ on: Bool) {
         store.setHighContrast(on)
         reload()
@@ -200,7 +240,7 @@ final class Theme {
     /// Theme › Bubble Corners: set once the slider is let go, so a drag doesn't lay every chat out again.
     /// [desktop-corners] The look in use's own corner: each look keeps the one picked in it.
     func setBubbleCorners(_ points: Int) {
-        store.setBubbleCorners(points, desktop: state.desktopLook)
+        store.setBubbleCorners(points, desktop: state.desktopLook, desktopStandard: state.desktopCornersStandard)
         reload()
     }
 

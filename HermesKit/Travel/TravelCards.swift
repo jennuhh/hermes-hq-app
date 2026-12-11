@@ -36,7 +36,8 @@ nonisolated enum TravelCards {
         var departTime: String
         var arriveTime: String
         var duration: String
-        var stops: Int
+        /// nil: the bot didn't say and the segments don't tell ([rich-cards]: never guessed as nonstop).
+        var stops: Int?
         var stopSummary: String
         var cabin: String
         var fareTier: String
@@ -54,20 +55,23 @@ nonisolated enum TravelCards {
         var caution: [String]
 
         var routeLabel: String { "\(origin) → \(destination)" }
+        /// "Nonstop", "1 stop", the bot's own summary; "" when the stops aren't known (the label is left out).
         var stopsLabel: String {
             if !stopSummary.isEmpty { return stopSummary }
             switch stops {
-            case 0: return "Nonstop"
-            case 1: return "1 stop"
-            default: return "\(stops) stops"
+            case nil: return ""
+            case 0?: return "Nonstop"
+            case 1?: return "1 stop"
+            case let n?: return "\(n) stops"
             }
         }
     }
 
     struct Flights: Hashable, Sendable {
         var note: String
-        /// Live step indicator such as "Searching flights" or "Checking the fare".
-        var step: String
+        /// [rich-cards] The trip in the bot's words ("SFO → JFK · Fri Mar 6 – Mon Mar 9 · Round trip · 2 adults"):
+        /// the card's one-line header, and part of a Book or Watch message.
+        var trip: String = ""
         /// Filters relaxed when no exact flights matched (e.g., ["Nonstop only", "Morning departure"]).
         var relaxedFilters: [String]
         var flights: [Flight]
@@ -106,7 +110,6 @@ nonisolated enum TravelCards {
 
     struct Hotels: Hashable, Sendable {
         var note: String
-        var step: String
         var location: String
         var checkIn: String
         var checkOut: String
@@ -148,7 +151,7 @@ nonisolated enum TravelCards {
         let follow = strings(args["follow_ups"] ?? args["followUps"], max: maxFollowUps, length: 60)
         return Flights(
             note: text(args["note"], 200),
-            step: text(args["step"] ?? args["status"], 60),
+            trip: text(args["trip"], 120),
             relaxedFilters: relaxed,
             flights: Array(list.prefix(maxFlights)),
             followUps: follow
@@ -184,7 +187,8 @@ nonisolated enum TravelCards {
                 layover: text(s["layover"], 60)
             )
         }
-        let inferredStops = segments.count >= 2 ? min(9, segments.count - 1) : 0
+        // [rich-cards] Unsaid and not shown by two or more segments: unknown, not "Nonstop".
+        let inferredStops: Int? = segments.count >= 2 ? min(9, segments.count - 1) : nil
         let stops = whole(amount(o["stops"]), in: 0...9) ?? inferredStops
         return Flight(
             id: flightId(airline: airline, origin: origin, destination: dest, depart: depart, url: link),
@@ -225,7 +229,6 @@ nonisolated enum TravelCards {
         let follow = strings(args["follow_ups"] ?? args["followUps"], max: maxFollowUps, length: 60)
         return Hotels(
             note: text(args["note"], 200),
-            step: text(args["step"] ?? args["status"], 60),
             location: text(args["location"], 80),
             checkIn: text(args["check_in"] ?? args["checkIn"], 40),
             checkOut: text(args["check_out"] ?? args["checkOut"], 40),
@@ -291,6 +294,8 @@ nonisolated enum TravelCards {
         var asked: [String: Set<Ask>] = [:]
         /// Card key ("<messageId>|<callId>") → asks directed at that card's options (so repeat searches start fresh).
         var askedByCall: [String: [String: Set<Ask>]] = [:]
+        /// [rich-cards] How many messages of yours the chat holds: one more hides older cards' follow-up chips.
+        var yourMessages = 0
 
         func asked(for cardKey: String, ids: [String]) -> [String: Set<Ask>] {
             if !cardKey.isEmpty, let scoped = askedByCall[cardKey] {
@@ -315,21 +320,55 @@ nonisolated enum TravelCards {
         }
     }
 
-    static func message(_ ask: Ask, flight: Flight) -> String {
-        let header = "[Hermes HQ travel \(flight.id): \(ask.rawValue)]"
+    /// "Example Air SFO → JFK (08:15 – 16:45)": a flight named in a message.
+    private static func named(_ flight: Flight) -> String {
         let times = timeRange(flight.departTime, flight.arriveTime)
-        let timePart = times.isEmpty ? "" : " (\(times))"
+        return "\(flight.airline) \(flight.routeLabel)" + (times.isEmpty ? "" : " (\(times))")
+    }
+
+    /// [rich-cards] The line a "Book … Instead" adds: the earlier pick from the same search is dropped, not booked too.
+    private static func insteadLine(_ earlier: String) -> String { "Instead of the \(earlier) I asked for before: drop that one." }
+
+    /// `trip`: the card's `Flights.trip`, so the bot knows the dates, the travellers and one-way or return.
+    /// `instead`: the flight from the same card asked to book before this one.
+    static func message(_ ask: Ask, flight: Flight, trip: String = "", instead: Flight? = nil) -> String {
+        let header = "[Hermes HQ travel \(flight.id): \(ask.rawValue)]"
         let fareText = ShoppingCards.price(flight.price, currency: flight.currency, locale: ShoppingCards.messageLocale)
-        let desc = "\(flight.airline) \(flight.routeLabel)\(timePart) for \(fareText)"
+        let desc = "\(named(flight)) for \(fareText)"
+        let tripLine = trip.isEmpty ? "" : "\nTrip: \(trip)."
         switch ask {
         case .book:
-            return "\(header)\nBook this flight for me: \(desc).\n\(flight.url.absoluteString)\nVerify the current fare, bag rules, and seat availability, then stop before final payment and confirm the total with me."
+            let drop = instead.map { "\n" + insteadLine(named($0)) } ?? ""
+            return "\(header)\nBook this flight for me: \(desc).\(drop)\(tripLine)\n\(flight.url.absoluteString)\nVerify the current fare, bag rules, and seat availability, then stop before final payment and confirm the total with me."
         case .watchPrice:
-            return "\(header)\nWatch the fare on this flight and tell me if it drops below \(fareText): \(desc).\n\(flight.url.absoluteString)"
+            return "\(header)\nWatch the fare on this flight and tell me if it drops below \(fareText): \(desc).\(tripLine)\n\(flight.url.absoluteString)"
         }
     }
 
-    static func message(_ ask: Ask, hotel: Hotel, trip: Hotels? = nil) -> String {
+    /// The one route every flight shares ("SFO → JFK"); nil when they differ.
+    static func sharedRoute(_ flights: [Flight]) -> String? {
+        guard let first = flights.first?.routeLabel, flights.allSatisfy({ $0.routeLabel == first }) else { return nil }
+        return first
+    }
+
+    /// [rich-cards] The line over a flight card's rows: the bot's `trip`, else the route every row shares; "" for none.
+    static func header(_ f: Flights) -> String {
+        f.trip.isEmpty ? (sharedRoute(f.flights) ?? "") : f.trip
+    }
+
+    /// The header names the rows' route, so each row's top line is its times alone (the arrival and its "+1" fit).
+    static func headerShowsRoute(_ f: Flights) -> Bool {
+        guard let first = f.flights.first, sharedRoute(f.flights) != nil else { return false }
+        return f.trip.isEmpty || (f.trip.contains(first.origin) && f.trip.contains(first.destination))
+    }
+
+    /// "4.3/5": a guest rating (★ is for a hotel's class).
+    static func ratingWords(_ rating: Double) -> String { String(format: "%.1f/5", rating) }
+
+    /// The cancellation is free ("Free cancellation until Mar 4"): the tile says so.
+    static func freeCancellation(_ hotel: Hotel) -> Bool { hotel.cancellation.lowercased().hasPrefix("free cancel") }
+
+    static func message(_ ask: Ask, hotel: Hotel, trip: Hotels? = nil, instead: Hotel? = nil) -> String {
         let header = "[Hermes HQ travel \(hotel.id): \(ask.rawValue)]"
         let rate: String
         if let nightly = hotel.pricePerNight {
@@ -351,10 +390,13 @@ nonisolated enum TravelCards {
         let context = tripBits.isEmpty ? "" : " (\(tripBits.joined(separator: ", ")))"
         switch ask {
         case .book:
-            return "\(header)\nBook this hotel for me: \(hotel.name)\(rate)\(context).\n\(hotel.url.absoluteString)\nVerify room availability, taxes, and cancellation terms, then stop before final payment and confirm the total with me."
+            let drop = instead.map { "\n" + insteadLine($0.name) } ?? ""
+            return "\(header)\nBook this hotel for me: \(hotel.name)\(rate)\(context).\(drop)\n\(hotel.url.absoluteString)\nVerify room availability, taxes, and cancellation terms, then stop before final payment and confirm the total with me."
         case .watchPrice:
-            // The name after a colon, like the other three: the chat bubble says which hotel (`bubbleWords`).
-            return "\(header)\nWatch the nightly rate for this hotel and tell me if it drops: \(hotel.name)\(rate)\(context).\n\(hotel.url.absoluteString)"
+            // The name after a colon, like the other three: the chat bubble says which hotel (`bubbleWords`). A stay
+            // with only a total is watched by its price, not a nightly rate it never had.
+            let what = hotel.pricePerNight == nil ? "price" : "nightly rate"
+            return "\(header)\nWatch the \(what) for this hotel and tell me if it drops: \(hotel.name)\(rate)\(context).\n\(hotel.url.absoluteString)"
         }
     }
 
@@ -368,11 +410,13 @@ nonisolated enum TravelCards {
 
     static func answers(_ messages: [ChatMessage], queued: [String] = []) -> Answers {
         var out = Answers()
-        var activeCardForOption: [String: String] = [:]
+        // [rich-cards] Option id → every card showing it before the ask: "show more" can show a flight again, and a
+        // tap on the older card must mark that card too (it would offer to send the same ask again).
+        var cardsForOption: [String: [String]] = [:]
         func scan(_ text: String) {
             if let found = answer(in: text) {
                 out.asked[found.id, default: []].insert(found.ask)
-                if let cardKey = activeCardForOption[found.id] {
+                for cardKey in cardsForOption[found.id] ?? [] {
                     out.askedByCall[cardKey, default: [:]][found.id, default: []].insert(found.ask)
                 }
             }
@@ -383,18 +427,31 @@ nonisolated enum TravelCards {
                     let cardKey = "\(message.id)|\(call.id)"
                     if call.name == flightsTool, let parsed = flights(call) {
                         out.askedByCall[cardKey] = [:]
-                        for f in parsed.flights { activeCardForOption[f.id] = cardKey }
+                        for f in parsed.flights { cardsForOption[f.id, default: []].append(cardKey) }
                     } else if call.name == hotelsTool, let parsed = hotels(call) {
                         out.askedByCall[cardKey] = [:]
-                        for h in parsed.hotels { activeCardForOption[h.id] = cardKey }
+                        for h in parsed.hotels { cardsForOption[h.id, default: []].append(cardKey) }
                     }
                 }
             } else if message.role == .user {
+                out.yourMessages += 1
                 for case .text(let text) in message.parts { scan(text) }
             }
         }
         for text in queued { scan(text) }
         return out
+    }
+
+    /// [rich-cards] Which of `ids` you asked to book last (queued answers are the newest): what a "Book … Instead"
+    /// drops. By time, not by the card's order: after two switches only the newest pick is still live.
+    static func lastBooked(among ids: Set<String>, in messages: [ChatMessage], queued: [String] = []) -> String? {
+        let texts = messages.filter { $0.role == .user }.flatMap { m in
+            m.parts.compactMap { part -> String? in if case .text(let t) = part { t } else { nil } }
+        } + queued
+        for text in texts.reversed() {
+            if let found = answer(in: text), found.ask == .book, ids.contains(found.id) { return found.id }
+        }
+        return nil
     }
 
     /// Clean short bubble label for travel card actions.

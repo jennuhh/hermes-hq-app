@@ -171,8 +171,14 @@ public static class MemoText
     public static string Prompt(string reference, string typed) =>
         string.Join("\n\n", new[] { reference, VoiceMemo.TrimWhitespaceAndNewlines(typed) }.Where(s => s.Length > 0));
 
-    /// The optimistic bubble before the upload: `MEDIA:"<local path>"` (+ "\n\n" + typed).
-    public static string Optimistic(string localPath, string typed) => Prompt($"MEDIA:\"{localPath}\"", typed);
+    /// The optimistic bubble before the upload: `MEDIA:"<local path>"` (carrying the live transcript already heard, when
+    /// present, so the bubble never flashes "Transcribing…") (+ "\n\n" + typed).
+    public static string Optimistic(string localPath, string typed, string? words = null)
+    {
+        var heard = words != null ? VoiceMemo.TrimWhitespaceAndNewlines(words) : "";
+        var reference = heard.Length > 0 ? Reference(localPath, MemoSaid.Words(heard)) : $"MEDIA:\"{localPath}\"";
+        return Prompt(reference, typed);
+    }
 
     /// The memo's gateway path as the directive quotes it, or null when the directive can't carry it (a quote or a line
     /// break, a relative path, a backslash in a POSIX path, or not audio): then the gateway's `ref_text` goes instead.

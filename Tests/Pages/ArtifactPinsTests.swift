@@ -175,6 +175,43 @@ struct ArtifactPinsTests {
         #expect(ArtifactsViewController.gridMetrics(width: 353, spacing: 12, scale: 0.9).columns == 2)   // never smaller than 100 %
     }
 
+    @Test func desktopGridUsesComfortableFourColumnSquareCells() {
+        let compact = ArtifactsViewController.gridMetrics(width: 640, spacing: 16, scale: 1, desktop: true)
+        #expect(compact.columns == 2)
+        #expect(compact.cell >= 300)
+
+        let standard = ArtifactsViewController.gridMetrics(width: 880, spacing: 16, scale: 1, desktop: true)
+        #expect(standard.columns == 3)
+        #expect(standard.cell >= 280)
+
+        let laptop = ArtifactsViewController.gridMetrics(width: 1232, spacing: 16, scale: 1, desktop: true)
+        #expect(laptop.columns == 4)
+        #expect(laptop.cell == 296)
+
+        // Ultra-wide displays stay capped at 4 columns within a 1400 pt grid instead of fragmenting into 7-9 narrow tiles.
+        let ultrawide = ArtifactsViewController.gridMetrics(width: 2100, spacing: 16, scale: 1, desktop: true)
+        #expect(ultrawide.columns == 4)
+        #expect(ultrawide.cell == 338)
+    }
+
+    /// [mac-tiles] A Mac tile's page lays out in a widget's cell and is drawn grown to its tile, so it fills the tile
+    /// the same way at every window width; a phone's or an iPad's tile keeps the app's own scale.
+    @Test func macTilePageGrowsWithItsCell() {
+        typealias Page = ArtifactsViewController
+        #expect(Page.tileZoom(cell: 235, scale: 1, desktop: true) == 1)
+        #expect(Page.tileZoom(cell: 296, scale: 1, desktop: true) == 1.25)      // a laptop's four columns
+        #expect(Page.tileZoom(cell: 338, scale: 1, desktop: true) == 1.4)       // an ultra-wide's
+        #expect(Page.tileZoom(cell: 600, scale: 1, desktop: true) == 1.6)       // never over 160 %
+        #expect(Page.tileZoom(cell: 200, scale: 1.1, desktop: true) == 1.1)     // never under the app's scale
+        #expect(Page.tileZoom(cell: 390, scale: 1.5, desktop: true) == 1.65)    // UI Scale 150 %: wider cells, the same fill
+        #expect(Page.tileZoom(cell: 900, scale: 1.5, desktop: true) == 2.4)     // the cap follows the app's scale
+        #expect(Page.tileZoom(cell: 170, scale: 1, desktop: false) == 1)        // a phone's tile: the app's scale alone
+        #expect(Page.tileZoom(cell: 300, scale: 1.2, desktop: false) == 1.2)
+        // On the snapshot's 5 % step, so the picture's key and the live page agree.
+        let zoom = Page.tileZoom(cell: 296, scale: 1, desktop: true)
+        #expect(PageSnapshots.Shape.frame(width: 296, height: 296, zoom: zoom).zoom == zoom)
+    }
+
     @Test func zoomedFrameHasItsOwnKey() {
         #expect(PageSnapshots.Shape.frame(width: 250, height: 250).key == "frame250x250")
         #expect(PageSnapshots.Shape.frame(width: 250, height: 250, zoom: 1.3).key == "frame250x250z130")

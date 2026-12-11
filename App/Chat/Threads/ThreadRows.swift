@@ -33,6 +33,8 @@ nonisolated struct ThreadRow {
     /// What it shows, oldest first: bubbles, and the waiting row while its reply has nothing to show yet.
     var inner: [ChatRow]
     var tint: ThreadTint
+    var preview: ThreadAttachmentPreview? = nil
+    var mediaContext: MediaContext? = nil
 }
 
 nonisolated struct ThreadLayout: @unchecked Sendable {
@@ -43,6 +45,8 @@ nonisolated struct ThreadLayout: @unchecked Sendable {
     }
     /// The header's line (glyph, name, tail, chevron), the vertical line, the inner rows; all in row coordinates.
     var header: CGRect
+    var preview: ThreadPreviewLayout? = nil
+    var previewFrame: CGRect = .zero
     var line: CGRect
     var inner: [Inner]
 }
@@ -86,6 +90,21 @@ nonisolated enum ThreadRows {
     }
 
     private static func foldedRow(_ thread: ChatThread, anchorId: String, input: ChatRowBuilder.Input) -> ChatRow {
+        let preview = ThreadAttachmentPreview(thread)
+        if !preview.attachments.isEmpty || preview.hasMemo {
+            let row = openRow(thread, anchorId: anchorId, input: input)
+            if case .thread(var payload) = row.kind {
+                payload.inner = payload.inner.filter(isMemo)
+                payload.tail = ThreadRules.foldedTail(thread)
+                var hasher = Hasher()
+                hasher.combine(row.fingerprint)
+                hasher.combine(payload.tail)
+                hasher.combine(payload.inner.count)
+                return ChatRow(id: anchorId + foldedMark + thread.id, messageId: anchorId, scope: input.scope,
+                               fingerprint: hasher.finalize(), kind: .thread(payload), gapAbove: row.gapAbove, variant: row.variant)
+            }
+            return row
+        }
         let name = ThreadRules.name(thread)
         let tail = ThreadRules.foldedTail(thread)
         var row = BackgroundResultRow(title: name, result: "", process: false, expanded: false)
@@ -96,6 +115,11 @@ nonisolated enum ThreadRows {
         hasher.combine(tail)
         return ChatRow(id: anchorId + foldedMark + thread.id, messageId: anchorId, scope: input.scope, fingerprint: hasher.finalize(),
                        kind: .backgroundResult(row), gapAbove: ChatMetrics.turnGap, variant: 0)
+    }
+
+    private static func isMemo(_ row: ChatRow) -> Bool {
+        if case .bubble(let bubble) = row.kind { return bubble.memo != nil }
+        return false
     }
 
     private static func openRow(_ thread: ChatThread, anchorId: String, input: ChatRowBuilder.Input) -> ChatRow {
@@ -115,11 +139,18 @@ nonisolated enum ThreadRows {
             rows = [ChatRow(id: "waiting", messageId: "waiting", scope: thread.scope, fingerprint: RowHash.of(waiting.label),
                             kind: .waiting(waiting), gapAbove: ChatMetrics.turnGap, variant: 0)]
         }
+        // Keep the opening memo visible even once a later question becomes the shown turn.
+        if ThreadAttachmentPreview(thread).hasMemo, let first = thread.spoken.first(where: { $0.role == .user }),
+           !shown.messages.contains(where: { $0.id == first.id }) {
+            let opening = ChatRowBuilder.Input(messages: [first], isRunning: false, botName: input.botName, expanded: [], scope: thread.scope)
+            rows.insert(contentsOf: ChatRowBuilder.build(opening).filter(isMemo), at: 0)
+        }
         let header = ThreadRules.header(thread)
         let payload = ThreadRow(key: thread.id, name: header.name, tail: thread.problem ?? header.tail, problem: thread.problem != nil,
-                                inner: rows, tint: input.threadTint)
+                                inner: rows, tint: input.threadTint, preview: ThreadAttachmentPreview(thread), mediaContext: thread.media.context)
         var hasher = Hasher()
         RowHash.add(payload.name, to: &hasher)
+        hasher.combine(payload.preview); hasher.combine(payload.mediaContext)
         hasher.combine(payload.tail); hasher.combine(payload.problem); hasher.combine(payload.tint)
         for row in rows {
             hasher.combine(row.id); hasher.combine(row.fingerprint); hasher.combine(row.variant); hasher.combine(row.gapAbove)
@@ -135,17 +166,24 @@ nonisolated enum ThreadRows {
         let headerHeight = max(20, ceil(style.notice.lineHeight) + MacIdiom.pt(4))
         let header = CGRect(x: lineInset + dp(10), y: gap, width: max(0, width - lineInset - dp(10) - ChatMetrics.sideInset), height: headerHeight)
         var y = header.maxY
+        let previewX = indent + ChatMetrics.sideInset
+        let previewWidth = max(0, width - previewX - ChatMetrics.sideInset)
+        let preview = thread.preview.map { ThreadPreviewLayout($0, context: thread.mediaContext, width: previewWidth, style: style) }
+        let previewFrame = CGRect(x: previewX, y: y, width: previewWidth, height: preview?.height ?? 0)
+        y = previewFrame.maxY
         var inner: [ThreadLayout.Inner] = []
         let innerWidth = max(120, width - indent)
         for (index, item) in thread.inner.enumerated() {
             var item = item
             // The first row sits close under the header, whatever follows what.
-            if index == 0 { item.gapAbove = 2 }
+            if index == 0 {
+                item.gapAbove = (preview?.height ?? 0) > 0 ? AttachmentBubbleLayout.captionGap : 2
+            }
             let made = TextLayout.layout(item, width: innerWidth, style: style, keep: keep)
             inner.append(ThreadLayout.Inner(row: item, layout: made, frame: CGRect(x: indent, y: y, width: innerWidth, height: made.height)))
             y += made.height
         }
         let line = CGRect(x: lineInset, y: gap + dp(4), width: lineWidth, height: max(0, y - gap - dp(4)))
-        return RowLayout(height: y + 2, content: .thread(ThreadLayout(header: header, line: line, inner: inner)))
+        return RowLayout(height: y + 2, content: .thread(ThreadLayout(header: header, preview: preview, previewFrame: previewFrame, line: line, inner: inner)))
     }
 }

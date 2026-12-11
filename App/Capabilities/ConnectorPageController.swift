@@ -44,7 +44,7 @@ struct ConnectorRow: View {
                 HStack(spacing: dp(12)) {
                     CatalogLogo(server: server, entry: entry, size: 34)   // [directory]
                     VStack(alignment: .leading, spacing: dp(2)) {
-                        Text(title ?? server.name).font(Font.hq(.body).weight(SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)   // [mac] regular on the Mac, as Skills' names (Mac polish #95)
+                        Text(title ?? server.name).font(Font.hq(.body, weight: SkillRowMetrics.titleWeight)).foregroundStyle(Color.hqLabel)   // [mac] regular on the Mac, as Skills' names (Mac polish #95)
                         ConnectorStatusLine(words: Self.shownWords(server), tone: ConnectorTone.of(server))
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(Self.words(server))
@@ -703,7 +703,7 @@ struct ConnectorPageView: View {
             } else {
                 switch page.toolsState {
                 case .idle, .reading:
-                    HStack(spacing: dp(10)) { ProgressView(); Text("Reading the tool list").foregroundStyle(Color.hqLabel2) }
+                    HQDelayedProgressView(label: "Reading the tool list", labelFont: Font.hq(.body))
                 case .failed:
                     VStack(alignment: .leading, spacing: dp(8)) {
                         Text("Tool list unavailable.").foregroundStyle(Color.hqLabel2)
@@ -768,7 +768,7 @@ struct ConnectorPageView: View {
         if editable, page.search.isEmpty, page.permissionFilter == nil, !page.tools.isEmpty {
             if levels {
                 HStack(spacing: dp(12)) {
-                    Text("All Tools").font(Font.hq(.body).weight(.semibold)).foregroundStyle(Color.hqLabel)
+                    Text("All Tools").font(Font.hq(.body, weight: .semibold)).foregroundStyle(Color.hqLabel)
                     Spacer(minLength: 8)
                     Menu {
                         ForEach(McpToolPermission.allCases, id: \.self) { level in
@@ -783,7 +783,7 @@ struct ConnectorPageView: View {
                             Text("Set All")
                             Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption2))
                         }
-                        .font(Font.hq(.footnote).weight(.semibold))
+                        .font(Font.hq(.footnote, weight: .semibold))
                         .foregroundStyle(Color.hqTint)
                         .padding(.horizontal, dp(10)).padding(.vertical, dp(6))
                         .background(Color.hqTint.opacity(0.12), in: .capsule)
@@ -801,7 +801,7 @@ struct ConnectorPageView: View {
                 }
             } else {
                 Toggle(isOn: Binding(get: { page.draftOff.isEmpty }, set: { page.setAll($0) })) {
-                    Text("All Tools").font(Font.hq(.body).weight(.semibold))
+                    Text("All Tools").font(Font.hq(.body, weight: .semibold))
                 }
                 .disabled(page.saving)
                 .accessibilityHint("Turn every tool on or off")
@@ -815,7 +815,7 @@ struct ConnectorPageView: View {
             let current = page.permission(for: tool.name)
             HStack(spacing: dp(12)) {
                 VStack(alignment: .leading, spacing: dp(4)) {
-                    Text(tool.name).font(Font.hq(.body).monospaced()).foregroundStyle(current == .blocked ? Color.hqLabel2 : Color.hqLabel)
+                    Text(tool.name).font(Font.hqMono(.body)).foregroundStyle(current == .blocked ? Color.hqLabel2 : Color.hqLabel)
                     if !tool.description.isEmpty {
                         Text(tool.description).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).lineLimit(2)
                     }
@@ -864,10 +864,10 @@ struct ConnectorPageView: View {
             action()
         } label: {
             Text(title)
-                .font(Font.hq(.caption).weight(.semibold))
-                .foregroundStyle(active ? Color.hqOnTint : Color.hqLabel2)
+                .font(Font.hq(.caption, weight: .semibold))
+                .foregroundStyle(active ? Color.hqOnTintFill : Color.hqLabel2)
                 .padding(.horizontal, dp(10)).padding(.vertical, dp(6))
-                .background(active ? Color.hqTint : Color.hqFill3, in: .capsule)
+                .background(active ? Color.hqTintFill : Color.hqFill3, in: .capsule)
                 .hqPointerFill(Capsule())
         }
         .buttonStyle(.plain)
@@ -883,7 +883,7 @@ struct ConnectorPageView: View {
         }
         return HStack(spacing: dp(4)) {
             Image(systemName: level.symbol).font(Font.hq(.caption2))
-            Text(level.title).font(Font.hq(.caption).weight(.semibold))
+            Text(level.title).font(Font.hq(.caption, weight: .semibold))
             if interactive {
                 Image(systemName: "chevron.up.chevron.down").font(Font.hq(.caption2))
             }

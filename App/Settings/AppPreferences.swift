@@ -171,6 +171,23 @@ enum NewChatLast {
     }
 }
 
+/// [start-page] Owner 2026-12-09: the Mac opens on a new chat, its message box ready, instead of the last chat (or an
+/// empty pane). On unless Settings › Chat › Open on a New Chat is turned off; never on the iPhone or iPad.
+enum LaunchStartPage {
+    static let key = "hqn.launchStartPage"
+
+    static var chosen: Bool {
+        get { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+        set {
+            guard newValue != chosen else { return }
+            UserDefaults.standard.set(newValue, forKey: key)
+            AppLog.note("settings", "Open on a New Chat \(newValue ? "on" : "off")")
+        }
+    }
+
+    static var isOn: Bool { DeviceWord.isMac && chosen }
+}
+
 /// [cmd-n] Tester 2026-11-02 (Mac): ⌘N asked for a bot (and a project) every time. It now starts a chat with one bot at
 /// once, Hermes (the default profile) unless Settings › Chat › New Chat (⌘N) names another; ⇧⌘N (New Chat With…) keeps
 /// the chooser. `ask` puts the chooser back on ⌘N.
@@ -261,5 +278,105 @@ enum SendWhileBusy: String, CaseIterable, Identifiable {
     nonisolated static func queues(picked: SendWhileBusy? = nil, command: Bool = false, chosen: SendWhileBusy) -> Bool {
         if let picked { return picked == .queue }
         return command ? chosen == .steer : chosen == .queue
+    }
+}
+
+/// [compact-composer] How the chat message bar and its + sheet are laid out:
+/// - `.compact` (default): single-row Grok-style pill (+, field, mic, monochrome Talk/Send), with Model, Commands, and
+///   Link consolidated inside + and duplicate Memo/Talk tiles removed.
+/// - `.classic`: the previous two-row bar on iPhone/iPad (+, ☰, Model pill, mic, Talk/Send) and the expanded bar on
+///   Mac, with the original + sheet and ⋯ rows.
+enum ComposerStyle: String, CaseIterable, Identifiable {
+    case compact, classic
+    var id: String { rawValue }
+    var title: String { self == .compact ? "Compact" : "Classic" }
+
+    static let key = "hqn.composerStyle"
+    static let didChange = Notification.Name("hqn.composerStyle.didChange")
+
+    /// `-HQDebugComposerStyle compact|classic` (this launch only, for tests and captures).
+    nonisolated(unsafe) static var debugOverride: ComposerStyle?
+
+    static var chosen: ComposerStyle {
+        get {
+            if let debugOverride { return debugOverride }
+            return UserDefaults.standard.string(forKey: key).flatMap(ComposerStyle.init(rawValue:)) ?? .compact
+        }
+        set {
+            guard newValue != chosen else { return }
+            UserDefaults.standard.set(newValue.rawValue, forKey: key)
+            AppLog.note("settings", "Message Bar set to \(newValue.rawValue)")
+            NotificationCenter.default.post(name: didChange, object: nil)
+        }
+    }
+
+    static var isCompact: Bool { chosen == .compact }
+}
+
+/// [swipe-left] What a swipe in from the right edge of a bot's chat opens on iPhone and iPad (Settings › Chat ›
+/// Swipe Left in a Bot's Chat; owner 2026-12-09). The tab on that edge opens the same thing with a tap.
+/// - `.chats` (default): the bot's chats slide over the chat (`PhoneBotChatsDrawer`).
+/// - `.sideQuestion`: Hermes's `/btw`, typed into the message bar with the keys up (OpenClaw: its Side Chat sheet).
+/// - `.threads`: this chat's threads slide over it, newest first; a tap opens one.
+/// - `.browser`: Watch Browser for this chat (`AppModel.openBrowser`).
+/// - `.off`: no swipe and no tab.
+enum ChatSwipeLeft: String, CaseIterable, Identifiable {
+    case chats, sideQuestion, threads, browser, off
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .chats: "Chats"
+        case .sideQuestion: "Side Question"
+        case .threads: "Threads"
+        case .browser: "Browser"
+        case .off: "Off"
+        }
+    }
+
+    /// Short description shown under each choice in Settings › Chat.
+    var subtitle: String {
+        switch self {
+        case .chats: "Other chats with this bot"
+        case .sideQuestion: "Ask a side question without interrupting"
+        case .threads: "This chat's threads"
+        case .browser: "Watch this chat's browser"
+        case .off: "Turn off the edge swipe and tab"
+        }
+    }
+
+    /// SF Symbol used for the Settings row's icon tile.
+    var symbol: String {
+        switch self {
+        case .chats: "bubble.left.and.text.bubble.right"
+        case .sideQuestion: "questionmark.bubble"
+        case .threads: "arrow.turn.down.right"
+        case .browser: "safari"
+        case .off: "minus.circle"
+        }
+    }
+
+    /// The edge tab's VoiceOver hint.
+    var hint: String {
+        switch self {
+        case .chats: "Shows this bot's other chats."
+        case .sideQuestion: "Asks a side question without interrupting this chat."
+        case .threads: "Shows this chat's threads."
+        case .browser: "Opens this chat's browser."
+        case .off: ""
+        }
+    }
+
+    static let key = "hqn.chatSwipeLeft"
+    static let didChange = Notification.Name("hqn.chatSwipeLeft.didChange")
+
+    static var chosen: ChatSwipeLeft {
+        get { UserDefaults.standard.string(forKey: key).flatMap(ChatSwipeLeft.init(rawValue:)) ?? .chats }
+        set {
+            guard newValue != chosen else { return }
+            UserDefaults.standard.set(newValue.rawValue, forKey: key)
+            AppLog.note("settings", "Swipe Left set to \(newValue.rawValue)")
+            NotificationCenter.default.post(name: didChange, object: nil)
+        }
     }
 }

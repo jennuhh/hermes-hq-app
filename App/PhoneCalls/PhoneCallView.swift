@@ -175,7 +175,7 @@ private struct PhoneNewCallView: View {
                         VStack(alignment: .leading, spacing: dp(8)) {
                             Text("Connect samplehost in Settings › Voice & Calls › Phone Calls (Beta) to place calls.")
                                 .font(Font.hq(.headline))
-                            Text("Paste your samplehost API key there, then use Create Voice Connection and Create Assistant so Hermes HQ sets up a Voice API (Call Control) application and voice assistant for your samplehost number.")
+                            Text("Paste your samplehost API key there, then use Create Voice Connection and Create Assistant so HQ sets up a Voice API (Call Control) application and voice assistant for your samplehost number.")
                                 .font(Font.hq(.footnote))
                                 .foregroundStyle(Color.hqLabel2)
                         }
@@ -220,20 +220,20 @@ private struct PhoneNewCallView: View {
         return VStack(alignment: .leading, spacing: dp(12)) {
             VStack(spacing: dp(6)) {
                 PhoneMarkView(mark: .proposal, size: dp(54))
-                Text(who.isEmpty ? phoneShown(destination) : who).font(Font.hq(.title2).weight(.bold))
+                Text(who.isEmpty ? phoneShown(destination) : who).font(Font.hq(.title2, weight: .bold))
                     .multilineTextAlignment(.center)
                 if !who.isEmpty { Text(phoneShown(destination)).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2) }
             }
             .frame(maxWidth: .infinity).padding(dp(20)).phoneCard(radius: 22)
             .accessibilityElement(children: .combine).accessibilityIdentifier("phone.review.who")
             VStack(alignment: .leading, spacing: dp(6)) {
-                Text("GOAL").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+                Text("GOAL").font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqLabel2)
                 Text(purpose).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(dp(14)).phoneCard(radius: 18)
             .accessibilityElement(children: .combine).accessibilityIdentifier("phone.review.goal")
             VStack(alignment: .leading, spacing: dp(6)) {
-                Text("OPENING LINE").font(Font.hq(.caption).weight(.semibold)).foregroundStyle(Color.hqLabel2)
+                Text("OPENING LINE").font(Font.hq(.caption, weight: .semibold)).foregroundStyle(Color.hqLabel2)
                 Text("“\(openingLinePreview)”").fixedSize(horizontal: false, vertical: true)
                 Text("Spoken right when they answer").font(Font.hq(.caption)).foregroundStyle(Color.hqLabel2)
             }
@@ -384,7 +384,7 @@ struct PhoneRecentRow: View {
                     .font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
             }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(Font.hq(.footnote).weight(.semibold))
+            Image(systemName: "chevron.right").font(Font.hq(.footnote, weight: .semibold))
                 .foregroundStyle(Color.hqLabel2).accessibilityHidden(true)
         }
         .frame(minHeight: dp(44))
@@ -513,7 +513,7 @@ struct PhoneStoredResultView: View {
                 VStack(spacing: dp(10)) {
                     VStack(spacing: dp(8)) {
                         PhoneMarkView(mark: result.mark, size: dp(54))
-                        Text(result.title).font(Font.hq(.title2).weight(.bold))
+                        Text(result.outcomeTitle).font(Font.hq(.title2, weight: .bold))   // [phone-card] who is just below
                         Text(who).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2)
                     }
                     .multilineTextAlignment(.center)
@@ -562,7 +562,7 @@ struct PhoneStoredResultView: View {
 
     private func sectionCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: dp(6)) {
-            Text(title).font(Font.hq(.caption).weight(.bold)).foregroundStyle(Color.hqLabel2)
+            Text(title).font(Font.hq(.caption, weight: .bold)).foregroundStyle(Color.hqLabel2)
                 .accessibilityAddTraits(.isHeader)
             content().font(Font.hq(.subheadline)).fixedSize(horizontal: false, vertical: true)
         }

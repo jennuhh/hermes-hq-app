@@ -102,12 +102,7 @@ import Foundation
     /// gateway gives up on a slow source after 30 s, so the read waits a little longer than that).
     func searchHub(_ query: String, profile: String) async throws -> HubSearchResult {
         let items = self.query(profile, [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: "20")])
-        let data: Data
-        if let live = client as? LiveGatewayClient {
-            data = try await live.rest("GET", "/api/skills/hub/search", query: items, body: nil, timeout: 45)
-        } else {
-            data = try await client.rest("GET", "/api/skills/hub/search", query: items, body: nil)
-        }
+        let data = try await client.rest("GET", "/api/skills/hub/search", query: items, body: nil, timeout: 45)
         return try Self.decodeHub(data)
     }
 
@@ -151,12 +146,7 @@ import Foundation
     /// Hub skills with a newer upstream version (`GET /api/skills/hub/updates`, 120 s timeout).
     func skillUpdates(_ profile: String) async throws -> [SkillHubUpdate] {
         let items = query(profile)
-        let data: Data
-        if let live = client as? LiveGatewayClient {
-            data = try await live.rest("GET", "/api/skills/hub/updates", query: items, body: nil, timeout: 120)
-        } else {
-            data = try await client.rest("GET", "/api/skills/hub/updates", query: items, body: nil)
-        }
+        let data = try await client.rest("GET", "/api/skills/hub/updates", query: items, body: nil, timeout: 120)
         return try Self.decodeSkillUpdates(data)
     }
 
@@ -249,7 +239,8 @@ import Foundation
                              source: RosterText.trimmed(row["source"]) ?? "config", plugin: RosterText.trimmed(row["plugin"]),
                              status: nil, tools: nil, auth: RosterText.trimmed(row["auth"]), oauthTokensPresent: row["oauth_tokens_present"]?.bool,
                              url: RosterText.trimmed(row["url"]), command: RosterText.trimmed(row["command"]),
-                             hasHeaders: !(row["headers"]?.object ?? [:]).isEmpty || RosterText.trimmed(row["auth"]) == "header")
+                             hasHeaders: !(row["headers"]?.object ?? [:]).isEmpty || RosterText.trimmed(row["auth"]) == "header",
+                             description: RosterText.trimmed(row["description"]))
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 

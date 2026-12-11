@@ -179,7 +179,7 @@ public static class HistoryFold
     private static JsonObject NormalizeRow(JsonObject row)
     {
         var record = (JsonObject)row.DeepClone();
-        var text = record.Str("content") ?? "";
+        var text = record.Str("content") ?? Coerce(record.Get("content"));
         var kind = record.Str("display_kind");
         var role = record.Str("role");
 
@@ -200,43 +200,68 @@ public static class HistoryFold
             }
         }
 
-        if (kind == "internal_notification")
+        if (kind is "internal_notification" or "async_delegation_complete")
         {
-            var meta = record.Obj("display_metadata")?.DeepClone() as JsonObject ?? [];
-            // #612: strip gateway routing header and turn context BEFORE checking for bot-to-bot delivery,
-            // otherwise an inbound bot DM with a routing prefix falls through to "Background update" and triggers an unread dot.
+            // #612: strip gateway routing header and turn context BEFORE checking for bot-to-bot or cron deliveries,
+            // otherwise they fall through to "Background update" and misclassify or fold replies into an earlier bot talk.
             var stripped = StripOrigin(StrippingTurnContext(text));
             var body = stripped.TrimStart();
-            if (DeliveryMessages.MayBeDelivery(body) && DeliverySender.Parse(body) != null)
+            if (CronDeliveries.MayBeCron(body) && CronDeliveries.Parse(body) != null)
             {
                 record.Remove("display_kind");
+                record.Remove("display_content");
                 record["content"] = body;
                 return record;
             }
-            if (body.StartsWith("[IMPORTANT: ", StringComparison.Ordinal))
+            if (TimelineNotes.IsScheduledWake(body))
             {
-                record["display_kind"] = "process_complete";
+                var wakeMeta = record.Obj("display_metadata")?.DeepClone() as JsonObject;
+                if (wakeMeta != null && string.Equals(wakeMeta.Text("display_text")?.Trim(), "Background update", StringComparison.OrdinalIgnoreCase))
+                {
+                    wakeMeta.Remove("display_text");
+                    if (wakeMeta.Count == 0) record.Remove("display_metadata");
+                    else record["display_metadata"] = wakeMeta;
+                }
+                record["display_kind"] = "scheduled_wake";
+                record.Remove("display_content");
+                record["content"] = body;
+                return record;
+            }
+            if (DeliveryMessages.MayBeDelivery(body) && DeliverySender.Parse(body) != null)
+            {
+                record.Remove("display_kind");
+                record.Remove("display_content");
+                record["content"] = body;
+                return record;
+            }
+            if (kind == "internal_notification")
+            {
+                var meta = record.Obj("display_metadata")?.DeepClone() as JsonObject ?? [];
+                if (body.StartsWith("[IMPORTANT: ", StringComparison.Ordinal))
+                {
+                    record["display_kind"] = "process_complete";
+                    record["display_metadata"] = meta;
+                    return record;
+                }
+                if (meta.Text("display_text") == null)
+                {
+                    if (body.StartsWith("[ASYNC DELEGATION", StringComparison.Ordinal))
+                    {
+                        var sm = SubagentBatchRe.Match(body);
+                        if (sm.Success && int.TryParse(sm.Groups[1].Value, out var count))
+                            meta["task_count"] = count;
+                        else
+                            meta["display_text"] = "Helpers finished";
+                    }
+                    else
+                    {
+                        meta["display_text"] = "Background update";
+                    }
+                }
+                record["display_kind"] = "async_delegation_complete";
                 record["display_metadata"] = meta;
                 return record;
             }
-            if (meta.Text("display_text") == null)
-            {
-                if (body.StartsWith("[ASYNC DELEGATION", StringComparison.Ordinal))
-                {
-                    var sm = SubagentBatchRe.Match(body);
-                    if (sm.Success && int.TryParse(sm.Groups[1].Value, out var count))
-                        meta["task_count"] = count;
-                    else
-                        meta["display_text"] = "Helpers finished";
-                }
-                else
-                {
-                    meta["display_text"] = "Background update";
-                }
-            }
-            record["display_kind"] = "async_delegation_complete";
-            record["display_metadata"] = meta;
-            return record;
         }
 
         if (role == "user" && kind != "hidden")
@@ -272,6 +297,7 @@ public static class HistoryFold
         List<ChatPart>? turn = null;
         string? turnId = null;
         long? turnRow = null;
+        long? turnLastRow = null;
         DateTimeOffset? turnTime = null;
         DateTimeOffset? turnLatestTime = null;
         var generatedArgs = new Dictionary<string, JsonNode?>(); // image_generate calls' arguments, by call id
@@ -285,6 +311,11 @@ public static class HistoryFold
             if (at is { } t && (turnLatestTime is not { } cur || t > cur)) turnLatestTime = t;
         }
 
+        void NoteTurnRow(long? row)
+        {
+            if (row is { } r && (turnLastRow is not { } cur || r > cur)) turnLastRow = r;
+        }
+
         void Flush()
         {
             if (turn is { Count: > 0 })
@@ -293,9 +324,9 @@ public static class HistoryFold
                     ? (DateTimeOffset?)end : null;
                 output.Add(new ChatMessage(turnId!, Role.Assistant, SealTools(turn), turnTime, turnRow,
                     Reactions: turnReactions.Count > 0 ? turnReactions : null, ReactionRow: turnMineReactionRow ?? turnWordsRow,
-                    LatestTimestamp: latest));
+                    LatestTimestamp: latest) { LastRowId = turnLastRow ?? turnRow });
             }
-            turn = null; turnId = null; turnRow = null; turnTime = null; turnLatestTime = null;
+            turn = null; turnId = null; turnRow = null; turnLastRow = null; turnTime = null; turnLatestTime = null;
             turnReactions = []; turnWordsRow = null; turnMineReactionRow = null;
         }
 
@@ -406,6 +437,7 @@ public static class HistoryFold
                 case "assistant":
                     if (turn == null) { turn = []; turnId = Id("assistant"); turnRow = rowId; turnTime = time; turnLatestTime = time; }
                     else NoteTurnTime(time);
+                    NoteTurnRow(rowId);
                     if (Reasoning(r) is { } reasoning) turn.Add(new ReasoningPart(reasoning));
                     var answer = RowText(r);
                     if (answer.Length > 0) { turn.AddRange(AttachmentHydration.ReplyParts(answer)); turnWordsRow = rowId ?? turnWordsRow; }
@@ -434,6 +466,7 @@ public static class HistoryFold
                 case "tool":
                     if (turn == null) { turn = []; turnId = Id("tools"); turnRow = rowId; turnTime = time; turnLatestTime = time; }
                     else NoteTurnTime(time);
+                    NoteTurnRow(rowId);
                     PairResult(turn, r);
                     GeneratedImages.Apply(turn, r, generatedArgs);
                     break;

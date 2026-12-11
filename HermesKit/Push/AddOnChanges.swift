@@ -24,9 +24,10 @@ nonisolated enum AddOnChanges {
     /// Friendly display name shown in update sheets and reminders.
     static func displayTitle(for plugin: String) -> String {
         switch plugin {
-        case PushPolicy.pluginName: "Hermes HQ Add-on"
+        case PushPolicy.pluginName: "HQ Add-on"
         case "hermes-hq-browser": "Browser Add-on"
         case ProactivityBeta.pluginName: ProactivityBeta.pageLabel
+        case PluginCatalogEntry.gbrainPluginName: "GBrain (Beta)"
         default: DisplayName.title(plugin)
         }
     }
@@ -35,6 +36,7 @@ nonisolated enum AddOnChanges {
     static func commitAliases(for plugin: String) -> [String] {
         switch plugin {
         case ProactivityBeta.pluginName: [plugin, "Proactivity"]
+        case PluginCatalogEntry.gbrainPluginName: [plugin, "GBrain"]
         default: [plugin]
         }
     }
@@ -45,6 +47,7 @@ nonisolated enum AddOnChanges {
         case PushPolicy.pluginName: PushPolicy.wantedVersion
         case "hermes-hq-browser": BrowserAddOn.wantedVersion
         case ProactivityBeta.pluginName: builtInNotes[plugin]?.first?.version
+        case PluginCatalogEntry.gbrainPluginName: builtInNotes[plugin]?.first?.version
         default: nil
         }
     }
@@ -239,7 +242,7 @@ nonisolated enum AddOnChanges {
         if setUp {
             switch plugin {
             case PushPolicy.pluginName:
-                return "Installs the Hermes HQ Add-on for lock-screen alerts, question and draft cards, shared tasks, goals, and live activity updates."
+                return "Installs the HQ Add-on for lock-screen alerts, question and draft cards, shared tasks, goals, and live activity updates."
             case "hermes-hq-browser":
                 return "Installs the Browser Add-on so you can watch a bot’s browser live and take over when it needs you."
             case ProactivityBeta.pluginName:
@@ -259,11 +262,13 @@ nonisolated enum AddOnChanges {
         }
         switch plugin {
         case PushPolicy.pluginName:
-            return "Upgrades the Hermes HQ Add-on with the latest fixes and features for notifications, interactive cards, tasks, and goals."
+            return "Upgrades the HQ Add-on with the latest fixes and features for notifications, interactive cards, tasks, and goals."
         case "hermes-hq-browser":
             return "Upgrades the Browser Add-on with the latest live browser watching, takeover, and Hermes compatibility fixes."
         case ProactivityBeta.pluginName:
             return "Upgrades Proactivity (Beta) with the latest improvements to open-loop tracking, suggestions, and chat hand-offs."
+        case PluginCatalogEntry.gbrainPluginName:
+            return "Upgrades GBrain (Beta) with the latest knowledge graph search, page reader, and memory recall improvements."
         default:
             if let desc = description?.trimmingCharacters(in: .whitespacesAndNewlines), !desc.isEmpty {
                 return "Updates \(title) to the newest available version. \(desc)"
@@ -379,6 +384,9 @@ nonisolated enum AddOnChanges {
             Change(version: "0.2.0-beta.2", line: "Filters scheduled job sessions out of chat scans for cleaner tracking"),
             Change(version: "0.2.0-beta.1", line: "Adds the /proactivity command and read-only recent chat scanning"),
             Change(version: "0.1.0-beta.1", line: "Introduces opt-in Proactivity (Beta) with open-loop tracking, daily briefs, and its own page"),
+        ],
+        PluginCatalogEntry.gbrainPluginName: [
+            Change(version: "0.1.0-beta.1", line: "Adds the GBrain page in Hermes HQ with hybrid search, page reader, backlinks, fact recall, and bot tools"),
         ],
     ]
 }

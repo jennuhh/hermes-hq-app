@@ -8,6 +8,9 @@ import Foundation
 final class ChatMenusState {
     /// What the gateway last reported, with this phone's optimistic picks.
     var modelState = ChatModelState()
+    /// A deferred chat has no session to resume yet. Read its profile default without creating one.
+    var profileModel: ModelOptions?
+    var profileModelRead: Task<Void, Never>?
     /// Opened from a Bots row (the bot's own chat): no Rename (spec 1x §4.1).
     var isBotChat = false
     var hooks = ChatSlashHooks()
@@ -55,14 +58,38 @@ extension LiveChatSession: ChatModelControlling {
     var modelState: ChatModelState {
         get {
             var state = menus.modelState
-            // Before the first resume answers, the roster's model (spec 1x §2.1 rule 4).
-            if state.model.isEmpty, let roster = modelName { state.model = roster }
+            // Session truth and optimistic user picks win over the profile default.
+            if state.model.isEmpty {
+                state.model = menus.profileModel?.model ?? modelName ?? ""
+                if state.provider.isEmpty { state.provider = menus.profileModel?.provider ?? "" }
+            }
             return state
         }
         set {
             guard newValue != menus.modelState else { return }
             menus.modelState = newValue
             modelStateChanged()
+        }
+    }
+
+    /// Tasks defer session.create/resume until Send. If the optional roster model is absent, ask the same
+    /// profile-scoped model.options the picker uses. This is display-only: session.create still follows the
+    /// profile config, so the first prompt uses this default rather than an app-invented override.
+    func warmDeferredModel() {
+        guard opensOnFirstSend, storedSessionId == nil, runtimeSessionId == nil,
+              connection == .ready, modelState.model.isEmpty, menus.profileModelRead == nil else { return }
+        menus.profileModelRead = Task { [weak self] in
+            guard let self else { return }
+            defer { self.menus.profileModelRead = nil }
+            guard let result = try? await self.sessionCall("model.options", timeout: ModelMenuContext.optionsTimeout,
+                                                          runtime: .optional, params: { _ in ["explicit_only": true] })
+            else { return }
+            let options = ModelOptions(json: result)
+            guard !options.model.isEmpty else { return }
+            // Keep the fallback separate: a session.info or user pick that landed during the read still wins.
+            self.menus.profileModel = options
+            self.changes.markState()
+            self.scheduleFlush()
         }
     }
 

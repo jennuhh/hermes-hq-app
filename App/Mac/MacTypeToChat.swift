@@ -47,10 +47,15 @@ import UIKit
 
     /// True when the press is taken here: it waits while the box takes the keyboard, then goes round again.
     private static func take(_ event: NSObject) -> Bool {
-        if CACurrentMediaTime() < passUntil { return false }
+        let now = CACurrentMediaTime()
+        if now < passUntil { return false }
         // A key typed while the first waits goes after it, whatever it is (Return included), so nothing changes order.
         if !held.isEmpty { held.append(event); return true }
-        if CACurrentMediaTime() < fieldComing, ChatFirstResponder.current()?.hqTypingInput == nil {
+        // [perf] Fast path: while any typing input already has focus (composer, search bar, prompt), neither
+        // `fieldComing` nor `TypeToChat` can claim this keystroke — exit before any AppKit KVC work.
+        let currentFirst = ChatFirstResponder.current()
+        if currentFirst?.hqTypingInput != nil { return false }
+        if now < fieldComing {
             let flags = (event.value(forKey: "modifierFlags") as? NSNumber)?.uintValue ?? 0
             let mainWin = KeyCommands.root?.view.window
             let pressed = event.value(forKey: "window") as? NSObject
@@ -62,10 +67,18 @@ import UIKit
                 return true
             }
         }
+        if currentFirst is QuestionDockView { return false }
         guard let code = (event.value(forKey: "keyCode") as? NSNumber)?.uint16Value else { return false }
         let flags = (event.value(forKey: "modifierFlags") as? NSNumber)?.uintValue ?? 0
-        let characters = event.value(forKey: "charactersIgnoringModifiers") as? String
-        guard TypeToChat.takes(keyCode: code, characters: characters, command: flags & (1 << 20) != 0, control: flags & (1 << 18) != 0) else { return false }
+        let command = flags & (1 << 20) != 0
+        let control = flags & (1 << 18) != 0
+        if command || control {
+            guard command && control && code == 49 else { return false }
+        } else if TypeToChat.windowKeys.contains(code) || TypeToChat.functionKeys.contains(code) {
+            return false
+        }
+        let characters = (command && control) ? nil : (event.value(forKey: "charactersIgnoringModifiers") as? String)
+        guard TypeToChat.takes(keyCode: code, characters: characters, command: command, control: control) else { return false }
         guard let chat = chatTakingKeys(for: event) else { return false }
         var way = "later"
         #if DEBUG

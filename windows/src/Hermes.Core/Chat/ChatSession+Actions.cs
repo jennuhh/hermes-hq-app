@@ -20,23 +20,40 @@ public sealed partial class ChatSession
             var target = Messages.FirstOrDefault(m => m.Id == messageId) ?? throw new GatewayException("branch", ChatActionWords.NotInChat);
             if (target.Id.StartsWith("local-", StringComparison.Ordinal) && target.RowId == null)
                 throw new GatewayException("branch", ChatActionWords.NotSaved);
+            var throughRowId = BranchThroughRowId(target);
+            if (_client.Rpc.SessionAuthority)
+            {
+                if (throughRowId is not { } row) throw new GatewayException("branch", ChatActionWords.NotSaved);
+                return await BranchMutation.SendAsync(_client, _runtimeId ?? StoredId, Profile, throughMessageId: row, ct: ct);
+            }
             var whole = Messages;
             if (_hasOlder)
                 whole = (await _client.HistoryAsync(Profile, StoredId, 500, 0, ct)).Messages;
             var id = whole.Any(m => m.Id == messageId) ? messageId
-                : target.RowId is { } row ? whole.LastOrDefault(m => m.RowId == row)?.Id : null;
+                : target.RowId is { } targetRow ? whole.LastOrDefault(m => m.RowId == targetRow)?.Id : null;
             if (id == null || RewindParams.BranchCount(id, whole) is not { } count)
                 throw new GatewayException("branch", ChatActionWords.NotSaved);
-            result = await CallAsync("session.branch", new JsonObject { ["count"] = count }, TimeSpan.FromSeconds(60), SessionNeed.ResumeFirst, ct);
+            try
+            {
+                result = await CallAsync("session.branch", new JsonObject { ["count"] = count }, TimeSpan.FromSeconds(60), SessionNeed.ResumeFirst, ct);
+            }
+            catch (GatewayException e) when (BranchMutation.IsMissingMethod(e) && _client.Rpc.SessionAuthority)
+            {
+                if (throughRowId is not { } row) throw new GatewayException("branch", ChatActionWords.NotSaved);
+                return await BranchMutation.SendAsync(_client, _runtimeId ?? StoredId, Profile, throughMessageId: row, ct: ct);
+            }
         }
         else
         {
+            if (_client.Rpc.SessionAuthority)
+                return await BranchMutation.SendAsync(_client, _runtimeId ?? StoredId, Profile, throughMessageId: null, ct: ct);
             var p = new JsonObject { ["cols"] = 96, ["source"] = "desktop", ["parent_session_id"] = StoredId, ["profile"] = Profile };
             if (Cwd is { Length: > 0 } cwd) p["cwd"] = cwd;
             try { result = await _client.Rpc.RequestAsync("session.branch_stored", p, TimeSpan.FromSeconds(60), ct); }
-            catch (GatewayException e) when (e.RpcCode == -32601 || e.Message.Contains("method not found", StringComparison.OrdinalIgnoreCase)
-                || e.Message.Contains("unknown method", StringComparison.OrdinalIgnoreCase))
+            catch (GatewayException e) when (BranchMutation.IsMissingMethod(e))
             {
+                if (_client.Rpc.SessionAuthority)
+                    return await BranchMutation.SendAsync(_client, _runtimeId ?? StoredId, Profile, throughMessageId: null, ct: ct);
                 var rows = (await _client.HistoryAsync(Profile, StoredId, 500, 0, ct)).Messages;
                 var plain = new JsonArray();
                 foreach (var m in rows.Where(m => m.Role is Role.User or Role.Assistant))
@@ -53,6 +70,17 @@ public sealed partial class ChatSession
         var stored = result.Text("stored_session_id") ?? runtime
             ?? throw new GatewayException("branch", ChatActionWords.BranchShape);
         return new ChatBranchResult(stored, runtime);
+    }
+
+    /// Highest durable backend row id folded into `target` (`through_message_id` for canonical branch).
+    internal static long? BranchThroughRowId(ChatMessage target)
+    {
+        long? best = null;
+        foreach (var candidate in new[] { target.RowId, target.LastRowId, target.ReactionRow })
+        {
+            if (candidate is { } id and > 0 && (best is not { } cur || id > cur)) best = id;
+        }
+        return best;
     }
 
     /// The chat's folder as the gateway last reported it (`session.info` / resume's `cwd`); Branch passes it on.

@@ -214,10 +214,11 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = HQPalette.panePage
+        view.backgroundColor = HQPalette.listPanel   // [portal] the desktop's panel on the Mac; `panePage` elsewhere
+        if DeviceWord.isMac { PortalGrainView.install(.panel, in: view) }
         collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: makeLayout())
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        collectionView.backgroundColor = HQPalette.panePage
+        collectionView.backgroundColor = HQPalette.listPanelRows
         collectionView.delegate = self
         collectionView.alwaysBounceVertical = true
         collectionView.keyboardDismissMode = .onDrag
@@ -478,14 +479,14 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         let lane = BackdropCards.on(self) ? 0 : ScrollBarLane.listTrailing
         let width = environment.container.effectiveContentSize.width - lane
         let side: CGFloat = DeviceWord.isMac ? ListGutter.side : 8
-        let gap: CGFloat = DeviceWord.isMac ? MacSpacing.md : 4
-        let maxColumns = DeviceWord.isMac ? max(3, Int(floor((width - 2 * side + gap) / 104))) : 3
+        let gap: CGFloat = DeviceWord.isMac ? MacSpacing.xs : 4
+        let maxColumns = DeviceWord.isMac ? max(4, min(6, Int(floor((width - 2 * side + gap) / 76)))) : 3
         let tile = floor((width - 2 * side - CGFloat(maxColumns - 1) * gap) / CGFloat(maxColumns))
         let columns = max(1, min(maxColumns, count))
         let groupWidth = CGFloat(columns) * tile + CGFloat(columns - 1) * gap
-        let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .absolute(tile), heightDimension: .estimated(124)))
+        let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .absolute(tile), heightDimension: .estimated(DeviceWord.isMac ? 78 : 124)))
         let group = NSCollectionLayoutGroup.horizontal(
-            layoutSize: .init(widthDimension: .absolute(groupWidth), heightDimension: .estimated(124)),
+            layoutSize: .init(widthDimension: .absolute(groupWidth), heightDimension: .estimated(DeviceWord.isMac ? 78 : 124)),
             repeatingSubitem: item, count: columns)
         group.interItemSpacing = .fixed(gap)
         let section = NSCollectionLayoutSection(group: group)
@@ -1282,7 +1283,8 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
             empty.image = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? nil : UIImage(systemName: "person.2")
             empty.text = "No Group Chats"
             empty.secondaryText = "A group chat lets 2 to 6 bots talk together."
-            if let make = BotMenuHooks.newGroupChat, BotMenuHooks.newGroupChatDisabledReason?() == nil {
+            if services.account?.isOpenClaw != true,
+               let make = BotMenuHooks.newGroupChat, BotMenuHooks.newGroupChatDisabledReason?() == nil {
                 var button = UIButton.Configuration.hqPush()
                 button.title = "New Group Chat"
                 empty.button = button
@@ -1326,8 +1328,16 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
             } else {
                 empty.image = UIImage(systemName: "person.2")
                 empty.text = "No Bots Yet"
-                // A bot can be made right here (the bar's + › New Bot); the button is that same flow.
-                if let organizer, organizer.editing != nil {
+                if services.account?.isOpenClaw == true {
+                    empty.secondaryText = "Create an agent here or on your OpenClaw gateway, and it shows up here."
+                    if let organizer, organizer.editing != nil {
+                        var make = UIButton.Configuration.hqPush()
+                        make.title = "New Agent"
+                        empty.button = make
+                        empty.buttonProperties.primaryAction = UIAction { [weak organizer] _ in organizer?.newBot() }
+                    }
+                } else if let organizer, organizer.editing != nil {
+                    // A bot can be made right here (the bar's + › New Bot); the button is that same flow.
                     empty.secondaryText = "Make a bot here or in Hermes, and it shows up here."
                     var make = UIButton.Configuration.hqPush()
                     make.title = "New Bot"
@@ -1703,26 +1713,31 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
     /// [filters-only] Filters only (owner 2026-11-03): no Switch Gateway here, the title's switcher holds the gateways
     /// (the same items, with Add Gateway… and Manage Gateways…).
     private func filterMenu() -> [UIMenuElement] {
+        let isOpenClaw = services.account?.isOpenClaw == true
         let choices = BotActivityFilter.allCases.map { choice in
             UIAction(title: choice.title, state: choice == activity ? .on : .off) { [weak self] _ in self?.setActivity(choice) }
         }
-        var items: [UIMenuElement] = [
-            UIMenu(title: "Activity", subtitle: activity.title, image: UIImage(systemName: "clock.arrow.circlepath"),
-                   options: .singleSelection, children: choices),
-        ]
-        items += arrangeMenus()
-        items.append(chatsUnderMenu())   // [chats-under]
-        if groups != nil {   // [groups] Show › (All, Bots, Group Chats) leads the menu
-            let kinds = BotKindFilter.allCases.map { choice in
-                let action = UIAction(title: choice.title, state: choice == kind ? .on : .off) { [weak self] _ in self?.setKind(choice) }
-                action.accessibilityIdentifier = "filter.show.\(choice.rawValue)"
-                return action
+        let activityMenu = UIMenu(title: "Activity", image: UIImage(systemName: "clock.arrow.circlepath"),
+                                  options: .singleSelection, children: choices)
+        activityMenu.accessibilityValue = activity.title
+        var items: [UIMenuElement] = [activityMenu]
+        if !isOpenClaw {
+            items += arrangeMenus()
+            items.append(chatsUnderMenu())   // [chats-under]
+            if groups != nil {   // [groups] Show › (All, Bots, Group Chats) leads the menu
+                let kinds = BotKindFilter.allCases.map { choice in
+                    let action = UIAction(title: choice.title, state: choice == kind ? .on : .off) { [weak self] _ in self?.setKind(choice) }
+                    action.accessibilityIdentifier = "filter.show.\(choice.rawValue)"
+                    return action
+                }
+                let showMenu = UIMenu(title: "Show", image: UIImage(systemName: "person.2"), options: .singleSelection, children: kinds)
+                showMenu.accessibilityValue = kind.title
+                items.insert(showMenu, at: 0)
             }
-            items.insert(UIMenu(title: "Show", subtitle: kind.title, image: UIImage(systemName: "person.2"), options: .singleSelection, children: kinds), at: 0)
         }
         var tail: [UIMenuElement] = []
-        if let hidden = showHiddenAction() { tail.append(hidden) }
-        if activity != .all || kind != .all {   // [groups]
+        if !isOpenClaw, let hidden = showHiddenAction() { tail.append(hidden) }
+        if activity != .all || (!isOpenClaw && kind != .all) {   // [groups]
             tail.append(UIAction(title: "Clear Filters", image: UIImage(systemName: "xmark")) { [weak self] _ in self?.clearFilters() })
         }
         if !tail.isEmpty { items.append(UIMenu(options: .displayInline, children: tail)) }
@@ -1755,6 +1770,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
     /// The Filter menu's Sort By › and Group By ›. `changed` runs after a pick. [mac] Mac polish #30: the Mac's sidebar
     /// offers them on its right click: its bots follow both, and the Filter button is never on show there.
     func arrangeMenus(changed: @escaping () -> Void = {}) -> [UIMenuElement] {
+        guard services.account?.isOpenClaw != true else { return [] }
         var items: [UIMenuElement] = []
         if organizer?.editing != nil {   // [manualorder] Sort By › Recent Activity, Manual
             let sorts = BotSortOrder.allCases.map { choice in
@@ -1765,8 +1781,10 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
                 action.accessibilityIdentifier = "filter.sort.\(choice.rawValue)"
                 return action
             }
-            items.append(UIMenu(title: "Sort By", subtitle: sortOrder.title, image: UIImage(systemName: "arrow.up.arrow.down"),
-                                options: .singleSelection, children: sorts))
+            let sortMenu = UIMenu(title: "Sort By", image: UIImage(systemName: "arrow.up.arrow.down"),
+                                  options: .singleSelection, children: sorts)
+            sortMenu.accessibilityValue = sortOrder.title
+            items.append(sortMenu)
         }
         // [bots-groupby] Group By › Sections, None (tester 2026-11-05).
         let groupings = BotGroupBy.allCases.map { choice in
@@ -1777,19 +1795,24 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
             action.accessibilityIdentifier = "filter.groupby.\(choice.rawValue)"
             return action
         }
-        items.append(UIMenu(title: "Group By", subtitle: groupBy.title, image: UIImage(systemName: "square.stack.3d.up"),
-                            options: .singleSelection, children: groupings))
+        let groupMenu = UIMenu(title: "Group By", image: UIImage(systemName: "square.stack.3d.up"),
+                               options: .singleSelection, children: groupings)
+        groupMenu.accessibilityValue = groupBy.title
+        items.append(groupMenu)
         // [pinned-rows] Pinned Bots › Faces, Rows (owner 2026-11-08).
         let looks = BotPinnedLook.allCases.map { choice in
-            let action = UIAction(title: choice.title, subtitle: choice.subtitle, state: choice == BotPinnedLook.saved ? .on : .off) { [weak self] _ in
+            let action = UIAction(title: choice.title, state: choice == BotPinnedLook.saved ? .on : .off) { [weak self] _ in
                 self?.setPinnedLook(choice)
                 changed()
             }
+            action.accessibilityHint = choice.subtitle
             action.accessibilityIdentifier = "filter.pinned.\(choice.rawValue)"
             return action
         }
-        items.append(UIMenu(title: "Pinned Bots", subtitle: BotPinnedLook.saved.title, image: UIImage(systemName: "pin"),
-                            options: .singleSelection, children: looks))
+        let pinnedMenu = UIMenu(title: "Pinned Bots", image: UIImage(systemName: "pin"),
+                                options: .singleSelection, children: looks)
+        pinnedMenu.accessibilityValue = BotPinnedLook.saved.title
+        items.append(pinnedMenu)
         return items
     }
 
@@ -1811,7 +1834,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         }
         let menu = UIMenu(title: "Chats Under Bots", image: UIImage(systemName: "bubble.left.and.bubble.right"),
                           children: UIMenuBuilderResult.elements(nodes))
-        menu.subtitle = all.summary
+        menu.accessibilityValue = all.summary
         return menu
     }
 

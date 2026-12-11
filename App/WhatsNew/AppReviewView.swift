@@ -38,13 +38,13 @@ struct AppReviewView: View {
 
                     VStack(spacing: dp(10)) {
                         Text("Help Us Grow")
-                            .font(Font.hq(.largeTitle).weight(.hqBold))
+                            .font(Font.hq(.largeTitle, weight: .hqBold))
                             .foregroundStyle(Color.hqLabel)
                             .multilineTextAlignment(.center)
                             .accessibilityAddTraits(.isHeader)
                             .accessibilityIdentifier("review.title")
 
-                        Text("Enjoying Hermes HQ? A quick rating on the App Store helps more people discover it.")
+                        Text("Enjoying HQ? A quick rating on the App Store helps more people discover it.")
                             .font(Font.hq(.subheadline))
                             .foregroundStyle(Color.hqLabel2)
                             .multilineTextAlignment(.center)
@@ -139,7 +139,7 @@ struct AppReviewView: View {
             }
 
             Text("Rated 5.0 on the App Store")
-                .font(Font.hq(.footnote).weight(.semibold))
+                .font(Font.hq(.footnote, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .accessibilityIdentifier("review.social-proof")
         }
@@ -168,7 +168,7 @@ struct AppReviewView: View {
                 onSendFeedback()
             } label: {
                 Text("Not happy? Send feedback")
-                    .font(Font.hq(.footnote).weight(.medium))
+                    .font(Font.hq(.footnote, weight: .medium))
                     .foregroundStyle(Color.hqLabel2)
                     .padding(.vertical, dp(4))
                     .padding(.horizontal, dp(8))
@@ -342,7 +342,7 @@ private struct ReviewQuoteCard: View {
             .accessibilityHidden(true)
 
             Text(quote.title)
-                .font(Font.hq(.subheadline).weight(.semibold))
+                .font(Font.hq(.subheadline, weight: .semibold))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(2)
 
@@ -361,7 +361,7 @@ private struct ReviewQuoteCard: View {
                     .accessibilityHidden(true)
 
                 Text(quote.author)
-                    .font(Font.hq(.caption).weight(.medium))
+                    .font(Font.hq(.caption, weight: .medium))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
 

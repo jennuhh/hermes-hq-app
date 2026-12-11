@@ -55,7 +55,7 @@ struct PullRequestRunsPage: View {
             Spacer(minLength: 8)
             if run.url != nil, onOpen != nil {
                 Image(systemName: "arrow.up.right")
-                    .font(Font.hq(.caption).weight(.semibold))
+                    .font(Font.hq(.caption, weight: .semibold))
                     .foregroundStyle(Color.hqLabel3)
                     .accessibilityHidden(true)
             }
@@ -145,7 +145,7 @@ private struct InteractivePullRequestDiffView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: dp(8)) {
                 Text(verbatim: path)
-                    .font(Font.hq(.footnote).monospaced())
+                    .font(Font.hqMono(.footnote))
                     .foregroundStyle(Color.hqLabel2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, DeviceWord.isMac ? dp(16) : 20)
@@ -244,13 +244,13 @@ private struct InteractivePullRequestDiffView: View {
                 VStack(alignment: .leading, spacing: dp(8)) {
                     HStack(spacing: dp(6)) {
                         Text(verbatim: "\(fileName):\(lineNum)")
-                            .font(Font.hq(.caption2).monospaced().weight(.semibold))
+                            .font(Font.hqMono(.caption2, weight: .semibold))
                             .foregroundStyle(Color.hqTintText)
                         Spacer()
                         Button("Cancel") {
                             withAnimation(HQMotion.swiftUI(.snappy(duration: 0.2))) { selectedLineID = nil }
                         }
-                        .font(Font.hq(.caption).weight(.medium))
+                        .font(Font.hq(.caption, weight: .medium))
                         .foregroundStyle(Color.hqLabel2)
                     }
 
@@ -273,11 +273,11 @@ private struct InteractivePullRequestDiffView: View {
                             onComment(msg)
                         } label: {
                             Label("Send to \(targetBot)", systemImage: "paperplane.fill")
-                                .font(Font.hq(.caption).weight(.bold))
-                                .foregroundStyle(Color.hqOnTint)
+                                .font(Font.hq(.caption, weight: .bold))
+                                .foregroundStyle(Color.hqOnTintFill)
                                 .padding(.horizontal, dp(12))
                                 .padding(.vertical, dp(8))
-                                .background(trimmed.isEmpty ? Color.hqLabel3 : Color.hqTint, in: Capsule())
+                                .background(trimmed.isEmpty ? Color.hqLabel3 : Color.hqTintFill, in: Capsule())
                         }
                         .buttonStyle(.plain)
                         .disabled(trimmed.isEmpty)

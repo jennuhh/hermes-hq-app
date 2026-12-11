@@ -519,7 +519,7 @@ struct GatewayWordsLiveTests {
         let service = SignInService(store: AccountStore(vault: vault))
         let account = try await service.signInWithPassword(address: config.base.absoluteString, username: config.username,
                                                            password: config.password)
-        let client = service.client(for: account)
+        let client = try #require(service.client(for: account) as? LiveGatewayClient)
         try await waitFor(client, .ready)
         return client
     }

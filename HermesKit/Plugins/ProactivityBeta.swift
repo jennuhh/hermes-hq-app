@@ -6,6 +6,13 @@
 // daytime looks, quiet hours, messages a day), what is waiting, and the schedule's health. Every new field is
 // optional, so a 0.1.0-beta.1 gateway still decodes. The words the Settings page shows are made here, in one place
 // both platforms copy (windows/src/Hermes.Core/Settings/ProactivityBeta.cs), so the tests hold them.
+//
+// [proactivity-080] Plugin 0.8.0-beta.1 adds keys, never renames one: the night-before heads-up, Pause Until
+// Tomorrow (`paused_until`), today's nudge count (reset at local midnight), a missed morning, plain schedule
+// trouble and the first scan on turning it on. An older plugin's status still decodes; what it lacks reads as off.
+// The seven `has…` flags are gone: a plugin older than `minimumVersion` gets one "Update Proactivity" state
+// instead, and the two newer features check the version that brought them (`supports`). Every phrase a person
+// reads is one helper below, so Windows copies it word for word.
 
 import Foundation
 
@@ -39,8 +46,6 @@ nonisolated enum ProactivityBeta {
         var timezone: String?
         /// The gateway's clock now, "HH:MM".
         var localTime: String?
-        /// True when the gateway reports 0.6.0 check-in settings (`morning_checkin`).
-        var hasScheduleSettings: Bool
         var morningCheckin: Bool
         var checkinTime: String
         /// "daily" or "weekdays".
@@ -50,20 +55,17 @@ nonisolated enum ProactivityBeta {
         /// 0 (off), 2, 3 or 4.
         var liveRadarHours: Int
         var scoutToolsEnabled: Bool
-        var hasMorningAllClear: Bool = false
+        var gbrainEnabled: Bool = false
+        var gbrainAvailable: Bool = false
         var morningAllClear: Bool = true
-        var hasSourcesSettings: Bool = false
         var scanRecentChats: Bool = true
-        var hasWatchAllBots: Bool = false
         var watchAllBots: Bool = true
-        var hasFindsGoTo: Bool = false
         var findsGoTo: String = "chat"
         var chatLookup: Bool = true
-        var hasGuidanceNotes: Bool = false
         var focusNote: String = ""
         var skipNote: String = ""
-        var hasInTurnEnabled: Bool = false
         var inTurnEnabled: Bool = true
+        /// Today's extra nudges (0.8: since local midnight on the Hermes clock; older plugins: the last 24 hours).
         var messagesUsed24h: Int
         var messagesLimit24h: Int
         var offersUsed24h: Int
@@ -92,9 +94,42 @@ nonisolated enum ProactivityBeta {
         /// The last check-in's outcome ("running" while one is under way).
         var lastCheckinOutcome: String?
 
+        // [proactivity-080] Added in 0.7 / 0.8; an older plugin leaves them at these values.
+        /// The night-before heads-up (0.7+). Absent reads as off: that plugin has none.
+        var eveningLookahead: Bool = false
+        var eveningTime: String = "20:30"
+        var eveningJob: String = ""
+        /// Pause Until Tomorrow: no check-in, heads-up or nudge is posted before this (tracking goes on).
+        var pausedUntil: Date? = nil
+        /// When today's extra nudges start again (the next local midnight).
+        var messagesResetAt: Date? = nil
+        /// Set while today's extra nudges are used up: daytime heads-ups are held until then.
+        var nudgesPausedUntil: Date? = nil
+        var missedCheckin: MissedCheckin? = nil
+        /// The plugin's own account of a timer it could not set (0.8). Older plugins: worked out from the job states.
+        var reportedScheduleTrouble: ScheduleProblem? = nil
+        /// True on the PATCH answer that turned it on and started the first chat scan.
+        var firstScanStarted: Bool = false
+        // Advanced (all in the plugin since 0.6).
+        var idleSweepEnabled: Bool = true
+        var allowLLMInSweep: Bool = true
+        var scanLookbackHours: Int = 72
+        var maxContextLoops: Int = 3
+        var staleWaitingDays: Int = 3
+        var patternDetection: Bool = false
+        var cliReadEnabled: Bool = false
+        /// Teammate bots picked by name; empty means the plugin's own rule (the main bot reads every other bot).
+        var watchBots: [String] = []
+
         var waiting: Int { waitingOffers + pendingTasks }
         var checkingInNow: Bool { lastCheckinOutcome?.lowercased() == "running" }
         var isObserveOnly: Bool { autonomyMode.lowercased() == "observe" }
+        /// "Put Overdue Items First" (autonomy mode `full`).
+        var overdueFirst: Bool { autonomyMode.lowercased() == "full" }
+
+        func isPaused(now: Date = Date()) -> Bool {
+            pausedUntil.map { $0 > now } ?? false
+        }
 
         static func parse(_ data: Data) throws -> Status {
             let root = try JSONValue.parse(data)
@@ -115,39 +150,17 @@ nonisolated enum ProactivityBeta {
             let offersUsed = budgets?["offers_used_24h"]?.int ?? 0
             let rawOffersLimit = budgets?["offers_limit_24h"]?.int
             let offersLimit = rawOffersLimit ?? 6
-            let inboxGoesTo = RosterText.trimmed(inbox?["goes_to"])
+            // [proactivity-080] `inbox.where` is what really happens; 0.7 calls it `goes_to`.
+            let inboxGoesTo = (RosterText.trimmed(inbox?["where"]) ?? RosterText.trimmed(inbox?["goes_to"]))?.lowercased()
             let inboxToChat = inbox?["to_chat"]?.bool ?? (inboxGoesTo == nil || inboxGoesTo == "chat")
             let hasNextField: Bool
             if case .object(let dict) = root { hasNextField = dict["next_checkin"] != nil } else { hasNextField = false }
-            let hasSchedule: Bool
-            let hasMorningAllClear: Bool
-            let hasSourcesSettings: Bool
-            let hasWatchAllBots: Bool
-            let hasFindsGoTo: Bool
-            let hasGuidanceNotes: Bool
-            let hasInTurnEnabled: Bool
-            if case .object(let dict)? = settings {
-                hasSchedule = dict["morning_checkin"] != nil
-                hasMorningAllClear = dict["morning_all_clear"] != nil
-                hasSourcesSettings = dict["scan_recent_chats"] != nil || dict["scout_tools_enabled"] != nil
-                hasWatchAllBots = dict["watch_all_bots"] != nil
-                hasFindsGoTo = dict["finds_go_to"] != nil
-                hasGuidanceNotes = dict["focus_note"] != nil || dict["skip_note"] != nil
-                hasInTurnEnabled = dict["in_turn_enabled"] != nil
-            } else {
-                hasSchedule = false
-                hasMorningAllClear = false
-                hasSourcesSettings = false
-                hasWatchAllBots = false
-                hasFindsGoTo = false
-                hasGuidanceNotes = false
-                hasInTurnEnabled = false
-            }
             let findsGoTo = (RosterText.trimmed(settings?["finds_go_to"]) ?? inboxGoesTo ?? "chat").lowercased()
             let focusNote = RosterText.trimmed(settings?["focus_note"]) ?? ""
             let skipNote = RosterText.trimmed(settings?["skip_note"]) ?? ""
             let nextAtRaw = RosterText.trimmed(root["next_checkin"]?["at"])
-            return Status(
+            let offersUsedForMessages = budgets?["messages_used_today"]?.int ?? budgets?["messages_used_24h"]?.int ?? offersUsed
+            var status = Status(
                 version: RosterText.trimmed(root["version"]) ?? "0.1.0-beta.1",
                 beta: root["beta"]?.bool ?? true,
                 enabled: root["enabled"]?.bool ?? settings?["enabled"]?.bool ?? false,
@@ -157,7 +170,6 @@ nonisolated enum ProactivityBeta {
                 quietEnd: RosterText.trimmed(settings?["quiet_end"]) ?? "08:00",
                 timezone: RosterText.trimmed(root["timezone"]),
                 localTime: RosterText.trimmed(root["local_time"]),
-                hasScheduleSettings: hasSchedule,
                 morningCheckin: settings?["morning_checkin"]?.bool ?? settings?["daily_brief_enabled"]?.bool ?? true,
                 checkinTime: checkinTime,
                 checkinDays: RosterText.trimmed(settings?["checkin_days"])?.lowercased() ?? "daily",
@@ -165,24 +177,21 @@ nonisolated enum ProactivityBeta {
                 middayTime: RosterText.trimmed(settings?["midday_time"]) ?? "13:00",
                 liveRadarHours: settings?["live_radar_hours"]?.int ?? 0,
                 scoutToolsEnabled: settings?["scout_tools_enabled"]?.bool ?? true,
-                hasMorningAllClear: hasMorningAllClear,
                 morningAllClear: settings?["morning_all_clear"]?.bool ?? true,
-                hasSourcesSettings: hasSourcesSettings,
                 scanRecentChats: settings?["scan_recent_chats"]?.bool ?? true,
-                hasWatchAllBots: hasWatchAllBots,
                 watchAllBots: settings?["watch_all_bots"]?.bool ?? true,
-                hasFindsGoTo: hasFindsGoTo,
                 findsGoTo: findsGoTo,
                 chatLookup: settings?["chat_lookup"]?.bool ?? true,
-                hasGuidanceNotes: hasGuidanceNotes,
                 focusNote: focusNote,
                 skipNote: skipNote,
-                hasInTurnEnabled: hasInTurnEnabled,
                 inTurnEnabled: settings?["in_turn_enabled"]?.bool ?? true,
-                messagesUsed24h: budgets?["messages_used_24h"]?.int ?? offersUsed,
-                messagesLimit24h: budgets?["messages_limit_24h"]?.int ?? settings?["daily_message_budget"]?.int ?? rawOffersLimit ?? 1,
-                offersUsed24h: offersUsed,
-                offersLimit24h: offersLimit,
+                messagesUsed24h: offersUsedForMessages,
+                messagesLimit24h: budgets?["messages_limit_today"]?.int ?? budgets?["messages_limit_24h"]?.int
+                    ?? settings?["daily_message_budget"]?.int ?? rawOffersLimit ?? 1,
+                // [proactivity-080] "Suggestions Today": the count since local midnight when the plugin sends it;
+                // an older plugin sends only the rolling 24-hour one.
+                offersUsed24h: budgets?["offers_used_today"]?.int ?? offersUsed,
+                offersLimit24h: budgets?["offers_limit_today"]?.int ?? offersLimit,
                 pendingOffers: pendingOffers,
                 waitingOffers: waitingOffers,
                 pendingTasks: counts?["pending_tasks"]?.int ?? 0,
@@ -202,6 +211,63 @@ nonisolated enum ProactivityBeta {
                 nextCheckinOffsetSeconds: nextAtRaw.flatMap(ProactivityBeta.offsetSeconds(in:)),
                 nextCheckinSlot: RosterText.trimmed(root["next_checkin"]?["slot"]),
                 lastCheckinOutcome: RosterText.trimmed(root["last_checkin"]?["outcome"])
+            )
+            status.eveningLookahead = settings?["evening_lookahead"]?.bool ?? false
+            status.eveningTime = RosterText.trimmed(settings?["evening_time"]) ?? "20:30"
+            status.eveningJob = RosterText.trimmed(root["evening_job"])?.lowercased() ?? ""
+            // Top level is null when not paused; the setting is "" then. An expired time reads as not paused.
+            status.pausedUntil = ProactivityBeta.date(root["paused_until"]) ?? ProactivityBeta.date(settings?["paused_until"])
+            status.messagesResetAt = ProactivityBeta.date(budgets?["messages_reset_at"])
+            status.nudgesPausedUntil = ProactivityBeta.date(root["nudges_paused_until"])
+            status.missedCheckin = MissedCheckin.decode(root["missed_checkin"])
+            status.reportedScheduleTrouble = ScheduleProblem.decode(root["schedule_trouble"])
+            status.firstScanStarted = root["first_scan_started"]?.bool ?? false
+            status.idleSweepEnabled = settings?["idle_sweep_enabled"]?.bool ?? true
+            status.allowLLMInSweep = settings?["allow_llm_in_sweep"]?.bool ?? true
+            status.scanLookbackHours = settings?["scan_lookback_hours"]?.int ?? 72
+            status.maxContextLoops = settings?["max_context_loops"]?.int ?? 3
+            status.staleWaitingDays = settings?["stale_waiting_days"]?.int ?? 3
+            status.patternDetection = settings?["pattern_detection_enabled"]?.bool ?? false
+            status.cliReadEnabled = settings?["cli_read_enabled"]?.bool ?? false
+            status.gbrainEnabled = settings?["gbrain_enabled"]?.bool ?? false
+            status.gbrainAvailable = root["gbrain_available"]?.bool ?? false
+            status.watchBots = (settings?["watch_bots"]?.array ?? []).compactMap { RosterText.trimmed($0) }
+            return status
+        }
+    }
+
+    /// [proactivity-080] A scheduled check-in that did not run (`missed_checkin`), e.g. the host was asleep.
+    struct MissedCheckin: Equatable, Sendable {
+        var slot: String
+        var date: String
+        /// "host_offline", "schedule_refused", or another plain code.
+        var reason: String
+
+        static func decode(_ value: JSONValue?) -> MissedCheckin? {
+            guard let value, case .object = value else { return nil }
+            return MissedCheckin(
+                slot: RosterText.trimmed(value["slot"])?.lowercased() ?? "morning",
+                date: RosterText.trimmed(value["date"]) ?? "",
+                reason: RosterText.trimmed(value["reason"])?.lowercased() ?? ""
+            )
+        }
+    }
+
+    /// [proactivity-080] A timer Hermes would not set: `job` is "morning", "midday", "evening" or "radar"; `kind` is
+    /// "refused" (try again) or "unsupported" (this Hermes can't run scheduled jobs at all).
+    struct ScheduleProblem: Equatable, Sendable {
+        var job: String
+        var kind: String
+        var message: String? = nil
+
+        var canRetry: Bool { kind != "unsupported" }
+
+        static func decode(_ value: JSONValue?) -> ScheduleProblem? {
+            guard let value, case .object = value else { return nil }
+            return ScheduleProblem(
+                job: RosterText.trimmed(value["job"])?.lowercased() ?? "morning",
+                kind: RosterText.trimmed(value["kind"])?.lowercased() ?? "refused",
+                message: RosterText.trimmed(value["message"])
             )
         }
     }
@@ -396,23 +462,241 @@ nonisolated enum ProactivityBeta {
     }
 
     /// Fallback page metadata when opening the plugin web page directly before a rescan lists it.
+    /// [proactivity-080] Only what doesn't go stale: the version is left blank (the listed page has the real one) and
+    /// the label is the web page's own name, "Proactivity".
     static let fallbackPage = PluginDashboardPage(
         name: pluginName,
-        label: pageLabel,
-        description: "Keeps track of what's left open in your chats and checks in each morning.",
+        label: webPageLabel,
+        description: featureSentence,
         icon: "Sunrise",
         tabPath: "/proactive",
         entry: "dist/index.js",
         css: "dist/style.css",
         hasAPI: true,
         source: "plugin",
-        version: "0.6.0-beta.3"
+        version: ""
     )
 
-    // MARK: - Words
+    // MARK: - Versions
 
-    /// The page's state at a glance, by priority: off, a check-in that couldn't be scheduled, one under way, quiet
-    /// hours, on with the next check-in, on with none.
+    /// [proactivity-080] The oldest plugin this page works with. An older one decodes as before but the page asks for
+    /// an update instead of showing settings it may not have (this replaced seven per-setting `has…` flags).
+    static let minimumVersion = "0.6.0-beta.6"
+    /// The night-before heads-up arrived in 0.7.0.
+    static let nightBeforeVersion = "0.7.0-beta.1"
+    /// Pause Until Tomorrow (`paused_until`) arrived in 0.8.0.
+    static let pauseVersion = "0.8.0-beta.1"
+    /// Undo after a Hide (`POST /tasks/<id>/unhide`) arrived in 0.8.0 too. The deck and the Live Card check it with
+    /// `ProactiveDeckCards.supportsUnhide(version:)`, which leaves Undo out when the version is unknown.
+    static let undoHideVersion = "0.8.0-beta.1"
+    /// "Only on the Proactivity page" posts nothing in chat (no check-in, heads-up or nudge) since 0.8.0. An older
+    /// plugin still posted check-ins with it.
+    static let pageOnlyVersion = "0.8.0-beta.1"
+    /// Read-only GBrain knowledge base context arrived in 0.8.0-beta.3.
+    static let gbrainVersion = "0.8.0-beta.3"
+
+    /// True when the plugin is older than `minimumVersion`. A version string that isn't a version is taken as new
+    /// enough, so a development build never locks the page.
+    static func needsUpdate(_ status: Status) -> Bool {
+        (AddOnChanges.compareVersions(status.version, minimumVersion) ?? 0) < 0
+    }
+
+    /// True when the plugin is at least `version` (or reports something that isn't a version).
+    static func supports(_ status: Status, since version: String) -> Bool {
+        (AddOnChanges.compareVersions(status.version, version) ?? 0) >= 0
+    }
+
+    // MARK: - Words (one helper per phrase; the Windows pane and the plugin's page use the same words)
+
+    /// The one sentence that says what Proactivity is.
+    static let featureSentence = "Proactivity lets your bot keep an eye on what you’ve left open (replies you owe, deadlines, trips) and tell you in its chat. It only reads; it never sends, books or changes anything for you."
+    /// What it reads and where that goes: the catalog entry and every screen that turns it on.
+    static let disclosure = "It reads this bot’s 1:1 chats, its connected apps (calendar, mail, Slack, Notion) and, on your main bot, your chats with your other bots and their unanswered reports — read-only. It can optionally run read-only command-line tools. What it reads goes only to the model your bot already uses."
+    /// The plugin's web page (records only); the native Settings page keeps "Proactivity (Beta)".
+    static let webPageLabel = "Proactivity"
+    static let openItemsHistoryTitle = "Open Items & History"
+
+    static let speakUpTitle = "Speak Up"
+    static let speakUpOffFooter = "Keeping track quietly. Nothing is posted until you turn Speak Up back on."
+    static let pauseUntilTomorrowTitle = "Pause Until Tomorrow"
+    static let pausedUntilTomorrowWords = "Paused until tomorrow"
+    static let resumeTitle = "Resume"
+    static let overdueFirstTitle = "Put Overdue Items First"
+
+    static let extraNudgesTitle = "Extra Nudges a Day"
+    static let extraNudgesSubtitle = "Beyond scheduled check-ins"
+    static let nudgesTodayLabel = "Nudges Today"
+    static let suggestionsTodayLabel = "Suggestions Today"
+    static let chatsScannedLabel = "Chats Scanned"
+
+    static let daytimeHeadsUpsTitle = "Daytime Heads-Ups"
+    static let nightBeforeTitle = "Night-Before Heads-Up"
+    static let activeDaysTitle = "Active Days"
+    static let pageOnlyTitle = "Only on the Proactivity page"
+    static let updateOpenItemsTitle = "Update Open Items"
+    static let updateOpenItemsSubtitle = "Nothing is sent"
+    static let readMailCalendarTitle = "Read Mail and Calendar Directly"
+    static let gbrainSourceTitle = "GBrain Knowledge Base"
+    static let updateProactivityTitle = "Update Proactivity"
+
+    static func gbrainSourceSubtitle(available: Bool) -> String {
+        available
+            ? "Read-only background on people, companies, and projects from your local GBrain."
+            : "Install GBrain on this host to pull read-only background into check-ins."
+    }
+
+    /// Hide on a card: the five-second line and its button.
+    static let hiddenWords = "Hidden · Fewer like this"
+    static let undoTitle = "Undo"
+    /// The plugin would not take the Hide back, so the card stays hidden.
+    static let undoFailedWords = "Couldn’t undo. It stays hidden."
+    /// Not This on an open item, once the plugin has dropped it.
+    static let removedFromOpenItemsWords = "Removed from open items"
+    /// Not This on a find or an open item that the plugin did not take: it is still there.
+    static let notThisFailedWords = "Couldn’t remove it. Try again."
+
+    static let checkInStartedWords = "Check-in started"
+    static let openChatTitle = "Open Chat"
+    static let checkInNowTitle = "Check In Now"
+    static let tryAgainTitle = "Try Again"
+
+    /// [proactivity-080] Said under a check-in or heads-up whose time is in quiet hours, as the plugin really does it:
+    /// a check-in still posts at its time ("It still posts at 7:00 AM, inside quiet hours."); the night-before
+    /// heads-up is skipped. `slot` is "morning", "midday" or "evening".
+    static func quietClashWords(_ status: Status, slot: String, locale: Locale = .current) -> String {
+        switch slot {
+        case "evening": return quietSkipWords
+        case "midday": return "It still posts at \(clockWords(status.middayTime, locale: locale)), inside quiet hours."
+        default: return "It still posts at \(clockWords(status.checkinTime, locale: locale)), inside quiet hours."
+        }
+    }
+
+    static let quietSkipWords = "It’s skipped while quiet hours are on."
+    /// What quiet hours hold back, in the plugin's own terms (its `quiet_start` setting says the same).
+    static let quietHoursRuleWords = "During quiet hours extra nudges wait until they end and heads-ups are skipped. A check-in set inside quiet hours still posts at its time."
+
+    /// "This Hermes can’t run scheduled jobs" or "Hermes refused the morning timer".
+    static func scheduleTroubleWords(_ problem: ScheduleProblem) -> String {
+        if !problem.canRetry { return "This Hermes can’t run scheduled jobs" }
+        return "Hermes refused the \(jobWord(problem.job)) timer"
+    }
+
+    /// The timer's name in "Hermes refused the … timer".
+    static func jobWord(_ job: String) -> String {
+        switch job.lowercased() {
+        case "midday": return "midday"
+        case "evening": return "night-before"
+        case "radar": return "daytime heads-up"
+        default: return "morning"
+        }
+    }
+
+    /// "First check-in tomorrow at 8:00 AM." from the plugin's `next_checkin`; nil when none is coming.
+    static func firstCheckinWords(_ status: Status, now: Date = Date(), locale: Locale = .current) -> String? {
+        guard !status.isObserveOnly, let at = status.nextCheckinAt, at > now else { return nil }
+        return "First check-in \(dayAtTime(at, now: now, zone: gatewayZone(status), locale: locale))."
+    }
+
+    static let firstScanWords = "It’s reading your recent chats now. Nothing is sent."
+
+    /// What the switch says once it is on: the first check-in, and the first scan when the plugin started one.
+    static func turnedOnWords(_ status: Status, botName: String, now: Date = Date(), locale: Locale = .current) -> String {
+        var parts = [firstCheckinWords(status, now: now, locale: locale) ?? "On for \(botName)."]
+        if status.firstScanStarted { parts.append(firstScanWords) }
+        return parts.joined(separator: " ")
+    }
+
+    /// "The morning check-in didn’t run because Hermes was offline."
+    static func missedCheckinWords(_ missed: MissedCheckin) -> String {
+        let what: String
+        switch missed.slot {
+        case "midday": what = "The midday check-in"
+        case "evening": what = "The night-before heads-up"
+        default: what = "The morning check-in"
+        }
+        switch missed.reason {
+        case "host_offline": return "\(what) didn’t run because Hermes was offline."
+        case "schedule_refused": return "\(what) didn’t run because Hermes refused its timer."
+        default: return "\(what) didn’t run."
+        }
+    }
+
+    /// A failed Check In Now in plain words. It never promises a retry: a manual check-in is not tried again.
+    static func checkInFailureWords(_ detail: String?) -> String {
+        let fallback = "Couldn’t start a check-in. Try Check In Now again in a moment."
+        guard let detail = detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty else { return fallback }
+        // A raw code from an older plugin ("Could not start check-in (shared_chat).").
+        if detail.hasPrefix("Could not start check-in (") { return fallback }
+        let lower = detail.lowercased()
+        let promises = ["next check", "tried again", "reconciled", "try again later"]
+        guard promises.contains(where: lower.contains) else { return detail }
+        // Keep the cause ("You were talking to the bot"), drop the promise.
+        let cause = detail.components(separatedBy: ", so ").first?.trimmingCharacters(in: CharacterSet(charactersIn: " .")) ?? ""
+        return cause.isEmpty ? fallback : "\(cause). Try Check In Now again in a moment."
+    }
+
+    /// The real place differs from the pick (no chat delivery, no Ideas…): the plugin's own words for why.
+    static func deliveryNote(_ status: Status) -> String? {
+        guard let real = status.inboxGoesTo, real != status.findsGoTo,
+              let note = status.inboxNote, !note.isEmpty else { return nil }
+        return note
+    }
+
+    /// "Paused until tomorrow", or "Paused until Monday, 12:00 AM" for a longer pause; nil when not paused.
+    static func pausedWords(_ status: Status, now: Date = Date(), locale: Locale = .current) -> String? {
+        guard let until = status.pausedUntil, until > now else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = gatewayZone(status)
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: until)).day ?? 0
+        let atMidnight = calendar.component(.hour, from: until) == 0 && calendar.component(.minute, from: until) == 0
+        // Only a pause that ends at the next midnight is "until tomorrow"; one that ends later today says so.
+        if days == 1 && atMidnight { return pausedUntilTomorrowWords }
+        return "Paused until \(dayAndTime(until, now: now, zone: calendar.timeZone, locale: locale))"
+    }
+
+    // MARK: Settings root row
+
+    /// What the Settings root row needs from the last status seen, kept on the device between launches.
+    struct RowSnapshot: Codable, Equatable, Sendable {
+        var enabled: Bool
+        var observe: Bool
+        var pausedUntil: Date?
+        var nextCheckinAt: Date?
+        /// The gateway clock's zone, as `TimeZone.identifier` ("America/Chicago", "GMT-0600").
+        var zone: String?
+
+        init(enabled: Bool, observe: Bool, pausedUntil: Date?, nextCheckinAt: Date?, zone: String?) {
+            self.enabled = enabled
+            self.observe = observe
+            self.pausedUntil = pausedUntil
+            self.nextCheckinAt = nextCheckinAt
+            self.zone = zone
+        }
+
+        init(_ status: Status) {
+            self.init(enabled: status.enabled, observe: status.isObserveOnly, pausedUntil: status.pausedUntil,
+                      nextCheckinAt: status.nextCheckinAt, zone: gatewayZone(status).identifier)
+        }
+    }
+
+    /// The Settings root row's value: "On · Next 8:00 AM", "On", "Paused" (paused, or Speak Up off), "Off";
+    /// nil (blank) before any status has been seen.
+    static func rootRowValue(_ snapshot: RowSnapshot?, now: Date = Date(), locale: Locale = .current) -> String? {
+        guard let snapshot else { return nil }
+        if !snapshot.enabled { return "Off" }
+        if snapshot.observe || (snapshot.pausedUntil.map { $0 > now } ?? false) { return "Paused" }
+        guard let next = snapshot.nextCheckinAt, next > now else { return "On" }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = snapshot.zone.flatMap(TimeZone.init(identifier:)) ?? .current
+        let parts = calendar.dateComponents([.hour, .minute], from: next)
+        return "On · Next \(clockWords(String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0), locale: locale))"
+    }
+
+    // MARK: Headline
+
+    /// The page's state at a glance, by priority: off, a timer Hermes would not set, a check-in under way, paused,
+    /// keeping track quietly, only on the Proactivity page, quiet hours, on with the next check-in, heads-ups only, on
+    /// with nothing at all.
     enum Tone: Equatable, Sendable { case on, quiet, busy, warn, off }
 
     struct Headline: Equatable, Sendable {
@@ -420,20 +704,55 @@ nonisolated enum ProactivityBeta {
         var tone: Tone
     }
 
-    /// The schedule couldn't be made for a check-in that is on ("degraded": Hermes's cron refused it;
-    /// "unavailable": this Hermes has no cron the plugin can use). Ignored in keep-track-only mode.
+    /// The timer Hermes would not set for something that is on, or nil. The plugin's own `schedule_trouble` (0.8)
+    /// wins; an older plugin's job states say the same ("degraded": Hermes refused it; "unavailable": this Hermes has
+    /// no scheduler). Covers the morning and midday check-ins, the night-before heads-up and daytime heads-ups.
+    /// Ignored while Speak Up is off, when nothing is meant to run.
+    static func scheduleProblem(_ status: Status) -> ScheduleProblem? {
+        guard status.enabled, !status.isObserveOnly else { return nil }
+        if let reported = status.reportedScheduleTrouble { return reported }
+        let jobs: [(job: String, on: Bool, state: String)] = [
+            ("morning", status.morningCheckin, status.briefJob),
+            ("midday", status.middayCheckin, status.middayJob),
+            ("evening", status.eveningLookahead, status.eveningJob),
+            ("radar", status.liveRadarHours > 0 && status.scoutToolsEnabled, status.radarJob),
+        ]
+        let on = jobs.filter(\.on)
+        if let none = on.first(where: { $0.state == "unavailable" }) { return ScheduleProblem(job: none.job, kind: "unsupported") }
+        if let refused = on.first(where: { $0.state == "degraded" }) { return ScheduleProblem(job: refused.job, kind: "refused") }
+        return nil
+    }
+
     static func scheduleTrouble(_ status: Status) -> Bool {
-        guard !status.isObserveOnly else { return false }
-        let bad: Set<String> = ["degraded", "unavailable"]
-        return (status.morningCheckin && bad.contains(status.briefJob))
-            || (status.middayCheckin && bad.contains(status.middayJob))
+        scheduleProblem(status) != nil
+    }
+
+    /// [proactivity-080] "Only on the Proactivity page" on a plugin that honours it: nothing is posted in chat, so no
+    /// check-in is scheduled (`next_checkin` is null) and that is the choice made, not a fault.
+    static func pageOnly(_ status: Status) -> Bool {
+        status.findsGoTo.lowercased() == "page" && supports(status, since: pageOnlyVersion)
+    }
+
+    /// The Speak Up switch's subtitle: where check-ins, heads-ups and nudges go, or that it keeps track quietly.
+    static func speakUpSubtitle(_ status: Status, botName: String) -> String {
+        if status.isObserveOnly { return "Keeping track quietly" }
+        if pageOnly(status) { return "Check-ins, heads-ups and nudges stay on the Proactivity page" }
+        return "Check-ins, heads-ups and nudges in \(botName)’s chat"
+    }
+
+    /// True when only heads-ups are on (no morning or midday check-in): a deliberate setup, not a warning.
+    static func headsUpsOnly(_ status: Status) -> Bool {
+        !status.morningCheckin && !status.middayCheckin
+            && (status.eveningLookahead || (status.liveRadarHours > 0 && status.scoutToolsEnabled))
     }
 
     static func headline(_ status: Status, now: Date = Date(), locale: Locale = .current) -> Headline {
         if !status.enabled { return Headline(words: "Off · Nothing is read, noted or sent", tone: .off) }
-        if scheduleTrouble(status) { return Headline(words: "Check-in couldn’t be scheduled", tone: .warn) }
+        if let problem = scheduleProblem(status) { return Headline(words: scheduleTroubleWords(problem), tone: .warn) }
         if status.checkingInNow { return Headline(words: "Checking in now…", tone: .busy) }
-        if status.isObserveOnly { return Headline(words: "On · Keeping track only", tone: .on) }
+        if let paused = pausedWords(status, now: now, locale: locale) { return Headline(words: paused, tone: .quiet) }
+        if status.isObserveOnly { return Headline(words: "On · Keeping track quietly", tone: .on) }
+        if pageOnly(status) { return Headline(words: "On · \(pageOnlyTitle)", tone: .on) }
         let next = nextCheckinSummary(status, now: now, locale: locale)
         if status.quietHoursActive {
             let until = "Quiet until \(clockWords(status.quietEnd, locale: locale))"
@@ -442,6 +761,7 @@ nonisolated enum ProactivityBeta {
         if let next {
             return Headline(words: "On · Next check-in \(next)", tone: .on)
         }
+        if headsUpsOnly(status) { return Headline(words: "On · Heads-ups only", tone: .on) }
         return Headline(words: "On · No check-in scheduled", tone: .warn)
     }
 
@@ -476,13 +796,13 @@ nonisolated enum ProactivityBeta {
         return dayAndTime(next, now: now, zone: zone, locale: locale)
     }
 
-    /// The next morning (daily or weekdays) or midday (weekdays) check-in after `now`, on `zone`'s clock.
+    /// The next morning or midday check-in after `now`, on `zone`'s clock. [proactivity-080] Both follow Active Days.
     static func nextCheckin(_ status: Status, now: Date, zone: TimeZone) -> Date? {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
         var slots: [(time: String, weekdaysOnly: Bool)] = []
         if status.morningCheckin { slots.append((status.checkinTime, status.checkinDays == "weekdays")) }
-        if status.middayCheckin { slots.append((status.middayTime, true)) }
+        if status.middayCheckin { slots.append((status.middayTime, status.checkinDays == "weekdays")) }
         guard !slots.isEmpty else { return nil }
         let today = calendar.startOfDay(for: now)
         var best: Date?
@@ -519,6 +839,11 @@ nonisolated enum ProactivityBeta {
         }
     }
 
+    /// "today at 1:00 PM", "tomorrow at 8:00 AM", "Monday at 8:00 AM" (for a sentence: "First check-in tomorrow at…").
+    static func dayAtTime(_ date: Date, now: Date, zone: TimeZone, locale: Locale = .current) -> String {
+        dayAndTime(date, now: now, zone: zone, locale: locale).replacingOccurrences(of: ", ", with: " at ")
+    }
+
     /// "08:00" → "8:00 AM" (or "08:00" where the locale reads a 24-hour clock). Never shows the wire's "22:00".
     static func clockWords(_ hhmm: String, locale: Locale = .current) -> String {
         guard let (h, m) = hourMinute(hhmm) else { return hhmm }
@@ -550,15 +875,6 @@ nonisolated enum ProactivityBeta {
         return times
     }
 
-    /// The Open Proactivity row's value: "2 waiting · 3 open", or "Overview & settings" with nothing in hand.
-    static func bridgeSummary(_ status: Status?) -> String {
-        guard let status else { return "Overview & settings" }
-        var parts: [String] = []
-        if status.waiting > 0 { parts.append("\(status.waiting) waiting") }
-        if status.openLoops > 0 { parts.append("\(status.openLoops) open") }
-        return parts.isEmpty ? "Overview & settings" : parts.joined(separator: " · ")
-    }
-
     /// "3 open · 1 snoozed", "3 open", "1 snoozed", "None".
     static func openItemsWords(_ status: Status) -> String {
         var parts: [String] = []
@@ -567,8 +883,9 @@ nonisolated enum ProactivityBeta {
         return parts.isEmpty ? "None" : parts.joined(separator: " · ")
     }
 
+    /// The metric's label, the same shown and spoken: "Nudges Today", or "Suggestions Today" when finds don't go to chat.
     static func usageTodayLabel(_ status: Status) -> String {
-        status.inboxToChat ? "Messages Today" : "Suggestions Today"
+        status.inboxToChat ? nudgesTodayLabel : suggestionsTodayLabel
     }
 
     static func messagesTodayWords(_ status: Status) -> String {
@@ -583,7 +900,7 @@ nonisolated enum ProactivityBeta {
     }
 
     /// Crisp hand-written relative time ("Just now", "5m ago", "2h ago", "Yesterday", "3d ago", "Not yet") matching
-    /// Windows and the Proactivity plugin page.
+    /// Windows and the Proactivity plugin page. Shown as "Chats Scanned" (`chatsScannedLabel`).
     static func lastLookedWords(_ at: Date?, now: Date = Date(), locale: Locale = .current) -> String {
         _ = locale
         guard let at else { return "Not yet" }
@@ -593,6 +910,14 @@ nonisolated enum ProactivityBeta {
         if seconds < 86400 { return "\(seconds / 3600)h ago" }
         let days = seconds / 86400
         return days == 1 ? "Yesterday" : "\(days)d ago"
+    }
+
+    /// The quiet line under the numbers: "Chats scanned 5m ago", "Chats scanned just now", "No chats scanned yet".
+    static func chatsScannedWords(_ at: Date?, now: Date = Date()) -> String {
+        guard at != nil else { return "No chats scanned yet" }
+        let when = lastLookedWords(at, now: now)
+        let lowered = when == "Just now" || when == "Yesterday" ? when.prefix(1).lowercased() + when.dropFirst() : when
+        return "Chats scanned \(lowered)"
     }
 
     static let dayChoices: [(value: String, title: String)] = [("daily", "Every day"), ("weekdays", "Weekdays")]
@@ -608,9 +933,27 @@ nonisolated enum ProactivityBeta {
         lookChoices.first { $0.value == hours }?.title ?? "Every \(hours) hours"
     }
 
+    /// The first scan's reach (`scan_lookback_hours`), with the current value kept when it is off the list.
+    static func lookbackChoices(including current: Int) -> [Int] {
+        var hours = [24, 48, 72, 168, 336]
+        if current > 0, !hours.contains(current) { hours.append(current); hours.sort() }
+        return hours
+    }
+
+    /// "1 day", "3 days", "1 week", "2 weeks", "36 hours".
+    static func lookbackWords(_ hours: Int) -> String {
+        switch hours {
+        case 168: return "1 week"
+        case 336: return "2 weeks"
+        case let h where h > 0 && h % 24 == 0: return h == 24 ? "1 day" : "\(h / 24) days"
+        default: return hours == 1 ? "1 hour" : "\(hours) hours"
+        }
+    }
+
     // MARK: - Organized Settings Summaries & Choices
 
     /// Quick schedule presets matching the plugin's Light / Standard / Attentive cadence options.
+    /// [proactivity-080] Pace sets the night-before heads-up too: off in Light, on in Standard and Attentive.
     enum Pace: String, CaseIterable, Hashable, Sendable {
         case light
         case standard
@@ -628,53 +971,50 @@ nonisolated enum ProactivityBeta {
             }
         }
 
+        /// What runs, shown under the Pace row.
         var detail: String {
             switch self {
-            case .light: return "One check-in each morning."
-            case .standard: return "Morning check-in and quiet looks every 3 hours."
-            case .attentive: return "Morning and midday check-ins, looks every 2 hours."
-            case .custom: return "Using your custom check-in schedule."
+            case .light: return "A morning check-in only. No heads-ups."
+            case .standard: return "A morning check-in, daytime heads-ups every 3 hours and a night-before heads-up."
+            case .attentive: return "Morning and midday check-ins, daytime heads-ups every 2 hours and a night-before heads-up."
+            case .custom: return "Your own mix of check-ins and heads-ups."
+            }
+        }
+
+        private var settings: (midday: Bool, hours: Int, evening: Bool)? {
+            switch self {
+            case .light: return (false, 0, false)
+            case .standard: return (false, 3, true)
+            case .attentive: return (true, 2, true)
+            case .custom: return nil
             }
         }
 
         var fields: [String: JSONValue]? {
-            switch self {
-            case .light:
-                return ["morning_checkin": .bool(true), "midday_checkin": .bool(false), "live_radar_hours": .number(0)]
-            case .standard:
-                return ["morning_checkin": .bool(true), "midday_checkin": .bool(false), "live_radar_hours": .number(3)]
-            case .attentive:
-                return ["morning_checkin": .bool(true), "midday_checkin": .bool(true), "live_radar_hours": .number(2)]
-            case .custom:
-                return nil
-            }
+            guard let settings else { return nil }
+            return ["morning_checkin": .bool(true), "midday_checkin": .bool(settings.midday),
+                    "live_radar_hours": .number(Double(settings.hours)), "evening_lookahead": .bool(settings.evening)]
         }
 
         func apply(to status: inout Status) {
-            switch self {
-            case .light:
-                status.morningCheckin = true
-                status.middayCheckin = false
-                status.liveRadarHours = 0
-            case .standard:
-                status.morningCheckin = true
-                status.middayCheckin = false
-                status.liveRadarHours = 3
-            case .attentive:
-                status.morningCheckin = true
-                status.middayCheckin = true
-                status.liveRadarHours = 2
-            case .custom:
-                break
-            }
+            guard let settings else { return }
+            status.morningCheckin = true
+            status.middayCheckin = settings.midday
+            status.liveRadarHours = settings.hours
+            if ProactivityBeta.supports(status, since: ProactivityBeta.nightBeforeVersion) { status.eveningLookahead = settings.evening }
+        }
+
+        func matches(_ status: Status) -> Bool {
+            guard let settings else { return false }
+            // A plugin without the night-before heads-up matches on the other three.
+            let evening = ProactivityBeta.supports(status, since: ProactivityBeta.nightBeforeVersion) ? status.eveningLookahead : settings.evening
+            return status.morningCheckin && status.middayCheckin == settings.midday
+                && status.liveRadarHours == settings.hours && evening == settings.evening
         }
     }
 
     static func pace(for status: Status) -> Pace {
-        if status.morningCheckin && !status.middayCheckin && status.liveRadarHours == 0 { return .light }
-        if status.morningCheckin && !status.middayCheckin && status.liveRadarHours == 3 { return .standard }
-        if status.morningCheckin && status.middayCheckin && status.liveRadarHours == 2 { return .attentive }
-        return .custom
+        Pace.presets.first { $0.matches(status) } ?? .custom
     }
 
     struct Choice: Equatable, Hashable, Sendable {
@@ -683,15 +1023,10 @@ nonisolated enum ProactivityBeta {
         var detail: String
     }
 
+    /// The Morning Check-In row's value: its time, or "Off" (the days are the Active Days row's).
     static func morningSummary(_ status: Status, locale: Locale = .current) -> String {
         guard status.morningCheckin else { return "Off" }
-        let cadence = status.checkinDays == "weekdays" ? "Weekdays" : "Daily"
-        return "\(clockWords(status.checkinTime, locale: locale)) · \(cadence)"
-    }
-
-    static func middaySummary(_ status: Status, locale: Locale = .current) -> String {
-        guard status.middayCheckin else { return "Off" }
-        return "\(clockWords(status.middayTime, locale: locale)) · Weekdays"
+        return clockWords(status.checkinTime, locale: locale)
     }
 
     static func quietHoursSummary(_ status: Status, locale: Locale = .current) -> String {
@@ -711,22 +1046,43 @@ nonisolated enum ProactivityBeta {
         return s < e ? (t >= s && t < e) : (t >= s || t < e)
     }
 
-    /// Plain-English warning when an enabled check-in time falls inside quiet hours, else `nil`.
+    /// [proactivity-080] Which scheduled times fall inside quiet hours: the morning and midday check-ins and the
+    /// night-before heads-up. Daytime heads-ups never do: the plugin plans them only between quiet hours. None while
+    /// nothing is posted (Speak Up off, or only on the Proactivity page).
+    struct QuietClashes: Equatable, Sendable {
+        var morning = false
+        var midday = false
+        var evening = false
+        var any: Bool { morning || midday || evening }
+    }
+
+    static func quietClashes(_ status: Status) -> QuietClashes {
+        guard !status.isObserveOnly, !pageOnly(status) else { return QuietClashes() }
+        func inQuiet(_ time: String) -> Bool { isInQuietHours(time, quietStart: status.quietStart, quietEnd: status.quietEnd) }
+        return QuietClashes(
+            morning: status.morningCheckin && inQuiet(status.checkinTime),
+            midday: status.middayCheckin && inQuiet(status.middayTime),
+            evening: status.eveningLookahead && supports(status, since: nightBeforeVersion) && inQuiet(status.eveningTime)
+        )
+    }
+
+    /// What happens to the times in quiet hours, as the plugin does it: "The morning check-in still posts at 7:00 AM,
+    /// inside quiet hours. The night-before heads-up is skipped while quiet hours are on." Nil without a clash.
     static func quietOverlapNote(_ status: Status, locale: Locale = .current) -> String? {
-        guard !status.isObserveOnly else { return nil }
-        let morningClash = status.morningCheckin && isInQuietHours(status.checkinTime, quietStart: status.quietStart, quietEnd: status.quietEnd)
-        let middayClash = status.middayCheckin && isInQuietHours(status.middayTime, quietStart: status.quietStart, quietEnd: status.quietEnd)
-        let window = quietHoursSummary(status, locale: locale)
-        if morningClash && middayClash {
-            return "Morning (\(clockWords(status.checkinTime, locale: locale))) and midday (\(clockWords(status.middayTime, locale: locale))) check-ins fall during quiet hours (\(window))."
+        let clashes = quietClashes(status)
+        var sentences: [String] = []
+        switch (clashes.morning, clashes.midday) {
+        case (true, true):
+            sentences.append("The morning and midday check-ins still post at their times, inside quiet hours.")
+        case (true, false):
+            sentences.append("The morning check-in still posts at \(clockWords(status.checkinTime, locale: locale)), inside quiet hours.")
+        case (false, true):
+            sentences.append("The midday check-in still posts at \(clockWords(status.middayTime, locale: locale)), inside quiet hours.")
+        case (false, false):
+            break
         }
-        if morningClash {
-            return "Morning check-in (\(clockWords(status.checkinTime, locale: locale))) falls during quiet hours (\(window))."
-        }
-        if middayClash {
-            return "Midday check-in (\(clockWords(status.middayTime, locale: locale))) falls during quiet hours (\(window))."
-        }
-        return nil
+        if clashes.evening { sentences.append("The night-before heads-up is skipped while quiet hours are on.") }
+        return sentences.isEmpty ? nil : sentences.joined(separator: " ")
     }
 
     static func clockZoneNote(_ status: Status) -> String {
@@ -737,11 +1093,13 @@ nonisolated enum ProactivityBeta {
     }
 
     static func sourcesSummary(_ status: Status, isMainBot: Bool) -> String {
-        let includeBots = isMainBot && status.hasWatchAllBots
-        let total = includeBots ? 3 : 2
+        let includeBots = isMainBot
+        let includeGBrain = status.gbrainAvailable || status.gbrainEnabled
+        let total = (includeBots ? 3 : 2) + (includeGBrain ? 1 : 0)
         let active = (status.scanRecentChats ? 1 : 0)
             + (status.scoutToolsEnabled ? 1 : 0)
             + (includeBots && status.watchAllBots ? 1 : 0)
+            + (includeGBrain && status.gbrainEnabled ? 1 : 0)
         if active == 0 { return "Off" }
         if active == total { return "All on" }
         return "\(active) of \(total) on"
@@ -751,7 +1109,8 @@ nonisolated enum ProactivityBeta {
         var names: [String] = []
         if status.scanRecentChats { names.append("Your chats") }
         if status.scoutToolsEnabled { names.append("Connected apps") }
-        if isMainBot && status.hasWatchAllBots && status.watchAllBots { names.append("Other bots") }
+        if isMainBot && status.watchAllBots { names.append("Other bots") }
+        if status.gbrainEnabled { names.append("GBrain") }
         return names.isEmpty ? "Not reading any sources" : names.joined(separator: ", ")
     }
 
@@ -759,14 +1118,14 @@ nonisolated enum ProactivityBeta {
         [
             Choice(value: "chat", title: "In \(botName)’s Chat", detail: "Messages you right in chat when something needs you."),
             Choice(value: "ideas", title: "Tasks › Ideas", detail: "Saves cards in Tasks › Ideas to review on your own time."),
-            Choice(value: "page", title: "Dashboard Only", detail: "Nothing is sent. Check the Proactivity dashboard whenever you like."),
+            Choice(value: "page", title: pageOnlyTitle, detail: "Nothing is posted in chat: check-ins, heads-ups and nudges all wait on the Proactivity page."),
         ]
     }
 
     static func placeWords(_ place: String, botName: String? = nil) -> String {
         switch place.lowercased() {
         case "ideas": return "Tasks › Ideas"
-        case "page": return "Dashboard Only"
+        case "page": return pageOnlyTitle
         default:
             if let botName, !botName.isEmpty { return "In \(botName)’s Chat" }
             return "Bot Chat"
@@ -785,15 +1144,6 @@ nonisolated enum ProactivityBeta {
         "Routine updates",
     ]
 
-    static func guidanceSummary(_ status: Status) -> String {
-        let hasFocus = !status.focusNote.isEmpty
-        let hasSkip = !status.skipNote.isEmpty
-        if hasFocus && hasSkip { return "Both set" }
-        if hasFocus { return "Watch for" }
-        if hasSkip { return "Leave alone" }
-        return "Not set"
-    }
-
     static func guidanceSubtitle(_ status: Status, botName: String) -> String {
         if !status.focusNote.isEmpty { return "Watch for: \(status.focusNote)" }
         if !status.skipNote.isEmpty { return "Leave alone: \(status.skipNote)" }
@@ -808,23 +1158,10 @@ nonisolated enum ProactivityBeta {
         return clean.isEmpty ? starter : "\(clean), \(starter)"
     }
 
-    static let modeChoices: [Choice] = [
-        Choice(value: "observe", title: "Keep Track Only", detail: "Notes what’s left open. No check-ins and no messages."),
-        Choice(value: "prep", title: "Check In & Speak Up", detail: "Posts check-ins and speaks up when something needs you."),
-        Choice(value: "full", title: "Speak Up, Urgent First", detail: "Same as above, and flags overdue items as time-sensitive."),
-    ]
-
-    static func modeWords(_ mode: String) -> String {
-        modeChoices.first { $0.value == mode.lowercased() }?.title ?? "Check In & Speak Up"
-    }
-
-    /// The mode in a word or two, for the main page's row value (the full title is on the How It Speaks Up page).
-    static func modeShortWords(_ mode: String) -> String {
-        switch mode.lowercased() {
-        case "observe": return "Track Only"
-        case "full": return "Urgent First"
-        default: return "Speak Up"
-        }
+    /// [proactivity-080] Speak Up on puts back the mode it had before ("prep", or "full" with Put Overdue Items
+    /// First); off is "observe" (keeps track quietly).
+    static func speakUpMode(on: Bool, overdueFirst: Bool) -> String {
+        on ? (overdueFirst ? "full" : "prep") : "observe"
     }
 
     /// Extracts an explicit UTC offset ("+02:00", "-06:00", "Z") from an ISO 8601 timestamp string.
@@ -883,7 +1220,10 @@ nonisolated enum ProactivityBetaAPI {
         let data = try await client.rest("PATCH", "\(ProactivityBeta.route)/settings", query: profileQuery(profile), body: encoded)
         let root = try JSONValue.parse(data)
         if let statusObj = root["status"], case .object = statusObj {
-            return ProactivityBeta.Status.decode(statusObj)
+            var decoded = ProactivityBeta.Status.decode(statusObj)
+            // [proactivity-080] Turning it on starts the first chat scan; the answer says so at its top level.
+            if root["first_scan_started"]?.bool == true { decoded.firstScanStarted = true }
+            return decoded
         }
         return try await status(client, profile: profile)
     }
@@ -902,9 +1242,10 @@ nonisolated enum ProactivityBetaAPI {
         _ = try await client.rest("POST", "\(ProactivityBeta.route)/offers/\(encodedId)/respond", query: profileQuery(profile), body: encoded)
     }
 
-    static func resolveLoop(_ client: any GatewayClient, profile: String, loopId: String) async throws {
+    /// Closes an open item: "resolved" (Done) or, [proactivity-080] for Not This, "dropped" (no longer tracked).
+    static func resolveLoop(_ client: any GatewayClient, profile: String, loopId: String, status: String = "resolved") async throws {
         let encodedId = loopId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? loopId
-        let encoded = try JSONValue.object(["status": .string("resolved")]).encoded()
+        let encoded = try JSONValue.object(["status": .string(status)]).encoded()
         _ = try await client.rest("PATCH", "\(ProactivityBeta.route)/loops/\(encodedId)", query: profileQuery(profile), body: encoded)
     }
 
@@ -914,6 +1255,19 @@ nonisolated enum ProactivityBetaAPI {
     static func isRouteMissing(_ error: Error) -> Bool {
         guard let http = error as? HTTPError else { return false }
         return http.status == 404
+    }
+
+    /// [proactivity-080] A failed Check In Now: the plugin's reason without any promise of a retry.
+    static func checkInErrorWords(_ error: Error) -> String {
+        if let http = error as? HTTPError {
+            if let body = http.body, let data = body.data(using: .utf8), let parsed = try? JSONValue.parse(data) {
+                let detail = RosterText.trimmed(parsed["detail"]) ?? RosterText.trimmed(parsed["error"]) ?? RosterText.trimmed(parsed["message"])
+                return ProactivityBeta.checkInFailureWords(detail)
+            }
+            if http.status == 409 { return "The chat is busy right now. Try Check In Now again in a moment." }
+            return ProactivityBeta.checkInFailureWords(nil)
+        }
+        return (error as? LocalizedError)?.errorDescription ?? ProactivityBeta.checkInFailureWords(nil)
     }
 
     static func errorWords(_ error: Error, fallback: String = "Couldn’t reach Hermes.") -> String {

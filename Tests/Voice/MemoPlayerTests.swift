@@ -59,4 +59,17 @@ struct MemoPlayerTests {
         #expect(!player.isCurrent(url.path))
         MemoLoadFailures.remove(url.path)
     }
+
+    @Test func rebindFollowsLocalPathToGatewayWithoutStopping() async {
+        let player = MemoPlayer()
+        defer { player.stop() }
+        let url = wave()
+        player.play(url.path) { url }
+        #expect(await waitUntil(timeout: .seconds(5)) { player.state(of: url.path) == .playing })
+        let gateway = "/Users/me/.hermes/profiles/ivy/attachments/voice-memo.wav"
+        player.rebind(from: url.path, to: gateway)
+        #expect(player.isCurrent(gateway))
+        #expect(player.state(of: gateway) == .playing)
+        #expect(player.state(of: url.path) == .idle)
+    }
 }

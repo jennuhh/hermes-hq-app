@@ -61,7 +61,7 @@ struct ChatMenuModelTests {
         let all = ChatMenuModel.all(ChatMenuState(offline: true))
         let disabled = Set(all.filter(\.disabled).map(\.id))
         #expect(disabled == [.pin, .unread, .rename, .branch, .export, .archive, .delete])
-        #expect(all.filter(\.disabled).allSatisfy { $0.subtitle == "Offline" })
+        #expect(all.allSatisfy { $0.subtitle == nil }, "uniform single-line menu rows")
         #expect(all.first { $0.id == .share }?.disabled == false)
         #expect(all.first { $0.id == .files }?.disabled == false)
     }
@@ -147,15 +147,15 @@ struct MessageMenuModelTests {
         let ctx = MessageMenuContext(latest: true, streaming: true)
         let all = MessageMenuModel.tiles(.reply, ctx) + MessageMenuModel.rows(.reply, ctx)
         #expect(all.filter { !$0.disabled }.map(\.id) == [.copy, .selectText])
-        #expect(all.filter(\.disabled).allSatisfy { $0.subtitle == MessageMenuModel.stillReplying })
+        #expect(all.allSatisfy { $0.subtitle == nil }, "uniform single-line hold menu")
     }
 
     @Test func runningAndOfflineWait() {
         let running = MessageMenuModel.rows(.reply, MessageMenuContext(latest: true, running: true))
         #expect(running.first { $0.id == .regenerate }?.disabled == true)
-        #expect(running.first { $0.id == .branch }?.subtitle == "Still Replying")
+        #expect(running.first { $0.id == .branch }?.disabled == true && running.first { $0.id == .branch }?.subtitle == nil)
         let offline = MessageMenuModel.rows(.you, MessageMenuContext(canRewind: true, offline: true))
-        #expect(offline.first { $0.id == .rewind }?.subtitle == "Offline")
+        #expect(offline.first { $0.id == .rewind }?.disabled == true && offline.first { $0.id == .rewind }?.subtitle == nil)
         #expect(offline.first { $0.id == .selectText }?.disabled == false)
     }
 

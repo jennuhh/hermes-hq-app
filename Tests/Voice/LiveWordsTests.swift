@@ -275,6 +275,7 @@ struct LiveWordsMemoTests {
 struct LiveWordsUploadTests {
     @Test func wordsHeardHereAreTheTranscriptAndNothingIsTranscribed() async throws {
         let client = VoiceFakeClient()
+        client.delay("POST /api/files/upload-stream", .milliseconds(120))
         VoiceTestStores.activate(client.account.id)
         var memo = try VoiceTestStores.recording(client.account.id)
         memo.words = "  Remind me to call the dentist "
@@ -283,10 +284,37 @@ struct LiveWordsUploadTests {
         s.start()
         _ = await waitUntil(timeout: .seconds(5)) { s.openSettled }
         s.sendMemo(memo, text: "")
+        // The optimistic bubble carries the live transcript at once instead of flashing "Transcribing…" during upload.
+        let optimistic = try #require(s.messages.last)
+        #expect(optimistic.isPending)
+        let parsed = try #require(VoiceMemo.parse(optimistic.plainText))
+        #expect(parsed.path == memo.path)
+        #expect(parsed.transcript == .text("Remind me to call the dentist"))
+        #expect(MemoBubbleInfo.make(parsed, pending: true, failed: false, open: false).wordsText == "Remind me to call the dentist")
         #expect(await waitUntil(timeout: .seconds(5)) { client.entries("rpc prompt.submit").count == 1 })
         #expect(client.entries("POST /api/audio/transcribe").isEmpty)
         let text = try #require(client.entries("rpc prompt.submit").first?.params?["text"]?.string)
         #expect(text.hasSuffix("Voice memo transcript: Remind me to call the dentist"))
+    }
+
+    @Test func steeredMemoShowsLiveTranscriptImmediatelyWhileUploading() async throws {
+        let client = VoiceFakeClient()
+        client.delay("POST /api/files/upload-stream", .milliseconds(120))
+        VoiceTestStores.activate(client.account.id)
+        var memo = try VoiceTestStores.recording(client.account.id)
+        memo.words = "Also include the release notes"
+        let s = LiveChatSession(client: client, account: client.account, profile: "ivy", storedSessionId: "20260929_120000_aabbcc08",
+                                title: "Ivy", head: nil, cache: makeTempCache(), resolveSessionId: nil, frameMode: .manual)
+        s.start()
+        _ = await waitUntil(timeout: .seconds(5)) { s.openSettled }
+        s.steerMemo(memo, typed: "")
+        let optimistic = try #require(s.messages.last)
+        let parsed = try #require(VoiceMemo.parse(optimistic.plainText))
+        #expect(parsed.path == memo.path)
+        #expect(parsed.transcript == .text("Also include the release notes"))
+        #expect(MemoBubbleInfo.make(parsed, pending: true, failed: false, open: false).wordsText == "Also include the release notes")
+        #expect(await waitUntil(timeout: .seconds(5)) { client.entries("rpc session.redirect").count == 1 })
+        #expect(client.entries("POST /api/audio/transcribe").isEmpty)
     }
 
     @Test func aDraftSavedBeforeLiveWordsStillDecodes() throws {
@@ -359,6 +387,46 @@ struct LiveWordsViewTests {
         #expect(view.accessibilityValue == "Book the car in")
     }
 
+    @Test func transcriptReturnInsertsParagraphsAndScrollsAtTheLineLimit() throws {
+        let view = LiveWordsView()
+        view.maxLines = 4
+        view.update(LiveWordsText(settled: "First line"), listening: false)
+        view.editable = true
+        laidOut(view, width: 300)
+        view.beginEditing()
+        defer { view.endEditing() }
+        let editor = try #require(view.subviews.compactMap { $0 as? UITextView }.first)
+        #expect(editor.returnKeyType == .default)
+        let bar = try #require(editor.inputAccessoryView as? UIToolbar)
+        #expect(bar.items?.last?.accessibilityIdentifier == "voice.words.done", "Done stays available separately")
+        #expect(editor is ComposerTextView, "share the composer's hardware Return policy, including Catalyst")
+        let oneLine = view.height(for: 300)
+        var edited = ""
+        var resizes = 0
+        view.onEdited = { edited = $0 }
+        view.onResize = { resizes += 1 }
+        editor.selectedRange = NSRange(location: (editor.text as NSString).length, length: 0)
+        #expect(editor.delegate?.textView?(editor, shouldChangeTextIn: editor.selectedRange, replacementText: "\n") ?? true)
+        editor.insertText("\nSecond line")
+        #expect(editor.text == "First line\nSecond line")
+        #expect(edited == editor.text)
+        #expect(view.text.whole == edited)
+        #expect(view.isEditingWords)
+        #expect(resizes > 0)
+        laidOut(view, width: 300)
+        #expect(view.bounds.height > oneLine)
+        #expect(!editor.isScrollEnabled)
+        editor.insertText("\nThird line\nFourth line")
+        laidOut(view, width: 300)
+        let fourLines = view.bounds.height
+        editor.insertText("\nFifth line\nSixth line")
+        laidOut(view, width: 300)
+        #expect(abs(view.bounds.height - fourLines) < 1)
+        #expect(editor.isScrollEnabled)
+        view.endEditing()
+        #expect(view.text.whole == "First line\nSecond line\nThird line\nFourth line\nFifth line\nSixth line")
+    }
+
     /// Before the first word, "Listening…" holds the words' place; once nothing listens, an empty view draws nothing.
     @Test func listeningHoldsThePlace() throws {
         let view = LiveWordsView()
@@ -397,9 +465,41 @@ struct LiveWordsComposerTests {
         composer.layoutIfNeeded()
     }
 
+    @Test func transcriptHardwareReturnUsesMemoSendAndNeverStop() throws {
+        guard let (window, composer) = hosted() else { Issue.record("no window scene"); return }
+        defer { window.isHidden = true }
+        composer.recorderContent = UIView()
+        composer.memoPrimary = .send(enabled: true)
+        composer.heard = ComposerView.Heard(words: LiveWordsText(settled: "First line"), listening: false, editable: true)
+        settle(composer)
+        composer.heardView.beginEditing()
+        let editor = try #require(composer.heardView.subviews.compactMap { $0 as? ComposerTextView }.first)
+        var sends = 0
+        var stops = 0
+        var queues: [Bool] = []
+        composer.onMemoSend = { sends += 1; queues.append(composer.sendsToQueue) }
+        composer.onStop = { stops += 1 }
+        #expect(editor.hasMoreToSend?() == true, "the audio can send even when its transcript is empty")
+        editor.onHardwareReturn?(false)
+        #expect(sends == 1)
+        #expect(stops == 0)
+        editor.onHardwareReturn?(true)
+        #expect(sends == 2)
+        #expect(queues == [SendWhileBusy.queues(command: false, chosen: SendWhileBusy.chosen),
+                           SendWhileBusy.queues(command: true, chosen: SendWhileBusy.chosen)])
+        composer.memoPrimary = .send(enabled: false)
+        editor.onHardwareReturn?(false)
+        #expect(sends == 2, "disabled Send is not triggered")
+        #expect(stops == 0)
+        composer.heardView.endEditing()
+    }
+
     /// The owner, 2026-11-01: while recording the bar grows to the two rows it has for typing, the words where typed
     /// words go. The recorder's row keeps its height and its place at the bottom; the words row goes with the recorder.
     @Test func recordingWithWordsGrowsTheBarToTwoRows() throws {
+        let prior = ComposerStyle.debugOverride
+        ComposerStyle.debugOverride = .classic
+        defer { ComposerStyle.debugOverride = prior }
         guard let (window, composer) = hosted() else { Issue.record("no window scene"); return }
         settle(composer)
         let twoRows = composer.intrinsicContentSize.height   // the iOS look's bar at rest (owner 2026-11-01: always two rows)
@@ -437,6 +537,52 @@ struct LiveWordsComposerTests {
         settle(composer)
         #expect(abs(composer.intrinsicContentSize.height - twoRows) < 0.5, "the recorder gone, the two rows again")
         composer.heard = nil
+        _ = window
+    }
+
+    @Test func compactPillKeepsItsHeightUnderTheRecorderAndGrowsForLiveWords() throws {
+        let prior = ComposerStyle.debugOverride
+        ComposerStyle.debugOverride = .compact
+        defer { ComposerStyle.debugOverride = prior }
+        guard let (window, composer) = hosted() else { Issue.record("no window scene"); return }
+        settle(composer)
+        let atRest = composer.intrinsicContentSize.height
+        #expect(abs(atRest - composer.minFieldHeight) < 0.5, "Compact rests at its breathing-room pill height (\(atRest))")
+
+        let recorder = UIView()
+        composer.recorderContent = recorder
+        settle(composer)
+        #expect(abs(composer.intrinsicContentSize.height - atRest) < 0.5, "holding the mic never shifts the pill under the finger")
+
+        composer.heard = ComposerView.Heard(words: LiveWordsText(), listening: true)
+        settle(composer)
+        #expect(composer.intrinsicContentSize.height > atRest + 20, "\"Listening…\" opens the words row above the recorder")
+        #expect(abs(recorder.frame.height - ChatMetrics.control) < 0.5)
+        #expect(composer.heardView.frame.maxY <= recorder.frame.minY + 0.5)
+
+        composer.recorderContent = nil
+        composer.heard = nil
+        settle(composer)
+        #expect(abs(composer.intrinsicContentSize.height - atRest) < 0.5)
+        _ = window
+    }
+
+    @Test func takeMemoLiftSourceCapturesWordsAndSnapsHeardOutOnSend() throws {
+        guard let (window, composer) = hosted() else { Issue.record("no window scene"); return }
+        settle(composer)
+        let recorder = UIView()
+        composer.recorderContent = recorder
+        composer.heard = ComposerView.Heard(words: LiveWordsText(settled: "Send this straight up into the chat"), listening: false, editable: true)
+        settle(composer)
+        let source = try #require(composer.takeMemoLiftSource())
+        let wordsBox = composer.heardView.convert(composer.heardView.bounds, to: nil)
+        let recorderBox = recorder.convert(recorder.bounds, to: nil)
+        #expect(source.contains(wordsBox))
+        #expect(source.contains(recorderBox))
+        composer.heard = nil
+        composer.recorderContent = nil
+        #expect(composer.heardView.isHidden, "snaps out immediately with no fade ghost while the bubble lifts")
+        #expect(composer.heardView.alpha == 0)
         _ = window
     }
 }

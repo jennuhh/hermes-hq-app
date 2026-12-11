@@ -12,11 +12,15 @@ extension UIUserInterfaceIdiom {
     nonisolated var hqPadLike: Bool { self == .pad || self == .mac }
 }
 
-/// [mac-idiom] `value` design points in this window's points: × 0.77 on a half point under the Mac idiom, exactly
-/// `value` on the iPhone and iPad. Every fixed length the app was laid out with (paddings, gaps, frames, corners,
-/// constraint constants, literal font sizes) goes through here, so the Mac draws it at the size it had at 77 %.
+/// [mac-idiom] `value` design points in this window's points: × 0.77 on a whole screen pixel under the Mac idiom,
+/// exactly `value` on the iPhone and iPad. Every fixed length the app was laid out with (paddings, gaps, frames,
+/// corners, constraint constants, literal font sizes) goes through here, so the Mac draws it at the size it had at 77 %.
+/// [mac-polish-1209] Was a half point: on a 1x screen there are no half pixels, so about half of all sizes put an
+/// edge between two pixel rows and drew it soft. Now whole points at 1x, half points on Retina.
 @inline(__always) nonisolated func dp(_ value: CGFloat) -> CGFloat {
-    MacIdiom.on ? (value * MacIdiom.design * 2).rounded() / 2 : value
+    guard MacIdiom.on else { return value }
+    let backing = MacIdiom.backing
+    return (value * MacIdiom.design * backing).rounded() / backing
 }
 
 nonisolated enum MacIdiom {
@@ -26,8 +30,22 @@ nonisolated enum MacIdiom {
     static let design: CGFloat = ThemeState.macIdiom ? 0.77 : 1
     /// `value` design points, on a whole point (lengths and gaps) under the Mac idiom; unchanged elsewhere.
     static func pt(_ value: CGFloat) -> CGFloat { on ? (value * design).rounded() : value }
-    /// `value` design points, on a half point (paddings that want the finer step).
-    static func half(_ value: CGFloat) -> CGFloat { on ? (value * design * 2).rounded() / 2 : value }
+    /// `value` design points, on the finest whole screen pixel (paddings that want the finer step): a whole point on a
+    /// 1x screen, a half point on Retina. [mac-polish-1209] Was always a half point, which fell between pixels at 1x.
+    static func half(_ value: CGFloat) -> CGFloat {
+        guard on else { return value }
+        let backing = Self.backing
+        return (value * design * backing).rounded() / backing
+    }
+    /// [mac-polish-1209] Screen pixels per point under the Mac idiom (1 on a 1x display, 2 on Retina), from the cached
+    /// `HQShape.macBacking` (refreshed when the screens or a window's backing change). 1 off the Mac.
+    static var backing: CGFloat {
+        #if targetEnvironment(macCatalyst)
+        return HQShape.macBacking
+        #else
+        return 1
+        #endif
+    }
 }
 
 #if targetEnvironment(macCatalyst)

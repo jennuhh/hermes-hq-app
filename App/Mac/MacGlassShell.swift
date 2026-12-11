@@ -10,6 +10,8 @@ import UIKit
 @MainActor
 enum MacGlassShell {
     /// Inset between the floating content canvas card and the window's trailing/bottom edges (app pts; ≈ 7.7 screen pts).
+    /// [mac-polish-1209] Owner, after build 1630: keep this lip. The canvas sits a little inside the see-through window
+    /// on every side; running it flush to the right and bottom edges (choice B, 1630) was undone.
     static let canvasInset: CGFloat = MacIdiom.pt(10)
     /// Continuous corner radius of the floating content canvas card (app pts; ≈ 11.5 screen pts, concentric with macOS window corners).
     static let canvasCornerRadius: CGFloat = MacCanvas.cornerRadius
@@ -57,6 +59,17 @@ enum MacGlassShell {
     private static var effectViewKey: UInt8 = 0
     private static var configuredKey: UInt8 = 0
     private static var nsWindowCacheKey: UInt8 = 0
+    private static var trafficMetricsCacheKey: UInt8 = 0
+
+    private final class TrafficMetricsCache {
+        var windowSize: CGSize
+        var scale: CGFloat
+        var midY: CGFloat
+        var maxX: CGFloat
+        init(windowSize: CGSize, scale: CGFloat, midY: CGFloat, maxX: CGFloat) {
+            self.windowSize = windowSize; self.scale = scale; self.midY = midY; self.maxX = maxX
+        }
+    }
 
     private final class WeakNSObjectBox {
         weak var value: NSObject?
@@ -109,10 +122,17 @@ enum MacGlassShell {
     static let didAttachWindow = Notification.Name("hq.macGlassShell.didAttachWindow")
 
     /// Queries the exact vertical midpoint and trailing edge of the native macOS traffic-light buttons in `window` points.
+    /// Cached per window for a given `(bounds.size, displayScale)` so `layoutSubviews()` on top bars never runs 3× AppKit KVC lookups per frame.
     static func trafficLightsMetrics(in window: UIWindow?) -> (midY: CGFloat, maxX: CGFloat) {
-        guard let window, let nsWindow = nsWindow(for: window),
+        guard let window, window.bounds.width > 0 else { return (25, 92) }
+        let displayScale = window.traitCollection.displayScale
+        if let cached = objc_getAssociatedObject(window, &trafficMetricsCacheKey) as? TrafficMetricsCache,
+           cached.windowSize == window.bounds.size, abs(cached.scale - displayScale) < 0.01 {
+            return (cached.midY, cached.maxX)
+        }
+        guard let nsWindow = nsWindow(for: window),
               let frame = (nsWindow.value(forKey: "frame") as? NSValue)?.cgRectValue,
-              frame.width > 0, window.bounds.width > 0 else {
+              frame.width > 0 else {
             return (25, 92)
         }
         let buttonSel = NSSelectorFromString("standardWindowButton:")
@@ -136,7 +156,14 @@ enum MacGlassShell {
         }
         guard !midYs.isEmpty else { return (25, 92) }
         let avgMidY = midYs.reduce(0, +) / CGFloat(midYs.count)
-        return (avgMidY, max(84, maxX))
+        let resultMaxX = max(84, maxX)
+        objc_setAssociatedObject(
+            window,
+            &trafficMetricsCacheKey,
+            TrafficMetricsCache(windowSize: window.bounds.size, scale: displayScale, midY: avgMidY, maxX: resultMaxX),
+            .OBJC_ASSOCIATION_RETAIN_NONATOMIC
+        )
+        return (avgMidY, resultMaxX)
     }
 
     /// [mac-crisp] The vertical middle the top chrome's buttons and tabs share, in `view`'s points: the window buttons'
@@ -163,9 +190,11 @@ enum MacGlassShell {
 
     /// Soft neutral fallback color when Reduce Transparency is active (or during offscreen UIKit-only snapshots).
     /// Matches Sand's sidebar step (`#0E0E0E` dark / `#F5F5F5` light) so the outer chrome stays grounded and achromatic.
+    /// [portal] Portal's frame is the desktop's window canvas (`ThemeResolver.portalCanvas`).
     nonisolated static let fallbackShellColor = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
+        if set.isPortalDesktop { return ThemeResolver.portalCanvas(dark: dark).uiColor }
         if set.isDefaultSkin {
             return dark ? UIColor(white: 14 / 255, alpha: 1)
                         : UIColor(white: 245 / 255, alpha: 1)
@@ -177,9 +206,21 @@ enum MacGlassShell {
 
     /// Pure achromatic translucent veil over behind-window vibrancy so the outer sidebar & top chrome stay anchored
     /// on Sand's `#0E0E0E` (dark) / `#F5F5F5` (light) step without muddying into wallpaper color casts.
+    /// [portal] Portal's veil is the desktop's window canvas, whole. The desktop thins its canvas to 71 % over its own
+    /// window material (app/redesign/tokens/color.css:498-500; apps/shared/src/translucency.ts:136-137, :425-426), and
+    /// what its running window then paints is the canvas itself: #0D0D1B in dark, #F2F2F2 in light (on-screen
+    /// captures, 2026-12-10). The app's behind-window material is lighter: at the 80 % this veil had, the frame and
+    /// the sidebar came out grey, #1D1D28, with no navy left (owner 2026-12-10: "does not look like the app"). So in
+    /// Portal the frame is the canvas at full strength, and Window Transparency shows only through the card
+    /// (`canvasSurfaceColor`, the stage's veil). Every other look keeps its share. Decided in one place,
+    /// `PortalChrome.solidFrame`, which is waiting on the owner.
     nonisolated static let glassVeilColor = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
+        if set.isPortalDesktop {
+            let canvas = ThemeResolver.portalCanvas(dark: dark).uiColor
+            return PortalChrome.solidFrame(set.state) ? canvas : canvas.withAlphaComponent(PortalChrome.frameVeil(dark: dark))
+        }
         if set.isDefaultSkin {
             return dark ? UIColor(white: 14 / 255, alpha: 0.8)
                         : UIColor(white: 245 / 255, alpha: 0.92)
@@ -194,11 +235,13 @@ enum MacGlassShell {
     }
 
     /// Opaque base tone of the floating content canvas (Sand pane: `#161616` dark / `#FFFFFF` light on default skins).
+    /// [portal] Portal's is its page token, the desktop's stage.
     nonisolated static let canvasBaseColor = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
         let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
         let page = set.tokens(dark: dark, increaseContrast: high).page.uiColor
+        if set.isPortalDesktop { return page }
         if set.isDefaultSkin {
             return dark ? UIColor(white: 22 / 255, alpha: 1) : .white
         }
@@ -208,6 +251,8 @@ enum MacGlassShell {
     /// Unified crisp surface for the floating content canvas (`RootSplitController.macCanvas`).
     /// Preserves Sand's clean figure-ground luminance separation (sidebar `#0E0E0E` -> pane `#161616` dark;
     /// sidebar `#F5F5F5` -> pane `#FFFFFF` light) while letting a subtle hint of vibrancy breathe through.
+    /// [portal] Portal's is the veil the desktop lays over its canvas inside a conversation, about 94 % opaque in dark
+    /// and 96 % in light (`ThemeResolver.portalStageVeil`).
     nonisolated static let canvasSurfaceColor = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
@@ -215,6 +260,7 @@ enum MacGlassShell {
             let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
             return set.tokens(dark: dark, increaseContrast: high).page.uiColor
         }
+        if set.isPortalDesktop { return ThemeResolver.portalStageVeil(dark: dark).uiColor }
         let base = canvasBaseColor.resolvedColor(with: traits)
         if clearCanvas(traits) {
             if set.state.desktopLook { return base.withAlphaComponent(dark ? 0.94 : 0.96) }
@@ -229,43 +275,51 @@ enum MacGlassShell {
     /// [mac-inside-glass] Whether the card is the half-clear one: Window Transparency on, no skin, and either the
     /// Hermes Look (its words sit on a slightly firmer card) or replies in bubbles (with Reply Bubbles off in the
     /// plain look the words would stand on the desktop's colour with nothing behind them).
+    /// [portal] Never in Portal, under Nous or Hermes Portal alike: its card is the desktop's stage, near solid
+    /// (`canvasSurfaceColor`), so its box, cards and Settings column keep Portal's own surfaces.
     nonisolated static func clearCanvas(_ traits: UITraitCollection) -> Bool {
         guard isTransparencyEnabled else { return false }
         if traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast { return false }
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
+        if set.isPortalDesktop { return false }
         // [mac-ui-audit 2026-12-04] Owner: the Hermes look is "all see-through, like Native" too. Its replies are
         // plain words, so its card keeps a little more body (`canvasSurfaceColor`).
         let noSkin = set.state.skinID == SkinCatalog.defaultID || set.state.skinID == SkinCatalog.iosID
         return noSkin && (set.state.desktopLook || !set.state.appliedPlainReplies)
     }
 
-    /// [mac-inside-glass] A reply's neutral bubble on the canvas: derives from `botBubble` on custom skins, and uses
-    /// Sand's pure neutral agent fill (`#1F1F1F` dark / `#F2F2F2` light) with zero cool-blue tint on default skins.
+    /// [mac-inside-glass] [type-mac-light] A whisper-light neutral reply tint on the Mac canvas: softly separates bot
+    /// replies from the page without drawing heavy grey slabs (dark `#1B1B1B` @ 80 % over `#161616`, light `#F7F7F7` @
+    /// 92 % over `#FFFFFF` on default skins; softened `botBubble` on custom skins). Drawn in the Native Look only: the
+    /// Hermes Look writes a reply straight on the page.
     nonisolated static let replyFrostColor = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
-        if !set.isDefaultSkin {
+        if !set.usesDefaultNeutrals {
             let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
-            return set.tokens(dark: dark, increaseContrast: high).botBubble.uiColor.withAlphaComponent(dark ? 0.86 : 0.90)
+            return set.tokens(dark: dark, increaseContrast: high).botBubble.uiColor.withAlphaComponent(dark ? 0.80 : 0.92)
         }
-        return dark ? UIColor(white: 31 / 255, alpha: 0.92)
-                    : UIColor(white: 242 / 255, alpha: 0.92)
+        return dark ? UIColor(white: 27 / 255, alpha: 0.80)
+                    : UIColor(white: 247 / 255, alpha: 0.92)
     }
-    /// Whisper-quiet 0.5pt hairline edge around reply bubbles (Sand quaternary translucent: 6% ink).
+    /// [type-mac-light] Borderless on default skins at normal contrast so bot bubbles stay airy instead of boxed;
+    /// custom skins keep a whisper hairline. [portal] So does Portal, under Nous and Hermes Portal alike: where its
+    /// High Contrast boxes a reply, the box's line is the desktop app's hairline (`strokeTertiary`).
     nonisolated static let replyFrostEdge = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
-        if !set.isDefaultSkin {
+        if !set.usesDefaultNeutrals {
             let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
             return set.tokens(dark: dark, increaseContrast: high).strokeTertiary.uiColor
         }
-        return dark ? UIColor(white: 245 / 255, alpha: 0.06) : UIColor(white: 28 / 255, alpha: 0.06)
+        return .clear
     }
     /// Elevated composer input surface (`#1F1F1F` dark / `#FFFFFF` light on default skins; `elevated` on custom skins).
+    /// The box takes it on the half-clear card only (`clearCanvas`), so never in Portal, whose box is its `editor` token.
     nonisolated static let composerFrostColor = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
-        if !set.isDefaultSkin {
+        if !set.usesDefaultNeutrals {
             let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
             return set.tokens(dark: dark, increaseContrast: high).elevated.uiColor.withAlphaComponent(dark ? 0.92 : 0.96)
         }
@@ -278,35 +332,32 @@ enum MacGlassShell {
         clearCanvas(traits) ? .clear : canvasBaseColor.resolvedColor(with: traits)
     }
 
-    /// Frosted header veil matching `canvasBaseColor` when scrolled content passes under the chat bar.
-    nonisolated static let canvasBarVeilColor = UIColor { @Sendable traits in
-        let solid = !isTransparencyEnabled
-        let base: UIColor
-        if solid {
-            let dark = traits.userInterfaceStyle == .dark
-            let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
-            let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
-            base = set.tokens(dark: dark, increaseContrast: high).page.uiColor
-        } else {
-            base = canvasBaseColor.resolvedColor(with: traits)
-        }
-        return base.withAlphaComponent(solid ? 1.0 : 0.42)
-    }
+    // [refine 2026-12-08] `canvasBarVeilColor`, a veil for the top of the chat that nothing drew, is deleted: the
+    // chat's bar has no band, and no token waits here to bring one back.
 
     /// The backing a titled page's bar takes inside the glass canvas once rows scroll under it (`MacWindow.pageBar`;
-    /// at rest that bar has no background, so the header is the page itself with no strip). At the chat band's 0.42 a
+    /// at rest that bar has no background, so the header is the page itself with no strip). At 0.42 a
     /// row's label showed through under the title; this is near solid, as a bar over rows is. The base alone made a
     /// white strip over a light page (ten steps brighter, the canvas lets a little desktop through and a grouped page
     /// adds its tint), so it is nudged to where such a page lands.
+    /// [portal] In Portal a page's band is the window canvas, as the desktop paints it (portal-artwork.css:323-329).
     nonisolated static let canvasPageBarVeilColor = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
+        if ThemeTable.set(generation: traits[ThemeGenerationTrait.self]).isPortalDesktop {
+            return ThemeResolver.portalCanvas(dark: dark).uiColor
+        }
         return adjusted(canvasBaseColor.resolvedColor(with: traits), delta: dark ? 0.03 : -0.04).withAlphaComponent(0.92)
     }
 
     /// Crisp hairline seam separating the floating canvas card from the outer shell (Sand secondary border: 10% dark / 10% light).
+    /// [portal] Portal's is the desktop frame's one-pixel hairline (portal-shell.css:157-161), the tertiary stroke.
     nonisolated static let canvasBorderColor = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
+        if set.isPortalDesktop {
+            let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
+            return set.tokens(dark: dark, increaseContrast: high).strokeTertiary.uiColor
+        }
         if !set.isDefaultSkin {
             let high = traits.accessibilityContrast == .high || HQAccessibility.overrides.contrast
             return set.tokens(dark: dark, increaseContrast: high).strokeSecondary.uiColor

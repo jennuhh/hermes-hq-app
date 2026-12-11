@@ -311,6 +311,7 @@ final class BrowserStageView: UIView {
     private func schedule() {
         guard link == nil else { return }
         let link = CADisplayLink(target: DisplayTarget { [weak self] in self?.flush() }, selector: #selector(DisplayTarget.tick))   // motion-ok: batches pointer events per frame; nothing on screen moves by itself
+        link.preferredFrameRateRange = HQMotion.smoothFrameRate
         link.add(to: .main, forMode: .common)
         self.link = link
     }
@@ -543,6 +544,7 @@ final class BrowserStageView: UIView {
         flingVelocity = velocity
         flingLast = CACurrentMediaTime()
         let link = CADisplayLink(target: DisplayTarget { [weak self] in self?.flingStep() }, selector: #selector(DisplayTarget.tick))   // motion-ok: scroll momentum from the user's own flick, as a system scroll view keeps
+        link.preferredFrameRateRange = HQMotion.smoothFrameRate
         link.add(to: .main, forMode: .common)
         fling = link
     }
@@ -553,8 +555,10 @@ final class BrowserStageView: UIView {
         flingLast = now
         scroll.dx += flingVelocity.dx * dt
         scroll.dy += flingVelocity.dy * dt
-        flingVelocity.dx *= M.flingDecay
-        flingVelocity.dy *= M.flingDecay
+        // [perf] Normalize friction decay to 60 Hz frame units so 120 Hz ProMotion Macs get identical fling distance.
+        let decay = pow(M.flingDecay, dt / (1000.0 / 60.0))
+        flingVelocity.dx *= decay
+        flingVelocity.dy *= decay
         flush()
         if hypot(flingVelocity.dx, flingVelocity.dy) <= M.flingStop / 4 { stopFling() }
     }

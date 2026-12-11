@@ -178,6 +178,9 @@ nonisolated struct ChatPrompts: Equatable, Sendable {
     var clarifyUndelivered = false
     /// The question of the running clarify (for the "asked" note while undelivered: none).
     var values: [ValuePrompt] = []
+    /// Approvals the gateway withdrew because their time ran out (`request.cancel {reason: timeout}`): the chat's
+    /// "timed out" notice is their one record, so no receipt line repeats it.
+    var timedOut: Set<String> = []
 
     var turnClarify: ClarifyPrompt? { clarifies.first(where: { !$0.isPluginOwned }) }
     var pluginClarifies: [ClarifyPrompt] { clarifies.filter(\.isPluginOwned) }

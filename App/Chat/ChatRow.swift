@@ -41,6 +41,9 @@ nonisolated struct ChatRow: @unchecked Sendable {
         case reactions(ReactionsRow)
         /// [threads] A thread of this chat, open in place under the message it hangs under (Threads/ThreadRows.swift).
         case thread(ThreadRow)
+        /// [openclaw-chat] A small line beside a message: "Replying to …" over a reply, "… · via Telegram" under a
+        /// message from another channel (`MessageThreading`).
+        case contextLine(ContextLineRow)
     }
 
     /// Stable across content changes: "<message id>|<what>".
@@ -59,6 +62,29 @@ nonisolated struct ChatRow: @unchecked Sendable {
     var variant: Int
 
     var isBubble: Bool { if case .bubble = kind { return true } else { return false } }
+}
+
+/// [openclaw-chat] One small line beside a message (owner, 2026-12-08). Over a reply, which message it answers, when
+/// that is not the one right above it: "Replying to Ivy  Is the release ready…". Under a message from another channel,
+/// where it came from: "Ivy · via Telegram". Both stand on the frosted pill over a chat background, as the work line
+/// does.
+nonisolated struct ContextLineRow: Hashable {
+    enum What: Hashable { case replyingTo, source }
+    var what: What
+    /// The words in strong ink: who is answered ("you", "Ivy"), or who sent it ("Ivy"; empty when unknown).
+    var name: String
+    /// The rest, in the line's grey: the answered message's first words, or "via Telegram".
+    var rest: String
+    /// On your side of the chat (trailing), as the message it stands under.
+    var mine: Bool
+
+    /// The whole line as it reads (VoiceOver, tests): "Replying to Ivy: Is the release ready…", "Ivy · via Telegram".
+    var words: String {
+        switch what {
+        case .replyingTo: return "Replying to \(name)" + (rest.isEmpty ? "" : ": " + rest)
+        case .source: return name.isEmpty ? rest : "\(name) · \(rest)"
+        }
+    }
 }
 
 nonisolated struct BubbleRow {
@@ -372,6 +398,8 @@ nonisolated enum ChatRowBuilder {
         var travel = TravelCards.Answers()
         /// [asks] The chat's ask cards: which are answered, the one whose "Something else…" strip is open.
         var asks = AskRowsInput()
+        /// [alerts] Rich incoming Slack / channel notification cards: reply states and active composer target.
+        var alerts = MessageAlertRowsInput()
         /// [proactive-deck] The chat's swipeable proactive task decks: started and hidden card IDs.
         var proactiveDecks = ProactiveDeckRowsInput()
         /// [questions] Skipped questions answered later in the chat, by card key (`ClarifyLate.answers`).
@@ -384,6 +412,10 @@ nonisolated enum ChatRowBuilder {
         var voiceFoldedRowIds: Set<Int> = []
         /// [voice record] True only while the currently running turn is answering a `VoiceChatRecord` (`NO_REPLY`).
         var answeringVoiceRecord = false
+        /// [openclaw-chat] The chat is on an OpenClaw gateway: a reply's timed work line names what its steps were
+        /// ("Worked for 42s · 3 commands, 1 read", `UpdateGroups.stepCounts`). Off, a Hermes chat's lines stay as
+        /// they were ("· 4 steps").
+        var openClaw = false
 
         var speakerName: String {
             let name = botName.trimmingCharacters(in: .whitespaces)
@@ -574,6 +606,48 @@ nonisolated enum ChatRowBuilder {
     // MARK: Per message
 
     static func appendRows(for m: ChatMessage, at index: Int, input: Input, voiceFolded: Bool = false, into rows: inout [ChatRow]) {
+        let before = rows.count
+        appendOwnRows(for: m, at: index, input: input, voiceFolded: voiceFolded, into: &rows)
+        appendContextLines(for: m, at: index, input: input, from: before, into: &rows)
+    }
+
+    /// [openclaw-chat] The message's small lines (`MessageThreading`): "Replying to …" over a reply's first words when
+    /// it answers a message other than the one right above it, and the source under a message of yours that came in
+    /// from another channel. Only a message that drew its words gets one. A Hermes gateway's messages carry neither
+    /// field, so nothing is added there.
+    static func appendContextLines(for m: ChatMessage, at index: Int, input: Input, from start: Int, into rows: inout [ChatRow]) {
+        guard m.replyTo != nil || m.source != nil, rows.count > start else { return }
+        switch m.role {
+        case .assistant:
+            guard let first = rows[start...].firstIndex(where: { if case .bubble(let b) = $0.kind { return !b.mine } else { return false } }),
+                  let line = replyLine(at: index, input: input) else { return }
+            rows.insert(ChatRow(id: "\(m.id)|re", messageId: m.id, scope: input.scope, fingerprint: line.hashValue,
+                                kind: .contextLine(line), gapAbove: ChatMetrics.turnGap, variant: 0), at: first)
+        case .user:
+            guard rows[start...].contains(where: { if case .bubble(let b) = $0.kind { return b.mine } else { return false } }),
+                  let source = MessageThreading.shownSource(m) else { return }
+            let line = ContextLineRow(what: .source, name: source.name ?? "", rest: "via \(source.channel)", mine: true)
+            rows.append(ChatRow(id: "\(m.id)|src", messageId: m.id, scope: input.scope, fingerprint: line.hashValue,
+                                kind: .contextLine(line), gapAbove: 2, variant: 0))
+        case .system:
+            return
+        }
+    }
+
+    /// [openclaw-chat] "Replying to Ivy  Is the release ready…" for the reply at `index`; nil when it answers the
+    /// message right above it. A message of yours typed here is named "you", one from a channel by its sender.
+    static func replyLine(at index: Int, input: Input) -> ContextLineRow? {
+        guard let at = MessageThreading.shownTarget(of: index, in: input.messages) else { return nil }
+        let target = input.messages[at]
+        let name = target.role == .user ? (target.source?.name ?? "you") : input.speakerName
+        var words = target.plainText
+        if let memo = VoiceMemo.parse(words) { words = memo.rest.isEmpty ? memo.title : memo.rest }
+        var excerpt = MessageThreading.excerpt(words)
+        if excerpt.isEmpty, !(input.media.attachments[target.id] ?? []).isEmpty { excerpt = "Attachment" }
+        return ContextLineRow(what: .replyingTo, name: name, rest: excerpt, mine: false)
+    }
+
+    private static func appendOwnRows(for m: ChatMessage, at index: Int, input: Input, voiceFolded: Bool = false, into rows: inout [ChatRow]) {
         switch m.role {
         case .system:
             let text = m.parts.compactMap { if case .text(let t) = $0 { return t } else { return nil } }.joined(separator: "\n")
@@ -629,6 +703,40 @@ nonisolated enum ChatRowBuilder {
                     row.cron = false
                     row.face = sender
                     h.combine(sender)
+                } else if !row.cron, let parsed = CronDeliveries.parse(Hydration.strippingOrigin(Hydration.strippingTurnContext(result))) {
+                    // [transcript] A cron delivery cached or stored as a generic "Background update" draws as its job's
+                    // clock line (wrapper stripped) and ends any preceding bot talk — or as a chat bubble when it asks
+                    // the user questions directly and the bot's reply below didn't already repeat them.
+                    if parsed.body == "[SILENT]" { return }
+                    let own = input.bots.first { $0.profile == input.ownFace?.profile }
+                        ?? DeliveryMessages.Seat(profile: input.ownFace?.profile ?? "", name: input.botName, head: input.ownFace?.head)
+                    let sender = CronDeliveries.sender(job: parsed.job, roster: input.bots, own: own)
+                    if CronDeliveries.surfacesAsBubble(job: parsed.job, body: parsed.body, messages: input.messages, at: index) {
+                        let bubbleId = "\(m.id)|b0"
+                        var bubble = BubbleRow(mine: false, text: parsed.body, markdown: true, partIndex: 0, joinsAbove: false,
+                                               joinsBelow: false, tail: false, time: nil, pending: false, streaming: false,
+                                               speaker: sender.name, expanded: true)
+                        bubble.job = parsed.job
+                        rows.append(ChatRow(id: bubbleId, messageId: m.id, scope: input.scope,
+                                            fingerprint: bubbleFingerprint(parsed.body, mine: false,
+                                                                           speaker: CronDeliveries.header(sender: sender.name, job: parsed.job)),
+                                            kind: .bubble(bubble), gapAbove: ChatMetrics.turnGap, variant: 0))
+                        return
+                    }
+                    if let line = ProactiveDeckCards.checkInLine(job: parsed.job, body: parsed.body) {
+                        row.title = DeliveryRows.title(sender: line.sender, text: line.words)   // [proactivity-080] "Proactivity: Morning check-in"
+                    } else {
+                        row.title = DeliveryRows.title(sender: CronDeliveries.jobName(parsed.job, bot: sender.name),
+                                                       text: CronDeliveries.withoutJobLead(parsed.body, job: parsed.job))
+                    }
+                    row.result = BackgroundResults.readable(parsed.body)
+                    row.cron = true
+                    RowHash.add(row.title, to: &h)
+                } else if !row.cron, let wake = TimelineNotes.scheduledWake(Hydration.strippingOrigin(result)) {
+                    row.title = wake.title
+                    row.result = BackgroundResults.readable(wake.detail)
+                    row.cron = true
+                    RowHash.add(row.title, to: &h)
                 }
                 if row.cron { h.combine(true) }
                 rows.append(ChatRow(id: id, messageId: m.id, scope: input.scope, fingerprint: h.finalize(), kind: .backgroundResult(row),
@@ -651,11 +759,18 @@ nonisolated enum ChatRowBuilder {
                                     gapAbove: ChatMetrics.turnGap, variant: 0))
                 return
             }
-            if m.pluginCard != nil, !text.isEmpty {
-                rows.append(ChatRow(id: "\(m.id)|pcard", messageId: m.id, scope: input.scope,
-                                    fingerprint: RowHash.of("pcard", text), kind: .notice(text),
-                                    gapAbove: ChatMetrics.turnGap, variant: 0))
-                return
+            if let pluginCard = m.pluginCard {
+                if let alert = MessageAlertCards.parsePluginCard(pluginCard, text: text) {
+                    rows.append(PromptRows.alertRow(alert, rowId: MessageAlertCards.rowId(messageId: m.id, suffix: "pcard"),
+                                                    messageId: m.id, sent: m.timestamp, input: input))
+                    return
+                }
+                if !text.isEmpty {
+                    rows.append(ChatRow(id: "\(m.id)|pcard", messageId: m.id, scope: input.scope,
+                                        fingerprint: RowHash.of("pcard", text), kind: .notice(text),
+                                        gapAbove: ChatMetrics.turnGap, variant: 0))
+                    return
+                }
             }
             if !text.isEmpty {
                 rows.append(ChatRow(id: "\(m.id)|notice", messageId: m.id, scope: input.scope, fingerprint: RowHash.of(text),
@@ -699,12 +814,30 @@ nonisolated enum ChatRowBuilder {
             }
             if m.job != nil, text.hasSuffix(Hydration.silentRunText) { return }   // [updates] a silent scheduled run
             if let sender = m.sender, let job = m.job {
+                // [transcript] A cron delivery that directly asks the user questions (e.g. morning context questions)
+                // stays visible as an incoming chat bubble unless the bot's reply right below already repeated them.
+                if CronDeliveries.surfacesAsBubble(job: job, body: text, messages: input.messages, at: index) {
+                    let id = "\(m.id)|b0"
+                    var bubble = BubbleRow(mine: false, text: text, markdown: true, partIndex: 0, joinsAbove: false,
+                                           joinsBelow: false, tail: false, time: nil, pending: false, streaming: false,
+                                           speaker: sender.name, expanded: true)
+                    bubble.job = job
+                    rows.append(ChatRow(id: id, messageId: m.id, scope: input.scope,
+                                        fingerprint: bubbleFingerprint(text, mine: false,
+                                                                       speaker: CronDeliveries.header(sender: sender.name, job: job)),
+                                        kind: .bubble(bubble), gapAbove: ChatMetrics.turnGap, variant: 0))
+                    return
+                }
                 // [transcript] A cron run: one line, "Inbox watch: 1 new inbound email", that opens on the whole report,
                 // as a delivery's row. Drawn as a bubble its report filled the chat (owner, 2026-10-23).
+                // Never expand cron hand-off inputs into rich alert cards: the bot's own reply right below is what
+                // renders the alert card (or stays [SILENT]), preventing duplicate cards with differing wording.
                 let id = "\(m.id)|cr"
                 let expanded = input.expanded.contains(id)
-                let title = DeliveryRows.title(sender: CronDeliveries.jobName(job, bot: sender.name),
-                                               text: CronDeliveries.withoutJobLead(text, job: job))
+                // [proactivity-080] A Proactivity check-in names itself ("Proactivity: Morning check-in"), job unchanged.
+                let title = ProactiveDeckCards.checkInLine(job: job, body: text).map { DeliveryRows.title(sender: $0.sender, text: $0.words) }
+                    ?? DeliveryRows.title(sender: CronDeliveries.jobName(job, bot: sender.name),
+                                          text: CronDeliveries.withoutJobLead(text, job: job))
                 var h = Hasher()
                 RowHash.add(title, to: &h)
                 RowHash.add(text, to: &h)
@@ -780,11 +913,18 @@ nonisolated enum ChatRowBuilder {
                        ClarifyLate.isAdjacentAnswerEcho(input.messages, at: index, key: found.key) {
                         return
                     }
+                    // [shopping] Pay / Cancel right under its order card: the card's foot ("You approved $140.39") is
+                    // the receipt. A product's "Buy: …" keeps its bubble (it names which product), as does an alert reply.
+                    if let found = ShoppingCards.orderAnswer(in: text),
+                       ShoppingCards.isAdjacentAnswerEcho(input.messages, at: index, orderId: found.id) {
+                        return
+                    }
                 }
                 // [drafts] Your answer to a draft card reads "Send it": the card above shows the words that went.
                 // [questions] A skipped question answered later reads as the answer: the card above shows the question.
                 // [asks] An answer to an ask card reads as the choice ("Yes") or your own words.
                 let text = DraftCards.bubbleWords(text) ?? ShoppingCards.bubbleWords(text) ?? TravelCards.bubbleWords(text) ?? AskCards.bubbleWords(text)   // [shopping] [travel] [asks]
+                    ?? MessageAlertCards.bubbleWords(text)   // [alerts]
                     ?? ProactiveDeckCards.bubbleWords(text)   // [proactive-deck]
                     ?? ClarifyLate.bubbleWords(text) ?? text
                 rows.append(ChatRow(id: id, messageId: m.id, scope: input.scope, fingerprint: bubbleFingerprint(text, mine: true, speaker: "You"),
@@ -840,7 +980,8 @@ nonisolated enum ChatRowBuilder {
             }
         case .bubble(let b):
             return bubbleHasDeliverable(b)
-        case .toolRun, .thought, .caption, .stoppedEarly, .day, .notice, .modelFallback, .waiting, .sendState, .actions:
+        case .toolRun, .thought, .caption, .stoppedEarly, .day, .notice, .modelFallback, .waiting, .sendState, .actions,
+             .contextLine:
             return false
         }
     }
@@ -977,6 +1118,16 @@ nonisolated enum ChatRowBuilder {
             guard case .tool(let c) = part else { return false }
             return AskCards.parse(c) != nil
         }
+        let hasAlertToolCard = !m.isStreaming && m.parts.contains { part in
+            guard case .tool(let c) = part else { return false }
+            return MessageAlertCards.parse(c) != nil
+        }
+        let hasAnyRichToolCard = hasDraftCard || hasAskCard || hasAlertToolCard || m.parts.contains { part in
+            guard case .tool(let c) = part else { return false }
+            return c.name == ProactiveDeckCards.tool || ShoppingCards.tools.contains(c.name) || TravelCards.tools.contains(c.name)
+        }
+        // [alerts] A bot that sends the same notify_message twice in one reply gets one card (as `alerts(in:)` counts).
+        var drawnAlertIds = Set<String>()
 
         for (i, part) in m.parts.enumerated() {
             switch part {
@@ -987,6 +1138,60 @@ nonisolated enum ChatRowBuilder {
                 if ReasoningTags.isBlank(text) { continue }
                 if hasDraftCard && DraftCards.isReadyBoilerplate(text) { continue }
                 if hasAskCard && AskCards.isReadyBoilerplate(text) { continue }
+                if hasAlertToolCard && MessageAlertCards.isReadyBoilerplate(text) { continue }
+                // [alerts] Settled plain-text external notifications (single or digest batch) render as rich alert cards,
+                // preserving any genuine bot prose before/after. "Show Original" on the card draws the bubble again.
+                if !m.isStreaming, !hasAnyRichToolCard, !notes.contains(i),
+                   !input.expanded.contains(MessageAlertRowsInput.originalKey(messageId: m.id, partIndex: i)),
+                   let batch = MessageAlertCards.extractPlainTextBatch(text) {
+                    flushRun(endingAt: i - 1)
+                    if !batch.before.isEmpty {
+                        let preId = "\(m.id)|b\(i)a"
+                        let preSpeaker = spoke ? nil : (m.sender?.name ?? input.speakerName)
+                        var preBubble = BubbleRow(mine: false, text: batch.before, markdown: true, partIndex: i,
+                                                  joinsAbove: false, joinsBelow: false, tail: false, time: nil,
+                                                  pending: false, streaming: false, speaker: preSpeaker,
+                                                  openCode: openCode(preId, input.expanded))
+                        preBubble.mediaContext = input.media.context
+                        preBubble.mediaUnavailable = input.media.unavailable
+                        preBubble.mediaSizes = input.media.replySizes[m.id] ?? [:]
+                        preBubble.sender = m.sender
+                        rows.append(ChatRow(id: preId, messageId: m.id, scope: input.scope,
+                                            fingerprint: bubbleFingerprint(batch.before, mine: false, speaker: preSpeaker,
+                                                                           unavailable: input.media.unavailable, sizes: preBubble.mediaSizes),
+                                            kind: .bubble(preBubble), gapAbove: ChatMetrics.turnGap, variant: 0))
+                        spoke = true
+                    }
+                    if batch.alerts.count == 1 {
+                        rows.append(PromptRows.alertRow(batch.alerts[0],
+                                                        rowId: MessageAlertCards.rowId(messageId: m.id, suffix: "t\(i)"),
+                                                        messageId: m.id, sent: m.timestamp, input: input))
+                    } else {
+                        for (j, alert) in batch.alerts.enumerated() {
+                            rows.append(PromptRows.alertRow(alert,
+                                                            rowId: MessageAlertCards.rowId(messageId: m.id, suffix: "t\(i)_\(j)"),
+                                                            messageId: m.id, sent: m.timestamp, input: input))
+                        }
+                    }
+                    spoke = true
+                    if !batch.after.isEmpty {
+                        let postId = "\(m.id)|b\(i)b"
+                        var postBubble = BubbleRow(mine: false, text: batch.after, markdown: true, partIndex: i,
+                                                   joinsAbove: false, joinsBelow: false, tail: false, time: nil,
+                                                   pending: false, streaming: false, speaker: nil,
+                                                   openCode: openCode(postId, input.expanded))
+                        postBubble.mediaContext = input.media.context
+                        postBubble.mediaUnavailable = input.media.unavailable
+                        postBubble.mediaSizes = input.media.replySizes[m.id] ?? [:]
+                        postBubble.sender = m.sender
+                        rows.append(ChatRow(id: postId, messageId: m.id, scope: input.scope,
+                                            fingerprint: bubbleFingerprint(batch.after, mine: false, speaker: nil,
+                                                                           unavailable: input.media.unavailable, sizes: postBubble.mediaSizes),
+                                            kind: .bubble(postBubble), gapAbove: ChatMetrics.turnGap, variant: 0))
+                    }
+                    workedSinceWords = false
+                    continue
+                }
                 if notes.contains(i) {
                     // [narration] A note it wrote before going back to work: said on the reply's line, with its steps.
                     thoughts.append(ChatText.trimmed(text))
@@ -1096,6 +1301,14 @@ nonisolated enum ChatRowBuilder {
                 if call.name == AskCards.tool, let card = PromptRows.askRow(call, message: m, input: input) {
                     flushRun(endingAt: i - 1)
                     rows.append(card)
+                    continue
+                }
+                // [alerts] Rich incoming Slack / channel notification card, the same way.
+                if MessageAlertCards.tools.contains(call.name), let alert = MessageAlertCards.parse(call) {
+                    guard drawnAlertIds.insert(alert.id).inserted else { continue }
+                    flushRun(endingAt: i - 1)
+                    rows.append(PromptRows.alertRow(alert, rowId: MessageAlertCards.rowId(messageId: m.id, suffix: call.id),
+                                                    messageId: m.id, sent: m.timestamp, input: input))
                     continue
                 }
                 // [proactive-deck] Swipeable "Tasks I could help with:" card deck.
@@ -1255,7 +1468,15 @@ nonisolated enum ChatRowBuilder {
                 title = whole < 1 ? "Worked briefly" : "Worked for \(SubagentRules.formatElapsed(whole))"
                 // [updates] The helpers are counted apart, not as steps.
                 let own = steps.count - (helpers.isEmpty ? 0 : steps.filter { $0.name == "delegate_task" }.count)
-                if own > 1 { title += " · \(own) steps" }
+                // [openclaw-chat] On an OpenClaw gateway the line names what the steps were, the web chat's way
+                // ("3 commands, 1 read"), one step too; elsewhere it counts them.
+                let counted = input.openClaw
+                    ? UpdateGroups.stepCounts(helpers.isEmpty ? steps : steps.filter { $0.name != "delegate_task" }) : ""
+                if !counted.isEmpty { title += " · " + counted } else if own > 1 { title += " · \(own) steps" }
+            } else if input.openClaw, case let counted = UpdateGroups.stepCounts(
+                helpers.isEmpty ? steps : steps.filter { $0.name != "delegate_task" }), !counted.isEmpty {
+                // [openclaw-chat] A turn read back from history has no time: the line still names what its steps were.
+                title = "Worked · " + counted
             } else {
                 title = ChatRunSummary.summarize(steps, live: false)
                 // The summary can be cut short on its one line; the count sits apart, where it never is.
@@ -1486,6 +1707,10 @@ nonisolated enum ChatRowBuilder {
             // bubbles 2 and 6 pt apart. No gap above it or under it.
             if centredWorkLine(rows[r]) { rows[r].gapAbove = min(rows[r].gapAbove, 0) }
             if centredWorkLine(rows[r - 1]), case .bubble = rows[r].kind { rows[r].gapAbove = 0 }
+            // [openclaw-chat] "Replying to …" belongs to the words under it: close over them, and straight under the
+            // reply's work line as the words would be.
+            if case .contextLine(let line) = rows[r - 1].kind, line.what == .replyingTo, case .bubble = rows[r].kind { rows[r].gapAbove = 2 }
+            if centredWorkLine(rows[r - 1]), case .contextLine = rows[r].kind { rows[r].gapAbove = 0 }
             // [calm-chat] Adjacent quiet folded rows stack tightly; speaker changes (including across cards) get full
             // turn breathing room; a quiet folded stack steps cleanly back from the active turn below it.
             if isQuietFolded(rows[r - 1]) && isQuietFolded(rows[r]) {
@@ -1506,7 +1731,7 @@ nonisolated enum ChatRowBuilder {
         case .sendState: return true
         case .reactions(let r): return r.mine
         case .prompt, .activity, .error, .waiting, .phoneResult, .caption, .stoppedEarly, .actions: return false
-        case .day, .notice, .modelFallback, .backgroundResult, .toolRun, .thought, .slashOutput, .thread: return nil
+        case .day, .notice, .modelFallback, .backgroundResult, .toolRun, .thought, .slashOutput, .thread, .contextLine: return nil
         }
     }
 

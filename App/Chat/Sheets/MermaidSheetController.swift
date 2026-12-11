@@ -42,8 +42,8 @@ final class MermaidSheetController: UIViewController, UIScrollViewDelegate, UICo
         scroll.delegate = self
         scroll.minimumZoomScale = 0.5
         scroll.maximumZoomScale = 5.0
-        scroll.showsHorizontalScrollIndicator = true
-        scroll.showsVerticalScrollIndicator = true
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.showsVerticalScrollIndicator = false
         view.addSubview(scroll)
 
         imageView.contentMode = .scaleAspectFit
@@ -111,6 +111,8 @@ final class MermaidSheetController: UIViewController, UIScrollViewDelegate, UICo
         let bounds = scroll.bounds.size
         guard bounds.width > 0, bounds.height > 0 else { return }
         let fit = min(1.5, min((bounds.width - dp(32)) / img.size.width, (bounds.height - dp(32)) / img.size.height))
+        // [mermaid-zoom] A big diagram fitted to the screen is tiny: pinch can always reach twice its natural size.
+        scroll.maximumZoomScale = max(5, 2 / max(fit, 0.001))
         let drawn = CGSize(width: max(120, img.size.width * fit), height: max(80, img.size.height * fit))
         if scroll.zoomScale == 1 {
             imageView.frame = CGRect(origin: .zero, size: drawn)

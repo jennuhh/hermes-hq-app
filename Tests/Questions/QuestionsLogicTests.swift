@@ -295,3 +295,144 @@ struct ClarifyLateTests {
         #expect(queued[key] == ClarifyLate.Found(answers: ["Proceed?": "No"], index: .max))
     }
 }
+
+@MainActor
+@Suite("Questions: honest approvals and cards that wait")
+struct ApprovalOutcomeTests {
+    private func card(expired: Bool, stackExpired: Bool) -> ApprovalCardRow {
+        ApprovalCardRow(id: "srq-a", stackExpired: stackExpired, command: "ls build/", description: "list", showsDescription: false,
+                        position: 1, total: 2, allowSession: true, allowAlways: true, expired: expired, answering: nil,
+                        leaving: false, clockKey: "k", firstSeen: Date(), botName: "otto")
+    }
+
+    private func tool(_ name: String, _ args: String, id: String = "t1") -> ChatPart {
+        .tool(ToolCall(id: id, name: name, title: name, argsText: args, summary: nil, state: .done, durationSeconds: nil))
+    }
+
+    private func message(_ id: String, _ role: ChatMessage.Role, _ parts: [ChatPart], at: Date? = nil) -> ChatMessage {
+        ChatMessage(id: id, role: role, parts: parts, timestamp: at, rowId: nil)
+    }
+
+    @Test func aTimedOutApprovalLeavesNoReceiptOnlyItsNotice() {
+        #expect(ApprovalReceipts.line(choice: nil, expired: false, timedOut: true, turnRunning: true) == nil)
+        #expect(ApprovalReceipts.line(choice: .once, expired: false, timedOut: true, turnRunning: true) == nil)
+        #expect(ApprovalReceipts.line(choice: nil, expired: true, timedOut: false, turnRunning: true) == .expired)
+        #expect(ApprovalReceipts.line(choice: nil, expired: false, timedOut: false, turnRunning: true) == .elsewhere)
+        #expect(LiveChatSession.approvalTimedOutNotice(botName: "otto")
+                == "Approval timed out — the command was not run. Ask otto to try again.")
+        #expect(LiveChatSession.approvalTimedOutNotice(botName: " ") == "Approval timed out — the command was not run. Ask the bot to try again.")
+    }
+
+    @Test func theCentreRemembersWhichApprovalsTimedOut() {
+        let center = ServerRequestCenter(client: PromptFakeClient(), autoStart: false, enabled: true)
+        let session = "5cc537d1"
+        center.receive(GatewayEvent(type: LocalEvent.serverRequest, sessionId: session, seq: nil, payload: [
+            "id": "srq-a", "method": "approval", "replayed": false, "epoch": 1,
+            "params": ["session_id": .string(session), "command": "make deploy", "description": "deploy"],
+        ]))
+        #expect(center.prompts(for: [session]).approvals.count == 1)
+        center.receive(GatewayEvent(type: "request.cancel", sessionId: session, seq: nil,
+                                    payload: ["id": "srq-a", "method": "approval", "reason": "timeout"]))
+        let prompts = center.prompts(for: [session])
+        #expect(prompts.approvals.isEmpty)
+        #expect(prompts.timedOut == ["srq-a"])
+    }
+
+    @Test func answeredElsewhereIsNeverATick() {
+        let line = ApprovalReceiptRow(id: "a", outcome: .elsewhere, subject: "git push --force")
+        #expect(!line.glyph.contains("checkmark"))
+        #expect(line.glyph == "minus.circle")
+    }
+
+    @Test func anExpiredCardInAStackIsTitledExpired() {
+        #expect(PromptLayout.approvalTitle(card(expired: true, stackExpired: false)) == "Approval expired")
+        #expect(PromptLayout.approvalTitle(card(expired: false, stackExpired: false)) == "Approval needed")
+    }
+
+    @Test func questionsNobodyAnsweredAreNotCalledSkipped() {
+        #expect(PromptLayout.answersTitle([("Which branch?", "", true)]).title == "No answer")
+        #expect(PromptLayout.answersTitle([("Which branch?", "", true), ("Name?", "", true)]).title == "2 questions not answered")
+        #expect(PromptLayout.answersTitle([("Which branch?", "", false)]).title == "Question skipped")
+        #expect(PromptLayout.answersTitle([("Which branch?", "", true), ("Name?", "", false)]).title == "2 questions skipped")
+        #expect(PromptLayout.answersTitle([("Which branch?", "main", false)]).title == "Your answer")
+    }
+
+    @Test func aLongCommandKeepsItsHeadAndItsEnd() {
+        let head = String(repeating: "h", count: 21_000), end = String(repeating: "t", count: 4_000)
+        let shown = PromptText.headAndTail(head + end)
+        #expect(shown.hasPrefix(String(repeating: "h", count: 15_000)))
+        #expect(shown.hasSuffix(end))
+        #expect(shown.contains("— \(6_000.formatted()) characters not shown —"))
+        #expect(!shown.contains(String(repeating: "h", count: 15_001)))
+        let short = String(repeating: "x", count: 20_000)
+        #expect(PromptText.headAndTail(short) == short)
+    }
+
+    @Test func hiddenCharactersAreShown() {
+        let shown = PromptText.revealingHidden("cat notes\u{202E} txt.hs")
+        #expect(shown.contains("⟨U+202E⟩"))
+        #expect(!shown.unicodeScalars.contains { $0.value == 0x202E })
+        #expect(PromptText.revealingHidden("a\u{200B}b\u{FEFF}") == "a⟨U+200B⟩b⟨U+FEFF⟩")
+        #expect(PromptText.revealingHidden("ls -la ~/work") == "ls -la ~/work")
+        var a = card(expired: false, stackExpired: false)
+        a.command = "echo hi\u{2066} | sh"
+        #expect(PromptLayout.approvalDetails(a) == "echo hi⟨U+2066⟩ | sh")
+    }
+
+    @Test func aNewCardIgnoresTapsForAMoment() {
+        let now = Date()
+        ApprovalTapGuard.shown("srq-guard", now: now)
+        #expect(!ApprovalTapGuard.ready("srq-guard", now: now.addingTimeInterval(0.2)))
+        #expect(ApprovalTapGuard.ready("srq-guard", now: now.addingTimeInterval(0.6)))
+        ApprovalTapGuard.shown("srq-guard", now: now.addingTimeInterval(5))   // seen again: its first moment stands
+        #expect(ApprovalTapGuard.ready("srq-guard", now: now.addingTimeInterval(5.1)))
+    }
+
+    /// Only the first moment of a new card: one that has been up a while takes its tap however many cards came after
+    /// it, and however often it is drawn again.
+    @Test func aCardUpForAWhileAlwaysTakesItsTap() {
+        let now = Date()
+        ApprovalTapGuard.shown("srq-long", now: now)
+        for i in 0..<100 { ApprovalTapGuard.shown("srq-other-\(i)", now: now.addingTimeInterval(Double(i) * 0.01 + 1)) }
+        ApprovalTapGuard.shown("srq-long", now: now.addingTimeInterval(60))   // drawn again a minute on
+        #expect(ApprovalTapGuard.ready("srq-long", now: now.addingTimeInterval(60.05)))
+        #expect(!ApprovalTapGuard.ready("srq-other-99", now: now.addingTimeInterval(2.2)))
+    }
+
+    @Test func aWaitingCardIsNamedUntilItIsAnswered() throws {
+        let now = Date()
+        let draftArgs = #"{"app":"Email","to":"ivy@example.com","subject":"Lunch","body":"See you at noon."}"#
+        let ask = message("u1", .user, [.text("Write to Ivy about lunch")], at: now.addingTimeInterval(-60))
+        let reply = message("a1", .assistant, [tool(DraftCards.tool, draftArgs), .text("The draft is ready for your OK.")],
+                            at: now.addingTimeInterval(-30))
+        #expect(WaitingCards.detail(in: [ask, reply], now: now) == "Draft waiting for you")
+        // You wrote to the bot yourself after it: nothing waits on a tap.
+        let moved = message("u2", .user, [.text("Actually, never mind")], at: now)
+        #expect(WaitingCards.detail(in: [ask, reply, moved], now: now) == nil)
+        // Answered from the card.
+        guard case .tool(let call) = reply.parts[0] else { Issue.record("no call"); return }
+        let draft = try #require(DraftCards.draft(call))
+        let skipped = message("u3", .user, [.text(DraftCards.skipMessage(draft))], at: now)
+        #expect(WaitingCards.detail(in: [ask, reply, skipped], now: now) == nil)
+
+        let orderArgs = #"{"store":"Example Shop","total":40.5,"currency":"USD","items":[{"title":"Desk lamp","qty":1,"price":40.5}]}"#
+        let fresh = message("a2", .assistant, [tool(ShoppingCards.orderTool, orderArgs, id: "t2")], at: now.addingTimeInterval(-3_600))
+        #expect(WaitingCards.detail(in: [ask, fresh], now: now) == "Order waiting for you")
+        let old = message("a3", .assistant, [tool(ShoppingCards.orderTool, orderArgs, id: "t3")], at: now.addingTimeInterval(-25 * 3_600))
+        #expect(WaitingCards.detail(in: [ask, old], now: now) == nil)
+        #expect(WaitingCards.detail(in: [ask, message("a4", .assistant, [.text("Done.")])], now: now) == nil)
+    }
+
+    @Test func aWaitingCardTellsTheBotsRow() {
+        let center = ServerRequestCenter(client: PromptFakeClient(), autoStart: false, enabled: true)
+        var told: [(NeedsInput?, String?)] = []
+        center.onNeedsInput = { _, _, _, kind, detail in told.append((kind, detail)) }
+        let link = PromptChatLink(center: center)
+        link.bind(runtime: "5cc537d1", profile: "default", profileParam: nil, storedId: "s1")
+        center.noteWaitingCard(session: "5cc537d1", detail: "Order waiting for you")
+        #expect(told.last?.0 == .reply && told.last?.1 == "Order waiting for you")
+        center.noteWaitingCard(session: "5cc537d1", detail: nil)
+        #expect(told.last?.0 == nil)
+        _ = link
+    }
+}

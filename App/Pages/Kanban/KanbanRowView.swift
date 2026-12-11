@@ -114,7 +114,7 @@ struct KanbanPriorityMark: View {
             Text("\(priority)")
                 .monospacedDigit()
         }
-        .font(Font.hq(compact ? .caption2 : .footnote).weight(.semibold))
+        .font(Font.hq(compact ? .caption2 : .footnote, weight: .semibold))
         .foregroundStyle(high ? Color.hqOrange : Color.hqLabel2)
         .padding(.horizontal, compact ? dp(6) : dp(6))
         .padding(.vertical, compact ? dp(2) : dp(2))
@@ -142,7 +142,7 @@ struct KanbanRowView: View {
             VStack(alignment: .leading, spacing: dp(4)) {
                 HStack(alignment: .firstTextBaseline, spacing: dp(10)) {
                     Text(row.title.isEmpty ? row.id : row.title)
-                        .font(Font.hq(.body).weight(.medium))
+                        .font(Font.hq(.body, weight: .medium))
                         .foregroundStyle(row.isDone ? Color.hqLabel.opacity(0.8) : Color.hqLabel)
                         .lineSpacing(1.5)
                         .lineLimit(typeSize.isAccessibilitySize ? 6 : 3)
@@ -169,7 +169,7 @@ struct KanbanRowView: View {
                             if let count = edgeComments {
                                 HStack(spacing: dp(4)) {
                                     Image(systemName: "bubble.left")
-                                        .font(Font.hq(.caption2).weight(.medium))
+                                        .font(Font.hq(.caption2, weight: .medium))
                                     Text("\(count)").monospacedDigit()
                                 }
                                 .font(Font.hq(.footnote))
@@ -229,7 +229,7 @@ struct KanbanRowView: View {
                     HStack(alignment: .lastTextBaseline, spacing: 0) {
                         Text(bit.text)
                             .fixedSize(horizontal: false, vertical: true)
-                            .fontWeight(bit.alert ? .semibold : isRunBit ? .medium : .regular)
+                            .hqWeight(bit.alert ? .semibold : isRunBit ? .medium : .regular)
                             .foregroundStyle(bit.alert ? Color.hqRed : isRunBit ? Color.hqGreen : Color.hqLabel2)
                         if index < bits.count - 1 { Text("\u{00A0}·").foregroundStyle(Color.hqLabel3).layoutPriority(1) }
                     }
@@ -307,10 +307,10 @@ struct KanbanChipView: View {
             // [theme review] On the solid picked chip the dot takes the chip's own ink (a green dot vanished on a green accent).
             Circle().fill(dotColor).frame(width: dp(8), height: dp(8))
             Text(KanbanModel.label(status))
-                .font(Font.hq(.subheadline).weight(empty ? .regular : .semibold))
+                .font(Font.hq(.subheadline, weight: empty ? .regular : .semibold))
                 .foregroundStyle(textColor)
             Text("\(count)")
-                .font(Font.hq(.footnote).weight(selected || alert ? .semibold : .medium))
+                .font(Font.hq(.footnote, weight: selected || alert ? .semibold : .medium))
                 .monospacedDigit()
                 .foregroundStyle(solid ? Theme.pickedPillInk.opacity(0.8) : selected ? Color.hqTintText.opacity(0.92) : alert ? Color.hqRed : empty ? Color.hqLabel3 : Color.hqLabel2)
         }
@@ -430,7 +430,7 @@ struct KanbanStatusView: View {
                         .padding(.top, 1)
                     VStack(alignment: .leading, spacing: dp(4)) {
                         Text("Couldn’t Load the Board")
-                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .font(Font.hq(.subheadline, weight: .semibold))
                             .foregroundStyle(Color.hqLabel)
                         // The gateway's own reason, in the card: a fixed red "Check your connection" sat over it for an
                         // auth or server error too, and the reason hung below the card in an overlay that took no room.
@@ -451,10 +451,10 @@ struct KanbanStatusView: View {
                             ProgressView().controlSize(.small)
                         } else {
                             Image(systemName: "arrow.clockwise")
-                                .font(Font.hq(.footnote).weight(.semibold))
+                                .font(Font.hq(.footnote, weight: .semibold))
                         }
                         Text(retrying ? "Trying…" : "Try Again")
-                            .font(Font.hq(.subheadline).weight(.semibold))
+                            .font(Font.hq(.subheadline, weight: .semibold))
                     }
                     .foregroundStyle(Color.hqTintText)
                     .padding(.vertical, dp(12))

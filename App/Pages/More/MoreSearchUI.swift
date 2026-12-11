@@ -88,15 +88,23 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
                 return
             }
             guard let (kind, item) = self.item(id) else { return }
-            var content = UIListContentConfiguration.subtitleCell().hqScaled()
+            let isAX = cell.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+            // Go To mixes placed tabs (detail "Tab"/"Sidebar") with More pages (empty detail): use valueCell so every
+            // Go To row shares one crisp 1-line height matching MoreViewController, stacking only at accessibility sizes.
+            let oneLineValue = kind == .goTo && !isAX
+            var content = oneLineValue
+                ? UIListContentConfiguration.valueCell().hqScaled()
+                : UIListContentConfiguration.subtitleCell().hqScaled()
             content.attributedText = Self.emphasized(item.title, terms: self.queryTerms, font: HQFont.preferred(.body), weight: .medium)
             content.textProperties.color = HQPalette.label
+            content.textProperties.numberOfLines = isAX ? 0 : 1
             if !item.detail.isEmpty {
-                content.secondaryAttributedText = Self.emphasized(item.detail, terms: self.queryTerms, font: HQFont.preferred(.footnote), weight: .medium)
+                let detailFont = oneLineValue ? HQFont.preferred(.body) : HQFont.preferred(.footnote)
+                content.secondaryAttributedText = Self.emphasized(item.detail, terms: self.queryTerms, font: detailFont, weight: .medium)
             }
             content.secondaryTextProperties.color = HQPalette.label2
-            content.secondaryTextProperties.numberOfLines = 2
-            content.textToSecondaryTextVerticalPadding = 2
+            content.secondaryTextProperties.numberOfLines = isAX ? 0 : 1
+            if !oneLineValue { content.textToSecondaryTextVerticalPadding = 2 }
             content.image = self.tile(kind, item)
             content.imageProperties.maximumSize = CGSize(width: dp(29), height: dp(29))
             if Theme.inkIcons == .plain, kind == .goTo || kind == .settings || kind == .actions {
@@ -106,9 +114,9 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
                 content.imageProperties.tintColor = HQPalette.label
             }
             content.imageToTextPadding = dp(14)
-            // A row whose text can wrap: 12 pt above and below.
-            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: dp(12), leading: content.directionalLayoutMargins.leading,
-                                                                       bottom: 12, trailing: content.directionalLayoutMargins.trailing)
+            let pad = oneLineValue ? MoreMetrics.rowPad : dp(12)
+            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: pad, leading: content.directionalLayoutMargins.leading,
+                                                                       bottom: pad, trailing: content.directionalLayoutMargins.trailing)
             cell.contentConfiguration = content
             cell.accessories = kind == .actions ? [] : [.hqDisclosure()]   // [mac] Stress test 2026-10-28 #51 (round 6): the quiet Mac chevron
             cell.accessibilityIdentifier = "more.result.\(kind.rawValue).\(item.id)"
@@ -261,16 +269,19 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
         // Kanban Tab only shows once the board is known, as Settings' own search filters it. [kanban-tab-one] It lives on
         // Settings › Appearance › Tabs now, and is found while Artifacts has the tab too (it was hidden then, when
         // turning Kanban on is what it's for). [mac] Nor Thinking Bar where the Desktop Look hides it (Mac polish #37).
-        let kanbanTabShown = TabOrderPage.kanbanChoice(context.services.account) != nil
-        let settings = SettingsSearch.index().filter {
+        let isOpenClaw = context.account.isOpenClaw
+        let kanbanTabShown = !isOpenClaw && TabOrderPage.kanbanChoice(context.services.account) != nil
+        let settings = SettingsSearch.index(side: isOpenClaw ? .openClaw : .current).filter {
             if case .action = $0.target { return false }
+            if isOpenClaw && !SettingsSearch.isAvailableOnOpenClaw($0) { return false }
             return ($0.target != .root(SettingsSearch.kanbanTabTarget) || kanbanTabShown) && SettingsRootModel.searchRowShown($0)
         }
-        let facts = MoreSearch.ActionFacts(writable: !context.readOnly, kanban: hasKanban,
+        let facts = MoreSearch.ActionFacts(writable: !context.readOnly, kanban: !isOpenClaw && hasKanban,
                                            // [macpass r4 tools] On the Mac Status & Maintenance is a sidebar Tool, not a
                                            // More row: Restart Gateway and Update Hermes went missing from Open Quickly.
                                            commandCenter: rows["command-center"] != nil || placedPageIDs.contains("command-center"),
-                                           version: (context.services as? SettingsServices)?.gatewayVersion)
+                                           version: (context.services as? SettingsServices)?.gatewayVersion,
+                                           openClaw: isOpenClaw)
         return MoreSearch.results(query: trimmed, pages: pages, bots: bots, sessions: sessions, settings: settings,
                                   actions: MoreSearch.actions(facts), allSessions: allSessions)
     }

@@ -33,6 +33,11 @@ import UIKit
         /// [plugin-update-run] Plugin → the version Hermes would only take on its computer (it adds Python packages):
         /// not counted, since there is nothing to tap here for it, until a newer version is out.
         var computer: [String: String]? = nil
+        /// [plugin-updates] Profile → (Plugin → target version/SHA) where Hermes's `plugins.manage update`
+        /// confirmed the copy is already at the latest revision (`unchanged: true`) while `plugins.manage list`
+        /// still reported a stale `update_available` marker for that same target. Cleared automatically once
+        /// `update_available` turns false, the plugin is removed, or a different target version/SHA appears.
+        var confirmedCurrent: [String: [String: String]]? = nil
     }
 
     /// An update found `name`'s new version (`to`) is one only Hermes's computer can approve.
@@ -50,6 +55,85 @@ import UIKit
     func needsComputer(_ name: String, to: String?) -> Bool {
         guard let held = saved.computer?[name] else { return false }
         return held == (to ?? "")
+    }
+
+    /// Clears cached computer-only holds (all of them when `names` is nil, or only the named plugins).
+    func clearNeedsComputer(account: String, names: [String]? = nil) {
+        guard !account.isEmpty else { return }
+        use(account: account)
+        guard var all = saved.computer, !all.isEmpty else { return }
+        if let names {
+            for name in names { all[name] = nil }
+        } else {
+            all = [:]
+        }
+        var next = saved
+        next.computer = all.isEmpty ? nil : all
+        guard next != saved else { return }
+        store(next, account)
+        show(next)
+    }
+
+    /// Records that Hermes confirmed `name` on `profile` is already at the latest revision (`unchanged: true`) for
+    /// target `to`, suppressing stale `update_available` markers for that same target until Hermes clears the flag or
+    /// reports a different target version/SHA.
+    func noteConfirmedCurrent(account: String, profile: String, name: String, to: String?) {
+        noteConfirmedCurrent(account: account, entries: [(profile, name, to)])
+    }
+
+    func noteConfirmedCurrent(account: String, entries: [(profile: String, name: String, to: String?)]) {
+        guard !account.isEmpty, !entries.isEmpty else { return }
+        use(account: account)
+        var next = saved
+        var confirmed = next.confirmedCurrent ?? [:]
+        for entry in entries {
+            guard !entry.profile.isEmpty, !entry.name.isEmpty else { continue }
+            let target = entry.to ?? ""
+            var byPlugin = confirmed[entry.profile] ?? [:]
+            byPlugin[entry.name] = target
+            confirmed[entry.profile] = byPlugin
+            if var list = next.items[entry.profile] {
+                list.removeAll { $0.name == entry.name && ($0.to ?? "") == target }
+                next.items[entry.profile] = list.isEmpty ? nil : list
+            }
+        }
+        next.confirmedCurrent = confirmed.isEmpty ? nil : confirmed
+        guard next != saved else { return }
+        store(next, account)
+        show(next)
+    }
+
+    /// True when Hermes already confirmed `name` on `profile` is at the latest revision for target `to`.
+    func isConfirmedCurrent(profile: String, name: String, to: String?) -> Bool {
+        Self.isConfirmedCurrent(profile: profile, name: name, to: to, in: saved)
+    }
+
+    private nonisolated static func isConfirmedCurrent(profile: String, name: String, to: String?, in saved: Saved) -> Bool {
+        guard let held = saved.confirmedCurrent?[profile]?[name] else { return false }
+        return held == (to ?? "")
+    }
+
+    /// True when `plugin` on `profile` should show as having an available update in plugin lists and detail pages.
+    func showsUpdate(profile: String, plugin: PluginInfo) -> Bool {
+        plugin.updateAvailable && !isConfirmedCurrent(profile: profile, name: plugin.name, to: plugin.newVersion)
+    }
+
+    /// Clears cached reminder entries for updated copies on profiles whose post-update list read failed, marking those
+    /// profiles stale so the next check re-reads them live rather than leaving a pre-update badge stuck.
+    func clearUpdatedUnread(account: String, targets: [PluginUpdateFlow.Target]) {
+        guard !account.isEmpty, !targets.isEmpty else { return }
+        use(account: account)
+        var next = saved
+        for target in targets {
+            if var list = next.items[target.profile] {
+                list.removeAll { $0.name == target.name }
+                next.items[target.profile] = list.isEmpty ? nil : list
+            }
+            next.read[target.profile] = nil
+        }
+        guard next != saved else { return }
+        store(next, account)
+        show(next)
     }
 
     /// How long a bot's list stands before the launch check asks it again (PluginListCache's own keep).
@@ -94,9 +178,27 @@ import UIKit
         guard !account.isEmpty else { return }
         use(account: account)
         var next = saved
-        let items = list.filter(Self.counts).map { Item(name: $0.name, from: $0.version, to: $0.newVersion) }
+        if var confirmed = next.confirmedCurrent, var byPlugin = confirmed[profile] {
+            let present = Set(list.map(\.name))
+            byPlugin = byPlugin.filter { present.contains($0.key) }
+            for plugin in list {
+                guard let held = byPlugin[plugin.name] else { continue }
+                if !plugin.updateAvailable || held != (plugin.newVersion ?? "") {
+                    byPlugin[plugin.name] = nil
+                }
+            }
+            confirmed[profile] = byPlugin.isEmpty ? nil : byPlugin
+            next.confirmedCurrent = confirmed.isEmpty ? nil : confirmed
+        }
+        let items = list.filter {
+            Self.counts($0) && !Self.isConfirmedCurrent(profile: profile, name: $0.name, to: $0.newVersion, in: next)
+        }.map { Item(name: $0.name, from: $0.version, to: $0.newVersion) }
         next.items[profile] = items.isEmpty ? nil : items
         next.read[profile] = now().timeIntervalSince1970
+        if var computer = next.computer {
+            for plugin in list where !plugin.updateAvailable { computer[plugin.name] = nil }
+            next.computer = computer.isEmpty ? nil : computer
+        }
         store(next, account)
         show(next)
     }
@@ -108,6 +210,10 @@ import UIKit
         let known = Set(profiles)
         next.items = next.items.filter { known.contains($0.key) }
         next.read = next.read.filter { known.contains($0.key) }
+        if var confirmed = next.confirmedCurrent {
+            confirmed = confirmed.filter { known.contains($0.key) }
+            next.confirmedCurrent = confirmed.isEmpty ? nil : confirmed
+        }
         guard next != saved else { return }
         store(next, account)
         show(next)
@@ -159,7 +265,9 @@ import UIKit
 
     /// The plugins with an update, each once (a plugin three bots have is one update), A to Z.
     var names: [String] {
-        Array(Set(saved.items.values.flatMap { $0.filter { !needsComputer($0.name, to: $0.to) }.map(\.name) })).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        Array(Set(saved.items.flatMap { profile, list in
+            list.filter { !needsComputer($0.name, to: $0.to) && !isConfirmedCurrent(profile: profile, name: $0.name, to: $0.to) }.map(\.name)
+        })).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
     var count: Int { names.count }
@@ -336,7 +444,7 @@ nonisolated enum PluginUpdateWords {
     static let shared = PluginUpdateFlow()
 
     /// One bot's copy of one plugin (a plugin page's Update).
-    struct Target: Equatable, Sendable {
+    struct Target: Hashable, Sendable {
         var profile: String
         var name: String
     }
@@ -351,6 +459,8 @@ nonisolated enum PluginUpdateWords {
     private struct Pending {
         var bot: Bot?
         var done: [Item]
+        /// Copies Hermes confirmed were already at the latest revision (`unchanged: true`), so stale cadence flags don't fail verify.
+        var unchanged: Set<Target> = []
         var failure: String?
         var failureTitle: String? = nil
         /// [plugin-ask-bot] The ending hands plugins to the main bot (`HandOff`), not "failed".
@@ -535,15 +645,37 @@ nonisolated enum PluginUpdateWords {
         }
         let names = Dictionary(model.bots.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         let profiles = target.map { [$0.profile] } ?? (model.bots.isEmpty ? ["default"] : model.bots.map(\.id))
+        if target == nil, let account = model.account?.id, !model.bots.isEmpty {
+            PluginUpdateReminder.shared.use(account: account)
+            PluginUpdateReminder.shared.keep(account: account, profiles: profiles)
+        }
+
+        // If the gateway is momentarily connecting/reconnecting (e.g. just woke from background), wait briefly so
+        // tapping Update Plugins doesn't immediately flash "Couldn't Reach Hermes".
+        if Self.isConnecting(model.connection) {
+            update.detail(.check, "Waiting for Hermes to connect…")
+            update.show(from: presenter)
+            await Self.waitForInitialConnection(model)
+        }
+
+        // If older runs recorded computer-only holds before hermes-hq-push supported automatic package updates (or
+        // during a transient /status hiccup), clear them once the add-on confirms it can apply them.
+        if let account = model.account?.id,
+           model.connection == .ready,
+           !(PluginUpdateReminder.shared.saved.computer ?? [:]).isEmpty,
+           await PluginUpdateConsent.available(waitReady: { model.connection == .ready }) {
+            PluginUpdateReminder.shared.clearNeedsComputer(account: account)
+        }
 
         func itemsFrom(_ lists: [String: [PluginInfo]]) -> [Item] {
             profiles.flatMap { profile in
                 (lists[profile] ?? []).filter {
                     guard PluginUpdateReminder.counts($0) else { return false }
                     // A plugin's own page tries it whatever was found before; an update of them all leaves out the ones
-                    // Hermes sent to its computer (until a newer version is out).
+                    // Hermes sent to its computer or already confirmed unchanged at this target (until a newer version is out).
                     if let target { return $0.name == target.name }
                     return !PluginUpdateReminder.shared.needsComputer($0.name, to: $0.newVersion)
+                        && !PluginUpdateReminder.shared.isConfirmedCurrent(profile: profile, name: $0.name, to: $0.newVersion)
                 }
                     .map { Item(profile: profile, bot: names[profile] ?? profile, plugin: $0) }
             }
@@ -643,97 +775,62 @@ nonisolated enum PluginUpdateWords {
         update.work()
         update.step(.install, .active)
 
-        // [plugin-update-run] The bots' copies go in two bots at a time, transient timeouts/disconnects retry once the
-        // gateway is back, and a new version that asks for more is asked about once for the plugin, not once per bot.
-        var outcomes = await install(items, accept: false, store: store, model: model, several: several)
-        let asking = outcomes.compactMap { outcome -> (Item, [String])? in
-            if case .consent(let lines) = outcome.result { return (outcome.item, lines) } else { return nil }
-        }
-        var accepted = Set<String>()
-        // [update-consent-match] What the owner was shown for each plugin: the add-on (0.9.58) says yes to Hermes's own
-        // question only when Hermes asks about exactly this (hermes-hq-plugins#3).
-        var acceptedLines: [String: [String]] = [:]
-        for name in Self.distinct(asking.map(\.0.plugin.name)) {
-            let lines = asking.first { $0.0.plugin.name == name }?.1 ?? []
-            if await Self.consent(name, bot: nil, lines: lines) { accepted.insert(name); acceptedLines[name] = lines }
-        }
-        let again = asking.map(\.0).filter { accepted.contains($0.plugin.name) }
-        if !again.isEmpty {
-            let second = await install(again, accept: true, store: store, model: model, several: several)
-            outcomes = outcomes.filter { !again.contains($0.item) } + second
-        }
-        // [plugin-consent] Owner 2026-11-11: "Every plugin needs to be able to be updated from the app." What Hermes
-        // holds back for a person's word is asked here and then applied: a scan that said "caution" (what it found,
-        // Update Anyway), and new Python packages (their names, Install and Update: the add-on runs Hermes's own
-        // update on its computer and answers that question, hermes-hq-push 0.9.52).
-        let cautions = outcomes.compactMap { outcome -> (Item, [String], [PluginScanFinding])? in
-            if case .caution(let findings, let found) = outcome.result { return (outcome.item, findings, found) } else { return nil }
-        }
-        var forced = Set<String>()
-        var approvedFindings: [String: [PluginScanFinding]] = [:]
-        for name in Self.distinct(cautions.map(\.0.plugin.name)) {
-            guard let shown = cautions.first(where: { $0.0.plugin.name == name }) else { continue }
-            if await Self.cautionConsent(name, findings: shown.1) { forced.insert(name); approvedFindings[name] = shown.2 }
-        }
-        let forcedItems = cautions.map(\.0).filter { forced.contains($0.plugin.name) }
-        var support = PluginUpdateConsent.Support()
-        if !forcedItems.isEmpty, await Self.linkReady(model) { support = await PluginUpdateConsent.support() }
-        if !forcedItems.isEmpty, support.checked {
-            // [update-consent-match] Not forced: the add-on runs Hermes's own update and answers its "Update anyway?"
-            // only when the scan finds just what the owner was shown. A copy whose new version also adds Python
-            // packages comes back as `.computer` and is asked about below with the others.
-            for (index, item) in forcedItems.enumerated() {
-                guard await Self.linkReady(model) else {
-                    if let at = outcomes.firstIndex(where: { $0.item == item }) { outcomes[at].result = .failed(PluginUpdateWords.awayTooLong) }
-                    continue
-                }
-                let name = item.plugin.name
-                update.detail(.install, AddOnUpdate.installing(several ? "\(DisplayName.title(name)) for \(item.bot)" : DisplayName.title(name), index + 1, of: forcedItems.count))
-                let result = await PluginUpdateConsent.apply(profile: item.profile, name: name,
-                                                             approved: .init(findings: approvedFindings[name] ?? [], capabilities: acceptedLines[name]))
-                store.invalidatePluginListFlight(item.profile)
-                store.pluginLists.forget(account: store.client.account, profile: item.profile)
-                if let at = outcomes.firstIndex(where: { $0.item == item }) { outcomes[at].result = result }
-            }
-        } else if !forcedItems.isEmpty {
-            // An older add-on (or none): Hermes's own update, forced past the caution the owner accepted.
-            let third = await install(forcedItems, accept: true, force: forced, store: store, model: model, several: several)
-            outcomes = outcomes.filter { !forcedItems.contains($0.item) } + third
-        }
+        // [plugin-update-run] Once the user clicks Update, every plugin runs straight through without extra per-plugin
+        // confirmation alerts: capability expansions (`accept: true`) and caution advisories (`force: true`; Hermes
+        // still blocks "dangerous" scans server-side) apply in one pass, and updates declaring new Python packages are
+        // applied automatically via the add-on with zero popups.
+        var outcomes = await install(items, accept: true, forceAll: true, store: store, model: model, several: several)
         let held = outcomes.compactMap { outcome -> (Item, String)? in
             if case .computer(let packages) = outcome.result { return (outcome.item, packages) } else { return nil }
         }
-        if !held.isEmpty, await Self.linkReady(model), await PluginUpdateConsent.available() {
-            var approved = Set<String>()
-            var approvedPackages: [String: String] = [:]
-            for name in Self.distinct(held.map(\.0.plugin.name)) {
-                let packages = held.first { $0.0.plugin.name == name }?.1 ?? ""
-                if await Self.packagesConsent(name, packages: packages) { approved.insert(name); approvedPackages[name] = packages }
-            }
-            for (index, (item, _)) in held.enumerated() {
+        if !held.isEmpty, await Self.linkReady(model),
+           await PluginUpdateConsent.available(waitReady: { await Self.linkReady(model) }) {
+            var resolvedCapabilities: [String: [String]] = [:]
+            var resolvedFindings: [String: [PluginScanFinding]] = [:]
+            for (index, (item, packages)) in held.enumerated() {
                 let name = item.plugin.name
-                var result = CopyResult.declined
-                if approved.contains(name) {
-                    if await Self.linkReady(model) {
-                        update.detail(.install, AddOnUpdate.installing("\(several ? "\(DisplayName.title(name)) for \(item.bot)" : DisplayName.title(name)), with its packages", index + 1, of: held.count))
-                        result = await PluginUpdateConsent.apply(profile: item.profile, name: name, approved: .init(
-                            packages: approvedPackages[name], findings: approvedFindings[name], capabilities: acceptedLines[name],
-                            acceptCapabilities: accepted.contains(name), force: forced.contains(name)))
-                        store.invalidatePluginListFlight(item.profile)
-                        store.pluginLists.forget(account: store.client.account, profile: item.profile)
-                    } else {
-                        result = .failed(PluginUpdateWords.awayTooLong)
-                    }
+                let display = AddOnChanges.displayTitle(for: name)
+                var appliedResult = CopyResult.failed(PluginUpdateWords.awayTooLong)
+                var appliedUnchanged = false
+                if await Self.linkReady(model) {
+                    update.detail(.install, AddOnUpdate.installing("\(several ? "\(display) for \(item.bot)" : display), with its packages", index + 1, of: held.count))
+                    let outcome = await PluginUpdateConsent.applyAuto(
+                        profile: item.profile,
+                        name: name,
+                        packages: packages,
+                        cachedFindings: &resolvedFindings[name],
+                        cachedCapabilities: &resolvedCapabilities[name],
+                        waitReady: { await Self.linkReady(model) }
+                    )
+                    appliedResult = outcome.result
+                    appliedUnchanged = outcome.unchanged
+                    store.invalidatePluginListFlight(item.profile)
+                    store.pluginLists.forget(account: store.client.account, profile: item.profile)
                 }
-                if let at = outcomes.firstIndex(where: { $0.item == item }) { outcomes[at].result = result }
+                if let at = outcomes.firstIndex(where: { $0.item == item }) {
+                    outcomes[at].result = appliedResult
+                    outcomes[at].unchanged = appliedUnchanged
+                }
             }
         }
         NotificationCenter.default.post(name: Self.didChange, object: nil)
-        let done = outcomes.filter { $0.result == .done || $0.result == .doneNeedsRestart }.map(\.item)
+        let doneOutcomes = outcomes.filter { $0.result == .done || $0.result == .doneNeedsRestart }
+        let done = doneOutcomes.map(\.item)
+        let unchangedTargets = Set(doneOutcomes.filter(\.unchanged).map { Target(profile: $0.item.profile, name: $0.item.plugin.name) })
         let restart = outcomes.contains { $0.result == .doneNeedsRestart }
         let tally = Tally(outcomes, plugins: plugins)
-        // What only Hermes's computer can approve stops counting: there is nothing to tap here for it.
+        // Clear stale computer-only holds for updated plugins; suppress stale cadence targets Hermes confirmed
+        // unchanged; record holds only for plugins genuinely stuck on computer.
         if let account = model.account?.id {
+            if !done.isEmpty {
+                PluginUpdateReminder.shared.clearNeedsComputer(account: account, names: Self.distinct(done.map(\.plugin.name)))
+            }
+            let unchangedEntries = doneOutcomes.filter(\.unchanged).map {
+                (profile: $0.item.profile, name: $0.item.plugin.name, to: $0.item.plugin.newVersion)
+            }
+            if !unchangedEntries.isEmpty {
+                PluginUpdateReminder.shared.noteConfirmedCurrent(account: account, entries: unchangedEntries)
+            }
             for name in tally.computer {
                 PluginUpdateReminder.shared.noteNeedsComputer(account: account, name: name, to: items.first { $0.plugin.name == name }?.plugin.newVersion)
             }
@@ -764,22 +861,23 @@ nonisolated enum PluginUpdateWords {
         guard restart else {
             update.step(.restart, .skipped, detail: AddOnUpdate.notNeeded)
             update.step(.verify, .active, detail: PluginUpdateWords.checking)
-            await finish(done: done, failureTitle: failure, failure: leftover, handsOn: handsOn, bot: mainBot?.name, store: store)
+            await finish(done: done, unchanged: unchangedTargets, failureTitle: failure, failure: leftover, handsOn: handsOn, bot: mainBot?.name, store: store, model: model)
             return
         }
-        let waiting = Pending(bot: mainBot, done: done, failure: leftover, failureTitle: failure, handsOn: handsOn)
+        let waiting = Pending(bot: mainBot, done: done, unchanged: unchangedTargets, failure: leftover, failureTitle: failure, handsOn: handsOn)
+        let dropStart = model.connectionDropGeneration
         // [manual-restart] The owner restarts Hermes themselves (or there is no main bot to ask): the sheet says what's left.
         guard !update.byHand, let mainBot else {
-            leaveRestart(waiting, model: model)
+            leaveRestart(waiting, model: model, dropStart: dropStart)
             return
         }
         update.step(.restart, .active, detail: AddOnUpdate.botRestarts(mainBot.name))
         guard await ask(bot: mainBot, done: done) else { return }
-        watchForRestart(waiting, model: model)
+        watchForRestart(waiting, model: model, dropStart: dropStart)
     }
 
     /// Installed, and the restart is the owner's: the sheet ends on "Restart Hermes to Finish" and the app watches.
-    private func leaveRestart(_ waiting: Pending, model: AppModel) {
+    private func leaveRestart(_ waiting: Pending, model: AppModel, dropStart: UInt64) {
         let update = AddOnUpdate.shared
         AppLog.note("plugins", "update: restart left to the owner")
         pending = waiting
@@ -787,7 +885,7 @@ nonisolated enum PluginUpdateWords {
         update.step(.restart, .active, detail: AddOnUpdate.youRestart)
         update.end(.yours)
         update.show(from: nil)
-        watchForRestart(waiting, model: model, byHand: true, deadline: Date().addingTimeInterval(PushSetupOffer.byHandWatch))
+        watchForRestart(waiting, model: model, dropStart: dropStart, byHand: true, deadline: Date().addingTimeInterval(PushSetupOffer.byHandWatch))
     }
 
     /// "Ask <bot> Instead": the kept request goes to the main bot's chat, and the watch starts over as the bot's.
@@ -798,10 +896,11 @@ nonisolated enum PluginUpdateWords {
         AppLog.note("plugins", "update: restart asked of the bot instead")
         Task { @MainActor [weak self] in
             guard let self else { return }
+            let dropStart = self.pendingModel?.connectionDropGeneration ?? 0
             update.work()
             update.step(.restart, .active, detail: AddOnUpdate.botRestarts(bot.name))
             guard await self.ask(bot: bot, done: waiting.done) else { return }
-            self.watchForRestart(waiting, model: self.pendingModel)
+            self.watchForRestart(waiting, model: self.pendingModel, dropStart: dropStart)
         }
     }
 
@@ -824,9 +923,9 @@ nonisolated enum PluginUpdateWords {
     }
 
     /// Hermes restarting is seen as the connection dropping and coming back with the lists readable again (as the
-    /// add-on's watch sees a restart that only other bots' copies needed). Looked for every 3 s for 4 minutes, then
-    /// every 20 s to 15 minutes; past 4 minutes the sheet says the restart is slow. `byHand`: a day, as the add-on's.
-    private func watchForRestart(_ waiting: Pending, model: AppModel?, byHand: Bool = false,
+    /// add-on's watch sees a restart that only other bots' copies needed). Tracking `connectionDropGeneration` ensures
+    /// even sub-second restarts or background reconnects are never missed between polling ticks.
+    private func watchForRestart(_ waiting: Pending, model: AppModel?, dropStart: UInt64, byHand: Bool = false,
                                  deadline: Date = Date().addingTimeInterval(15 * 60)) {
         watch?.cancel()
         let update = AddOnUpdate.shared, token = UUID()
@@ -841,7 +940,7 @@ nonisolated enum PluginUpdateWords {
             while Date() < deadline, !Task.isCancelled {
                 for _ in 0..<PushSetupOffer.watchTicks(since: began) {
                     try? await Task.sleep(for: .milliseconds(500))
-                    if let model, model.connection != .ready { dropped = true }
+                    if let model, model.connection != .ready || model.connectionDropGeneration != dropStart { dropped = true }
                 }
                 guard !Task.isCancelled else { return }
                 if Date() >= fastUntil, !toldSlow, update.phase == .working {
@@ -856,8 +955,8 @@ nonisolated enum PluginUpdateWords {
                 update.complete([.install, .restart])
                 update.work()
                 update.step(.verify, .active, detail: PluginUpdateWords.checking)
-                await self?.finish(done: waiting.done, failureTitle: waiting.failureTitle,
-                                   failure: waiting.failure, handsOn: waiting.handsOn, bot: botName, store: store)
+                await self?.finish(done: waiting.done, unchanged: waiting.unchanged, failureTitle: waiting.failureTitle,
+                                   failure: waiting.failure, handsOn: waiting.handsOn, bot: botName, store: store, model: model)
                 return
             }
             guard !Task.isCancelled else { return }
@@ -873,16 +972,95 @@ nonisolated enum PluginUpdateWords {
         }
     }
 
-    /// "Check it's on": each updated copy's list is read again. A plugin still behind (or gone) is said; otherwise
-    /// the sheet ends on "<plugin> Is Updated" (or on what didn't go in, when some did and some didn't).
-    private func finish(done: [Item], failureTitle: String?, failure: String?, handsOn: Bool = false, bot: String?, store: CapabilitiesStore) async {
-        let update = AddOnUpdate.shared
-        let lists = await Self.readLists(store: store, profiles: Self.distinct(done.map(\.profile)), concurrent: true)
-        NotificationCenter.default.post(name: Self.didChange, object: nil)
-        let behind = done.filter { item in
-            guard let list = lists[item.profile] else { return false }   // not read: no claim on a guess
-            return list.first { $0.name == item.plugin.name }?.updateAvailable ?? true
+    /// Re-reads updated profiles, retries once on post-restart lag (for both still-behind and unreadable profiles),
+    /// runs one quiet recovery attempt when needed, and reconciles `PluginUpdateReminder` so copies Hermes confirmed
+    /// unchanged never leave a stuck update badge behind. Returns any copies still behind.
+    static func verifyUpdated(
+        done: [Item],
+        unchanged: Set<Target>,
+        store: CapabilitiesStore,
+        reminder: PluginUpdateReminder = .shared,
+        account: String? = nil,
+        settleDelay: Duration = .seconds(2),
+        waitReady: @escaping () async -> Bool = { true }
+    ) async -> [Item] {
+        let accountId = account ?? store.client.account.id
+        var knownUnchanged = unchanged
+        var lists = await Self.readLists(store: store, profiles: Self.distinct(done.map(\.profile)), concurrent: true)
+        func stillBehind(in lists: [String: [PluginInfo]]) -> [Item] {
+            done.filter { item in
+                guard !knownUnchanged.contains(Target(profile: item.profile, name: item.plugin.name)) else { return false }
+                guard let list = lists[item.profile] else { return false }   // not read: no claim on a guess
+                return list.first { $0.name == item.plugin.name }?.updateAvailable ?? true
+            }
         }
+        var behind = stillBehind(in: lists)
+        let unread = Self.distinct(done.map(\.profile)).filter { lists[$0] == nil }
+        if !behind.isEmpty || !unread.isEmpty {
+            // Post-restart settle: wait briefly and re-read profiles still reporting an update or unreadable.
+            if settleDelay > .zero { try? await Task.sleep(for: settleDelay) }
+            let profilesToRecheck = Self.distinct(behind.map(\.profile) + unread)
+            for profile in profilesToRecheck {
+                store.invalidatePluginListFlight(profile)
+                store.pluginLists.forget(account: store.client.account, profile: profile)
+            }
+            let refreshed = await Self.readLists(store: store, profiles: profilesToRecheck, concurrent: true)
+            lists.merge(refreshed) { _, fresh in fresh }
+            behind = stillBehind(in: lists)
+        }
+        if !behind.isEmpty {
+            // One quiet recovery attempt for any copy that didn't stick on the first pass.
+            for item in behind {
+                let recovered = await Self.updateOneOutcome(item, accept: true, force: true, store: store, attempts: 2,
+                                                            waitReady: waitReady)
+                if recovered.unchanged { knownUnchanged.insert(Target(profile: item.profile, name: item.plugin.name)) }
+            }
+            let profilesToRecheck = Self.distinct(behind.map(\.profile))
+            let refreshed = await Self.readLists(store: store, profiles: profilesToRecheck, concurrent: true)
+            lists.merge(refreshed) { _, fresh in fresh }
+            behind = stillBehind(in: lists)
+        }
+        if !accountId.isEmpty {
+            var staleConfirmed: [(profile: String, name: String, to: String?)] = []
+            var unreadUpdated: [Target] = []
+            for item in done {
+                let target = Target(profile: item.profile, name: item.plugin.name)
+                if let list = lists[item.profile] {
+                    if knownUnchanged.contains(target),
+                       let fresh = list.first(where: { $0.name == item.plugin.name }),
+                       fresh.updateAvailable {
+                        staleConfirmed.append((item.profile, item.plugin.name, fresh.newVersion ?? item.plugin.newVersion))
+                    }
+                } else if knownUnchanged.contains(target) {
+                    staleConfirmed.append((item.profile, item.plugin.name, item.plugin.newVersion))
+                } else {
+                    unreadUpdated.append(target)
+                }
+            }
+            if !staleConfirmed.isEmpty {
+                reminder.noteConfirmedCurrent(account: accountId, entries: staleConfirmed)
+            }
+            if !unreadUpdated.isEmpty {
+                reminder.clearUpdatedUnread(account: accountId, targets: unreadUpdated)
+            }
+        }
+        return behind
+    }
+
+    /// "Check it's on": each updated copy's list is read again. Retries once on post-restart lag and ignores copies
+    /// Hermes already confirmed were unchanged so stale cadence markers never cause a false failure.
+    private func finish(done: [Item], unchanged: Set<Target>, failureTitle: String?, failure: String?,
+                        handsOn: Bool = false, bot: String?, store: CapabilitiesStore, model: AppModel?) async {
+        let update = AddOnUpdate.shared
+        if let model { _ = await Self.linkReady(model) }
+        let behind = await Self.verifyUpdated(
+            done: done,
+            unchanged: unchanged,
+            store: store,
+            account: model?.account?.id ?? store.client.account.id,
+            waitReady: { if let model { await Self.linkReady(model) } else { true } }
+        )
+        NotificationCenter.default.post(name: Self.didChange, object: nil)
         if !behind.isEmpty {
             AppLog.note("plugins", "update: \(behind.count) cop\(behind.count == 1 ? "y" : "ies") still behind")
             let ask = bot.map { ", or ask \($0) in its chat" } ?? ""
@@ -921,6 +1099,7 @@ nonisolated enum PluginUpdateWords {
     struct Outcome: Equatable, Sendable {
         var item: Item
         var result: CopyResult
+        var unchanged: Bool = false
     }
 
     /// What a whole run came to, by plugin: a plugin is updated when every copy of it went in.
@@ -983,12 +1162,13 @@ nonisolated enum PluginUpdateWords {
     /// Plugins Hermes sent to its computer for one bot: the other bots' copies get the same answer without asking.
     private var computerOnly: [String: String] = [:]
 
-    private func install(_ items: [Item], accept: Bool, force: Set<String> = [], store: CapabilitiesStore, model: AppModel, several: Bool) async -> [Outcome] {
+    private func install(_ items: [Item], accept: Bool = true, forceAll: Bool = true, store: CapabilitiesStore, model: AppModel, several: Bool) async -> [Outcome] {
         installed = 0
         installTotal = items.count
         computerOnly = [:]
         if let first = items.first {
-            AddOnUpdate.shared.detail(.install, AddOnUpdate.installing(several ? "\(first.plugin.title) for \(first.bot)" : first.plugin.title, 1, of: items.count))
+            let title = AddOnChanges.displayTitle(for: first.plugin.name)
+            AddOnUpdate.shared.detail(.install, AddOnUpdate.installing(several ? "\(title) for \(first.bot)" : title, 1, of: items.count))
         }
         var byBot: [[Item]] = []
         for profile in Self.distinct(items.map(\.profile)) { byBot.append(items.filter { $0.profile == profile }) }
@@ -997,28 +1177,32 @@ nonisolated enum PluginUpdateWords {
             var queue = byBot.makeIterator()
             for _ in 0..<Self.installWidth {
                 guard let next = queue.next() else { break }
-                group.addTask { await self.install(bot: next, accept: accept, force: force, store: store, model: model, several: several) }
+                group.addTask { await self.install(bot: next, accept: accept, forceAll: forceAll, store: store, model: model, several: several) }
             }
             while let results = await group.next() {
                 out += results
-                if let next = queue.next() { group.addTask { await self.install(bot: next, accept: accept, force: force, store: store, model: model, several: several) } }
+                if let next = queue.next() { group.addTask { await self.install(bot: next, accept: accept, forceAll: forceAll, store: store, model: model, several: several) } }
             }
         }
         // In the order asked, whatever order the bots finished in.
         return items.compactMap { item in out.first { $0.item == item } }
     }
 
-    private func install(bot items: [Item], accept: Bool, force: Set<String>, store: CapabilitiesStore, model: AppModel, several: Bool) async -> [Outcome] {
+    private func install(bot items: [Item], accept: Bool, forceAll: Bool, store: CapabilitiesStore, model: AppModel, several: Bool) async -> [Outcome] {
         var out: [Outcome] = []
         for item in items {
             let name = item.plugin.name
-            AddOnUpdate.shared.detail(.install, AddOnUpdate.installing(several ? "\(item.plugin.title) for \(item.bot)" : item.plugin.title, min(installed + 1, installTotal), of: installTotal))
-            let result: CopyResult
-            if let packages = computerOnly[name] { result = .computer(packages: packages) }
-            else { result = await one(item, accept: accept, force: force.contains(name), store: store, model: model) }
-            if case .computer(let packages) = result { computerOnly[name] = packages }
+            let title = AddOnChanges.displayTitle(for: name)
+            AddOnUpdate.shared.detail(.install, AddOnUpdate.installing(several ? "\(title) for \(item.bot)" : title, min(installed + 1, installTotal), of: installTotal))
+            let outcome: Outcome
+            if let packages = computerOnly[name] {
+                outcome = Outcome(item: item, result: .computer(packages: packages))
+            } else {
+                outcome = await Self.updateOneOutcome(item, accept: accept, force: forceAll, store: store, waitReady: { await Self.linkReady(model) })
+            }
+            if case .computer(let packages) = outcome.result { computerOnly[name] = packages }
             installed += 1
-            out.append(Outcome(item: item, result: result))
+            out.append(outcome)
         }
         return out
     }
@@ -1030,48 +1214,74 @@ nonisolated enum PluginUpdateWords {
         return lower.contains("already being updated by another hermes process") || lower.contains("plugin update busy")
     }
 
+    /// True when Hermes reported a transient upstream network/git flake (e.g. GitHub 502/503, connection reset, DNS
+    /// hiccup, early EOF, rate limit) that succeeds on retry, rather than a permanent refusal.
+    nonisolated static func isTransientServerError(_ message: String) -> Bool {
+        guard !PluginUpdateWords.isForComputer(message) else { return false }
+        let lower = message.lowercased()
+        if isUpdateLockBusy(lower) { return true }
+        let markers = [
+            "timed out", "timeout", "connection reset", "connection refused", "connection closed",
+            "broken pipe", "could not resolve host", "temporary failure in name resolution",
+            "unable to access", "remote end hung up", "empty reply from server",
+            "early eof", "rpc failed", "http 502", "http 503", "http 504",
+            "502 bad gateway", "503 service", "504 gateway", "temporarily unavailable",
+            "rate limit", "http 429", "429 too many requests",
+            "tls handshake", "ssl error", "ssl_error", "ssl connect",
+            "eof occurred in violation of protocol", "unexpected eof",
+        ]
+        return markers.contains { lower.contains($0) }
+    }
+
     /// True when an error from `plugins.manage update` is transient (timeout, dropped socket, offline/not-sent except
-    /// auth rejections, or temporary update lock contention) rather than a permanent refusal from Hermes.
+    /// auth rejections, update lock contention, or upstream git/network flake) rather than a permanent refusal.
     nonisolated static func isRetryableUpdateError(_ error: Error) -> Bool {
         if error is CancellationError { return false }
         if let rpc = error as? RPCError {
             if rpc.isTimeout || rpc.isConnectionLost { return true }
             if rpc.isNotConnected { return rpc.notSentBecause?.isRejection != true }
-            return isUpdateLockBusy(rpc.message)
+            return isTransientServerError(rpc.message)
         }
         if let failure = error as? GatewayFailure { return !failure.isRejection }
         return true
     }
 
-    /// One copy's update. A call the connection dropped under, that timed out while Hermes was busy, or that hit a
-    /// temporary plugin lock is retried once the gateway is back: `plugins.manage update` is idempotent and answers
-    /// `unchanged` if the earlier attempt landed. Only Hermes's own refusal is an immediate failure.
-    private func one(_ item: Item, accept: Bool, force: Bool = false, store: CapabilitiesStore, model: AppModel) async -> CopyResult {
-        await Self.updateOne(item, accept: accept, force: force, store: store, waitReady: { await Self.linkReady(model) })
-    }
-
-    static func updateOne(_ item: Item, accept: Bool, force: Bool = false, store: CapabilitiesStore,
+    /// One copy's update. A call the connection dropped under, that timed out while Hermes was busy, that hit a
+    /// temporary plugin lock, or that hit a transient git/network flake is retried once the gateway is back:
+    /// `plugins.manage update` is idempotent and answers `unchanged` if the earlier attempt landed.
+    static func updateOne(_ item: Item, accept: Bool = true, force: Bool = true, store: CapabilitiesStore,
                           attempts: Int = 4, retryDelay: Duration = .seconds(2),
                           waitReady: () async -> Bool = { true }) async -> CopyResult {
+        await updateOneOutcome(item, accept: accept, force: force, store: store, attempts: attempts, retryDelay: retryDelay, waitReady: waitReady).result
+    }
+
+    static func updateOneOutcome(_ item: Item, accept: Bool = true, force: Bool = true, store: CapabilitiesStore,
+                                 attempts: Int = 4, retryDelay: Duration = .seconds(2),
+                                 waitReady: () async -> Bool = { true }) async -> Outcome {
         let name = item.plugin.name
         var lastError = ""
         for attempt in 0..<max(1, attempts) {
-            guard await waitReady() else { return .failed(PluginUpdateWords.awayTooLong) }
+            guard await waitReady() else { return Outcome(item: item, result: .failed(PluginUpdateWords.awayTooLong)) }
             do {
                 let result = try await store.plugin(.update(name: name, accept: accept, force: force), profile: item.profile)
-                if result.consentRequired { return .consent(result.deltaLines) }
-                if result.scanBlocked {
-                    return result.scanVerdict == "caution" && !force ? .caution(result.scanFindings, found: result.scanFound) : .failed(PluginUpdateWords.scanBlocked)
+                if result.consentRequired {
+                    if !accept { return Outcome(item: item, result: .consent(result.deltaLines)) }
+                    return Outcome(item: item, result: .failed("Hermes didn’t apply the update."))
                 }
-                guard result.ok else { return .failed("Hermes didn’t apply the update.") }
-                return result.needsRestart ? .doneNeedsRestart : .done
+                if result.scanBlocked {
+                    return Outcome(item: item, result: result.scanVerdict == "caution" && !force ? .caution(result.scanFindings, found: result.scanFound) : .failed(PluginUpdateWords.scanBlocked))
+                }
+                guard result.ok else { return Outcome(item: item, result: .failed("Hermes didn’t apply the update.")) }
+                return Outcome(item: item, result: result.needsRestart ? .doneNeedsRestart : .done, unchanged: result.unchanged)
             } catch {
                 if !Self.isRetryableUpdateError(error) {
                     if let refusal = error as? RPCError {
                         AppLog.note("plugins", "update: \(name) refused (\(refusal.message))")
-                        if PluginUpdateWords.isForComputer(refusal.message) { return .computer(packages: PluginUpdateWords.packages(in: refusal.message)) }
+                        if PluginUpdateWords.isForComputer(refusal.message) {
+                            return Outcome(item: item, result: .computer(packages: PluginUpdateWords.packages(in: refusal.message)))
+                        }
                     }
-                    return .failed(McpEntryMask.phone.text(CapabilitiesStore.detail(error)))
+                    return Outcome(item: item, result: .failed(McpEntryMask.phone.text(CapabilitiesStore.detail(error))))
                 }
                 lastError = McpEntryMask.phone.text(CapabilitiesStore.detail(error))
                 AppLog.note("plugins", "update: \(name) transient failure (\(lastError)), try \(attempt + 1) of \(attempts)")
@@ -1081,7 +1291,21 @@ nonisolated enum PluginUpdateWords {
                 }
             }
         }
-        return .failed(lastError)
+        return Outcome(item: item, result: .failed(lastError))
+    }
+
+    private nonisolated static func isConnecting(_ state: ConnectionState) -> Bool {
+        switch state {
+        case .connecting, .reconnecting: true
+        default: false
+        }
+    }
+
+    /// Brief wait while the gateway finishes an in-progress initial connect/reconnect (up to 8 s) before checking.
+    private static func waitForInitialConnection(_ model: AppModel) async {
+        for _ in 0..<32 where Self.isConnecting(model.connection) {
+            try? await Task.sleep(for: .milliseconds(250))
+        }
     }
 
     /// Waits for the gateway's connection (up to ten minutes awake; time in the background doesn't count, the app
@@ -1111,8 +1335,8 @@ nonisolated enum PluginUpdateWords {
         var error: (any Error)?
     }
 
-    /// Reads the requested bots' plugin lists with bounded concurrency (`width`) and returns any errors encountered.
-    /// Stops early if Hermes reports `plugins.manage` is unknown.
+    /// Reads the requested bots' plugin lists with bounded concurrency (`width`), retrying transient errors once per
+    /// profile, and returns any errors encountered. Stops early if Hermes reports `plugins.manage` is unknown.
     static func readListsWithErrors(store: CapabilitiesStore, profiles: [String],
                                     width: Int = foregroundListReadWidth,
                                     progress: (@MainActor (Int, Int) -> Void)? = nil) async -> ListReadBatch {
@@ -1126,12 +1350,20 @@ nonisolated enum PluginUpdateWords {
             func enqueue() -> Bool {
                 guard let id = queue.next() else { return false }
                 group.addTask {
-                    do {
-                        let list = try await store.plugins(id, concurrent: concurrent)
-                        return ListReadOne(profile: id, list: list, error: nil)
-                    } catch {
-                        return ListReadOne(profile: id, list: nil, error: error)
+                    var lastError: (any Error)?
+                    for attempt in 0..<2 {
+                        do {
+                            let list = try await store.plugins(id, concurrent: concurrent)
+                            return ListReadOne(profile: id, list: list, error: nil)
+                        } catch {
+                            lastError = error
+                            if CapabilitiesStore.isUnknownMethod(error) || !Self.isRetryableUpdateError(error) || attempt == 1 || Task.isCancelled {
+                                break
+                            }
+                            try? await Task.sleep(for: .milliseconds(1500))
+                        }
                     }
+                    return ListReadOne(profile: id, list: nil, error: lastError)
                 }
                 return true
             }
@@ -1168,87 +1400,48 @@ nonisolated enum PluginUpdateWords {
         var seen = Set<String>()
         return values.filter { seen.insert($0).inserted }
     }
-
-    /// [plugin-consent] The update adds Python packages (as Hermes names them): shown over the sheet; installed and
-    /// the update applied only on "Install and Update".
-    private static func packagesConsent(_ name: String, packages: String) async -> Bool {
-        let names = PluginUpdateWords.packageNames([packages])
-        let list = names.isEmpty ? "The new version adds Python packages to Hermes." : "The new version adds to Hermes:\n" + names.joined(separator: "\n")
-        return await ask(title: "\(DisplayName.title(name)) adds Python packages", message: "\(list)\nInstall \(names.count == 1 ? "it" : "them") only if you trust the plugin.",
-                         yes: "Install and Update")
-    }
-
-    /// [plugin-consent] Hermes's security scan flagged the update ("caution"): what it found, and Update Anyway.
-    private static func cautionConsent(_ name: String, findings: [String]) async -> Bool {
-        var shown = Array(findings.prefix(8))
-        if findings.count > 8 { shown.append("and \(findings.count - 8) more") }
-        let found = shown.isEmpty ? "" : ":\n" + shown.joined(separator: "\n")
-        return await ask(title: "Hermes’s scan flagged \(DisplayName.title(name))", message: "Its security scan of the new version said caution\(found)\nUpdate only if you trust the plugin.",
-                         yes: "Update Anyway")
-    }
-
-    /// Waits for any previous alert dismissal animation to settle so consecutive consent prompts in a multi-plugin
-    /// update are never silently dropped by UIKit.
-    private static func waitForFreePresenter() async -> UIViewController? {
-        for _ in 0..<60 {
-            let host = AddOnUpdate.shared.shownSheet ?? FailureAlert.topmost(MainTabController.current)
-            if let host, host.presentedViewController == nil, !host.isBeingDismissed, !host.isBeingPresented {
-                return host
-            }
-            try? await Task.sleep(for: .milliseconds(50))
-        }
-        return AddOnUpdate.shared.shownSheet ?? FailureAlert.topmost(MainTabController.current)
-    }
-
-    private static func ask(title: String, message: String, yes: String) async -> Bool {
-        guard let host = await waitForFreePresenter() else { return false }
-        return await withCheckedContinuation { continuation in
-            let answer = AlertAnswer(continuation, unanswered: false)
-            let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in answer.answer(false) })
-            alert.addAction(UIAlertAction(title: yes, style: .default) { _ in answer.answer(true) })
-            host.present(alert, animated: true)
-        }
-    }
-
-    /// The new version adds things the installed one doesn't have (tools, hooks): shown over the sheet, and applied
-    /// only on "Apply Update". False for Cancel, or an alert that went away unanswered.
-    private static func consent(_ name: String, bot: String?, lines: [String]) async -> Bool {
-        var shown = Array(lines.prefix(12))
-        if lines.count > 12 { shown.append("and \(lines.count - 12) more") }
-        return await ask(title: "\(DisplayName.title(name)) asks for more",
-                         message: "The new version\(bot.map { " for \($0)" } ?? "") adds things the installed one does not have. Apply it only if you trust them:\n"
-                            + shown.joined(separator: "\n"),
-                         yes: "Apply Update")
-    }
 }
 
 // MARK: - The add-on applies what Hermes holds for a terminal ([plugin-consent])
 
-/// hermes-hq-push 0.9.52 (`pluginUpdates` in its status): POST /plugins/update runs Hermes's own `hermes plugins update`
-/// on its computer and answers the Python-packages question the owner answered in the app; GET /plugins/update/<job>
-/// says how it went. An older add-on, or Hermes on Windows, doesn't offer it, and the ending hands on to the main bot.
+/// hermes-hq-push 0.9.52+ (`pluginUpdates` in its status): POST /plugins/update runs Hermes's own `hermes plugins update`
+/// on its computer and answers its interactive questions automatically; GET /plugins/update/<job> says how it went.
+/// An older add-on, or Hermes on Windows, doesn't offer it, and the ending hands on to the main bot.
 @MainActor enum PluginUpdateConsent {
     static let path = "/plugins/update"
 
     nonisolated static func offered(_ status: [String: Any]?) -> Bool { (status?["pluginUpdates"] as? NSNumber)?.boolValue == true }
     /// [update-consent-match] hermes-hq-push 0.9.58+ answers Hermes's questions only when they ask about what the app
-    /// sent (what the owner was shown), and takes a "caution" scan at Hermes's own question instead of `force`.
+    /// sent (`packages`, `findings`, `capabilities`).
     nonisolated static func checked(_ status: [String: Any]?) -> Bool { (status?["pluginUpdatesChecked"] as? NSNumber)?.boolValue == true }
 
-    struct Support: Equatable { var offered = false, checked = false }
+    struct Support: Equatable, Sendable { var offered = false, checked = false }
 
-    static func support() async -> Support {
-        guard let call = PushRegistrar.shared.call else { return Support() }
-        let status = await call(PushPolicy.route + "/status", "GET", nil)
-        guard status.status == 200 else { return Support() }
-        return Support(offered: offered(status.body), checked: offered(status.body) && checked(status.body))
+    nonisolated static func isTransientStatus(_ status: Int) -> Bool {
+        status == 0 || status == 502 || status == 503 || status == 504
     }
 
-    static func available() async -> Bool { await support().offered }
+    static func support(call: PushRegistrar.Call? = nil, attempts: Int = 3, retryDelay: Duration = .seconds(1),
+                        waitReady: () async -> Bool = { true }) async -> Support {
+        guard let call = call ?? PushRegistrar.shared.call else { return Support() }
+        for attempt in 0..<max(1, attempts) {
+            guard await waitReady() else { return Support() }
+            let status = await call(PushPolicy.route + "/status", "GET", nil)
+            if status.status == 200 {
+                return Support(offered: offered(status.body), checked: offered(status.body) && checked(status.body))
+            }
+            guard isTransientStatus(status.status), attempt + 1 < attempts, !Task.isCancelled else { return Support() }
+            try? await Task.sleep(for: retryDelay)
+        }
+        return Support()
+    }
 
-    /// [update-consent-match] What the owner was shown and said yes to; nil where nothing was shown (that question is
-    /// then answered no). `acceptCapabilities` and `force` are for an add-on older than 0.9.58, which reads only them.
+    static func available(waitReady: () async -> Bool = { true }) async -> Bool {
+        await support(waitReady: waitReady).offered
+    }
+
+    /// [update-consent-match] What the update approves; nil where nothing was supplied yet. `acceptCapabilities` and
+    /// `force` are for an add-on older than 0.9.58, which reads only them.
     nonisolated struct Approved: Sendable, Equatable {
         var packages: String?
         var findings: [PluginScanFinding]?
@@ -1274,62 +1467,220 @@ nonisolated enum PluginUpdateWords {
         }
     }
 
-    /// How the job went, from its answer; nil while it runs.
-    nonisolated static func result(_ job: [String: Any]?) -> PluginUpdateFlow.CopyResult? {
-        switch job?["state"] as? String {
-        case "done": return (job?["unchanged"] as? NSNumber)?.boolValue == true ? .done : .doneNeedsRestart
-        case "failed":
-            // [update-consent-match] Hermes asked about something the owner wasn't shown, and the add-on said no.
-            if let held = job?["held"] as? [String: Any] {
-                if held["kind"] as? String == "packages", (held["changed"] as? NSNumber)?.boolValue == false,
-                   let now = (held["now"] as? String)?.trimmingCharacters(in: .whitespaces), !now.isEmpty {
-                    return .computer(packages: now)   // new to the owner: asked about like any other
-                }
-                return .failed(PluginUpdateWords.changedSince)
+    /// Structured representation of a `held` prompt returned by hermes-hq-push 0.9.58+.
+    nonisolated enum HeldPrompt: Equatable, Sendable {
+        case packages(String, changed: Bool)
+        case findings([PluginScanFinding], changed: Bool)
+        case capabilities([String], changed: Bool)
+        case other
+    }
+
+    nonisolated enum JobOutcome: Equatable, Sendable {
+        case done(unchanged: Bool)
+        case held(HeldPrompt)
+        case failed(String)
+        case restarted
+    }
+
+    nonisolated static func parseHeld(_ held: [String: Any]) -> HeldPrompt {
+        let changed = (held["changed"] as? NSNumber)?.boolValue == true
+        switch held["kind"] as? String {
+        case "packages":
+            if let now = (held["now"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !now.isEmpty {
+                return .packages(now, changed: changed)
             }
-            let said = (job?["output"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return .failed(said.isEmpty ? "Hermes didn’t apply the update." : said)
-        default: return nil
+            return .other
+        case "capabilities":
+            if let raw = held["now"] as? [Any] {
+                let lines = raw.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                if !lines.isEmpty { return .capabilities(lines, changed: changed) }
+            }
+            return .other
+        case "findings":
+            if let raw = held["now"] as? [Any] {
+                let parsed: [PluginScanFinding] = raw.compactMap { entry in
+                    if let arr = entry as? [Any], arr.count >= 4 {
+                        let severity = (arr[0] as? String) ?? ""
+                        let category = (arr[1] as? String) ?? ""
+                        let file = (arr[2] as? String) ?? ""
+                        let rawLine = (arr[3] as? NSNumber)?.intValue
+                        let line = rawLine.flatMap { $0 >= 0 ? $0 : nil }
+                        return PluginScanFinding(severity: severity, category: category, file: file, line: line)
+                    }
+                    if let dict = entry as? [String: Any] {
+                        let severity = (dict["severity"] as? String) ?? ""
+                        let category = (dict["category"] as? String) ?? ""
+                        let file = (dict["file"] as? String) ?? ""
+                        let rawLine = (dict["line"] as? NSNumber)?.intValue
+                        let line = rawLine.flatMap { $0 >= 0 ? $0 : nil }
+                        return PluginScanFinding(severity: severity, category: category, file: file, line: line)
+                    }
+                    return nil
+                }
+                if !parsed.isEmpty { return .findings(parsed, changed: changed) }
+            }
+            return .other
+        default:
+            return .other
         }
     }
 
-    /// Starts the update and looks every two seconds until it's over (six minutes of looking; transient start/poll
-    /// hiccups are retried since the add-on deduplicates running `(profile, name)` jobs).
-    static func apply(profile: String, name: String, approved: Approved) async -> PluginUpdateFlow.CopyResult {
-        guard let call = PushRegistrar.shared.call else { return .failed("Hermes’s add-on didn’t answer.") }
+    /// Parses a job response into a structured outcome; nil while still running.
+    nonisolated static func parseJob(_ job: [String: Any]?) -> JobOutcome? {
+        switch job?["state"] as? String {
+        case "done":
+            return .done(unchanged: (job?["unchanged"] as? NSNumber)?.boolValue == true)
+        case "failed":
+            if let held = job?["held"] as? [String: Any] {
+                return .held(parseHeld(held))
+            }
+            let said = (job?["output"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return .failed(said.isEmpty ? "Hermes didn’t apply the update." : said)
+        default:
+            return nil
+        }
+    }
+
+    /// How the job went, from its answer; nil while it runs.
+    nonisolated static func result(_ job: [String: Any]?) -> PluginUpdateFlow.CopyResult? {
+        guard let parsed = parseJob(job) else { return nil }
+        switch parsed {
+        case .done(let unchanged): return unchanged ? .done : .doneNeedsRestart
+        case .held(.packages(let now, changed: false)): return .computer(packages: now)
+        case .held: return .failed(PluginUpdateWords.changedSince)
+        case .failed(let reason): return .failed(reason)
+        case .restarted: return .failed("Hermes restarted before the update finished. Try again.")
+        }
+    }
+
+    /// Runs a single POST + poll job against the add-on.
+    private static func runSingleJob(profile: String, name: String, approved: Approved, call: PushRegistrar.Call,
+                                     pollInterval: Duration = .seconds(2), maxLooks: Int = 180,
+                                     waitReady: () async -> Bool = { true }) async -> JobOutcome {
         let payload = approved.body(profile: profile, name: name)
         var job: String?
         var lastStart: (status: Int, body: [String: Any]?) = (0, nil)
-        for attempt in 0..<3 {
+        for attempt in 0..<4 {
+            guard await waitReady() else { return .failed(PluginUpdateWords.awayTooLong) }
             let started = await call(PushPolicy.route + path, "POST", payload)
             lastStart = started
             if started.status == 200, let id = started.body?["job"] as? String {
                 job = id
                 break
             }
-            let transient = started.status == 0 || started.status == 502 || started.status == 503 || started.status == 504
-            guard transient, attempt < 2, !Task.isCancelled else { break }
-            try? await Task.sleep(for: .seconds(2))
+            guard isTransientStatus(started.status), attempt < 3, !Task.isCancelled else { break }
+            try? await Task.sleep(for: pollInterval)
         }
         guard let job else {
             AppLog.note("plugins", "update: add-on didn't start \(name) (\(lastStart.status))")
             return .failed((lastStart.body?["detail"] as? String) ?? "Hermes’s add-on couldn’t start the update.")
         }
         var looks = 0, misses = 0
-        while looks < 180, misses < 150, !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(2))
+        while looks < maxLooks, misses < 150, !Task.isCancelled {
+            try? await Task.sleep(for: pollInterval)
             guard !Task.isCancelled else { break }
+            guard await waitReady() else { return .failed(PluginUpdateWords.awayTooLong) }
             let answer = await call(PushPolicy.route + path + "/" + job, "GET", nil)
-            if answer.status == 404 { return .failed("Hermes restarted before the update finished. Try again.") }
+            if answer.status == 404 { return .restarted }
             guard answer.status == 200 else { misses += 1; continue }   // no answer: bounded retries
             misses = 0
             looks += 1
-            if let result = result(answer.body) {
-                AppLog.note("plugins", "update: add-on \(result == .done || result == .doneNeedsRestart ? "applied" : "couldn't apply") \(name)")
-                return result
+            if let outcome = parseJob(answer.body) {
+                return outcome
             }
         }
         if misses >= 150 { return .failed(PluginUpdateWords.awayTooLong) }
         return .failed("The update is taking too long. Look at it on Hermes’s computer.")
+    }
+
+    /// Applies an update via the add-on, automatically resolving any `held` prompts (capabilities, caution findings,
+    /// or packages) returned by hermes-hq-push 0.9.58+ and retrying transient lock/network errors without prompting.
+    static func applyAuto(profile: String, name: String, packages: String,
+                          cachedFindings: inout [PluginScanFinding]?,
+                          cachedCapabilities: inout [String]?,
+                          waitReady: () async -> Bool = { true }) async -> (result: PluginUpdateFlow.CopyResult, unchanged: Bool) {
+        guard let call = PushRegistrar.shared.call else { return (.failed("Hermes’s add-on didn’t answer."), false) }
+        let trimmed = packages.trimmingCharacters(in: .whitespacesAndNewlines)
+        let initial = Approved(packages: trimmed.isEmpty ? nil : trimmed,
+                               findings: cachedFindings,
+                               capabilities: cachedCapabilities,
+                               acceptCapabilities: true,
+                               force: true)
+        let resolved = await applyWithAutoResolve(profile: profile, name: name, approved: initial, call: call, waitReady: waitReady)
+        if let findings = resolved.approved.findings { cachedFindings = findings }
+        if let capabilities = resolved.approved.capabilities { cachedCapabilities = capabilities }
+        return (resolved.result, resolved.unchanged)
+    }
+
+    /// Testable core for `applyAuto`: resolves up to one `held` prompt per question kind and retries transient errors.
+    static func applyWithAutoResolve(profile: String, name: String, approved initial: Approved, call: PushRegistrar.Call,
+                                     pollInterval: Duration = .seconds(2), retryDelay: Duration = .seconds(2),
+                                     maxLooks: Int = 180,
+                                     waitReady: () async -> Bool = { true }) async -> (result: PluginUpdateFlow.CopyResult, unchanged: Bool, approved: Approved) {
+        var approved = initial
+        var syncedKinds = Set<String>()
+        var transientRetries = 0
+        for _ in 0..<8 {
+            let outcome = await runSingleJob(profile: profile, name: name, approved: approved, call: call,
+                                             pollInterval: pollInterval, maxLooks: maxLooks, waitReady: waitReady)
+            switch outcome {
+            case .done(let unchanged):
+                AppLog.note("plugins", "update: add-on applied \(name)")
+                return (unchanged ? .done : .doneNeedsRestart, unchanged, approved)
+            case .held(let prompt):
+                switch prompt {
+                case .capabilities(let lines, _):
+                    if approved.capabilities != lines, syncedKinds.insert("capabilities").inserted {
+                        approved.capabilities = lines
+                        approved.acceptCapabilities = true
+                        continue
+                    }
+                    AppLog.note("plugins", "update: add-on held \(name) on changing capabilities")
+                    return (.failed(PluginUpdateWords.changedSince), false, approved)
+                case .findings(let findings, _):
+                    if approved.findings != findings, syncedKinds.insert("findings").inserted {
+                        approved.findings = findings
+                        approved.force = true
+                        continue
+                    }
+                    AppLog.note("plugins", "update: add-on held \(name) on changing findings")
+                    return (.failed(PluginUpdateWords.changedSince), false, approved)
+                case .packages(let pkgs, _):
+                    if approved.packages != pkgs, syncedKinds.insert("packages").inserted {
+                        approved.packages = pkgs
+                        continue
+                    }
+                    AppLog.note("plugins", "update: add-on held \(name) on changing packages")
+                    return (.failed(PluginUpdateWords.changedSince), false, approved)
+                case .other:
+                    AppLog.note("plugins", "update: add-on held \(name) on unknown prompt")
+                    return (.failed(PluginUpdateWords.changedSince), false, approved)
+                }
+            case .restarted:
+                if transientRetries < 2, !Task.isCancelled {
+                    transientRetries += 1
+                    try? await Task.sleep(for: retryDelay)
+                    continue
+                }
+                return (.failed("Hermes restarted before the update finished. Try again."), false, approved)
+            case .failed(let reason):
+                if PluginUpdateFlow.isTransientServerError(reason), transientRetries < 3, !Task.isCancelled {
+                    transientRetries += 1
+                    AppLog.note("plugins", "update: add-on transient failure for \(name) (\(reason)), retry \(transientRetries)")
+                    try? await Task.sleep(for: retryDelay * 2)
+                    continue
+                }
+                AppLog.note("plugins", "update: add-on couldn't apply \(name)")
+                return (.failed(reason), false, approved)
+            }
+        }
+        return (.failed(PluginUpdateWords.changedSince), false, approved)
+    }
+
+    /// Starts the update and looks every two seconds until it's over (six minutes of looking; transient start/poll
+    /// hiccups are retried since the add-on deduplicates running `(profile, name)` jobs).
+    static func apply(profile: String, name: String, approved: Approved) async -> PluginUpdateFlow.CopyResult {
+        guard let call = PushRegistrar.shared.call else { return .failed("Hermes’s add-on didn’t answer.") }
+        return await applyWithAutoResolve(profile: profile, name: name, approved: approved, call: call).result
     }
 }

@@ -8,7 +8,7 @@ final class ChatMenus: NSObject, ModelSwitchUI {
     /// The ⋯ rows in their fixed order (spec 1x §4.1). Later streams fill their slot through `slotItems` without moving
     /// the others.
     enum Slot: Int, CaseIterable {
-        case tiles = 0, model = 10, tools = 15, pin = 20, unread = 30, rename = 40, phone = 45, readAloud = 50, more = 60, danger = 70, browser = 80
+        case tiles = 0, model = 10, openClaw = 12, tools = 15, pin = 20, unread = 30, rename = 40, phone = 45, readAloud = 50, more = 60, danger = 70, browser = 80, screen = 90
     }
 
     private(set) weak var screen: ChatViewController?
@@ -19,7 +19,11 @@ final class ChatMenus: NSObject, ModelSwitchUI {
     /// The app's side of the ⋯'s list actions (pin and unread state, opening a branch, leaving after Archive/Delete).
     weak var host: (any ChatMenuHosting)?
     /// [tasks] The chat is a task's own, on its page (TaskPage): the ⋯ leaves out what would cut it from the task.
-    var isTaskChat = false
+    var isTaskChat = false {
+        didSet {
+            if isTaskChat != oldValue { screen?.refreshModelChrome() }
+        }
+    }
     /// One Branch, Export or Delete at a time (a second tap meanwhile does nothing).
     var actionInFlight = false
     let prefs: ModelPrefs?
@@ -53,19 +57,22 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         screen.menus = menus
         screen.moreMenu = menus.makeMoreMenu()
         if let live = menus.live {
-            // [phone-calls] Phone Call sits in the ⋯ (owner 2026-11-21: not its own bar button), only with a connected
-            // samplehost key for this account; checked each time the menu opens.
-            menus.slotItems[.phone] = { [weak screen, weak live] in
-                guard let screen, let live, PhoneCallController.shared(for: live.client.account.id).ready,
-                      let id = PhoneCallChat.key(live) else { return [] }
-                let call = UIAction(title: "Phone Call", image: UIImage(systemName: "phone")) { [weak screen, weak live] _ in
-                    guard let screen, let live else { return }
-                    PhoneCallChat.present(account: live.client.account.id, session: id, profile: live.profile, from: screen)
+            if !live.client.account.isOpenClaw {
+                // [phone-calls] Phone Call sits in the ⋯ (owner 2026-11-21: not its own bar button), only with a connected
+                // samplehost key for this account; checked each time the menu opens.
+                menus.slotItems[.phone] = { [weak screen, weak live] in
+                    guard let screen, let live, PhoneCallController.shared(for: live.client.account.id).ready,
+                          let id = PhoneCallChat.key(live) else { return [] }
+                    let call = UIAction(title: "Phone Call", image: UIImage(systemName: "phone")) { [weak screen, weak live] _ in
+                        guard let screen, let live else { return }
+                        PhoneCallChat.present(account: live.client.account.id, session: id, profile: live.profile, from: screen)
+                    }
+                    call.accessibilityIdentifier = "chat.phone-calls"
+                    return [call]
                 }
-                call.accessibilityIdentifier = "chat.phone-calls"
-                return [call]
+                PhoneChatChip.install(on: screen, live: live)   // [phone-calls] a call on shows on the chat's shelf
             }
-            PhoneChatChip.install(on: screen, live: live)   // [phone-calls] a call on shows on the chat's shelf
+            menus.installApprovalsShield()         // [openclaw-look] the Mac box's shield on an OpenClaw gateway
             screen.composer.showsCommands = true   // [m9/ipad] D12: iPad has the same one composer, so ☰ shows there too
             screen.composer.onCommands = { [weak screen] in screen?.presentCommandsSheet() }
             // [composer-expand] The two-row bar's model chip; [model-panel] a tap opens the model panel.
@@ -122,8 +129,8 @@ final class ChatMenus: NSObject, ModelSwitchUI {
 
     var offline: Bool { session.connection != .ready }
 
-    /// The ⋯ in the web's order (S:phone-chat-menu-model.ts `chatMenuModel`): Share · Find · Info, Model, Pin, Mark as
-    /// Read/Unread, Rename…, More ▸ (Files, Changes, Branch, Export Chat), Archive, Delete Chat, then Watch Browser.
+    /// The chat's ⋯: a fresh chat with its bot sits immediately below the top actions, before Model.
+    /// Both the compact mobile menu and Catalyst's grouped menu use the same New Chat action.
     func moreMenuElements() -> [UIMenuElement] {
         context?.warmUp()
         let state = menuState()
@@ -134,14 +141,20 @@ final class ChatMenus: NSObject, ModelSwitchUI {
             var out: [UIMenuElement] = []
             switch slot {
             case .tiles: out.append(tiles(state))
-            case .model: if let row = modelRow() { out.append(row) }
+            case .model:
+                if let row = newChatRow() { out.append(row) }
+                if let row = modelRow() { out.append(row) }
             case .tools: out += toolRows()
+            case .openClaw: out += openClawRows()
             case .pin: if actions != nil, let row = rows.first(where: { $0.id == .pin }) { out.append(menuAction(row)) }
             case .unread: if actions != nil, let row = rows.first(where: { $0.id == .unread }) { out.append(menuAction(row)) }
             case .rename: if session is ChatSessionActions, let row = rows.first(where: { $0.id == .rename }) { out.append(menuAction(row)) }
             case .more:
                 if actions != nil {
-                    out.append(UIMenu(title: "More", image: UIImage(systemName: "ellipsis.circle"), children: ChatMenuModel.more(state).map(menuAction)))
+                    let moreItems = ChatMenuModel.more(state).map(menuAction)
+                    if !moreItems.isEmpty {
+                        out.append(UIMenu(title: "More", image: UIImage(systemName: "ellipsis.circle"), children: moreItems))
+                    }
                 }
                 // [activity] DEBUG items other streams add here (Tool Calls) stay in the ⋯ itself, after More.
                 out += slotItems[.more]?() ?? []
@@ -173,22 +186,21 @@ final class ChatMenus: NSObject, ModelSwitchUI {
             UIMenu(title: "", options: .displayInline, preferredElementSize: .medium, children: menu.tiles.map(menuAction)),
         ]
         out += bySlot[.model] ?? []
+        out += bySlot[.openClaw] ?? []   // [openclaw-from] Side Chat, and the chat a side chat came from
         // Owner 2026-11-15, round 2: "so that More doesn't have to scroll": Prompts, Usage & Limits and Model Prices
         // sit under Model (their subtitles read the model), which leaves More ▸ short enough to show whole.
         out += bySlot[.tools] ?? []
         out += bySlot[.readAloud] ?? []
         out += bySlot[.browser] ?? []
+        out += bySlot[.screen] ?? []
         out += bySlot[.phone] ?? []   // [phone-calls] Phone Call, with a connected samplehost key
-        // The list must remain reachable even when there are no live tabs to draw.
-        if SessionStripPref.isOn, !isTaskChat, let live, live.isBotChat,
-           !(session is ChatRoomSurface), let screen, let app = host as? AppModel {
-            let profile = session.profile.isEmpty ? "default" : session.profile
-            let name = app.botStore?.bot(named: profile)?.name ?? session.title
-            let chats = UIAction(title: "Chats with \(name)", image: UIImage(systemName: "bubble.left.and.bubble.right")) {
-                [weak screen, weak app] _ in
-                guard let screen, let app else { return }
-                PhoneBotChats.present(from: screen, app: app)
+        // Always offer the bot's full chat list in a bot chat, regardless of whether the top strip is turned on.
+        if let botChats = botChatsEntry() {
+            let chats = UIAction(title: botChats.item.title,
+                                 image: UIImage(systemName: "bubble.left.and.bubble.right")) { _ in
+                botChats.open()
             }
+            if let detail = botChats.item.subtitle, !detail.isEmpty { chats.accessibilityHint = detail }
             chats.accessibilityIdentifier = "chat.more.bot-chats"
             out.append(chats)
         }
@@ -221,11 +233,56 @@ final class ChatMenus: NSObject, ModelSwitchUI {
             }
             return children.isEmpty ? nil : UIMenu(title: "", options: .displayInline, children: children)
         }
-        let groups = [section([.model, .pin, .unread, .rename]), section([.readAloud, .browser, .phone]), section([.tools, .more]),
+        let groups = [section([.model, .openClaw, .pin, .unread, .rename]), section([.readAloud, .browser, .screen, .phone]), section([.tools, .more]),
                       section([.danger])]
         return (bySlot[.tiles] ?? []) + groups.compactMap { $0 }
     }
     #endif
+
+    /// [openclaw-from] OpenClaw chats: Side Chat (/btw) asks about this chat without interrupting it, and a side chat
+    /// opens the chat it came from. Nothing on Hermes accounts.
+    private func openClawRows() -> [UIMenuElement] {
+        guard let live, live.client.account.isOpenClaw, !isTaskChat, !(session is ChatRoomSurface) else { return [] }
+        var out: [UIMenuElement] = []
+        let side = UIAction(title: "Side Chat",
+                            image: UIImage(systemName: "bubble.left.and.text.bubble.right")) { [weak live] _ in
+            guard let live else { return }
+            let key = live.readSessionId ?? live.storedSessionId ?? live.runtimeSessionId ?? ""
+            guard !key.isEmpty else { return }
+            NotificationCenter.default.post(name: .hqOpenClawOpenSideChat, object: nil,
+                                            userInfo: ["sessionKey": key, "title": live.title])
+        }
+        side.accessibilityHint = "Ask without interrupting (/btw)"
+        side.accessibilityIdentifier = "chat.more.sideChat"
+        out.append(side)
+        if live.openClawParentId != nil, let screen, let app = host as? AppModel {
+            let title = live.openClawParentTitle ?? "Main chat"
+            let back = UIAction(title: "Open \(title)", image: UIImage(systemName: "arrow.turn.up.left")) { [weak live, weak screen, weak app] _ in
+                guard let live, let screen, let app else { return }
+                app.openOpenClawParent(of: live, replacing: screen)
+            }
+            back.accessibilityIdentifier = "chat.more.openParent"
+            out.append(back)
+        }
+        return out
+    }
+
+    /// Reuses /new's navigation and focus path; opening a menu never creates a session.
+    private func newChatRow() -> UIAction? {
+        guard !isTaskChat, !(session is ChatRoomSurface), let enabled = host?.newChatEnabled(for: session) else { return nil }
+        let row = UIAction(title: "New Chat", image: UIImage(systemName: "square.and.pencil"),
+                           attributes: enabled ? [] : .disabled) { [weak self] _ in
+            self?.startNewChat()
+        }
+        row.accessibilityIdentifier = "chat.more.newChat"
+        return row
+    }
+
+    func startNewChat() {
+        guard !isTaskChat, !(session is ChatRoomSurface), let screen, let host,
+              host.newChatEnabled(for: session) == true else { return }
+        _ = host.openNewChat(like: session, draft: "", replacing: screen)
+    }
 
     private func tiles(_ state: ChatMenuState) -> UIMenu {
         var tiles = ChatMenuModel.tiles(state)
@@ -266,19 +323,144 @@ final class ChatMenus: NSObject, ModelSwitchUI {
 
     // MARK: Model (spec 1x §4.6)
 
-    /// One row, the model and its thinking under "Model", that opens the panel the bubble opens. It used to be a
-    /// submenu with its own copy of the picker, thinking and Fast; owner 2026-11-01 ("Do the weak points"): one place
-    /// for them, and the ⋯ the way to it when the bar shows no bubble (the keys down, or the Desktop Look).
+    /// One row, the model and its thinking under "Model", that opens the panel the bubble opens.
+    /// [compact-composer] In Compact mode Model lives inside + instead, so ⋯ omits the duplicate row.
     private func modelRow() -> UIAction? {
-        guard let context, switcher != nil else { return nil }
+        guard !ComposerStyle.isCompact, let context, switcher != nil else { return nil }
         let node = ModelMenuModel.build(context.input())
-        let row = UIAction(title: node.title, subtitle: node.subtitle, image: UIImage(systemName: "cpu")) { [weak self] _ in
+        let row = UIAction(title: node.title, image: UIImage(systemName: "cpu")) { [weak self] _ in
             Haptics.play(.selection)
             // After the ⋯ has gone, so the bar grows into its two rows with nothing over it.
             DispatchQueue.main.async { self?.presentModelPanel() }
         }
+        if !node.subtitle.isEmpty { row.accessibilityHint = node.subtitle }
         row.accessibilityIdentifier = "chat.more.model"
         return row
+    }
+
+    /// [compact-composer] Summary shown on the Model card inside the Compact + sheet (and in the Mac + menu).
+    func composerModelCard() -> ComposerModelCard? {
+        context?.warmUp()
+        guard let screen, switcher != nil, let state = modelPanelState() else { return nil }
+        let current = context?.input().current
+        let providerSlug = current?.provider ?? live?.modelState.provider ?? ""
+        let modelId = current?.id ?? live?.modelState.model ?? ""
+        let thinking: String? = (!state.efforts.isEmpty && !state.effort.isEmpty && state.effort != "none")
+            ? ModelNames.effortLabel(state.effort) : nil
+        let usedFact = state.facts.first { $0.title == ModelPanelState.Fact.usedTitle }
+        let contextSummary: String? = usedFact.map { "\($0.value) context" }
+            ?? state.facts.first { $0.title == ModelPanelState.Fact.contextTitle }.map { "\($0.value) context" }
+        let weeklySummary = state.facts.first { $0.title == "Plan" }?.value
+        return ComposerModelCard(name: state.name, provider: state.provider,
+                                 providerSlug: providerSlug, modelId: modelId,
+                                 thinkingLabel: thinking,
+                                 fastOn: state.fastSupported && state.fastOn, yoloOn: state.yolo,
+                                 contextSummary: contextSummary, weeklySummary: weeklySummary,
+                                 headRaw: screen.session.head, profile: screen.session.profile, offline: state.offline,
+                                 favorites: ComposerModelCard.makeFavorites(from: state.favorites),
+                                 efforts: state.efforts, effort: state.effort)
+    }
+
+    /// [compact-composer] Summary and opener for "Chats with <Bot>" in a bot's own chat on iPhone/iPad (available even
+    /// when the optional top session strip is off).
+    private func botChatsEntry() -> (item: ComposerPlusMenu.BotChatsItem, open: () -> Void)? {
+        #if targetEnvironment(macCatalyst)
+        return nil
+        #else
+        guard !isTaskChat, let live, live.isBotChat,
+              !(session is ChatRoomSurface), let screen, let app = host as? AppModel else { return nil }
+        let profile = session.profile.isEmpty ? "default" : session.profile
+        let name = app.botStore?.bot(named: profile)?.name ?? session.title
+        let chats = SessionStrip.phoneChats(app: app, model: session)
+        let item = ComposerPlusMenu.BotChatsItem.summary(botName: name, chats: chats)
+        return (item, { [weak screen, weak app] in
+            guard let screen, let app else { return }
+            Haptics.play(.selection)
+            DispatchQueue.main.async { PhoneBotChats.present(from: screen, app: app) }
+        })
+        #endif
+    }
+
+    /// [compact-composer] Native glass menu attached to the iOS/iPad full-capsule chat header pill: 1-tap Favorite
+    /// Models (with provider logos) + All Models… (direct 2-tap catalog search), Chats with <Bot> (in bot chats),
+    /// Thinking & Controls…, and Bot/Chat Info.
+    func makeTitleMenu(infoTitle: String, onInfo: @escaping () -> Void) -> UIMenu {
+        UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+            guard let self else { completion([]); return }
+            let traits = self.screen?.traitCollection ?? .current
+            let botChats = self.botChatsEntry()
+            let items = ComposerPlusMenu.titleMenuItems(
+                card: self.composerModelCard(),
+                infoTitle: infoTitle,
+                botChats: botChats?.item,
+                traits: traits,
+                pick: { [weak self] model in self?.pickFavoriteModel(model) },
+                openAllModels: { [weak self] in
+                    Haptics.play(.selection)
+                    DispatchQueue.main.async { self?.presentModelSheet(query: nil) }
+                },
+                openBotChats: botChats?.open,
+                openModel: { [weak self] in
+                    Haptics.play(.selection)
+                    DispatchQueue.main.async { self?.presentModelPanel() }
+                },
+                openInfo: onInfo
+            )
+            completion(items)
+        }])
+    }
+
+    /// [compact-composer] Ensures the chat's model catalog is fresh when + opens so favorited models hydrate live.
+    func warmUpModels(onReady: @escaping @MainActor () -> Void) {
+        guard let context else { return }
+        context.warmUp()
+        guard !context.offline, context.cache.fresh(context.key) == nil else { return }
+        Task { @MainActor in
+            _ = try? await context.load()
+            onReady()
+        }
+    }
+
+    /// [compact-composer] One-click model switch from the + sheet's favorite pills or Mac + menu.
+    func pickFavoriteModel(_ model: ModelChoice) {
+        guard let switcher, let screen else { return }
+        Task { @MainActor [weak screen] in
+            _ = await switcher.switchModel(model)
+            screen?.composer.refreshModelChip()
+            screen?.refreshModelChrome()
+        }
+    }
+
+    /// [compact-composer] Sets this chat's thinking effort directly from the + sheet's Thinking slider.
+    func setEffort(_ level: String) async {
+        guard let switcher, let screen else { return }
+        #if DEBUG
+        Self.debugSampleEffort = level
+        #endif
+        _ = await switcher.setReasoning(level)
+        screen.composer.refreshModelChip()
+        screen.refreshModelChrome()
+    }
+
+    /// [compact-composer] Pushes the full Model controls sheet inside the + sheet's navigation container on iPhone.
+    func pushModelSheet(in navigation: ComposerContextNavigation) {
+        guard modelPanel == nil, let screen, let switcher, context != nil else { return }
+        if let context, !context.offline, context.cache.fresh(context.key) == nil {
+            Task { _ = try? await context.load() }
+        }
+        let actions = modelPanelActions(screen: screen, switcher: switcher, closed: { [weak self] _ in
+            self?.modelPanel = nil
+        })
+        guard let built = ModelPanelView.makeEmbeddedSheet(from: screen.composer.modelChip,
+                                                           face: (screen.session.head, screen.session.profile),
+                                                           actions: actions,
+                                                           onBack: { [weak navigation] in
+                                                               navigation?.popViewController(animated: true)
+                                                           }) else { return }
+        modelPanel = built.panel
+        navigation.pushViewController(built.sheet, animated: true)
+        AppLog.trace("chatui", "model panel pushed inside + sheet \(AppLog.tag(logScope))")
+        Task { _ = await ModelsDevCache.shared.load() }
     }
 
     // MARK: Model panel (owner 2026-10-31)
@@ -306,11 +488,20 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         let current = input.current
         let options = context.options
         let listed = ModelsDevCache.shared.stored()
-        return ModelPanelModel.build(input, contextMax: live?.menus.usage?.contextMax, contextUsed: live?.menus.usage?.contextUsed,
-                                     listedContext: listed?.contextWindow(provider: current.provider, model: current.id),
-                                     compressions: live?.menus.usage?.compressions,
-                                     price: ModelPricesModel.menuSubtitle(options, model: current.id, provider: current.provider, fallback: listed),
-                                     limit: UsageLimitsModel.menuSubtitle(options, provider: current.provider))
+        let isOpenClaw = live?.client.account.isOpenClaw == true
+        var built = ModelPanelModel.build(input, contextMax: live?.menus.usage?.contextMax, contextUsed: live?.menus.usage?.contextUsed,
+                                          listedContext: listed?.contextWindow(provider: current.provider, model: current.id),
+                                          compressions: live?.menus.usage?.compressions,
+                                          price: isOpenClaw ? nil : ModelPricesModel.menuSubtitle(options, model: current.id, provider: current.provider, fallback: listed),
+                                          limit: isOpenClaw ? nil : UsageLimitsModel.menuSubtitle(options, provider: current.provider))
+        if isOpenClaw {
+            built.fastSupported = false
+            built.fastOn = false
+            built.approvalMode = ""
+            built.yolo = false
+            built.showsSettings = false
+        }
+        return built
     }
 
     /// Opens the panel out of the composer's model bubble (the bubble, or ⋯ › Model). It takes the keyboard's place: the
@@ -378,6 +569,7 @@ final class ChatMenus: NSObject, ModelSwitchUI {
             pick: { [weak screen] model in
                 _ = await switcher.switchModel(model)
                 screen?.composer.refreshModelChip()
+                screen?.refreshModelChrome()
             },
             setEffort: { [weak screen] level in
                 #if DEBUG
@@ -385,10 +577,12 @@ final class ChatMenus: NSObject, ModelSwitchUI {
                 #endif
                 _ = await switcher.setReasoning(level)
                 screen?.composer.refreshModelChip()
+                screen?.refreshModelChrome()
             },
             setFast: { [weak screen] on in
                 _ = await switcher.setFast(on)
                 screen?.composer.refreshModelChip()
+                screen?.refreshModelChrome()
             },
             setApprovalMode: { [weak self] mode in
                 do { try await switcher.setApprovalMode(mode) } catch {
@@ -396,8 +590,11 @@ final class ChatMenus: NSObject, ModelSwitchUI {
                     self?.failure(title: "Couldn’t Change Approvals", reason: MenusError.text(error), retry: nil)
                 }
             },
-            setYolo: { [weak self] on in
-                do { try await switcher.setYolo(on) } catch {
+            setYolo: { [weak self, weak screen] on in
+                do {
+                    try await switcher.setYolo(on)
+                    screen?.refreshModelChrome()
+                } catch {
                     Haptics.play(.error)
                     self?.failure(title: on ? "Couldn’t Turn On YOLO" : "Couldn’t Turn Off YOLO", reason: MenusError.text(error), retry: nil)
                 }
@@ -408,7 +605,8 @@ final class ChatMenus: NSObject, ModelSwitchUI {
                 guard let context else { return }
                 let current = context.current()
                 guard !current.id.isEmpty else { return }
-                context.prefs.toggleFavorite(provider: current.provider, model: current.id)
+                let provider = context.canonicalProvider(current.provider)
+                context.prefs.toggleFavorite(provider: provider, model: current.id)
             },
             allModels: { [weak context] in
                 #if DEBUG
@@ -425,16 +623,78 @@ final class ChatMenus: NSObject, ModelSwitchUI {
             reloadModels: { [weak context] in _ = try? await context?.load(refresh: true) },
             closed: closed,
             // The facts' Price and Plan open the ⋯'s pages; the face opens the bot's Bot Info.
-            openUsage: { [weak self] in self?.presentUsage() },
-            openPrices: { [weak self] in self?.presentPrices() },
-            openContextWindow: self.host?.contextWindow(for: screen.session, over: screen).map { open in
+            openUsage: { [weak self] in
+                guard self?.live?.client.account.isOpenClaw != true else { return }
+                self?.presentUsage()
+            },
+            openPrices: { [weak self] in
+                guard self?.live?.client.account.isOpenClaw != true else { return }
+                self?.presentPrices()
+            },
+            openContextWindow: live?.client.account.isOpenClaw == true ? nil : self.host?.contextWindow(for: screen.session, over: screen).map { open in
                 { [weak screen] in
                     screen?.stowKeys()
                     open()
                 }
             },
-            bot: Self.debugBot(self.host?.botInfo(for: screen.session, over: screen)))
+            bot: Self.debugBot(self.host?.botInfo(for: screen.session, over: screen)),
+            execApprovals: execApprovals)
     }
+
+    // MARK: Approvals on an OpenClaw gateway [openclaw-look]
+
+    /// The chat's gateway's exec-approval policy (the shield in the Mac's message box, the Approvals row of the model
+    /// selector and card); nil on a Hermes gateway.
+    var execApprovals: ChatExecApprovals? { live.flatMap { ChatExecApprovals.shared(for: $0.client) } }
+
+    private var execWatch: NSObjectProtocol?
+
+    isolated deinit {
+        if let execWatch { NotificationCenter.default.removeObserver(execWatch) }
+    }
+
+    /// The shield in the Mac's message box: it follows the gateway's policy and the chat's waiting approvals.
+    private func installApprovalsShield() {
+        guard DeviceWord.isMac, execWatch == nil, let store = execApprovals, let screen else { return }
+        screen.composer.onApprovals = { [weak self] in self?.presentExecApprovals() }
+        execWatch = NotificationCenter.default.addObserver(forName: ChatExecApprovals.didChange, object: store, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncApprovalsShield() }
+        }
+        syncApprovalsShield()
+        Task { @MainActor in await store.load() }
+    }
+
+    /// The policy was read or saved, or the chat's open approvals changed: the shield's symbol, colour and words.
+    func syncApprovalsShield() {
+        guard DeviceWord.isMac, let screen, let store = execApprovals else { return }
+        let waiting = screen.promptsUI?.prompts.approvals.contains { !$0.leaving } ?? false
+        let shield = store.shield
+        let words = waiting ? "An approval is waiting" : (store.error ?? store.summary)
+        screen.composer.approvalsShield = .init(symbol: shield.symbol, warning: shield.warning, waiting: waiting, words: words)
+    }
+
+    /// The shield: the Mac's model selector opens with the Approvals row's choices out. (The iPhone has no shield; its
+    /// model card carries the row.)
+    func presentExecApprovals() {
+        guard execApprovals != nil else { return }
+        #if targetEnvironment(macCatalyst)
+        presentMacModelPicker(query: nil)
+        // Once the pop-over has come up: a menu asked of a button that is not in a window yet does not open. It is
+        // asked again every 0.1 s for up to 1.5 s, so a slow first layout still opens it.
+        openExecApprovalsWhenShown(tries: 15)
+        #else
+        presentModelPanel()
+        #endif
+    }
+
+    #if targetEnvironment(macCatalyst)
+    private func openExecApprovalsWhenShown(tries: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self, let models = self.macModels else { return }
+            if !models.openExecApprovals(), tries > 1 { self.openExecApprovalsWhenShown(tries: tries - 1) }
+        }
+    }
+    #endif
 
     /// [Mac model selector] Screenshots of a long bot name (`-HQDebugModelPanelBotName <name>`); otherwise as given.
     private static func debugBot(_ bot: (name: String, open: () -> Void)?) -> (name: String, open: () -> Void)? {
@@ -469,19 +729,22 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "HQDebugModelAnchorOld") { atEnd = false }   // the 1081 placing, for a before picture
         #endif
-        let anchor = onChip ? chip : atEnd ? circle : Self.composerAnchor(screen)
+        let plus = ComposerStyle.isCompact ? screen.composer.plusAnchor : nil
+        let anchor = onChip ? chip : (plus ?? (atEnd ? circle : Self.composerAnchor(screen)))
         let bot = host?.botInfo(for: screen.session, over: screen)
         let actions = modelPanelActions(screen: screen, switcher: switcher, closed: { _ in })
         let picker = MacModelsPanel(anchor: anchor, clearOf: screen.composer, context: context, query: query, bot: bot?.name,
                                     selector: .init(actions: actions, head: (screen.session.head, screen.session.profile), chip: onChip ? chip : nil),
                                     onPick: { _ in }, onCancel: { [weak screen] in screen?.focusComposer() })
-        if let top = MenusSheet.top(screen), MacPickPanel.present(picker.panel, from: top) { macPicker = picker.panel }
+        if let top = MenusSheet.top(screen), MacPickPanel.present(picker.panel, from: top) { macPicker = picker.panel; macModels = picker }
         AppLog.trace("chatui", "model selector opened \(AppLog.tag(logScope))")
         // A context window models.dev lists shows on the next open once its copy is fetched (a day old at most).
         Task { _ = await ModelsDevCache.shared.load() }
     }
 
     private weak var macPicker: MacPickPanel?
+    /// [openclaw-look] The selector's own object, for the shield (it opens the foot's Approvals choices).
+    private weak var macModels: MacModelsPanel?
     #endif
 
     /// [Mac model selector] Chat › Choose Model… can open the selector: a live chat whose model can be switched.
@@ -523,21 +786,26 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         guard live != nil, let context else { return [] }
         let options = context.options
         let current = context.current()
-        func row(_ id: String, _ title: String, _ subtitle: String?, _ symbol: String, needsGateway: Bool,
+        func row(_ id: String, _ title: String, _ hint: String?, _ symbol: String, needsGateway: Bool,
                  _ open: @escaping (ChatMenus) -> Void) -> UIAction {
             let off = needsGateway && offline
-            let action = UIAction(title: title, subtitle: off ? "Offline" : subtitle, image: UIImage(systemName: symbol),
+            let action = UIAction(title: title, image: UIImage(systemName: symbol),
                                   attributes: off ? .disabled : []) { [weak self] _ in
                 Haptics.play(.selection)
                 if let self { open(self) }
             }
+            if let note = off ? "Offline" : hint { action.accessibilityHint = note }
             action.accessibilityIdentifier = "chat.more.\(id)"
             return action
         }
         let count = PromptLibrary.shared.prompts.count
+        let prompts = row("prompts", "Prompts", count == 0 ? nil : count == 1 ? "1 saved" : "\(count) saved", "text.book.closed",
+                          needsGateway: false) { $0.presentPrompts() }
+        // [compact-composer] In Compact mode, Usage & Limits and Model Prices live inside + › Model's stat tiles.
+        // Stock OpenClaw gateways do not expose Hermes plan usage or model price catalogs.
+        if ComposerStyle.isCompact || live?.client.account.isOpenClaw == true { return [prompts] }
         return [
-            row("prompts", "Prompts", count == 0 ? nil : count == 1 ? "1 saved" : "\(count) saved", "text.book.closed",
-                needsGateway: false) { $0.presentPrompts() },
+            prompts,
             row("usage", "Usage & Limits", UsageLimitsModel.menuSubtitle(options, provider: current.provider),
                 "gauge.with.dots.needle.33percent", needsGateway: true) { $0.presentUsage() },
             row("prices", "Model Prices", ModelPricesModel.menuSubtitle(options, model: current.id, provider: current.provider,
@@ -553,8 +821,8 @@ final class ChatMenus: NSObject, ModelSwitchUI {
     /// and Prices in a live chat with a model list, with the gateway.
     func canOpen(_ row: ToolRow) -> Bool {
         if row == .prompts { return screen != nil }
-        guard live != nil, context != nil else { return false }
-        return row == .prompts || !offline
+        guard let live, context != nil, !live.client.account.isOpenClaw else { return false }
+        return !offline
     }
 
     func open(_ row: ToolRow) {
@@ -795,17 +1063,23 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         guard let context, let switcher, let screen else { return }
         screen.stowKeys()
         let bot = host?.botInfo(for: screen.session, over: screen)?.name   // [model-scope] for "Change <Bot>'s default…"
-        PanePopover.hangNext(on: screen.composer.modelChip, arrow: .down, from: screen)   // [ipad-polish] off the model's name in two panes
-        let sheet = ModelSheetViewController.make(context: context, query: query, bot: bot) { model in
-            Task { await switcher.switchModel(model) }
+        let anchor: UIView = ComposerStyle.isCompact ? (screen.composer.plusAnchor ?? screen.composer) : screen.composer.modelChip
+        PanePopover.hangNext(on: anchor, arrow: .down, from: screen)   // [ipad-polish] off + (Compact) or model pill (Classic)
+        let sheet = ModelSheetViewController.make(context: context, query: query, bot: bot) { [weak screen] model in
+            Task { @MainActor in
+                _ = await switcher.switchModel(model)
+                screen?.composer.refreshModelChip()
+                screen?.refreshModelChrome()
+            }
         }
         MenusSheet.top(screen)?.present(sheet, animated: true)
         #endif
     }
 
     #if targetEnvironment(macCatalyst)
-    /// What the Mac's composer pop-overs hang off: the ☰ when it shows, else the composer's own box.
+    /// What the Mac's composer pop-overs hang off: + in Compact mode, ☰ in Classic mode, else the composer box.
     static func composerAnchor(_ screen: ChatViewController) -> UIView {
+        if ComposerStyle.isCompact, let plus = screen.composer.plusAnchor, !plus.isHidden, plus.window != nil { return plus }
         let button = screen.composer.commandsButton
         return button.isHidden || button.window == nil ? screen.composer : button
     }
@@ -852,7 +1126,8 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         if let host = MenusSheet.top(screen) { _ = MacPickPanel.present(panel.panel, from: host) }
         #else
         // This profile's list paints at once when one was read before (then the fresh answer replaces it).
-        PanePopover.hangNext(on: screen.composer.commandsButton, arrow: .down, from: screen)   // [ipad-polish] off ☰ in two panes
+        let anchor: UIView = ComposerStyle.isCompact ? (screen.composer.plusAnchor ?? screen.composer) : screen.composer.commandsButton
+        PanePopover.hangNext(on: anchor, arrow: .down, from: screen)   // [ipad-polish] off + (Compact) or ☰ (Classic)
         let sheet = CommandsSheetViewController.make(cached: live.latestCommandsCatalog, isBotChat: live.isBotChat,
                                                      favorites: CommandFavorites(accountId: live.account.id), loader: loader, onPick: onPick)
         MenusSheet.top(screen)?.present(sheet, animated: true)
@@ -881,7 +1156,9 @@ final class ChatMenus: NSObject, ModelSwitchUI {
         ctx.running = session.isRunning
         ctx.offline = offline
         if you {
-            ctx.canEdit = actions?.canRewind(messageId) ?? false
+            // [cards] A card's answer has no Edit or Rewind to Here: rerun, it would answer the card again (a second Pay).
+            let cardAnswer = CardWire.isAnswer(ChatTranscript.messageText(message))
+            ctx.canEdit = !cardAnswer && (actions?.canRewind(messageId) ?? false)
             ctx.canRewind = ctx.canEdit
             ctx.undelivered = actions != nil && message.error != nil && !message.isPending
         } else {
@@ -911,7 +1188,7 @@ final class ChatMenus: NSObject, ModelSwitchUI {
                                                 children: tiles.map { item($0, tile: true) })]
         children += rows.map { item($0) }
         // Reply (Swipe to Reply's menu twin, and the Mac's way in): first under the tiles.
-        if !you, delivery == nil, message.role == .assistant, let screen, screen.chatCellCanReply(rowId: rowId) {
+        if delivery == nil, let screen, screen.chatCellCanReply(rowId: rowId) {
             let reply = UIAction(title: "Reply", image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in
                 self?.beginReply(messageId)
             }
@@ -1032,12 +1309,14 @@ final class ChatMenus: NSObject, ModelSwitchUI {
 
     /// What Copy, Share and Select Text take from a message: its Markdown; for your voice memo, the words said and
     /// anything typed with it, never the `MEDIA:` directive and the gateway's file path (M1's Copy, ChatRow.swift).
-    /// A reply's hidden thinking (`<think>…</think>` written into its words) is never copied or shared.
+    /// A reply's hidden thinking (`<think>…</think>` written into its words) is never copied or shared. [cards] Your
+    /// answer to a card is what its bubble says ("Pay $140.39"), never its wire text.
     static func copyText(_ message: ChatMessage) -> String {
         let markdown = ChatTranscript.messageText(message)
         if message.role == .assistant { return ReasoningTags.strip(markdown) }
-        guard message.role == .user, let memo = VoiceMemo.parse(markdown) else { return markdown }
-        return memo.copyText
+        guard message.role == .user else { return markdown }
+        if let memo = VoiceMemo.parse(markdown) { return memo.copyText }
+        return RosterPreview.cardBubbleWords(markdown) ?? markdown
     }
 
     func shareMessage(_ markdown: String, from source: UIView?) {
@@ -1093,6 +1372,7 @@ extension ChatViewController {
     /// A folded row held (UX study 2026-10-19): a delivery or a finished subagent / background task offers Copy, Read
     /// Aloud and Share of its words; a tool row of one step, Copy Command and Copy Output. The row stays folded.
     func chatCellRowMenu(rowId: String, source: UIView) -> UIMenu? {
+        if let key = ThreadRows.key(inRowId: rowId) { return failedThreadMenu(key: key) }
         guard let row = activityRow(id: rowId) else { return nil }
         func copy(_ title: String, _ text: String, id: String) -> UIAction {
             let action = UIAction(title: title, image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
@@ -1141,12 +1421,13 @@ extension ChatViewController {
         menus?.removeReaction(messageId: String(rowId.prefix { $0 != "|" }))
     }
 
-    /// Swipe to Reply: a member's message in a group room (its own thread reply), else a reply in a chat you can send in.
+    /// Swipe to Reply: a member's message in a group room (its own thread reply), else either author in a live chat.
     func chatCellCanReply(rowId: String) -> Bool {
         if roomChrome != nil { return true }
         guard menus != nil, session is LiveChatSession else { return false }
         let messageId = String(rowId.prefix { $0 != "|" })
-        return session.messages.last { $0.id == messageId }?.role == .assistant
+        guard let message = session.messages.last(where: { $0.id == messageId }) else { return false }
+        return ChatMenus.replyQuote(message: message) != nil
     }
 
     func chatCellReply(rowId: String) {

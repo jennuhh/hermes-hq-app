@@ -1,8 +1,8 @@
 # Hermes Agent Upstream Parity Ledger
 
-Baseline: `v0.23.6`
+Baseline: `v1.0.0`
 Upstream: `https://github.com/NousResearch/hermes-agent`
-Last Audited: `2026-12-02`
+Last Audited: `2026-12-08`
 
 This document tracks Hermes HQ (iOS, macOS / Mac Catalyst, and Windows) parity against `NousResearch/hermes-agent`. It is maintained together with `scripts/hermes-upstream-audit.py` and the daily T3 release-watcher task.
 
@@ -13,10 +13,10 @@ This document tracks Hermes HQ (iOS, macOS / Mac Catalyst, and Windows) parity a
 python3 scripts/hermes-upstream-audit.py --fetch --check-latest
 
 # Audit a specific version window against Swift and Windows sources
-python3 scripts/hermes-upstream-audit.py --from v0.23.5 --to v0.23.6
+python3 scripts/hermes-upstream-audit.py --from v0.23.6 --to v1.0.0
 ```
 
-## Implemented Parity (`v0.23.0` – `v0.23.6`)
+## Implemented Parity (`v0.23.0` – `v1.0.0`)
 
 | Feature | Upstream Release | Protocol / Route / Event | Swift (iOS & Mac) | Windows (`Hermes.Core` + `HermesHQ.Windows`) |
 | --- | --- | --- | --- | --- |
@@ -40,9 +40,28 @@ python3 scripts/hermes-upstream-audit.py --from v0.23.5 --to v0.23.6
 | Scoped `notification.clear` claim ownership & `detail` payload | `v0.23.6` | `notification.show` (`detail`), `notification.clear` (`scope: session\|account\|null`) | `HermesKit/Chat/NotificationClaims.swift`, `App/AppModel.swift`, `App/Notifications/{AppModel+Notifications,NotificationHub}.swift` | `windows/src/Hermes.Core/Notifications/NotificationClaims.cs`, `windows/src/HermesHQ.Windows/Features/Notifications/NotificationsFeature.cs` |
 | Pending admissions hidden-item filtering & metadata | `v0.23.6` | `CanonicalPendingAdmission.{display_kind,automation,client}` | `HermesKit/Chat/{PendingAdmissions,LiveChatSession}.swift` | `windows/src/Hermes.Core/Composer/{PendingAdmissions,ComposerQueue}.cs` |
 | Offline value-prompt retention vs cancel dismissal, sudo copy, EnvKeys cleanup & `default_platforms` | `v0.23.6` | `sudo` / `secret` / `vault.*` offline behavior & copy, `PluginToolsetRow.default_platforms`, pruned `BRV_API_KEY` / `retaindb` | `HermesKit/Chat/ServerRequests.swift`, `App/Questions/PromptSheets.swift`, `HermesKit/Settings/EnvKeys.swift`, `HermesKit/Contracts+capabilities.swift` | `windows/src/Hermes.Core/Questions/{QuestionCenter,PromptLogic}.cs`, `windows/src/Hermes.Core/Settings/EnvKeys.cs`, `windows/src/Hermes.Core/Capabilities/CapabilityModels.cs` |
+| Removed MCP catalog graceful fallback (`410 Gone` / empty `entries`) | `v1.0.0` | `GET /api/mcp/catalog`, `POST /api/mcp/catalog/install` (`410`), `mcp.catalog` | `HermesKit/Store/McpCatalog.swift` | `windows/src/Hermes.Core/Capabilities/{McpCatalog,CapabilitiesApi}.cs` |
+| Stop-hold queue & explicit queue resume | `v1.0.0` | `session.interrupt` (`hold_queue`), `prompt.resume_queue`, `CanonicalSnapshot.queue_held` | `HermesKit/Net/AuthorityWire.swift`, `HermesKit/Chat/LiveChatSession.swift`, `HermesKit/Contracts+composer.swift` | `windows/src/Hermes.Core/Net/AuthorityWire.cs`, `windows/src/Hermes.Core/Chat/ChatSession.cs`, `windows/src/Hermes.Core/Composer/{ComposerQueue,ChatComposer}.cs` |
+| Single-RTT WebSocket reconnect (`client.hello` + `-32601` fallback) & `skin_etag` | `v1.0.0` | `client.hello`, `gateway.ready.{resumed_handshake,skin_etag}`, `SessionResumedResult.{per_session_replay,open_requests}` | `HermesKit/Net/{ClientHello,GatewayConnection}.swift` | `windows/src/Hermes.Core/Rpc/{ClientHello,RpcConnection}.cs` |
+| Structured `ErrorSurface`, `ErrorPayload.code` & `SubscriptionStateResult.paid_plan` | `v1.0.0` | `ErrorPayload.{code,error_surface}`, `ErrorSurface.{layer,code,retryable,resets_at,billing_url,org_id}`, `SubscriptionStateResult.paid_plan` (App Store gated) | `HermesKit/Chat/{ErrorSurface,Hydration}.swift`, `App/Settings/Config/VaultBillingPages.swift` | `windows/src/Hermes.Core/Chat/ErrorSurface.cs`, `windows/src/Hermes.Core/Notifications/LocalAlerts.cs` |
+| Atomic MCP tool filters, `mcp.servers.test` `refresh`, tool annotations/schema size & path-safe OAuth | `v1.0.0` | `PUT /api/mcp/servers/{name}/tools`, `mcp.servers.test {refresh}`, `McpProbeTool.{schema_chars,annotations}`, `McpServerSummary.description`, `POST /api/mcp/servers/{name:path}/auth`, `GET`/`DELETE /api/mcp/oauth/flows/{flow_id}?profile=` | `HermesKit/Contracts+{capabilities,settings}.swift`, `HermesKit/Store/{CapabilitiesStore,CapabilitiesStore+More}.swift` | `windows/src/Hermes.Core/Capabilities/{CapabilityModels,CapabilitiesApi}.cs` |
+| Structured backend update control (active work, cancel, force/escalate) | `v1.0.0` | `GET /api/hermes/update/active-work`, `POST /api/hermes/update` (`force`, `escalate`, `action_id`), `POST /api/hermes/update/cancel`, `GET /api/actions/hermes-update/status` (`waiting_for_idle`, `can_cancel`, `cancelling`, `cancelled`, `wait_remaining_s`, `active_work`) | `HermesKit/Pages/More/{GatewayActions,HermesUpdateFlow}.swift`, `App/Pages/More/CommandCenter/HermesUpdate.swift` | `windows/src/Hermes.Core/Insights/{GatewayActions,HermesUpdateFlow,HermesUpdate}.cs` |
+| Delta `sessions.changed` / `projects.changed`, cursor-paged `projects.tree` / `projects.project_sessions`, `project_id` & `project_membership` | `v1.0.0` | `sessions.changed` (`changes`, `broadcast_id`), `projects.changed` (`profile_seqs`, `broadcast_id`), `projects.tree` (`per_project_limit`, `pinned_ids`, gated on `project_sessions_paging`), `projects.project_sessions`, `session.create` (`project_id`), `PATCH /api/sessions/{id}` (`project_membership`) | `HermesKit/Store/{SessionProjectSync,SessionStore,SessionStore+Actions}.swift`, `HermesKit/Model/RosterSessions.swift`, `HermesKit/Net/LiveGatewayClient.swift` | `windows/src/Hermes.Core/Sessions/{SessionProjectSync,SessionModel,SidebarRows,SessionStore}.cs`, `windows/src/Hermes.Core/Bots/Gateway.cs` |
+| Model `context_window` / `reasoning_efforts` & custom endpoint `context_length: null` clear | `v1.0.0` | `ModelCapabilities.{context_window,reasoning_efforts,ultrafast}`, `POST /api/providers/custom-endpoints` (`context_length: null`) | `HermesKit/Chat/{ModelCatalog,ModelMenuModel}.swift`, `HermesKit/Settings/{CustomProviders,GatewaySettingsAPI}.swift` | `windows/src/Hermes.Core/Composer/{ModelCatalog,ChatComposer.Models}.cs`, `windows/src/Hermes.Core/Settings/ConfigIssues.cs` |
+| Plugin update & compatibility check (`plugins.manage action="check"`) | `v1.0.0` | `plugins.manage {action: "check"}` → `check_results: [PluginCheckRow]` | `HermesKit/Contracts+capabilities.swift`, `HermesKit/Store/CapabilitiesStore+More.swift` | `windows/src/Hermes.Core/Capabilities/{CapabilityModels,CapabilitiesApi}.cs` |
+| Hosted group roster editing & in-place local vault editing | `v1.0.0` | `groups.members.update`, `vault.update` | `HermesKit/Groups/HostedRooms.swift`, `HermesKit/Settings/GatewaySettingsAPI.swift` | `windows/src/Hermes.Core/Groups/HostedRoomsApi.cs`, `windows/src/Hermes.Core/Settings/VaultApi.cs` |
+| Startup `config.yaml` validation issues | `v1.0.0` | `GET /api/config/issues?profile=` | `HermesKit/Settings/{ConfigIssues,GatewaySettingsAPI}.swift` | `windows/src/Hermes.Core/Settings/ConfigIssues.cs` |
+| Live subagent tasks, branched-chat fork marker, untruncated message fetch & `before_cursor` | `v1.0.0` | `SubagentRosterEntry.tasks`, `SessionHistoryResult.fork_after_row_id`, `GET /api/sessions/{id}/messages/{message_id}`, `before_cursor` / `next_cursor` | `HermesKit/Activity/WorkingLedgerWatch.swift`, `HermesKit/Chat/HistoryAPI.swift` | `windows/src/Hermes.Core/Activity/WorkingLedgerWatch.cs`, `windows/src/Hermes.Core/HermesClient.cs` |
+| Session worktrees, File Browser rename/stat & downloadable profile export archives | `v1.0.0` | `session.worktrees`, `POST /api/fs/rename`, `GET /api/fs/stat`, `GET /api/status` (`fs_rename`, `fs_rename_pending`), `POST /api/profiles/{name}/export/download` | `HermesKit/Chat/{SessionWorktrees,ChatWorkspace}.swift` | `windows/src/Hermes.Core/Workspace/{SessionWorktrees,ChatWorkspace}.cs` |
+| GitHub PR & Linear link previews, bulk `session.prune`, Cron blueprint `prefill` & `409` pause handling | `v1.0.0` | `GET /api/git/github-pr`, `GET /api/linear/issue`, `session.prune` (`ids`, `empty`, `skipped_ids`), `GET /api/cron/blueprints` (`prefill`), `POST /api/cron/jobs/{id}/pause` (`409`) | `HermesKit/Chat/LinkPreviewsAndPrune.swift`, `HermesKit/Pages/{JobBlueprints,JobRuns,JobsStore}.swift` | `windows/src/Hermes.Core/Workspace/LinkPreviewsAndPrune.cs`, `windows/src/Hermes.Core/Jobs/{JobBlueprints,JobsApi}.cs` |
+| Gateway-backed Hermes Cloud machines & agent token bridge | `v1.0.0` | `GET /api/cloud/machines`, `POST /api/cloud/machines/refresh`, `GET /api/cloud/agents`, `POST /api/cloud/agents/{id}/{start,connect,token}` | `HermesKit/Gateways/GatewayCloudAPI.swift` | `windows/src/Hermes.Core/Cloud/GatewayCloudApi.cs` |
+| Windows opt-in `device.*` local shell execution bridge | `v1.0.0` | `ClientCapabilitiesParams.device` (`UserDeviceDescriptor` / `UserDeviceOff`), `device.{authorize,exec,cancel,release}` | Out of scope on iOS & sandboxed Mac Catalyst (never advertises `device`) | `windows/src/Hermes.Core/Device/DeviceBridge.cs`, `windows/src/Hermes.Core/Rpc/RpcConnection.cs`, `windows/src/Hermes.Core/Questions/QuestionCenter.cs`, `windows/src/Hermes.Core/HermesClient.cs` |
 
 ## Intentionally Out of Scope (Desktop / Electron / Local-Only)
 
-- Electron local daemon/bootstrap lifecycle (`desktop.*`, `free_tier.challenge` hidden Chromium auth window, local Python/uv installer).
-- Local-machine-only filesystem / peer invite orchestration (`groups.peer.invite` / `groups.peer.register` / `groups.peer.revoke` — read-only display of peer members is already supported).
+- Electron local daemon/bootstrap lifecycle (`desktop.*`, `free_tier.challenge` hidden Chromium auth window, local Python/uv installer, Electron Portal Shell visual redesign).
+- Local-machine-only peer invite orchestration (`groups.peer.invite` / `groups.peer.register` / `groups.peer.revoke` — read-only display of peer members is already supported).
 - Webapp embedded-frame preview routes (`preview.read` / `preview.act` — declined via `4404` when `declines_not_shown` is supported).
+- Desktop-only telemetry and first-run onboarding (`shared_metrics.desktop_connections`, `SharedMetricsDesktopActionDay.via="state"`, `onboarding.state`, `onboarding.set_run`).
+- Internal CLI/subagent lineage flag (`CanonicalSubmitParams.hermes_launched`).
+- `device.*` local shell execution bridge on iOS and sandboxed Mac Catalyst (implemented on Windows only; iOS and Mac Catalyst never advertise `device`).

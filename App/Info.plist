@@ -8,7 +8,10 @@
 	<true/>
 	<key>CADisableMinimumFrameDurationOnPhone</key><true/>
 	<key>CFBundleDevelopmentRegion</key><string>en</string>
-	<key>CFBundleDisplayName</key><string>$(HQ_DISPLAY_NAME)</string>
+	<!-- [rename] The plain name matches the Mac bundle file name (project.yml HQ_BUNDLE_DISPLAY_NAME); en.lproj/InfoPlist.strings
+	     gives the shown one, which the Finder, Dock and Spotlight read only while the two match. -->
+	<key>CFBundleDisplayName</key><string>$(HQ_BUNDLE_DISPLAY_NAME)</string>
+	<key>LSHasLocalizedDisplayName</key><true/>
 	<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
@@ -47,10 +50,11 @@
 	<key>LSRequiresIPhoneOS</key><true/>
 	<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
 	<key>NSFaceIDUsageDescription</key><string>$(HQ_DISPLAY_NAME) uses Face ID to unlock the Terminal before it opens a shell on your computer.</string>
-	<key>NSCameraUsageDescription</key><string>$(HQ_DISPLAY_NAME) uses the camera to take a photo you attach to a chat.</string>
+	<key>NSCameraUsageDescription</key><string>$(HQ_DISPLAY_NAME) uses the camera to take photos for chats and scan gateway setup QR codes.</string>
 	<key>NSPhotoLibraryUsageDescription</key><string>$(HQ_DISPLAY_NAME) opens your photos so you can attach them to a chat or use one as a bot’s picture, and finds photos for a bot if you switch that on in Settings › Device Access.</string>
 	<key>NSMicrophoneUsageDescription</key><string>$(HQ_DISPLAY_NAME) uses the microphone for voice memos, dictation and voice conversations you start.</string>
-	<key>NSLocalNetworkUsageDescription</key><string>$(HQ_DISPLAY_NAME) connects to the Hermes gateway on your local network or Tailscale.</string>
+	<key>NSLocalNetworkUsageDescription</key><string>$(HQ_DISPLAY_NAME) discovers and connects to Hermes and OpenClaw gateways on your local network or Tailscale.</string>
+	<key>NSBonjourServices</key><array><string>_openclaw-gw._tcp</string></array>
 	<!-- [device-access] Settings › Device Access › Contacts: a bot looks one person up, with only the details shared. -->
 	<key>NSContactsUsageDescription</key><string>$(HQ_DISPLAY_NAME) looks someone up in your contacts when a bot asks, with only the details you share in Settings › Device Access.</string>
 	<!-- [device-access] Every other kind (hermes-hq-push 0.9.21): only what is switched on in Settings › Device Access. -->
@@ -92,5 +96,13 @@
 	<!-- [m9/ipad] iPad: all four, as Split View and Stage Manager need (docs/spec/3x-ipad.md D13). -->
 	<key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
 	<key>UIViewControllerBasedStatusBarAppearance</key><true/>
+	<!-- [portal] The redesigned Hermes Agent desktop app's faces, its own files: Mona Sans for Portal's text (HQFont.portalSans), Oswald for its display titles (HQFont.portalDisplay) and JetBrains Mono for its code and keys (HQFont.monoBase). Their licences are listed in Open-Source Licenses (Resources/Licenses/extra.json). -->
+	<key>UIAppFonts</key>
+	<array>
+		<string>MonaSans.ttf</string>
+		<string>Oswald.ttf</string>
+		<string>JetBrainsMono-Regular.woff2</string>
+		<string>JetBrainsMono-Bold.woff2</string>
+	</array>
 </dict>
 </plist>

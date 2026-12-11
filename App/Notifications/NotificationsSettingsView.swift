@@ -221,13 +221,15 @@ final class NotificationsSettingsController: UIHostingController<HQScaledRoot<No
 struct NotificationsSettingsView: View {
     @Bindable var model: NotificationsSettingsModel
 
-    /// Enable Notifications: live, or (system notifications off) held with a line saying it isn't in effect.
+    /// Enable Notifications: live, or (system notifications off) held under the card explaining why.
     private var enabledSwitch: some View {
-        SwitchRow(title: "Enable Notifications",
-                  subtitle: model.denied ? "Not in effect until notifications are allowed in \(DeviceWord.settingsApp)." : nil,
+        let deniedHint = "Not in effect until notifications are allowed in \(DeviceWord.settingsApp)."
+        return SwitchRow(title: "Enable Notifications",
                   isOn: Binding(get: { model.prefs.enabled }, set: { model.setEnabled($0) }),
                   disabled: model.denied)
             .opacity(model.denied && !DeviceWord.isMac ? 0.6 : 1)   // [mac] Stress test 2026-10-28 #51 (round 6): the Mac switch row dims itself (MacSwitchLabel)
+            .accessibilityHint(model.denied ? deniedHint : "")
+            .help(model.denied ? deniedHint : "")
             .accessibilityIdentifier("notifications.enabled")
     }
 
@@ -258,13 +260,20 @@ struct NotificationsSettingsView: View {
                 }
             }
 
+            if !model.denied {
+                Section {
+                    enabledSwitch
+                } footer: { HQSectionFooter {
+                    Text(model.outsideShown ? "Off silences everything below, including Outside Chats." : "Off silences every notification below.")
+                } }
+            }
+
             Section {
-                if !model.denied { enabledSwitch }
                 ForEach(NotificationPrefs.shown, id: \.self) { kind in
                     Toggle(isOn: Binding(get: { model.prefs.enabled && model.prefs.kinds[kind] != false }, set: { model.setKind(kind, $0) })) {
                         VStack(alignment: .leading, spacing: dp(2)) {
                             Text(NotificationPrefs.label(kind))
-                            Text(NotificationPrefs.detail(kind)).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                            Text(NotificationPrefs.detail(kind)).font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .hqRowPadding(4)   // [mac] Stress test 2026-10-28 round 9: the list's one room on the Mac
@@ -272,22 +281,22 @@ struct NotificationsSettingsView: View {
                     .disabled(!model.prefs.enabled || model.denied)
                     .accessibilityIdentifier("notifications.kind.\(kind)")
                 }
-            } footer: { HQSectionFooter {
-                // Stress test 2026-10-28 #82 (both): with the system's switch off these switches did nothing yet all drew
-                // on and live; they are dimmed and the footer says why.
+            } footer: {
                 if model.denied {
-                    Text("Not in effect while notifications are off in \(DeviceWord.settingsApp).")
-                } else {
-                    Text(model.outsideShown ? "Off silences everything above, and Outside Chats below." : "Off silences everything above.")
+                    HQSectionFooter {
+                        // Stress test 2026-10-28 #82 (both): with the system's switch off these switches did nothing yet all drew
+                        // on and live; they are dimmed and the footer says why.
+                        Text("Not in effect while notifications are off in \(DeviceWord.settingsApp).")
+                    }
                 }
-            } }
+            }
 
             if model.outsideShown {
                 Section {
                     Toggle(isOn: Binding(get: { model.prefs.enabled && model.prefs.kinds["outside"] != false }, set: { model.setKind("outside", $0) })) {
                         VStack(alignment: .leading, spacing: dp(2)) {
                             Text("Outside Chats")
-                            Text("Replies and approvals in Telegram, Discord and other apps.").font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2)
+                            Text("Replies and approvals in Telegram, Discord and other apps.").font(Font.hqDetail).foregroundStyle(Color.hqDetail)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .hqRowPadding(4)   // [mac] Stress test 2026-10-28 round 9: the list's one room on the Mac
@@ -295,7 +304,7 @@ struct NotificationsSettingsView: View {
                     .disabled(!model.prefs.enabled || model.denied)   // #82
                     .accessibilityIdentifier("notifications.outside")
                 } footer: { HQSectionFooter {
-                    Text("Off, these chats still show in Sessions without alerting. Approve or deny them in their own app. Needs the latest Hermes HQ add-on on your gateway.")
+                    Text("Off, these chats still show in Sessions without alerting. Approve or deny them in their own app. Needs the latest HQ add-on on your gateway.")
                 } }
             }
 
@@ -342,9 +351,12 @@ struct NotificationsSettingsView: View {
                     .accessibilityIdentifier("notifications.ask-bot")
                 }
                 if model.canChooseRestart {
-                    // [manual-restart] Who restarts Hermes after an add-on goes in (a Hermes that needs sudo for it).
-                    SwitchRow(title: AddOnUpdate.byHandToggle, subtitle: AddOnUpdate.byHandNote(model.mainBotName, on: model.restartsByHand),
+                    // [manual-restart] Uniform 1-line switch row; explanation sits in the section footer below.
+                    let note = AddOnUpdate.byHandNote(model.mainBotName, on: model.restartsByHand)
+                    SwitchRow(title: AddOnUpdate.byHandToggle,
                               isOn: Binding(get: { model.restartsByHand }, set: { model.setRestartsByHand($0) }))
+                        .accessibilityHint(note)
+                        .help(note)
                         .accessibilityIdentifier("notifications.restart-choice")
                 }
                 if model.canPush, model.opened + model.unopened > 0 {
@@ -359,6 +371,7 @@ struct NotificationsSettingsView: View {
             } footer: { HQSectionFooter {
                 VStack(alignment: .leading, spacing: dp(6)) {
                     Text(model.pushFooter)
+                    if model.canChooseRestart { Text(AddOnUpdate.byHandNote(model.mainBotName, on: model.restartsByHand)) }
                     if model.canPush, model.unopened > 0 { Text(SettingsWords.unopenedHint) }
                 }
             } }

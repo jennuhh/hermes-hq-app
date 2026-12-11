@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Hermes.Core.Capabilities;
 using Hermes.Core.Settings;
 using HermesHQ.Features.Capabilities;
+using HermesHQ.Features.Transcript;
 using HermesHQ.Services;
 using HermesHQ.Shell;
 using Microsoft.UI.Dispatching;
@@ -16,27 +17,61 @@ namespace HermesHQ.Features.Settings;
 /// [proactivity-beta] Settings › General › Proactivity (Beta) (App/Settings/ProactivityBetaPage.swift).
 /// [proactivity-settings] Mirrors the Apple page: one section per question a person asks.
 ///   1. Status card (bot picker, live status headline, master switch).
-///   2. Today (metrics strip, Check In Now, Open Proactivity Dashboard).
-///   3. When It Checks In (Pace, Morning, Midday, Daytime Looks, Quiet Hours, quiet-hours clash checks).
-///   4. How It Reaches You (How It Speaks Up, Where It Tells You, Extra Messages).
-///   5. What It Watches (What It May Read, Watch For & Leave Alone, read-only promise).
+///   2. Today (metrics strip, Check In Now, Open Items & History).
+///   3. When It Checks In (Speak Up + Pause Until Tomorrow, Pace, Morning, Midday, Night-Before, Daytime Heads-Ups,
+///      Active Days, Quiet Hours).
+///   4. How It Reaches You (Where It Tells You, Extra Nudges a Day).
+///   5. What It Watches (What It May Read, Watch For & Leave Alone, read-only promise), then Advanced.
+/// [proactivity-080] Speak Up is one switch (How It Speaks Up is gone; Put Overdue Items First moved to Advanced),
+/// midday and the night-before heads-up are a switch and a time on their own rows, schedule trouble says which timer
+/// and offers Try Again, Check In Now offers Open Chat, and a plugin older than `ProactivityBeta.MinimumVersion` shows
+/// one Update Proactivity state.
 internal static class ProactivityBetaPane
 {
     /// The Settings row's glyph (Segoe Fluent "Brightness": a sun, as the Mac's sunrise).
-    public const string Glyph = "\uE706";
+    public const string Glyph = "";
 
-    private const string GOpenPage = "\uE7C4", GClock = "\uE823", GCalendar = "\uE787", GLooks = "\uE890",
-        GQuiet = "\uE708", GMessage = "\uE8BD", GTrack = "\uE9D5", GShield = "\uE83D", GWarn = "\uE7BA",
-        GPace = "\uE945", GBolt = "\uE945", GSearch = "\uE721", GSliders = "\uE9E9", GPause = "\uE769",
-        GApps = "\uE71D", GPeople = "\uE716", GCheck = "\uE73E";
+    private const string GOpenPage = "", GClock = "", GCalendar = "", GLooks = "",
+        GQuiet = "", GMessage = "", GTrack = "", GShield = "", GWarn = "",
+        GPace = "", GBolt = "", GSearch = "", GSliders = "", GPause = "",
+        GApps = "", GPeople = "", GCheck = "", GUpdate = "", GList = "",
+        GRepeat = "", GChip = "", GTerminal = "", GHourglass = "";
 
     private enum PhaseKind { Loading, NotInstalled, NeedsRestart, Ready, Failed }
-    private enum FeedbackPlace { Setup, Main, RightNow, Schedule, Limits, Sources, Delivery, Guidance, Behavior }
+    private enum FeedbackPlace { Setup, Main, RightNow, Schedule, Limits, Sources, Delivery, Guidance, Advanced }
+
+    /// A line under a section, and the button it offers ([proactivity-080]: Open Chat after Check In Now, Check In Now
+    /// after turning it on).
+    private sealed record Notice(string Words, InfoBarSeverity Severity, FeedbackPlace Place, string? ActionTitle = null, Action? ActionRun = null);
 
     /// Keeps the chosen bot across subpage push/pop round-trips on Windows SettingsPage.
     private static string? s_lastProfile;
 
-    public static FrameworkElement Make(SettingsPage page)
+    /// The bot the pane opens on: the main bot, else the first one shown.
+    public static string DefaultProfile()
+    {
+        var bots = BotChoices();
+        return bots.FirstOrDefault(b => b.Id == "default").Id ?? (bots.Count > 0 ? bots[0].Id : "default");
+    }
+
+    /// [proactivity-080] The Settings root row's value from the last status seen for the main bot: "On · Next 8:00 AM",
+    /// "Paused", "Off", or blank before any.
+    public static string? RootRowValue() => ProactivityRowCache.Value(AppState.Client?.AccountId, DefaultProfile());
+
+    /// [proactivity-080] The pane for a Settings search hit on one of its subpages: the subpage opens over it once,
+    /// after the status loads. Back rebuilds the pane through this same maker, so the subpage is asked for only once.
+    public static Func<FrameworkElement> Opening(SettingsPage page, string subpage)
+    {
+        string? pending = subpage;
+        return () =>
+        {
+            var once = pending;
+            pending = null;
+            return Make(page, once);
+        };
+    }
+
+    public static FrameworkElement Make(SettingsPage page, string? subpageToOpen = null)
     {
         var host = new ContentControl { IsTabStop = false, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetAutomationId(host, "settings.proactivity-beta-page");
@@ -50,7 +85,8 @@ internal static class ProactivityBetaPane
         ProactivityStatus? status = null;
         ProactivityStatus? confirmedStatus = null;
         string? failedMessage = null;
-        (string Words, InfoBarSeverity Severity, FeedbackPlace Place)? feedback = null;
+        Notice? feedback = null;
+        var pendingSubpage = subpageToOpen;
         var feedbackSerial = 0;
         var editSerial = 0;
         var inFlightEdits = new List<(int Id, string Key, bool Dispatched, Func<ProactivityStatus, ProactivityStatus> Apply)>();
@@ -123,6 +159,8 @@ internal static class ProactivityBetaPane
             foreach (var edit in inFlightEdits) cur = edit.Apply(cur);
             status = cur;
             SyncPoll(cur);
+            // [proactivity-080] The Settings root row reads the last status seen ("On · Next 8:00 AM", "Paused", "Off").
+            ProactivityRowCache.Note(cur, AppState.Client?.AccountId, profile);
         }
 
         void StopPoll()
@@ -147,7 +185,7 @@ internal static class ProactivityBetaPane
             pollTimer.IsRepeating = true;
             pollTimer.Tick += async (_, _) =>
             {
-                if (disposed || asked != profile || ++pollTicks > 36 || AppState.Client is not { } client)
+                if (disposed || AppShutdown.Stopping || asked != profile || ++pollTicks > 36 || AppState.Client is not { } client)
                 {
                     StopPoll();
                     return;
@@ -155,7 +193,7 @@ internal static class ProactivityBetaPane
                 try
                 {
                     var fresh = await new ProactivityBetaApi(client.Session).StatusAsync(asked);
-                    if (disposed || asked != profile) return;
+                    if (disposed || AppShutdown.Stopping || asked != profile) return;
                     confirmedStatus = fresh;
                     RecomputeStatus();
                     Dispatch(RequestDraw);
@@ -165,16 +203,19 @@ internal static class ProactivityBetaPane
             pollTimer.Start();
         }
 
-        void Say(string words, FeedbackPlace place, InfoBarSeverity severity = InfoBarSeverity.Success)
+        /// Says `words` under `place`. A notice clears itself after 4 seconds (10 with a button to reach); an error
+        /// stays until the next action.
+        void Say(string words, FeedbackPlace place, InfoBarSeverity severity = InfoBarSeverity.Success,
+            string? actionTitle = null, Action? actionRun = null)
         {
             feedbackSerial++;
             var serial = feedbackSerial;
-            feedback = (words, severity, place);
+            feedback = new Notice(words, severity, place, actionTitle, actionRun);
             feedbackTimer?.Stop();
             if (severity != InfoBarSeverity.Error && Queue() is { } q)
             {
                 feedbackTimer = q.CreateTimer();
-                feedbackTimer.Interval = TimeSpan.FromSeconds(4);
+                feedbackTimer.Interval = TimeSpan.FromSeconds(actionRun == null ? 4 : 10);
                 feedbackTimer.IsRepeating = false;
                 feedbackTimer.Tick += (_, _) =>
                 {
@@ -228,6 +269,8 @@ internal static class ProactivityBetaPane
                 RecomputeStatus();
                 if (PluginPagesService.PageFor(ProactivityBeta.PluginName, asked) == null) PluginPagesService.Refresh();
                 Dispatch(RequestDraw);
+                // [proactivity-080] Settings search asked for a subpage: open it over the pane now the status is in.
+                if (pendingSubpage != null) Dispatch(OpenPendingSubpage);
                 return;
             }
             catch (Exception ex) when (!ProactivityBetaApi.IsRouteMissing(ex))
@@ -311,13 +354,38 @@ internal static class ProactivityBetaPane
             }
         }
 
-        void EnqueueSet(string key, JsonNode? value, FeedbackPlace place, Func<ProactivityStatus, ProactivityStatus> apply,
-            string? note = null, InfoBarSeverity noteSeverity = InfoBarSeverity.Success, int debounceMs = 0) =>
-            EnqueuePatch(new JsonObject { [key] = value?.DeepClone() }, key, place, apply, note, noteSeverity, debounceMs);
+        /// [proactivity-080] A plugin older than the minimum: the add-on update sheet, then a fresh read.
+        async Task UpdatePluginAsync(string currentVersion)
+        {
+            if (IsPending("update") || AppState.Client is not { } client) return;
+            BumpPending("update", 1);
+            ClearFeedback();
+            Dispatch(RequestDraw);
+            try
+            {
+                await AddOnUpdateDialog.ShowAsync(host.XamlRoot ?? page.XamlRoot, client, ProactivityBeta.PluginName, currentVersion);
+            }
+            catch (Exception ex)
+            {
+                Say(ProactivityBetaApi.ErrorWords(ex, "Couldn’t update Proactivity."), FeedbackPlace.Main, InfoBarSeverity.Error);
+            }
+            finally
+            {
+                BumpPending("update", -1);
+            }
+            await RefreshAsync();
+        }
 
-        // Serializes PATCH calls so rapid edits never reorder or roll back to an unsaved optimistic state.
+        void EnqueueSet(string key, JsonNode? value, FeedbackPlace place, Func<ProactivityStatus, ProactivityStatus> apply,
+            string? note = null, InfoBarSeverity noteSeverity = InfoBarSeverity.Success, int debounceMs = 0,
+            Action<ProactivityStatus>? saved = null) =>
+            EnqueuePatch(new JsonObject { [key] = value?.DeepClone() }, key, place, apply, note, noteSeverity, debounceMs, saved);
+
+        // Serializes PATCH calls so rapid edits never reorder or roll back to an unsaved optimistic state. `saved` runs
+        // with the gateway's answer (after `note`, in its place).
         void EnqueuePatch(JsonObject fields, string pendingKey, FeedbackPlace place, Func<ProactivityStatus, ProactivityStatus> apply,
-            string? note = null, InfoBarSeverity noteSeverity = InfoBarSeverity.Success, int debounceMs = 0)
+            string? note = null, InfoBarSeverity noteSeverity = InfoBarSeverity.Success, int debounceMs = 0,
+            Action<ProactivityStatus>? saved = null)
         {
             if (confirmedStatus == null || AppState.Client is not { } client) return;
             if (feedback?.Severity == InfoBarSeverity.Error) ClearFeedback();
@@ -357,6 +425,7 @@ internal static class ProactivityBetaPane
                         inFlightEdits.RemoveAll(e => e.Id == editId);
                         RecomputeStatus();
                         if (note != null) Say(note, place, noteSeverity);
+                        saved?.Invoke(updated);
                     }
                     catch (Exception ex)
                     {
@@ -399,6 +468,26 @@ internal static class ProactivityBetaPane
             pending.Flush();
         }
 
+        /// Turns Proactivity on or off. On, it says when the first check-in is (and that the first scan started) and
+        /// offers Check In Now.
+        void SetEnabled(bool on)
+        {
+            var name = BotName();
+            Action<ProactivityStatus>? saved = null;
+            if (on)
+            {
+                saved = updated =>
+                {
+                    if (!updated.Enabled) return;
+                    var words = ProactivityBeta.TurnedOnWords(updated, name);
+                    if (updated.IsObserveOnly) Say(words, FeedbackPlace.Main);
+                    else Say(words, FeedbackPlace.Main, actionTitle: ProactivityBeta.CheckInNowTitle, actionRun: () => _ = CheckInAsync());
+                };
+            }
+            EnqueueSet("enabled", on, FeedbackPlace.Main, x => x with { Enabled = on },
+                on ? null : $"Off for {name}.", InfoBarSeverity.Informational, saved: saved);
+        }
+
         async Task CheckInAsync()
         {
             if (IsPending("checkin") || AppState.Client is not { } client) return;
@@ -411,7 +500,8 @@ internal static class ProactivityBetaPane
             {
                 await api.CheckInAsync(asked);
                 if (asked != profile) return;
-                Say($"Check-in started. Look in {BotName()}’s chat.", FeedbackPlace.RightNow);
+                Say($"{ProactivityBeta.CheckInStartedWords}.", FeedbackPlace.RightNow,
+                    actionTitle: ProactivityBeta.OpenChatTitle, actionRun: () => _ = OpenChatAsync());
                 try
                 {
                     confirmedStatus = await api.StatusAsync(asked);
@@ -422,13 +512,96 @@ internal static class ProactivityBetaPane
             catch (Exception ex)
             {
                 if (asked != profile) return;
-                Say(ProactivityBetaApi.ErrorWords(ex, "Couldn’t start a check-in."), FeedbackPlace.RightNow, InfoBarSeverity.Error);
+                // [proactivity-080] A manual check-in is never retried, so its failure never says it will be.
+                Say(ProactivityBetaApi.CheckInErrorWords(ex), FeedbackPlace.RightNow, InfoBarSeverity.Error);
             }
             finally
             {
                 BumpPending("checkin", -1);
                 Dispatch(RequestDraw);
             }
+        }
+
+        /// Open Chat: the bot's chat opens and Settings steps aside (as the add-on update sheet opens the main bot's).
+        async Task OpenChatAsync()
+        {
+            if (AppState.Client is not { } client) return;
+            var bot = client.Bots?.FirstOrDefault(b => b.Name == profile);
+            if (bot == null)
+            {
+                Say("Couldn’t open this bot’s chat.", FeedbackPlace.RightNow, InfoBarSeverity.Error);
+                Dispatch(RequestDraw);
+                return;
+            }
+            try
+            {
+                var chatId = await client.BotChatIdAsync(bot);
+                Navigator.Go(new ChatDestination(bot.Name, chatId, bot.DisplayName));
+                SettingsWindow.CloseOpen();
+            }
+            catch (Exception ex)
+            {
+                Say(ProactivityBetaApi.ErrorWords(ex, "Couldn’t open this bot’s chat."), FeedbackPlace.RightNow, InfoBarSeverity.Error);
+                Dispatch(RequestDraw);
+            }
+        }
+
+        // ---------------------------------------------------------------- Speak Up & Pause [proactivity-080]
+
+        // The mode Speak Up puts back when turned on again: the last one it had ("prep" or "full"), kept on this computer.
+        string SpeakUpKey() => $"proactivity.speakUpMode.{AppState.Client?.AccountId ?? ""}|{profile}";
+        string RememberedOnMode() => FilePreferences.Shared.Get(SpeakUpKey()) == "full" ? "full" : "prep";
+
+        void SetSpeakUp(bool on)
+        {
+            if (status is not { } s) return;
+            string mode;
+            if (on)
+            {
+                mode = RememberedOnMode();
+            }
+            else
+            {
+                if (!s.IsObserveOnly) FilePreferences.Shared.Set(SpeakUpKey(), s.AutonomyMode);
+                mode = "observe";
+            }
+            EnqueueSet("autonomy_mode", mode, FeedbackPlace.Schedule, x => x with { AutonomyMode = mode });
+        }
+
+        void SetOverdueFirst(bool on)
+        {
+            var mode = ProactivityBeta.SpeakUpMode(true, on);
+            FilePreferences.Shared.Set(SpeakUpKey(), mode);
+            EnqueueSet("autonomy_mode", mode, FeedbackPlace.Advanced, x => x with { AutonomyMode = mode });
+        }
+
+        void PauseUntilTomorrow()
+        {
+            if (status is not { } s) return;
+            var midnight = ProactivityBeta.NextMidnight(s, DateTimeOffset.UtcNow);
+            EnqueueSet("paused_until", "tomorrow", FeedbackPlace.Schedule, x => x with { PausedUntil = midnight });
+        }
+
+        void Resume() => EnqueueSet("paused_until", "", FeedbackPlace.Schedule, x => x with { PausedUntil = null });
+
+        /// Try Again on a refused timer: the same setting saved again, which makes the plugin set its timers again.
+        void RetrySchedule(ProactivityScheduleProblem problem)
+        {
+            if (status is not { } s) return;
+            var fields = problem.Job switch
+            {
+                "midday" => new JsonObject { ["midday_checkin"] = s.MiddayCheckin },
+                "evening" => new JsonObject { ["evening_lookahead"] = s.EveningLookahead },
+                "radar" => new JsonObject { ["live_radar_hours"] = s.LiveRadarHours },
+                _ => new JsonObject { ["morning_checkin"] = s.MorningCheckin },
+            };
+            EnqueuePatch(fields, "schedule-retry", FeedbackPlace.Main, x => x, saved: updated =>
+            {
+                if (ProactivityBeta.ScheduleProblem(updated) is { } still)
+                    Say($"{ProactivityBeta.ScheduleTroubleWords(still)}{(still.CanRetry ? " again" : "")}.", FeedbackPlace.Main, InfoBarSeverity.Error);
+                else
+                    Say("Timer set.", FeedbackPlace.Main);
+            });
         }
 
         string MainBotName() =>
@@ -589,6 +762,14 @@ internal static class ProactivityBetaPane
                 Severity = f.Severity,
             };
             AutomationProperties.SetAutomationId(bar, f.Severity == InfoBarSeverity.Error ? "proactivity.error" : "proactivity.notice");
+            if (f.ActionTitle is { } actionTitle && f.ActionRun is { } actionRun)
+            {
+                // [proactivity-080] "Open Chat" after Check In Now, "Check In Now" after turning it on.
+                var action = new Button { Content = actionTitle };
+                AutomationProperties.SetAutomationId(action, "proactivity.notice-action");
+                action.Click += (_, _) => actionRun();
+                bar.ActionButton = action;
+            }
             bar.Closed += (_, _) => ClearFeedback();
             return bar;
         }
@@ -603,6 +784,27 @@ internal static class ProactivityBetaPane
                 Message = message,
                 Severity = InfoBarSeverity.Warning,
             };
+        }
+
+        /// [proactivity-080] The timer Hermes would not set, with Try Again when trying again can help.
+        UIElement ScheduleTroubleBar(ProactivityScheduleProblem problem)
+        {
+            var bar = new InfoBar
+            {
+                IsOpen = true,
+                IsClosable = false,
+                Message = $"{ProactivityBeta.ScheduleTroubleWords(problem)}. Check In Now still works.",
+                Severity = InfoBarSeverity.Warning,
+            };
+            AutomationProperties.SetAutomationId(bar, "proactivity.schedule-trouble");
+            if (problem.CanRetry && feedback?.ActionRun == null)
+            {
+                var retry = new Button { Content = ProactivityBeta.TryAgainTitle, IsEnabled = !IsPending("schedule-retry") };
+                AutomationProperties.SetAutomationId(retry, "proactivity.schedule-retry");
+                retry.Click += (_, _) => RetrySchedule(problem);
+                bar.ActionButton = retry;
+            }
+            return bar;
         }
 
         Grid Busy(UIElement control, bool busy)
@@ -638,7 +840,7 @@ internal static class ProactivityBetaPane
             }
             trailing.Children.Add(new FontIcon
             {
-                Glyph = "\uE76C", FontSize = 11,
+                Glyph = "", FontSize = 11,
                 Foreground = Kit.B("TextFillColorTertiaryBrush"),
                 VerticalAlignment = VerticalAlignment.Center,
             });
@@ -656,12 +858,88 @@ internal static class ProactivityBetaPane
             return button;
         }
 
+        /// [proactivity-080] A whole row that does one thing when clicked (Pause Until Tomorrow, Update Proactivity),
+        /// with a ring while it is saving.
+        Button ActionRow(string? glyph, string title, string? note, Action run, string id, bool busy)
+        {
+            UIElement? trailing = busy ? new ProgressRing { IsActive = true, Width = 16, Height = 16 } : null;
+            var row = Kit.Row(glyph, title, note, trailing, id);
+            var button = new Button
+            {
+                Content = row, Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(0), Tag = id, IsEnabled = !busy,
+            };
+            AutomationProperties.SetName(button, title);
+            AutomationProperties.SetAutomationId(button, id);
+            button.Click += (_, _) => run();
+            return button;
+        }
+
         UIElement TimeRow(string glyph, string title, string key, string current, FeedbackPlace place,
             Func<ProactivityStatus, string, ProactivityStatus> apply, string id, bool enabled = true) =>
             Kit.Picker(glyph, title, null,
                 ProactivityBeta.HalfHours(current).Select(t => (ProactivityBeta.ClockWords(t), t)).ToList(), current,
                 next => { if (next != current) EnqueueSet(key, next, place, s => apply(s, next)); },
                 id, enabled: enabled);
+
+        /// [proactivity-080] A switch and, while it is on, its time, on one row (Midday Check-In, Night-Before Heads-Up).
+        UIElement SwitchTimeRow(string glyph, string title, string? note, bool isOn, string time, bool warnTime, string id,
+            Action<bool> setOn, Action<string> setTime)
+        {
+            var trailing = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            if (isOn)
+            {
+                var options = ProactivityBeta.HalfHours(time);
+                var box = new ComboBox
+                {
+                    MinWidth = 110,
+                    MaxWidth = Kit.DefaultPickerMaxWidth,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    CornerRadius = new CornerRadius(ThemeService.State.ShapeRadius(ShapeRole.Control, 6)),
+                };
+                foreach (var t in options) box.Items.Add(ProactivityBeta.ClockWords(t));
+                box.SelectedIndex = Math.Max(0, options.IndexOf(time));
+                if (warnTime) box.Foreground = Kit.B("SystemFillColorCautionBrush");
+                WatchDropDown(box);
+                AutomationProperties.SetName(box, $"{title} Time");
+                AutomationProperties.SetAutomationId(box, $"{id}-time");
+                box.SelectionChanged += (_, _) =>
+                {
+                    if (box.SelectedIndex < 0 || box.SelectedIndex >= options.Count) return;
+                    var next = options[box.SelectedIndex];
+                    if (next != time) setTime(next);
+                };
+                trailing.Children.Add(box);
+            }
+            var toggle = new ToggleSwitch { IsOn = isOn, OnContent = "", OffContent = "", MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(toggle, title);
+            AutomationProperties.SetAutomationId(toggle, id);
+            toggle.Toggled += (_, _) => { if (toggle.IsOn != isOn) setOn(toggle.IsOn); };
+            trailing.Children.Add(toggle);
+            return Kit.Row(glyph, title, note, trailing, id + ".row");
+        }
+
+        /// A number with spin buttons, saved 400 ms after the last change (Extra Nudges a Day and Advanced's counts).
+        UIElement NumberRow(string? glyph, string title, string? note, int value, int min, int max, string key, FeedbackPlace place,
+            Func<ProactivityStatus, int, ProactivityStatus> apply, string id)
+        {
+            var box = new NumberBox
+            {
+                Minimum = min, Maximum = max, Value = value, Width = 96, SmallChange = 1, LargeChange = 1,
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+            };
+            AutomationProperties.SetName(box, title);
+            AutomationProperties.SetAutomationId(box, id);
+            box.ValueChanged += (_, e) =>
+            {
+                if (double.IsNaN(e.NewValue)) { box.Value = value; return; }
+                var next = Math.Clamp((int)Math.Round(e.NewValue), min, max);
+                if (next != value) EnqueueSet(key, next, place, x => apply(x, next), debounceMs: 400);
+            };
+            return Kit.Row(glyph, title, note, Busy(box, IsPending(key)), id + ".row");
+        }
 
         UIElement RadioChoiceRow(ProactivityChoice choice, bool selected, Action pick, string id)
         {
@@ -707,6 +985,7 @@ internal static class ProactivityBetaPane
                     Foreground = Kit.B(valueBrush),
                 };
                 AutomationProperties.SetAutomationId(valBlock, id);
+                AutomationProperties.SetName(valBlock, $"{label}, {value}");
                 col.Children.Add(valBlock);
                 col.Children.Add(new TextBlock
                 {
@@ -725,7 +1004,8 @@ internal static class ProactivityBetaPane
             var waiting = Metric(s.Waiting == 0 ? "0" : s.Waiting.ToString(), "Waiting",
                 s.Waiting > 0 ? "HQOrangeBrush" : "TextFillColorPrimaryBrush", "proactivity.waiting");
             var open = Metric(s.OpenLoops.ToString(), "Open Items", "TextFillColorPrimaryBrush", "proactivity.open-items");
-            var today = Metric(ProactivityBeta.MessagesTodayWords(s), s.InboxToChat ? "Sent Today" : "Ideas Today",
+            // [proactivity-080] The same label shown and spoken: "Nudges Today" (or "Suggestions Today").
+            var today = Metric(ProactivityBeta.MessagesTodayWords(s), ProactivityBeta.UsageTodayLabel(s),
                 "TextFillColorPrimaryBrush", "proactivity.messages-today");
 
             grid.Children.Add(waiting);
@@ -735,7 +1015,7 @@ internal static class ProactivityBetaPane
             Grid.SetColumn(today, 4); grid.Children.Add(today);
             outer.Children.Add(grid);
 
-            var lastParts = new List<string> { $"Last looked {ProactivityBeta.LastLookedWords(s.LastCheckAt)}" };
+            var lastParts = new List<string> { ProactivityBeta.ChatsScannedWords(s.LastCheckAt) };
             if (s.SnoozedLoops > 0) lastParts.Add($"{s.SnoozedLoops} snoozed");
             if (!string.IsNullOrWhiteSpace(s.LastCheckSummary)) lastParts.Add(s.LastCheckSummary);
             var lastLine = string.Join(" · ", lastParts);
@@ -746,7 +1026,8 @@ internal static class ProactivityBetaPane
                 Text = lastLine, FontSize = 12, Foreground = Kit.B("TextFillColorSecondaryBrush"),
                 TextTrimming = TextTrimming.CharacterEllipsis,
             };
-            AutomationProperties.SetAutomationId(lastBlock, "proactivity.last-looked");
+            AutomationProperties.SetAutomationId(lastBlock, "proactivity.chats-scanned");
+            AutomationProperties.SetName(lastBlock, $"{ProactivityBeta.ChatsScannedLabel}, {ProactivityBeta.LastLookedWords(s.LastCheckAt)}");
             footRow.Children.Add(lastBlock);
             outer.Children.Add(footRow);
             return outer;
@@ -773,6 +1054,21 @@ internal static class ProactivityBetaPane
             return subHost;
         }
 
+        /// What it does, then what it reads (the disclosure every turn-on screen shows).
+        UIElement PitchSection() => Kit.Section("What It Does", ProactivityBeta.Disclosure,
+            Kit.Row(GTrack, "Keeps Track", "Notices what you’ve left open in your chats: replies you owe, deadlines, trips."),
+            Kit.Row(Glyph, "Morning Check-Ins", $"One calm message in {BotName()}’s chat each morning with what needs you."),
+            Kit.Row(GShield, "Read-Only, Always", "It only reads; it never sends, books or changes anything for you."));
+
+        void OpenWebPage()
+        {
+            var target = PluginPagesService.PageFor(ProactivityBeta.PluginName, profile) ?? ProactivityBeta.FallbackPage;
+            PluginPagesService.Open(target, profile);
+        }
+
+        UIElement OpenItemsRow(string note) =>
+            NavNoteRow(GOpenPage, ProactivityBeta.OpenItemsHistoryTitle, note, null, OpenWebPage, "proactivity.open-page");
+
         // ---------------------------------------------------------------- Subpages
 
         FrameworkElement MorningSubpage() => SubpageHost(() =>
@@ -787,44 +1083,15 @@ internal static class ProactivityBetaPane
             };
             if (s.MorningCheckin)
             {
-                var rows = new List<UIElement?>
-                {
+                // [proactivity-080] Its days are the main pane's Active Days, for every check-in and heads-up.
+                sections.Add(Kit.Section("Timing", $"{ProactivityBeta.ClockZoneNote(s)} Its days are the main page’s Active Days.",
                     TimeRow(GClock, "Time", "checkin_time", s.CheckinTime, FeedbackPlace.Schedule, (x, v) => x with { CheckinTime = v }, "proactivity.checkin-time"),
-                    Kit.Picker(GCalendar, "Days", null, ProactivityBeta.DayChoices.Select(d => (d.Title, d.Value)).ToList(), s.CheckinDays,
-                        next => { if (next != s.CheckinDays) EnqueueSet("checkin_days", next, FeedbackPlace.Schedule, x => x with { CheckinDays = next }); },
-                        "proactivity.checkin-days"),
-                };
-                if (s.HasMorningAllClear)
-                {
-                    rows.Add(Kit.Toggle(GCheck, "Say So on a Quiet Morning", "Send a one-line all-clear when nothing needs you.", s.MorningAllClear,
+                    Kit.Toggle(GCheck, "Say So on a Quiet Morning", "Send a one-line all-clear when nothing needs you.", s.MorningAllClear,
                         on => EnqueueSet("morning_all_clear", on, FeedbackPlace.Schedule, x => x with { MorningAllClear = on }),
-                        "proactivity.morning-all-clear"));
-                }
-                sections.Add(Kit.Section("Timing", ProactivityBeta.ClockZoneNote(s), [.. rows]));
-                if (ProactivityBeta.IsInQuietHours(s.CheckinTime, s.QuietStart, s.QuietEnd))
-                    sections.Add(WarningBar($"{ProactivityBeta.ClockWords(s.CheckinTime)} falls during quiet hours ({ProactivityBeta.QuietHoursSummary(s)}), so it may wait until quiet hours end."));
-            }
-            sections.Add(FeedbackBar(FeedbackPlace.Schedule));
-            return Kit.Page([.. sections]);
-        });
-
-        FrameworkElement MiddaySubpage() => SubpageHost(() =>
-        {
-            if (status is not { } s) return Kit.Page();
-            var sections = new List<UIElement?>
-            {
-                Kit.Section(null, null,
-                    Kit.Toggle(Glyph, "Midday Check-In", "Optional weekday pulse. Stays silent if nothing new came in since morning.", s.MiddayCheckin,
-                        on => EnqueueSet("midday_checkin", on, FeedbackPlace.Schedule, x => x with { MiddayCheckin = on }),
-                        "proactivity.midday-checkin")),
-            };
-            if (s.MiddayCheckin)
-            {
-                sections.Add(Kit.Section("Timing", ProactivityBeta.ClockZoneNote(s),
-                    TimeRow(GClock, "Time", "midday_time", s.MiddayTime, FeedbackPlace.Schedule, (x, v) => x with { MiddayTime = v }, "proactivity.midday-time"),
-                    Kit.Value("Days", "Weekdays")));
-                if (ProactivityBeta.IsInQuietHours(s.MiddayTime, s.QuietStart, s.QuietEnd))
-                    sections.Add(WarningBar($"{ProactivityBeta.ClockWords(s.MiddayTime)} falls during quiet hours ({ProactivityBeta.QuietHoursSummary(s)})."));
+                        "proactivity.morning-all-clear")));
+                // [proactivity-080] Only while it posts (not with Speak Up off or only on the Proactivity page).
+                if (ProactivityBeta.QuietClashes(s).Morning)
+                    sections.Add(WarningBar(ProactivityBeta.QuietClashWords(s, "morning")));
             }
             sections.Add(FeedbackBar(FeedbackPlace.Schedule));
             return Kit.Page([.. sections]);
@@ -836,12 +1103,13 @@ internal static class ProactivityBetaPane
             var sections = new List<UIElement?>
             {
                 Kit.Section("Quiet Window",
-                    $"Nothing is sent during quiet hours. Anything found waits until quiet hours end. {ProactivityBeta.ClockZoneNote(s)}",
+                    $"{ProactivityBeta.QuietHoursRuleWords} {ProactivityBeta.ClockZoneNote(s)}",
                     TimeRow(GQuiet, "Quiet From", "quiet_start", s.QuietStart, FeedbackPlace.Schedule, (x, v) => x with { QuietStart = v }, "proactivity.quiet-start"),
                     TimeRow(Glyph, "Quiet Until", "quiet_end", s.QuietEnd, FeedbackPlace.Schedule, (x, v) => x with { QuietEnd = v }, "proactivity.quiet-end")),
             };
             if (s.QuietHoursActive)
                 sections.Add(new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Informational, Message = $"Quiet hours are active right now until {ProactivityBeta.ClockWords(s.QuietEnd)}." });
+            // [proactivity-080] What happens to every check-in and heads-up set inside quiet hours.
             sections.Add(WarningBar(ProactivityBeta.QuietOverlapNote(s)));
             sections.Add(FeedbackBar(FeedbackPlace.Schedule));
             return Kit.Page([.. sections]);
@@ -855,31 +1123,44 @@ internal static class ProactivityBetaPane
                 Kit.Toggle(GMessage, "Your 1:1 Chats", $"Private chats with {BotName()}. Never group chats, scheduled jobs, or helper agents.",
                     s.ScanRecentChats, on => EnqueueSet("scan_recent_chats", on, FeedbackPlace.Sources, x => x with { ScanRecentChats = on }),
                     "proactivity.source-chats"),
-                Kit.Toggle(GApps, "Connected Apps", $"Calendar, email, docs, and chat apps connected to {BotName()}. Enables Daytime Looks.",
+                Kit.Toggle(GApps, "Connected Apps", $"Calendar, email, docs, and chat apps connected to {BotName()}. Needed for Daytime Heads-Ups.",
                     s.ScoutToolsEnabled, on => EnqueueSet("scout_tools_enabled", on, FeedbackPlace.Sources, x => x with { ScoutToolsEnabled = on }),
                     "proactivity.source-apps"),
             };
-            if (IsMainBot() && s.HasWatchAllBots)
+            if (IsMainBot())
             {
                 rows.Add(Kit.Toggle(GPeople, "Your Other Bots", "Summarizes unanswered updates from your other bots so you hear everything in one place.",
                     s.WatchAllBots, on => EnqueueSet("watch_all_bots", on, FeedbackPlace.Sources, x => x with { WatchAllBots = on }),
                     "proactivity.source-bots"));
             }
+            if (ProactivityBeta.Supports(s, ProactivityBeta.GBrainVersion))
+            {
+                rows.Add(Kit.Toggle(GChip, ProactivityBeta.GBrainSourceTitle, ProactivityBeta.GBrainSourceSubtitle(s.GBrainAvailable),
+                    s.GBrainEnabled, on => EnqueueSet("gbrain_enabled", on, FeedbackPlace.Sources, x => x with { GBrainEnabled = on }),
+                    "proactivity.source-gbrain"));
+            }
             return Kit.Page(
-                Kit.Section("Sources", "Read-only, always. Nothing is sent, booked, paid, posted or deleted without you.", [.. rows]),
+                Kit.Section("Sources", ProactivityBeta.Disclosure, [.. rows]),
                 FeedbackBar(FeedbackPlace.Sources));
         });
 
         FrameworkElement DeliverySubpage() => SubpageHost(() =>
         {
             if (status is not { } s) return Kit.Page();
+            // [proactivity-080] Only the pick changes here; where finds really go (`inbox`) waits for the plugin's
+            // answer, which may fall back (no chat delivery, no Ideas).
             var placeRows = ProactivityBeta.PlaceChoices(BotName())
                 .Select(c => RadioChoiceRow(c, string.Equals(s.FindsGoTo, c.Value, StringComparison.OrdinalIgnoreCase), () =>
-                    EnqueueSet("finds_go_to", c.Value, FeedbackPlace.Delivery,
-                        x => x with { FindsGoTo = c.Value, InboxGoesTo = c.Value, InboxToChat = c.Value == "chat" }),
+                    EnqueueSet("finds_go_to", c.Value, FeedbackPlace.Delivery, x => x with { FindsGoTo = c.Value }),
                     $"proactivity.place.{c.Value}"))
                 .ToArray();
             var sections = new List<UIElement?> { Kit.Section("Delivery", null, placeRows) };
+            if (!IsPending("finds_go_to") && ProactivityBeta.DeliveryNote(s) is { } deliveryNote)
+            {
+                var noteBar = new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Informational, Message = deliveryNote };
+                AutomationProperties.SetAutomationId(noteBar, "proactivity.delivery-note");
+                sections.Add(noteBar);
+            }
             if (string.Equals(s.FindsGoTo, "chat", StringComparison.OrdinalIgnoreCase))
             {
                 sections.Add(Kit.Section("Before Messaging", null,
@@ -966,35 +1247,254 @@ internal static class ProactivityBetaPane
             return pageHost;
         }
 
-        FrameworkElement BehaviorSubpage() => SubpageHost(() =>
+        /// [proactivity-080] Put Overdue Items First and the plugin's finer settings, so the web page's Settings tab
+        /// isn't needed inside HQ. Each row is a plugin setting saved through the same queue as the main pane.
+        FrameworkElement AdvancedSubpage() => SubpageHost(() =>
         {
             if (status is not { } s) return Kit.Page();
-            var modeRows = ProactivityBeta.ModeChoices
-                .Select(c => RadioChoiceRow(c, string.Equals(s.AutonomyMode, c.Value, StringComparison.OrdinalIgnoreCase), () =>
-                    EnqueueSet("autonomy_mode", c.Value, FeedbackPlace.Behavior, x => x with { AutonomyMode = c.Value }),
-                    $"proactivity.mode.{c.Value}"))
-                .ToArray();
-            var sections = new List<UIElement?> { Kit.Section("Mode", null, modeRows) };
-            if (s.HasInTurnEnabled)
+            var sections = new List<UIElement?>
             {
-                sections.Add(Kit.Section("In Chats", null,
-                    Kit.Toggle(GPace, "Go One Step Further in Chats", "Does the one obvious read-only check in your reply instead of only suggesting it.",
-                        s.InTurnEnabled, on => EnqueueSet("in_turn_enabled", on, FeedbackPlace.Behavior, x => x with { InTurnEnabled = on }),
-                        "proactivity.in-turn")));
+                Kit.Section("Check-Ins", null,
+                    Kit.Toggle(GWarn, ProactivityBeta.OverdueFirstTitle,
+                        s.IsObserveOnly ? "Turn on Speak Up first." : "Marks overdue items time-sensitive and brings them up first.",
+                        s.OverdueFirst, SetOverdueFirst, "proactivity.overdue-first", enabled: !s.IsObserveOnly)),
+                // Saves and errors from every row on this page show here, at the top, where they are seen.
+                FeedbackBar(FeedbackPlace.Advanced),
+                Kit.Section("In Chats", null,
+                    Kit.Toggle(GPace, "Go One Step Further in Chats", "Does the one obvious read-only check in its reply instead of only suggesting it.",
+                        s.InTurnEnabled, on => EnqueueSet("in_turn_enabled", on, FeedbackPlace.Advanced, x => x with { InTurnEnabled = on }),
+                        "proactivity.in-turn"),
+                    NumberRow(GList, "Open Items per Message", "The most it brings into one ordinary reply", s.MaxContextLoops, 0, 8,
+                        "max_context_loops", FeedbackPlace.Advanced, (x, v) => x with { MaxContextLoops = v }, "proactivity.max_context_loops"),
+                    Kit.Toggle(GRepeat, "Notice Repeated Requests",
+                        "Suggests turning something you ask for again and again into a skill or a scheduled job.",
+                        s.PatternDetection, on => EnqueueSet("pattern_detection_enabled", on, FeedbackPlace.Advanced, x => x with { PatternDetection = on }),
+                        "proactivity.pattern-detection")),
+                Kit.Section("Hourly Chat Check", null,
+                    Kit.Toggle(GClock, "Hourly Chat Check", "Reads new messages each hour to keep open items current. It never posts.",
+                        s.IdleSweepEnabled, on => EnqueueSet("idle_sweep_enabled", on, FeedbackPlace.Advanced, x => x with { IdleSweepEnabled = on }),
+                        "proactivity.idle-sweep"),
+                    Kit.Toggle(GChip, "Let the Hourly Check Use a Small Model", "Off: fixed rules only, at no model cost.",
+                        s.AllowLlmInSweep, on => EnqueueSet("allow_llm_in_sweep", on, FeedbackPlace.Advanced, x => x with { AllowLlmInSweep = on }),
+                        "proactivity.sweep-model", enabled: s.IdleSweepEnabled),
+                    Kit.Toggle(GMessage, "Read Your Recent 1:1 Chats",
+                        $"Private chats with {BotName()}. Never group chats, scheduled jobs or helper agents.",
+                        s.ScanRecentChats, on => EnqueueSet("scan_recent_chats", on, FeedbackPlace.Advanced, x => x with { ScanRecentChats = on }),
+                        "proactivity.scan-chats"),
+                    Kit.Picker(GClock, "Initial Chat Lookback", "How far back the first scan reads",
+                        ProactivityBeta.LookbackChoices(s.ScanLookbackHours).Select(h => (ProactivityBeta.LookbackWords(h), h)).ToList(),
+                        s.ScanLookbackHours,
+                        next =>
+                        {
+                            if (next != s.ScanLookbackHours)
+                                EnqueueSet("scan_lookback_hours", next, FeedbackPlace.Advanced, x => x with { ScanLookbackHours = next });
+                        },
+                        "proactivity.lookback"),
+                    NumberRow(GHourglass, "Days Before a Stale Nudge",
+                        "How long something you’re waiting on sits quiet before a check-in mentions it", s.StaleWaitingDays, 1, 30,
+                        "stale_waiting_days", FeedbackPlace.Advanced, (x, v) => x with { StaleWaitingDays = v }, "proactivity.stale_waiting_days")),
+                Kit.Section("Reading", null,
+                    Kit.Toggle(GTerminal, ProactivityBeta.ReadMailCalendarTitle,
+                        "Lets check-ins run a few read-only command-line tools. Never a shell, never a write.",
+                        s.CliReadEnabled, on => EnqueueSet("cli_read_enabled", on, FeedbackPlace.Advanced, x => x with { CliReadEnabled = on }),
+                        "proactivity.cli-read")),
+            };
+
+            // Teammate Bots (`watch_bots`): the other bots whose unanswered reports its check-ins read. None picked: the
+            // main bot reads every other bot (What It May Read › Your Other Bots), another bot reads only itself.
+            var others = bots.Where(b => b.Id != profile).ToList();
+            if (others.Count > 0)
+            {
+                var teammateRows = others.Select(b => (UIElement?)Kit.Toggle(GPeople, b.Name, null, s.WatchBots.Contains(b.Id), on =>
+                {
+                    var names = s.WatchBots.Where(n => n != b.Id).ToList();
+                    if (on) names.Add(b.Id);
+                    var picked = new JsonArray(names.Select(n => (JsonNode?)JsonValue.Create(n)).ToArray());
+                    EnqueueSet("watch_bots", picked, FeedbackPlace.Advanced, x => x with { WatchBots = names });
+                }, $"proactivity.teammate.{b.Id}")).ToArray();
+                sections.Add(Kit.Section("Teammate Bots",
+                    IsMainBot()
+                        ? "None picked: it reads all your other bots while Your Other Bots is on. Pick some to read only those."
+                        : $"None picked: it reads only {BotName()}. Pick bots to include your chats with them and their unanswered reports.",
+                    teammateRows));
             }
-            sections.Add(FeedbackBar(FeedbackPlace.Behavior));
             return Kit.Page([.. sections]);
         });
 
-        UIElement OpenDashboardRow(ProactivityStatus? s, string? noteOverride = null)
+        /// Settings search asked for a subpage: open it over the pane once the status is in.
+        void OpenPendingSubpage()
         {
-            var target = PluginPagesService.PageFor(ProactivityBeta.PluginName, profile) ?? ProactivityBeta.FallbackPage;
-            var note = noteOverride ?? "Open items, cards & history";
-            return NavNoteRow(GOpenPage, "Open Proactivity Dashboard", note, null,
-                () => PluginPagesService.Open(target, profile), "proactivity.open-page");
+            if (pendingSubpage is not { } subpage || status == null) return;
+            pendingSubpage = null;
+            switch (subpage)
+            {
+                case "morning": OpenSubpage("Morning Check-In", MorningSubpage); break;
+                case "quiet-hours": OpenSubpage("Quiet Hours", QuietHoursSubpage); break;
+                case "sources": OpenSubpage("What It May Read", SourcesSubpage); break;
+                case "delivery": OpenSubpage("Where It Tells You", DeliverySubpage); break;
+                case "guidance": OpenSubpage("Watch For & Leave Alone", GuidanceSubpage); break;
+                case "advanced": OpenSubpage("Advanced", AdvancedSubpage); break;
+                case "history": OpenWebPage(); break;
+            }
         }
 
         // ---------------------------------------------------------------- Main Page Draw
+
+        /// [proactivity-080] A plugin older than `MinimumVersion`: one way forward instead of settings it may not have.
+        UIElement OutdatedSection(ProactivityStatus s)
+        {
+            var updating = IsPending("update");
+            return Kit.Section(null,
+                $"These settings need Proactivity {ProactivityBeta.MinimumVersion} or newer. Until then, use its own page.",
+                ActionRow(GUpdate, updating ? "Updating Proactivity…" : ProactivityBeta.UpdateProactivityTitle,
+                    $"{BotName()} has version {s.Version}.", () => _ = UpdatePluginAsync(s.Version), "proactivity.update-needed", updating));
+        }
+
+        /// Pause Until Tomorrow, or, while paused, the state and Resume.
+        UIElement PauseRow(ProactivityStatus s)
+        {
+            var busy = IsPending("paused_until");
+            if (ProactivityBeta.PausedWords(s) is { } paused)
+            {
+                var resume = Kit.Push(ProactivityBeta.ResumeTitle, Resume);
+                resume.IsEnabled = !busy;
+                AutomationProperties.SetAutomationId(resume, "proactivity.resume");
+                return Kit.Row(GPause, paused, null, Busy(resume, busy), "proactivity.paused");
+            }
+            return ActionRow(GPause, ProactivityBeta.PauseUntilTomorrowTitle, "Keeps track, posts nothing until midnight",
+                PauseUntilTomorrow, "proactivity.pause", busy);
+        }
+
+        void AddTimingRows(List<UIElement?> rows, ProactivityStatus s, ProactivityQuietClashes clashes)
+        {
+            var pace = ProactivityBeta.PaceFor(s);
+            var paceChoices = (pace == ProactivityPace.Custom
+                ? ProactivityBeta.PacePresets.Append(ProactivityPace.Custom)
+                : ProactivityBeta.PacePresets)
+                .Select(p => (ProactivityBeta.PaceTitle(p), p)).ToList();
+            rows.Add(Kit.Picker(GPace, "Pace", ProactivityBeta.PaceDetail(pace), paceChoices, pace,
+                next =>
+                {
+                    if (next != pace && ProactivityBeta.PaceFields(next) is { } fields)
+                        EnqueuePatch(fields, "pace", FeedbackPlace.Schedule, x => ProactivityBeta.ApplyPace(x, next), $"Pace set to {ProactivityBeta.PaceTitle(next)}.");
+                }, "proactivity.pace"));
+            rows.Add(NavNoteRow(Glyph, "Morning Check-In", clashes.Morning ? ProactivityBeta.QuietClashWords(s, "morning") : null, ProactivityBeta.MorningSummary(s),
+                () => OpenSubpage("Morning Check-In", MorningSubpage), "proactivity.morning-row", warnValue: clashes.Morning));
+            rows.Add(SwitchTimeRow(GClock, "Midday Check-In", clashes.Midday ? ProactivityBeta.QuietClashWords(s, "midday") : null, s.MiddayCheckin, s.MiddayTime, clashes.Midday,
+                "proactivity.midday",
+                on => EnqueueSet("midday_checkin", on, FeedbackPlace.Schedule, x => x with { MiddayCheckin = on }),
+                time => EnqueueSet("midday_time", time, FeedbackPlace.Schedule, x => x with { MiddayTime = time })));
+            if (ProactivityBeta.Supports(s, ProactivityBeta.NightBeforeVersion))
+            {
+                rows.Add(SwitchTimeRow(GQuiet, ProactivityBeta.NightBeforeTitle,
+                    clashes.Evening ? ProactivityBeta.QuietClashWords(s, "evening") : "Only when something early tomorrow needs it",
+                    s.EveningLookahead, s.EveningTime, clashes.Evening, "proactivity.night-before",
+                    on => EnqueueSet("evening_lookahead", on, FeedbackPlace.Schedule, x => x with { EveningLookahead = on }),
+                    time => EnqueueSet("evening_time", time, FeedbackPlace.Schedule, x => x with { EveningTime = time })));
+            }
+            if (!s.ScoutToolsEnabled)
+            {
+                rows.Add(NavNoteRow(GLooks, ProactivityBeta.DaytimeHeadsUpsTitle, "Needs Connected Apps", "Off",
+                    () => OpenSubpage("What It May Read", SourcesSubpage), "proactivity.daytime-looks"));
+            }
+            else
+            {
+                // Held while today's extra nudges are used up (0.8): "Paused until tomorrow".
+                var held = s.LiveRadarHours > 0 && s.NudgesPausedUntil is { } heldUntil && heldUntil > DateTimeOffset.UtcNow;
+                rows.Add(Kit.Picker(GLooks, ProactivityBeta.DaytimeHeadsUpsTitle, held ? ProactivityBeta.PausedUntilTomorrowWords : "Between check-ins",
+                    ProactivityBeta.LookChoices.Select(l => (l.Title, l.Value)).ToList(), s.LiveRadarHours,
+                    next => { if (next != s.LiveRadarHours) EnqueueSet("live_radar_hours", next, FeedbackPlace.Schedule, x => x with { LiveRadarHours = next }); },
+                    "proactivity.daytime-looks"));
+            }
+            rows.Add(Kit.Picker(GCalendar, ProactivityBeta.ActiveDaysTitle, "For every check-in and heads-up",
+                ProactivityBeta.DayChoices.Select(d => (d.Title, d.Value)).ToList(), s.CheckinDays,
+                next => { if (next != s.CheckinDays) EnqueueSet("checkin_days", next, FeedbackPlace.Schedule, x => x with { CheckinDays = next }); },
+                "proactivity.checkin-days"));
+        }
+
+        void DrawReady(List<UIElement?> sections, ProactivityStatus s)
+        {
+            // 1. Unified Identity & Power card
+            sections.Add(Kit.Section(null, null,
+                HeaderRow(),
+                Kit.Toggle(Glyph, $"Proactivity for {BotName()}",
+                    s.Enabled ? null : "Turn on to track open items and check in.",
+                    s.Enabled, SetEnabled, "proactivity.enable-toggle")));
+            if (ProactivityBeta.ScheduleProblem(s) is { } problem) sections.Add(ScheduleTroubleBar(problem));
+            sections.Add(FeedbackBar(FeedbackPlace.Main));
+
+            if (ProactivityBeta.NeedsUpdate(s) || !s.Enabled)
+            {
+                if (ProactivityBeta.NeedsUpdate(s)) sections.Add(OutdatedSection(s));
+                sections.Add(PitchSection());
+                sections.Add(Kit.Section(null, null, OpenItemsRow("Past items and check-in history")));
+                return;
+            }
+
+            // 2. Today
+            var checking = IsPending("checkin") || s.CheckingInNow;
+            var checkInBtn = Kit.Push(checking ? "Checking In…" : ProactivityBeta.CheckInNowTitle, () => _ = CheckInAsync());
+            checkInBtn.IsEnabled = !checking;
+            AutomationProperties.SetAutomationId(checkInBtn, "proactivity.checkin-now");
+            sections.Add(Kit.Section(ProactivityBeta.SectionTitle.Today,
+                s.MissedCheckin is { } missed ? ProactivityBeta.MissedCheckinWords(missed) : null,
+                MetricsStrip(s),
+                Kit.Row(GBolt, checking ? "Checking In…" : ProactivityBeta.CheckInNowTitle, $"Post a check-in in {BotName()}’s chat right away",
+                    Busy(checkInBtn, checking), "proactivity.checkin-now.row"),
+                OpenItemsRow("Cards, open items and check-in history")));
+            sections.Add(FeedbackBar(FeedbackPlace.RightNow));
+
+            // 3. When It Checks In (Speak Up, times + quiet hours, so a clash shows next to both)
+            var speaking = !s.IsObserveOnly;
+            var clashes = ProactivityBeta.QuietClashes(s);
+            var whenRows = new List<UIElement?>
+            {
+                Kit.Toggle(GMessage, ProactivityBeta.SpeakUpTitle,
+                    ProactivityBeta.SpeakUpSubtitle(s, BotName()),
+                    speaking, SetSpeakUp, "proactivity.speak-up"),
+            };
+            if (speaking)
+            {
+                if (ProactivityBeta.Supports(s, ProactivityBeta.PauseVersion)) whenRows.Add(PauseRow(s));
+                AddTimingRows(whenRows, s, clashes);
+            }
+            whenRows.Add(NavNoteRow(GQuiet, "Quiet Hours",
+                s.QuietHoursActive ? $"Active until {ProactivityBeta.ClockWords(s.QuietEnd)}" : null,
+                ProactivityBeta.QuietHoursSummary(s),
+                () => OpenSubpage("Quiet Hours", QuietHoursSubpage), "proactivity.quiet-hours-row",
+                warnValue: clashes.Any));
+            sections.Add(Kit.Section(ProactivityBeta.SectionTitle.When,
+                speaking ? $"{ProactivityBeta.ClockZoneNote(s)} Nothing arrives during quiet hours." : ProactivityBeta.SpeakUpOffFooter,
+                [.. whenRows]));
+            sections.Add(FeedbackBar(FeedbackPlace.Schedule));
+
+            // 4. How It Reaches You
+            sections.Add(Kit.Section(ProactivityBeta.SectionTitle.Reach, null,
+                // [proactivity-080] What really happens, when it isn't the pick (and not while a change is saving).
+                NavNoteRow(GMessage, "Where It Tells You",
+                    IsPending("finds_go_to") ? null : ProactivityBeta.DeliveryNote(s),
+                    ProactivityBeta.PlaceWords(s.FindsGoTo, BotName()),
+                    () => OpenSubpage("Where It Tells You", DeliverySubpage), "proactivity.delivery-row"),
+                NumberRow(GMessage, ProactivityBeta.ExtraNudgesTitle, ProactivityBeta.ExtraNudgesSubtitle, s.MessagesLimit24h, 0, 10,
+                    "daily_message_budget", FeedbackPlace.Limits, (x, v) => x with { MessagesLimit24h = v }, "proactivity.messages-a-day")));
+            sections.Add(FeedbackBar(FeedbackPlace.Limits));
+
+            // 5. What It Watches
+            sections.Add(Kit.Section(ProactivityBeta.SectionTitle.Watch,
+                "Read-only, always. It never sends, books or changes anything for you.",
+                NavNoteRow(GSearch, "What It May Read",
+                    ProactivityBeta.SourcesList(s, IsMainBot()),
+                    ProactivityBeta.SourcesSummary(s, IsMainBot()),
+                    () => OpenSubpage("What It May Read", SourcesSubpage), "proactivity.sources-row"),
+                NavNoteRow(GTrack, "Watch For & Leave Alone",
+                    ProactivityBeta.GuidanceSubtitle(s, BotName()), null,
+                    () => OpenSubpage("Watch For & Leave Alone", GuidanceSubpage), "proactivity.guidance-row")));
+
+            // 6. Advanced
+            sections.Add(Kit.Section(null, null,
+                NavNoteRow(GSliders, "Advanced", "Overdue items, the hourly chat check, reading tools", null,
+                    () => OpenSubpage("Advanced", AdvancedSubpage), "proactivity.advanced-row")));
+        }
 
         void Draw()
         {
@@ -1013,10 +1513,7 @@ internal static class ProactivityBetaPane
 
                 case PhaseKind.NotInstalled:
                     sections.Add(Kit.Section(null, null, HeaderRow()));
-                    sections.Add(Kit.Section("What It Does", null,
-                        Kit.Row(GTrack, "Keeps track", "Notices what’s left open in your chats, like a reply you promised or a date to keep."),
-                        Kit.Row(Glyph, "Morning check-ins", $"One calm message in {BotName()}’s chat each morning with what needs you."),
-                        Kit.Row(GShield, "Read-only, always", "It only reads and tells you. Nothing is sent, booked, paid, posted or deleted without you.")));
+                    sections.Add(PitchSection());
                     var installing = IsPending("install");
                     var installBtn = new Button
                     {
@@ -1068,161 +1565,7 @@ internal static class ProactivityBetaPane
                     break;
 
                 case PhaseKind.Ready when status is { } s:
-                    // 1. Unified Identity & Power card
-                    var mainFooter = s.Enabled && ProactivityBeta.ScheduleTrouble(s)
-                        ? "Hermes couldn’t set its timer for a scheduled check-in. Check In Now still works."
-                        : (!s.Enabled ? "It only reads and tells you. Nothing is sent, booked, paid, posted or deleted without you." : null);
-                    sections.Add(Kit.Section(null, mainFooter,
-                        HeaderRow(),
-                        Kit.Toggle(Glyph, $"On for {BotName()}",
-                            s.Enabled ? null : "Turn on to track open items and check in.",
-                            s.Enabled,
-                            on => EnqueueSet("enabled", on, FeedbackPlace.Main, x => x with { Enabled = on },
-                                on ? $"On for {BotName()}." : $"Off for {BotName()}.",
-                                on ? InfoBarSeverity.Success : InfoBarSeverity.Informational),
-                            "proactivity.enable-toggle")));
-                    sections.Add(FeedbackBar(FeedbackPlace.Main));
-
-                    if (!s.Enabled)
-                    {
-                        sections.Add(Kit.Section("What It Does", null,
-                            Kit.Row(GTrack, "Keeps track", "Notices what’s left open in your chats, like a reply you promised or a date to keep."),
-                            Kit.Row(Glyph, "Morning check-ins", $"One calm message in {BotName()}’s chat each morning with what needs you."),
-                            Kit.Row(GShield, "Read-only, always", "It only reads and tells you. Nothing is sent, booked, paid, posted or deleted without you.")));
-                        sections.Add(Kit.Section(null, null, OpenDashboardRow(s, "View past items and check-in history")));
-                    }
-                    else
-                    {
-                        // 2. Today
-                        var checking = IsPending("checkin") || s.CheckingInNow;
-                        var checkInBtn = Kit.Push(checking ? "Checking In…" : "Check In Now", () => _ = CheckInAsync());
-                        checkInBtn.IsEnabled = !checking;
-                        AutomationProperties.SetAutomationId(checkInBtn, "proactivity.checkin-now");
-                        sections.Add(Kit.Section(ProactivityBeta.SectionTitle.Today, null,
-                            MetricsStrip(s),
-                            Kit.Row(GBolt, checking ? "Checking In…" : "Check In Now", $"Post a check-in in {BotName()}’s chat right away",
-                                Busy(checkInBtn, checking), "proactivity.checkin-now.row"),
-                            OpenDashboardRow(s)));
-                        sections.Add(FeedbackBar(FeedbackPlace.RightNow));
-
-                        // 3. When It Checks In (times + quiet hours, so a clash shows next to both)
-                        var whenRows = new List<UIElement?>();
-                        var morningOverlap = s.MorningCheckin && ProactivityBeta.IsInQuietHours(s.CheckinTime, s.QuietStart, s.QuietEnd);
-                        var middayOverlap = s.MiddayCheckin && ProactivityBeta.IsInQuietHours(s.MiddayTime, s.QuietStart, s.QuietEnd);
-                        if (s.HasScheduleSettings)
-                        {
-                            if (s.IsObserveOnly)
-                            {
-                                var resumeBtn = Kit.Push("Resume Scheduled Check-Ins", () =>
-                                    EnqueueSet("autonomy_mode", "prep", FeedbackPlace.Schedule, x => x with { AutonomyMode = "prep" }, "Scheduled check-ins resumed."));
-                                resumeBtn.IsEnabled = !IsPending("autonomy_mode");
-                                AutomationProperties.SetAutomationId(resumeBtn, "proactivity.resume-checkins");
-                                whenRows.Add(Kit.Row(GPause, "Check-Ins Are Paused", "How It Speaks Up is set to Keep Track Only.",
-                                    Busy(resumeBtn, IsPending("autonomy_mode")), "proactivity.observe-notice"));
-                            }
-                            else
-                            {
-                                var pace = ProactivityBeta.PaceFor(s);
-                                var paceChoices = (pace == ProactivityPace.Custom
-                                    ? ProactivityBeta.PacePresets.Append(ProactivityPace.Custom)
-                                    : ProactivityBeta.PacePresets)
-                                    .Select(p => (ProactivityBeta.PaceTitle(p), p)).ToList();
-                                whenRows.Add(Kit.Picker(GPace, "Pace", "Sets the times below", paceChoices, pace,
-                                    next =>
-                                    {
-                                        if (next != pace && ProactivityBeta.PaceFields(next) is { } fields)
-                                            EnqueuePatch(fields, "pace", FeedbackPlace.Schedule, x => ProactivityBeta.ApplyPace(x, next), $"Pace set to {ProactivityBeta.PaceTitle(next)}.");
-                                    }, "proactivity.pace"));
-                                whenRows.Add(NavNoteRow(Glyph, "Morning Check-In", null, ProactivityBeta.MorningSummary(s),
-                                    () => OpenSubpage("Morning Check-In", MorningSubpage), "proactivity.morning-row", warnValue: morningOverlap));
-                                whenRows.Add(NavNoteRow(GClock, "Midday Check-In", null, ProactivityBeta.MiddaySummary(s),
-                                    () => OpenSubpage("Midday Check-In", MiddaySubpage), "proactivity.midday-row", warnValue: middayOverlap));
-                                if (!s.ScoutToolsEnabled)
-                                {
-                                    whenRows.Add(NavNoteRow(GLooks, "Daytime Looks", "Needs Connected Apps", "Off",
-                                        () => OpenSubpage("What It May Read", SourcesSubpage), "proactivity.daytime-looks"));
-                                }
-                                else
-                                {
-                                    whenRows.Add(Kit.Picker(GLooks, "Daytime Looks", "Between check-ins",
-                                        ProactivityBeta.LookChoices.Select(l => (l.Title, l.Value)).ToList(), s.LiveRadarHours,
-                                        next => { if (next != s.LiveRadarHours) EnqueueSet("live_radar_hours", next, FeedbackPlace.Schedule, x => x with { LiveRadarHours = next }); },
-                                        "proactivity.daytime-looks"));
-                                }
-                            }
-                        }
-                        whenRows.Add(NavNoteRow(GQuiet, "Quiet Hours",
-                            s.QuietHoursActive ? $"Active until {ProactivityBeta.ClockWords(s.QuietEnd)}" : null,
-                            ProactivityBeta.QuietHoursSummary(s),
-                            () => OpenSubpage("Quiet Hours", QuietHoursSubpage), "proactivity.quiet-hours-row",
-                            warnValue: (morningOverlap || middayOverlap) && !s.IsObserveOnly));
-                        sections.Add(Kit.Section(ProactivityBeta.SectionTitle.When,
-                            s.HasScheduleSettings && !s.IsObserveOnly
-                                ? $"{ProactivityBeta.ClockZoneNote(s)} Nothing arrives during quiet hours."
-                                : "Nothing arrives during quiet hours.",
-                            [.. whenRows]));
-                        sections.Add(WarningBar(ProactivityBeta.QuietOverlapNote(s)));
-                        sections.Add(FeedbackBar(FeedbackPlace.Schedule));
-
-                        // 4. How It Reaches You
-                        var reachRows = new List<UIElement?>
-                        {
-                            NavNoteRow(GSliders, "How It Speaks Up", null, ProactivityBeta.ModeShortWords(s.AutonomyMode),
-                                () => OpenSubpage("How It Speaks Up", BehaviorSubpage), "proactivity.behavior-row"),
-                        };
-                        if (s.HasFindsGoTo)
-                        {
-                            reachRows.Add(NavNoteRow(GMessage, "Where It Tells You", null,
-                                ProactivityBeta.PlaceWords(s.FindsGoTo, BotName()),
-                                () => OpenSubpage("Where It Tells You", DeliverySubpage), "proactivity.delivery-row"));
-                        }
-                        if (s.HasScheduleSettings)
-                        {
-                            var messages = new NumberBox
-                            {
-                                Minimum = 0, Maximum = 10, Value = s.MessagesLimit24h, Width = 96, SmallChange = 1, LargeChange = 1,
-                                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
-                            };
-                            AutomationProperties.SetName(messages, "Extra Messages");
-                            AutomationProperties.SetAutomationId(messages, "proactivity.messages-a-day");
-                            messages.ValueChanged += (_, e) =>
-                            {
-                                if (double.IsNaN(e.NewValue)) { messages.Value = s.MessagesLimit24h; return; }
-                                var next = Math.Clamp((int)Math.Round(e.NewValue), 0, 10);
-                                if (next != s.MessagesLimit24h)
-                                    EnqueueSet("daily_message_budget", next, FeedbackPlace.Limits, x => x with { MessagesLimit24h = next }, debounceMs: 400);
-                            };
-                            reachRows.Add(Kit.Row(GMessage, "Extra Messages", "Urgent nudges per day",
-                                Busy(messages, IsPending("daily_message_budget")), "proactivity.messages-a-day.row"));
-                        }
-                        sections.Add(Kit.Section(ProactivityBeta.SectionTitle.Reach,
-                            s.HasScheduleSettings ? "Scheduled check-ins don’t count toward Extra Messages." : null,
-                            [.. reachRows]));
-                        sections.Add(FeedbackBar(FeedbackPlace.Limits));
-
-                        // 5. What It Watches
-                        if (s.HasSourcesSettings || s.HasGuidanceNotes)
-                        {
-                            var watchRows = new List<UIElement?>();
-                            if (s.HasSourcesSettings)
-                            {
-                                watchRows.Add(NavNoteRow(GSearch, "What It May Read",
-                                    ProactivityBeta.SourcesList(s, IsMainBot()),
-                                    ProactivityBeta.SourcesSummary(s, IsMainBot()),
-                                    () => OpenSubpage("What It May Read", SourcesSubpage), "proactivity.sources-row"));
-                            }
-                            if (s.HasGuidanceNotes)
-                            {
-                                watchRows.Add(NavNoteRow(GTrack, "Watch For & Leave Alone",
-                                    ProactivityBeta.GuidanceSubtitle(s, BotName()), null,
-                                    () => OpenSubpage("Watch For & Leave Alone", GuidanceSubpage), "proactivity.guidance-row"));
-                            }
-                            sections.Add(Kit.Section(ProactivityBeta.SectionTitle.Watch,
-                                "Read-only, always. Nothing is sent, booked, paid, posted or deleted without you.",
-                                [.. watchRows]));
-                        }
-                    }
-
+                    DrawReady(sections, s);
                     var version = Kit.Footer($"{ProactivityBeta.PageLabel} {s.Version} · for {BotName()}");
                     version.HorizontalAlignment = HorizontalAlignment.Center;
                     AutomationProperties.SetAutomationId(version, "proactivity.version");

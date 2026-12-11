@@ -387,18 +387,19 @@ final class MemoLockedRow: UIView {
         dot.layer.shadowOpacity = 0.9
         dot.layer.shadowRadius = 4
         dot.layer.shadowOffset = .zero
+        dot.layer.shadowPath = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: dp(8), height: dp(8)), transform: nil)
         pill.addSubview(dot)
         timer.font = MemoRecorderStyle.timerFont(cap: 20, base: .subheadline)
         timer.textColor = ChatPalette.label
         timer.isAccessibilityElement = false
         pill.addSubview(timer)
         pill.addSubview(live)
-        playDisc.backgroundColor = ChatPalette.tint
+        playDisc.backgroundColor = ChatPalette.tintFill
         playDisc.layer.cornerRadius = dp(16)
         playDisc.isUserInteractionEnabled = false
         play.addSubview(playDisc)
         playGlyph.contentMode = .center
-        playGlyph.tintColor = ChatPalette.onTint   // [paper-ink] on the tint's disc
+        playGlyph.tintColor = ChatPalette.onTintFill   // [paper-ink] on the tint's disc
         playGlyph.isUserInteractionEnabled = false
         play.addSubview(playGlyph)
         play.addAction(UIAction { [weak self] _ in self?.onPlay?() }, for: .touchUpInside)
@@ -518,7 +519,19 @@ final class MemoLockedRow: UIView {
 
     private func reviewTick() {
         guard reviewing, let reviewFile, window != nil, AppVisibility.shared.isVisible else { stopReviewLink(); return }
-        showReview(file: reviewFile, ending: false)
+        let player = MemoPlayer.shared
+        // [perf] Only update playback progress and timer text at 30 Hz instead of rebuilding the full UIImage/waveform/layout every tick.
+        guard player.state(of: reviewFile.path) == .playing else {
+            showReview(file: reviewFile, ending: false)
+            return
+        }
+        let bars = reviewBars
+        let duration = player.isCurrent(reviewFile.path) && player.duration > 0 ? player.duration : reviewFile.seconds
+        let current = player.currentTime(reviewFile.path)
+        let played = duration > 0 ? Int((current / duration * Double(bars)).rounded()) : 0
+        if reviewWave.played != played { reviewWave.played = played }
+        let nextTime = MemoPolicy.length(max(0, duration - current))
+        if timer.text != nextTime { timer.text = nextTime }
     }
 
     override func didMoveToSuperview() {
@@ -635,6 +648,7 @@ final class MemoRecorderOverlay: UIView {
         circle.layer.shadowOpacity = 0.35
         circle.layer.shadowRadius = 6
         circle.layer.shadowOffset = CGSize(width: 0, height: dp(4))
+        circle.layer.shadowPath = CGPath(ellipseIn: circle.bounds, transform: nil)
         addSubview(circle)
         micGlyph.image = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: MacIdiom.half(26), weight: .regular))
         micGlyph.tintColor = .white
@@ -652,6 +666,7 @@ final class MemoRecorderOverlay: UIView {
         lockGlyph.frame = CGRect(x: 0, y: 40 - 3 - 18, width: dp(36), height: dp(18))
         chevron.frame = CGRect(x: 0, y: 40 + 3, width: dp(36), height: dp(13))
         alpha = 0
+        isHidden = true
         accessibilityIdentifier = "memo.overlay"
     }
 
@@ -665,6 +680,7 @@ final class MemoRecorderOverlay: UIView {
     func show() {
         guard !shown else { return }
         shown = true
+        isHidden = false
         dx = 0; dy = 0
         haloScale = 1
         place()
@@ -692,6 +708,8 @@ final class MemoRecorderOverlay: UIView {
         ripples.sublayers?.forEach { $0.removeFromSuperlayer() }
         UIView.animate(withDuration: HQMotion.fade, delay: 0, options: [.beginFromCurrentState]) {   // motion-ok: opacity only
             self.alpha = 0
+        } completion: { _ in
+            if !self.shown { self.isHidden = true }
         }
     }
 

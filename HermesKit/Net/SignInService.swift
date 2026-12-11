@@ -26,10 +26,18 @@ import UIKit
     struct Prefill: Equatable, Sendable { var address: String; var username: String? }
 
     let store: AccountStore
-    private var activeClient: LiveGatewayClient?
+    private var activeClient: (any GatewayClient)?
     private var signingIn = false
 
-    init(store: AccountStore = AccountStore()) { self.store = store }
+    /// [ssh] The tunnels and this device's SSH key (tests bring their own).
+    private let tunnels: SSHTunnels
+    private let identity: SSHIdentity
+
+    init(store: AccountStore = AccountStore(), tunnels: SSHTunnels = .shared, identity: SSHIdentity = .app) {
+        self.store = store
+        self.tunnels = tunnels
+        self.identity = identity
+    }
 
     var savedAccounts: [GatewayAccount] { store.accounts }
     var currentAccount: GatewayAccount? { store.current }
@@ -131,6 +139,79 @@ import UIKit
         }
     }
 
+    // MARK: [ssh] Over SSH
+
+    /// What the computer at an SSH address shows as its identity, for the person to confirm before anything else is
+    /// sent there. `known`: a gateway saved on this device already trusts exactly this key at this address.
+    func sshHostKey(_ target: SSHTarget) async throws -> (key: String, known: Bool) {
+        do {
+            let key = try await tunnels.hostKey(host: target.host, port: target.port)
+            let known = savedTunnels.contains { $0.host.lowercased() == target.host.lowercased() && $0.port == target.port && $0.hostKey == key }
+            return (key, known)
+        } catch {
+            throw GatewayFailure.from(error)
+        }
+    }
+
+    /// This device's SSH key as the line for `~/.ssh/authorized_keys` on the computer running Hermes. nil when the
+    /// Keychain can't be used right now.
+    var sshPublicKey: String? { identity.key().flatMap { SSHKey.publicLine(privateKey: $0) } }
+
+    private var savedTunnels: [SSHTunnel] { store.accounts.compactMap { self.store.stored($0)?.ssh } }
+
+    /// Signs in to a Hermes through an SSH tunnel: the tunnel comes up (this device's key, or `password` once, which
+    /// adds the key), then the Hermes at its end is asked who it is. `hostKey` is the identity the person confirmed.
+    /// One attempt per call. Saves the gateway and makes it current.
+    func signInOverSSH(_ target: SSHTarget, hostKey: String, password: String?, label: String? = nil) async throws -> GatewayAccount {
+        try beginSignIn()
+        defer { signingIn = false }
+        let saved = savedTunnels
+        // The same computer, user and Hermes port again: the same local port, so the same saved gateway.
+        let wanted = SSHTunnel(host: target.host, port: target.port, user: target.user, remotePort: target.remotePort,
+                               localPort: 0, privateKey: Data(), hostKey: hostKey)
+        let prior = saved.first { $0.sameTarget(wanted) }
+        guard let key = prior?.privateKey ?? identity.key() else { throw GatewayFailure.keychainUnavailable }
+        guard let localPort = prior?.localPort ?? tunnels.freeLocalPort(avoiding: Set(saved.map(\.localPort))) else {
+            throw GatewayFailure.ssh(.portBusy)
+        }
+        var tunnel = wanted
+        tunnel.localPort = localPort
+        tunnel.privateKey = key
+        let transport = HTTPTransport(cookies: false)
+        var isSaved = false
+        defer { tunnels.settle(tunnel, saved: isSaved, keep: prior == tunnel) }
+        do {
+            try await tunnels.open(tunnel, password: password)
+            let base = try GatewayAddress.validated(tunnel.address)
+            let (code, body) = try await SignInFlows.control(base, "/api/status", transport: transport)
+            guard code == 200, let status = try? JSONValue.parseFast(body), let gated = status["auth_required"] else {
+                if code == 400, String(decoding: body.prefix(512), as: UTF8.self).contains("Invalid Host header") { throw GatewayFailure.hostRejected }
+                throw GatewayFailure.notHermes
+            }
+            // A gate that is on wants cookies it marks for https or a browser sign-in at its public address: neither
+            // works at this loopback. Its own address is the way in to that Hermes.
+            guard gated.bool != true, let token = try await LoopbackSession.read(base: base, transport: transport) else {
+                throw GatewayFailure.sshGated
+            }
+            let known = store.accounts.lazy.compactMap { self.store.stored($0) }.first { $0.ssh?.localPort == localPort }
+            let candidate = StoredAccount(url: base.absoluteString, username: StoredAccount.nousUsername(userId: LoopbackSession.userId),
+                                          label: Self.accountLabel(label) ?? (known?.label == nil ? target.host : nil),
+                                          nous: LoopbackSession.tokens(token), ssh: tunnel)
+            let check = GatewayAuth(stored: candidate, base: base, transport: transport, vault: store.vault, verified: false,
+                                    persisted: false, renewals: NousRenewals())
+            do { try await check.verify(budget: nil) }
+            catch let failure as GatewayFailure where failure.isRejection { throw GatewayFailure.notHermes }
+            await check.close()
+            try await store.saveOffMain(candidate)
+            isSaved = true
+            AppLog.note("auth", "signed in over SSH to a Hermes without a sign-in gate")
+            return adopt(store.storedCurrent ?? candidate, transport: transport, verified: true)
+        } catch {
+            transport.invalidate()
+            throw GatewayFailure.from(error)
+        }
+    }
+
     /// [onboarding] The form's optional Name as an account label (`W:ios/App/App/HermesNative.swift:2011,2023`): trimmed,
     /// its first 60 characters; nil when blank, which keeps a label this phone already has for the account.
     nonisolated static func accountLabel(_ name: String?) -> String? {
@@ -144,10 +225,72 @@ import UIKit
         signingIn = true
     }
 
+    /// OpenClaw gateway sign-in: verifies WebSocket `connect.challenge` + signed `connect` handshake once before
+    /// persisting credentials to Keychain. Reuses any existing device keypair for the same URL (or `existingKey`)
+    /// so retrying after approving device pairing keeps the same device id.
+    func signInWithOpenClaw(address: String, token: String?, bootstrapToken: String? = nil, password: String?,
+                            label: String? = nil, access: CloudflareAccess? = nil, existingKey: Data? = nil) async throws -> GatewayAccount {
+        let trimmedAddress = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedAddress.isEmpty else { throw GatewayFailure.missingFields }
+        let base = try GatewayAddress.validated(GatewayAddress.normalizeOpenClawTyped(trimmedAddress))
+        guard GatewayAddress.reachable(base) else { throw GatewayFailure.tailscaleOff }
+        try beginSignIn()
+        defer { signingIn = false }
+
+        let priorKey = existingKey ?? store.accounts.lazy
+            .compactMap { self.store.stored($0) }
+            .first { $0.isOpenClaw && URL(string: $0.url)?.absoluteString == base.absoluteString }?
+            .openclaw?.devicePrivateKey
+        let privateKey = priorKey ?? OpenClawDeviceIdentity.generatePrivateKey()
+        let trimmedToken = token?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedBootstrapToken = bootstrapToken?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPassword = password?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var credentials = OpenClawCredentials(
+            token: trimmedToken?.isEmpty == false ? trimmedToken : nil,
+            bootstrapToken: trimmedBootstrapToken?.isEmpty == false ? trimmedBootstrapToken : nil,
+            password: trimmedPassword?.isEmpty == false ? trimmedPassword : nil,
+            deviceToken: nil,
+            devicePrivateKey: privateKey,
+            clientId: OpenClawDeviceIdentity.defaultClientId()
+        )
+        do {
+            let hello = try await OpenClawConnection.verifyHandshake(
+                base: base,
+                credentials: credentials,
+                headers: access?.headers ?? [:]
+            )
+            if let deviceToken = hello.deviceToken, !deviceToken.isEmpty {
+                credentials.deviceToken = deviceToken
+                // Single-use bootstrap token has been redeemed for a permanent device token.
+                credentials.bootstrapToken = nil
+            }
+            let stored = StoredAccount(
+                url: base.absoluteString,
+                username: StoredAccount.openClawUsername,
+                label: Self.accountLabel(label),
+                access: access,
+                engine: .openclaw,
+                openclaw: credentials
+            )
+            try await store.saveOffMain(stored)
+            return adoptOpenClaw(store.storedCurrent ?? stored)
+        } catch {
+            throw GatewayFailure.from(error)
+        }
+    }
+
     /// The new account's client replaces the previous one (whose session stays saved).
     private func adopt(_ stored: StoredAccount, transport: HTTPTransport, verified: Bool) -> GatewayAccount {
         activeClient?.shutdown()
         let client = LiveGatewayClient(stored: stored, transport: transport, vault: store.vault, verified: verified)
+        activeClient = client
+        return client.account
+    }
+
+    private func adoptOpenClaw(_ stored: StoredAccount) -> GatewayAccount {
+        activeClient?.shutdown()
+        let client = OpenClawGatewayClient(stored: stored, vault: store.vault)
         activeClient = client
         return client.account
     }
@@ -195,13 +338,19 @@ import UIKit
     }
 
     /// The client for a saved account (made once; a restored one verifies its session as it first connects).
-    func client(for account: GatewayAccount) -> LiveGatewayClient {
+    func client(for account: GatewayAccount) -> any GatewayClient {
         if let activeClient, activeClient.account.id == account.id, !activeClient.isShutDown { return activeClient }
         activeClient?.shutdown()
         let stored = store.stored(account)
-            ?? StoredAccount(url: account.baseURL.absoluteString, username: account.username ?? "", label: account.label)
-        let client = LiveGatewayClient(stored: stored, transport: HTTPTransport(cookies: !stored.isNous, headers: stored.accessHeaders),
+            ?? StoredAccount(url: account.baseURL.absoluteString, username: account.username ?? "", label: account.label,
+                             engine: account.engine)
+        let client: any GatewayClient
+        if stored.isOpenClaw || account.isOpenClaw {
+            client = OpenClawGatewayClient(stored: stored, vault: store.vault)
+        } else {
+            client = LiveGatewayClient(stored: stored, transport: HTTPTransport(cookies: !stored.isNous, headers: stored.accessHeaders),
                                        vault: store.vault, verified: false)
+        }
         activeClient = client
         return client
     }
@@ -218,9 +367,9 @@ import UIKit
     var activeAccountID: String? { activeClient.flatMap { $0.isShutDown ? nil : $0.account.id } }
 
     /// True when `client` is still this service's current live client for `account` (never instantiates one).
-    func isActiveClient(_ client: LiveGatewayClient, for account: GatewayAccount) -> Bool {
+    func isActiveClient(_ client: any GatewayClient, for account: GatewayAccount) -> Bool {
         guard let activeClient, !activeClient.isShutDown, !client.isShutDown else { return false }
-        return activeClient === client && activeClient.account.id == account.id
+        return (activeClient as AnyObject) === (client as AnyObject) && activeClient.account.id == account.id
     }
 
     // MARK: Sign out, switch, remove (spec 01 §17)
@@ -233,12 +382,16 @@ import UIKit
         let stored = store.storedCurrent
         let client = activeClient
         activeClient = nil
-        client?.endClient()
+        if let live = client as? LiveGatewayClient {
+            live.endClient()
+        } else {
+            client?.shutdown()
+        }
         let next = try? store.signOutCurrent()
         if let key = stored?.key { Task { await NousRenewals.shared.forgetUnsaved(key) } }
         if let leaving, let stored, leaving.kind == .password {
             let transport: HTTPTransport
-            if let client { transport = client.httpTransport } else {
+            if let live = client as? LiveGatewayClient { transport = live.httpTransport } else {
                 transport = HTTPTransport(headers: stored.accessHeaders)
                 transport.installCookies(stored.cookies ?? [])
             }
@@ -248,7 +401,7 @@ import UIKit
                 transport.invalidate()
             }
         } else {
-            client?.httpTransport.invalidate()
+            (client as? LiveGatewayClient)?.httpTransport.invalidate()
         }
         return next
     }
@@ -284,6 +437,10 @@ import UIKit
     /// to the Mac app's executable). Never arguments or files.
     func debugSignInFromEnvironment() async throws -> GatewayAccount? {
         let env = ProcessInfo.processInfo.environment
+        // [openclaw] `HQN_SIGNIN_URL` + `HQN_SIGNIN_OPENCLAW_TOKEN`: an OpenClaw gateway (screenshots, the stand-in).
+        if let url = env["HQN_SIGNIN_URL"], let token = env["HQN_SIGNIN_OPENCLAW_TOKEN"], !token.isEmpty {
+            return try await signInWithOpenClaw(address: url, token: token, password: nil, label: env["HQN_SIGNIN_LABEL"])
+        }
         guard let url = env["HQN_SIGNIN_URL"], let user = env["HQN_SIGNIN_USERNAME"], let password = env["HQN_SIGNIN_PASSWORD"] else { return nil }
         return try await signInWithPassword(address: url, username: user, password: password)
     }

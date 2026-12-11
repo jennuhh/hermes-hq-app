@@ -125,8 +125,14 @@ actor GatewayConnection {
     // from any thread, reset when the socket closes.
     private var capabilitiesCallId: Int?
     private var identityCallId: Int?
+    private var helloCallId: Int?
+    private var helloSessions: [String] = []
+    private var helloEpoch = 0
     nonisolated let declinesNotShown = Locked(false)
     nonisolated let supportsClientActivity = Locked(false)
+    nonisolated let supportsProjectSessionsPaging = Locked(false)
+    nonisolated let supportsDeviceBridge = Locked(false)
+    nonisolated let skinEtag = Locked<String?>(nil)
     private var activity = ClientActivityAggregator()
 
     // Requests
@@ -765,10 +771,12 @@ actor GatewayConnection {
             noteStreaming(event)
             deliverLive(event, size: size)
         case .result(let id, let value):
+            if id == helloCallId { helloAnswered(value, epoch: epoch); return }   // [v1.0.0 client.hello]
             if id == capabilitiesCallId { capabilitiesAnswered(value); return }   // [questions]
             if id == identityCallId { identityAnswered(value); return }           // [v0.23.4 client-identity]
             settle(id, .success(value))
         case .failure(let id, let error):
+            if id == helloCallId { helloFailed(error, epoch: epoch); return }     // [v1.0.0] same-socket legacy fallback
             if id == capabilitiesCallId { capabilitiesCallId = nil; return }     // [questions] old backend: -32601
             if id == identityCallId { identityCallId = nil; return }             // [v0.23.4] old backend rejects `client` param
             settle(id, .failure(error))
@@ -862,8 +870,12 @@ actor GatewayConnection {
         streaming.removeAll()
         capabilitiesCallId = nil            // [questions]
         identityCallId = nil                // [v0.23.4 client-identity]
+        helloCallId = nil                   // [v1.0.0 client.hello]
+        helloSessions = []
         declinesNotShown.set(false)
         supportsClientActivity.set(false)
+        supportsProjectSessionsPaging.set(false)
+        supportsDeviceBridge.set(false)
         heartbeatsOutstanding.removeAll()
         lastHeartbeatSent = nil
         pingInFlight = nil
@@ -885,20 +897,53 @@ actor GatewayConnection {
         out.ready.set(payload)
         heartbeat = payload["heartbeat"]?.bool == true
         sessionAuthority = payload["session_authority"]?.bool == true   // [authority]
+        if let etag = payload["skin_etag"]?.nonEmptyString { skinEtag.set(etag) }
         if sessionAuthority { AppLog.note("socket", "served by the gateway's session authority") }
         startLiveness(epoch: epoch)
-        // [questions] `client.capabilities` is the first frame on every socket (spec 1x §2.1, replaces D1), written
-        // before the replay and before any caller may use the socket. Callers may use the socket at once; only the
-        // sessions being replayed hold their live seq'd frames (and history reads that wait on `replayDone(session:)`)
-        // until their replay is in.
-        sendCapabilities()
         let heldEpoch = book.epoch
         let sessions = book.ready(epoch: payload["replay_epoch"]?.string)
         replayedFrom = [:]
         tally = [:]
-        AppLog.trace("stream", "ready: epoch \(heldEpoch == nil ? "new" : heldEpoch == book.epoch ? "same" : "changed (gateway restarted)"), replaying \(sessions.map(AppLog.tag).joined(separator: " "))")
-        publish(payload)
-        if !sessions.isEmpty { replayTask = Task { await self.replay(sessions, epoch: epoch) } }
+        let resumedHandshake = payload["resumed_handshake"]?.bool == true
+        if resumedHandshake, ServerRequestsSwitch.enabled, let socket {
+            // [v1.0.0] Single-RTT `client.hello` folds capabilities + per-session watermarks + open_requests into one first frame.
+            var watermarks: [String: Int] = [:]
+            var sessionEpochs: [String: String] = [:]
+            var profiles: [String: String] = [:]
+            for s in sessions {
+                if let seq = book.cursors[s] { watermarks[s] = seq }
+                if let ep = book.epoch { sessionEpochs[s] = ep }
+                if let prof = sessionProfiles.value(for: s) { profiles[s] = prof }
+            }
+            let id = nextId
+            nextId += 1
+            helloCallId = id
+            helloSessions = sessions
+            helloEpoch = epoch
+            let params = ClientHelloWire.params(
+                serverRequests: true,
+                replayEpoch: book.epoch,
+                watermarks: watermarks,
+                sessionEpochs: sessionEpochs,
+                sessionProfiles: profiles
+            )
+            socket.send(.string(RPCFrame.request(id: id, method: "client.hello", params: params))) { _ in }
+            AppLog.trace("stream", "ready: resumed_handshake client.hello sent for \(sessions.count) session(s)")
+            publish(payload)
+            replayTask?.cancel()
+            replayTask = Task {
+                try? await Task.sleep(for: .seconds(10))
+                guard !Task.isCancelled, self.helloCallId == id, self.socketEpoch == epoch else { return }
+                self.helloFailed(RPCError(code: -32000, message: "client.hello timed out"), epoch: epoch)
+            }
+        } else {
+            // [questions] `client.capabilities` is the first frame on every socket (spec 1x §2.1, replaces D1), written
+            // before the replay and before any caller may use the socket.
+            sendCapabilities()
+            AppLog.trace("stream", "ready: epoch \(heldEpoch == nil ? "new" : heldEpoch == book.epoch ? "same" : "changed (gateway restarted)"), replaying \(sessions.map(AppLog.tag).joined(separator: " "))")
+            publish(payload)
+            if !sessions.isEmpty { replayTask = Task { await self.replay(sessions, epoch: epoch) } }
+        }
     }
 
     private func publish(_ payload: JSONValue) {
@@ -1441,19 +1486,88 @@ actor GatewayConnection {
                                              params: ["client": ClientIdentity.current().json]))) { _ in }
     }
 
-    private func capabilitiesAnswered(_ value: JSONValue) {
-        capabilitiesCallId = nil
-        declinesNotShown.set(value["declines_not_shown"]?.bool == true)
-        if value["client_activity"]?.bool == true {
+    private func applyCapabilitiesSummary(_ summary: ClientCapabilitiesSummary) {
+        declinesNotShown.set(summary.declinesNotShown)
+        supportsProjectSessionsPaging.set(summary.projectSessionsPaging)
+        supportsDeviceBridge.set(summary.deviceBridge)
+        if summary.clientActivity {
             let wasSupported = supportsClientActivity.value
             supportsClientActivity.set(true)
             if !wasSupported { sendAggregatedActivity() }
         }
     }
 
+    private func helloAnswered(_ value: JSONValue, epoch: Int) {
+        helloCallId = nil
+        let sessions = helloSessions
+        helloSessions = []
+        guard epoch == socketEpoch else { return }
+        guard let result = ClientHelloResult.parse(value) else {
+            helloFailed(RPCError(code: -32603, message: "Invalid client.hello result"), epoch: epoch)
+            return
+        }
+        applyCapabilitiesSummary(result.capabilities)
+        if let etag = result.skinEtag { skinEtag.set(etag) }
+        var handled = Set<String>()
+        for window in result.perSessionReplay {
+            handled.insert(window.sessionId)
+            let last = book.cursors[window.sessionId] ?? 0
+            for item in window.events {
+                guard var event = RPCFrame.event(from: item) else { continue }
+                if event.sessionId.isEmpty { event.sessionId = window.sessionId }
+                if let generation = event.generation { noteGeneration(generation, for: event.sessionId) }
+                if let fresh = book.acceptReplayed(event) { out.events.yield(fresh) }
+            }
+            if window.truncated || window.snapshotRequired {
+                book.truncated(window.sessionId)
+                out.events.yield(GatewayEvent(type: LocalEvent.replayTruncated, sessionId: window.sessionId, seq: nil, payload: .null))
+            } else {
+                replayedFrom[window.sessionId] = last
+            }
+            book.release(window.sessionId).forEach(out.events.yield)
+            openBarrier(window.sessionId)
+        }
+        for session in sessions where !handled.contains(session) {
+            book.release(session).forEach(out.events.yield)
+            openBarrier(session)
+        }
+        // Re-deliver deduped top-level `open_requests` once
+        for req in result.openRequests {
+            guard let id = req["id"]?.nonEmptyString, let method = req["method"]?.nonEmptyString else { continue }
+            let params = req["params"] ?? [:]
+            let sid = params["session_id"]?.string ?? req["session_id"]?.string ?? ""
+            out.events.yield(GatewayEvent(
+                type: LocalEvent.serverRequest,
+                sessionId: sid,
+                seq: nil,
+                payload: ["id": .string(id), "method": .string(method), "params": params, "replayed": .bool(true), "epoch": .number(Double(epoch))]
+            ))
+        }
+    }
+
+    private func helloFailed(_ error: RPCError, epoch: Int) {
+        helloCallId = nil
+        let sessions = helloSessions
+        helloSessions = []
+        guard epoch == socketEpoch else { return }
+        AppLog.note("socket", "client.hello failed (\(error.code)); falling back to legacy capabilities + replay on same socket")
+        sendCapabilities()
+        if !sessions.isEmpty {
+            replayTask = Task { await self.replay(sessions, epoch: epoch) }
+        }
+    }
+
+    private func capabilitiesAnswered(_ value: JSONValue) {
+        capabilitiesCallId = nil
+        applyCapabilitiesSummary(ClientCapabilitiesSummary.parse(value))
+    }
+
     private func identityAnswered(_ value: JSONValue) {
         identityCallId = nil
-        if value["client_activity"]?.bool == true {
+        let summary = ClientCapabilitiesSummary.parse(value)
+        if summary.projectSessionsPaging { supportsProjectSessionsPaging.set(true) }
+        if summary.deviceBridge { supportsDeviceBridge.set(true) }
+        if summary.clientActivity {
             let wasSupported = supportsClientActivity.value
             supportsClientActivity.set(true)
             if !wasSupported { sendAggregatedActivity() }

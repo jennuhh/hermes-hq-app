@@ -54,7 +54,11 @@ import UIKit
         return title.allSatisfy { $0.isASCII && ($0.isNumber || $0 == "+") }
     }
 
-    private static func counts(_ previous: UINavigationItem?) -> Bool { !DeviceWord.isMac && isCount(previous?.backButtonTitle) }
+    /// [openclaw-look] Not on a page whose buttons stand on 36 pt discs (`OCLookBar.isRound`): the disc holds the
+    /// chevron alone, as every mockup draws it ("‹ 1" ran out of the OpenClaw chat's disc).
+    private static func counts(_ previous: UINavigationItem?, item: UINavigationItem) -> Bool {
+        !DeviceWord.isMac && isCount(previous?.backButtonTitle) && !(OCLookBar.active && OCLookBar.isRound(item))
+    }
 
     private static func isCountButton(_ back: UIBarButtonItem) -> Bool { back.customView is CountBackButton }
 
@@ -104,7 +108,7 @@ import UIKit
         let others = (item.leftBarButtonItems ?? []).filter { !isStandIn($0) }
         // The system shows Back when the page does not hide it and its own leading items (if any) supplement it.
         let look = desktop || DeviceWord.isMac || Theme.solidChrome   // [mac] #104: both looks on the Mac; [paper-solid] Paper
-        let counted = counts(previous)           // 2026-10-30: a count's Back is fitted in both looks
+        let counted = counts(previous, item: item)           // 2026-10-30: a count's Back is fitted in both looks
         let wanted = (look || counted) && previous != nil && !intent && (others.isEmpty || item.leftItemsSupplementBackButton)
         if wanted {
             // The count came or went: the other kind of stand-in in its place.

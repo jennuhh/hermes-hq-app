@@ -666,8 +666,8 @@ final class SubagentDetailView: UIView {
     func refreshSend() {
         let hasText = !(field.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         send.isEnabled = hasText && !busy
-        send.backgroundColor = hasText ? ChatPalette.tint : ChatPalette.fill3
-        send.tintColor = hasText ? ChatPalette.onTint : ChatPalette.label2
+        send.backgroundColor = hasText ? ChatPalette.tintFill : ChatPalette.fill3
+        send.tintColor = hasText ? ChatPalette.onTintFill : ChatPalette.label2
         stop.isEnabled = !busy
     }
 

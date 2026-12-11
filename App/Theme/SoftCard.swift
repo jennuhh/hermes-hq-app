@@ -183,7 +183,7 @@ final class SoftCardSurface: UIView {
     /// [bubble-card] The picture this card stands on: the app's, or the chats' for a reply.
     var backdrop: Backdrop = .app { didSet { if backdrop !== oldValue { paint() } } }
 
-    private let blur = UIVisualEffectView(effect: DesktopFrost.blur())
+    private var blur: UIVisualEffectView?
     private let tint = UIView()
     private let rim = UIView()
     /// [soft-card-style] Glass: made the first time it is picked.
@@ -200,7 +200,7 @@ final class SoftCardSurface: UIView {
         layer.cornerCurve = .continuous
         rim.layer.cornerCurve = .continuous
         rim.isUserInteractionEnabled = false
-        for view in [blur, tint, rim] as [UIView] { addSubview(view) }
+        for view in [tint, rim] as [UIView] { addSubview(view) }
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self, UITraitAccessibilityContrast.self]) { (view: SoftCardSurface, _) in
             view.paint()
         }
@@ -223,7 +223,21 @@ final class SoftCardSurface: UIView {
     ///   picture for bubbles); the glass draws its own edge.
     private func paint() {
         let style = SoftCard.style
-        blur.isHidden = style != .tinted
+        if style == .tinted {
+            let b = blur ?? {
+                let view = UIVisualEffectView(effect: DesktopFrost.blur())
+                view.isUserInteractionEnabled = false
+                insertSubview(view, at: 0)
+                blur = view
+                setNeedsLayout()
+                return view
+            }()
+            if b.effect == nil { b.effect = DesktopFrost.blur() }
+            b.isHidden = false
+        } else if let blur {
+            blur.isHidden = true
+            if blur.effect != nil { blur.effect = nil }
+        }
         tint.isHidden = style == .glass
         rim.isHidden = style == .glass
         switch style {
@@ -262,7 +276,7 @@ final class SoftCardSurface: UIView {
         if !open.contains(.bottom) { corners.formUnion([.layerMinXMaxYCorner, .layerMaxXMaxYCorner]) }
         layer.cornerRadius = radius
         layer.maskedCorners = corners
-        blur.frame = bounds
+        blur?.frame = bounds
         tint.frame = bounds
         // The edge runs off an open side, where the card's own clipping cuts it.
         let line = HQShape.line(1 / max(traitCollection.displayScale, 2))   // [Mac AAA 2026-11-16] one whole pixel on the Mac

@@ -575,7 +575,7 @@ nonisolated final class ShareNousFamily: @unchecked Sendable {
                 try await gateway.sender(keychain).send(ShareRequest(bot: ShareSamples.bot(), message: "Round \(round)"), roster: gateway.roster(username: "nous:u1"))
             }
             #expect(failure == .sessionEnded && failure?.blocksSheet == true, "round \(round)")
-            #expect(failure?.message == "Your gateway ended this iPhone’s session. Open Hermes HQ to sign in again.")
+            #expect(failure?.message == "Your gateway ended this iPhone’s session. Open HQ to sign in again.")
             // One renewal from the share, never a second; nothing else went out; the Keychain was not touched.
             #expect(gateway.count("POST /auth/native/refresh") == 1, "round \(round): \(gateway.labels)")
             #expect(gateway.labels == ["POST /auth/native/refresh"], "round \(round): \(gateway.labels)")

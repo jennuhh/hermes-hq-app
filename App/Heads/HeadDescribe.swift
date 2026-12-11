@@ -51,7 +51,7 @@ nonisolated enum HeadDescribe {
         (JSRegex(#"\b(wide|flat)\b"#), ["shape": "pebble", "outline": "wide"], "wide"),
         (JSRegex(#"\b(bucket)\b"#), ["shape": "shield"], "bucket"),
         (JSRegex(#"\b(hex\w*|gem)\b"#), ["shape": "diamond", "form": "hex"], "hex"),
-        (JSRegex(#"\b(dispatch|hermes|classic|original|logo)\b"#), ["shape": "dome", "face": "visor", "visor": "band"], "Hermes HQ"),
+        (JSRegex(#"\b(dispatch|hermes|classic|original|logo)\b"#), ["shape": "dome", "face": "visor", "visor": "band"], "HQ"),
         // a dot-matrix head's own outlines (native only; the Shapes words above give it the nearest outline)
         (JSRegex(#"\b(lanky|tall head|long face)\b"#), ["outline": "tall"], "tall"),
         (JSRegex(#"\b(pebble|stone|egg)\b"#), ["outline": "pebble"], "pebble"),

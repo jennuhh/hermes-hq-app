@@ -107,6 +107,9 @@ nonisolated struct TravelCardType {
 
 /// Interactive card tile control used for flight rows and hotel tiles: dims on iOS press, keeps crisp hover/press fill on Mac.
 private class TravelCardControl: UIControl {
+    /// [rich-cards] Right-click / long-press: Open <site> and Copy Link for the option's own link.
+    lazy var linkMenu = CardLinkMenu(attachedTo: self)
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, ThemeGenerationTrait.self]) { (control: TravelCardControl, _) in
@@ -152,17 +155,19 @@ nonisolated enum FlightsCardLayout {
     static let shown = 4
 
     /// The height of each piece of the card, top to bottom (0: not there). The view pins each piece to the same number.
+    /// [rich-cards] No `step`: one complete call never moves past it, so "Checking the fare" read as still working.
     struct Pieces {
-        var step: CGFloat = 0, note: CGFloat = 0, relaxed: CGFloat = 0
+        var header: CGFloat = 0, note: CGFloat = 0, relaxed: CGFloat = 0
         var row: CGFloat = 0, rows = 0
         var more: CGFloat = 0, chips: CGFloat = 0
         var height: CGFloat {
-            let all = ([step, note, relaxed] + Array(repeating: row, count: rows) + [more, chips]).filter { $0 > 0 }
+            let all = ([header, note, relaxed] + Array(repeating: row, count: rows) + [more, chips]).filter { $0 > 0 }
             return all.reduce(0, +) + CGFloat(max(0, all.count - 1)) * FlightsCardLayout.cardGap
         }
     }
 
-    static func relaxedWords(_ flights: TravelCards.Flights) -> String { "Relaxed filters: \(flights.relaxedFilters.joined(separator: ", "))" }
+    /// The wishes the search let go of, said as that (not as a filter the list is under).
+    static func relaxedWords(_ flights: TravelCards.Flights) -> String { "No exact match. Dropped: \(flights.relaxedFilters.joined(separator: ", "))" }
 
     /// One flight's row: three lines beside the price; at accessibility sizes the times, the route, two lines of
     /// details and the price each on their own line.
@@ -176,7 +181,10 @@ nonisolated enum FlightsCardLayout {
         let type = TravelCardType(category: category)
         let f = card.flights
         var p = Pieces()
-        if !f.step.isEmpty { p.step = TravelCardType.line(type.smallStrong) }
+        let header = TravelCards.header(f)
+        if !header.isEmpty {
+            p.header = TravelCardType.height(header, type.smallStrong, width: width, maxLines: HotelsCardLayout.metaLines(type))
+        }
         if !f.note.isEmpty { p.note = TravelCardType.height(f.note, type.body, width: width, maxLines: type.noteLines) }
         if !f.relaxedFilters.isEmpty {
             p.relaxed = TravelCardType.height(relaxedWords(f), type.smallStrong, width: width - dp(20), maxLines: type.noteLines) + dp(12)
@@ -184,7 +192,7 @@ nonisolated enum FlightsCardLayout {
         p.rows = card.expanded ? f.flights.count : min(shown, f.flights.count)
         p.row = rowHeight(type)
         if f.flights.count > shown { p.more = max(dp(30), TravelCardType.line(type.bodyStrong) + dp(10)) }
-        if !f.followUps.isEmpty { p.chips = TravelCardType.chipLayout(f.followUps, width: width, type: type).height }
+        if !f.followUps.isEmpty, !card.followUpsDone { p.chips = TravelCardType.chipLayout(f.followUps, width: width, type: type).height }
         return p
     }
 
@@ -244,14 +252,17 @@ final class FlightsCardView: UIView {
         let f = card.flights
         let type = TravelCardType(category: g.category)
         let p = FlightsCardLayout.pieces(card, width: g.width, category: g.category)
-        if !f.step.isEmpty {
-            let pill = UILabel()
-            pill.text = f.step
-            pill.font = type.smallStrong
-            pill.textColor = ChatPalette.tintText
-            pill.lineBreakMode = .byTruncatingTail
-            pill.accessibilityIdentifier = "travel.flights.step"
-            stack.addArrangedSubview(TravelCardType.pinned(pill, p.step))
+        // [rich-cards] The trip (or the one route every row shares) once, as the hotels' header: the rows keep their
+        // width for the times.
+        if p.header > 0 {
+            let header = UILabel()
+            header.text = TravelCards.header(f)
+            header.font = type.smallStrong
+            header.textColor = ChatPalette.label2
+            header.numberOfLines = HotelsCardLayout.metaLines(type)
+            header.lineBreakMode = .byTruncatingTail
+            header.accessibilityIdentifier = "travel.flights.header"
+            stack.addArrangedSubview(TravelCardType.pinned(header, p.header))
         }
         if !f.note.isEmpty {
             let note = UILabel()
@@ -312,7 +323,7 @@ final class FlightsCardView: UIView {
             stack.addArrangedSubview(TravelCardType.pinned(more, p.more))
         }
 
-        if !f.followUps.isEmpty {
+        if p.chips > 0 {
             let chips = TravelCardType.chips(f.followUps, width: g.width, type: type) { [weak self] text in self?.onFollowUp?(text) }
             stack.addArrangedSubview(TravelCardType.pinned(chips, p.chips))
         }
@@ -324,10 +335,15 @@ final class FlightsCardView: UIView {
         control.isAccessibilityElement = true
         control.accessibilityTraits = .button
         let times = TravelCards.timeRange(flight.departTime, flight.arriveTime)
-        let spokenParts = [
-            flight.airline, flight.routeLabel, times, flight.stopsLabel,
-            ShoppingCards.price(flight.price, currency: flight.currency),
-            card.asks(flight).contains(.book) ? "Booking requested" : (card.asks(flight).contains(.watchPrice) ? "Watching fare" : ""),
+        let fare = ShoppingCards.price(flight.price, currency: flight.currency, display: true)
+        // [rich-cards] What tells two rows apart is spoken too (duration, fare tier, old price, badge), in words: "SFO to
+        // JFK", "8:05 AM to 4:40 PM", never the arrow.
+        let was: String = flight.was.map { "was " + ShoppingCards.price($0, currency: flight.currency, display: true) } ?? ""
+        let state: String = card.asks(flight).contains(.book) ? "Booking requested" : (card.asks(flight).contains(.watchPrice) ? "Watching fare" : "")
+        let spokenParts: [String] = [
+            flight.airline, "\(flight.origin) to \(flight.destination)",
+            [flight.departTime, flight.arriveTime].filter { !$0.isEmpty }.joined(separator: " to "),
+            flight.duration, flight.stopsLabel, flight.fareTier.isEmpty ? flight.cabin : flight.fareTier, fare, was, flight.badge, state,
         ].filter { !$0.isEmpty }
         control.accessibilityLabel = spokenParts.joined(separator: ", ")
         control.accessibilityIdentifier = "travel.flight.\(index)"
@@ -338,6 +354,7 @@ final class FlightsCardView: UIView {
         #if targetEnvironment(macCatalyst)
         PointerEffects.surface(control)
         #endif
+        control.linkMenu.url = flight.url
 
         func label(_ text: String, _ font: UIFont, _ color: UIColor, lines: Int = 1) -> UILabel {
             let l = UILabel()
@@ -355,14 +372,14 @@ final class FlightsCardView: UIView {
             .filter { !$0.isEmpty }.joined(separator: " · ")
 
         let priceLabel = UILabel()
-        priceLabel.text = ShoppingCards.price(flight.price, currency: flight.currency)
+        priceLabel.text = fare
         priceLabel.font = type.price
         priceLabel.textColor = ChatPalette.label
 
         let wasLabel: UILabel? = flight.was.map { old in
             let l = UILabel()
             l.font = type.small
-            l.attributedText = NSAttributedString(string: ShoppingCards.price(old, currency: flight.currency), attributes: [
+            l.attributedText = NSAttributedString(string: ShoppingCards.price(old, currency: flight.currency, display: true), attributes: [
                 .font: type.small,
                 .foregroundColor: ChatPalette.label2,
                 .strikethroughStyle: NSUnderlineStyle.single.rawValue,
@@ -413,7 +430,10 @@ final class FlightsCardView: UIView {
             rowStack.spacing = dp(4)
         } else {
             let bagSummary = [flight.carryOn, flight.refundRule].filter { !$0.isEmpty }.joined(separator: " · ")
-            let topLine = times.isEmpty ? flight.routeLabel : "\(times)  ·  \(flight.routeLabel)"
+            // [rich-cards] With the route in the card's header, the top line is the times alone: the arrival and its
+            // "+1" aren't cut on a phone.
+            let topLine = times.isEmpty ? flight.routeLabel
+                : (TravelCards.headerShowsRoute(card.flights) ? times : "\(times)  ·  \(flight.routeLabel)")
             let leftStack = UIStackView(arrangedSubviews: [
                 label(topLine, type.title, ChatPalette.label),
                 label(details, type.body, ChatPalette.label2),
@@ -475,12 +495,13 @@ nonisolated enum HotelsCardLayout {
     static let tileSpacing: CGFloat = MacIdiom.pt(10)
 
     /// The height of each piece of the card, top to bottom (0: not there). The view pins each piece to the same number.
+    /// [rich-cards] No `step`, as a flight card's.
     struct Pieces {
-        var step: CGFloat = 0, meta: CGFloat = 0, note: CGFloat = 0, carousel: CGFloat = 0, chips: CGFloat = 0
+        var meta: CGFloat = 0, note: CGFloat = 0, carousel: CGFloat = 0, chips: CGFloat = 0
         var nameLines: Int = 1
         var hasSubtitle: Bool = false
         var height: CGFloat {
-            let all = [step, meta, note, carousel, chips].filter { $0 > 0 }
+            let all = [meta, note, carousel, chips].filter { $0 > 0 }
             return all.reduce(0, +) + CGFloat(max(0, all.count - 1)) * dp(8)
         }
     }
@@ -498,18 +519,21 @@ nonisolated enum HotelsCardLayout {
     static func nameLines(_ type: TravelCardType) -> Int { type.big ? 3 : 2 }
 
     /// Secondary line on a hotel tile: rating + neighborhood, else address, distance, star class, cancellation, or breakfast.
+    /// [rich-cards] The guest rating reads "4.3/5" (★ is the sheet's hotel class), and a free cancellation is said at
+    /// the end, so tiles can be compared on it without opening each.
     static func subtitle(_ hotel: TravelCards.Hotel) -> String {
         let primary = [
-            hotel.rating.map { String(format: "★ %.1f", $0) },
+            hotel.rating.map(TravelCards.ratingWords),
             hotel.neighborhood.isEmpty ? nil : hotel.neighborhood,
         ].compactMap { $0 }.joined(separator: " · ")
-        if !primary.isEmpty { return primary }
-        if !hotel.address.isEmpty { return hotel.address }
-        if !hotel.distance.isEmpty { return hotel.distance }
-        if let stars = hotel.stars { return "\(stars)-star" }
-        if !hotel.cancellation.isEmpty { return hotel.cancellation }
-        if !hotel.breakfast.isEmpty { return hotel.breakfast }
-        return ""
+        let base: String
+        if !primary.isEmpty { base = primary }
+        else if !hotel.address.isEmpty { base = hotel.address }
+        else if !hotel.distance.isEmpty { base = hotel.distance }
+        else if let stars = hotel.stars { base = "\(stars)-star" }
+        else if !hotel.cancellation.isEmpty { return hotel.cancellation }
+        else { return hotel.breakfast }
+        return TravelCards.freeCancellation(hotel) ? base + " · Free cancellation" : base
     }
 
     /// Actual lines needed for hotel names in this strip (1 when all names fit on 1 line, up to `nameLines(type)`).
@@ -559,7 +583,6 @@ nonisolated enum HotelsCardLayout {
         let type = TravelCardType(category: category)
         let model = card.hotels
         var p = Pieces()
-        if !model.step.isEmpty { p.step = TravelCardType.line(type.smallStrong) }
         let meta = metaWords(model)
         if !meta.isEmpty { p.meta = TravelCardType.height(meta, type.smallStrong, width: width, maxLines: metaLines(type)) }
         if !model.note.isEmpty { p.note = TravelCardType.height(model.note, type.body, width: width, maxLines: type.noteLines) }
@@ -568,7 +591,7 @@ nonisolated enum HotelsCardLayout {
         p.nameLines = measuredNameLines(model.hotels, itemWidth: itemW, type: type)
         p.hasSubtitle = model.hotels.contains { !subtitle($0).isEmpty }
         p.carousel = tileHeight(type, nameLines: p.nameLines, hasSubtitle: p.hasSubtitle)
-        if !model.followUps.isEmpty { p.chips = TravelCardType.chipLayout(model.followUps, width: width, type: type).height }
+        if !model.followUps.isEmpty, !card.followUpsDone { p.chips = TravelCardType.chipLayout(model.followUps, width: width, type: type).height }
         return p
     }
 
@@ -674,16 +697,19 @@ private final class HotelTileView: TravelCardControl {
         applyCardChrome(traits: traits)
         let priceWords: String
         if let nightly = hotel.pricePerNight {
-            priceWords = ShoppingCards.price(nightly, currency: hotel.currency) + " per night"
+            priceWords = ShoppingCards.price(nightly, currency: hotel.currency, display: true) + " per night"
         } else if let total = hotel.totalPrice {
-            priceWords = ShoppingCards.price(total, currency: hotel.currency) + " total"
+            priceWords = ShoppingCards.price(total, currency: hotel.currency, display: true) + " total"
         } else {
             priceWords = ""
         }
         let stateWords = asked.contains(.book) ? "Booking requested" : (asked.contains(.watchPrice) ? "Watching rate" : "")
-        accessibilityLabel = [hotel.name, hotel.badge, hotel.neighborhood, priceWords, stateWords]
+        // [rich-cards] The rating and the cancellation are spoken too: a VoiceOver user compares tiles on them as well.
+        let ratingWords = hotel.rating.map { String(format: "rated %.1f of 5", $0) } ?? ""
+        accessibilityLabel = [hotel.name, hotel.badge, ratingWords, hotel.neighborhood, priceWords, hotel.cancellation, stateWords]
             .filter { !$0.isEmpty }.joined(separator: ", ")
         accessibilityIdentifier = "travel.hotel.\(index)"
+        linkMenu.url = hotel.url
 
         photo.set(images: hotel.images, fallbackPages: [hotel.url], maxPoints: max(width, 220))
 
@@ -691,8 +717,8 @@ private final class HotelTileView: TravelCardControl {
         if !hotel.badge.isEmpty {
             badgeLabel.font = type.badge
             badgeLabel.text = hotel.badge
-            badgeLabel.textColor = ChatPalette.onTint
-            badgePill.backgroundColor = ChatPalette.tint
+            badgeLabel.textColor = ChatPalette.onTintFill
+            badgePill.backgroundColor = ChatPalette.tintFill
             badgePill.layer.cornerRadius = (ceil(type.badge.lineHeight) + dp(6)) / 2
         } else {
             badgeLabel.text = nil
@@ -714,17 +740,17 @@ private final class HotelTileView: TravelCardControl {
         let tintAttrs: [NSAttributedString.Key: Any] = [.font: type.bodyStrong, .foregroundColor: ChatPalette.tintText]
         let mutedAttrs: [NSAttributedString.Key: Any] = [.font: type.small, .foregroundColor: ChatPalette.label2]
         if let nightly = hotel.pricePerNight {
-            line.append(NSAttributedString(string: "\(ShoppingCards.price(nightly, currency: hotel.currency))/nt", attributes: tintAttrs))
+            line.append(NSAttributedString(string: "\(ShoppingCards.price(nightly, currency: hotel.currency, display: true))/nt", attributes: tintAttrs))
             if let was = hotel.was {
                 line.append(NSAttributedString(string: " ", attributes: mutedAttrs))
-                line.append(NSAttributedString(string: ShoppingCards.price(was, currency: hotel.currency), attributes: [
+                line.append(NSAttributedString(string: ShoppingCards.price(was, currency: hotel.currency, display: true), attributes: [
                     .font: type.small,
                     .foregroundColor: ChatPalette.label2,
                     .strikethroughStyle: NSUnderlineStyle.single.rawValue,
                 ]))
             }
         } else if let total = hotel.totalPrice {
-            line.append(NSAttributedString(string: "\(ShoppingCards.price(total, currency: hotel.currency)) total", attributes: tintAttrs))
+            line.append(NSAttributedString(string: "\(ShoppingCards.price(total, currency: hotel.currency, display: true)) total", attributes: tintAttrs))
         } else {
             line.append(NSAttributedString(string: hotel.hasCoordinates ? "View map & details" : "View details", attributes: tintAttrs))
         }
@@ -817,14 +843,6 @@ final class HotelsCardView: UIView, UIScrollViewDelegate {
             y += height + dp(8)
         }
 
-        if p.step > 0 {
-            let lbl = UILabel()
-            lbl.text = model.step
-            lbl.font = type.smallStrong
-            lbl.textColor = ChatPalette.tintText
-            lbl.lineBreakMode = .byTruncatingTail
-            place(lbl, x: side, width: g.width, height: p.step)
-        }
         let meta = HotelsCardLayout.metaWords(model)
         if p.meta > 0 {
             let lbl = UILabel()

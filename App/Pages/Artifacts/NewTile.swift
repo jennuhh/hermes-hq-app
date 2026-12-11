@@ -221,7 +221,7 @@ struct NewTileView: View {
                                 if idea.matched {
                                     Spacer(minLength: 4)
                                     Text("Fit")
-                                        .font(Font.hq(.caption2).weight(.semibold))
+                                        .font(Font.hq(.caption2, weight: .semibold))
                                         .foregroundStyle(Color.hqTintText)
                                         .padding(.horizontal, dp(6))
                                         .padding(.vertical, dp(2))
@@ -945,7 +945,8 @@ final class TileMakingCell: UICollectionViewCell {
         icon.tintColor = HQPalette.tint
         icon.image = UIImage(systemName: changing ? "wand.and.sparkles" : "sparkles")
         let font = HQFont.preferred(.subheadline)
-        title.font = UIFont(descriptor: font.fontDescriptor.withSymbolicTraits(.traitBold) ?? font.fontDescriptor, size: 0)
+        title.font = HQFont.portalWeighted(font, .bold)   // [portal] Mona Sans, by its axis
+            ?? UIFont(descriptor: font.fontDescriptor.withSymbolicTraits(.traitBold) ?? font.fontDescriptor, size: 0)
         title.textColor = HQPalette.label
         title.text = what
         detail.font = HQFont.preferred(.footnote)

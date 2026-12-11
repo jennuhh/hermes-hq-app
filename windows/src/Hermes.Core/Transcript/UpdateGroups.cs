@@ -155,7 +155,7 @@ public static class UpdateGroups
         public IReadOnlyList<UpdateRow> At(int index)
         {
             if (_made.TryGetValue(index, out var cached)) return cached;
-            var built = BuildMessageRows(Input.Messages[index], Input);
+            var built = BuildMessageRows(Input.Messages[index], Input, index);
             _made[index] = built;
             return built;
         }
@@ -240,7 +240,7 @@ public static class UpdateGroups
                 {
                     if (i == m.Message && r <= m.Row) continue;
                     var row = own[r];
-                    if (EndsTalk(row)) goto DoneAhead;
+                    if (EndsTalk(row) || IsGenericUpdateTrigger(row)) goto DoneAhead;
                     if (IsTalk(row)) talked = true;
                     if (talked && IsBotsReply(row) && !WritesToBot(i)) { answered = true; goto DoneAhead; }
                 }
@@ -256,7 +256,7 @@ public static class UpdateGroups
                 for (var r = upper - 1; r >= 0; r--)
                 {
                     var row = own[r];
-                    if (EndsTalk(row)) return false;
+                    if (EndsTalk(row) || IsGenericUpdateTrigger(row)) return false;
                     if (IsTalk(row)) return true;
                 }
             }
@@ -287,22 +287,28 @@ public static class UpdateGroups
             var firstReply = At(messageIndex).FirstOrDefault(IsBotsReply);
             if (firstReply == null) return false;
 
+            var sawWorkFinished = false;
             var minBack = Math.Max(0, messageIndex - 8);
             for (var i = messageIndex - 1; i >= minBack; i--)
             {
+                if (IsSilentReply(Input.Messages[i])) return false;
                 var own = At(i);
                 for (var r = own.Count - 1; r >= 0; r--)
                 {
                     var row = own[r];
                     if (row.Kind != UpdateRowKind.BackgroundResult || !IsBotTalk(row))
                     {
-                        if (IsSmall(row) && !EndsTalk(row)) continue;
+                        if (SkipsBeforeBotReply(row))
+                        {
+                            if (IsWorkFinished(row)) sawWorkFinished = true;
+                            continue;
+                        }
                         return false;
                     }
                     if (row.SentTo) return false;
                     // #601: `bot_mode_dm.py --run-delivery` is the other bot's reply to our own `message_agent`.
                     if (row.ReplyToOurDM) return false;
-                    if (row.Sender is { } bot && !Asked(bot, new Member(i, r))) return true;
+                    if (!sawWorkFinished && row.Sender is { } bot && !Asked(bot, new Member(i, r))) return true;
                     var title = Head(row.Title);
                     var names = new List<string>();
                     if (row.Sender?.Name is { Length: > 0 } sn) names.Add(sn);
@@ -354,7 +360,7 @@ public static class UpdateGroups
     }
 
     /// Converts one `ChatMessage` into the `UpdateRow`s `UpdateGroups` classifies.
-    public static IReadOnlyList<UpdateRow> BuildMessageRows(ChatMessage m, Input input)
+    public static IReadOnlyList<UpdateRow> BuildMessageRows(ChatMessage m, Input input, int index = -1)
     {
         var list = new List<UpdateRow>();
         if (m.Role == Role.System)
@@ -385,7 +391,7 @@ public static class UpdateGroups
                 list.Add(new UpdateRow($"{m.Id}|bg", m.Id, UpdateRowKind.BackgroundResult, Title: ph.Headline, Text: ph.Detail, Process: true));
                 return list;
             }
-            if (HelperFinishedRx.IsMatch(text))
+            if (HelperFinishedRx.IsMatch(text) || string.Equals(text, "Background update", StringComparison.OrdinalIgnoreCase))
             {
                 list.Add(new UpdateRow($"{m.Id}|bg", m.Id, UpdateRowKind.BackgroundResult, Title: text, Text: text, Glyph: StepGlyph.Subagent));
                 return list;
@@ -409,7 +415,10 @@ public static class UpdateGroups
                 var parsed = CronDeliveries.Parse(text);
                 var job = m.Job ?? parsed?.Job ?? "Scheduled job";
                 var body = parsed?.Body ?? text;
-                list.Add(new UpdateRow($"{m.Id}|bg", m.Id, UpdateRowKind.BackgroundResult, Title: job, Text: body, Cron: true, Sender: m.Sender));
+                if (CronDeliveries.SurfacesAsBubble(job, body, input.Messages, index))
+                    list.Add(new UpdateRow($"{m.Id}|b0", m.Id, UpdateRowKind.Bubble, Title: job, Text: body, Mine: false, Cron: true));
+                else
+                    list.Add(new UpdateRow($"{m.Id}|bg", m.Id, UpdateRowKind.BackgroundResult, Title: job, Text: body, Cron: true, Sender: m.Sender));
                 return list;
             }
             if (m.Sender != null)
@@ -475,7 +484,12 @@ public static class UpdateGroups
             if (IsVoiceTranscript(replyText))
                 list.Add(new UpdateRow($"{m.Id}|voice", m.Id, UpdateRowKind.BackgroundResult, Title: "Voice chat", Text: replyText, Voice: true));
             else if (CronDeliveries.MayBeCron(replyText) && CronDeliveries.Parse(replyText) is { } cronReply)
-                list.Add(new UpdateRow($"{m.Id}|bg", m.Id, UpdateRowKind.BackgroundResult, Title: cronReply.Job, Text: cronReply.Body, Cron: true, Sender: m.Sender));
+            {
+                if (CronDeliveries.SurfacesAsBubble(cronReply.Job, cronReply.Body, input.Messages, index))
+                    list.Add(new UpdateRow($"{m.Id}|b0", m.Id, UpdateRowKind.Bubble, Title: cronReply.Job, Text: cronReply.Body, Mine: false, Cron: true));
+                else
+                    list.Add(new UpdateRow($"{m.Id}|bg", m.Id, UpdateRowKind.BackgroundResult, Title: cronReply.Job, Text: cronReply.Body, Cron: true, Sender: m.Sender));
+            }
             else
                 list.Add(new UpdateRow($"{m.Id}|a", m.Id, UpdateRowKind.Bubble, Title: input.BotName, Text: replyText, Mine: false, Sender: m.Sender));
         }
@@ -494,13 +508,34 @@ public static class UpdateGroups
 
     public static bool EndsTalk(UpdateRow row) => row.Kind switch
     {
-        UpdateRowKind.Bubble => row.Mine,
-        UpdateRowKind.BackgroundResult => row.Cron,
+        UpdateRowKind.Bubble => row.Mine || row.Cron,
+        UpdateRowKind.BackgroundResult => row.Cron || row.Voice,
         UpdateRowKind.Prompt => true,
         _ => false,
     };
 
-    public static bool IsBotsReply(UpdateRow row) => row.Kind == UpdateRowKind.Bubble && !row.Mine && row.Sender == null;
+    public static bool IsGenericUpdateTrigger(UpdateRow row) => row.Kind switch
+    {
+        UpdateRowKind.BackgroundResult => !IsBotTalk(row) && !IsWorkFinished(row) && !row.Cron && !row.Voice,
+        UpdateRowKind.Notice => string.Equals(row.Text.Trim(), "Background update", StringComparison.OrdinalIgnoreCase),
+        _ => false,
+    };
+
+    public static bool SkipsBeforeBotReply(UpdateRow row) => row.Kind switch
+    {
+        UpdateRowKind.ToolRun => !row.Live,
+        UpdateRowKind.Notice => !TimelineNotes.IsFailedTurn(row.Text)
+            && !string.Equals(row.Text.Trim(), "Background update", StringComparison.OrdinalIgnoreCase),
+        UpdateRowKind.BackgroundResult => IsWorkFinished(row),
+        _ => false,
+    };
+
+    public static bool IsSilentReply(ChatMessage m) =>
+        (m.Role == Role.Assistant && !m.IsStreaming && TimelineNotes.IsSilentWords(m.Text))
+        || (m.Role == Role.System && m.Job == null
+            && string.Equals(m.Text.Trim(), "Nothing to report — this run was silent", StringComparison.Ordinal));
+
+    public static bool IsBotsReply(UpdateRow row) => row.Kind == UpdateRowKind.Bubble && !row.Mine && row.Sender == null && !row.Cron;
 
     public static bool IsBotTalk(UpdateRow row) =>
         row.Kind == UpdateRowKind.BackgroundResult && (row.SentTo || (row.Delivery && !row.Cron));

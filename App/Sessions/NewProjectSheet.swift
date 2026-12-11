@@ -193,7 +193,7 @@ struct NewProjectSheetView: View {
                         }
                         VStack(alignment: .leading, spacing: dp(2)) {
                             Text("Icon & Color")
-                                .font(Font.hq(.body).weight(.medium))
+                                .font(Font.hq(.body, weight: .medium))
                                 .foregroundStyle(Color.hqLabel)
                             Text(draft.look.summaryLabel)
                                 .font(Font.hq(.footnote))

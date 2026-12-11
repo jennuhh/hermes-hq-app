@@ -22,6 +22,9 @@ nonisolated struct ModelPreset: Hashable, Sendable, Codable {
 }
 
 final class ModelPrefs {
+    /// Posted on the main actor whenever favorites, folded providers, recents, or presets change locally or via sync.
+    static let didChange = Notification.Name("hq.modelPrefs.didChange")
+
     static let favoritesKey = "hermes.desktop.favorite-models"
     static let recentsKey = "dispatch.chat.recentModels"
     static let presetsKey = "hermes.desktop.model-presets"
@@ -55,7 +58,16 @@ final class ModelPrefs {
 
     nonisolated static func key(provider: String, model: String) -> String { "\(provider)::\(model)" }
 
+    nonisolated static func normalizeProfile(_ profile: String) -> String {
+        let trimmed = profile.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty || trimmed == "default" ? "" : trimmed
+    }
+
     private func storageKey(_ web: String) -> String { "\(web)|\(accountId)" }
+
+    private func postChanged() {
+        NotificationCenter.default.post(name: Self.didChange, object: self, userInfo: ["accountId": accountId])
+    }
 
     // MARK: Favourites (S:favorite-models.ts)
 
@@ -68,24 +80,48 @@ final class ModelPrefs {
 
     func setFavorites(_ keys: [String]) {
         var seen = Set<String>()
-        let next = keys.filter { seen.insert($0).inserted }
+        let next = keys.filter { !$0.isEmpty && seen.insert($0).inserted }
+        let prior = favorites
+        guard next != prior else { return }
         if next.isEmpty {
             defaults.removeObject(forKey: storageKey(Self.favoritesKey))
         } else if let data = try? JSONSerialization.data(withJSONObject: next) {
             defaults.set(data, forKey: storageKey(Self.favoritesKey))
         }
+        // Any newly added star should not remain masked by a stale per-profile missingStars cache.
+        let added = Set(next).subtracting(prior)
+        if !added.isEmpty { removeMissingStars(added) }
+        postChanged()
     }
 
     /// Star (it joins the end) or unstar a model.
     func toggleFavorite(provider: String, model: String) {
         let key = Self.key(provider: provider, model: model)
         let current = favorites
-        setFavorites(current.contains(key) ? current.filter { $0 != key } : current + [key])
+        if current.contains(key) {
+            setFavorites(current.filter { $0 != key })
+            return
+        }
+        // Match case-insensitively on provider so unstarring cleans up differently-cased aliases too.
+        let lower = Self.key(provider: provider.lowercased(), model: model)
+        if let existing = current.first(where: { Self.lowercasedKey($0) == lower }) {
+            setFavorites(current.filter { $0 != existing })
+        } else {
+            setFavorites(current + [key])
+        }
     }
 
-    func isFavorite(_ model: ModelChoice) -> Bool { favorites.contains(model.key) }
+    func isFavorite(_ model: ModelChoice) -> Bool {
+        let target = Self.lowercasedKey(model.key)
+        return favorites.contains { $0 == model.key || Self.lowercasedKey($0) == target }
+    }
 
-    // MARK: Folded providers (tester 2026-11-09)
+    nonisolated static func lowercasedKey(_ key: String) -> String {
+        guard let at = key.range(of: "::") else { return key.lowercased() }
+        return "\(key[..<at.lowerBound].lowercased())::\(key[at.upperBound...])"
+    }
+
+    // MARK: Folded providers
 
     /// The provider slugs whose sections the Models sheet shows folded to their heading.
     var foldedProviders: Set<String> {
@@ -93,29 +129,37 @@ final class ModelPrefs {
     }
 
     func setFoldedProviders(_ providers: Set<String>) {
-        if providers.isEmpty {
+        let cleaned = Set(providers.filter { !$0.isEmpty })
+        guard cleaned != foldedProviders else { return }
+        if cleaned.isEmpty {
             defaults.removeObject(forKey: storageKey(Self.foldedKey))
         } else {
-            defaults.set(providers.sorted(), forKey: storageKey(Self.foldedKey))
+            defaults.set(cleaned.sorted(), forKey: storageKey(Self.foldedKey))
         }
+        postChanged()
     }
 
-    // MARK: Known providers (tester 2026-11-09)
+    // MARK: Known providers
 
     /// [stale-stars] The providers `profile`'s last catalog listed; nil before one was read. A new chat's Switch Model
-    /// menu is drawn before its own catalog loads, and listed every star then, a removed provider's too ("annoying to
-    /// have to wait in every new session"); these keep those out until the catalog answers.
+    /// menu is drawn before its own catalog loads, and listed every star then, a removed provider's too; these keep
+    /// those out until the catalog answers.
     func knownProviders(profile: String) -> Set<String>? {
-        guard let all = defaults.dictionary(forKey: storageKey(Self.knownProvidersKey)),
-              let slugs = all[profile] as? [String] else { return nil }
-        return Set(slugs)
+        let key = Self.normalizeProfile(profile)
+        guard let all = defaults.dictionary(forKey: storageKey(Self.knownProvidersKey)) else { return nil }
+        if let slugs = all[key] as? [String] { return Set(slugs) }
+        if key.isEmpty, let legacy = all["default"] as? [String] { return Set(legacy) }
+        return nil
     }
 
     func setKnownProviders(_ slugs: Set<String>, profile: String) {
+        let key = Self.normalizeProfile(profile)
         var all = defaults.dictionary(forKey: storageKey(Self.knownProvidersKey)) ?? [:]
         let next = slugs.sorted()
-        if all[profile] as? [String] == next { return }
-        all[profile] = next
+        let hadLegacy = key.isEmpty && all["default"] != nil
+        if all[key] as? [String] == next && !hadLegacy { return }
+        all[key] = next
+        if key.isEmpty { all["default"] = nil }
         defaults.set(all, forKey: storageKey(Self.knownProvidersKey))
     }
 
@@ -132,20 +176,26 @@ final class ModelPrefs {
         if changed { defaults.set(all, forKey: storageKey(Self.knownProvidersKey)) }
     }
 
-    // MARK: Missing stars (tester 2026-11-10)
+    // MARK: Missing stars
 
     /// [ghost-stars] The starred keys `profile`'s last catalog didn't list: a model its provider dropped, or a provider
-    /// that is gone. The known providers alone left a kept provider's dropped models in every new chat's menu until
-    /// the chat's own catalog answered.
+    /// that is gone.
     func missingStars(profile: String) -> Set<String> {
-        Set((defaults.dictionary(forKey: storageKey(Self.missingStarsKey))?[profile] as? [String]) ?? [])
+        let key = Self.normalizeProfile(profile)
+        guard let all = defaults.dictionary(forKey: storageKey(Self.missingStarsKey)) else { return [] }
+        if let rows = all[key] as? [String] { return Set(rows) }
+        if key.isEmpty, let legacy = all["default"] as? [String] { return Set(legacy) }
+        return []
     }
 
     func setMissingStars(_ keys: Set<String>, profile: String) {
+        let key = Self.normalizeProfile(profile)
         var all = defaults.dictionary(forKey: storageKey(Self.missingStarsKey)) ?? [:]
         let next = keys.sorted()
-        if (all[profile] as? [String] ?? []) == next { return }
-        all[profile] = next.isEmpty ? nil : next
+        let hadLegacy = key.isEmpty && all["default"] != nil
+        if (all[key] as? [String] ?? []) == next && !hadLegacy { return }
+        all[key] = next.isEmpty ? nil : next
+        if key.isEmpty { all["default"] = nil }
         if all.isEmpty {
             defaults.removeObject(forKey: storageKey(Self.missingStarsKey))
         } else {
@@ -153,12 +203,37 @@ final class ModelPrefs {
         }
     }
 
-    /// [stale-stars] Settings › Clear Favorite & Recent Models (tester 2026-11-09: a removed provider's stars
-    /// can't be unstarred, since no list shows its models any more).
+    /// Drops `keys` from every profile's cached missing-stars list (e.g. when newly starred or synced in).
+    func removeMissingStars(_ keys: Set<String>) {
+        guard !keys.isEmpty, var all = defaults.dictionary(forKey: storageKey(Self.missingStarsKey)) else { return }
+        var changed = false
+        for (profile, value) in all {
+            guard let rows = value as? [String] else { continue }
+            let filtered = rows.filter { !keys.contains($0) }
+            if filtered.count != rows.count {
+                all[profile] = filtered.isEmpty ? nil : filtered
+                changed = true
+            }
+        }
+        guard changed else { return }
+        if all.isEmpty {
+            defaults.removeObject(forKey: storageKey(Self.missingStarsKey))
+        } else {
+            defaults.set(all, forKey: storageKey(Self.missingStarsKey))
+        }
+    }
+
+    /// Clears every profile's cached missing-stars list (e.g. after syncing preferences or unhiding models).
+    func clearMissingStars() {
+        defaults.removeObject(forKey: storageKey(Self.missingStarsKey))
+    }
+
+    /// [stale-stars] Settings › Clear Favorite & Recent Models.
     func clearFavoritesAndRecents() {
         defaults.removeObject(forKey: storageKey(Self.favoritesKey))
         defaults.removeObject(forKey: storageKey(Self.recentsKey))
         defaults.removeObject(forKey: storageKey(Self.missingStarsKey))
+        postChanged()
     }
 
     // MARK: Recents (S:ui-chat/title-menu.ts:59-76)
@@ -184,18 +259,23 @@ final class ModelPrefs {
             if let pn = m.providerName { o["providerName"] = pn }
             return o
         }
-        if let data = try? JSONSerialization.data(withJSONObject: rows) { defaults.set(data, forKey: storageKey(Self.recentsKey)) }
+        if let data = try? JSONSerialization.data(withJSONObject: rows) {
+            defaults.set(data, forKey: storageKey(Self.recentsKey))
+            postChanged()
+        }
     }
 
     // MARK: Presets (V:store/model-presets.ts:9-53)
 
-    private var allPresets: [String: ModelPreset] {
+    /// All stored per-model presets keyed by `provider::model`.
+    var allPresets: [String: ModelPreset] {
         guard let data = defaults.data(forKey: storageKey(Self.presetsKey)),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
         var out: [String: ModelPreset] = [:]
         for (key, value) in object {
             guard let o = value as? [String: Any] else { continue }
-            out[key] = ModelPreset(effort: o["effort"] as? String, fast: o["fast"] as? Bool)
+            let fast = (o["fast"] as? Bool) ?? (o["serviceTier"] as? String).map { $0 != "normal" }
+            out[key] = ModelPreset(effort: o["effort"] as? String, fast: fast)
         }
         return out
     }
@@ -222,15 +302,26 @@ final class ModelPrefs {
         writePresets(all)
     }
 
+    /// Replaces the entire presets map (used by cross-app preferences sync).
+    func setAllPresets(_ all: [String: ModelPreset]) {
+        guard all != allPresets else { return }
+        writePresets(all)
+    }
+
     private func writePresets(_ all: [String: ModelPreset]) {
         var object: [String: Any] = [:]
         for (key, preset) in all {
             var o: [String: Any] = [:]
             if let effort = preset.effort { o["effort"] = effort }
             if let fast = preset.fast { o["fast"] = fast }
-            object[key] = o
+            if !o.isEmpty { object[key] = o }
         }
-        if let data = try? JSONSerialization.data(withJSONObject: object) { defaults.set(data, forKey: storageKey(Self.presetsKey)) }
+        if object.isEmpty {
+            defaults.removeObject(forKey: storageKey(Self.presetsKey))
+        } else if let data = try? JSONSerialization.data(withJSONObject: object) {
+            defaults.set(data, forKey: storageKey(Self.presetsKey))
+        }
+        postChanged()
     }
 
     // MARK: Sign Out

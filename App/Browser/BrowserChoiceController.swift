@@ -177,15 +177,15 @@ import UIKit
         // [cloud-hosted] Nothing is wrong there: the page offers the two browsers a hosted bot can have.
         if choice.hosted, choice.blocked == "hosted" { return nil }
         return switch choice.blocked {
-        case "real_profile": "\(name) is set to use your real Chrome profile through Hermes’s own setting, so Hermes HQ doesn’t run its browser."
+        case "real_profile": "\(name) is set to use your real Chrome profile through Hermes’s own setting, so HQ doesn’t run its browser."
         case "released": "\(name)’s browser was turned off in its Hermes settings."
-        case "external", "fixed": "\(name) is connected to a Chrome you started yourself, so Hermes HQ doesn’t run its browser."
-        case "remote": "\(name) uses a browser on another computer, so Hermes HQ leaves it alone."
-        case "camofox": "\(name) browses through Camofox, so Hermes HQ leaves it alone."
-        case "off": "Hermes HQ’s browser add\u{2011}on is switched off for \(name), so its browser can’t be changed here."
+        case "external", "fixed": "\(name) is connected to a Chrome you started yourself, so HQ doesn’t run its browser."
+        case "remote": "\(name) uses a browser on another computer, so HQ leaves it alone."
+        case "camofox": "\(name) browses through Camofox, so HQ leaves it alone."
+        case "off": "HQ’s browser add\u{2011}on is switched off for \(name), so its browser can’t be changed here."
         case "no_browser": "\(name) doesn’t use a browser. Its browser tools are turned off in Hermes."
-        case "starting": "Hermes HQ is still starting \(name)’s browser. This takes a moment."
-        default: "Hermes HQ doesn’t run \(name)’s browser, so its profile and window can’t be changed here."
+        case "starting": "HQ is still starting \(name)’s browser. This takes a moment."
+        default: "HQ doesn’t run \(name)’s browser, so its profile and window can’t be changed here."
         }
     }
 
@@ -208,7 +208,7 @@ import UIKit
 
     /// The take-over button's title, when the plugin offers it.
     static func takeOverTitle(_ choice: BrowserChoice, name: String) -> String? {
-        choice.canTakeOver && !choice.changeable && !choice.cloud ? "Let Hermes HQ Run \(name)’s Browser" : nil
+        choice.canTakeOver && !choice.changeable && !choice.cloud ? "Let HQ Run \(name)’s Browser" : nil
     }
 
     /// What taking over changes, for the confirm alert.
@@ -218,7 +218,7 @@ import UIKit
         case "released": "its browser setting in Hermes is turned back on"
         default: "it stops using the Chrome you started yourself"
         }
-        return "Hermes HQ will run a Chrome just for \(name) on \(HostWord.phrase), and \(change). Then you can give it a copy of "
+        return "HQ will run a Chrome just for \(name) on \(HostWord.phrase), and \(change). Then you can give it a copy of "
             + "your Chrome profile and watch it here. You can switch back in Hermes’s settings at any time."
     }
 
@@ -309,9 +309,9 @@ struct BrowserChoiceView: View {
                  ? "Bots set to Browser Use Cloud can’t open a browser until you add a key again or switch them back to Hermes Cloud’s browser."
                  : "Bots set to Browser Use Cloud can’t open a browser until you add a key again or switch them back to their own.")
         }
-        .alert("Let Hermes HQ Run \(model.bot.name)’s Browser?", isPresented: $model.confirmingTakeOver,
+        .alert("Let HQ Run \(model.bot.name)’s Browser?", isPresented: $model.confirmingTakeOver,
                presenting: model.choice) { _ in
-            Button("Let Hermes HQ Run It") { model.apply(.takeOver) }
+            Button("Let HQ Run It") { model.apply(.takeOver) }
             Button("Cancel", role: .cancel) {}
         } message: { choice in
             Text(BrowserChoiceModel.takeOverMessage(choice, name: model.bot.name))
@@ -337,11 +337,11 @@ struct BrowserChoiceView: View {
 
     @ViewBuilder private func profileSection(_ choice: BrowserChoice) -> some View {
         Section {
-            row(title: "Its Own Profile", subtitle: "Signed in only where \(model.bot.name) signed in", selected: choice.copy == nil && !choice.cloud,
+            row(title: "Its Own Profile", value: nil, hint: "Signed in only where \(model.bot.name) signed in", selected: choice.copy == nil && !choice.cloud,
                 enabled: choice.changeable || choice.cloud, id: "browser.choice.own") { if choice.copy != nil || choice.cloud { model.apply(.own) } }
             if !choice.cloud, let profiles = model.profiles, profiles.supported {
                 ForEach(profiles.profiles) { profile in
-                    row(title: "Copy of \(profile.name)", subtitle: profile.account, selected: choice.copy?.dir == profile.dir,
+                    row(title: "Copy of \(profile.name)", value: profile.account, hint: profile.account, selected: choice.copy?.dir == profile.dir,
                         enabled: choice.changeable, id: "browser.choice.profile.\(profile.dir)") {
                         if choice.copy?.dir != profile.dir { model.confirming = profile }
                     }
@@ -371,7 +371,7 @@ struct BrowserChoiceView: View {
     /// [cloud-hosted] On Hermes Cloud a bot has no Chrome of its own: the first choice is the browser Hermes Cloud gives it.
     @ViewBuilder private func hostedSection(_ choice: BrowserChoice) -> some View {
         Section {
-            row(title: "Hermes Cloud’s Browser", subtitle: "The cloud browser Hermes Cloud sets up", selected: !choice.cloud,
+            row(title: "Hermes Cloud’s Browser", value: nil, hint: "The cloud browser Hermes Cloud sets up", selected: !choice.cloud,
                 enabled: choice.cloud, id: "browser.choice.hosted") { if choice.cloud { model.apply(.own) } }
         } header: { HQSectionLabel {
             Text("Browser")
@@ -386,7 +386,7 @@ struct BrowserChoiceView: View {
     @ViewBuilder private func cloudSection(_ choice: BrowserChoice) -> some View {
         let offered = choice.cloud || !["off", "no_browser"].contains(choice.blocked ?? "")
         Section {
-            row(title: "Browser Use Cloud", subtitle: "A cloud browser on your Browser Use account", selected: choice.cloud,
+            row(title: "Browser Use Cloud", value: nil, hint: "A cloud browser on your Browser Use account", selected: choice.cloud,
                 enabled: offered, id: "browser.choice.cloud") { model.chooseCloud() }
                 .disabled(!offered)
             Button {
@@ -428,20 +428,30 @@ struct BrowserChoiceView: View {
     }
 
     /// `enabled` false greys the title (an explicit primary colour wouldn't dim with the section's `.disabled`).
-    private func row(title: String, subtitle: String?, selected: Bool, enabled: Bool, id: String,
+    /// Uniform 1-line choice rows matching sibling API Key / Refresh rows; optional account sits trailing before ✓.
+    private func row(title: String, value: String?, hint: String?, selected: Bool, enabled: Bool, id: String,
                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack {
-                VStack(alignment: .leading, spacing: dp(2)) {
-                    Text(title).foregroundStyle(enabled ? Color.hqLabel : Color.hqLabel2)
-                    if let subtitle, !subtitle.isEmpty { Text(subtitle).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2) }
+            HStack(spacing: dp(8)) {
+                Text(title)
+                    .foregroundStyle(enabled ? Color.hqLabel : Color.hqLabel2)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                Spacer(minLength: 12)
+                if let value, !value.isEmpty {
+                    Text(value)
+                        .font(Font.hq(.subheadline))
+                        .foregroundStyle(Color.hqLabel2)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
-                .padding(.vertical, dp(4))
-                Spacer()
                 if selected { Image(systemName: "checkmark").foregroundStyle(.tint).fontWeight(.semibold) }
             }
             .contentShape(Rectangle())
         }
+        .hqMacFormRowHeight()
+        .accessibilityHint(hint ?? "")
+        .help(hint ?? "")
         .accessibilityIdentifier(id)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

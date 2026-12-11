@@ -16,6 +16,10 @@
 //   `pre_llm_call` injects the full pre-researched plan and records the start.
 // - Hide dismisses silently (no chat bubble) and calls `POST /api/plugins/hermes-hq-proactive/tasks/<id>/hide`
 //   so the plugin learns at once and iPhone/Mac stay in step through `GET /tasks/states`.
+// [proactivity-080] Only the newest deck in a chat can be started: an older one settles ("Replaced by newer
+// suggestions"), and so does a card the plugin expired unanswered (`expired` in `/tasks/states`). This works with any
+// plugin, because the app works out which deck is newest itself. After a Hide the chat says "Hidden · Fewer like
+// this" with Undo for 5 seconds (`POST /tasks/<id>/unhide`, plugin 0.8.0 and later).
 
 import CryptoKit
 import Foundation
@@ -46,6 +50,65 @@ nonisolated enum ProactiveDeckCards {
         case pending
         case started
         case hidden
+        /// [proactivity-080] The plugin expired it unanswered: settled, never startable.
+        case expired
+    }
+
+    // MARK: [proactivity-080] Hide feedback and Undo
+
+    // What the chat and the Favorites card say right after a Hide are ProactivityBeta.hiddenWords and .undoTitle (one
+    // name per thing, shared with Settings and Windows).
+
+    /// How long Undo stays offered.
+    static let undoSeconds: TimeInterval = 5
+
+    /// Whether a plugin of `version` can undo a Hide (`ProactivityBeta.undoHideVersion`, 0.8.0-beta.1: a pre-release
+    /// of 0.8.0 counts). Unknown or unreadable: no (Undo is left out rather than failing).
+    static func supportsUnhide(version: String?) -> Bool {
+        guard let version, !version.isEmpty else { return false }
+        return AddOnChanges.versionAtLeast(version, ProactivityBeta.undoHideVersion)
+    }
+
+    /// `/api/plugins/hermes-hq-proactive/tasks/<id>/<action>` (start, hide, unhide).
+    static func taskPath(_ id: String, _ action: String) -> String {
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        return "\(pluginRoute)/tasks/\(encoded)/\(action)"
+    }
+
+    // MARK: [proactivity-080] Which deck is newest
+
+    /// The chat row id of a deck: one per deck call in a message.
+    static func rowId(messageId: String, callId: String) -> String { "\(messageId)|pdeck\(callId)" }
+
+    /// The row id of the newest deck the plugin admitted in `messages` (the last one drawn), nil with none. Every
+    /// other deck in the chat is older and settles: its cards can no longer be started.
+    static func newestDeckRowId(in messages: [ChatMessage]) -> String? {
+        for message in messages.reversed() where message.role == .assistant {
+            for part in message.parts.reversed() {
+                guard case .tool(let call) = part, parse(call) != nil else { continue }
+                return rowId(messageId: message.id, callId: call.id)
+            }
+        }
+        return nil
+    }
+
+    // MARK: [proactivity-080] The check-in's line in chat
+
+    /// The line a scheduled check-in leaves in chat, by its job ("Proactivity" is the morning one, "Proactivity
+    /// midday" the midday one; the job names never change, because Windows matches them exactly) and its body
+    /// ("Check-in", or "Check-in (manual)" from Check In Now). Nil for anything else.
+    static func checkInLine(job: String, body: String) -> (sender: String, words: String)? {
+        let name = job.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard name == "proactivity" || name == "proactivity midday" else { return nil }
+        var text = body.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if text.hasPrefix("proactivity ") { text.removeFirst("proactivity ".count) }
+        switch text {
+        case "check-in": return ("Proactivity", name == "proactivity midday" ? "Midday check-in" : "Morning check-in")
+        case "check-in (morning)": return ("Proactivity", "Morning check-in")
+        case "check-in (midday)": return ("Proactivity", "Midday check-in")
+        case "check-in (manual)": return ("Proactivity", "Check-in you asked for")
+        default: return nil
+        }
     }
 
     struct Task: Hashable, Sendable {
@@ -341,13 +404,42 @@ nonisolated enum ProactiveDeckCards {
 
     /// Parse `GET /api/plugins/hermes-hq-proactive/tasks/states` JSON payload.
     static func parseStatesResponse(_ data: Data) -> [String: CardStatus] {
+        parseStates(data)?.states ?? [:]
+    }
+
+    /// [proactivity-080] The states, and whether the list is whole: fewer than `statesLimit` entries means the plugin
+    /// listed every card it has as started, hidden or expired, so a card missing from it is pending there. Nil when
+    /// the answer is not a states list at all (then nothing can be read from what is missing).
+    static func parseStates(_ data: Data) -> (states: [String: CardStatus], complete: Bool)? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let states = root["states"] as? [String: Any] else { return [:] }
+              let states = root["states"] as? [String: Any] else { return nil }
         var out: [String: CardStatus] = [:]
         for (id, raw) in states {
             if let raw = raw as? String, let st = CardStatus(rawValue: raw.lowercased()) { out[id] = st }
         }
-        return out
+        return (out, states.count < statesLimit)
+    }
+
+    /// [proactivity-080] Hidden cards that were taken back somewhere else (an Undo on another device): the plugin has
+    /// them pending again. Only cards whose Hide this device had fully handed over before asking (`settledHidden`)
+    /// count; a card the plugin lists as pending, or leaves out of a whole list (0.8 lists only started, hidden and
+    /// expired cards), is back.
+    static func takenBack(_ remote: [String: CardStatus], complete: Bool, settledHidden: Set<String>) -> Set<String> {
+        settledHidden.filter { id in
+            switch remote[id] {
+            case .pending?: return true
+            case nil: return complete
+            default: return false
+            }
+        }
+    }
+
+    /// [proactivity-080] The card's status in the answer to `POST /tasks/<id>/unhide` (`{"ok": true, "task": {…}}`):
+    /// "pending", or "expired" when its time passed while it was hidden.
+    static func unhiddenStatus(in data: Data) -> CardStatus? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let task = root["task"] as? [String: Any], let raw = task["status"] as? String else { return nil }
+        return CardStatus(rawValue: raw.lowercased())
     }
 
     // MARK: Started and hidden cards, one bot
@@ -358,17 +450,22 @@ nonisolated enum ProactiveDeckCards {
     struct States: Hashable, Sendable {
         private(set) var started: [String] = []
         private(set) var hidden: [String] = []
+        /// [proactivity-080] Cards the plugin expired unanswered: settled like hidden ones, but said differently.
+        private(set) var expired: [String] = []
 
-        init(started: [String] = [], hidden: [String] = []) {
+        init(started: [String] = [], hidden: [String] = [], expired: [String] = []) {
             for id in started { start(id) }
             for id in hidden { hide(id) }
+            for id in expired { expire(id) }
         }
 
         /// True when something changed.
         @discardableResult mutating func start(_ id: String) -> Bool {
             let wasHidden = hidden.firstIndex(of: id)
             if let wasHidden { hidden.remove(at: wasHidden) }
-            guard !started.contains(id) else { return wasHidden != nil }
+            let wasExpired = expired.firstIndex(of: id)
+            if let wasExpired { expired.remove(at: wasExpired) }
+            guard !started.contains(id) else { return wasHidden != nil || wasExpired != nil }
             started.append(id)
             if started.count > statesLimit { started.removeFirst(started.count - statesLimit) }
             return true
@@ -382,6 +479,23 @@ nonisolated enum ProactiveDeckCards {
             return true
         }
 
+        /// [proactivity-080] A Hide undone (taken back before it went out, or the plugin's unhide answered): the card
+        /// is back in its deck. True when something changed.
+        @discardableResult mutating func unhide(_ id: String) -> Bool {
+            guard let index = hidden.firstIndex(of: id) else { return false }
+            hidden.remove(at: index)
+            return true
+        }
+
+        /// [proactivity-080] The plugin expired the card unanswered. A started or hidden card keeps what was done to
+        /// it. True when something changed.
+        @discardableResult mutating func expire(_ id: String) -> Bool {
+            guard !started.contains(id), !hidden.contains(id), !expired.contains(id) else { return false }
+            expired.append(id)
+            if expired.count > statesLimit { expired.removeFirst(expired.count - statesLimit) }
+            return true
+        }
+
         /// The plugin's record merged in, in a fixed order (ids sorted) so two devices end the same. True when
         /// something changed. `pending` changes nothing: what was done here and not yet told to the plugin stays.
         @discardableResult mutating func merge(_ remote: [String: CardStatus]) -> Bool {
@@ -390,6 +504,7 @@ nonisolated enum ProactiveDeckCards {
                 switch remote[id] {
                 case .started?: if start(id) { changed = true }
                 case .hidden?: if hide(id) { changed = true }
+                case .expired?: if expire(id) { changed = true }
                 default: break
                 }
             }

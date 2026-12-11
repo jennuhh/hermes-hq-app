@@ -58,8 +58,6 @@ nonisolated struct AskCardGeometry: @unchecked Sendable {
     var chips: [(chip: CGRect, icon: CGRect)]
     /// Hairline dividers drawn inside the card (header separator, choice list top rule, inset row rules).
     var dividers: [Divider] = []
-    /// The choices wait while "Something else…" or "Editing Reply" composer strip is open.
-    var disabled: Bool
     /// [asks v2] The choice picked (0-based) whose ready reply expands inline underneath it.
     var picked: Int? = nil
     /// [asks v2] Background band behind the picked row + inline accordion drawer.
@@ -90,7 +88,7 @@ nonisolated enum AskCardLayout {
     /// Bold-Text-aware font helper (steps drawn weights only when UIKit has not already bolded them).
     private static func font(_ style: UIFont.TextStyle, _ category: UIContentSizeCategory,
                              weight: UIFont.Weight = .regular, cap: CGFloat? = nil) -> UIFont {
-        let stepped = HQFont.drawn(weight, bold: HQAccessibility.stepsDrawnWeights)
+        let stepped = HQFont.drawnSans(weight)
         return PromptFonts.font(style, category, weight: stepped, cap: cap)
     }
 
@@ -120,7 +118,7 @@ nonisolated enum AskCardLayout {
         if card.stale && card.answer == nil {
             return makeFolded(card, gap: gap, width: width, category: category)
         }
-        if let answer = card.answer, card.delivery != .failed, !card.expanded {
+        if let answer = card.answer, !card.expanded {
             return makeReceipt(card, answer: answer, gap: gap, width: width, category: category)
         }
         return makeCard(card, top: max(0, gap) + dp(8), width: width, category: category,
@@ -322,9 +320,11 @@ nonisolated enum AskCardLayout {
         var otherPencilFrame: CGRect?
         var block: ReplyBlock?
         var pickedBand: CGRect?
+        var sentShowAll: CGRect?
+        var sentShowAllTitle = ""
 
-        if let answer = card.answer, card.delivery != .failed {
-            let status = AskCards.status(a, answer)
+        if let answer = card.answer {
+            let status = AskCards.status(a, answer, delivery: card.delivery)
             let statusFont = font(.footnote, category, weight: .semibold, cap: 24)
             let m = ceil(min(22, max(15, statusFont.pointSize * 1.15)))
             let lineH = ceil(statusFont.lineHeight)
@@ -345,28 +345,26 @@ nonisolated enum AskCardLayout {
             y += max(first, st.size.height + (first - lineH) / 2)
             spoken.append(status)
             if case .sent(_, _, let reply) = answer, !reply.isEmpty {
+                // The reply that went, clamped like the drawer's (a long email would fill the screen), with its Show All.
                 y += 8
                 let w = innerW - m - 6
-                let r = TextKitLayout(PromptLayout.text(reply, bodyFont, ChatPalette.label2), width: w)
+                let (r, cut) = PromptLayout.clamped(PromptLayout.text(reply, bodyFont, ChatPalette.label2), width: w,
+                                                    maxLines: card.replyExpanded ? 0 : PromptRows.askReplyLines)
                 texts.append(PromptPlacedText(text: r, frame: CGRect(x: x + m + 6, y: y, width: w, height: r.size.height)))
                 y += r.size.height
                 spoken.append(reply)
+                if cut || (card.replyExpanded && PromptLayout.lineCount(r) > PromptRows.askReplyLines) {
+                    sentShowAllTitle = card.replyExpanded ? "Show Less" : "Show All"
+                    let moreFont = font(.footnote, category, weight: .medium, cap: 22)
+                    let more = TextKitLayout(linkText(sentShowAllTitle, moreFont, ChatPalette.tintText), width: nil)
+                    let frame = CGRect(x: x + m + 6, y: y + 6, width: more.size.width, height: more.size.height)
+                    texts.append(PromptPlacedText(text: more, frame: frame))
+                    sentShowAll = frame.insetBy(dx: -dp(8), dy: -max(0, (44 - frame.height) / 2))
+                    y = frame.maxY
+                }
             }
             y += padV
         } else {
-            if let failedAnswer = card.answer, card.delivery == .failed {
-                let noteFont = font(.footnote, category, weight: .semibold, cap: 22)
-                let m = ceil(min(20, max(14, noteFont.pointSize * 1.1)))
-                let lineH = ceil(noteFont.lineHeight)
-                let first = max(lineH, m)
-                let msg = "Not sent (\(AskCards.receiptTitle(a, failedAnswer, delivery: .sent))) — tap a choice to retry"
-                y += 10
-                let (st, _) = PromptLayout.clamped(PromptLayout.text(msg, noteFont, ChatPalette.red), width: innerW - m - 6, maxLines: 2)
-                texts.append(PromptPlacedText(text: st, frame: CGRect(x: x + m + 6, y: y + (first - lineH) / 2, width: innerW - m - 6, height: st.size.height)))
-                symbols.append(PromptSymbol(frame: CGRect(x: x, y: y + (first - m) / 2, width: m, height: m), name: "exclamationmark.circle", style: .dim))
-                y += max(first, st.size.height + (first - lineH) / 2)
-                spoken.append(msg)
-            }
             // Hairline-divided full-width action list.
             y += 14
             dividers.append(AskCardGeometry.Divider(frame: CGRect(x: side, y: y, width: cardW, height: 0), fullWidth: true))
@@ -581,11 +579,14 @@ nonisolated enum AskCardLayout {
             quoteToggle: quoteToggleRect,
             quoteToggleTitle: quoteToggleTitle,
             chips: chips,
-            dividers: dividers,
-            disabled: card.answering || card.editingReply
+            dividers: dividers
         )
         geometry.picked = card.picked
         geometry.pickedBand = pickedBand
+        if let sentShowAll {
+            geometry.showAll = sentShowAll
+            geometry.showAllTitle = sentShowAllTitle
+        }
         if let override = toggleOverride {
             geometry.toggleFrame = override.frame
             geometry.toggleLabel = override.label
@@ -632,7 +633,8 @@ nonisolated enum AskCardLayout {
             }
             return receiptTitle
         }()
-        let titleColor: UIColor = card.delivery == .failed ? ChatPalette.red : ChatPalette.label
+        // Unconfirmed isn't an error (it may well have gone): no red, just the words and the dim mark.
+        let titleColor: UIColor = ChatPalette.label
 
         let titleX = x + mark + 10
         let titleW = max(60, innerW - mark - 10 - chevW - 8)
@@ -677,7 +679,7 @@ nonisolated enum AskCardLayout {
         )]
         var y = headY + firstH + 3
 
-        let statusSpoken = AskCards.status(a, answer)
+        let statusSpoken = AskCards.status(a, answer, delivery: card.delivery)
         var spoken = [source(a, category: category).1, a.question].filter { !$0.isEmpty }
         let previewText: String
         let previewLines: Int
@@ -702,7 +704,7 @@ nonisolated enum AskCardLayout {
         let accessibility = spoken.joined(separator: ". ")
         var geometry = AskCardGeometry(buttons: [], titles: a.choices.map(AskCards.choiceTitle), font: PromptFonts.button(category),
                                        stacked: false, other: nil, link: nil, linkTitle: "",
-                                       brandFrame: brandFrame, brandSpec: brandSpec, quote: nil, chips: [], disabled: false)
+                                       brandFrame: brandFrame, brandSpec: brandSpec, quote: nil, chips: [])
         geometry.toggleFrame = cardFrame
         geometry.toggleLabel = accessibility
         geometry.toggleExpanded = false
@@ -726,8 +728,8 @@ nonisolated enum AskCardLayout {
 
         let flatQ = a.question.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }.joined(separator: " ")
-        let label = NSMutableAttributedString(attributedString: PromptLayout.text(flatQ, strongFont, ChatPalette.label2))
-        label.append(PromptLayout.text(" · Unanswered", f, ChatPalette.label3))
+        // The question alone: a later turn moved past it, which isn't a to-do (expanding still answers it).
+        let label = PromptLayout.text(flatQ, strongFont, ChatPalette.label2)
 
         let textX = side + iconSide + dp(7)
         let maxTextW = max(60, cardW - iconSide - dp(7) - dp(6) - chevW)
@@ -743,7 +745,7 @@ nonisolated enum AskCardLayout {
         let toggleFrame = CGRect(x: side - dp(6), y: top + (rowH - tapH) / 2, width: rowWidth + dp(12), height: tapH)
         let pillH = min(rowH, ceil(max(f.lineHeight, iconSide)) + MacIdiom.pt(8))
         let backingFrame = CGRect(x: side - dp(8), y: top + ((rowH - pillH) / 2).rounded(), width: rowWidth + dp(16), height: pillH)
-        let accessibility = [source(a, category: category).1, a.question, "Unanswered"].filter { !$0.isEmpty }.joined(separator: ". ")
+        let accessibility = [source(a, category: category).1, a.question].filter { !$0.isEmpty }.joined(separator: ". ")
 
         guard card.expanded else {
             var symbols: [PromptSymbol] = []
@@ -754,7 +756,7 @@ nonisolated enum AskCardLayout {
             var geometry = AskCardGeometry(buttons: [], titles: a.choices.map(AskCards.choiceTitle), font: PromptFonts.button(category),
                                            stacked: false, other: nil, link: nil, linkTitle: "",
                                            brandFrame: collapsedBrand != nil ? leadFrame : nil,
-                                           brandSpec: collapsedBrand, quote: nil, chips: [], disabled: false)
+                                           brandSpec: collapsedBrand, quote: nil, chips: [])
             geometry.toggleFrame = toggleFrame
             geometry.toggleLabel = accessibility
             geometry.toggleExpanded = false
@@ -1042,7 +1044,8 @@ final class AskCardView: UIView {
 
         otherRow.accessibilityIdentifier = "ask.other"
         otherRow.accessibilityLabel = AskCardLayout.otherTitle
-        otherRow.accessibilityHint = "Write a custom reply"
+        // Not "reply": on a v2 card that's the message to them, and these words go to the bot.
+        otherRow.accessibilityHint = "Answer in your own words"
         otherRow.addAction(UIAction { [weak self] _ in self?.onOther?() }, for: .touchUpInside)
         addSubview(otherRow)
 
@@ -1210,6 +1213,10 @@ final class AskCardView: UIView {
             link.isHidden = false
             link.frame = frame
             link.accessibilityLabel = g.linkTitle.replacingOccurrences(of: " ↗", with: "")
+            #if targetEnvironment(macCatalyst)
+            // The header shows only the ↗: hovering says where it goes.
+            link.toolTip = link.accessibilityLabel
+            #endif
             PointerEffects.outlineDidLayout(link)
             ordered.append(link)
         } else {
@@ -1243,7 +1250,6 @@ final class AskCardView: UIView {
             button.isHidden = false
             button.frame = frame
             button.configuration = replyConfig(kind, font: g.font)
-            button.isEnabled = !g.disabled
             shownReply.insert(kind)
         }
         for (kind, button) in replyButtons where !shownReply.contains(kind) { button.isHidden = true }
@@ -1251,8 +1257,8 @@ final class AskCardView: UIView {
         for (i, control) in choiceControls.enumerated() {
             guard i < g.choiceRows.count else { control.isHidden = true; continue }
             let spec = g.choiceRows[i]
+            // [asks] Always live: a tap while this card's strip is open closes the strip, then acts.
             control.isHidden = false
-            control.isEnabled = !g.disabled
             control.configure(
                 frame: spec.frame,
                 cardFrame: cardFrame,
@@ -1286,11 +1292,12 @@ final class AskCardView: UIView {
         for (kind, _) in g.replyButtons {
             if let btn = replyButtons[kind], !ordered.contains(btn) { ordered.append(btn) }
         }
+        // An expanded receipt's Show All (no choices to sit under).
+        if g.showAll != nil, !ordered.contains(showAll) { ordered.append(showAll) }
 
         // "Something else…" bottom row
         if let frame = g.other {
             otherRow.isHidden = false
-            otherRow.isEnabled = !g.disabled
             otherRow.configure(
                 frame: frame,
                 cardFrame: cardFrame,
@@ -1355,8 +1362,8 @@ final class AskCardView: UIView {
         switch kind {
         case .send:
             c = .filled()
-            c.baseBackgroundColor = ChatPalette.tint
-            c.baseForegroundColor = ChatPalette.onTint
+            c.baseBackgroundColor = ChatPalette.tintFill
+            c.baseForegroundColor = ChatPalette.onTintFill
         case .edit, .skip:
             c = .plain()
             c.baseForegroundColor = ChatPalette.label2

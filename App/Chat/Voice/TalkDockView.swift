@@ -55,7 +55,7 @@ class TalkGlassCard: UIView {
         let scroll = UIScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.alwaysBounceVertical = false
-        scroll.showsVerticalScrollIndicator = true
+        scroll.showsVerticalScrollIndicator = false
         content.addSubview(scroll)
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
@@ -307,8 +307,8 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
         if centerButton.isHidden == bar.showsCenter { centerButton.isHidden = !bar.showsCenter }
 
         var end: UIButton.Configuration = .filled()
-        end.baseBackgroundColor = ChatPalette.tint
-        end.baseForegroundColor = ChatPalette.onTint
+        end.baseBackgroundColor = ChatPalette.tintFill
+        end.baseForegroundColor = ChatPalette.onTintFill
         end.title = "End"
         end.titleLineBreakMode = .byClipping
         end.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
@@ -469,7 +469,9 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
             plan.strip = CGRect(x: -m.outset.left, y: 0, width: stripWidth, height: height)
             plan.notice = CGRect(x: lead, y: (height - textHeight) / 2, width: max(20, stripWidth - lead - trail), height: textHeight)
             plan.copy = copyShown ? CGRect(x: stripWidth - dp(4) - dp(32), y: (height - dp(32)) / 2, width: dp(32), height: dp(32)) : nil
-            plan.stripRadius = desktop ? min(HQShape.desktopRadius(.field), min(16, height / 2)) : min(16, height / 2)
+            // [portal] `card`, not `field`: the strip is a notice, the desktop's banner (tokens/shape.css:9-10). The
+            // same corner as ever in every other look, where the two roles are one step.
+            plan.stripRadius = desktop ? min(HQShape.desktopRadius(.card), min(16, height / 2)) : min(16, height / 2)
             top = height + dp(8) + m.outset.top
         }
 
@@ -538,7 +540,7 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
                 plan.box = CGRect(x: -m.outset.left, y: top - m.outset.top, width: boxWidth, height: boxHeight)
             }
             let boxHeight = plan.box.height
-            plan.boxRadius = desktop ? min(HQShape.desktopRadius(.field), boxHeight / 2) : boxHeight / 2
+            plan.boxRadius = desktop ? min(ChatMetrics.talkBarRadius, boxHeight / 2) : boxHeight / 2
             plan.visual = CGRect(x: m.lead, y: (boxHeight - visualSize.height) / 2, width: visualSize.width, height: visualSize.height)
             plan.height = top + boxHeight - m.outset.top - m.outset.bottom
             return plan
@@ -564,7 +566,7 @@ final class TalkBarView: UIView, ComposerRowDock, UIContextMenuInteractionDelega
         let stackedHeight = rowTop + control + m.inset
         _ = row(y: rowTop, height: control)
         plan.box = CGRect(x: -m.outset.left, y: top - m.outset.top, width: boxWidth, height: stackedHeight)
-        plan.boxRadius = desktop ? min(HQShape.desktopRadius(.field), control / 2 + m.inset) : control / 2 + m.inset
+        plan.boxRadius = desktop ? min(ChatMetrics.talkBarRadius, control / 2 + m.inset) : control / 2 + m.inset
         plan.height = top + stackedHeight - m.outset.top - m.outset.bottom
         return plan
     }
@@ -1073,6 +1075,7 @@ final class TalkNoticeDock: TalkGlassCard, UITextViewDelegate, ComposerRowDock {
 
 private extension UIFont {
     func withWeight(_ weight: UIFont.Weight) -> UIFont {
+        if let made = HQFont.portalWeighted(self, weight) { return made }   // [portal] Mona Sans, by its axis
         let descriptor = fontDescriptor.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: weight]])
         return UIFont(descriptor: descriptor, size: 0)
     }

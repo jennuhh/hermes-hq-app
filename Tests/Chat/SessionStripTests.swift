@@ -265,9 +265,9 @@ struct SessionStripTests {
         #expect(SessionStripLeadingMark.mark(for: make(bot: true, unread: true)) == .bot(status: .unread))
         #expect(SessionStripLeadingMark.mark(for: make(working: true, unread: true, pinned: true)) == .working)
         #expect(SessionStripLeadingMark.mark(for: make(unread: true, pinned: true)) == .unread)
-        #expect(SessionStripLeadingMark.mark(for: make(pinned: true)) == .pinned)
-        #expect(SessionStripLeadingMark.mark(for: make(current: true)) == .chat)
-        #expect(SessionStripLeadingMark.mark(for: make()) == .chat)
+        #expect(SessionStripLeadingMark.mark(for: make(pinned: true)) == .plain)   // [strip-quiet-chips]
+        #expect(SessionStripLeadingMark.mark(for: make(current: true)) == .plain)
+        #expect(SessionStripLeadingMark.mark(for: make()) == .plain)
     }
 
     @Test("Mac chip width cap keeps full titles when room allows, trims longest titles evenly, and floors at narrowest")
@@ -291,17 +291,25 @@ struct SessionStripTests {
             (SessionStripEntry(id: "b2", title: "Otto", isBotChat: true, working: false, unread: true, current: false), .alwaysOriginal),
             (SessionStripEntry(id: "w", title: "Deploy", isBotChat: false, working: true, unread: false, current: false), .alwaysOriginal),
             (SessionStripEntry(id: "u", title: "Auth", isBotChat: false, working: false, unread: true, current: false), .alwaysOriginal),
-            (SessionStripEntry(id: "p", title: "Launch", isBotChat: false, working: false, unread: false, current: false, pinned: true), .alwaysTemplate),
-            (SessionStripEntry(id: "q", title: "Hi", isBotChat: false, working: false, unread: false, current: false), .alwaysTemplate),
         ]
         for (entry, expectedMode) in cases {
             let image = SessionStrip.chipMark(for: entry, slotSide: slot, iconInk: ChatPalette.label2, traits: traits)
-            #expect(image.size == CGSize(width: slot, height: slot), "\(entry.id): \(image.size)")
-            #expect(image.renderingMode == expectedMode, "\(entry.id)")
+            #expect(image?.size == CGSize(width: slot, height: slot), "\(entry.id): \(String(describing: image?.size))")
+            #expect(image?.renderingMode == expectedMode, "\(entry.id)")
         }
+        // [strip-quiet-chips] A chat that is only pinned, or only open, has no mark.
+        #expect(SessionStrip.chipMark(for: SessionStripEntry(id: "p", title: "Launch", isBotChat: false, working: false, unread: false,
+                                                             current: false, pinned: true),
+                                      slotSide: slot, iconInk: ChatPalette.label2, traits: traits) == nil)
+        // The bot's face, when given, fills the slot with a status dot.
+        let face = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { _ in UIColor.black.setFill(); UIRectFill(.init(x: 0, y: 0, width: 16, height: 16)) }
+        let faced = SessionStrip.chipMark(for: SessionStripEntry(id: "b3", title: "Otto", isBotChat: true, working: true, unread: false, current: false),
+                                          slotSide: 16, iconInk: ChatPalette.label2, traits: traits, face: face)
+        #expect(faced?.size == CGSize(width: 16, height: 16))
+        #expect(faced?.renderingMode == .alwaysOriginal)
     }
 
-    @Test("Chip fill and border alphas progress cleanly from quiet to live to active and increase under High Contrast")
+    @Test("Chip fills: only the open chat is filled, borders increase under High Contrast")
     func chipLookPalette() {
         func alpha(_ color: UIColor, style: UIUserInterfaceStyle, contrast: UIAccessibilityContrast) -> CGFloat {
             let traits = UITraitCollection { $0.userInterfaceStyle = style; $0.accessibilityContrast = contrast }
@@ -316,7 +324,7 @@ struct SessionStripTests {
             let qs = alpha(SessionStripChipLook.stroke(current: false, live: false), style: style, contrast: .normal)
             let ls = alpha(SessionStripChipLook.stroke(current: false, live: true), style: style, contrast: .normal)
             let `as` = alpha(SessionStripChipLook.stroke(current: true, live: false), style: style, contrast: .normal)
-            #expect(qf == 0 && lf > 0 && lf < af)
+            #expect(qf == 0 && lf == 0 && af > 0)   // [strip-quiet-chips] only the open chat has a fill
             #expect(qs == 0 && ls == 0 && `as` == 0)
             let hcQs = alpha(SessionStripChipLook.stroke(current: false, live: false), style: style, contrast: .high)
             let hcAs = alpha(SessionStripChipLook.stroke(current: true, live: false), style: style, contrast: .high)

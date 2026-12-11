@@ -112,12 +112,21 @@ extension LiveChatSession: ChatSessionMoreActions {
     // MARK: Branch
 
     func branch(fromMessage messageId: String?) async throws -> ChatBranchResult {
-        let result: JSONValue
         if let messageId {
-            // From a message: `session.branch {session_id, count}` on the live runtime, never while a reply runs.
+            // From a message: never while a reply runs.
             guard !turn.busy else { throw MenusError("Stop the current reply before branching from it.") }
             guard let target = messages.first(where: { $0.id == messageId }) else { throw MenusError("This message isn't in the chat anymore.") }
             guard !target.isLocal || target.rowId != nil else { throw MenusError("This message isn't saved on your gateway yet.") }
+            let throughRowId = branchThroughRowId(for: target)
+            if BranchMutation.isAuthority(client) {
+                guard let parent = runtimeSessionId ?? readSessionId else { throw MenusError.loading }
+                guard let throughRowId else { throw MenusError("This message isn't saved on your gateway yet.") }
+                let made = try await BranchMutation.send(client, sessionId: parent, profile: profileParam,
+                                                         throughMessageId: throughRowId, timeout: .seconds(60))
+                AppLog.trace("chat", "branch of \(logIds) from \(AppLog.tag(messageId)) (row \(throughRowId)): new chat \(AppLog.tag(made.storedId))")
+                return made
+            }
+            // Legacy sidecar: `session.branch {session_id, count}` on the live runtime.
             let whole: [ChatMessage]
             if !hasOlder && openPhase == .open {
                 whole = messages
@@ -130,20 +139,44 @@ extension LiveChatSession: ChatSessionMoreActions {
             guard let id, let count = RewindParams.branchCount(upTo: id, in: whole) else {
                 throw MenusError("This message isn't saved on your gateway yet.")
             }
-            result = try await sessionCall("session.branch", timeout: .seconds(60), runtime: .resumeFirst) { _ in
-                ["count": .number(Double(count))]
+            let result: JSONValue
+            do {
+                result = try await sessionCall("session.branch", timeout: .seconds(60), runtime: .resumeFirst) { _ in
+                    ["count": .number(Double(count))]
+                }
+            } catch let error as RPCError where BranchMutation.isMissingMethod(error) && BranchMutation.isAuthority(client) {
+                guard let parent = runtimeSessionId ?? readSessionId else { throw MenusError.loading }
+                guard let throughRowId else { throw MenusError("This message isn't saved on your gateway yet.") }
+                let made = try await BranchMutation.send(client, sessionId: parent, profile: profileParam,
+                                                         throughMessageId: throughRowId, timeout: .seconds(60))
+                AppLog.trace("chat", "branch of \(logIds) from \(AppLog.tag(messageId)) (row \(throughRowId)): new chat \(AppLog.tag(made.storedId))")
+                return made
             }
+            return try finishBranch(result, fromMessage: messageId)
         } else {
-            // The whole chat: `session.branch_stored` from the stored id; an older gateway without it gets
-            // `session.create` with every message (V:use-session-actions/index.ts:2613-2630).
+            // The whole chat: on the session authority, `session.mutate {operation: "branch"}`; on a legacy gateway,
+            // `session.branch_stored` from the stored id (falling back to `session.create` with every message on
+            // older builds, V:use-session-actions/index.ts:2613-2630).
             guard let stored = readSessionId else { throw MenusError.loading }
+            if BranchMutation.isAuthority(client) {
+                let made = try await BranchMutation.send(client, sessionId: runtimeSessionId ?? stored,
+                                                         profile: profileParam, throughMessageId: nil, timeout: .seconds(60))
+                AppLog.trace("chat", "branch of \(logIds) (whole chat): new chat \(AppLog.tag(made.storedId))")
+                return made
+            }
             var params: [String: JSONValue] = ["cols": 96, "source": "desktop", "parent_session_id": .string(stored)]
             if let cwd = menus.cwd, !cwd.isEmpty { params["cwd"] = .string(cwd) }
             if let profileParam { params["profile"] = .string(profileParam) }
+            let result: JSONValue
             do {
                 result = try await client.call("session.branch_stored", .object(params), timeout: .seconds(60))
-            } catch let error as RPCError where error.code == -32601 || error.message.localizedCaseInsensitiveContains("method not found")
-                || error.message.localizedCaseInsensitiveContains("unknown method") {
+            } catch let error as RPCError where BranchMutation.isMissingMethod(error) {
+                if BranchMutation.isAuthority(client) {
+                    let made = try await BranchMutation.send(client, sessionId: runtimeSessionId ?? stored,
+                                                             profile: profileParam, throughMessageId: nil, timeout: .seconds(60))
+                    AppLog.trace("chat", "branch of \(logIds) (whole chat): new chat \(AppLog.tag(made.storedId))")
+                    return made
+                }
                 let rows = try await ChatTranscript.fetchAll(client: client, storedSessionId: stored, profile: profileParam)
                 let plain = rows.filter { $0.role == .user || $0.role == .assistant }.compactMap { m -> JSONValue? in
                     let text = ChatTranscript.blocks(m)
@@ -153,7 +186,20 @@ extension LiveChatSession: ChatSessionMoreActions {
                 params["messages"] = .array(plain)
                 result = try await client.call("session.create", .object(params), timeout: .seconds(60))
             }
+            return try finishBranch(result, fromMessage: nil)
         }
+    }
+
+    /// Highest durable backend row id folded into `target` (`through_message_id` for canonical branch).
+    private func branchThroughRowId(for target: ChatMessage) -> Int? {
+        let meta = metaById[target.id]
+        return [target.rowId, meta?.firstRowId, meta?.lastRowId, target.reactionRow]
+            .compactMap { $0 }
+            .filter { $0 > 0 }
+            .max()
+    }
+
+    private func finishBranch(_ result: JSONValue, fromMessage messageId: String?) throws -> ChatBranchResult {
         let runtime = result["session_id"]?.nonEmptyString
         guard let stored = result["stored_session_id"]?.nonEmptyString ?? runtime else {
             AppLog.note("chat", "branch of \(logIds): answer had no session id")

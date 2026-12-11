@@ -157,12 +157,12 @@ import Testing
         let clock = Clock(), probe = Probe()
         let gate = make(probe, clock: clock)
         await clock.advance(1)
-        gate.fail("Hermes HQ couldn’t start. Tap Try Again.")
-        #expect(probe.last.status == "Hermes HQ couldn’t start. Tap Try Again.")
+        gate.fail("HQ couldn’t start. Tap Try Again.")
+        #expect(probe.last.status == "HQ couldn’t start. Tap Try Again.")
         #expect(probe.last.actions && !probe.last.spinner)
         #expect(gate.hasFailed)
         await clock.advance(30)
-        #expect(probe.last.status.hasPrefix("Hermes HQ couldn’t start"), "the timers no longer overwrite the reason")
+        #expect(probe.last.status.hasPrefix("HQ couldn’t start"), "the timers no longer overwrite the reason")
         probe.blocker = nil
         gate.mount()
         #expect(!gate.hasFailed)
@@ -289,10 +289,10 @@ import Testing
         #expect(probe.shown == ["Reconnecting to the computer running Hermes…"])
         probe.offline = true
         banner.refresh()
-        #expect(probe.shown.last == "The computer running Hermes is out of reach. Hermes HQ keeps trying.")
+        #expect(probe.shown.last == "The computer running Hermes is out of reach. HQ keeps trying.")
         banner.socketError(attempt: 1)
         banner.failure(reason: "timeout")
-        #expect(probe.shown.last == "The computer running Hermes is slow to answer. Hermes HQ keeps trying.")
+        #expect(probe.shown.last == "The computer running Hermes is slow to answer. HQ keeps trying.")
         #expect(!probe.shown.contains { $0.contains("Reconnecting…") && $0.contains("keeps trying") })
     }
 

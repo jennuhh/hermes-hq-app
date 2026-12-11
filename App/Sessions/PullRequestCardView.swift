@@ -40,7 +40,7 @@ import UIKit
                 self.error = nil
             } catch SessionStore.PRDetailError.unsupported {
                 guard let self else { return }
-                self.error = "Checks and file diffs require the Hermes HQ add-on."
+                self.error = "Checks and file diffs require the HQ add-on."
             } catch {
                 guard let self else { return }
                 self.error = "Couldn’t load latest checks and changes."
@@ -103,14 +103,14 @@ struct PullRequestCardView: View {
                         HStack(spacing: dp(16)) {
                             if model.canRefresh {
                                 Button("Try Again") { model.refresh(manual: true) }
-                                    .font(Font.hq(.subheadline).weight(.semibold))
+                                    .font(Font.hq(.subheadline, weight: .semibold))
                                     .foregroundStyle(Color.hqTintText)
                                     .disabled(model.loading)
                                     .accessibilityIdentifier("prcard.retry")
                             }
                             if model.status.unknownReason == .unmatched, let onRepository {
                                 Button("Link Repository…", action: onRepository)
-                                    .font(Font.hq(.subheadline).weight(.semibold))
+                                    .font(Font.hq(.subheadline, weight: .semibold))
                                     .foregroundStyle(Color.hqTintText)
                                     .accessibilityIdentifier("prcard.linkRepository")
                             }
@@ -131,7 +131,7 @@ struct PullRequestCardView: View {
                         Spacer(minLength: 8)
                         if model.canRefresh {
                             Button("Retry") { model.refresh(manual: true) }
-                                .font(Font.hq(.footnote).weight(.semibold))
+                                .font(Font.hq(.footnote, weight: .semibold))
                                 .foregroundStyle(Color.hqTintText)
                                 .disabled(model.loading)
                                 .accessibilityIdentifier("prcard.retry")
@@ -267,11 +267,11 @@ struct PullRequestCardView: View {
                     onAsk(words, card.mergeConfirmTitle(chatWorking: chatWorking))
                 } label: {
                     Text(card.mergeTitle)
-                        .font(Font.hq(.subheadline).weight(.semibold))
-                        .foregroundStyle(isReady ? Color.white : Color.hqOnTint)
+                        .font(Font.hq(.subheadline, weight: .semibold))
+                        .foregroundStyle(isReady ? Color.white : Color.hqOnTintFill)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, dp(12))
-                        .background(isReady ? Color.hqGreen : Color.hqTint, in: RoundedRectangle(cornerRadius: HQShape.radius(12, .control), style: .continuous))
+                        .background(isReady ? Color.hqGreen : Color.hqTintFill, in: RoundedRectangle(cornerRadius: HQShape.radius(12, .control), style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -281,7 +281,7 @@ struct PullRequestCardView: View {
                     onAsk(words, card.fixChecksTitle)
                 } label: {
                     Text(card.fixChecksTitle)
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.white)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, dp(12))
@@ -294,7 +294,7 @@ struct PullRequestCardView: View {
             if let onOpenChat {
                 Button(action: onOpenChat) {
                     Text("Open Chat")
-                        .font(Font.hq(.subheadline).weight(.semibold))
+                        .font(Font.hq(.subheadline, weight: .semibold))
                         .foregroundStyle(Color.hqLabel)
                         .padding(.horizontal, dp(14))
                         .padding(.vertical, dp(12))
@@ -346,7 +346,7 @@ struct PullRequestCardView: View {
         let line = HStack(alignment: .firstTextBaseline, spacing: dp(8)) {
             VStack(alignment: .leading, spacing: dp(2)) {
                 Text(verbatim: file.name)
-                    .font(Font.hq(.subheadline).monospaced())
+                    .font(Font.hqMono(.subheadline))
                     .foregroundStyle(Color.hqLabel)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -395,7 +395,7 @@ struct PullRequestCardView: View {
             HStack(spacing: dp(6)) {
                 PullRequestGlyph(state: card.markState, size: 16)
                 Text(card.stateWords)
-                    .font(Font.hq(.subheadline).weight(.semibold))
+                    .font(Font.hq(.subheadline, weight: .semibold))
                     .foregroundStyle(Color(uiColor: PullRequestInk.text(card.markState)))
                 if model.loading {
                     // [pr-card-detail] Asking for the checks and files: a quiet mark, the content stays.
@@ -407,7 +407,7 @@ struct PullRequestCardView: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("prcard.state")
             Text(card.name)
-                .font(Font.hq(.title3).weight(.bold))
+                .font(Font.hq(.title3, weight: .bold))
                 .foregroundStyle(Color.hqLabel)
                 .lineLimit(2)
                 .accessibilityIdentifier("prcard.name")

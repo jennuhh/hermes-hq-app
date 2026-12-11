@@ -889,7 +889,7 @@ extension LiveChatSession {
                 let id = "local-user-inflight-\(localCounter)"
                 // [attachments] The submitted text leads with the files' `@file:` refs: they show as file rows, not as
                 // a raw path, until the stored row arrives (docs/spec/1x-attachments.md §7.1).
-                let lifted = AttachmentHydration.liftText(user)
+                let lifted = AttachmentHydration.liftText(Hydration.strippingTurnContext(user))
                 AppLog.trace("turn", "inflight \(logIds): its prompt isn't the newest shown, prompt bubble \(AppLog.tag(id)) added (running=\(running))")
                 appendMessage(ChatMessage(id: id, role: .user, parts: [.text(PhoneChatText.shown(lifted.text))], timestamp: turn.turnStartedAt ?? Date(), rowId: nil,
                                           phoneResultText: PhoneChatText.resultText(lifted.text)))

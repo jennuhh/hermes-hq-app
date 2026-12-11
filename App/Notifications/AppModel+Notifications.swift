@@ -9,9 +9,9 @@ extension AppModel {
     // MARK: Account lifecycle
 
     /// Signed in (launch restore, a fresh sign-in, a switch): push talks to this account's gateway now.
-    func notificationsDidActivate(_ account: GatewayAccount, client: LiveGatewayClient) {
+    func notificationsDidActivate(_ account: GatewayAccount, client: any GatewayClient) {
         let push = PushRegistrar.shared
-        push.call = Self.pushCall(client)
+        push.call = client.capabilities.contains(.pushRelay) ? Self.pushCall(client) : nil
         let stored = signIn.store.stored(account)
         push.setOwner(PushPolicy.owner(url: stored?.url ?? account.baseURL.absoluteString,
                                        username: stored?.username ?? account.username ?? ""))
@@ -148,7 +148,7 @@ extension AppModel {
     }
 
     /// Plugin calls through the signed-in client.
-    static func pushCall(_ client: LiveGatewayClient) -> PushRegistrar.Call {
+    static func pushCall(_ client: any GatewayClient) -> PushRegistrar.Call {
         { [weak client] path, method, body in
             guard let client else { return (0, nil) }
             return await Self.pushCall(client, path: path, method: method, body: body)
@@ -188,7 +188,7 @@ extension AppModel {
     }
 
     /// One plugin call through the signed-in client: (HTTP status, JSON object). 0 = no answer.
-    static func pushCall(_ client: LiveGatewayClient, path: String, method: String, body: [String: Any]?) async -> (status: Int, body: [String: Any]?) {
+    static func pushCall(_ client: any GatewayClient, path: String, method: String, body: [String: Any]?) async -> (status: Int, body: [String: Any]?) {
         let data = body.flatMap { try? JSONSerialization.data(withJSONObject: $0) }
         do {
             let answer = try await client.rest(method, path, query: [], body: data, timeout: 15)

@@ -38,6 +38,9 @@ extension MoreViewController: KeySearchable {}
     /// [quick-actions] DECISION I22: the Quick Actions page as a sheet (⇧⌘K, beside Open Quickly's ⌘K).
     static let quickActions = #selector(AppDelegate.hqQuickActions(_:))
     static let messageField = #selector(AppDelegate.hqMessageField(_:))
+    #if targetEnvironment(macCatalyst)
+    static let expandComposer = #selector(AppDelegate.hqExpandComposer(_:))
+    #endif
     static let archiveChat = #selector(AppDelegate.hqArchiveChat(_:))
     /// [mac] Tester 2026-11-09: "Cmd+Delete currently archives the conversation. On Mac this shortcut usually means
     /// delete, so I keep archiving chats by accident." On the Mac ⌘⌫ is Delete Chat… (it asks first, as Messages'
@@ -93,10 +96,10 @@ extension MoreViewController: KeySearchable {}
     /// (`MacOpenQuickly`) and every tooltip that names a key (`tooltip`). A key changed here changes all of them.
     static func table() -> [(menu: String, elements: [UIMenuElement])] {
         #if targetEnvironment(macCatalyst)
-        [("Hermes HQ", [settingsItem()]), ("File", fileItems()), ("Edit", editItems()), ("View", viewItems()),
+        [("HQ", [settingsItem()]), ("File", fileItems()), ("Edit", editItems()), ("View", viewItems()),
          ("Chat", ChatMenuBar.menu().children), ("Window", windowItems()), ("Help", helpItems())]
         #else
-        [("Hermes HQ", [settingsItem()]), ("File", fileItems()), ("Edit", editItems()), ("View", viewItems()),
+        [("HQ", [settingsItem()]), ("File", fileItems()), ("Edit", editItems()), ("View", viewItems()),
          ("Chat", ChatMenuBar.menu().children)]
         #endif
     }
@@ -123,6 +126,7 @@ extension MoreViewController: KeySearchable {}
         return found
     }
     private static var keyCache: [String: String?] = [:]
+    static func clearKeyCache() { keyCache.removeAll() }
 
     private static func findKeys(for action: Selector, propertyList: Int?) -> String? {
         guard let command = tableCommands().first(where: { entry in
@@ -213,9 +217,10 @@ extension MoreViewController: KeySearchable {}
                      // [transcript] The web's menu key: the newest message's hold menu as a list.
                      command("Message Actions", messageActions, "\r", .control)]
         #if targetEnvironment(macCatalyst)
+        items.insert(command("Expand Message Field", expandComposer, "e", [.command, .control]), at: 1)
         // [Mac AAA 2026-11-17] Owner's call Q7: Stop Reply (Escape) acts on the chat: beside Send at the top of the Chat
         // menu, no longer in View. Same key; still named for Escape's step now (`escapeTitle`).
-        items.insert(stopItem(), at: 2)
+        items.insert(stopItem(), at: 3)
         #endif
         return items
     }
@@ -495,6 +500,7 @@ extension MoreViewController: KeySearchable {}
         case .closeDrawer: "Close Suggestions"
         case .cancelRecording: "Cancel Recording"
         case .cancelSearch: "Cancel Search"
+        case .collapseComposer: "Collapse Message Field"
         case .resignField: "Leave Message Field"
         case .nothing: (pageStep ?? escapePageStep(root)) == .goBack ? "Go Back" : "Stop Reply"
         // Mac polish #7: out of the card's "Something else…" field first, as its Escape does.
@@ -643,6 +649,7 @@ extension MoreViewController: KeySearchable {}
             state.modelPanel = chat.menus?.modelPanelOpen ?? false   // [keys] Mac polish #13
             #if targetEnvironment(macCatalyst)
             state.questionSkips = questionCard(root) != nil   // [mac-audit] Mac audit #26, Mac polish #7
+            state.composerExpanded = chat.composer.isMacExpanded
             #endif
         }
         state.searching = activeSearch(root) != nil
@@ -884,6 +891,8 @@ extension MoreViewController: KeySearchable {}
 
     /// [macpass] The plain arrow walks a chat list now (see `keyCommands`).
     static func arrowsWalk(forward: Bool) -> Bool {
+        // [perf] Fast path while typing in any input field: never walk arrows or probe windows/lists.
+        if ChatFirstResponder.current()?.hqTypingInput != nil { return false }
         if let tasksWin = tasksInFront {
             guard presented(tasksWin) == nil, tasksWin.view.window?.hqFirstResponder?.hqTypingInput == nil else { return false }
             return !tasksWin.tasksController.walkOrder.isEmpty
@@ -892,6 +901,13 @@ extension MoreViewController: KeySearchable {}
               root.view.window?.isKeyWindow == true, !typing(root) else { return false }
         return walkStops(root) || walkTarget(root, forward: forward) != nil
     }
+
+    #if targetEnvironment(macCatalyst)
+    /// Prebuilt `alternates` without plain ↑ / ↓ (returned with zero allocation while typing or when arrows don't walk).
+    static let alternatesWithoutPlainArrows: [UIKeyCommand] = alternates.filter { command in
+        !(command.modifierFlags.isEmpty && (command.action == nextChat || command.action == previousChat))
+    }
+    #endif
 
     /// [Mac AAA 2026-11-17] The plain arrows at either end of a list they walk: they stay theirs and do nothing (a list's
     /// first and last row stop the walk, as before). Passed on, the press moved the system's own grey focus mark down
@@ -924,6 +940,11 @@ extension AppDelegate {
 
     override func validate(_ command: UICommand) {
         super.validate(command)
+        if command.action == KeyCommands.escape, ChatMenuBar.visibleDictation != nil {
+            command.title = "Cancel Dictation"
+            command.attributes = []
+            return
+        }
         #if targetEnvironment(macCatalyst)
         let settings = KeyCommands.settingsInFront   // [mac] Mac polish #12: the Settings window takes the keys
         // [mac] Text size works on any screen, signed in or not; the iOS look, or an end of the range, dims its item.
@@ -1125,6 +1146,10 @@ extension AppDelegate {
             if command.title.isEmpty, root.chatOnShow == nil, KeyCommands.focusedRow(root) != nil, !KeyCommands.typing(root) { enabled = !covered }
             #endif
         #if targetEnvironment(macCatalyst)
+        case KeyCommands.expandComposer:
+            let composer = root.chatOnShow?.composer
+            enabled = enabled && composer?.canToggleMacExpand == true
+            command.title = composer?.isMacExpanded == true ? "Collapse Message Field" : "Expand Message Field"
         case KeyCommands.scrollChat:   // [mac-feel D30]
             enabled = enabled && root.chatOnShow != nil
         #endif
@@ -1140,6 +1165,11 @@ extension AppDelegate {
             if KeyCommands.typing(root), root.view.window?.hqFirstResponder?.hqTypingInput?.hasText == true { enabled = false }
             #endif
         case KeyCommands.escape:
+            if let bar = SelectionQuoteBar.current, bar.window != nil {
+                command.title = "Dismiss Quote Reply"
+                command.attributes = []
+                return
+            }
             if KeyCommands.dictatingKanbanTask(root) != nil {
                 enabled = true
                 #if targetEnvironment(macCatalyst)
@@ -1189,6 +1219,7 @@ extension AppDelegate {
         actions.insert(KeyCommands.toggleList)   // [ipad-polish]
         #else
         actions.insert(KeyCommands.scrollChat)   // [mac-feel D30]
+        actions.insert(KeyCommands.expandComposer)
         #endif
         return actions
     }()
@@ -1499,10 +1530,9 @@ extension AppDelegate {
         // only when they walk something: not while a field holds the caret, nor over a list they don't walk (Files,
         // Artifacts, Kanban, a pick panel keep their own arrows; Jobs and Tasks walk since owner's call Q3, 2026-11-17),
         // nor under a sheet or with another window in front.
-        let alternates = KeyCommands.alternates.filter { command in
-            guard command.modifierFlags.isEmpty, command.action == KeyCommands.nextChat || command.action == KeyCommands.previousChat else { return true }
-            return KeyCommands.arrowsWalk(forward: command.action == KeyCommands.nextChat)
-        }
+        // [perf] `arrowsWalk(forward: true)` and `false` have identical truth values (`walkTarget != nil` implies
+        // `walkStops`), so evaluate once and return a prebuilt array without filtering on every keystroke.
+        let alternates = KeyCommands.arrowsWalk(forward: true) ? KeyCommands.alternates : KeyCommands.alternatesWithoutPlainArrows
         #else
         let alternates = KeyCommands.alternates
         #endif
@@ -2040,6 +2070,11 @@ extension AppDelegate {
         if let file = KeyCommands.fileInFront { escapeInFileWindow(file); return }   // [mac-files]
         if let tasksWin = KeyCommands.tasksInFront { escapeInTasksWindow(tasksWin); return }   // [mac-tasks-window]
         #endif
+        if let controller = ChatMenuBar.visibleDictation {
+            controller.cancel()
+            return
+        }
+        if let bar = SelectionQuoteBar.current, bar.window != nil { bar.dismiss(); return }
         guard let root = KeyCommands.root else { return }
         if let task = KeyCommands.dictatingKanbanTask(root) {
             AppLog.note("keys", "escape: cancel kanban comment dictation")
@@ -2091,10 +2126,20 @@ extension AppDelegate {
             KeyCommands.stopAsked = (chat.session as AnyObject, now)
             Haptics.play(.rigid)
             chat.composer.onStop?()
+        case .collapseComposer:
+            root.chatOnShow?.composer.collapseMacExpanded(animated: true)
         case .resignField:
             root.chatOnShow?.composer.textView.resignFirstResponder()
         }
     }
+
+    #if targetEnvironment(macCatalyst)
+    @objc func hqExpandComposer(_ sender: Any?) {
+        guard let chat = KeyCommands.root?.chatOnShow, chat.composer.canToggleMacExpand else { return }
+        AppLog.note("keys", "expand composer: \(!chat.composer.isMacExpanded)")
+        chat.composer.toggleMacExpanded()
+    }
+    #endif
 }
 
 extension ComposerView {
@@ -2144,13 +2189,15 @@ extension KanbanBoardListController: ListPaneContent {}
 
     /// True when the AppKit key event is Escape's (or ⌘.'s) in a sheet's window and was handled here.
     private static func take(_ event: NSObject) -> Bool {
-        guard let code = (event.value(forKey: "keyCode") as? NSNumber)?.uint16Value,
-              let type = (event.value(forKey: "type") as? NSNumber)?.uintValue else { return false }
+        guard let type = (event.value(forKey: "type") as? NSNumber)?.uintValue else { return false }
         if type == 11 {   // key up
-            guard taken == code else { return false }
+            guard let takenCode = taken,
+                  let code = (event.value(forKey: "keyCode") as? NSNumber)?.uint16Value,
+                  takenCode == code else { return false }
             taken = nil
             return true
         }
+        guard let code = (event.value(forKey: "keyCode") as? NSNumber)?.uint16Value else { return false }
         let flags = (event.value(forKey: "modifierFlags") as? NSNumber)?.uintValue ?? 0
         let mods = flags & (1 << 17 | 1 << 18 | 1 << 19 | 1 << 20)   // shift, control, option, command
         // [mac-session-tabs] AppKit swallows ⌃Tab / ⌃⇧Tab before UIKit sees them; with no Terminal, sheet or other
@@ -2168,9 +2215,10 @@ extension KanbanBoardListController: ListPaneContent {}
                 return true
             }
         }
-        let characters = event.value(forKey: "charactersIgnoringModifiers") as? String
-        let commandPeriod = characters == "." && mods == 1 << 20
-        guard (code == 53 && mods == 0) || commandPeriod, (event.value(forKey: "isARepeat") as? Bool) != true else { return false }
+        // [perf] Only read `charactersIgnoringModifiers` when ⌘ alone is held (skip on plain typing keystrokes).
+        let isEscape = code == 53 && mods == 0
+        let commandPeriod = !isEscape && mods == 1 << 20 && (event.value(forKey: "charactersIgnoringModifiers") as? String) == "."
+        guard isEscape || commandPeriod, (event.value(forKey: "isARepeat") as? Bool) != true else { return false }
         guard let window = sheetWindow(), sheetPage(in: window) != nil else {
             // [keys] Round 3: ⌘. never reached UIKit in the app's own windows either (AppKit keeps it as its Cancel):
             // the photo viewer, a reply running, a search, all ignored it while Escape worked. It goes where the menu's

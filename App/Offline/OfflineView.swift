@@ -46,7 +46,7 @@ struct OfflineView: View {
             WornAppIcon(side: dp(72))
                 .padding(.bottom, dp(6))
             Text(model.screen.title)
-                .font(Font.hq(.title).weight(.hqBold))
+                .font(Font.hq(.title, weight: .hqBold))
                 .foregroundStyle(Color.hqLabel)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)

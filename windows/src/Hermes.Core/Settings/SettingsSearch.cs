@@ -66,6 +66,8 @@ public static class SettingsSearch
             or "row:plugin-update-checks" or "row:check-plugin-updates" => SettingsCategory.Tools,
         "about" or "diagnostics" or "licenses" or "about:detailed-log" or "about:perf-log" or "about:mark"
             or "discord" or "row:discord" => SettingsCategory.About,
+        // [proactivity-080] Proactivity's subpages sit with its pane under General (SettingsNavigator.swift).
+        _ when ProactivityBeta.SubpageFrom(target) != null => SettingsCategory.General,
         // Backup & Reset file actions moved under Hermes (Gateway) on desktop (SettingsNavigator.swift:16).
         _ when ActionId(target) is { } action => action == "clear-models" ? SettingsCategory.Chat : SettingsCategory.Gateway,
         _ => null,
@@ -86,7 +88,29 @@ public static class SettingsSearch
     [
         new("page:gateway", "Gateway", "", ["gateways", "connection", "address"], "gateway", true),
         new("page:notifications", "Notifications", "", ["alerts", "push", "notify"], "notifications", true),
-        new("page:proactivity-beta", ProactivityBeta.PageLabel, "", ["proactive", "proactivity", "beta", "open loops", "daily brief", "follow up", "morning check-in", "midday check-in", "check-in", "check in", "quiet hours", "open items", "daytime looks", "messages a day", "extra messages", "pace", "watch for", "leave alone", "what it may read", "where it tells you", "how it speaks up", "connected apps", ProactivityBeta.PluginName], "proactivity-beta", true),
+        new("page:proactivity-beta", ProactivityBeta.PageLabel, "", ["proactive", "proactivity", "beta", "open loops", "daily brief", "follow up", "morning check-in", "midday check-in", "check-in", "check in", "quiet hours", "open items", "daytime looks", "messages a day", "extra messages", "pace", "watch for", "leave alone", "what it may read", "where it tells you", "how it speaks up", "connected apps", ProactivityBeta.PluginName,
+            // [proactivity-080] The 0.8 words.
+            "speak up", "pause", "pause until tomorrow", "resume", "night-before", "night before", "heads-up", "heads-ups", "heads up",
+            "daytime heads-ups", "extra nudges", "nudges", "active days", "chats scanned", "check in now"], "proactivity-beta", true),
+        // [proactivity-080] Proactivity's own subpages, each opened over its pane ("proactivity-beta:<subpage>"; `history`
+        // is the plugin's web page). The pane's own entry keeps every older word too (SettingsSearch.swift `proactivityPages`).
+        new("page:proactivity-beta:advanced", "Advanced", ProactivityBeta.PageLabel, ["put overdue items first", "overdue", "urgent first",
+            "go one step further", "hourly chat check", "hourly check", "small model", "recent 1:1 chats", "initial chat lookback", "lookback",
+            "open items per message", "stale nudge", "repeated requests", "read mail and calendar directly", "command-line", "cli",
+            "teammate bots", "watch bots"], ProactivityBeta.SubpagePrefix + "advanced", true),
+        new("page:proactivity-beta:morning", "Morning Check-In", ProactivityBeta.PageLabel, ["morning check-in", "check-in time", "quiet morning",
+            "all-clear", "daily brief"], ProactivityBeta.SubpagePrefix + "morning", true),
+        new("page:proactivity-beta:quiet-hours", "Quiet Hours", ProactivityBeta.PageLabel, ["quiet hours", "do not disturb", "night"],
+            ProactivityBeta.SubpagePrefix + "quiet-hours", true),
+        new("page:proactivity-beta:sources", "What It May Read", ProactivityBeta.PageLabel, ["what it may read", "connected apps", "1:1 chats",
+            "other bots", "sources", "gbrain", "knowledge base"], ProactivityBeta.SubpagePrefix + "sources", true),
+        new("page:proactivity-beta:delivery", "Where It Tells You", ProactivityBeta.PageLabel, ["where it tells you", "only on the proactivity page",
+            "ideas", "look into it first", "dashboard only"], ProactivityBeta.SubpagePrefix + "delivery", true),
+        new("page:proactivity-beta:guidance", "Watch For & Leave Alone", ProactivityBeta.PageLabel, ["watch for", "leave alone", "ignore", "highlight"],
+            ProactivityBeta.SubpagePrefix + "guidance", true),
+        new("page:proactivity-beta:history", ProactivityBeta.OpenItemsHistoryTitle, ProactivityBeta.PageLabel, ["open items", "history",
+            "check-in history", "past items", "cards", "proactivity dashboard", "dashboard", "proactivity page"],
+            ProactivityBeta.SubpagePrefix + "history", true),
         new("page:models", SettingsWords.ModelsLabel, "Hermes", ["model", "main model", "default model", "change model", "fallback models", "fallback", "moa", "mixture of agents"], "models", true),
         new("page:auxiliary-models", SettingsWords.AuxiliaryModelsLabel, "Models", ["auxiliary", "helper", "vision", "compression", "titles", "review", "triage", "curator"], "auxiliary-models", true),
         new("page:sessions", SettingsWords.SessionsPageTitle, "", ["sessions", "archive", "chats", "project folder", "chat folder", "retention"], "sessions", true),

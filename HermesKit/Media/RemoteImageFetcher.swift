@@ -16,6 +16,13 @@ nonisolated enum RemoteImagePolicy {
     static let maxPixels = 100_000_000
     static let maxRedirects = 5
 
+    /// Overflow-safe raster pixel-count check (hostile 32-bit headers can exceed Int64.max if multiplied directly).
+    static func withinPixelLimit(_ w: Int, _ h: Int) -> Bool {
+        guard w > 0, h > 0 else { return false }
+        let (pixels, overflow) = w.multipliedReportingOverflow(by: h)
+        return !overflow && pixels <= maxPixels
+    }
+
     /// The URL itself may be fetched (scheme, host name and literal checks; DNS comes after).
     static func isAllowedURL(_ url: URL) -> Bool {
         guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
@@ -345,7 +352,7 @@ nonisolated final class RemoteImageFetcher: NSObject, URLSessionDownloadDelegate
             cleanup()
             return continuation.resume(throwing: RemoteImageError.notImage)
         }
-        if w * h > RemoteImagePolicy.maxPixels {
+        if !RemoteImagePolicy.withinPixelLimit(w, h) {
             cleanup()
             return continuation.resume(throwing: RemoteImageError.tooLarge)
         }

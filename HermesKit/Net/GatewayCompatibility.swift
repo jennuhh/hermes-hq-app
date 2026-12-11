@@ -66,7 +66,7 @@ nonisolated enum OutdatedCopy {
     static let stillOlder = "Still the older version. An update can take a few minutes."
 
     static func recovery(canUpdate: Bool) -> String {
-        "Hermes HQ needs a newer version of Hermes than \(HostWord.phrase) has, and parts of the app won’t work until it’s updated. "
+        "HQ needs a newer version of Hermes than \(HostWord.phrase) has, and parts of the app won’t work until it’s updated. "
             + (canUpdate ? "On \(HostWord.phrase), run “hermes update”, then check again."
                          : "Update Hermes on \(HostWord.updateTarget) the way it was installed, then check again.")
     }

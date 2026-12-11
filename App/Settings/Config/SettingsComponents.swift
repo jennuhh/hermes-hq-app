@@ -62,7 +62,7 @@ extension SettingsRouter {
         }
     }
 
-    var gatewaySettings: (any GatewaySettingsServices)? { services as? GatewaySettingsServices }
+    var gatewaySettings: (any GatewaySettingsServices)? { botSettingsOverride ?? (services as? GatewaySettingsServices) }
 
     /// Several pages at once (a search result: its page, then the field's editor on top).
     func push(_ controllers: [UIViewController]) {
@@ -93,9 +93,12 @@ struct SaveFailureSection: View {
                     .font(Font.hq(.subheadline))
                     .foregroundStyle(Color.hqLabel)
                     .fixedSize(horizontal: false, vertical: true)
+                if let detail, let code = HQErrorReference.code(for: detail) {
+                    HQBadge(text: code, tone: .danger, style: .soft)
+                }
                 if showDetail, let detail {
                     Text(detail)
-                        .font(Font.hq(.footnote).monospaced())
+                        .font(Font.hqMono(.footnote))
                         .foregroundStyle(Color.hqLabel2)
                         .textSelection(.enabled)
                 }
@@ -113,7 +116,7 @@ struct SaveFailureSection: View {
                     Button("Dismiss", action: dismiss).foregroundStyle(Color.hqLabel2)
                     if let retry {
                         Button("Try Again", action: retry)
-                            .fontWeight(.semibold)
+                            .hqWeight(.semibold)
                             .accessibilityIdentifier("\(anchor).retry")
                     }
                 }
@@ -184,16 +187,19 @@ struct LoadFailureSection: View {
 
     var body: some View {
         Section {
-            VStack(alignment: .leading, spacing: dp(8)) {
-                Text(title).font(Font.hq(.headline)).foregroundStyle(Color.hqLabel)
-                Text(text).font(Font.hq(.subheadline)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
-                Button("Try Again", action: retry)
-                    .buttonStyle(.borderless)
-                    .fontWeight(.semibold)
-                    .accessibilityIdentifier("settings.load-retry")
-            }
-            .padding(.vertical, dp(8))
-            .accessibilityElement(children: .contain)
+            HQBanner(
+                tone: .warning,
+                title: title,
+                message: text,
+                detail: text,
+                route: "settings",
+                actionTitle: "Try Again",
+                actionIdentifier: "settings.load-retry",
+                onAction: retry
+            )
+            .listRowInsets(EdgeInsets(top: dp(HQSpace.s4), leading: dp(HQSpace.s4), bottom: dp(HQSpace.s4), trailing: dp(HQSpace.s4)))
+            .listRowBackground(Color.clear)
+            .hqDesktopBareRow()
             .accessibilityIdentifier("settings.load-failure")
         }
     }
@@ -205,13 +211,9 @@ struct LoadingSection: View {
 
     var body: some View {
         Section {
-            HStack(spacing: dp(10)) {
-                ProgressView()
-                Text(text).foregroundStyle(Color.hqLabel2)
-            }
-            .padding(.vertical, dp(6))
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("settings.loading")
+            HQDelayedProgressView(label: text, labelFont: Font.hq(.body))
+                .padding(.vertical, dp(HQSpace.s6))
+                .accessibilityIdentifier("settings.loading")
         }
     }
 }
@@ -237,7 +239,8 @@ struct InfoRow: View {
     }
 }
 
-/// A row with a title, a value and a chevron that opens its editor. The title wraps; the value keeps one or two lines.
+/// A row with a title, a value and a chevron that opens its editor. Uniform 1-line at standard text sizes (title wins
+/// over value, matching `NavRow`); stacks cleanly at accessibility text sizes.
 struct ValueRow: View {
     var title: String
     var value: String?
@@ -246,25 +249,36 @@ struct ValueRow: View {
     /// Gateway page's Name row has none (Mac polish #96).
     var opensPrompt = false
     var action: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .center, spacing: dp(12)) {
-                if let systemImage {
-                    // [mac] Stress test 2026-10-28 #58: the icon column every Settings row uses (Mixture of Agents'
-                    // wide glyph sat off it). Owner 2026-11-01: on the iPhone too, the root's tiles, not blue glyphs.
-                    SettingsRowLabel(title: title, systemImage: systemImage).fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text(title).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
+            let hasValue = value.map { !$0.isEmpty } ?? false
+            let stacked = typeSize.isAccessibilitySize && hasValue
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: dp(4))) : AnyLayout(HStackLayout(spacing: 0))
+            layout {
+                Group {
+                    if let systemImage {
+                        // [mac] Stress test 2026-10-28 #58: the icon column every Settings row uses (Mixture of Agents'
+                        // wide glyph sat off it). Owner 2026-11-01: on the iPhone too, the root's tiles, not blue glyphs.
+                        SettingsRowLabel(title: title, systemImage: systemImage)
+                    } else {
+                        Text(title).foregroundStyle(Color.hqLabel)
+                    }
                 }
-                Spacer(minLength: 12)
-                if let value, !value.isEmpty {
-                    Text(value)
-                        .foregroundStyle(Color.hqLabel2)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.trailing)
+                .lineLimit(stacked ? nil : 1)
+                .layoutPriority(1)
+                if !stacked { Spacer(minLength: 12) }
+                HStack(spacing: dp(4)) {
+                    if let value, !value.isEmpty {
+                        Text(value)
+                            .foregroundStyle(Color.hqLabel2)
+                            .lineLimit(stacked ? nil : 1)
+                            .truncationMode(.tail)
+                            .multilineTextAlignment(stacked ? .leading : .trailing)
+                    }
+                    if !(opensPrompt && DeviceWord.isMac) { SettingsChevron() }  // [mac] Stress test 2026-10-28 #51: no › on the Mac
                 }
-                if !(opensPrompt && DeviceWord.isMac) { SettingsChevron() }  // [mac] Stress test 2026-10-28 #51: no › on the Mac
             }
             .contentShape(Rectangle())
         }
@@ -307,7 +321,7 @@ struct SwitchRow: View {
             VStack(alignment: .leading, spacing: dp(2)) {
                 Text(title).foregroundStyle(Color.hqLabel).fixedSize(horizontal: false, vertical: true)
                 if let subtitle {
-                    Text(subtitle).font(Font.hq(.footnote)).foregroundStyle(Color.hqLabel2).fixedSize(horizontal: false, vertical: true)
+                    Text(subtitle).font(Font.hqDetail).foregroundStyle(Color.hqDetail).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

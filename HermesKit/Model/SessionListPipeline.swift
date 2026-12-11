@@ -103,12 +103,24 @@ nonisolated struct SessionListInput: Sendable {
     /// [sessions-shape] A project's row opens its page (the app, not the tests of a project opening in place): under
     /// Group By Project a closed project keeps its live chats under its row.
     var liveUnderProjects = false
+    /// OpenClaw gateway: uses OpenClaw's untitled Main Chat top slot + Adaptive Zones / Custom Groups pipeline.
+    var openClaw = false
+    var openClawGroups: [OpenClawCustomGroup] = []
+    /// OpenClaw gateway: the job runs (one session a run), folded into one quiet "N automation sessions" line at the
+    /// foot of the list. Never mixed into the other sections.
+    var automations: [SessionSummary] = []
     var now = Date()
     var calendar = Calendar.current
 }
 
-/// [sessions-fresh] The header's status chips, after All: New (a reply not read yet, or waiting on you) and Working.
-nonisolated enum SessionStatusChip: String, CaseIterable, Hashable, Sendable { case new, working }
+/// [sessions-fresh] The header's status chips, strictly separated: Needs You (waiting on user approval/input),
+/// Working (actively running), New (unread replies not waiting on input), and Done (archived/completed chats).
+nonisolated enum SessionStatusChip: String, CaseIterable, Hashable, Sendable {
+    case needsYou, working, new, done
+
+    /// Live triage chips shown in iOS counters and triage strips (excluding Done, which appears in Mac's 1-row bar).
+    static let liveChips: [SessionStatusChip] = [.needsYou, .working, .new]
+}
 
 nonisolated enum SessionListPipeline {
     /// The one untitled run's id (Sort By Tokens or Cost).
@@ -126,6 +138,10 @@ nonisolated enum SessionListPipeline {
     static let newId = "new"
     static let newTitle = "New for You"
     static let newFirstRows = 3
+    /// [sessions-fresh] Group By Recent: triage-first sections lifted above Pinned and dated buckets.
+    static let triageNeedsId = "triage-needs"
+    static let triageWorkingId = "triage-working"
+    static func isTriage(_ groupId: String) -> Bool { groupId == triageNeedsId || groupId == triageWorkingId }
     /// [sessions-fresh] Group By Recent: the last group's id and title, Pinned's and the projects' rows before "See All"
     /// (the projects' expanded state is kept under `projectsId`), and a status chip's one run.
     static let recentId = "recent"
@@ -141,6 +157,47 @@ nonisolated enum SessionListPipeline {
     static let freshProjectRows = 2
     static let projectsId = "projects"
     static let chipId = "chip"
+    // OpenClaw-native Chats section identifiers.
+    static let openClawMainId = "oc-main"
+    static let openClawSessionsId = "oc-zone-other"
+    static let openClawMessagesId = "oc-zone-messages"
+    static let openClawGroupsId = "oc-zone-groups"
+    static let openClawCodingId = "oc-zone-coding"
+    static let openClawSnoozedId = "oc-snoozed"
+    static let openClawGroupPrefix = "oc-group-"
+    static let openClawRepoPrefix = "oc-repo-"
+    /// [openclaw-chats] The job runs' fold at the foot of the list ("3 automation sessions").
+    static let openClawAutomationsId = "oc-automations"
+    /// [openclaw-chats] The side chats' caption (they were "Sessions"; "Side chats" pairs with "Main chat"), and the
+    /// caption over the gateway's own groups ("Groups" stays the channel rooms).
+    static let openClawSideChatsTitle = "Side chats"
+    static let openClawYourGroupsTitle = "Your groups"
+    /// [openclaw-chats] "Your groups" closed (its caption tapped): the gateway's groups as one closed header.
+    static let openClawYourGroupsId = "oc-your-groups"
+
+    static func isOpenClawSideSection(_ groupId: String) -> Bool {
+        groupId == openClawSessionsId || groupId == openClawMessagesId || groupId == openClawGroupsId || groupId == openClawCodingId
+            || groupId == openClawSnoozedId || groupId == openClawAutomationsId || groupId.hasPrefix(openClawGroupPrefix)
+            || groupId.hasPrefix(openClawRepoPrefix)
+    }
+
+    /// [openclaw-chats] One of the gateway's own groups ("Your groups"): a one-line row that opens into a card, as a
+    /// project does.
+    static func isOpenClawGroup(_ groupId: String) -> Bool { groupId.hasPrefix(openClawGroupPrefix) }
+
+    /// A group drawn as a row that opens into a card: a project, or one of an OpenClaw gateway's own groups.
+    static func isCard(_ groupId: String) -> Bool { isProject(groupId) || isOpenClawGroup(groupId) }
+
+    /// [openclaw-chats] The OpenClaw sections that start folded and open with a tap (both states are kept): Coding,
+    /// Snoozed, the automations line, and each of the gateway's own groups.
+    static func openClawStartsClosed(_ groupId: String) -> Bool {
+        groupId == openClawCodingId || groupId == openClawSnoozedId || groupId == openClawAutomationsId || isOpenClawGroup(groupId)
+    }
+
+    /// "1 automation session", "3 automation sessions": the job runs' one line.
+    static func automationWords(_ count: Int) -> String {
+        count == 1 ? "1 automation session" : "\(count) automation sessions"
+    }
 
     /// A row's identity in the saved orders: its profile and stored id (as the list's item ids).
     static func key(_ session: SessionSummary) -> String { session.profile + "\u{1F}" + session.id }
@@ -164,20 +221,25 @@ nonisolated enum SessionListPipeline {
         return kept.contains(SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: projectsByProfile))
     }
 
-    /// Project pages and scoped search share the page's state priority for chats with overlapping statuses.
+    /// Project pages, triage filters, and scoped search strictly separate Needs You, Working, New, and Done.
     static func matches(_ chip: SessionStatusChip, _ session: SessionSummary, keep: Set<String> = [],
                         onProjectPage: Bool = false) -> Bool {
         if onProjectPage {
             let state = projectState(session)
+            if chip == .done { return session.archived && state == .quiet }
             guard !session.archived || state != .quiet else { return false }
-            switch chip {
-            case .new: return state == .needsYou || state == .ready || keep.contains(key(session))
-            case .working: return state == .working
+            return switch chip {
+            case .needsYou: state == .needsYou
+            case .working: state == .working
+            case .new: state == .ready || (state == .quiet && keep.contains(key(session)))
+            case .done: false
             }
         }
         return switch chip {
-        case .new: isNew(session, keep: keep)
-        case .working: !session.archived && (session.isRunning || session.status == .working)
+        case .needsYou: !session.archived && session.status == .needsInput
+        case .working: !session.archived && session.status != .needsInput && (session.isRunning || session.status == .working)
+        case .new: !session.archived && session.status != .needsInput && (session.unread || keep.contains(key(session)))
+        case .done: session.archived
         }
     }
 
@@ -187,10 +249,13 @@ nonisolated enum SessionListPipeline {
         var counts: [SessionStatusChip: Int] = [:]
         let picked = input.prefs.pills == .projects ? input.prefs.projectFilter.intersection(input.projects.map(\.key)) : []
         let hidden = hiddenProjects(input)
-        // [project-keep] As the chip's list: a kept project's chats count under New while they wait on the owner, and
-        // nowhere else (on the project's own page every one counts).
+        // [project-keep] A kept project's chats count under Needs You while they wait on the owner, and nowhere else
+        // (on the project's own page every chat counts).
         let kept = picked.isEmpty ? input.keptProjects : []
         for session in input.live where input.botFilter == nil || session.profile == input.botFilter {
+            // [openclaw-chats] A snoozed OpenClaw chat waits in Snoozed and is in no pill's list, so no pill counts it
+            // (never on a Hermes gateway: its chats are never snoozed).
+            if !session.isMainChat, session.isSnoozed(at: input.now) { continue }
             var away = false
             if !picked.isEmpty || !hidden.isEmpty || !kept.isEmpty {
                 let found = SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: input.projectsByProfile)
@@ -198,10 +263,22 @@ nonisolated enum SessionListPipeline {
                 if picked.isEmpty, hidden.contains(found) { continue }
                 away = kept.contains(found)
             }
-            for chip in SessionStatusChip.allCases where matches(chip, session) {
-                if away, !(chip == .new && session.status == .needsInput) { continue }
+            for chip in SessionStatusChip.liveChips where matches(chip, session) {
+                if away, chip != .needsYou { continue }
                 counts[chip, default: 0] += 1
             }
+        }
+        if !input.archived.isEmpty {
+            var archivedCount = 0
+            for session in input.archived where input.botFilter == nil || session.profile == input.botFilter {
+                if !picked.isEmpty || !hidden.isEmpty || !kept.isEmpty {
+                    let found = SessionProjects.key(cwd: session.cwd, profile: session.profile, projectsByProfile: input.projectsByProfile)
+                    if !picked.isEmpty, !picked.contains(found) { continue }
+                    if picked.isEmpty, hidden.contains(found) || kept.contains(found) { continue }
+                }
+                archivedCount += 1
+            }
+            if archivedCount > 0 { counts[.done] = archivedCount }
         }
         return counts
     }
@@ -213,6 +290,9 @@ nonisolated enum SessionListPipeline {
     }
 
     static func groups(_ input: SessionListInput) -> [SessionGroup] {
+        if input.openClaw {
+            return foldedOpenClawGroups(folded(openClawListed(input), input), input)
+        }
         let input = withArchivedOutside(input)
         var out = foldedProjects(folded(listed(input), input), input)
         let folders = out.filter { $0.source != nil }
@@ -227,7 +307,7 @@ nonisolated enum SessionListPipeline {
         apps.waiting = folders.contains(where: \.waiting)
         // [three-piles] Group By Project is the projects first: the row comes after them (Home is their last).
         if input.prefs.groupBy == .project, !isFlat(input.prefs) { return out + [apps] }
-        out.insert(apps, at: out.prefix { $0.id == newId || $0.id == "pinned" }.count)   // under New for You and Pinned
+        out.insert(apps, at: out.prefix { isTriage($0.id) || $0.id == newId || $0.id == "pinned" }.count)   // under triage, New for You and Pinned
         return out
     }
 
@@ -263,13 +343,14 @@ nonisolated enum SessionListPipeline {
         let picked = prefs.projectFilter.intersection(input.projects.map(\.key))
         let foldersShown = picked.isEmpty
         // A chat in both (archived a moment ago, the recents not read since) is listed once, as the live row.
-        var pool = prefs.showArchived ? input.live + input.archived : input.live
+        let includeArchived = prefs.showArchived || input.statusChip == .done
+        var pool = includeArchived ? input.live + input.archived : input.live
         if foldersShown { pool += input.outside.filter(\.pinned) }        // a pinned platform chat sits in Pinned
         // [three-piles] A project's page lists its archived chats too, as its Done pile (live rows first: a chat in
         // both is listed once, as the live row).
         // [page-count-chips] A status pill keeps the page: it narrows the piles to the chats in that state.
         let isPage = prefs.pills == .projects && picked.count == 1 && !isFlat(prefs)
-        if isPage, !prefs.showArchived { pool += input.archived }
+        if isPage, !includeArchived { pool += input.archived }
         let hidden = picked.isEmpty ? hiddenProjects(input) : []
         // [project-keep] Owner 2026-11-20: a project's chats can stay on its page. A project picked by the filter is
         // being looked at: nothing of it is kept away.
@@ -314,7 +395,7 @@ nonisolated enum SessionListPipeline {
         func asks(_ session: SessionSummary) -> Bool { session.status == .needsInput }
         if let chip = input.statusChip {
             // [sessions-fresh] A status chip: its chats alone, newest first, in one run (Pinned's too).
-            let run = sort(rows.filter { matches(chip, $0, keep: input.keepNew) && (!keptAway($0) || (chip == .new && asks($0))) }, by: .updated)
+            let run = sort(rows.filter { matches(chip, $0, keep: input.keepNew) && (!keptAway($0) || (chip == .needsYou && asks($0))) }, by: .updated)
             return run.isEmpty ? [] : [SessionGroup(id: chipId, title: "", sessions: run)]
         }
         let folders = foldersShown ? self.folders(input, skipping: seen) : []
@@ -329,10 +410,19 @@ nonisolated enum SessionListPipeline {
         let sorted = sort(rows, by: prefs.sortBy)
         // [sessions-layout] New for You lifts what waits on the user out of every group below it, as Pinned does.
         let lifts = !isFlat(prefs) && prefs.statusFilter.isEmpty && !isFresh(prefs)
+        // [sessions-triage] Group By Recent lifts Needs You first and Working second (even if pinned or older, with
+        // zero duplication below), so urgent input requests and running agents never get buried under Pinned/Yesterday.
+        let triages = isFresh(prefs) && prefs.statusFilter.isEmpty
+        let triageNeeds = triages ? ranked(sort(rows.filter { !$0.archived && asks($0) }, by: .updated)) : []
+        let triageNeedsKeys = Set(triageNeeds.map(key))
+        let triageWorking = triages ? ranked(sort(rows.filter {
+            !$0.archived && !triageNeedsKeys.contains(key($0)) && ($0.isRunning || $0.status == .working) && !keptAway($0)
+        }, by: .updated)) : []
+        let triageKeys = triageNeedsKeys.union(triageWorking.map(key))
         // [project-keep] A kept project's chat is in New for You only while it waits on the owner (not for a reply
         // not read yet).
         let fresh = lifts ? sort(rows.filter { isNew($0, keep: input.keepNew) && (!keptAway($0) || asks($0)) }, by: .updated) : []
-        let lifted = Set(fresh.map(key))
+        let lifted = Set(fresh.map(key)).union(triageKeys)
         // [project-keep] A kept project's pinned chat is on its page alone (unless it waits on the owner).
         let pinned = ranked(sorted.filter { $0.pinned && !lifted.contains(key($0)) && (!keptAway($0) || asks($0)) })
         // A project keeps its new chats to count them (`folded` leaves them out of its rows).
@@ -340,7 +430,10 @@ nonisolated enum SessionListPipeline {
         let rest = sorted.filter { !$0.pinned && (keepsNew || !lifted.contains(key($0))) }
         // [project-keep] Every list below but a project's own leaves the kept projects' chats out.
         let listedRest = kept.isEmpty ? rest : rest.filter { !keptAway($0) }
-        var out = fresh.isEmpty ? [] : [SessionGroup(id: newId, title: newTitle, sessions: fresh)]
+        var out: [SessionGroup] = []
+        if !triageNeeds.isEmpty { out.append(SessionGroup(id: triageNeedsId, title: "Needs You", sessions: triageNeeds)) }
+        if !triageWorking.isEmpty { out.append(SessionGroup(id: triageWorkingId, title: "Working", sessions: triageWorking)) }
+        if !fresh.isEmpty { out.append(SessionGroup(id: newId, title: newTitle, sessions: fresh)) }
         if !pinned.isEmpty { out.append(SessionGroup(id: "pinned", title: "Pinned", sessions: pinned)) }
         if isFlat(prefs) {
             return out + (listedRest.isEmpty ? [] : [SessionGroup(id: flatId, title: "", sessions: listedRest)]) + folders
@@ -348,9 +441,10 @@ nonisolated enum SessionListPipeline {
         // [pinned-in-project] Owner 2026-11-15 ("A"): a pinned chat shows in Pinned and stays inside its project, so
         // pinning a project's only chat no longer hides the project (and "See All" counts it). Home is no project: its
         // pinned chats are Pinned's alone.
+        let newLifted = Set(fresh.map(key))
         let projectRows = sorted.filter {
-            $0.pinned ? project($0) != SessionProjects.homeKey && (keepsNew || !lifted.contains(key($0)))
-                      : keepsNew || !lifted.contains(key($0))
+            $0.pinned ? project($0) != SessionProjects.homeKey && (keepsNew || !newLifted.contains(key($0)))
+                      : keepsNew || !newLifted.contains(key($0))
         }
         // [three-piles] Group By Project draws every chat in its project (Home's pinned ones too).
         guard !rest.isEmpty || !projectRows.isEmpty || prefs.groupBy == .project else { return out + folders }
@@ -648,8 +742,9 @@ nonisolated enum SessionListPipeline {
                (statusSectionEarlier, "Earlier", activeChats.filter { rank($0) == SessionProjectState.quiet.rawValue }, true)]
             : [("active", "Active", activeChats, true)]
         let sections: [(id: String, title: String, chats: [SessionSummary], capped: Bool)] =
-            [("pinned", "Pinned", pinnedChats, false)] + middle +
-            [("done", "Done", input.statusChip == nil ? sort(shownDone, by: .updated) : [], true)]
+            [("pinned", "Pinned", input.statusChip == .done ? [] : pinnedChats, false)]
+            + (input.statusChip == .done ? [] : middle)
+            + [("done", "Done", (input.statusChip == nil || input.statusChip == .done) ? sort(shownDone, by: .updated) : [], true)]
         // A status filter or pill shows every match (a closed section would hide what it was set to find).
         let filtered = !input.prefs.statusFilter.isEmpty || input.statusChip != nil || input.projectPRState != nil || input.projectPipelineBucket != nil
         for section in sections where !section.chats.isEmpty {
@@ -712,16 +807,54 @@ nonisolated enum SessionListPipeline {
             var group = group
             group.total = group.sessions.count
             group.unread = group.sessions.reduce(0) { $0 + ($1.unread ? 1 : 0) }
-            if isProject(group.id) {
-                // [sessions-layout] The summary row: the newest chat and the bots, newest first.
+            if isCard(group.id) {
+                // [sessions-layout] The summary row: the newest chat, bots (newest first), triage counts, and live digest.
                 let newest = group.sessions.max { recency($0) < recency($1) }
                 group.newest = newest?.lastActive ?? newest?.startedAt
                 group.latestTitle = newest.map(title)
                 var seen = Set<String>()
                 group.profiles = group.sessions.sorted { recency($0) > recency($1) }.map(\.profile).filter { seen.insert($0).inserted }
-                // [project-cards] Its new chats stay in it too (they are in New for You as well); a bot at work in one
-                // shows on the closed card.
-                group.working = group.sessions.contains { $0.isRunning || $0.status == .working }
+                var needsCount = 0, busyCount = 0, readyCount = 0
+                for s in group.sessions {
+                    switch projectState(s) {
+                    case .needsYou: needsCount += 1
+                    case .working: busyCount += 1
+                    case .ready: readyCount += 1
+                    case .quiet: break
+                    }
+                }
+                group.needs = needsCount
+                group.busy = busyCount
+                group.ready = readyCount
+                group.working = busyCount > 0
+                // Digest ranks Needs You (0) -> Working (1) -> Ready/Unread (2) -> Quiet (3), newest first within each tier.
+                func digestRank(_ session: SessionSummary) -> Int {
+                    switch projectState(session) {
+                    case .needsYou: 0
+                    case .working: 1
+                    case .ready: 2
+                    case .quiet: 3
+                    }
+                }
+                if let top = group.sessions.min(by: { a, b in
+                    let ra = digestRank(a), rb = digestRank(b)
+                    return ra != rb ? ra < rb : recency(a) > recency(b)
+                }) {
+                    let state = projectState(top)
+                    group.digestKey = key(top)
+                    group.digestTitle = title(top)
+                    group.digestProfile = top.profile
+                    group.digestState = state
+                    switch state {
+                    case .needsYou:
+                        let detail = top.inputDetail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        group.digestSubtitle = detail.isEmpty ? title(top) : detail
+                    case .working:
+                        group.digestSubtitle = top.step.map(LiveSteps.line) ?? title(top)
+                    case .ready, .quiet:
+                        group.digestSubtitle = title(top)
+                    }
+                }
             }
             guard !filtered else { return group }
             // [sessions-layout] A project is folded until opened; any other group until closed. [sessions-fresh] Group By
@@ -729,7 +862,8 @@ nonisolated enum SessionListPipeline {
             // "collapse all of the categories on the sessions page for every view").
             let freshPinned = isFresh(input.prefs) && group.id == "pinned"
             let closed = isProject(group.id) ? !input.openGroups.contains(group.id)
-                : group.id == recentOlderId && olderStartsClosed ? !input.openGroups.contains(group.id) || input.collapsedGroups.contains(group.id)
+                : (group.id == recentOlderId && olderStartsClosed) || openClawStartsClosed(group.id)
+                    ? !input.openGroups.contains(group.id) || input.collapsedGroups.contains(group.id)
                 : input.collapsedGroups.contains(group.id)
             let first = group.id == newId ? newFirstRows : freshPinned ? freshPinnedRows : projectFirstRows
             if folds(group), closed {
@@ -753,7 +887,7 @@ nonisolated enum SessionListPipeline {
                     return group
                 }
                 group.sessions = []
-            } else if group.id.hasPrefix(projectPrefix) || group.id.hasPrefix(botPrefix) || group.id == newId || freshPinned,
+            } else if isCard(group.id) || group.id.hasPrefix(botPrefix) || group.id == newId || freshPinned,
                       group.sessions.count > first {
                 if input.expandedGroups.contains(group.id) {
                     group.expanded = true
@@ -784,6 +918,22 @@ nonisolated enum SessionListPipeline {
         return out
     }
 
+    /// [openclaw-chats] "Your groups" closed: the gateway's own groups in a row draw as one closed "Your groups"
+    /// header counting the groups (and their unread chats), as "Projects" closes. Not while a status filter narrows
+    /// the list.
+    static func foldedOpenClawGroups(_ groups: [SessionGroup], _ input: SessionListInput) -> [SessionGroup] {
+        guard input.prefs.statusFilter.isEmpty, input.collapsedGroups.contains(openClawYourGroupsId),
+              let first = groups.firstIndex(where: { isOpenClawGroup($0.id) }) else { return groups }
+        let end = groups[first...].firstIndex { !isOpenClawGroup($0.id) } ?? groups.endIndex
+        let own = groups[first..<end]
+        var closed = SessionGroup(id: openClawYourGroupsId, title: openClawYourGroupsTitle, sessions: [], collapsed: true,
+                                  total: own.count, unread: own.reduce(0) { $0 + $1.unread })
+        closed.working = own.contains(where: \.working)
+        var out = groups
+        out.replaceSubrange(first..<end, with: [closed])
+        return out
+    }
+
     /// [sessions-collapse] The projects' caption, and the closed "Projects" header's title.
     static let projectsTitle = "Projects"
 
@@ -808,8 +958,177 @@ nonisolated enum SessionListPipeline {
     /// the page, in every view.
     static func folds(_ group: SessionGroup) -> Bool {
         guard group.source == nil, !group.title.isEmpty, group.id != otherAppsId else { return false }
-        return group.id == newId || group.id == "pinned" || isRecent(group.id) || group.id == projectsId
-            || isPageSection(group.id) || group.id.hasPrefix("status-") || group.id.hasPrefix(projectPrefix) || group.id.hasPrefix(botPrefix)
+        return isTriage(group.id) || group.id == newId || group.id == "pinned" || isRecent(group.id) || group.id == projectsId
+            || group.id == openClawYourGroupsId
+            || isPageSection(group.id) || group.id.hasPrefix("status-") || group.id.hasPrefix(projectPrefix)
+            || group.id.hasPrefix(botPrefix) || isOpenClawSideSection(group.id)
+    }
+
+    // MARK: OpenClaw-native Chats layout
+
+    /// Builds OpenClaw's native Chats layout: an untitled Main Chat top slot (no "Pinned" header), optional real
+    /// user-pinned side chats, then the side chats by Kind (Your groups -> Side chats -> Messages -> Groups -> Coding,
+    /// folded by default), flat, Recent calendar buckets, Repo, or Agent; then Snoozed and the job runs, each one
+    /// folded line at the foot.
+    /// [openclaw-chats] The archived side (the iPhone's Active | Archived switch, the Mac's Done pill; both are the
+    /// Done chip) lists the archived chats alone, newest first. Show › Archived still adds them to the active list.
+    private static func openClawListed(_ input: SessionListInput) -> [SessionGroup] {
+        let prefs = input.prefs
+        let archivedOnly = input.statusChip == .done
+        let pool = archivedOnly ? input.archived + input.live.filter(\.archived)
+            : prefs.showArchived ? input.live + input.archived : input.live
+        var seen = Set<String>()
+        var rows: [SessionSummary] = []
+        rows.reserveCapacity(pool.count)
+        for session in pool {
+            if let bot = input.botFilter, session.profile != bot { continue }
+            if !prefs.statusFilter.isEmpty, !prefs.statusFilter.contains(session.status) { continue }
+            let id = key(session)
+            guard seen.insert(id).inserted else { continue }
+            rows.append(session)
+        }
+        if let chip = input.statusChip {
+            // A snoozed chat waits in Snoozed: it is not in a status pill's run (a Main chat is never snoozed away).
+            let run = sort(rows.filter { matches(chip, $0, keep: input.keepNew) && ($0.isMainChat || !$0.isSnoozed(at: input.now)) },
+                           by: .updated)
+            return run.isEmpty ? [] : [SessionGroup(id: chipId, title: "", sessions: run)]
+        }
+        // [openclaw-chats] The job runs: one folded line under everything else, newest first. The bot pill and the
+        // status filter narrow them as they narrow the rest.
+        var seenRuns = seen
+        let runs = input.automations.filter { session in
+            if let bot = input.botFilter, session.profile != bot { return false }
+            if !prefs.statusFilter.isEmpty, !prefs.statusFilter.contains(session.status) { return false }
+            return !session.archived && seenRuns.insert(key(session)).inserted
+        }.enumerated().sorted { a, b in
+            let ta = recency(a.element), tb = recency(b.element)
+            return ta != tb ? ta > tb : a.offset < b.offset
+        }.map(\.element)
+        var automations: [SessionGroup] = []
+        if !runs.isEmpty {
+            var group = SessionGroup(id: openClawAutomationsId, title: automationWords(runs.count), sessions: runs)
+            group.newest = runs.first.flatMap { $0.lastActive ?? $0.startedAt }
+            automations = [group]
+        }
+        guard !rows.isEmpty else { return automations }
+
+        let manual = prefs.sortBy == .manual
+        func ranked(_ items: [SessionSummary]) -> [SessionSummary] {
+            manual ? SessionManualOrder.ordered(items, id: key, by: input.chatOrder) : items
+        }
+
+        func isMain(_ session: SessionSummary) -> Bool {
+            session.isMainChat
+                || OpenClawWorkspaceParser.isMainSessionKey(session.id)
+                || session.title.trimmingCharacters(in: .whitespacesAndNewlines) == "Main chat"
+        }
+        let mainChats = sort(rows.filter(isMain), by: .updated)
+        let sideChats = rows.filter { !isMain($0) }
+        let snoozed = sort(sideChats.filter { $0.isSnoozed(at: input.now) }, by: prefs.sortBy)
+        let unsnoozed = sideChats.filter { !$0.isSnoozed(at: input.now) }
+        let pinned = ranked(sort(unsnoozed.filter { $0.pinned && !$0.archived }, by: prefs.sortBy))
+        let rest = ranked(sort(unsnoozed.filter { !($0.pinned && !$0.archived) }, by: prefs.sortBy))
+        // [openclaw-chats] A group holds its pinned chats too (they are in Pinned as well, as a project's are).
+        let groupable = ranked(sort(unsnoozed, by: prefs.sortBy))
+
+        var out: [SessionGroup] = []
+        if !mainChats.isEmpty {
+            out.append(SessionGroup(id: openClawMainId, title: "", sessions: mainChats))
+        }
+        if !pinned.isEmpty {
+            out.append(SessionGroup(id: "pinned", title: "Pinned", sessions: pinned))
+        }
+        if isFlat(prefs) {
+            if !rest.isEmpty {
+                out.append(SessionGroup(id: openClawSessionsId, title: openClawSideChatsTitle, sessions: rest))
+            }
+        } else if !rest.isEmpty || (prefs.openClawGrouping == .zones && !pinned.isEmpty) {
+            switch prefs.openClawGrouping {
+            case .zones:
+                // [openclaw-chats] "Your groups": each of the gateway's own groups is one row that opens into its card.
+                var assigned = Set<String>()
+                var listedGroups = Set<String>()
+                for group in input.openClawGroups where listedGroups.insert(group.id).inserted {
+                    let members = groupable.filter { $0.openClawGroupId == group.id }
+                    guard !members.isEmpty else { continue }
+                    members.forEach { assigned.insert(key($0)) }
+                    out.append(SessionGroup(id: openClawGroupPrefix + group.id, title: group.name, sessions: members))
+                }
+                let remaining = rest.filter { !assigned.contains(key($0)) }
+                let otherRows = remaining.filter { ($0.openClawZone ?? "other") == "other" }
+                let messageRows = remaining.filter { $0.openClawZone == "messages" }
+                let groupRows = remaining.filter { $0.openClawZone == "groups" }
+                let codingRows = remaining.filter { $0.openClawZone == "coding" }
+                if !otherRows.isEmpty {
+                    out.append(SessionGroup(id: openClawSessionsId, title: openClawSideChatsTitle, sessions: otherRows))
+                }
+                // [openclaw-messages] Chats with people on Telegram, WhatsApp, iMessage…, only when there are some.
+                if !messageRows.isEmpty {
+                    out.append(SessionGroup(id: openClawMessagesId, title: "Messages", sessions: messageRows))
+                }
+                if !groupRows.isEmpty {
+                    out.append(SessionGroup(id: openClawGroupsId, title: "Groups", sessions: groupRows))
+                }
+                if !codingRows.isEmpty {
+                    out.append(SessionGroup(id: openClawCodingId, title: "Coding", sessions: codingRows))
+                }
+            case .flat:
+                out.append(SessionGroup(id: openClawSessionsId, title: openClawSideChatsTitle, sessions: rest))
+            case .recent:
+                if prefs.sortBy == .updated || prefs.sortBy == .created {
+                    let today = input.calendar.startOfDay(for: input.now)
+                    var parts: [String: [SessionSummary]] = [:]
+                    for session in rest {
+                        let date = (prefs.sortBy == .created ? session.startedAt ?? session.lastActive : session.lastActive ?? session.startedAt)
+                        let days = date.flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil }.map {
+                            input.calendar.dateComponents([.day], from: input.calendar.startOfDay(for: $0), to: today).day ?? .max
+                        } ?? .max
+                        parts[days <= 0 ? "today" : days == 1 ? "yesterday" : days < 7 ? "week" : "older", default: []].append(session)
+                    }
+                    for (part, title) in recentParts {
+                        if let chats = parts[part] { out.append(SessionGroup(id: recentId + "-" + part, title: title, sessions: chats)) }
+                    }
+                } else {
+                    out.append(SessionGroup(id: openClawSessionsId, title: openClawSideChatsTitle, sessions: rest))
+                }
+            case .repo:
+                var byRepo: [String: [SessionSummary]] = [:]
+                var unbucketed: [SessionSummary] = []
+                for session in rest {
+                    if let repo = session.openClawRepo, !repo.isEmpty {
+                        byRepo[repo, default: []].append(session)
+                    } else {
+                        unbucketed.append(session)
+                    }
+                }
+                for repo in byRepo.keys.sorted(by: { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }) {
+                    if let chats = byRepo[repo], !chats.isEmpty {
+                        out.append(SessionGroup(id: openClawRepoPrefix + repo, title: repo, sessions: chats))
+                    }
+                }
+                if !unbucketed.isEmpty {
+                    out.append(SessionGroup(id: openClawSessionsId, title: openClawSideChatsTitle, sessions: unbucketed))
+                }
+            case .agent:
+                var groups = bucketed(rest) { session in
+                    (botPrefix + session.profile, input.botNames[session.profile] ?? session.profile)
+                }
+                let newest = Dictionary(groups.map { ($0.id, $0.sessions.map(recency).max() ?? -.infinity) }, uniquingKeysWith: { first, _ in first })
+                let order = Dictionary(groups.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+                groups.sort { a, b in
+                    let ta = newest[a.id] ?? -.infinity, tb = newest[b.id] ?? -.infinity
+                    return ta != tb ? ta > tb : (order[a.id] ?? 0) < (order[b.id] ?? 0)
+                }
+                groups = SessionManualOrder.groups(groups, key: { botProfile($0.id) ?? "" }, order: input.botOrder)
+                out += groups
+            }
+        }
+        // [openclaw-chats] Snoozed is always there while something is snoozed: one folded line at the foot (it showed
+        // only with Show › Snoozed). The job runs' line comes last.
+        if !snoozed.isEmpty {
+            out.append(SessionGroup(id: openClawSnoozedId, title: "Snoozed", sessions: snoozed))
+        }
+        return out + automations
     }
 
     /// A project's group (Group By Project), Home's too.
@@ -822,12 +1141,30 @@ nonisolated enum SessionListPipeline {
         return session.unread || session.status == .needsInput || keep.contains(key(session))
     }
 
+    /// A chat's display title as its row and project digest draw it, replacing raw `MEDIA:` / attachment file lines
+    /// with readable words (`Voice Memo`, `Attachment`, or cleaned preview text) so filesystem paths never leak into rows.
+    static func displayTitle(_ session: SessionSummary) -> String {
+        let rawTitle = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !rawTitle.isEmpty, !ShortTitle.isFileLine(rawTitle) { return rawTitle }
+        let rawPreview = session.preview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !rawPreview.isEmpty, !ShortTitle.isFileLine(rawPreview) {
+            let cleaned = RosterPreview.cleanPreviewText(rawPreview).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty, !ShortTitle.isFileLine(cleaned) { return cleaned }
+        }
+        if ShortTitle.isFileLine(rawTitle) || ShortTitle.isFileLine(rawPreview) {
+            let probe = (rawTitle.isEmpty ? rawPreview : rawTitle).lowercased()
+            let audioExts = [".m4a", ".ogg", ".mp3", ".wav", ".aac", ".opus"]
+            if probe.contains("/voice") || audioExts.contains(where: { probe.contains($0) }) {
+                return "Voice Memo"
+            }
+            return "Attachment"
+        }
+        return "Untitled Chat"
+    }
+
     /// A chat's title as its row draws it (the summary row's newest chat).
     private static func title(_ session: SessionSummary) -> String {
-        let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !title.isEmpty { return title }
-        let preview = session.preview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return preview.isEmpty ? "Untitled Chat" : preview
+        displayTitle(session)
     }
 
     /// One folder per platform with a chat that passes the chip and status filter (pinned ones and rows already

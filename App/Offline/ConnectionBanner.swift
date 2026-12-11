@@ -196,17 +196,20 @@ import UIKit
     }
 
     #if targetEnvironment(macCatalyst)
+    private static let linkWords: Set<String> = ["Reconnecting…", "Offline", "Connecting…", "Can’t reach this bot"]
+
     /// A chat's status pill on show in `window` that says the link's state.
     static func chatPillSaysLink(in window: UIWindow) -> Bool {
-        let linkWords: Set<String> = ["Reconnecting…", "Offline", "Connecting…", "Can’t reach this bot"]
-        var views: [UIView] = [window]
-        while let view = views.popLast() {
-            if view is BannerView || view.isHidden || view.alpha < 0.01 { continue }
-            if let pill = view as? ChatStatusPill {
-                if let text = pill.text, linkWords.contains(text), pill.window === window { return true }
-                continue
+        // [perf] Check the weak registry of mounted ChatStatusPills in O(1) instead of DFS-walking the entire UIWindow tree at 2.5 Hz.
+        for pill in ChatStatusPill.activePills.allObjects {
+            guard pill.window === window, let text = pill.text, linkWords.contains(text) else { continue }
+            var current: UIView? = pill
+            var visible = true
+            while let view = current, view !== window {
+                if view.isHidden || view.alpha < 0.01 { visible = false; break }
+                current = view.superview
             }
-            views += view.subviews
+            if visible { return true }
         }
         return false
     }
@@ -217,12 +220,13 @@ import UIKit
         peekWatch?.invalidate()
         let timer = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, let banner = self.view else { return }
+                guard AppVisibility.shared.isVisible, let self, let banner = self.view else { return }
                 let target: CGFloat = (banner.window.map(Self.stepsAside(in:)) ?? ReplyPeek.shared.isShowing) ? 0 : 1
                 guard banner.alpha != target, banner.layer.animationKeys()?.isEmpty ?? true else { return }
                 UIView.animate(withDuration: Self.fade) { banner.alpha = target }   // motion-ok: opacity only
             }
         }
+        timer.tolerance = 0.2
         RunLoop.main.add(timer, forMode: .common)
         peekWatch = timer
     }

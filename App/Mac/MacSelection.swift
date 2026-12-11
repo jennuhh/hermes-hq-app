@@ -32,7 +32,11 @@ import UIKit
     /// The box's room inside its row and its corners: the Desktop Look's 4 pt radius is its brand, the iOS look's
     /// rounder one matches its cards and HeroSpace's soft rounded sidebar pills.
     static var insets: NSDirectionalEdgeInsets { DesktopRows.pressInset }
-    static var radius: CGFloat { Theme.isDesktop ? DesktopRows.radius : (MacIdiom.on ? 10 : dp(10)) }
+    /// [portal] Portal's is the desktop's row pill, 6 px (`PortalChrome.navRadius`), where its own corners are drawn.
+    static var radius: CGFloat {
+        if ThemeTable.portalOwnShape { return ChatMetrics.portalPoints(PortalChrome.navRadius) }
+        return Theme.isDesktop ? DesktopRows.radius : (MacIdiom.on ? 10 : dp(10))
+    }
 
     /// [sidebar-intent] Whether the window is the one in front. Behind another window (or another app) its one accent
     /// mark stayed as bright as in front, the loudest thing on a screen it no longer had; a Mac's source lists go
@@ -69,27 +73,18 @@ import UIKit
     }
 
     /// Quiet neutral active pill selection matching Sand (`--sand-bg-active`: 8% ink in light and dark).
+    /// [portal] Portal's is the desktop's chosen rail item, a tenth of its ink (`PortalChrome.navSelected`; painted
+    /// #232330 and #DCDCDC, desktop-measurements.txt:113, :404).
     nonisolated static let sidebarSelected = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
+        if ThemeTable.withSet(generation: traits[ThemeGenerationTrait.self], { $0.isPortalDesktop }) {
+            return HQPalette.label.resolvedColor(with: traits).withAlphaComponent(PortalChrome.navSelected)
+        }
         return dark ? UIColor(white: 245 / 255, alpha: 0.08) : UIColor(white: 28 / 255, alpha: 0.08)
     }
-    /// [mac-inside-glass] Retained for callers; Sand uses a calm flat neutral pill with no border box or drop halo.
-    nonisolated static func lensApplies(_ traits: UITraitCollection) -> Bool {
-        false
-    }
-    /// Clears any border or shadow on a sidebar row's backing so selection reads as a clean, whisper-quiet neutral wash.
-    @MainActor static func lens(_ view: UIView, on: Bool) {
-        view.layer.borderWidth = 0
-        view.layer.borderColor = nil
-        view.layer.shadowOpacity = 0
-        view.layer.shadowPath = nil
-    }
-    /// Keeps a lens view's `shadowPath` matched to its live bounds.
-    @MainActor static func updateLensShadowPath(_ view: UIView) {
-        view.layer.shadowPath = view.layer.shadowOpacity > 0 && !view.bounds.isEmpty
-            ? UIBezierPath(roundedRect: view.bounds, cornerRadius: view.layer.cornerRadius).cgPath
-            : nil
-    }
+    // [refine 2026-12-08] The selection "lens" (`lensApplies`, `lens`, `updateLensShadowPath`) is deleted with its
+    // eight callers: it drew nothing (a rim and a halo zeroed on every row), and kept a shadow one line from coming
+    // back. A sidebar row's mark is the flat fill above and nothing else.
     nonisolated static let sidebarUnfocused = UIColor { @Sendable traits in
         let dark = traits.userInterfaceStyle == .dark
         return dark ? UIColor(white: 245 / 255, alpha: 0.06) : UIColor(white: 28 / 255, alpha: 0.06)
@@ -101,10 +96,15 @@ import UIKit
 
     /// Quiet list selection pill: calm neutral active wash on default skins (matching Sand's 8–9% ink), or a
     /// restrained low-chroma tint when the user picked an explicit bot/message colour or custom skin.
+    /// [portal] Portal's is the desktop app's neutral selection, a tenth of its ink under Nous and Hermes Portal alike
+    /// (`PortalChrome.rowSelected`); a colour the person picked still tints the row.
     nonisolated static let accent = UIColor { @Sendable traits in
         let set = ThemeTable.set(generation: traits[ThemeGenerationTrait.self])
         let dark = traits.userInterfaceStyle == .dark
         let tokens = set.tokens(dark: dark)
+        if set.isPortalDesktop, tokens.rowAccent == nil {
+            return HQPalette.label.resolvedColor(with: traits).withAlphaComponent(PortalChrome.rowSelected)
+        }
         if set.isDefaultSkin, tokens.rowAccent == nil {
             return HQPalette.label.resolvedColor(with: traits).withAlphaComponent(dark ? 0.095 : 0.08)
         }
@@ -168,14 +168,14 @@ import UIKit
             guard let fill else { return background }
             let mark = MarkView()
             mark.box.backgroundColor = fill
-            mark.box.layer.cornerRadius = DesktopRows.radius
+            mark.box.layer.cornerRadius = DesktopRows.groupRadius
             mark.box.layer.maskedCorners = cardCorners(of: cell)
             mark.inset = .zero
             background.customView = mark
             // [mac] Stress test 2026-10-28 round 7: the inset-grouped list clipped the mark to its own card radius (a
             // ~14 pt capsule on the one-row Settings card) inside the look's 4 pt outline, leaving slivers at every
             // corner. The background takes the outline's radius, so the list's clip and the mark's corners match it.
-            background.cornerRadius = DesktopRows.radius
+            background.cornerRadius = DesktopRows.groupRadius
             return background
         }
         var background = cell.defaultBackgroundConfiguration()
@@ -235,7 +235,7 @@ import UIKit
     /// turn (`MacCardRounder.fit()`), avoiding N separate `DispatchQueue.main.async` blocks per scroll frame.
     static func fitCardCornersNow(_ cell: UICollectionViewCell, bare: Bool = false, at path: IndexPath? = nil, iosLook: Bool = false) {
         guard Theme.isDesktop != iosLook, cell.window != nil else { return }
-        let cardRadius = iosLook ? MacCardRounder.radius : DesktopRows.radius
+        let cardRadius = iosLook ? MacCardRounder.radius : DesktopRows.groupRadius
         let isBare = bare || (iosLook && (cell as? UICollectionViewListCell).map(SkinListCards.isBareRow) ?? false)
         let corners: CACornerMask
         if isBare { corners = [] } else if let found = cardCornersIfKnown(of: cell, at: path) { corners = found } else { return }
@@ -260,7 +260,7 @@ import UIKit
                                             bottomLeftRadius: radius(.layerMinXMaxYCorner), bottomRightRadius: radius(.layerMaxXMaxYCorner))
     }
 
-    static func fitCardCorners(_ cell: UICollectionViewCell, bare: Bool = false, at path: IndexPath? = nil, cardRadius: CGFloat = DesktopRows.radius) {
+    static func fitCardCorners(_ cell: UICollectionViewCell, bare: Bool = false, at path: IndexPath? = nil, cardRadius: CGFloat = DesktopRows.groupRadius) {
         let corners: CACornerMask
         if bare { corners = [] } else if let found = cardCornersIfKnown(of: cell, at: path) { corners = found } else { return }
         func want(_ corner: CACornerMask) -> CGFloat { corners.contains(corner) ? cardRadius : 0 }

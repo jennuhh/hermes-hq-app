@@ -146,6 +146,8 @@ public sealed partial class BriefsPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        AppState.ClientChanged -= OnClientChanged;
+        AppState.ClientChanged += OnClientChanged;
         AttachStore(BriefsHub.Current);
         Render();
     }
@@ -153,10 +155,24 @@ public sealed partial class BriefsPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        AppState.ClientChanged -= OnClientChanged;
+        // Detach before marking read so the leaving page does not queue an extra Render().
+        var leaving = _store;
+        AttachStore(null);
         // Leaving Briefs marks everything shown during this visit as read, so only newer entries
         // light up per-job unread badges on the next visit.
-        _store?.MarkAllRead();
-        AttachStore(null);
+        leaving?.MarkAllRead();
+    }
+
+    private void OnClientChanged(Hermes.Core.HermesClient? _)
+    {
+        if (AppShutdown.Stopping) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (AppShutdown.Stopping) return;
+            AttachStore(BriefsHub.Current);
+            Render();
+        });
     }
 
     private void AttachStore(BriefsStore? store)

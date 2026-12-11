@@ -117,6 +117,12 @@ nonisolated enum ShoppingCards {
         var payWith: String
         var arrives: String
         var note: String
+        /// [shopping] A payment service's page where you approve this payment (a Stripe Link spend request), from
+        /// `approve_url` (add-on 0.9.98): the card's Pay becomes Approve in Link, which opens it. Not part of the id.
+        var approveURL: URL? = nil
+
+        /// "Link" or "PayPal" (an `approveURL` is only ever kept for a service it names).
+        var approveService: String? { approveURL.flatMap(PaymentApproval.service) }
 
         /// True when checkout runs through Shop Pay (e.g. `"Shop Pay · Visa ····4242"` or `"Shop Pay"`).
         var isShopPay: Bool {
@@ -221,7 +227,16 @@ nonisolated enum ShoppingCards {
         return Order(id: orderId(store: store, total: total, currency: code, items: kept), store: cut(store, 60),
                      site: https(trimmed(o["site"])), items: kept, charges: Array(charges.prefix(maxCharges)), total: total,
                      currency: code, shipName: text(ship["name"], 80), shipAddress: text(ship["address"], 200),
-                     payWith: text(o["pay_with"] ?? o["payWith"], 60), arrives: text(o["arrives"], 60), note: text(o["note"], 160))
+                     payWith: text(o["pay_with"] ?? o["payWith"], 60), arrives: text(o["arrives"], 60), note: text(o["note"], 160),
+                     approveURL: approvalPage(trimmed(o["approve_url"] ?? o["approveUrl"])))
+    }
+
+    /// An `approve_url` the card may open: a public https page (the guard every card link passes) of a service the
+    /// card can name (Link, PayPal). The bot writes it while it reads store pages, so any other host is left out and
+    /// the card keeps a plain Pay: the app's own payment button never opens a page nobody vetted.
+    static func approvalPage(_ text: String) -> URL? {
+        guard !text.contains(where: \.isWhitespace), let url = https(text), PaymentApproval.service(url) != nil else { return nil }
+        return url
     }
 
     /// Every product shown by `show_products` across `messages` (newest last).
@@ -238,9 +253,11 @@ nonisolated enum ShoppingCards {
     /// The product page an order line opens, with the line's own options and price. In order: the shown product
     /// with the line's link; the shown product of that name from that store (at the line's link, if it has one);
     /// a page made from the line's own link; a shown product of that name when the order names no store (or the
-    /// product doesn't); the store's site.
+    /// product doesn't).
     /// A line with its own link never opens another product's page, and a name alone never crosses to another
     /// store: "USB-C cable" from one shop is not the "USB-C cable" another shop showed earlier.
+    /// [rich-cards] The order's `site` is its checkout, not the line's page: a line with neither its own link nor a
+    /// shown product opens nothing.
     static func product(for item: Item, in order: Order, matching history: [Product] = []) -> Product? {
         let selectedOptions = parsedOptions(for: item)
         if let url = item.url, let found = history.last(where: { $0.url == url }) {
@@ -260,7 +277,7 @@ nonisolated enum ShoppingCards {
                 return applying(selectedOptions, item: item, to: found)
             }
         }
-        guard let url = item.url ?? order.site else { return nil }
+        guard let url = item.url else { return nil }
         return Product(
             id: productId(title: item.title, store: order.store, url: url.absoluteString),
             title: cut(item.title, 160),
@@ -419,23 +436,28 @@ nonisolated enum ShoppingCards {
     /// The locale the bot reads prices in (the messages); the cards use the person's own.
     static let messageLocale = Locale(identifier: "en_US")
 
-    /// "$129.99" (in `locale`'s way of writing `currency`).
-    static func price(_ amount: Double, currency: String, locale: Locale = .current) -> String {
+    /// "$129.99" (in `locale`'s way of writing `currency`). [rich-cards] `display`: a card's or a sheet's label, where
+    /// a whole amount drops its ".00" ("$348", room a flight row needs); the messages the bot reads keep both digits.
+    static func price(_ amount: Double, currency: String, locale: Locale = .current, display: Bool = false) -> String {
         let f = NumberFormatter()
         f.numberStyle = .currency
         f.locale = locale
         f.currencyCode = currency
+        if display, amount == amount.rounded() {
+            f.minimumFractionDigits = 0
+            f.maximumFractionDigits = 0
+        }
         return f.string(from: NSNumber(value: amount)) ?? String(format: "%.2f %@", amount, currency)
     }
 
     /// The product's price, or nil when it has none.
-    static func priceText(_ p: Product, locale: Locale = .current) -> String? {
-        p.price.map { price($0, currency: p.currency, locale: locale) }
+    static func priceText(_ p: Product, locale: Locale = .current, display: Bool = false) -> String? {
+        p.price.map { price($0, currency: p.currency, locale: locale, display: display) }
     }
 
     /// The struck list price, only when it is above the price.
-    static func wasText(_ p: Product, locale: Locale = .current) -> String? {
-        p.was.map { price($0, currency: p.currency, locale: locale) }
+    static func wasText(_ p: Product, locale: Locale = .current, display: Bool = false) -> String? {
+        p.was.map { price($0, currency: p.currency, locale: locale, display: display) }
     }
 
     /// "4.6 (1,234)", "4.6", or nil without a rating.
@@ -467,7 +489,9 @@ nonisolated enum ShoppingCards {
         p.options.map { "\($0.name): \($0.value)" }.joined(separator: ", ")
     }
 
-    static func totalText(_ o: Order, locale: Locale = .current) -> String { price(o.total, currency: o.currency, locale: locale) }
+    static func totalText(_ o: Order, locale: Locale = .current, display: Bool = false) -> String {
+        price(o.total, currency: o.currency, locale: locale, display: display)
+    }
 
     // MARK: The answers (spec §2.3)
 
@@ -479,7 +503,12 @@ nonisolated enum ShoppingCards {
 
     enum OrderAnswer: String, Hashable, Sendable { case pay, cancel }
 
-    enum OrderState: Hashable, Sendable { case waiting, approved, cancelled, replaced }
+    /// `expired`: left waiting past `lapse`; the add-on has lapsed it, so a Pay now would place nothing.
+    enum OrderState: Hashable, Sendable { case waiting, approved, cancelled, replaced, expired }
+
+    /// [rich-cards] How long an order card waits for Pay: the add-on's LAPSE (shopping.py), after which it answers a
+    /// late Pay with "this Pay places nothing".
+    static let lapse: TimeInterval = 24 * 60 * 60
 
     private static let watchJob = "Set up a scheduled job that checks every 6 hours (use your price watch job if you have one)"
 
@@ -503,7 +532,7 @@ nonisolated enum ShoppingCards {
         ["[Hermes HQ shopping \(p.id): watch stock]",
          "Tell me when this is back in stock: \(named(p)) at \(p.store).",
          p.url.absoluteString,
-         watchJob + " and tells me only when it is available."].joined(separator: "\n")
+         watchJob + " and tells me once when it is available, then removes the job."].joined(separator: "\n")
     }
 
     /// What Notify Me of a Price Drop sends; nil for a product without a price.
@@ -512,7 +541,7 @@ nonisolated enum ShoppingCards {
         return ["[Hermes HQ shopping \(p.id): watch price]",
                 "Tell me when the price of this drops below \(cost): \(p.title) at \(p.store).",
                 p.url.absoluteString,
-                watchJob + " and tells me only when it drops."].joined(separator: "\n")
+                watchJob + " and tells me once when it drops below \(cost), then removes the job."].joined(separator: "\n")
     }
 
     static func message(_ ask: Ask, _ p: Product) -> String? {
@@ -523,11 +552,20 @@ nonisolated enum ShoppingCards {
         }
     }
 
-    /// What Pay sends.
+    /// What Pay sends. With an approval page it is Approve's words: the same answer (the add-on lifts the pay block
+    /// on it), but the bot is told the approval is under way at the service, not to pay.
     static func payMessage(_ o: Order) -> String {
-        "[Hermes HQ order \(o.id): pay]\nPlace this order now: \(o.store), total \(totalText(o, locale: messageLocale)). "
-            + "Pay exactly this total. If the total on the page is different now, stop and show me a new order card."
+        let total = totalText(o, locale: messageLocale)
+        guard o.approveURL != nil else {
+            return "[Hermes HQ order \(o.id): pay]\nPlace this order now: \(o.store), total \(total). "
+                + "Pay exactly this total. If the total on the page is different now, stop and show me a new order card."
+        }
+        let at = o.approveService.map { " in \($0)" } ?? ""
+        return "[Hermes HQ order \(o.id): pay]\n\(approveLead)\(at): \(o.store), total \(total). "
+            + "I'm approving it\(at.isEmpty ? " now" : at + " now"). Once it says approved, place the order at exactly this total."
     }
+
+    private static let approveLead = "Approve this order"
 
     /// What Cancel sends.
     static func cancelMessage(_ o: Order) -> String {
@@ -553,11 +591,38 @@ nonisolated enum ShoppingCards {
         return (id, answer)
     }
 
+    /// [shopping] Whether `messages[index]` answers (Pay / Cancel) an order card in the reply right above it: the
+    /// card's foot ("You approved $140.39") is the receipt, so the chat draws no bubble for it.
+    static func isAdjacentAnswerEcho(_ messages: [ChatMessage], at index: Int, orderId: String) -> Bool {
+        var scan = index - 1
+        while scan >= 0, messages[scan].role == .system { scan -= 1 }
+        guard scan >= 0, messages[scan].role == .assistant else { return false }
+        return messages[scan].parts.contains { part in
+            guard case .tool(let c) = part, c.name == orderTool, let o = order(c) else { return false }
+            return o.id == orderId
+        }
+    }
+
     /// Your bubble's words for an answer (the card above shows the rest): "Buy: Trail Runner 2", "Pay $140.39".
     static func bubbleWords(_ text: String) -> String? {
         if let found = orderAnswer(in: text) {
             guard found.answer == .pay else { return "Cancel order" }
             let line = secondLine(text)
+            if line.hasPrefix(approveLead) {
+                // "Approve this order in Link: Example Outfitters, total $300.00. …" → "Approve in Link · $300.00".
+                var words = "Approve"
+                let rest = line.dropFirst(approveLead.count)
+                if rest.hasPrefix(" in "), let colon = rest.firstIndex(of: ":") {
+                    let service = rest[rest.index(rest.startIndex, offsetBy: 4)..<colon].trimmingCharacters(in: .whitespaces)
+                    if !service.isEmpty { words += " in \(service)" }
+                }
+                if let at = line.range(of: ", total ", options: .backwards) {
+                    let tail = line[at.upperBound...]
+                    let total = tail.range(of: ". ").map { String(tail[..<$0.lowerBound]) } ?? String(tail)
+                    if !total.isEmpty { words += " · \(total)" }
+                }
+                return words
+            }
             if let at = line.range(of: ", total ", options: .backwards) {
                 let rest = line[at.upperBound...]
                 let total = rest.range(of: ". Pay exactly").map { String(rest[..<$0.lowerBound]) } ?? String(rest)
@@ -598,16 +663,35 @@ nonisolated enum ShoppingCards {
         var orderStates: [String: OrderState] = [:]
         /// Pre-parsed catalog products from `show_products` when the transcript also has `order_card` rows.
         var catalogProducts: [Product] = []
+        /// [rich-cards] How many messages of yours the chat holds: one more hides older cards' follow-up chips, so the
+        /// cards are drawn again.
+        var yourMessages = 0
     }
 
     /// Every answer of the chat's messages; `queued`: answers still waiting behind a running reply (they count too:
     /// they are newer). Each order answer applies to the most recent matching `order_card` emitted before it so a
     /// re-issued order with the same total/items starts in `.waiting` instead of inheriting an earlier cancel/pay.
-    static func answers(_ messages: [ChatMessage], queued: [String] = []) -> Answers {
+    /// [rich-cards] A buy counts as asked only while it is in flight: once a finished reply follows it (a "sold out",
+    /// an order card you cancelled or that lapsed), Buy is offered again; while that reply's order card still waits
+    /// for Pay it is not (a second Buy would start a second checkout). A watch stays asked. An order card left waiting
+    /// longer than `lapse` before `now` is `.expired`.
+    static func answers(_ messages: [ChatMessage], queued: [String] = [], now: Date = Date()) -> Answers {
         var out = Answers()
-        var orderCalls: [(callId: String, orderId: String, answer: OrderAnswer?)] = []
+        var orderCalls: [(callId: String, orderId: String, answer: OrderAnswer?, at: Date?)] = []
+        var buying: Set<String> = []
+        /// Buys a reply answered with an order card (its index in `orderCalls`): settled once that card is.
+        var held: [(call: Int, ids: Set<String>)] = []
+        func settle(_ ids: Set<String>) {
+            for id in ids {
+                out.asked[id]?.remove(.buy)
+                if out.asked[id]?.isEmpty == true { out.asked[id] = nil }
+            }
+        }
         func read(_ text: String) {
-            if let found = productAnswer(in: text) { out.asked[found.id, default: []].insert(found.ask) }
+            if let found = productAnswer(in: text) {
+                out.asked[found.id, default: []].insert(found.ask)
+                if found.ask == .buy { buying.insert(found.id) }
+            }
             if let found = orderAnswer(in: text) {
                 out.orders[found.id] = found.answer
                 if let idx = orderCalls.lastIndex(where: { $0.orderId == found.id }) {
@@ -616,13 +700,19 @@ nonisolated enum ShoppingCards {
             }
         }
         for message in messages {
+            if message.role == .user { out.yourMessages += 1 }
+            let callsBefore = orderCalls.count
             for part in message.parts {
                 switch part {
                 case .text(let text) where message.role == .user: read(text)
                 case .tool(let call) where message.role == .assistant && call.name == orderTool:
-                    if let order = order(call) { orderCalls.append((call.id, order.id, nil)) }
+                    if let order = order(call) { orderCalls.append((call.id, order.id, nil, message.timestamp)) }
                 default: break
                 }
+            }
+            if message.role == .assistant, !message.isStreaming, !buying.isEmpty {
+                if orderCalls.count > callsBefore { held.append((orderCalls.count - 1, buying)) } else { settle(buying) }
+                buying = []
             }
         }
         queued.forEach(read)
@@ -630,9 +720,20 @@ nonisolated enum ShoppingCards {
             switch card.answer {
             case .pay: out.orderStates[card.callId] = .approved
             case .cancel: out.orderStates[card.callId] = .cancelled
-            case nil: out.orderStates[card.callId] = index < orderCalls.count - 1 ? .replaced : .waiting
+            case nil:
+                if index < orderCalls.count - 1 {
+                    out.orderStates[card.callId] = .replaced
+                } else if let at = card.at, now.timeIntervalSince(at) > lapse {
+                    out.orderStates[card.callId] = .expired
+                } else {
+                    out.orderStates[card.callId] = .waiting
+                }
             }
         }
+        // A Buy whose order card is settled is offered again, unless a newer Buy of it is in flight or still held.
+        let live = held.filter { out.orderStates[orderCalls[$0.call].callId] == .waiting }
+        let keep = live.reduce(buying) { $0.union($1.ids) }
+        for entry in held where out.orderStates[orderCalls[entry.call].callId] != .waiting { settle(entry.ids.subtracting(keep)) }
         if !orderCalls.isEmpty {
             out.catalogProducts = catalogProducts(in: messages)
         }
@@ -640,13 +741,26 @@ nonisolated enum ShoppingCards {
     }
 
     /// The line a settled order card shows.
-    static func status(_ state: OrderState, _ o: Order, locale: Locale = .current) -> String? {
-        switch state {
+    static func status(_ state: OrderState, _ o: Order, locale: Locale = .current, display: Bool = false) -> String? {
+        // [shopping] Settled, as every status is: nothing here learns when the service approves it.
+        if state == .approved, let service = o.approveService { return "Sent to \(service) for approval" }
+        return switch state {
         case .waiting: nil
-        case .approved: "You approved \(totalText(o, locale: locale))"
+        case .approved: "You approved \(totalText(o, locale: locale, display: display))"
         case .cancelled: "Cancelled. Nothing was charged."
         case .replaced: "A newer order replaced this one"
+        case .expired: "Expired. Ask for a fresh total."
         }
+    }
+
+    /// [rich-cards] A message of yours came after `messageId`: the conversation moved on past that card. Read from the
+    /// newest end, so it costs only the messages after the card.
+    static func userSpoke(after messageId: String, in messages: [ChatMessage]) -> Bool {
+        for message in messages.reversed() {
+            if message.id == messageId { return false }
+            if message.role == .user { return true }
+        }
+        return false
     }
 
     /// The quiet line on a product's page once you asked for it.
@@ -654,5 +768,33 @@ nonisolated enum ShoppingCards {
         if asks.contains(.buy) { return "Asked to buy" }
         if asks.contains(.watchStock) || asks.contains(.watchPrice) { return "Watching" }
         return nil
+    }
+}
+
+/// [shopping] A payment service's page where you approve a payment: the order card's `approve_url` (its button
+/// names the service) and, when a bot pastes one anyway, a raw approval link in a reply (it reads as one button).
+nonisolated enum PaymentApproval {
+    /// The service an approval page belongs to, by its host: link.com → "Link", paypal.com → "PayPal"; nil otherwise.
+    static func service(_ url: URL) -> String? {
+        guard var host = url.host?.lowercased() else { return nil }
+        while host.hasSuffix(".") { host.removeLast() }
+        func under(_ domain: String) -> Bool { host == domain || host.hasSuffix("." + domain) }
+        if under("link.com") { return "Link" }
+        if under("paypal.com") { return "PayPal" }
+        return nil
+    }
+
+    /// The words a raw approval link a bot pasted reads as ("Approve in Link"); nil for any other link. Only a Link
+    /// spend request's page for now (https://app.link.com/activity/approve/…).
+    static func linkTitle(_ url: URL) -> String? {
+        guard url.scheme?.lowercased() == "https", url.host?.lowercased() == "app.link.com", url.user == nil,
+              url.path.hasPrefix("/activity/approve/"), url.path.count > "/activity/approve/".count else { return nil }
+        return "Approve in Link"
+    }
+
+    /// `linkTitle` for a written address.
+    static func linkTitle(_ text: String) -> String? {
+        guard text.count <= 2048, !text.contains(where: \.isWhitespace), let url = URL(string: text) else { return nil }
+        return linkTitle(url)
     }
 }

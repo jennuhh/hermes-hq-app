@@ -167,7 +167,7 @@ import UserNotifications
 
     /// After launch: once the roster is there (≤ 30 s), offer setup if the plugin is missing or old.
     func afterLaunch(model: AppModel) {
-        guard PushRegistrar.available else { return }
+        guard PushRegistrar.available, model.account?.isOpenClaw != true else { return }
         launchCheck?.cancel()
         launchCheck = Task { @MainActor [weak model] in
             for _ in 0..<30 {
@@ -201,7 +201,7 @@ import UserNotifications
     @discardableResult
     func check(model: AppModel, fromSettings: Bool, confirm: Bool = true, needsIdeas: Bool = false, browserSetup: Bool = false,
                requestedAddOn: AddOnUpdate.AddOns? = nil, from presenter: UIViewController?) async -> Bool {
-        guard PushRegistrar.available else { return false }
+        guard PushRegistrar.available, model.account?.isOpenClaw != true else { return false }
         let update = AddOnUpdate.shared
         // [addon-progress] A tap while an update (or the check before it, or the wait for the restart) is under way
         // brings it back into view. It used to return here without a word: the tap's buzz and nothing else.

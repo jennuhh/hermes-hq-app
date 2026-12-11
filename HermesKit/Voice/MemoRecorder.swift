@@ -421,20 +421,9 @@ import os
         #endif
         return Task.detached(priority: .userInitiated) {
             // Keep a short background task while finalizing so hitting the limit or stopping from another app finishes saving.
-            let bgTask: UIBackgroundTaskIdentifier = await MainActor.run {
-                var id = UIBackgroundTaskIdentifier.invalid
-                id = UIApplication.shared.beginBackgroundTask(withName: "hq.memo.save") {
-                    let expired = id
-                    id = .invalid
-                    if expired != .invalid { UIApplication.shared.endBackgroundTask(expired) }
-                }
-                return id
-            }
-            defer {
-                if bgTask != .invalid {
-                    Task { @MainActor in UIApplication.shared.endBackgroundTask(bgTask) }
-                }
-            }
+            let bgTask = BackgroundTaskHolder()
+            _ = await MainActor.run { bgTask.begin(name: "hq.memo.save") {} }
+            defer { Task { @MainActor in bgTask.end() } }
             // The recorder's file is complete once its stop ran on the audio queue.
             if let stopped { for await _ in stopped {} }
             let target = MemoPaths.newRecording(key, ext: mime == "audio/wav" ? "wav" : "m4a")

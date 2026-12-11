@@ -36,6 +36,8 @@ public sealed record SidebarSessionRow
     public string? HandoffPlatform { get; init; }
     public string? UserId { get; init; }
     public string? ParentSessionId { get; init; }
+    /// [v1.0.0] Explicit project id returned on `StoredSessionRow` / `ProjectTreeSession` (`project_id`).
+    public string? ProjectId { get; init; }
 
     public static SidebarSessionRow? From(JsonNode? json)
     {
@@ -68,6 +70,7 @@ public sealed record SidebarSessionRow
             HandoffPlatform = RosterText.Trimmed(o["handoff_platform"]),
             UserId = RosterText.Trimmed(o["user_id"]),
             ParentSessionId = RosterText.Trimmed(o["parent_session_id"]),
+            ProjectId = RosterText.Trimmed(o["project_id"]),
         };
     }
 

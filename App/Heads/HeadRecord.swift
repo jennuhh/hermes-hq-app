@@ -521,7 +521,7 @@ nonisolated enum HeadLabels {
     /// until it is given another, leads).
     static let offeredThemes = ["shape", "matrix", "robot", "dots", "orb", "pixel", "glyph"]
     static let facings: [String: String] = ["left": "Left", "right": "Right"]
-    static let shapes: [String: String] = ["dome": "Hermes HQ", "blob": "Round", "puff": "Block", "pebble": "Wide", "shield": "Bucket",
+    static let shapes: [String: String] = ["dome": "HQ", "blob": "Round", "puff": "Block", "pebble": "Wide", "shield": "Bucket",
                                            "diamond": "Hex", "cat": "Cat", "ghost": "Ghost", "cloud": "Cloud", "heart": "Heart",
                                            "star": "Star", "drop": "Drop"]
     static let faces: [String: String] = ["visor": "Bright", "pill": "Beans", "dots": "Dots", "surprised": "Wide", "happy": "Happy",

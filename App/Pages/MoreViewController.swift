@@ -153,7 +153,9 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
         // [capabilities] a row with a status is a value cell: the value sits before the chevron, red for an issue,
         // and wraps under the title at accessibility sizes (the system's own stacked layout).
         var content = status == nil ? UIListContentConfiguration.cell().hqScaled() : UIListContentConfiguration.valueCell().hqScaled()
+        let isAX = UIApplication.shared.preferredContentSizeCategory.isAccessibilityCategory
         content.text = row.title
+        content.textProperties.numberOfLines = isAX ? 0 : 1
         // [ui-sizing 2026-11-09] × UI Scale on the iPhone too, as the Mac's: the rows grew and the tiles stayed 29 pt.
         let side = HQFont.scaled(29)
         content.image = Self.tile(row, side: side)
@@ -187,7 +189,7 @@ final class MoreViewController: UIViewController, UICollectionViewDelegate {
         if let status {
             content.secondaryText = status.text
             content.secondaryTextProperties.color = status.isIssue ? .systemRed : HQPalette.label2
-            content.secondaryTextProperties.numberOfLines = 0
+            content.secondaryTextProperties.numberOfLines = isAX ? 0 : 1
             // [mac-audit] Owner 2026-11-02 (#21): the value at the row's own size; in the Desktop Look the rows are
             // callout and "Update Hermes" stood larger than the name beside it.
             if Theme.isDesktop { content.secondaryTextProperties.font = content.textProperties.font }
@@ -542,7 +544,7 @@ final class MoreLinksFooter: UICollectionReusableView {
         for (link, button) in zip(Self.links, buttons) {
             button.accessibilityIdentifier = link.id
             button.accessibilityLabel = link.title
-            button.accessibilityHint = link.asset == nil ? "Opens \(link.url.host() ?? "") in your browser" : "Opens the Hermes HQ server in Discord"
+            button.accessibilityHint = link.asset == nil ? "Opens \(link.url.host() ?? "") in your browser" : "Opens the HQ server in Discord"
             button.addAction(UIAction(title: link.title) { _ in
                 if link.url == HQCommunity.discordInvite { HQCommunity.openInvite(from: "more footer") } else { UIApplication.shared.open(link.url) }
             }, for: .primaryActionTriggered)

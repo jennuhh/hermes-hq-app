@@ -44,14 +44,16 @@ enum SettingsNavigator {
     /// [Mac UI check 2026-11-13] The category column's section a root page belongs to (the rows that open it are in
     /// that section of `SettingsRootView`); nil for a page with no one section (the gateway card heads the column).
     static func category(of id: String) -> SettingsCategory? {
+        if id.hasPrefix("openclaw:") { return openClawCategory(of: id) }
         if id.hasPrefix("more:") { return .tools }
         if id.hasPrefix("config:") || id.hasPrefix("background:") { return id.hasPrefix("config:") ? .gateway : .appearance }
         switch id {
         case "theme", "chat-bubbles", "backgrounds", "tab-order", SettingsSearch.kanbanTabTarget, "app-icon": return .appearance
         case "notifications", "device-access", "sound-picker", "proactivity-beta": return .general
+        case let id where ProactivitySubpage.from(rootID: id) != nil: return .general   // [proactivity-080]
         case "tool-calls": return .chat
         case "attachment-limit": return .gateway
-        case "vault", "providers", "keys", "billing": return .accounts
+        case "vault", "shopping", "providers", "keys", "billing": return .accounts
         case "sessions", "auxiliary-models", "browser-use-cloud", "phone-calls", "tile-model", "backup-reset": return .gateway
         case "capabilities", "skills", "connectors", "tools", "plugins", ComposioRow.id: return .tools
         case "about", "diagnostics", "licenses", "about:whats-new", "about:perf-log", "about:detailed-log", "about:mark": return .about
@@ -75,6 +77,7 @@ enum SettingsNavigator {
             return
         }
         #endif
+        if id.hasPrefix("openclaw:"), openOpenClawRoot(id, router: router) { return }
         if id.hasPrefix("config:"), let section = ConfigCatalog.section(String(id.dropFirst("config:".count))) {
             ConfigScreens.open(section: section, router: router)
             return
@@ -87,6 +90,9 @@ enum SettingsNavigator {
         case "notifications": router.push(NotificationsSettingsController(app: services as? AppModel))
         case "device-access": router.push(DeviceAccessSettingsController())   // [macpass-settings2]
         case "proactivity-beta": router.push(ProactivityBetaPage.make(router: router))   // [proactivity-beta]
+        case let id where ProactivitySubpage.from(rootID: id) != nil:
+            // [proactivity-080] A search hit on one of its subpages: the page, which opens the subpage once loaded.
+            router.push(ProactivityBetaPage.make(router: router, open: ProactivitySubpage.from(rootID: id)))
         case "phone-calls":
             if let client = (services as? AppModel)?.client {
                 let phone = SettingsPageController(title: "Phone Calls (Beta)", PhoneSettingsView(accountID: client.account.id))
@@ -101,6 +107,7 @@ enum SettingsNavigator {
         case "providers": router.push("Providers", ProvidersPageView(router: router))
         case "keys": router.push("Keys", KeysPageView(router: router))
         case "vault": router.push(PasswordsPageController(router: router))   // [passwords-page] the page More › Passwords opens
+        case "shopping": router.push(ShoppingPaymentsPageController(router: router))   // [shopping-payments] Stripe Link + Shop Pay
         case ComposioRow.id:   // [composio-row] the page More › Composio opens; on the Mac it lives in Capabilities (Back goes there)
             if CapabilitiesHubView.showsComposio {
                 router.push([CapabilitiesHubController(services: services, settingsPage: true), ConnectAppsScreens.makeRoot(services: services)])
@@ -355,6 +362,50 @@ final class SettingsFileActions: NSObject, UIDocumentPickerDelegate {
     /// UX study 2026-10-21 #209: while the reset's two gateway calls run, the row says so and can't be tapped again.
     private(set) var resetting = false { didSet { onResetting?(resetting) } }
     var onResetting: ((Bool) -> Void)?
+    #if targetEnvironment(macCatalyst)
+    private var desktopFolderDelegate: DesktopFolderPickerDelegate?
+    #endif
+
+    #if targetEnvironment(macCatalyst)
+    /// Opens a folder picker so the sandboxed Mac app can sync model lists and favorites directly with Hermes
+    /// Desktop's `~/.hermes/ui-preferences.json`.
+    func pickDesktopHermesFolder() {
+        onStatus?(nil)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
+        picker.allowsMultipleSelection = false
+        if let realHome = Self.realUserHomeURL() {
+            let hermes = realHome.appending(path: ".hermes", directoryHint: .isDirectory)
+            picker.directoryURL = FileManager.default.fileExists(atPath: hermes.path) ? hermes : realHome
+        }
+        let delegate = DesktopFolderPickerDelegate { [weak self] url in
+            guard let self else { return }
+            self.desktopFolderDelegate = nil
+            guard let url else { return }
+            do {
+                let shown = try HermesDesktopFolderAccess.shared.connect(folderURL: url)
+                AppLog.note("settings", "hermes desktop sync connected")
+                self.onStatus?("Syncing model lists and favorites with \(shown).")
+            } catch {
+                AppLog.note("settings", "hermes desktop sync connect failed: \(type(of: error))")
+                FailureAlert.present(title: "Couldn’t Connect Folder", reason: error.localizedDescription, from: self.router.presenter)
+            }
+        }
+        desktopFolderDelegate = delegate
+        picker.delegate = delegate
+        router.presenter?.present(picker, animated: true)
+    }
+
+    func disconnectDesktopHermesFolder() {
+        HermesDesktopFolderAccess.shared.disconnect()
+        AppLog.note("settings", "hermes desktop sync disconnected")
+        onStatus?("Disconnected Hermes Desktop folder sync.")
+    }
+
+    private static func realUserHomeURL() -> URL? {
+        guard let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir else { return nil }
+        return URL(fileURLWithPath: String(cString: dir), isDirectory: true)
+    }
+    #endif
 
     private func reset() {
         guard let store, !resetting else { return }
@@ -376,6 +427,22 @@ final class SettingsFileActions: NSObject, UIDocumentPickerDelegate {
         }
     }
 }
+
+#if targetEnvironment(macCatalyst)
+private final class DesktopFolderPickerDelegate: NSObject, UIDocumentPickerDelegate {
+    private let onPick: @MainActor (URL?) -> Void
+    init(onPick: @escaping @MainActor (URL?) -> Void) { self.onPick = onPick }
+
+    nonisolated func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        let picked = urls.first
+        Task { @MainActor in onPick(picked) }
+    }
+
+    nonisolated func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        Task { @MainActor in onPick(nil) }
+    }
+}
+#endif
 
 // MARK: - Sounds › Sound
 
