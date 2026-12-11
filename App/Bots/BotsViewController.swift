@@ -61,6 +61,8 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         case room(String), roomTile(String)   // [groups] a group chat's row or pinned tile (room key)
         case chat(String)            // [chats-under] one of a bot's chats under its row (bot id + U+001F + session id)
         case more(String)            // [chats-under] "N more" under a bot's chats (bot id)
+        // [all-gateways] Multi-gateway items keyed by ScopedBotKey / ScopedRoomKey wireKey (and gateway accountId for status row).
+        case scopedTile(String), scopedRow(String), scopedRoom(String), scopedRoomTile(String), gatewayStatus(String)
     }
 
     private(set) var collectionView: UICollectionView!
@@ -175,7 +177,15 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
     private var lookObserver: NSObjectProtocol?
     private var styleObserver: NSObjectProtocol?   // [chats-under]
     private var ringObserver: NSObjectProtocol?    // [working-ring]
+    private var allGatewaysObserver: NSObjectProtocol?   // [all-gateways]
+    private var gatewayGroupsObserver: NSObjectProtocol? // [all-gateways]
+    private var gatewayFocusObserver: NSObjectProtocol?  // [all-gateways]
+    private var gatewayPoolObserver: UUID?               // [all-gateways]
     private var muteObserver: UUID?
+    /// [all-gateways] Latest multi-gateway roster snapshot when All Gateways Together is active (nil when off).
+    private var unifiedRoster: UnifiedGatewayRoster?
+    private var appModel: AppModel? { services as? AppModel }
+    private var isAllGatewaysActive: Bool { appModel?.isAllGatewaysActive ?? false }
     /// Settings stream (1x-settings §5): menus, swipes, sections, drag and drop, the + and Settings buttons.
     private(set) var organizer: BotsOrganizer?
     /// Settings stream (1x-settings §4.6): the gateway switcher on the title.
@@ -320,6 +330,33 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         ringObserver = NotificationCenter.default.addObserver(forName: WorkingRing.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.setNeedsReload(animated: false) }
         }
+        // [all-gateways] Reload both this list and the Mac sidebar when All Gateways mode, gateway order/collapse,
+        // focused gateway, or any secondary pooled gateway changes.
+        allGatewaysObserver = NotificationCenter.default.addObserver(forName: AllGatewaysMode.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.onDataChange?()
+                self?.reload(animated: true)
+            }
+        }
+        gatewayGroupsObserver = NotificationCenter.default.addObserver(forName: GatewayGroupPrefs.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.onDataChange?()
+                self?.reload(animated: true)
+            }
+        }
+        gatewayFocusObserver = NotificationCenter.default.addObserver(forName: .hqGatewayDidFocus, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.onDataChange?()
+                self?.reload(animated: false)
+            }
+        }
+        if let appModel {
+            gatewayPoolObserver = appModel.gatewayPool.observe { [weak self] in
+                guard let self, self.isAllGatewaysActive else { return }
+                self.onDataChange?()
+                self.setNeedsReload()
+            }
+        }
         lookObserver = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] note in
             let look = note.userInfo?["look"] as? Bool == true
             MainActor.assumeIsolated {
@@ -345,6 +382,11 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         if let timeObserver { NotificationCenter.default.removeObserver(timeObserver) }
         if let lookObserver { NotificationCenter.default.removeObserver(lookObserver) }
         if let ringObserver { NotificationCenter.default.removeObserver(ringObserver) }
+        if let styleObserver { NotificationCenter.default.removeObserver(styleObserver) }
+        if let allGatewaysObserver { NotificationCenter.default.removeObserver(allGatewaysObserver) }
+        if let gatewayGroupsObserver { NotificationCenter.default.removeObserver(gatewayGroupsObserver) }
+        if let gatewayFocusObserver { NotificationCenter.default.removeObserver(gatewayFocusObserver) }
+        if let gatewayPoolObserver { appModel?.gatewayPool.stopObserving(gatewayPoolObserver) }
         if let muteObserver { BotMuteCenter.shared.stopObserving(muteObserver) }
     }
 
@@ -673,6 +715,32 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
                 .margins(.all, 0)
                 .minSize(height: BackdropCards.live ? 0 : nil)   // [soft-cards] on a card the name is 34 pt, under a list row's 44 pt least
                 cell.accessibilityIdentifier = id == .groups ? "section-header-groups" : "section-header-group-\(section.title ?? "")"
+            } else if case .gateway(let accountId) = id, let meta = self.unifiedRoster?.metaByAccountId[accountId] {
+                let gwCollapsed = GatewayGroupPrefs.isCollapsed(accountId)
+                let ordered = self.unifiedRoster?.orderedAccountIds ?? []
+                let actions: [BotSectionHeaderView.Action] = {
+                    var list: [BotSectionHeaderView.Action] = []
+                    if let idx = ordered.firstIndex(of: accountId), ordered.count > 1 {
+                        if idx > 0 { list.append(.init(name: "Move Up") { GatewayGroupPrefs.move(accountId, by: -1, among: ordered) }) }
+                        if idx < ordered.count - 1 { list.append(.init(name: "Move Down") { GatewayGroupPrefs.move(accountId, by: 1, among: ordered) }) }
+                    }
+                    return list
+                }()
+                cell.contentConfiguration = UIHostingConfiguration {
+                    BotSectionHeaderView(
+                        title: meta.title,
+                        count: meta.itemCount,
+                        collapsed: gwCollapsed,
+                        unit: ("bot", "bots"),
+                        actions: actions,
+                        gatewayTone: meta.tone,
+                        gatewayStatus: meta.statusLabel,
+                        gatewaySymbol: meta.kind.symbolName
+                    )
+                }.hqMargins()
+                .margins(.all, 0)
+                .minSize(height: BackdropCards.live ? 0 : nil)
+                cell.accessibilityIdentifier = "section-header-gateway-\(meta.title)"
             } else {
                 // The folded faces count too; under Hidden, its rooms (UX study #254), and under Pinned the pinned rooms
                 // past the tiles (audit 05-6). With rooms among them VoiceOver says "chats", not "bots" (audit 05-9).
@@ -786,6 +854,127 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
             cell.accessibilityIdentifier = "bot-chats-more-\(id)"
             cell.configurationUpdateHandler = chatBackground(true)
         }
+        // [all-gateways] Scoped multi-gateway cell registrations (used only when All Gateways Together is on).
+        let scopedRowRegistration = UICollectionView.CellRegistration<SoftCardListCell, String> { [weak self] cell, _, wireKey in
+            guard let self, let item = self.unifiedRoster?.botsByWireKey[wireKey] else { return }
+            let isPrimary = item.accountId == self.services.account?.id
+            var actions = isPrimary ? self.actions(for: item.bot) : BotRowActions(
+                open: { [weak self] in
+                    guard let self, let appModel = self.appModel else { return }
+                    appModel.focusGatewayForUnifiedOpen(accountId: item.accountId, from: self) { [weak self] in
+                        self?.open(item.bot.id)
+                    }
+                },
+                markRead: {}
+            )
+            if isPrimary { actions.moves = self.rowMoveActions(for: item.bot) }
+            let muted = isPrimary && BotMuteCenter.shared.isMuted(item.bot.id)
+            cell.contentConfiguration = UIHostingConfiguration {
+                BotRowView(
+                    bot: item.bot,
+                    time: ListTime.string(item.bot.lastActive),
+                    actions: actions,
+                    muted: muted,
+                    accountId: item.accountId,
+                    gatewayTag: item.disambiguate ? item.gatewayTitle : nil
+                )
+            }.hqMargins()
+            .margins(.all, 0)
+            cell.accessibilityIdentifier = "bot-row-\(item.gatewayTitle)-\(item.bot.id)"
+            cell.configurationUpdateHandler = { cell, state in
+                #if targetEnvironment(macCatalyst)
+                if DeviceWord.isMac { cell.backgroundConfiguration = MacListFocus.background(cell, state); return }
+                #endif
+                if Theme.isDesktop { cell.backgroundConfiguration = DesktopLayout.rowBackground(state); return }
+                var background = UIBackgroundConfiguration.clear()
+                background.backgroundColor = state.isHighlighted || state.isSelected ? HQPalette.cellPressed : .clear
+                cell.backgroundConfiguration = background
+            }
+        }
+        let scopedTileRegistration = UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak self] cell, _, wireKey in
+            guard let self, let item = self.unifiedRoster?.botsByWireKey[wireKey] else { return }
+            let press = TilePress(cell.configurationState, marks: self.paneKeepsSelection)
+            let isPrimary = item.accountId == self.services.account?.id
+            let muted = isPrimary && BotMuteCenter.shared.isMuted(item.bot.id)
+            cell.contentConfiguration = UIHostingConfiguration {
+                PinnedTileView(
+                    bot: item.bot,
+                    press: press,
+                    muted: muted,
+                    accountId: item.accountId,
+                    gatewayTag: item.disambiguate ? item.gatewayTitle : nil
+                )
+            }.hqMargins()
+            .margins(.all, 0)
+            cell.accessibilityIdentifier = "bot-tile-\(item.gatewayTitle)-\(item.bot.id)"
+            cell.configurationUpdateHandler = { [weak self] _, state in press.update(state, marks: self?.paneKeepsSelection ?? false) }
+            #if targetEnvironment(macCatalyst)
+            MacHover.ownsHover(cell) { press.hover($0) }
+            cell.backgroundConfiguration = .clear()
+            #endif
+        }
+        let scopedRoomRegistration = UICollectionView.CellRegistration<SoftCardListCell, String> { [weak self] cell, _, wireKey in
+            guard let self, let item = self.unifiedRoster?.roomsByWireKey[wireKey] else { return }
+            var displayRoom = item.room
+            if item.disambiguate {
+                displayRoom.name = GatewayDisambiguation.label(name: item.room.name, gateway: item.gatewayTitle, multipleGateways: true)
+            }
+            cell.contentConfiguration = UIHostingConfiguration {
+                GroupRowView(room: displayRoom, time: ListTime.string(displayRoom.time))
+            }.hqMargins()
+            .margins(.all, 0)
+            cell.accessibilityIdentifier = "room-row-\(item.gatewayTitle)-\(item.room.name)"
+            cell.configurationUpdateHandler = { cell, state in
+                #if targetEnvironment(macCatalyst)
+                if DeviceWord.isMac { cell.backgroundConfiguration = MacListFocus.background(cell, state); return }
+                #endif
+                if Theme.isDesktop { cell.backgroundConfiguration = DesktopLayout.rowBackground(state); return }
+                var background = UIBackgroundConfiguration.clear()
+                background.backgroundColor = state.isHighlighted || state.isSelected ? HQPalette.cellPressed : .clear
+                cell.backgroundConfiguration = background
+            }
+        }
+        let scopedRoomTileRegistration = UICollectionView.CellRegistration<UICollectionViewCell, String> { [weak self] cell, _, wireKey in
+            guard let self, let item = self.unifiedRoster?.roomsByWireKey[wireKey] else { return }
+            let press = TilePress(cell.configurationState, marks: self.paneKeepsSelection)
+            cell.contentConfiguration = UIHostingConfiguration { GroupTileView(room: item.room, press: press) }
+                .hqMargins()
+                .margins(.all, 0)
+            cell.accessibilityIdentifier = "room-tile-\(item.gatewayTitle)-\(item.room.name)"
+            cell.configurationUpdateHandler = { [weak self] _, state in press.update(state, marks: self?.paneKeepsSelection ?? false) }
+            #if targetEnvironment(macCatalyst)
+            MacHover.ownsHover(cell) { press.hover($0) }
+            cell.backgroundConfiguration = .clear()
+            #endif
+        }
+        let gatewayStatusRegistration = UICollectionView.CellRegistration<SoftCardListCell, String> { [weak self] cell, _, accountId in
+            let meta = self?.unifiedRoster?.metaByAccountId[accountId]
+            let text: String = if meta?.isHydrating == true {
+                "Loading bots…"
+            } else if meta?.statusLabel == "Signed Out" {
+                "Signed out — tap to sign in again"
+            } else if meta?.statusLabel == "Sleeping" {
+                "Sleeping — tap to wake"
+            } else if meta?.statusLabel == "Offline" {
+                "Offline — tap to reconnect"
+            } else {
+                "No bots yet"
+            }
+            let interactive = meta?.statusLabel == "Signed Out" || meta?.statusLabel == "Sleeping" || meta?.statusLabel == "Offline"
+            cell.contentConfiguration = UIHostingConfiguration {
+                HStack(spacing: dp(8)) {
+                    Text(text)
+                        .font(Font.hq(.footnote))
+                        .foregroundStyle(interactive ? Color.hqTintText : Color.hqLabel2)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, Theme.isDesktop ? DesktopRows.gutter : ListGutter.side)
+                .padding(.vertical, dp(10))
+            }.hqMargins()
+            .margins(.all, 0)
+            cell.backgroundConfiguration = .clear()
+            cell.accessibilityIdentifier = "gateway-status-\(meta?.title ?? accountId)"
+        }
         dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: collectionView) { collectionView, indexPath, item in
             switch item {
             case .row(let id): collectionView.dequeueConfiguredReusableCell(using: rowRegistration, for: indexPath, item: id)
@@ -799,6 +988,11 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
             case .roomTile(let id): collectionView.dequeueConfiguredReusableCell(using: roomTileRegistration, for: indexPath, item: id)  // [groups]
             case .chat(let key): collectionView.dequeueConfiguredReusableCell(using: chatRegistration, for: indexPath, item: key)       // [chats-under]
             case .more(let id): collectionView.dequeueConfiguredReusableCell(using: moreRegistration, for: indexPath, item: id)          // [chats-under]
+            case .scopedRow(let key): collectionView.dequeueConfiguredReusableCell(using: scopedRowRegistration, for: indexPath, item: key)
+            case .scopedTile(let key): collectionView.dequeueConfiguredReusableCell(using: scopedTileRegistration, for: indexPath, item: key)
+            case .scopedRoom(let key): collectionView.dequeueConfiguredReusableCell(using: scopedRoomRegistration, for: indexPath, item: key)
+            case .scopedRoomTile(let key): collectionView.dequeueConfiguredReusableCell(using: scopedRoomTileRegistration, for: indexPath, item: key)
+            case .gatewayStatus(let id): collectionView.dequeueConfiguredReusableCell(using: gatewayStatusRegistration, for: indexPath, item: id)
             }
         }
     }
@@ -892,7 +1086,13 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
             snapshot.appendSections([.token])
             snapshot.appendItems([.token(token)])
         }
-        if !query.isEmpty || activity != .all {
+        if let appModel, appModel.isAllGatewaysActive {
+            let roster = appModel.unifiedRoster(query: query, activity: activity, kind: kind, showHiddenInSearch: !collapsed.contains(.hidden))
+            unifiedRoster = roster
+            populateUnifiedSnapshot(&snapshot, roster: roster, large: large)
+        } else {
+            unifiedRoster = nil
+            if !query.isEmpty || activity != .all {
             // [groups] Show › narrows a search or an Activity filter to bots or to rooms; rooms follow the bots.
             let results = kind == .groups ? [] : BotsBar.results(bots, query: query, activity: activity, showHidden: !collapsed.contains(.hidden))
             // UX study #254: a hidden room is found only while Hidden is open, as a hidden bot.
@@ -984,7 +1184,8 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
                 }
             }
         }
-        let pinnedIndex = Dictionary(uniqueKeysWithValues: pinnedTileIDs.enumerated().map { ($1, $0) })
+        }
+        let pinnedIndex = Dictionary(pinnedTileIDs.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         let sectionsByID = Dictionary(sections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var next: [Item: Int] = [:]
         next.reserveCapacity(snapshot.numberOfItems)
@@ -1258,8 +1459,124 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
             hasher.combine(moreCounts[id])
             hasher.combine(BotChatsStyle.saved)
             hasher.combine(botsByID[id]?.name)
+        case .scopedRow(let key), .scopedTile(let key):
+            let item = unifiedRoster?.botsByWireKey[key]
+            hasher.combine(item?.bot)
+            hasher.combine(item?.gatewayTitle)
+            hasher.combine(item?.disambiguate)
+            hasher.combine(ListTime.string(item?.bot.lastActive))
+            if let item, item.accountId == services.account?.id {
+                hasher.combine(BotMuteCenter.shared.isMuted(item.bot.id))
+            }
+        case .scopedRoom(let key), .scopedRoomTile(let key):
+            let item = unifiedRoster?.roomsByWireKey[key]
+            hasher.combine(item?.room)
+            hasher.combine(item?.gatewayTitle)
+            hasher.combine(item?.disambiguate)
+            hasher.combine(ListTime.string(item?.room.time))
+        case .gatewayStatus(let accountId):
+            let meta = unifiedRoster?.metaByAccountId[accountId]
+            hasher.combine(meta?.statusLabel)
+            hasher.combine(meta?.isHydrating)
+        }
+        if case .header(.gateway(let accountId)) = item, let meta = unifiedRoster?.metaByAccountId[accountId] {
+            hasher.combine(meta)
+            hasher.combine(GatewayGroupPrefs.isCollapsed(accountId))
         }
         return hasher.finalize()
+    }
+
+    /// [all-gateways] Populates the diffable snapshot with global Pinned, collapsible gateway sections, and Hidden.
+    private func populateUnifiedSnapshot(_ snapshot: inout NSDiffableDataSourceSnapshot<Section, Item>,
+                                         roster: UnifiedGatewayRoster,
+                                         large: Bool) {
+        if roster.isFiltered {
+            sections = [BotListSection(id: .results, title: nil, bots: roster.searchBots.map(\.bot), rooms: roster.searchRooms.map(\.room))]
+            snapshot.appendSections([.list(.results)])
+            snapshot.appendItems(roster.searchBots.map { .scopedRow($0.wireKey) } + roster.searchRooms.map { .scopedRoom($0.wireKey) })
+            return
+        }
+
+        sections = []
+        let pinsAsRows = BotPinnedLook.saved == .rows || large
+        if !roster.pinnedBots.isEmpty || !roster.pinnedRooms.isEmpty {
+            if pinsAsRows {
+                sections.append(BotListSection(id: .pinned, title: BotList.pinnedSectionName, bots: roster.pinnedBots.map(\.bot), rooms: roster.pinnedRooms.map(\.room)))
+                snapshot.appendSections([.list(.pinned)])
+                snapshot.appendItems([.header(.pinned)])
+                if !collapsed.contains(.pinned) {
+                    snapshot.appendItems(roster.pinnedBots.map { .scopedRow($0.wireKey) } + roster.pinnedRooms.map { .scopedRoom($0.wireKey) })
+                }
+            } else {
+                let botTiles = Array(roster.pinnedBots.prefix(BotList.maxTiles))
+                let remainingSlots = max(0, BotList.maxTiles - botTiles.count)
+                let roomTiles = Array(roster.pinnedRooms.prefix(remainingSlots))
+                let overflowBots = Array(roster.pinnedBots.dropFirst(botTiles.count))
+                let overflowRooms = Array(roster.pinnedRooms.dropFirst(roomTiles.count))
+                if !botTiles.isEmpty || !roomTiles.isEmpty {
+                    sections.append(BotListSection(id: .tiles, title: nil, bots: botTiles.map(\.bot), rooms: roomTiles.map(\.room)))
+                    snapshot.appendSections([.list(.tiles)])
+                    snapshot.appendItems(botTiles.map { .scopedTile($0.wireKey) } + roomTiles.map { .scopedRoomTile($0.wireKey) })
+                }
+                if !overflowBots.isEmpty || !overflowRooms.isEmpty {
+                    sections.append(BotListSection(id: .pinned, title: BotList.pinnedSectionName, bots: overflowBots.map(\.bot), rooms: overflowRooms.map(\.room)))
+                    snapshot.appendSections([.list(.pinned)])
+                    snapshot.appendItems([.header(.pinned)])
+                    if !collapsed.contains(.pinned) {
+                        snapshot.appendItems(overflowBots.map { .scopedRow($0.wireKey) } + overflowRooms.map { .scopedRoom($0.wireKey) })
+                    }
+                }
+            }
+        }
+
+        let primaryId = services.account?.id
+        for group in roster.gateways {
+            let sectionId = BotListSectionID.gateway(group.meta.accountId)
+            sections.append(BotListSection(id: sectionId, title: group.meta.title, bots: group.bots.map(\.bot), rooms: group.rooms.map(\.room)))
+            snapshot.appendSections([.list(sectionId)])
+            snapshot.appendItems([.header(sectionId)])
+            guard !GatewayGroupPrefs.isCollapsed(group.meta.accountId) else { continue }
+            let rows = group.mergedRows()
+            if rows.isEmpty {
+                if group.meta.isHydrating || group.meta.statusLabel != nil {
+                    snapshot.appendItems([.gatewayStatus(group.meta.accountId)])
+                }
+            } else {
+                var items: [Item] = []
+                for row in rows {
+                    switch row {
+                    case .bot(let wireKey):
+                        items.append(.scopedRow(wireKey))
+                        if group.meta.accountId == primaryId, let scoped = roster.botsByWireKey[wireKey], !scoped.bot.hidden {
+                            let picked = chatLists.pick(scoped.bot.id)
+                            for (index, session) in picked.shown.enumerated() {
+                                let key = scoped.bot.id + "\u{1F}" + session.id
+                                guard chatRows[key] == nil else { continue }
+                                let last = index == picked.shown.count - 1 && (picked.more == 0 || !Self.sessionsListed)
+                                chatRows[key] = (session, index == 0, last, BotChatsUnder.showsPin(for: session, among: picked.shown))
+                                items.append(.chat(key))
+                            }
+                            if picked.more > 0, Self.sessionsListed {
+                                moreCounts[scoped.bot.id] = picked.more
+                                items.append(.more(scoped.bot.id))
+                            }
+                        }
+                    case .room(let wireKey):
+                        items.append(.scopedRoom(wireKey))
+                    }
+                }
+                snapshot.appendItems(items)
+            }
+        }
+
+        if !roster.hiddenBots.isEmpty || !roster.hiddenRooms.isEmpty {
+            sections.append(BotListSection(id: .hidden, title: "Hidden", bots: roster.hiddenBots.map(\.bot), rooms: roster.hiddenRooms.map(\.room)))
+            snapshot.appendSections([.list(.hidden)])
+            snapshot.appendItems([.header(.hidden)])
+            if !collapsed.contains(.hidden) {
+                snapshot.appendItems(roster.hiddenBots.map { .scopedRow($0.wireKey) } + roster.hiddenRooms.map { .scopedRoom($0.wireKey) })
+            }
+        }
     }
 
     /// [morepages] §6: every bot is hidden, nothing else is listed and the Hidden section is folded.
@@ -1922,6 +2239,10 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
 
     private func toggle(_ section: BotListSectionID) {
         Haptics.play(.selection)
+        if case .gateway(let accountId) = section {
+            GatewayGroupPrefs.toggleCollapsed(accountId)
+            return
+        }
         if collapsed.contains(section) { collapsed.remove(section) } else { collapsed.insert(section) }
         reload(animated: true)
     }
@@ -1931,6 +2252,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         refreshGeneration += 1
         let generation = refreshGeneration
         services.refreshBots()
+        if isAllGatewaysActive { appModel?.gatewayPool.refreshAll() }
         BotFaces.shared.refreshAll()       // [photoheads] a pull also looks at the bots' pictures again
         // Never spin forever if the roster doesn't answer.
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
@@ -1964,7 +2286,7 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
 
     func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt indexPath: IndexPath) -> Bool {
         switch dataSource.itemIdentifier(for: indexPath) {
-        case .row, .tile, .room, .roomTile, .chat, .more: return true
+        case .row, .tile, .room, .roomTile, .chat, .more, .scopedRow, .scopedTile, .scopedRoom, .scopedRoomTile, .gatewayStatus: return true
         // Settings stream fix: a collection view selects only what it may highlight, so a header tap never toggled its
         // section (Hidden stayed shut). Its background is clear: nothing shows.
         case .header: return true
@@ -1983,6 +2305,32 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
         switch dataSource.itemIdentifier(for: indexPath) {
         case .row(let id), .tile(let id): open(id)
         case .room(let key), .roomTile(let key): openRoom(key)   // [groups]
+        case .scopedRow(let wireKey), .scopedTile(let wireKey):
+            if let item = unifiedRoster?.botsByWireKey[wireKey], let appModel {
+                appModel.focusGatewayForUnifiedOpen(accountId: item.accountId, from: self) { [weak self] in
+                    self?.open(item.bot.id)
+                }
+            }
+        case .scopedRoom(let wireKey), .scopedRoomTile(let wireKey):
+            if let item = unifiedRoster?.roomsByWireKey[wireKey], let appModel {
+                appModel.focusGatewayForUnifiedOpen(accountId: item.accountId, from: self) { [weak self] in
+                    self?.openRoom(item.room.id)
+                }
+            }
+        case .gatewayStatus(let accountId):
+            collectionView.deselectItem(at: indexPath, animated: true)
+            if let meta = unifiedRoster?.metaByAccountId[accountId], let appModel {
+                if meta.statusLabel == "Signed Out", let acc = appModel.signIn.store.accounts.first(where: { $0.id == accountId }) {
+                    AddGatewayFlow.present(from: self, services: appModel, prefill: acc)
+                } else if meta.statusLabel == "Sleeping" || meta.statusLabel == "Offline" {
+                    if meta.isPrimary {
+                        appModel.client?.reconnectNow()
+                        appModel.refreshBots()
+                    } else {
+                        appModel.gatewayPool.wakeAndConnect(accountId: accountId)
+                    }
+                }
+            }
         case .chat(let key):   // [chats-under]
             if let session = chatRows[key]?.session { push(services.chat(for: session)) }
         case .more(let id):
@@ -2010,6 +2358,35 @@ final class BotsViewController: UIViewController, UICollectionViewDelegate, UISe
             return UIContextMenuConfiguration(identifier: room.id as NSString, previewProvider: nil) { [weak self, weak source] _ in
                 guard let self else { return nil }
                 return BotMenuNode.uiMenu(self.roomMenuNodes(room, services: groups, source: { source }), title: room.name).menu
+            }
+        }
+        // [all-gateways] Gateway section header menu: Reconnect/Wake/Sign In, Focus Only, Move Up/Down, Manage Gateways.
+        if let indexPath = indexPaths.first, case .header(.gateway(let accountId)) = dataSource.itemIdentifier(for: indexPath),
+           let meta = unifiedRoster?.metaByAccountId[accountId], let appModel {
+            let ordered = unifiedRoster?.orderedAccountIds ?? []
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self, weak appModel] _ in
+                appModel?.gatewayHeaderMenu(for: meta, orderedIds: ordered, from: self)
+            }
+        }
+        // [all-gateways] Scoped bot row menu: primary uses full organizer menu; secondary opens/switches to that bot.
+        if let indexPath = indexPaths.first, let item = dataSource.itemIdentifier(for: indexPath) {
+            let wireKey: String? = switch item {
+            case .scopedRow(let k), .scopedTile(let k): k
+            default: nil
+            }
+            if let wireKey, let scoped = unifiedRoster?.botsByWireKey[wireKey] {
+                if scoped.accountId == services.account?.id, let organizer {
+                    return organizer.contextMenu(for: scoped.bot)
+                }
+                return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+                    let open = UIAction(title: "Open Chat", image: UIImage(systemName: "bubble.left")) { [weak self] _ in
+                        guard let self, let appModel = self.appModel else { return }
+                        appModel.focusGatewayForUnifiedOpen(accountId: scoped.accountId, from: self) { [weak self] in
+                            self?.open(scoped.bot.id)
+                        }
+                    }
+                    return UIMenu(title: "\(scoped.bot.name) · \(scoped.gatewayTitle)", children: [open])
+                }
             }
         }
         // [botsminimal] A user section's name: Rename…, Move Up, Move Down, Delete Section.

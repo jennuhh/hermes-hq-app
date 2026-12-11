@@ -20,15 +20,21 @@ import UIKit
         var profile: String
         /// The id the lists' unread markers count this chat by (a bot's chat: its canonical id).
         var badge: String
+        /// [all-gateways] Owning gateway account id when the alert comes from a pooled secondary gateway.
+        var accountId: String? = nil
     }
 
     /// Opens a chat (stored id, bot profile). Nil until the signed-in app is up: a tap that cold-launched waits in `pending`.
     var openChat: ((_ stored: String, _ profile: String?) -> Void)? { didSet { deliverPending() } }
+    /// [all-gateways] Opens a chat on a specific gateway account (promoting it seamlessly when needed).
+    var openScopedChat: ((_ accountId: String, _ stored: String, _ profile: String?) -> Void)? { didSet { deliverPending() } }
     /// Answers an approval the app holds (a local alert's Approve/Deny): entry id, choice.
     var answerLocal: ((_ request: String, _ approve: Bool) async -> Void)? { didSet { deliverPending() } }
     /// The bot's face for a profile (for the peek and Communication Notifications), and whether it is the bot's photo
     /// ([photoheads] the peek draws a photo as an app-icon tile and cuts only a head round).
     var face: ((_ profile: String) -> BotFaces.Face?)?
+    /// [all-gateways] Scoped face lookup for pooled secondary gateways.
+    var scopedFace: ((_ accountId: String, _ profile: String) -> BotFaces.Face?)?
     /// The window the peek drops into.
     var window: (() -> UIWindow?)?
     /// [groups] Whether a stored session id is a group member's hidden turn session (the room alerts its replies itself).
@@ -42,6 +48,7 @@ import UIKit
     var openTask: ((_ id: String, _ profile: String?) -> Void)? { didSet { deliverPending() } }
 
     private var pending: (stored: String, profile: String?)?
+    private var pendingScoped: (accountId: String, stored: String, profile: String?)?
     /// The push account of a tap that came before this phone knew whose gateway it is on (a cold launch): checked
     /// once the owner is set, before the chat opens (UX study #262).
     private var pendingAccount: String?
@@ -120,6 +127,10 @@ import UIKit
             } else {
                 openTask(pendingTask.id, pendingTask.profile)
             }
+        }
+        if let pendingScoped, let openScopedChat {
+            self.pendingScoped = nil
+            openScopedChat(pendingScoped.accountId, pendingScoped.stored, pendingScoped.profile)
         }
         if let pendingAnswer, let answerLocal {
             self.pendingAnswer = nil
@@ -233,6 +244,19 @@ import UIKit
         guard NotificationRules.shouldPost(session: session, active: UIApplication.shared.applicationState == .active,
                                            viewing: viewing ?? viewingStored, viewingStored: viewingStored),
               runtime != viewing else { return }
+        let shown = failed ? text : NotificationText.preview(text)
+        let current = epoch
+        Task { _ = await self.post(kind: kind, session: session, id: key, text: shown, entry: entry, epoch: current) }
+    }
+
+    /// [all-gateways] A finished or failed reply observed on a pooled secondary gateway's WebSocket.
+    /// Secondary gateways aren't the currently viewed chat and don't own the primary push registration, so they post
+    /// a local alert (or in-app peek) scoped with `accountId`.
+    func observeSecondaryTurnEnd(accountId: String, runtime: String, seq: Int?, failed: Bool, text: String, entry: Entry) {
+        let kind = failed ? "turnError" : "message.complete"
+        let key = "gw:\(accountId):\(runtime):\(seq.map(String.init) ?? String(text.hashValue)):\(kind)"
+        guard remember(key) else { return }
+        let session = entry.stored.isEmpty ? runtime : entry.stored
         let shown = failed ? text : NotificationText.preview(text)
         let current = epoch
         Task { _ = await self.post(kind: kind, session: session, id: key, text: shown, entry: entry, epoch: current) }
@@ -368,9 +392,12 @@ import UIKit
         content.interruptionLevel = .active
         content.relevanceScore = NotificationRules.relevance(kind: kind, session: session, viewing: viewingStored)
         let stored = entry?.stored ?? session
-        if !session.isEmpty { content.threadIdentifier = stored }
+        let entryAccountId = entry?.accountId
+        if !session.isEmpty {
+            content.threadIdentifier = entryAccountId.map { "gw:\($0):\(stored)" } ?? stored
+        }
         content.userInfo = NotificationText.localInfo(session: session, stored: stored, request: request, kind: kind,
-                                                      profile: entry?.profile ?? "")
+                                                      profile: entry?.profile ?? "", accountId: entryAccountId)
         let command = kind == "approval.request" ? NotificationText.commandSummary(text ?? "") : ""
         if prefs.previews, NotificationText.approvable(command), NotificationRules.valid(session), !request.isEmpty {
             content.categoryIdentifier = Self.localApprovalCategory
@@ -381,7 +408,11 @@ import UIKit
             badgeCount = badge.count
         }
         var final: UNNotificationContent = content
-        let png = entry.flatMap { face?($0.profile)?.image }.flatMap(Self.roundPNG)   // [intents] made once: the alert's and the donation's
+        let resolvedFace: BotFaces.Face? = entry.flatMap { e in
+            if let aid = e.accountId, let scoped = scopedFace?(aid, e.profile) { return scoped }
+            return face?(e.profile)
+        }
+        let png = resolvedFace.flatMap { Self.roundPNG($0.image) }   // [intents] made once: the alert's and the donation's
         if let entry, !entry.who.sender.isEmpty, let png {
             let who = NotificationText.sanitized(entry.who)
             let name = !who.group.isEmpty ? who.group : copy.subtitle
@@ -404,10 +435,17 @@ import UIKit
         guard NotificationPrefs.banners(), let window = window?() else { return }
         // The same words the system's banner would carry: the reply as plain text (masked, clipped) and the chat's title.
         let copy = NotificationText.notification(kind: "message.complete", who: entry.who, text: body)
+        let resolvedFace = entry.accountId.flatMap { scopedFace?($0, entry.profile) } ?? face?(entry.profile)
         let alert = PeekAlert(name: name.isEmpty ? "New reply" : name, body: body.isEmpty ? "" : copy.body, chat: copy.subtitle,
-                              session: entry.stored, profile: entry.profile, face: face?(entry.profile))
+                              session: entry.stored, profile: entry.profile, accountId: entry.accountId, face: resolvedFace)
         PresenceNotice.shared.dismiss(up: true)   // [presence] one banner at the banner spot: the newer one wins
-        ReplyPeek.shared.show(alert, in: window) { [weak self] alert in self?.open(alert.session, profile: alert.profile) }
+        ReplyPeek.shared.show(alert, in: window) { [weak self] alert in
+            if let aid = alert.accountId {
+                self?.openScoped(accountId: aid, stored: alert.session, profile: alert.profile)
+            } else {
+                self?.open(alert.session, profile: alert.profile)
+            }
+        }
         AppLog.note("notify", "peek")
     }
 
@@ -416,7 +454,7 @@ import UIKit
     func clear() {
         epoch += 1
         seen.removeAll(); order.removeAll(); directory.removeAll(); directoryOrder.removeAll(); savedFaces.removeAll()
-        badge = NotificationBadge(); badgeCount = 0; pending = nil; pendingAccount = nil; pendingAnswer = nil; pendingOther = nil; pendingDraft = nil; pendingTask = nil; pendingTaskAccount = nil; viewing = nil; viewingStored = nil
+        badge = NotificationBadge(); badgeCount = 0; pending = nil; pendingScoped = nil; pendingAccount = nil; pendingAnswer = nil; pendingOther = nil; pendingDraft = nil; pendingTask = nil; pendingTaskAccount = nil; viewing = nil; viewingStored = nil
         ReplyPeek.shared.dismiss(up: true)
         INInteraction.deleteAll { _ in }
         let center = UNUserNotificationCenter.current()
@@ -526,29 +564,43 @@ import UIKit
         // here only while the app is on screen.
         // [viewing] 2026-11-19: UIKit's state stays "active" on the Mac with another app in front (measured), so the
         // Mac's own frontmost state is asked; a covered window showed nothing for its chat's replies.
+        let gatewayAccountId = (info["gatewayAccountId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let looking = !DeviceWord.isMac || ViewingBeat.inFront
-        guard NotificationRules.shouldPost(session: session, active: looking, viewing: viewing ?? viewingStored, viewingStored: viewingStored)
-        else {
-            AppLog.trace("notify", "incoming \(kind) \(AppLog.tag(session)) presented as nothing: chat on screen")
-            return []
+        // [all-gateways] A secondary gateway's alert never matches the primary gateway's currently viewed chat.
+        if gatewayAccountId == nil {
+            guard NotificationRules.shouldPost(session: session, active: looking, viewing: viewing ?? viewingStored, viewingStored: viewingStored)
+            else {
+                AppLog.trace("notify", "incoming \(kind) \(AppLog.tag(session)) presented as nothing: chat on screen")
+                return []
+            }
         }
         // [groups] A room member's hidden session: its reply is the room's, which the app alerts itself (and never for a
         // "(pass)"), so the add-on's push for it shows nothing. A "(pass)" pushed for a session the app doesn't know as a
         // room's (an add-on before 0.9.41, a room from another device) shows nothing either.
-        if kind == "message.complete", isRoomMemberSession?(session) == true || GroupPrompt.isRoomPass(content.body) {
+        if kind == "message.complete", (gatewayAccountId == nil && isRoomMemberSession?(session) == true) || GroupPrompt.isRoomPass(content.body) {
             AppLog.trace("notify", "incoming \(kind) \(AppLog.tag(session)) presented as nothing: a group member's turn")
             return []
         }
         // While the app is on screen another chat's finished reply is the app's own notice (the peek): iOS's banner
         // would cover the chat's title. The sound and Notification Center stay; approvals keep the banner.
         if kind == "message.complete", looking, NotificationPrefs.banners(), let target, let window = window?() {
-            let entry = directory[target.session]
+            let entry = gatewayAccountId == nil ? directory[target.session] : nil
             let name = entry?.who.sender.isEmpty == false ? entry!.who.sender : content.title
             let profile = target.profile ?? entry?.profile
+            let resolvedFace: BotFaces.Face? = profile.flatMap { p in
+                if let gatewayAccountId, let scoped = scopedFace?(gatewayAccountId, p) { return scoped }
+                return face?(p)
+            }
             let alert = PeekAlert(name: name, body: content.body, chat: content.subtitle, session: target.session, profile: profile,
-                                  face: profile.flatMap { face?($0) })
+                                  accountId: gatewayAccountId, face: resolvedFace)
             PresenceNotice.shared.dismiss(up: true)   // [presence] one banner at the banner spot
-            ReplyPeek.shared.show(alert, in: window) { [weak self] alert in self?.open(alert.session, profile: alert.profile) }
+            ReplyPeek.shared.show(alert, in: window) { [weak self] alert in
+                if let aid = alert.accountId {
+                    self?.openScoped(accountId: aid, stored: alert.session, profile: alert.profile)
+                } else {
+                    self?.open(alert.session, profile: alert.profile)
+                }
+            }
             AppLog.note("notify", "peek")
             return [.list, .sound, .badge]
         }
@@ -608,6 +660,11 @@ import UIKit
         // UX study #262: an alert from a gateway this phone switched away from would open a chat id this gateway
         // doesn't have; it says where it came from instead.
         let target = NotificationRules.target(info)
+        // [all-gateways] A local alert from a pooled secondary gateway routes straight to that gateway + chat.
+        if let gatewayAccountId = info["gatewayAccountId"] as? String, !gatewayAccountId.isEmpty, let target {
+            openScoped(accountId: gatewayAccountId, stored: target.session, profile: target.profile)
+            return
+        }
         let account = NotificationRules.account(info)
         if let account, let owner = PushRegistrar.shared.owner, account != owner {
             AppLog.note("notify", "alert from another gateway")
@@ -644,6 +701,11 @@ import UIKit
     }
 
     func open(_ stored: String, profile: String?) { open(stored, profile: profile, account: nil) }
+
+    func openScoped(accountId: String, stored: String, profile: String?) {
+        if let openScopedChat { openScopedChat(accountId, stored, profile) }
+        else { pendingScoped = (accountId, stored, profile) }
+    }
 
     private func open(_ stored: String, profile: String?, account: String?) {
         if let openChat { openChat(stored, profile) } else { pending = (stored, profile); pendingAccount = account }

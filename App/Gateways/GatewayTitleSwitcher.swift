@@ -19,6 +19,8 @@ import UIKit
     private var token: UUID?
     /// [backdrop-ink] The bar's ink changed (the app's picture, its Dim, the mode): the line is drawn again.
     private var inkWatch: NSObjectProtocol?
+    /// [all-gateways] Updates the subtitle and menu when All Gateways Together is toggled.
+    private var allGatewaysWatch: NSObjectProtocol?
 
     init(host: UIViewController, services: any AppServices, settings: any SettingsServices, baseTitle: String) {
         self.host = host
@@ -29,12 +31,16 @@ import UIKit
         inkWatch = NotificationCenter.default.addObserver(forName: BackdropBarInk.didChange, object: host.navigationItem, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.apply() }
         }
+        allGatewaysWatch = NotificationCenter.default.addObserver(forName: AllGatewaysMode.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.apply() }
+        }
         refresh()
     }
 
     isolated deinit {
         if let token { settings.gateways.stopObserving(token) }
         inkWatch.map(NotificationCenter.default.removeObserver)
+        allGatewaysWatch.map(NotificationCenter.default.removeObserver)
     }
 
     var gateways: any GatewayAccounts { settings.gateways }
@@ -67,13 +73,25 @@ import UIKit
     /// The link problem's words, as the Bots list words them.
     private var linkWords: String? { OutageClock.shared.words(services.connection) }   // [offline] one reading for every header
 
-    /// "Switching to X…", "Offline · X", "X"; a news dot first when another gateway has news.
+    private func isAllGatewaysActive(in rows: [GatewayAccountRow]) -> Bool {
+        let accounts = rows.map(\.account)
+        let current = rows.first(where: \.isCurrent)?.account ?? services.account
+        return AllGatewaysMode.effective(accounts: accounts, activeAccount: current)
+    }
+
+    private func allGatewaysLabel(in rows: [GatewayAccountRow]) -> String {
+        rows.contains(where: { $0.account.isOpenClaw }) ? "All Hermes Gateways" : "All Gateways"
+    }
+
+    /// "Switching to X…", "Offline · All Gateways", "All Gateways", "Offline · X", "X"; a news dot first when another gateway has news.
     var subtitleText: String {
         let rows = gateways.accounts
         if let switching = gateways.switchingTo, let row = rows.first(where: { $0.id == switching }) {
             return "Switching to \(row.title)…"
         }
-        let title = rows.first(where: \.isCurrent)?.title ?? ""
+        let title = isAllGatewaysActive(in: rows)
+            ? allGatewaysLabel(in: rows)
+            : (rows.first(where: \.isCurrent)?.title ?? "")
         return [linkWords, title].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -125,8 +143,8 @@ import UIKit
         item.titleMenuProvider = nil
         item.subtitleView = nil
         host?.navigationController?.navigationBar.setNeedsLayout()
-        // What the menu shows per row (news, signed out, name): an open menu follows changes.
-        let shown = gateways.accounts.map { "\($0.id)|\($0.title)|\($0.news)|\($0.hasSession)|\($0.isCurrent)" }
+        // What the menu shows per row (news, signed out, name, all-gateways mode): an open menu follows changes.
+        let shown = ["all:\(AllGatewaysMode.isOn)"] + gateways.accounts.map { "\($0.id)|\($0.title)|\($0.news)|\($0.hasSession)|\($0.isCurrent)" }
         if shown != lastShown { lastShown = shown; updateOpenMenus() }
     }
 
@@ -153,7 +171,11 @@ import UIKit
         return button
     }
 
-    private var rowsCurrentTitle: String { gateways.accounts.first(where: \.isCurrent)?.title ?? "" }
+    private var rowsCurrentTitle: String {
+        let rows = gateways.accounts
+        if isAllGatewaysActive(in: rows) { return allGatewaysLabel(in: rows) }
+        return rows.first(where: \.isCurrent)?.title ?? ""
+    }
 
     // MARK: The menu (`S/gateway-title.tsx:23-36`)
 
@@ -173,10 +195,10 @@ import UIKit
         }
     }
 
-    /// One item per saved gateway, the one in use checked; picking another switches to it (the title menu's first group;
-    /// [filters-only] no longer in the Bots bar's Filter, owner 2026-11-03).
+    /// One item per saved gateway, the one in use checked (unless All Gateways Together is on); picking another switches to it.
     func gatewayItems() -> [UIAction] {
         let rows = gateways.accounts
+        let allOn = isAllGatewaysActive(in: rows)
         return rows.map { row -> UIAction in
             let status: String? = row.isCurrent ? nil : !row.hasSession ? "Signed Out"
                 : row.unreachable ? SettingsHub.cantReach : GatewayNews.newsLabel(row.news)
@@ -198,16 +220,40 @@ import UIKit
             let action = UIAction(title: title,
                                   image: rowImage,
                                   attributes: gateways.switchingTo == nil ? [] : .disabled,
-                                  state: row.isCurrent ? .on : .off) { [weak self] _ in
-                self?.switchTo(row)
+                                  state: (!allOn && row.isCurrent) ? .on : .off) { [weak self] _ in
+                self?.pickGateway(row)
             }
             action.accessibilityIdentifier = "gateway-menu-\(row.title)"
             return action
         }
     }
 
+    private func allGatewaysItem() -> UIAction? {
+        let rows = gateways.accounts
+        guard AllGatewaysMode.canEnable(accounts: rows.map(\.account)) else { return nil }
+        let active = isAllGatewaysActive(in: rows)
+        let action = UIAction(title: allGatewaysLabel(in: rows),
+                              image: UIImage(systemName: "square.stack.3d.up"),
+                              attributes: gateways.switchingTo == nil ? [] : .disabled,
+                              state: active ? .on : .off) { [weak self] _ in
+            guard let self else { return }
+            Haptics.play(.selection)
+            AllGatewaysMode.isOn = true
+            // If currently on an OpenClaw gateway, switch back to the first signed-in Hermes gateway so the unified view opens.
+            if self.services.account?.isOpenClaw == true,
+               let target = self.gateways.accounts.first(where: { !$0.account.isOpenClaw && $0.hasSession })
+                   ?? self.gateways.accounts.first(where: { !$0.account.isOpenClaw }) {
+                GatewaySwitchGuard.confirm(switchingTo: target.title, from: self.host) { [weak self] in
+                    self?.switchNow(target)
+                }
+            }
+        }
+        action.accessibilityIdentifier = "gateway-all"
+        return action
+    }
+
     private func menuContent() -> UIMenu {
-        let gatewayItems = gatewayItems()
+        let gatewayItems = [allGatewaysItem()].compactMap { $0 } + gatewayItems()
         let add = UIAction(title: "Add Gateway…", image: UIImage(systemName: "plus")) { [weak self] _ in
             guard let self else { return }
             GatewaySwitchGuard.confirm(switchingTo: nil, from: self.host) { [weak self] in
@@ -252,6 +298,20 @@ import UIKit
             UIMenu(options: .displayInline, children: gatewayItems),
             UIMenu(options: .displayInline, children: [openDesktop, manageCloud, add, cloud, manage].compactMap { $0 }),
         ])
+    }
+
+    private func pickGateway(_ row: GatewayAccountRow) {
+        if row.isCurrent {
+            if !row.account.isOpenClaw, AllGatewaysMode.isOn {
+                Haptics.play(.selection)
+                AllGatewaysMode.isOn = false
+            }
+            return
+        }
+        GatewaySwitchGuard.confirm(switchingTo: row.title, from: host) { [weak self] in
+            if !row.account.isOpenClaw, AllGatewaysMode.isOn { AllGatewaysMode.isOn = false }
+            self?.switchNow(row)
+        }
     }
 
     private func switchTo(_ row: GatewayAccountRow) {

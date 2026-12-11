@@ -146,6 +146,7 @@ nonisolated enum SettingsSearch {
         // [status-page] Said "Gateway", the page these open (its title, and its row in Settings and More), not a fourth
         // name for it ("Gateway Connection"); "connection" still finds them (owner 2026-11-03: one home per page).
         .init(id: "app:gateways", label: "Gateways", context: "Gateway", keywords: ["switch gateway", "add gateway", "another gateway", "accounts", "servers", "connection"], target: .root("gateway")),
+        .init(id: "app:all-gateways", label: "Show All Gateways Together", context: "Gateway", keywords: ["all gateways", "together", "multi gateway", "combined", "fleet", "overview", "gateways"], target: .root("gateway")),
         .init(id: "app:sign-out", label: "Sign Out", context: "Gateway", keywords: ["log out", "logout", "signout", "account", "disconnect", "connection"], target: .root("gateway")),
         .init(id: "app:keychain", label: "Saved Sign-In (\(DeviceWord.system) Keychain)", context: "Gateway", keywords: ["keychain", "password", "credentials", "remember me", "login", "connection"], target: .root("gateway")),
         .init(id: "app:test-notification", label: "Send Test Notification", context: "Notifications", keywords: ["test notification", "alert", "push", "notify"], target: .root("notifications")),

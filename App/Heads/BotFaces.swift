@@ -2,9 +2,13 @@
 // `BotPhotoStore` knows the verdicts and keeps the small picture files; this keeps the decoded pictures in memory and
 // tells the faces on screen when one arrives, changes or goes. A face that gets nil draws the bot's head.
 //
-// Faces reach it through the two entry points that take a profile: `HeadView.configure(raw:profile:working:)` and
-// `HeadImage(raw:profile:size:working:)`. Anything new that draws a bot's picture must use one of those, or
-// `faceImage` for a picture handed to the system (a notification, the reply peek, the Share sheet's roster).
+// [all-gateways] Holds one primary `BotPhotoStore` (the active gateway) plus optional secondary stores keyed by
+// `accountId`, so bots with identical profile names (such as "default") on different gateways render their own
+// photos simultaneously without ever bleeding across accounts.
+//
+// Faces reach it through the two entry points that take a profile: `HeadView.configure(raw:profile:accountId:working:)`
+// and `HeadImage(raw:profile:accountId:size:working:)`. Anything new that draws a bot's picture must use one of those,
+// or `faceImage` for a picture handed to the system (a notification, the reply peek, the Share sheet's roster).
 
 import Observation
 import UIKit
@@ -28,16 +32,16 @@ final class BotFaces {
     }
 
     @ObservationIgnored private var store: BotPhotoStore?
-    /// The decoded pictures, kept until a memory warning (`dropDecoded`). They were in an `NSCache`, which also lets go
-    /// of entries whenever it likes; each one it dropped made that bot's faces draw the generated head until the
-    /// picture was decoded again, and a list drawn afresh (the Mac's sidebar after a click) showed them all at once (a
-    /// tester 2026-11-17). A picture is a 256 px tile, about a quarter of a megabyte decoded, and there is one per bot.
-    @ObservationIgnored private var cache: [String: Decoded] = [:]
-    /// Profile → the fingerprint being decoded.
-    @ObservationIgnored private var decoding: [String: String] = [:]
+    /// [all-gateways] Secondary gateways' photo stores kept alongside the primary store, keyed by `account.id`.
+    @ObservationIgnored private var secondaryStores: [String: BotPhotoStore] = [:]
+    /// The decoded pictures, kept until a memory warning (`dropDecoded`). Keyed by `(accountId, profile)` so two
+    /// gateways that each have a "default" bot never collide. A picture is a 256 px tile (~0.25 MB decoded), one per bot.
+    @ObservationIgnored private var cache: [ScopedBotKey: Decoded] = [:]
+    /// `(accountId, profile)` → the fingerprint being decoded.
+    @ObservationIgnored private var decoding: [ScopedBotKey: String] = [:]
     @ObservationIgnored private let views = NSHashTable<HeadView>.weakObjects()
-    /// Bumped by `use`: a decode that started under another account's store is dropped.
-    @ObservationIgnored private var epoch = 0
+    /// Per-account monotonic epoch: bumped when that account's store is replaced or cleared so stale decodes drop.
+    @ObservationIgnored private var storeEpochs: [String: Int] = [:]
     @ObservationIgnored private var memoryToken: NSObjectProtocol?
 
     /// The app uses `shared`; a test makes its own so it never sees another test's store.
@@ -52,56 +56,175 @@ final class BotFaces {
         if let memoryToken { NotificationCenter.default.removeObserver(memoryToken) }
     }
 
-    // MARK: - The store
+    /// The primary gateway's account id (the default target when a caller omits `accountId`).
+    var primaryAccountId: String? { store?.account.id }
 
-    /// The signed-in account's pictures (sign-in, gateway switch), or nil (sign-out). Nothing of the account before is
-    /// ever drawn after this, even for a bot of the same name.
+    // MARK: - Stores
+
+    /// The signed-in primary account's pictures (sign-in, gateway switch), or nil (sign-out). Nothing of an
+    /// unregistered account before is ever drawn after this, even for a bot of the same name.
+    /// If `next` was already registered as a secondary store (fast promotion), its decoded pictures are preserved.
     func use(_ next: BotPhotoStore?) {
-        if let store, store !== next { store.onChange = nil; store.onSupportChange = nil }
-        store = next
-        epoch &+= 1
-        cache.removeAll()
-        decoding = [:]
-        if let next {
-            next.onChange = { [weak self, weak next] profile in
-                guard let self, let next, self.store === next else { return }
-                self.changed(profile)
+        if let prev = store, prev !== next {
+            let prevId = prev.account.id
+            // Keep `prev` intact only if it is explicitly registered as a secondary store.
+            if secondaryStores[prevId] !== prev {
+                detach(prev)
             }
-            // The gateway turned out to store pictures (or not to): a page that asked before the first roster answer
-            // (Edit Bot's Picture section) is drawn again.
-            next.onSupportChange = { [weak self, weak next] in
-                guard let self, let next, self.store === next else { return }
-                self.version &+= 1
-            }
-            decodeFirstPaint(next)
         }
+        guard let next else {
+            store = nil
+            clearSecondaryStores(notifyViews: false)
+            cache.removeAll()
+            decoding.removeAll()
+            version &+= 1
+            for view in views.allObjects { view.syncPhoto() }
+            return
+        }
+
+        let nextId = next.account.id
+        let promoted: Bool
+        if secondaryStores[nextId] === next {
+            secondaryStores.removeValue(forKey: nextId)
+            promoted = true
+        } else {
+            if let oldSecondary = secondaryStores.removeValue(forKey: nextId) {
+                detach(oldSecondary)
+            }
+            promoted = false
+        }
+
+        store = next
+        if !promoted {
+            purgeAccount(nextId)
+        }
+        attach(next)
+        decodeFirstPaint(next)
         version &+= 1
         for view in views.allObjects { view.syncPhoto() }
     }
 
-    /// Bot Info opened for this bot: look at the gateway's picture again unless it was checked in the last minute.
-    func refresh(_ profile: String) { store?.refresh(profile) }
-
-    /// The Bots list was pulled: the same for every bot that has a picture.
-    func refreshAll() { store?.refreshAll() }
-
-    /// Whether the signed-in gateway can store bot pictures at all (an older one has no asset store: DECISION D6).
-    /// Reads `version`, so whoever observes this is told when the first roster answer settles it.
-    var supportsPictures: Bool {
-        _ = version
-        return store?.supportsAssets ?? false
+    /// [all-gateways] Registers a secondary gateway's photo store alongside the primary store.
+    func registerSecondary(_ secondary: BotPhotoStore) {
+        let accountId = secondary.account.id
+        if store === secondary { return }
+        if let existing = secondaryStores[accountId] {
+            if existing === secondary { return }
+            detach(existing)
+        }
+        secondaryStores[accountId] = secondary
+        purgeAccount(accountId)
+        attach(secondary)
+        decodeFirstPaint(secondary)
+        version &+= 1
+        syncViews(accountId: accountId)
     }
 
-    /// Whether `store` is the one faces draw from (tests).
+    /// [all-gateways] Removes a secondary gateway's photo store and clears its cached images.
+    func unregisterSecondary(accountId: String) {
+        guard let removed = secondaryStores.removeValue(forKey: accountId) else { return }
+        guard store !== removed else { return }
+        detach(removed)
+        version &+= 1
+        syncViews(accountId: accountId)
+    }
+
+    /// [all-gateways] Drops every secondary gateway's photo store (e.g., when All Gateways mode turns off).
+    func clearSecondaryStores() {
+        clearSecondaryStores(notifyViews: true)
+    }
+
+    private func clearSecondaryStores(notifyViews: Bool) {
+        guard !secondaryStores.isEmpty else { return }
+        let removedIds = Array(secondaryStores.keys)
+        for accountId in removedIds {
+            if let removed = secondaryStores.removeValue(forKey: accountId), store !== removed {
+                detach(removed)
+            }
+        }
+        guard notifyViews else { return }
+        version &+= 1
+        for accountId in removedIds { syncViews(accountId: accountId) }
+    }
+
+    private func attach(_ target: BotPhotoStore) {
+        let accountId = target.account.id
+        target.onChange = { [weak self, weak target] profile in
+            guard let self, let target, self.isRegistered(target) else { return }
+            self.changed(profile, in: target, accountId: accountId)
+        }
+        // The gateway turned out to store pictures (or not to): a page that asked before the first roster answer
+        // (Edit Bot's Picture section) is drawn again.
+        target.onSupportChange = { [weak self, weak target] in
+            guard let self, let target, self.isRegistered(target) else { return }
+            self.version &+= 1
+        }
+    }
+
+    private func detach(_ target: BotPhotoStore) {
+        target.onChange = nil
+        target.onSupportChange = nil
+        purgeAccount(target.account.id)
+    }
+
+    private func purgeAccount(_ accountId: String) {
+        storeEpochs[accountId, default: 0] &+= 1
+        cache = cache.filter { $0.key.accountId != accountId }
+        decoding = decoding.filter { $0.key.accountId != accountId }
+    }
+
+    private func isRegistered(_ candidate: BotPhotoStore) -> Bool {
+        store === candidate || secondaryStores[candidate.account.id] === candidate
+    }
+
+    private func resolvedStore(accountId: String?) -> BotPhotoStore? {
+        guard let accountId, !accountId.isEmpty else { return store }
+        if store?.account.id == accountId { return store }
+        return secondaryStores[accountId]
+    }
+
+    private func syncViews(accountId: String) {
+        let isPrimary = store?.account.id == accountId
+        for view in views.allObjects {
+            if view.faceAccountId == accountId || (isPrimary && view.faceAccountId == nil) {
+                view.syncPhoto()
+            }
+        }
+    }
+
+    /// Bot Info opened for this bot: look at the gateway's picture again unless it was checked in the last minute.
+    func refresh(_ profile: String, accountId: String? = nil) { resolvedStore(accountId: accountId)?.refresh(profile) }
+
+    /// The Bots list was pulled: the same for every bot that has a picture.
+    func refreshAll(accountId: String? = nil) { resolvedStore(accountId: accountId)?.refreshAll() }
+
+    /// Whether the signed-in gateway (or specified account) can store bot pictures at all (an older one has no asset store: DECISION D6).
+    /// Reads `version`, so whoever observes this is told when the first roster answer settles it.
+    var supportsPictures: Bool {
+        supportsPictures(accountId: nil)
+    }
+
+    func supportsPictures(accountId: String?) -> Bool {
+        _ = version
+        return resolvedStore(accountId: accountId)?.supportsAssets ?? false
+    }
+
+    /// Whether `store` is the primary one faces draw from (tests).
     func isUsing(_ candidate: BotPhotoStore) -> Bool { store === candidate }
 
+    /// Whether a photo store is currently registered (primary or secondary) for `accountId`.
+    func hasStore(for accountId: String) -> Bool { resolvedStore(accountId: accountId) != nil }
+
     /// The top of the list, decoded on the spot so the first frame shows photos rather than heads that then change.
-    private func decodeFirstPaint(_ store: BotPhotoStore) {
+    private func decodeFirstPaint(_ target: BotPhotoStore) {
         let began = ContinuousClock.now
-        for profile in store.order.prefix(Self.firstPaintCount) {
-            guard let fingerprint = store.fingerprint(for: profile), let url = store.photoURL(for: profile) else { continue }
+        let accountId = target.account.id
+        for profile in target.order.prefix(Self.firstPaintCount) {
+            guard let fingerprint = target.fingerprint(for: profile), let url = target.photoURL(for: profile) else { continue }
+            let key = ScopedBotKey(accountId: accountId, profile: profile)
+            if cache[key]?.fingerprint == fingerprint { continue }
             guard let data = try? Data(contentsOf: url), let image = Self.decode(data) else { continue }
-            remember(image, profile: profile, fingerprint: fingerprint)
+            remember(image, key: key, fingerprint: fingerprint)
             if ContinuousClock.now - began >= Self.firstPaintBudget { break }
         }
     }
@@ -109,51 +232,63 @@ final class BotFaces {
     // MARK: - Faces
 
     /// The bot's photo, ready to draw; nil when the head wins or the picture is not decoded yet (the face is told when
-    /// it is).
-    func photo(for profile: String) -> UIImage? {
-        guard let store, let fingerprint = store.fingerprint(for: profile) else { return nil }
-        let held = cache[profile]
+    /// it is). Pass `accountId` when drawing bots across multiple gateways simultaneously.
+    func photo(for profile: String, accountId: String? = nil) -> UIImage? {
+        guard let target = resolvedStore(accountId: accountId),
+              let fingerprint = target.fingerprint(for: profile) else { return nil }
+        let key = ScopedBotKey(accountId: target.account.id, profile: profile)
+        let held = cache[key]
         if let held, held.fingerprint == fingerprint { return held.image }
-        decode(profile, fingerprint: fingerprint, from: store)
+        decode(profile, fingerprint: fingerprint, from: target)
         // A photo replaced by another keeps the old picture for the moment the new one takes to decode.
         return held?.image
     }
 
     /// Whether a face for this bot draws a photo (decoded or about to be).
-    func showsPhoto(_ profile: String) -> Bool { store?.hasPhoto(profile) ?? false }
+    func showsPhoto(_ profile: String, accountId: String? = nil) -> Bool {
+        resolvedStore(accountId: accountId)?.hasPhoto(profile) ?? false
+    }
 
     /// [ship, m9: share + photoheads] The photo a bot wears, for the Share sheet's roster: its kept file and the
     /// picture's fingerprint (the same one `faceKey` names). nil for a bot that wears its head.
-    func sharePhoto(_ profile: String) -> SharePhoto? {
-        guard let store, let fingerprint = store.fingerprint(for: profile), let url = store.photoURL(for: profile) else { return nil }
+    func sharePhoto(_ profile: String, accountId: String? = nil) -> SharePhoto? {
+        guard let target = resolvedStore(accountId: accountId),
+              let fingerprint = target.fingerprint(for: profile),
+              let url = target.photoURL(for: profile) else { return nil }
         return SharePhoto(fingerprint: fingerprint, url: url)
     }
 
     /// A `HeadView` that shows a profile's face: told when that face changes. Held weakly.
     func register(_ view: HeadView) { views.add(view) }
 
-    private func changed(_ profile: String) {
-        if store?.hasPhoto(profile) != true {
-            cache[profile] = nil
-            decoding[profile] = nil
-        } else if let store, let fingerprint = store.fingerprint(for: profile), cache[profile]?.fingerprint != fingerprint {
+    private func changed(_ profile: String, in target: BotPhotoStore, accountId: String) {
+        let key = ScopedBotKey(accountId: accountId, profile: profile)
+        if !target.hasPhoto(profile) {
+            cache[key] = nil
+            decoding[key] = nil
+        } else if let fingerprint = target.fingerprint(for: profile), cache[key]?.fingerprint != fingerprint {
             // Decode first; the faces are told when the picture is ready (no head in between two photos, and nobody
             // is told about a photo that cannot be drawn yet). A file that turns out damaged comes back here through
             // `discardUnreadable` with no photo, and is told then.
-            decode(profile, fingerprint: fingerprint, from: store)
+            decode(profile, fingerprint: fingerprint, from: target)
             return
         }
-        notify(profile)
+        notify(profile, accountId: accountId)
     }
 
-    private func notify(_ profile: String) {
+    private func notify(_ profile: String, accountId: String) {
         version &+= 1
-        for view in views.allObjects where view.faceProfile == profile { view.syncPhoto() }
-        noteFacesChanged()
+        let isPrimary = store?.account.id == accountId
+        for view in views.allObjects where view.faceProfile == profile {
+            if view.faceAccountId == accountId || (isPrimary && view.faceAccountId == nil) {
+                view.syncPhoto()
+            }
+        }
+        if isPrimary { noteFacesChanged() }
     }
 
-    /// Told a moment after any bot's face changed (several changes at once tell it once): whoever hands faces to the
-    /// system (the pictures kept for pushed alerts) draws them again.
+    /// Told a moment after any primary bot's face changed (several changes at once tell it once): whoever hands faces to
+    /// the system (the pictures kept for pushed alerts) draws them again.
     @ObservationIgnored var onFacesChanged: (() -> Void)?
     @ObservationIgnored private var changeNotice: Task<Void, Never>?
 
@@ -167,29 +302,32 @@ final class BotFaces {
         }
     }
 
-    private func decode(_ profile: String, fingerprint: String, from store: BotPhotoStore) {
-        guard decoding[profile] != fingerprint else { return }
-        decoding[profile] = fingerprint
-        let epoch = self.epoch
-        Task { [weak self, weak store] in
-            let data = await store?.photoData(for: profile)
+    private func decode(_ profile: String, fingerprint: String, from target: BotPhotoStore) {
+        let accountId = target.account.id
+        let key = ScopedBotKey(accountId: accountId, profile: profile)
+        guard decoding[key] != fingerprint else { return }
+        decoding[key] = fingerprint
+        let epoch = storeEpochs[accountId, default: 0]
+        Task { [weak self, weak target] in
+            let data = await target?.photoData(for: profile)
             let image = await Self.decodeOffMain(data)
-            guard let self, let store, self.epoch == epoch, self.store === store else { return }
-            guard self.decoding[profile] == fingerprint else { return }       // a newer picture is being decoded
-            self.decoding[profile] = nil
-            guard store.fingerprint(for: profile) == fingerprint else { return }
+            guard let self, let target, self.storeEpochs[accountId, default: 0] == epoch,
+                  self.isRegistered(target) else { return }
+            guard self.decoding[key] == fingerprint else { return }       // a newer picture is being decoded
+            self.decoding[key] = nil
+            guard target.fingerprint(for: profile) == fingerprint else { return }
             guard let image else {
                 // The kept file is damaged: forget it (the head shows) and let the store fetch the picture again.
-                store.discardUnreadable(profile)
+                target.discardUnreadable(profile)
                 return
             }
-            self.remember(image, profile: profile, fingerprint: fingerprint)
-            self.notify(profile)
+            self.remember(image, key: key, fingerprint: fingerprint)
+            self.notify(profile, accountId: accountId)
         }
     }
 
-    private func remember(_ image: UIImage, profile: String, fingerprint: String) {
-        cache[profile] = Decoded(image: image, fingerprint: fingerprint)
+    private func remember(_ image: UIImage, key: ScopedBotKey, fingerprint: String) {
+        cache[key] = Decoded(image: image, fingerprint: fingerprint)
     }
 
     /// A memory warning: the decoded pictures go. Faces on screen keep what they hold; the next ask decodes again.
@@ -215,8 +353,8 @@ final class BotFaces {
 
     /// What names a bot's face: changes when its photo or its head does, and is the same on every launch (whoever
     /// keeps faces between launches, like the Share sheet's roster, compares it with the one it stored).
-    func faceKey(profile: String, raw: JSONValue?) -> String {
-        if let fingerprint = store?.fingerprint(for: profile) { return "photo:" + fingerprint }
+    func faceKey(profile: String, raw: JSONValue?, accountId: String? = nil) -> String {
+        if let fingerprint = resolvedStore(accountId: accountId)?.fingerprint(for: profile) { return "photo:" + fingerprint }
         return Self.headKey(raw)
     }
 
@@ -239,19 +377,21 @@ final class BotFaces {
     /// The bot's face as a picture `side` points wide: its photo (aspect-filled; `appIcon` rounds the corners, `square`
     /// leaves them for whoever draws it), or its head as the head draws itself. A bot whose photo cannot be drawn yet
     /// gets its head; `readyFace` says so instead.
-    func faceImage(profile: String, raw: JSONValue?, side: CGFloat, scale: CGFloat, dark: Bool, shape: FaceShape) -> UIImage {
-        readyFace(profile: profile, raw: raw, side: side, scale: scale, dark: dark, shape: shape)?.image
+    func faceImage(profile: String, raw: JSONValue?, side: CGFloat, scale: CGFloat, dark: Bool, shape: FaceShape,
+                   accountId: String? = nil) -> UIImage {
+        readyFace(profile: profile, raw: raw, side: side, scale: scale, dark: dark, shape: shape, accountId: accountId)?.image
             ?? headImage(profile: profile, raw: raw, side: side, scale: scale, dark: dark)
     }
 
     /// The same, saying which it is. nil when the bot wears a photo that is not in memory and not on this phone's disk
     /// yet (it was just fetched and its file is still being written): the caller draws the head as a head, or waits
     /// for `onFacesChanged`, rather than keeping a head under the photo's name.
-    func readyFace(profile: String, raw: JSONValue?, side: CGFloat, scale: CGFloat, dark: Bool, shape: FaceShape) -> Face? {
-        guard showsPhoto(profile) else {
+    func readyFace(profile: String, raw: JSONValue?, side: CGFloat, scale: CGFloat, dark: Bool, shape: FaceShape,
+                   accountId: String? = nil) -> Face? {
+        guard showsPhoto(profile, accountId: accountId) else {
             return Face(image: headImage(profile: profile, raw: raw, side: side, scale: scale, dark: dark), isPhoto: false)
         }
-        guard let photo = readyPhoto(profile) else { return nil }
+        guard let photo = readyPhoto(profile, accountId: accountId) else { return nil }
         return Face(image: Self.tile(photo, side: side, scale: scale, shape: shape), isPhoto: true)
     }
 
@@ -260,19 +400,23 @@ final class BotFaces {
     }
 
     /// The bot's photo if it is decoded and in memory. Nothing is read or decoded.
-    func cachedPhoto(_ profile: String) -> UIImage? {
-        guard let fingerprint = store?.fingerprint(for: profile),
-              let held = cache[profile], held.fingerprint == fingerprint else { return nil }
+    func cachedPhoto(_ profile: String, accountId: String? = nil) -> UIImage? {
+        guard let target = resolvedStore(accountId: accountId),
+              let fingerprint = target.fingerprint(for: profile) else { return nil }
+        let key = ScopedBotKey(accountId: target.account.id, profile: profile)
+        guard let held = cache[key], held.fingerprint == fingerprint else { return nil }
         return held.image
     }
 
     /// The photo now, decoding it on the spot when it is not in memory. Only for one face that cannot wait (the reply
     /// peek); anything that walks the whole roster uses `cachedPhoto` and `photoCopy`.
-    private func readyPhoto(_ profile: String) -> UIImage? {
-        guard let store, let fingerprint = store.fingerprint(for: profile) else { return nil }
-        if let held = cache[profile], held.fingerprint == fingerprint { return held.image }
-        guard let url = store.photoURL(for: profile), let data = try? Data(contentsOf: url), let image = Self.decode(data) else { return nil }
-        remember(image, profile: profile, fingerprint: fingerprint)
+    private func readyPhoto(_ profile: String, accountId: String? = nil) -> UIImage? {
+        guard let target = resolvedStore(accountId: accountId),
+              let fingerprint = target.fingerprint(for: profile) else { return nil }
+        let key = ScopedBotKey(accountId: target.account.id, profile: profile)
+        if let held = cache[key], held.fingerprint == fingerprint { return held.image }
+        guard let url = target.photoURL(for: profile), let data = try? Data(contentsOf: url), let image = Self.decode(data) else { return nil }
+        remember(image, key: key, fingerprint: fingerprint)
         return image
     }
 
@@ -280,16 +424,21 @@ final class BotFaces {
     /// any write of its file still on its way and decoded off the main actor, and not kept in memory here (a roster of
     /// 200 photos would push the faces on screen out). nil for a head, a file that cannot be read, or a store that
     /// changed meanwhile. `fingerprint` is the picture's, as in `faceKey`.
-    func photoCopy(for profile: String) async -> (image: UIImage, fingerprint: String)? {
-        guard let store, let fingerprint = store.fingerprint(for: profile) else { return nil }
-        if let held = cache[profile], held.fingerprint == fingerprint { return (held.image, fingerprint) }
-        let epoch = self.epoch
-        let data = await store.photoData(for: profile)
+    func photoCopy(for profile: String, accountId: String? = nil) async -> (image: UIImage, fingerprint: String)? {
+        guard let target = resolvedStore(accountId: accountId),
+              let fingerprint = target.fingerprint(for: profile) else { return nil }
+        let targetId = target.account.id
+        let key = ScopedBotKey(accountId: targetId, profile: profile)
+        if let held = cache[key], held.fingerprint == fingerprint { return (held.image, fingerprint) }
+        let epoch = storeEpochs[targetId, default: 0]
+        let data = await target.photoData(for: profile)
         let image = await Self.decodeOffMain(data)
-        guard self.epoch == epoch, self.store === store, store.fingerprint(for: profile) == fingerprint else { return nil }
+        guard self.storeEpochs[targetId, default: 0] == epoch,
+              self.isRegistered(target),
+              target.fingerprint(for: profile) == fingerprint else { return nil }
         guard let image else {
             // The kept file is missing or damaged: forget it (the head shows) and let the store fetch the picture again.
-            store.discardUnreadable(profile)
+            target.discardUnreadable(profile)
             return nil
         }
         return (image, fingerprint)

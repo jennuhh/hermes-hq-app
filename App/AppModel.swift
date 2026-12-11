@@ -18,8 +18,10 @@ final class AppModel: AppServices {
             HostWord.gatewayName = account.map { UpdateHermesScreen.name(url: $0.baseURL, label: $0.label) }   // [update-flow]
             // [openclaw-themes] The themes follow the account's side. A switch clears the account and sets the next in
             // one go, so no account is acted on a turn later: OpenClaw to OpenClaw doesn't flash Hermes's theme.
-            if let account {
-                Theme.shared.follow(openClaw: account.isOpenClaw)
+            // [all-gateways] In a mixed Hermes + OpenClaw fleet with All Gateways Together on, keep the current theme
+            // side stable instead of flashing the whole window on every cross-gateway bot click.
+            if account != nil {
+                syncThemeSide()
             } else {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.account == nil else { return }
@@ -178,6 +180,8 @@ final class AppModel: AppServices {
     var resumePreferenceRead = false
     /// Settings stream (1x-settings): saved gateways, news check, capabilities, version (App/Settings/AppModel+Settings.swift).
     lazy var settingsHub = SettingsHub(signIn: signIn)
+    /// [all-gateways] Secondary gateway pool kept live when All Gateways Together is on.
+    private(set) lazy var gatewayPool = MultiGatewayPool(signIn: signIn, cacheDirectory: Self.listsCacheDirectory, readOnlyGateway: readOnlyGateway)
     /// [groups] Group chats: the account's rooms, their mirror and their rounds (App/Groups/AppModel+Groups.swift).
     let groupsHub = GroupsHub()
     /// [sync] What follows the owner from device to device: pins, orders, settings (App/Sync/SyncHub.swift).
@@ -199,16 +203,44 @@ final class AppModel: AppServices {
         #endif
         powerObserver = NotificationCenter.default.addObserver(forName: PowerState.changed, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.client?.setPowerSaving(PowerState.shared.saving)
+                let saving = PowerState.shared.saving
+                self?.client?.setPowerSaving(saving)
+                self?.gatewayPool.setPowerSaving(saving)
+            }
+        }
+        allGatewaysObserver = NotificationCenter.default.addObserver(forName: AllGatewaysMode.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.reconcileGatewayPool()
             }
         }
     }
 
     private var powerObserver: NSObjectProtocol?
+    private var allGatewaysObserver: NSObjectProtocol?
 
     isolated deinit {
         if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
         if let powerObserver { NotificationCenter.default.removeObserver(powerObserver) }
+        if let allGatewaysObserver { NotificationCenter.default.removeObserver(allGatewaysObserver) }
+    }
+
+    /// [all-gateways] Syncs secondary gateway sockets, theme side, and app badge with saved accounts and `AllGatewaysMode`.
+    func reconcileGatewayPool() {
+        gatewayPool.reconcile(primaryId: account?.id, enabled: AllGatewaysMode.isOn)
+        syncThemeSide()
+        refreshBadge()
+    }
+
+    private func syncThemeSide() {
+        guard let account else { return }
+        let flags = signIn.store.accounts.map(\.isOpenClaw)
+        if let openClaw = AllGatewaysThemePolicy.targetOpenClawSide(
+            focusedIsOpenClaw: account.isOpenClaw,
+            allGatewaysActive: isAllGatewaysActive,
+            savedOpenClawFlags: flags
+        ) {
+            Theme.shared.follow(openClaw: openClaw)
+        }
     }
 
     #if targetEnvironment(macCatalyst)
@@ -221,6 +253,7 @@ final class AppModel: AppServices {
         if occluded != macOccluded {
             macOccluded = occluded
             client?.setMacOccluded(occluded)
+            gatewayPool.setMacOccluded(occluded)
             if occluded {
                 botStore?.appDidEnterBackground()
                 sessionStore?.appDidEnterBackground()
@@ -510,6 +543,7 @@ final class AppModel: AppServices {
         sessionStore?.setChatFocused(focusedChat != nil && !sessionsSeen)
         workingLedger?.setWanted(ledgerAppActive && sessionsSeen)
         liveStatus?.setListVisible(sessionsSeen || botsSeen)
+        gatewayPool.setListVisible(botsSeen)
     }
 
     /// The Sessions rows' Working…: turns this app heard, chats holding a live child (§8.4), and what the gateway says
@@ -585,6 +619,7 @@ final class AppModel: AppServices {
 
     private func finishSignOut(leaving: GatewayAccount?, bots: BotStore?, sessions: SessionStore?) {
         if leaving?.kind == .nous, leaving?.usesOwnLogin != true { NousSheetLogin.signedOut() }   // [nous-different-account] the next sheet asks who you are
+        gatewayPool.tearDownAll()                     // [all-gateways] close secondary sockets on sign-out
         tearDown(shutdownClient: false)           // SignInService ends the client and still logs out with its cookies
         signIn.signOut()
         shareLeaving()                                // [share] the sheet offers nobody once signed out
@@ -646,14 +681,15 @@ final class AppModel: AppServices {
     // MARK: - Account lifecycle
 
     /// Signed in (launch restore or a fresh sign-in): the client, the stores (painted from their caches at once), and
-    /// the connection watch.
-    func activate(_ account: GatewayAccount) {
-        if self.account?.id == account.id, let existing = client, signIn.isActiveClient(existing, for: account) { return }
-        tearDown(shutdownClient: true)
+    /// the connection watch. When `promoted` is supplied (fast cross-gateway focus in All Gateways mode), reuses the
+    /// already-open client, bot store, and live status watch without dropping its socket.
+    func activate(_ account: GatewayAccount, promoted: GatewayRuntimeTransfer? = nil) {
+        if promoted == nil, self.account?.id == account.id, let existing = client, signIn.isActiveClient(existing, for: account) { return }
+        if promoted == nil { tearDown(shutdownClient: true) }
         self.account = account
         TranscriptCache.shared.reopen(account: account.id)   // [13-7] a sign-out's purge stopped its saves
         MemoAccountStores.shared.activate(accountId: account.id)   // VOICE
-        let client = signIn.client(for: account)
+        let client = promoted?.client ?? signIn.client(for: account)
         self.client = client
         // [offline] (review) A read-only gateway session writes nothing at all, the app's own performance log included.
         // Both read-only switches are DEBUG launch arguments today (`-HQDebugReadOnly`, the pages' `-HQPagesReadOnly`).
@@ -739,7 +775,7 @@ final class AppModel: AppServices {
         let attachments = AttachmentCenter.center(for: account, client: client)
 
         let directory = Self.listsCacheDirectory
-        let bots = BotStore(client: client, account: account, cacheDirectory: directory, autoStart: false)
+        let bots = promoted?.botStore ?? BotStore(client: client, account: account, cacheDirectory: directory, autoStart: false)
         bots.readOnlyGateway = readOnlyGateway
         bots.reconcilesPinned = true                // [botslist] desktop pins and unpins get their agreeing section (L147)
         // Verify round 3: "Model changed to Opus 5.5" previews say the model's name, as the chat's own note and toast do.
@@ -829,6 +865,7 @@ final class AppModel: AppServices {
         botStore = bots
         sessionStore = sessions
         BotFaces.shared.use(bots.photos)       // [photoheads] every face draws this account's photos from here on
+        BotMoods.shared.primaryAccountId = account.id   // [all-gateways] scope primary moods against secondary gateways
         BotPhotoPicker.removeLeftoversAtLaunch()       // [photoheads] files a pick left when the app was last closed
         // [activity] One store for the account: it hears every event once, for chats on screen or not.
         let activity = ActivityStore(client: client)
@@ -845,7 +882,7 @@ final class AppModel: AppServices {
         } else {
             workingLedger = nil
         }
-        let live = LiveStatusWatch(client: client)            // [live-status]
+        let live = promoted?.liveStatus ?? LiveStatusWatch(client: client)            // [live-status]
         live.onChange = { [weak self] in self?.liveStatusChanged() }
         liveStatus = live
         ledgerAppActive = !macOccluded
@@ -865,7 +902,7 @@ final class AppModel: AppServices {
         sessions.profileDisplayNames = Self.displayNames(bots.bots)
         sessions.projectBots = Self.projectBots(bots.bots)
         updateListVisibility()
-        bots.start()
+        if promoted == nil { bots.start() } else { bots.appDidBecomeActive() }
         sessions.start()
         if PowerState.shared.saving {
             client.setPowerSaving(true)
@@ -906,6 +943,8 @@ final class AppModel: AppServices {
             syncHub.tearDown()
         }
         offlineHub.activated(account, label: signIn.store.stored(account)?.label)   // [offline]
+        gatewayPool.clearAuthPark(accountId: account.id)
+        reconcileGatewayPool()                                                      // [all-gateways]
     }
 
     /// Settings stream (1x-settings §4.4): a gateway switch or Add Gateway… — the old gateway's stores and client go, the
@@ -916,8 +955,25 @@ final class AppModel: AppServices {
         activate(account)
     }
 
-    /// Stops the stores and the watches; the client too unless sign-out ends it.
-    private func tearDown(shutdownClient: Bool) {
+    /// [all-gateways] Fast cross-gateway focus: demotes the outgoing primary's live client + bot store into
+    /// `gatewayPool` (keeping its socket open) and promotes `transfer` (if warm) into the primary slot.
+    func activatePromoted(_ account: GatewayAccount, transfer: GatewayRuntimeTransfer?) {
+        shareLeaving()
+        var outgoing: GatewayRuntimeTransfer?
+        if let prevAccount = self.account, prevAccount.id != account.id,
+           let prevClient = self.client, !prevClient.isShutDown,
+           let prevBots = self.botStore {
+            outgoing = GatewayRuntimeTransfer(account: prevAccount, client: prevClient, botStore: prevBots, liveStatus: self.liveStatus)
+        }
+        tearDown(shutdownClient: false, keepingPool: outgoing != nil)
+        if let outgoing {
+            gatewayPool.adoptDemotedPrimary(outgoing)
+        }
+        activate(account, promoted: transfer)
+    }
+
+    /// Stops the stores and the watches; the client too unless sign-out or pool demotion keeps it.
+    private func tearDown(shutdownClient: Bool, keepingPool: Bool = false) {
         groupsHub.tearDown()             // [groups] running rounds end here; nothing is interrupted on the gateway
         syncHub.tearDown()               // [sync]
         LiveActivityCenter.shared.accountLeft()       // [live] nothing of this account stays on the Lock Screen
@@ -931,10 +987,16 @@ final class AppModel: AppServices {
         }
         botStore?.onChange = nil
         sessionStore?.onChange = nil
-        botStore?.stop()
+        if !keepingPool { botStore?.stop() }
         sessionStore?.stop()
-        BotFaces.shared.use(nil)       // [photoheads] nothing of this account's pictures is drawn after it
-        BotMoods.shared.reset()        // [moods]
+        if !keepingPool {
+            BotFaces.shared.use(nil)       // [photoheads] nothing of this account's pictures is drawn after it
+            BotMoods.shared.primaryAccountId = nil
+            BotMoods.shared.reset()        // [moods]
+        } else if let leavingId = account?.id {
+            BotMoods.shared.primaryAccountId = nil
+            BotMoods.shared.reset(accountId: leavingId)
+        }
         liveSteps.reset()              // [toolnow]
         stepsPush?.cancel(); stepsPush = nil
         botStore = nil
@@ -951,7 +1013,8 @@ final class AppModel: AppServices {
         activityStore = nil
         workingLedger?.stop()            // [working-ledger]
         workingLedger = nil
-        liveStatus?.stop()               // [live-status]
+        if !keepingPool { liveStatus?.stop() }            // [live-status]
+        liveStatus?.onChange = nil
         liveStatus = nil
         waitingRuntimes = [:]
         turnWorking = TurnWorking()
@@ -1013,6 +1076,7 @@ final class AppModel: AppServices {
             settingsHub.appActive(true)               // settings stream
             ledgerAppActive = true                    // [working-ledger]
             liveStatus?.setWanted(true)               // [live-status]
+            gatewayPool.setAppActive(true)            // [all-gateways]
             updateListVisibility()
         }
         focusedChat?.promptsCameOnScreen()   // [questions] answered elsewhere while away? (spec 1x §3.5)
@@ -1048,6 +1112,7 @@ final class AppModel: AppServices {
         ledgerAppActive = false                       // [working-ledger]
         viewingBeat.poke()                            // [viewing] no longer in front: taken back
         liveStatus?.setWanted(false)                  // [live-status]
+        gatewayPool.setAppActive(false)               // [all-gateways]
         updateListVisibility()
         groupsHub.appActive(false)                    // [groups] the rooms reach the disk and the mirror
         syncHub.wentBackground()                      // [sync] a change made here reaches the gateway

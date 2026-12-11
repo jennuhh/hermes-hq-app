@@ -325,7 +325,9 @@ enum CloudCopy {
     }
 
     private(set) var phase: Phase = .start
-    private(set) var agents: [CloudAgent] = []
+    private(set) var agents: [CloudAgent] = [] {
+        didSet { CloudSleepTracker.shared.update(agents: agents) }
+    }
     // Managing agents that exist (CloudAgentControls.swift).
     /// Agent id → what's being done to it right now.
     var busy: [String: CloudBusy] = [:]

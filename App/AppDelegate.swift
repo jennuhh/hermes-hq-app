@@ -92,7 +92,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             let delay = max(1, UserDefaults.standard.double(forKey: "HQCrashTestDelay"))
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { DiagnosticsDebug.busyMainThread(for: 1.5) }
         }
-        // [diagnostics] `-HQRunawayTest`: the main thread in a loop that never ends and keeps taking memory (kwojt's
+        // [diagnostics] `-HQRunawayTest`: the main thread in a loop that never ends and keeps taking memory (a tester's
         // 111 GB freeze, 2026-11-14), for the Mac's RunawayGuard to stop.
         if ProcessInfo.processInfo.arguments.contains("-HQRunawayTest") {
             let delay = max(1, UserDefaults.standard.double(forKey: "HQCrashTestDelay"))
@@ -237,6 +237,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, LaunchHost {
         #endif
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-HQDemoAllGateways") {
+            _ = AllGatewaysDemo.install(in: window)
+            return
+        }
         if arguments.contains("-HQDemoLists") || arguments.contains("-HQDemoSignIn") {
             let demoRoot = arguments.contains("-HQDemoSignIn") ? ListsDemo.makeSignIn() : ListsDemo.makeRoot()
             window.rootViewController = demoRoot

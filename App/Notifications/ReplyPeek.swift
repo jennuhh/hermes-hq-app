@@ -17,6 +17,8 @@ struct PeekAlert {
     /// The chat a tap opens (stored id) and its bot.
     var session: String
     var profile: String?
+    /// [all-gateways] Owning gateway account id when the reply came from a pooled secondary gateway.
+    var accountId: String? = nil
     /// [photoheads] The face and whether it is the bot's photo (drawn as an app-icon tile, never cut to a circle).
     var face: BotFaces.Face?
 }

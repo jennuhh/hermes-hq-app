@@ -15,6 +15,8 @@ nonisolated enum BotListSectionID: Hashable, Sendable {
     case groupSection(String)
     /// [bots-groupby] Group By › None: every bot and group chat in one list, no header, nothing filed by a drop.
     case everything
+    /// [all-gateways] One collapsible gateway section keyed by `GatewayAccount.id`.
+    case gateway(String)
 }
 
 /// [bots-groupby] One row of a block that holds bots and group chats together (tester 2026-11-05: "Group chats and

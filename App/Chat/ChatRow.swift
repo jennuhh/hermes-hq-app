@@ -1046,7 +1046,7 @@ nonisolated enum ChatRowBuilder {
         var runStart = 0
         var spoke = false
         /// A real step (one the bot went off to do, drawn, folded or hidden) since the last words: the next words are a
-        /// new message, as on Telegram (kwojt 2026-11-14: a long turn's progress notes read as one long bubble).
+        /// new message, as on Telegram (a tester 2026-11-14: a long turn's progress notes read as one long bubble).
         var workedSinceWords = false
         // [transcript] Every edit call this reply made, however its step draws (or doesn't): the files card reads
         // these once the reply has settled, regardless of Tool Call Style or After Reply › Hide (§12, n20 F10).

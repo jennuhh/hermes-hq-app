@@ -18,10 +18,13 @@ final class GatewayPageModel {
     var host = ""
     /// The gateway ended this phone's session and "Sign in again" was put off: the Connection card offers it.
     var signedOut = false
+    /// [all-gateways] Optional unified view showing bots from every saved gateway together.
+    var allGateways = AllGatewaysMode.isOn
 
     @ObservationIgnored let services: any AppServices
     @ObservationIgnored let router: SettingsRouter
     @ObservationIgnored private var token: UUID?
+    @ObservationIgnored private var allGatewaysToken: NSObjectProtocol?
     /// The rows' order as first shown, kept while the page is open (`refresh`).
     @ObservationIgnored private var shownOrder: [GatewayAccountRow.ID] = []
     /// Verify round 3: where the Sign Out row is on screen (window coordinates), for its confirmation's arrow.
@@ -42,6 +45,11 @@ final class GatewayPageModel {
     func start() {
         guard token == nil else { return }
         token = gateways?.observe { [weak self] in self?.refresh() }
+        if allGatewaysToken == nil {
+            allGatewaysToken = NotificationCenter.default.addObserver(forName: AllGatewaysMode.didChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.allGateways = AllGatewaysMode.isOn }
+            }
+        }
         // [update-flow] Each gateway's Hermes version and whether an update is out (one read per gateway per app run;
         // a gateway that isn't in use through its own saved session). OpenClaw gateways don't run Hermes updates.
         for row in rows where row.hasSession && !row.account.isOpenClaw { HermesUpdateCenter.shared.refresh(row.account) }
@@ -90,6 +98,8 @@ final class GatewayPageModel {
     func stop() {
         if let token { gateways?.stopObserving(token) }
         token = nil
+        if let allGatewaysToken { NotificationCenter.default.removeObserver(allGatewaysToken) }
+        allGatewaysToken = nil
     }
 
     isolated deinit { stop() }
@@ -127,6 +137,7 @@ final class GatewayPageModel {
             cloud?.appear()
         }
         signedOut = (services as? AppModel)?.offlineHub.sessionEnded ?? false
+        allGateways = AllGatewaysMode.isOn
         onTitleChange?(pageTitle)
     }
 
@@ -157,6 +168,24 @@ final class GatewayPageModel {
 
     /// The gateway in use, for the Connection card's Name row (Rename without a swipe or Edit).
     var current: GatewayAccountRow? { gateways == nil ? nil : rows.first(where: \.isCurrent) }
+
+    /// [all-gateways] True when at least two Hermes gateways are saved on this device.
+    var canShowAllGateways: Bool {
+        AllGatewaysMode.canEnable(accounts: rows.map(\.account))
+    }
+
+    func setAllGateways(_ on: Bool) {
+        allGateways = on
+        AllGatewaysMode.isOn = on
+    }
+
+    /// [all-gateways] Footer under the "Show All Gateways Together" switch.
+    var allGatewaysFooter: String {
+        if rows.contains(where: { $0.account.isOpenClaw }) {
+            return "Show bots from every signed-in Hermes gateway grouped together in one list. OpenClaw gateways stay separate in the gateway switcher."
+        }
+        return "Show bots from every signed-in gateway grouped together in one list. Gateway tools, settings and alerts follow the active gateway."
+    }
 
     // MARK: Actions
 
@@ -470,6 +499,19 @@ struct GatewayPageView: View {
                 Text(model.footer)
                     .foregroundStyle(model.failure == nil ? Color.hqLabel2 : Color.hqRed)
             } }
+
+            if model.canShowAllGateways {
+                Section {
+                    Toggle(isOn: Binding(get: { model.allGateways }, set: { model.setAllGateways($0) })) {
+                        Text(model.rows.contains(where: { $0.account.isOpenClaw }) ? "Show All Hermes Gateways Together" : "Show All Gateways Together")
+                            .foregroundStyle(Color.hqLabel)
+                    }
+                    .tint(Color.hqTint)
+                    .accessibilityIdentifier("gateway.all-gateways")
+                } footer: { HQSectionFooter {
+                    Text(model.allGatewaysFooter)
+                } }
+            }
 
             Section {
                 if model.signedOut {

@@ -168,12 +168,26 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
     func quickPicture(_ kind: MoreSearch.Kind, _ item: MoreSearch.Item, side: CGFloat, traits: UITraitCollection) -> (image: UIImage?, glyph: Bool) {
         switch kind {
         case .bots, .sessions:
-            // A chat's id is "profile|session".
-            let profile = kind == .bots ? item.id : String(item.id.prefix { $0 != "|" })
+            // A chat's id is "profile|session"; a cross-gateway bot carries `item.profile` + `item.accountId`.
+            let profile: String
+            if kind == .bots {
+                profile = item.profile ?? ScopedBotKey(wireKey: item.id)?.profile ?? item.id
+            } else {
+                profile = String(item.id.prefix { $0 != "|" })
+            }
             let id = profile.isEmpty ? "default" : profile
-            let head = MorePages.context?.bots.first { $0.id == id }?.head
+            let accountId = item.accountId
+            let head: JSONValue?
+            if let accountId, let appModel = MorePages.context?.services as? AppModel,
+               accountId != appModel.account?.id,
+               let ctx = appModel.gatewayPool.context(for: accountId) {
+                head = ctx.bots.first { $0.id == id }?.head
+            } else {
+                head = MorePages.context?.bots.first { $0.id == id }?.head
+            }
             return (BotFaces.shared.faceImage(profile: id, raw: head, side: side, scale: traits.displayScale,
-                                              dark: traits.userInterfaceStyle == .dark, shape: .appIcon), false)
+                                              dark: traits.userInterfaceStyle == .dark, shape: .appIcon,
+                                              accountId: accountId), false)
         case .goTo, .settings, .actions, .commands:
             guard Theme.isDesktop else { return (tile(kind, item), false) }
             return (MoreViewController.macGlyph(row(kind, item)), true)
@@ -257,9 +271,42 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
         }
         // Audit 863 (08d-4): each page's own search words ("telegram" finds Messaging, "memory" Star Map).
         pages += shown.map { MoreSearch.Item(id: $0.id, title: $0.title, keywords: MorePages.keywords(for: $0.id)) }
-        let bots = context.botChoices.map { bot in
-            MoreSearch.Item(id: bot.id, title: bot.name, detail: bot.id == "default" || bot.id == bot.name ? "Bot" : "Bot · \(bot.id)",
-                            keywords: [bot.id, bot.role ?? ""])
+        let bots: [MoreSearch.Item]
+        if let appModel = context.services as? AppModel, appModel.isAllGatewaysActive {
+            // [all-gateways] Include bots across every saved gateway (pinned + gateway groups), qualified by gateway title
+            // and searchable by gateway name or host.
+            let unified = appModel.unifiedRoster()
+            var items: [MoreSearch.Item] = []
+            func appendBot(_ scoped: ScopedBotItem, meta: GatewaySectionMeta?) {
+                let bot = scoped.bot
+                guard !bot.hidden else { return }
+                let gwTitle = meta?.title ?? scoped.gatewayTitle
+                let gwHost = meta?.hostAndPort ?? ""
+                let base = bot.id == "default" || bot.id == bot.name ? "Bot" : "Bot · \(bot.id)"
+                let detail = gwTitle.isEmpty ? base : "\(base) · \(gwTitle)"
+                items.append(MoreSearch.Item(
+                    id: scoped.key.wireKey,
+                    title: bot.name,
+                    detail: detail,
+                    keywords: [bot.id, bot.role ?? "", gwTitle, gwHost],
+                    accountId: scoped.accountId,
+                    profile: bot.id
+                ))
+            }
+            for scoped in unified.pinnedBots {
+                appendBot(scoped, meta: unified.metaByAccountId[scoped.accountId])
+            }
+            for group in unified.gateways {
+                for scoped in group.bots {
+                    appendBot(scoped, meta: group.meta)
+                }
+            }
+            bots = items
+        } else {
+            bots = context.botChoices.map { bot in
+                MoreSearch.Item(id: bot.id, title: bot.name, detail: bot.id == "default" || bot.id == bot.name ? "Bot" : "Bot · \(bot.id)",
+                                keywords: [bot.id, bot.role ?? ""])
+            }
         }
         let sessions = context.services.sessions.filter { !Self.hiddenSession($0) }.map { session in
             MoreSearch.Item(id: session.profile + "|" + session.id, title: Self.sessionTitle(session),
@@ -381,7 +428,16 @@ final class MoreSearchUI: NSObject, UISearchResultsUpdating, UISearchBarDelegate
                 navigation.pushViewController(page, animated: true)
             }
         case .bots:
-            guard let bot = context.bots.first(where: { $0.id == item.id }) else { return }
+            let profile = item.profile ?? ScopedBotKey(wireKey: item.id)?.profile ?? item.id
+            if let accountId = item.accountId, let appModel = context.services as? AppModel, accountId != appModel.account?.id {
+                appModel.focusGatewayForUnifiedOpen(accountId: accountId, from: host) {
+                    guard let root = MainTabController.current else { return }
+                    root.select(.bots)
+                    root.botsViewController.open(profile)
+                }
+                return
+            }
+            guard let bot = context.bots.first(where: { $0.id == profile }) else { return }
             Haptics.play(.soft)
             let chat = context.makeChat(context.services.chat(for: bot))
             chat.hidesBottomBarWhenPushed = true

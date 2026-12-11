@@ -37,8 +37,13 @@ nonisolated struct NotificationBadge: Equatable, Sendable {
 nonisolated enum NotificationText {
     /// A local alert's userInfo: the chat a tap opens, the request an Approve/Deny answers and (D22) the bot's profile
     /// (its avatar key, as the renderer names it), so the answer goes to that bot's own profile.
-    static func localInfo(session: String, stored: String, request: String, kind: String, profile: String) -> [String: String] {
-        ["session": session, "stored": stored, "request": request, "kind": kind, "profile": profile]
+    static func localInfo(session: String, stored: String, request: String, kind: String, profile: String,
+                          accountId: String? = nil) -> [String: String] {
+        var info = ["session": session, "stored": stored, "request": request, "kind": kind, "profile": profile]
+        if let accountId, !accountId.isEmpty {
+            info["gatewayAccountId"] = accountId
+        }
+        return info
     }
     /// D22: the profile an Approve/Deny on a local alert names: "" for an alert from before build 161 (the renderer
     /// answers on the chat's own profile then), or for anything that isn't a plain name.

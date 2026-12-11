@@ -17,19 +17,24 @@ nonisolated public struct WorkspaceTabRecord: Codable, Equatable, Hashable, Send
     public var profile: String
     public var id: String
     public var title: String
+    /// [all-gateways] Gateway account owning this tab in unified All Gateways mode; nil in per-gateway mode.
+    public var accountId: String?
 
-    public init(kind: Kind, profile: String, id: String, title: String) {
+    public init(kind: Kind, profile: String, id: String, title: String, accountId: String? = nil) {
         self.kind = kind
         self.profile = profile
         self.id = id
         self.title = title
+        self.accountId = accountId
     }
 
     public var tabId: String {
-        switch kind {
+        let base: String = switch kind {
         case .session: "session:\(profile):\(id)"
         case .bot: "bot:\(id)"
         }
+        guard let accountId, !accountId.isEmpty else { return base }
+        return "gw:\(accountId):\(base)"
     }
 }
 
@@ -106,6 +111,17 @@ nonisolated public struct WorkspaceTabList: Equatable, Sendable {
         guard !tabs.isEmpty else { return false }
         tabs.removeAll()
         return true
+    }
+
+    /// [all-gateways] Drops tabs whose `accountId` is no longer in `keepingAccounts`. Tabs with `accountId == nil` are kept.
+    @discardableResult
+    public mutating func prune(keepingAccounts validAccountIds: Set<String>) -> Bool {
+        let before = tabs.count
+        tabs.removeAll { record in
+            guard let accountId = record.accountId, !accountId.isEmpty else { return false }
+            return !validAccountIds.contains(accountId)
+        }
+        return tabs.count != before
     }
 
     /// Moves `tabId` to `targetIndex` (clamped to valid bounds). Returns true if the tab's position changed.
@@ -235,9 +251,10 @@ nonisolated public struct WorkspaceTabList: Equatable, Sendable {
         return next == active ? nil : next
     }
 
-    // MARK: - Persistence (per gateway)
+    // MARK: - Persistence (per gateway & unified All Gateways)
 
     public static let storagePrefix = "HQMacWorkspaceTabs."
+    public static let unifiedStorageKey = "HQMacWorkspaceTabs.all-gateways"
 
     public static func storageKey(for gatewayId: String?) -> String {
         let clean = (gatewayId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -245,7 +262,14 @@ nonisolated public struct WorkspaceTabList: Equatable, Sendable {
     }
 
     public static func load(gatewayId: String?, defaults: UserDefaults = .standard) -> WorkspaceTabList {
-        let key = storageKey(for: gatewayId)
+        load(storageKey: storageKey(for: gatewayId), defaults: defaults)
+    }
+
+    public static func loadUnified(defaults: UserDefaults = .standard) -> WorkspaceTabList {
+        load(storageKey: unifiedStorageKey, defaults: defaults)
+    }
+
+    private static func load(storageKey key: String, defaults: UserDefaults) -> WorkspaceTabList {
         guard let data = defaults.data(forKey: key),
               let decoded = try? JSONDecoder().decode([WorkspaceTabRecord].self, from: data) else {
             return WorkspaceTabList()
@@ -257,7 +281,14 @@ nonisolated public struct WorkspaceTabList: Equatable, Sendable {
     }
 
     public func save(gatewayId: String?, defaults: UserDefaults = .standard) {
-        let key = Self.storageKey(for: gatewayId)
+        save(storageKey: Self.storageKey(for: gatewayId), defaults: defaults)
+    }
+
+    public func saveUnified(defaults: UserDefaults = .standard) {
+        save(storageKey: Self.unifiedStorageKey, defaults: defaults)
+    }
+
+    private func save(storageKey key: String, defaults: UserDefaults) {
         if tabs.isEmpty {
             defaults.removeObject(forKey: key)
         } else if let data = try? JSONEncoder().encode(tabs) {

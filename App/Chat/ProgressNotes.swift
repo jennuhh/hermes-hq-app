@@ -1,7 +1,7 @@
 import Foundation
 
 // [narration] A long turn narrates its work: "Checking their trees.", "Gates are running; waiting on both.", "Unit suite
-// still going. Checking back shortly." Each note was a bubble of its own (kwojt, 2026-11-14: one long bubble of them
+// still going. Checking back shortly." Each note was a bubble of its own (a tester, 2026-11-14: one long bubble of them
 // read badly), so a ship turn drew eight bubbles for one answer (owner, 2026-11-18: "sessions on HQ are including a
 // lot of internal chatter"). While the turn works they still show as it writes them, so you can follow along; once it
 // has settled they join its line ("Worked for 4m · 14 steps"), which opens on them with the steps, and only its last

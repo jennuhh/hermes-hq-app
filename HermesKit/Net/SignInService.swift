@@ -27,7 +27,13 @@ import UIKit
 
     let store: AccountStore
     private var activeClient: (any GatewayClient)?
+    /// [all-gateways] Secondary clients kept live alongside `activeClient` when All Gateways Together is on.
+    private var pooledClients: [String: any GatewayClient] = [:]
     private var signingIn = false
+    #if DEBUG
+    /// Optional client factory for DEBUG demo harnesses (`-HQDemoAllGateways`) using real `AppModel` + `MultiGatewayPool`.
+    var debugClientFactory: ((GatewayAccount) -> (any GatewayClient)?)?
+    #endif
 
     /// [ssh] The tunnels and this device's SSH key (tests bring their own).
     private let tunnels: SSHTunnels
@@ -65,6 +71,9 @@ import UIKit
         if let activeClient, activeClient.account.id == account.id {
             activeClient.shutdown()
             self.activeClient = nil
+        }
+        if let pooled = pooledClients.removeValue(forKey: account.id) {
+            pooled.shutdown()
         }
         return true
     }
@@ -284,6 +293,7 @@ import UIKit
     private func adopt(_ stored: StoredAccount, transport: HTTPTransport, verified: Bool) -> GatewayAccount {
         activeClient?.shutdown()
         let client = LiveGatewayClient(stored: stored, transport: transport, vault: store.vault, verified: verified)
+        pooledClients.removeValue(forKey: client.account.id)?.shutdown()
         activeClient = client
         return client.account
     }
@@ -291,6 +301,7 @@ import UIKit
     private func adoptOpenClaw(_ stored: StoredAccount) -> GatewayAccount {
         activeClient?.shutdown()
         let client = OpenClawGatewayClient(stored: stored, vault: store.vault)
+        pooledClients.removeValue(forKey: client.account.id)?.shutdown()
         activeClient = client
         return client.account
     }
@@ -341,18 +352,59 @@ import UIKit
     func client(for account: GatewayAccount) -> any GatewayClient {
         if let activeClient, activeClient.account.id == account.id, !activeClient.isShutDown { return activeClient }
         activeClient?.shutdown()
+        if let pooled = pooledClients.removeValue(forKey: account.id), !pooled.isShutDown {
+            activeClient = pooled
+            return pooled
+        }
+        let client = makeClient(for: account)
+        activeClient = client
+        return client
+    }
+
+    /// [all-gateways] Returns (or creates) a live secondary client for `account` without shutting down `activeClient`.
+    func pooledClient(for account: GatewayAccount) -> any GatewayClient {
+        if let activeClient, activeClient.account.id == account.id, !activeClient.isShutDown { return activeClient }
+        if let existing = pooledClients[account.id], !existing.isShutDown { return existing }
+        let client = makeClient(for: account)
+        pooledClients[account.id] = client
+        return client
+    }
+
+    /// [all-gateways] Existing non-shutdown secondary client for `accountId`, if any (never instantiates one).
+    func existingPooledClient(accountId: String) -> (any GatewayClient)? {
+        guard let existing = pooledClients[accountId], !existing.isShutDown else { return nil }
+        return existing
+    }
+
+    /// [all-gateways] Shuts down and forgets one secondary client.
+    func releasePooledClient(accountId: String) {
+        pooledClients.removeValue(forKey: accountId)?.shutdown()
+    }
+
+    /// [all-gateways] Shuts down and forgets every secondary client (e.g., when All Gateways mode turns off).
+    func releaseAllPooledClients() {
+        let clients = pooledClients.values
+        pooledClients.removeAll()
+        for client in clients { client.shutdown() }
+    }
+
+    /// [all-gateways] Number of live secondary clients currently pooled (diagnostics / tests).
+    var pooledAccountIDs: Set<String> {
+        Set(pooledClients.compactMap { $0.value.isShutDown ? nil : $0.key })
+    }
+
+    private func makeClient(for account: GatewayAccount) -> any GatewayClient {
+        #if DEBUG
+        if let custom = debugClientFactory?(account) { return custom }
+        #endif
         let stored = store.stored(account)
             ?? StoredAccount(url: account.baseURL.absoluteString, username: account.username ?? "", label: account.label,
                              engine: account.engine)
-        let client: any GatewayClient
         if stored.isOpenClaw || account.isOpenClaw {
-            client = OpenClawGatewayClient(stored: stored, vault: store.vault)
-        } else {
-            client = LiveGatewayClient(stored: stored, transport: HTTPTransport(cookies: !stored.isNous, headers: stored.accessHeaders),
-                                       vault: store.vault, verified: false)
+            return OpenClawGatewayClient(stored: stored, vault: store.vault)
         }
-        activeClient = client
-        return client
+        return LiveGatewayClient(stored: stored, transport: HTTPTransport(cookies: !stored.isNous, headers: stored.accessHeaders),
+                                 vault: store.vault, verified: false)
     }
 
     /// After a typed sign-in only: is this Hermes new enough (spec 01 §4.3)? `.unknown` never blocks.
@@ -388,6 +440,7 @@ import UIKit
             client?.shutdown()
         }
         let next = try? store.signOutCurrent()
+        if next == nil { releaseAllPooledClients() }
         if let key = stored?.key { Task { await NousRenewals.shared.forgetUnsaved(key) } }
         if let leaving, let stored, leaving.kind == .password {
             let transport: HTTPTransport
@@ -416,11 +469,30 @@ import UIKit
         return true
     }
 
+    /// [all-gateways] Promotes a saved account to current while optionally keeping the outgoing active client
+    /// open in `pooledClients`, avoiding socket teardown on fast cross-gateway focus changes.
+    func promotePooledClient(for account: GatewayAccount, demotingCurrent: Bool) throws -> Bool {
+        guard try store.select(account) else { return false }
+        if let prev = activeClient, prev.account.id != account.id {
+            if demotingCurrent, !prev.isShutDown {
+                pooledClients[prev.account.id] = prev
+            } else {
+                prev.shutdown()
+            }
+            self.activeClient = nil
+        }
+        if let pooled = pooledClients.removeValue(forKey: account.id), !pooled.isShutDown {
+            self.activeClient = pooled
+        }
+        return true
+    }
+
     /// Forgets another saved account (not the current one); removes it from the store before ending its password
     /// session on its gateway so a concurrent switch can never promote it while logout is in flight.
     func remove(_ account: GatewayAccount) async throws {
         guard account.id != store.current?.id else { throw GatewayFailure.accountCurrent }
         guard let stored = store.stored(account) else { throw GatewayFailure.accountMissing }
+        releasePooledClient(accountId: account.id)
         try store.remove(account)
         await NousRenewals.shared.forgetUnsaved(stored.key)
         if account.kind == .password, let cookies = stored.cookies, !cookies.isEmpty {

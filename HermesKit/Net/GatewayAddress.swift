@@ -149,7 +149,7 @@ nonisolated enum GatewayAddress {
     }
 
     /// [own-vpn] Names that exist only on a network someone runs themselves (a home router's or a WireGuard VPN's own
-    /// DNS; tester Papy 2026-11-12, "old school WireGuard user"): `.home.arpa` (RFC 8375) and `.internal` are reserved
+    /// DNS; tester 2026-11-12, "old school WireGuard user"): `.home.arpa` (RFC 8375) and `.internal` are reserved
     /// for private use, and `.lan` is what home routers hand out and is not a public domain. None resolves on the
     /// internet, so plain http:// to one stays on that network, as with `.local`.
     static let privateNameSuffixes = [".home.arpa", ".internal", ".lan"]

@@ -1,14 +1,16 @@
 <div align="center">
 
-<img src=".github/readme/icon.png" width="112" alt="Hermes HQ app icon">
+<img src=".github/readme/icon.png" width="112" alt="HQ app icon">
 
-# Hermes HQ
+# HQ
 
 **Your Hermes agents, in your pocket.**
 
 A fast, native iPhone, iPad and Mac app for [Hermes Agent](https://github.com/NousResearch/hermes-agent):
 chat with your bots, approve what they want to run from the lock screen, talk to them out loud, and watch their
 jobs, tasks and browsers, all against the Hermes running on your own computer.
+
+<sub>HQ is an independent app. It is not affiliated with, endorsed by or sponsored by Nous Research, the makers of Hermes Agent.</sub>
 
 [![App Store](https://img.shields.io/badge/App_Store-iPhone-0D96F6?logo=apple&logoColor=white)](https://apps.apple.com/us/app/id6816242629)
 [![TestFlight](https://img.shields.io/badge/TestFlight-public_beta-0D96F6?logo=apple&logoColor=white)](https://testflight.apple.com/join/vUsk6C3U)
@@ -19,7 +21,7 @@ jobs, tasks and browsers, all against the Hermes running on your own computer.
 ![Swift 6](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)
 ![Platforms](https://img.shields.io/badge/iPhone_·_iPad_·_Mac-native-black)
 
-<img src=".github/readme/hero.png" alt="Hermes HQ on iPhone: the Bots list, a chat with tool steps, an approval card, live Talk and the Jobs page" width="100%">
+<img src=".github/readme/hero.png" alt="HQ on iPhone: the Bots list, a chat with tool steps, an approval card, live Talk and the Jobs page" width="100%">
 
 </div>
 
@@ -38,9 +40,9 @@ jobs, tasks and browsers, all against the Hermes running on your own computer.
 <a href="#contributing">Contributing</a>
 </p>
 
-## Why Hermes HQ
+## Why HQ
 
-Hermes is open-source agent software you run on a computer you control. It's great at the desk. Hermes HQ is for
+Hermes is open-source agent software you run on a computer you control. It's great at the desk. HQ is for
 everywhere else.
 
 - **Native, and fast.** UIKit and SwiftUI, Swift 6, no web views for the core app. Chats open instantly from a local
@@ -48,7 +50,7 @@ everywhere else.
 - **Built for agents, not just chat.** Tool steps, approvals, questions, subagents, jobs, tasks and files are all
   first-class, not text dumped into a bubble.
 - **You stay in the loop.** A bot that needs a yes can get one from your lock screen in two seconds.
-- **Yours.** Your chats go between your device and your own computer. No Hermes HQ account, no ads, no tracking.
+- **Yours.** Your chats go between your device and your own computer. No HQ account, no ads, no tracking.
 
 ## Tour
 
@@ -123,7 +125,7 @@ everywhere else.
 - **Projects**: switch between Chats and Projects in Sessions to find the work and conversations you need.
 - **Tasks and Goals**: keep shared tasks and goals alongside your bots' work. Tasks uses the optional push add-on;
   Kanban is a separate gateway-dependent board.
-- **Community**: find the Hermes HQ Discord in More. If you dismiss the invitation card, the link remains at the
+- **Community**: find the HQ Discord in More. If you dismiss the invitation card, the link remains at the
   bottom of More.
 
 ### Make it yours
@@ -158,7 +160,7 @@ everywhere else.
 
 1. **Run Hermes** on a computer you control: a Mac, a Linux box or server, or Windows. See the
    [Hermes Agent docs](https://hermes-agent.nousresearch.com/docs/).
-2. **Install Hermes HQ** from the [App Store](https://apps.apple.com/us/app/id6816242629), the public
+2. **Install HQ** from the [App Store](https://apps.apple.com/us/app/id6816242629), the public
    [TestFlight beta](https://testflight.apple.com/join/vUsk6C3U), or get the [Mac app](https://gethermeshq.com/download/Hermes-HQ.dmg).
 3. **Connect.** The app asks where Hermes runs and walks you through it. Pick one:
 
@@ -183,7 +185,7 @@ shows what's new when there's an update.
 |---|---|
 | **hermes-hq-push** | Lock-screen notifications (sealed end to end), approve and deny from the lock screen, Live Activity steps, Terminal, Tasks and daily ideas, Grok Live, and letting bots use this phone's Contacts, Calendar, Reminders, Health and more (each off until you turn it on) |
 | **hermes-hq-browser** | Watching a bot's browser live and taking control, with your choice of browser profile |
-| **hermes-hq-theme** | The Hermes HQ look for the Hermes desktop app (Settings › Appearance › Theme) |
+| **hermes-hq-theme** | The HQ look for the Hermes desktop app (Settings › Appearance › Theme) |
 
 Source and install notes: [mrcharlesiv/hermes-hq-plugins](https://github.com/mrcharlesiv/hermes-hq-plugins).
 
@@ -192,7 +194,7 @@ Source and install notes: [mrcharlesiv/hermes-hq-plugins](https://github.com/mrc
 **Fix something from the lock screen.** Ask a bot to restart a service. When it asks to run
 `sudo systemctl restart nginx`, the notification shows the exact command: hold it, tap **Approve Once**, done.
 
-**Send it anything from anywhere.** In Safari, Photos or Files, tap Share › **Hermes HQ**, pick a bot, add
+**Send it anything from anywhere.** In Safari, Photos or Files, tap Share › **HQ**, pick a bot, add
 "summarise this and add the dates to my calendar", and send. The app doesn't even open.
 
 **Make the Action button a bot.** In Settings › Action Button › Shortcut, choose **Record Voice Memo**. Press,
@@ -209,7 +211,7 @@ it straight away instead of after it's done.
 
 ## Privacy
 
-- Your chats, files and voice go between your device and **your own computer**. There's no Hermes HQ server that
+- Your chats, files and voice go between your device and **your own computer**. There's no HQ server that
   sees them.
 - Notifications go through a relay that holds the app's Apple push key, but they're **sealed with AES-256-GCM** on
   your computer, with a key only your gateway and your device share.
@@ -275,7 +277,7 @@ Swift 6 language mode with main-actor isolation by default. Minimum iOS 26.
 ## FAQ
 
 **Is this made by Nous Research?**
-No. Hermes HQ is an independent app for Hermes Agent. It isn't made by or affiliated with Nous Research.
+No. HQ is an independent app. It is not affiliated with, endorsed by or sponsored by Nous Research, the makers of Hermes Agent.
 
 **Does it cost anything?**
 The app is free, and so is this code under the GPLv3.
@@ -303,10 +305,10 @@ Found a security problem? Report it privately through
 
 ## License
 
-Hermes HQ is free software under the [GNU General Public License v3.0](LICENSE).
+HQ is free software under the [GNU General Public License v3.0](LICENSE).
 
 The maintainer also distributes the official app (App Store, TestFlight and the Mac download) under separate terms.
-"Hermes HQ" and the app's icons aren't covered by the license; see [TRADEMARKS.md](TRADEMARKS.md). Third-party code
+"HQ" and the app's icons aren't covered by the license; see [TRADEMARKS.md](TRADEMARKS.md). Third-party code
 and fonts keep their own licenses, listed in `App/Resources/Licenses/` and in the app under Settings › About.
 
 <div align="center">

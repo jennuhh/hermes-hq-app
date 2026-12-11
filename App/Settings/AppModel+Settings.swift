@@ -15,6 +15,7 @@ import UIKit
     private var versionReadAt: Date?
     private var versionFor: String?
     private var listeners: [UUID: @MainActor () -> Void] = [:]
+    private var poolObserver: UUID?
     private(set) var switchingTo: String?
     private var switchEpoch = 0
     /// Gateways being removed (their logout can take up to 6 s): their rows say "Removing…" and can't be switched to.
@@ -33,6 +34,14 @@ import UIKit
         switchEpoch += 1
         self.model = model
         switcher.currentId = { [weak model] in model?.account?.id }
+        switcher.skipAccounts = { [weak model] in model?.gatewayPool.livePooledAccountIds ?? [] }
+        switcher.liveUnreadCount = { [weak model] id in model?.gatewayPool.liveUnreadCount(for: id) }
+        if poolObserver == nil {
+            poolObserver = model.gatewayPool.observe { [weak self, weak model] in
+                self?.notify()
+                model?.refreshBadge()
+            }
+        }
         if account.isOpenClaw || !client.capabilities.contains(.configEdit) {
             capabilitiesStore = nil
             configStore = nil
@@ -126,12 +135,13 @@ import UIKit
             let hasSession = switcher.hasUsableSession(account)
             let row = GatewayNaming.row(url: account.baseURL, label: label, accountName: name, hasSession: hasSession)
             let unreachable = account.id != current && hasSession && switcher.unreachable.contains(account.id)
+            let liveNews = model?.gatewayPool.liveUnreadCount(for: account.id)
             return GatewayAccountRow(id: account.id, account: account, title: row.title,
                                      subtitle: unreachable ? [row.subtitle, Self.cantReach].filter { !$0.isEmpty }.joined(separator: " · ") : row.subtitle,
                                      label: label?.isEmpty == false ? label : nil,
                                      hostAndPort: GatewayNaming.host(account.baseURL, port: true), accountName: name,
                                      isCurrent: account.id == current, hasSession: hasSession,
-                                     news: account.id == current ? 0 : (switcher.counts[account.id] ?? 0), unreachable: unreachable)
+                                     news: account.id == current ? 0 : (liveNews ?? switcher.counts[account.id] ?? 0), unreachable: unreachable)
         }
     }
 
@@ -146,19 +156,28 @@ import UIKit
 
     /// Switches the app to another saved gateway (§4.4). A gateway with no session throws `.needsSignIn`.
     func switchTo(_ id: String) async throws {
+        try await switchTo(id, preserveLists: false)
+    }
+
+    /// [all-gateways] Focuses `id`; when All Gateways Together is active, promotes its warm pooled client & bot store
+    /// while demoting the outgoing primary into `gatewayPool` (keeping both WebSockets open). When `preserveLists` is
+    /// true, updates non-Bots surfaces without rebuilding the unified Bots list or resetting scroll position.
+    func switchTo(_ id: String, preserveLists: Bool) async throws {
         guard switchingTo == nil, let model, let signIn else { return }
         guard let leavingId = model.account?.id, id != leavingId, !removing.contains(id) else { return }
         guard let account = signIn.store.accounts.first(where: { $0.id == id }) else { throw GatewayFailure.accountMissing }
         guard switcher.hasUsableSession(account) else { throw GatewaySwitchError.needsSignIn(account) }
         let tag = AppLog.tag(id)
         let start = ContinuousClock.now
+        let keepPool = AllGatewaysMode.effective(accounts: signIn.store.accounts, activeAccount: account)
+            && model.account?.isOpenClaw != true
         switchEpoch += 1
         let op = switchEpoch
         switchingTo = id
         notify()
         defer { switchingTo = nil; notify() }
-        // Let the "Switching…" line draw before the lists repaint.
-        try? await Task.sleep(for: .milliseconds(60))
+        // Let the "Switching…" line draw before the lists repaint (skip when promoting a warm pooled gateway in place).
+        if !preserveLists { try? await Task.sleep(for: .milliseconds(60)) }
         guard switchEpoch == op, model.account?.id == leavingId else { return }
         do {
             // [offline] §3.4: this phone's saved app data must open for the account, or the switch is not made.
@@ -175,13 +194,28 @@ import UIKit
             }
             // A switch that can't be made leaves push with the gateway still in use (review: it stayed dead until relaunch).
             let switched: Bool
-            do { switched = try signIn.switchTo(account) } catch { model.notificationsResume(); throw error }
+            do {
+                if keepPool {
+                    switched = try signIn.promotePooledClient(for: account, demotingCurrent: true)
+                } else {
+                    switched = try signIn.switchTo(account)
+                }
+            } catch { model.notificationsResume(); throw error }
             guard switched else { model.notificationsResume(); throw GatewayFailure.accountMissing }
-            model.activateSwitched(account)
+            if keepPool {
+                let transfer = model.gatewayPool.takeForPromotion(accountId: id)
+                model.activatePromoted(account, transfer: transfer)
+            } else {
+                model.activateSwitched(account)
+            }
             switcher.switched(to: id)
-            AppLog.note("settings", "gateway switch to \(tag) ok in \(AppLog.ms(since: start)) ms")
+            AppLog.note("settings", "gateway \(keepPool ? "focus" : "switch") to \(tag) ok in \(AppLog.ms(since: start)) ms")
             Haptics.play(.selection)
-            MainTabController.current?.gatewayDidSwitch()
+            if preserveLists {
+                MainTabController.current?.gatewayDidFocus()
+            } else {
+                MainTabController.current?.gatewayDidSwitch()
+            }
         } catch {
             AppLog.note("settings", "gateway switch to \(tag) failed after \(AppLog.ms(since: start)) ms: \(type(of: error))")
             throw error
@@ -218,6 +252,7 @@ import UIKit
             try await signIn.remove(account)
             Self.purge(account)
             switcher.accountsChanged()
+            model?.reconcileGatewayPool()
             AppLog.note("settings", "gateway \(tag) removed in \(AppLog.ms(since: start)) ms")
         } catch {
             AppLog.note("settings", "gateway \(tag) remove failed after \(AppLog.ms(since: start)) ms: \(type(of: error))")
@@ -280,6 +315,7 @@ import UIKit
     /// The saved accounts changed outside this hub (a sign-out, Add Gateway…).
     func accountsChanged() {
         switcher.accountsChanged()
+        model?.reconcileGatewayPool()
         notify()
     }
 }

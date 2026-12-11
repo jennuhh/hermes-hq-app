@@ -31,6 +31,10 @@ nonisolated enum MoreSearch {
         var symbol: String? = nil
         /// [one-table] The key that runs it, as the menu bar draws it ("⇧⌘L"), shown as a keycap at the row's end.
         var keys: String? = nil
+        /// [all-gateways] Owning gateway account id when All Gateways Together is active (nil in single-gateway mode).
+        var accountId: String? = nil
+        /// [all-gateways] Raw bot profile id when `id` is scoped across gateways (`ScopedBotKey.wireKey`).
+        var profile: String? = nil
     }
 
     struct Group: Sendable, Equatable {

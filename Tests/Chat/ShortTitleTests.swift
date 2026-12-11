@@ -57,7 +57,7 @@ import Testing
         #expect(ShortTitle.namingText(MemoText.reference(path: "/tmp/voice-memo.m4a", said: .off)).isEmpty)
         #expect(ShortTitle.namingText("Just a typed message") == "Just a typed message")
         // A name that is the memo's path line is a placeholder, even against the transcript.
-        #expect(ShortTitle.isPlaceholder("MEDIA:\"/Users/studi…", firstMessage: "Plan the Lisbon trip"))
+        #expect(ShortTitle.isPlaceholder("MEDIA:\"/Users/me/…", firstMessage: "Plan the Lisbon trip"))
         #expect(ShortTitle.isPlaceholder("MEDIA:\"/Users/me/.hermes/profiles/…", firstMessage: ""))
     }
 

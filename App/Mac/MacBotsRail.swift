@@ -78,16 +78,20 @@ enum MacBotsRail {
         }
     }
 
-    /// One head: a bot, or a group chat (`GroupRowModel`, the list's room).
+    /// One head: a bot or group chat (optionally scoped to a specific gateway in All Gateways Together mode).
     enum Item: Equatable {
         case bot(Bot)
         case room(GroupRowModel)
+        case scopedBot(ScopedBotItem)
+        case scopedRoom(ScopedRoomItem)
 
-        /// Unique across both kinds: a room's key is not a bot's profile name.
+        /// Unique across both kinds and across gateways: scoped items carry `(accountId, id)` wire keys.
         var key: String {
             switch self {
             case .bot(let bot): bot.id
             case .room(let room): Self.roomKey(room.id)
+            case .scopedBot(let item): item.wireKey
+            case .scopedRoom(let item): item.wireKey
             }
         }
         static func roomKey(_ key: String) -> String { "room:" + key }
@@ -95,10 +99,39 @@ enum MacBotsRail {
             switch self {
             case .bot(let bot): bot.name
             case .room(let room): room.name
+            case .scopedBot(let item): item.displayName
+            case .scopedRoom(let item):
+                GatewayDisambiguation.label(name: item.room.name, gateway: item.gatewayTitle, multipleGateways: item.disambiguate)
             }
         }
-        var bot: Bot? { if case .bot(let bot) = self { bot } else { nil } }
-        var room: GroupRowModel? { if case .room(let room) = self { room } else { nil } }
+        var accountId: String? {
+            switch self {
+            case .bot, .room: nil
+            case .scopedBot(let item): item.accountId
+            case .scopedRoom(let item): item.accountId
+            }
+        }
+        var gatewayTitle: String? {
+            switch self {
+            case .bot, .room: nil
+            case .scopedBot(let item): item.gatewayTitle
+            case .scopedRoom(let item): item.gatewayTitle
+            }
+        }
+        var bot: Bot? {
+            switch self {
+            case .bot(let bot): bot
+            case .scopedBot(let item): item.bot
+            case .room, .scopedRoom: nil
+            }
+        }
+        var room: GroupRowModel? {
+            switch self {
+            case .room(let room): room
+            case .scopedRoom(let item): item.room
+            case .bot, .scopedBot: nil
+            }
+        }
     }
 
     /// The list's blocks as the rail draws them (`BotsViewController.railSections`): Hidden left out, the tiles and
@@ -153,17 +186,26 @@ enum MacBotsRail {
 final class MacRailHead: UIControl {
     /// Only the visual inputs rendered by `BotAvatar`/`GroupAvatar`: streaming preview/step/time updates skip rebuilding the SwiftUI host.
     private enum AvatarLook: Equatable {
-        case bot(id: String, head: JSONValue?, working: Bool, unread: Bool, arc: Bool, status: BotList.RowStatus, badge: BotList.RowBadge?, size: CGFloat)
-        case room(id: String, image: String?, faces: [GroupRowModel.Face], running: Bool, unread: Bool, size: CGFloat)
+        case bot(id: String, accountId: String?, head: JSONValue?, working: Bool, unread: Bool, arc: Bool, status: BotList.RowStatus, badge: BotList.RowBadge?, size: CGFloat)
+        case room(id: String, accountId: String?, image: String?, faces: [GroupRowModel.Face], running: Bool, unread: Bool, size: CGFloat)
 
         init(_ item: MacBotsRail.Item, size: CGFloat) {
             switch item {
             case .bot(let bot):
-                self = .bot(id: bot.id, head: bot.head, working: bot.isWorking, unread: bot.unread,
+                self = .bot(id: bot.id, accountId: nil, head: bot.head, working: bot.isWorking, unread: bot.unread,
+                            arc: BotList.showsArc(bot, ring: true), status: BotList.rowStatus(bot),
+                            badge: BotList.rowBadge(bot), size: size)
+            case .scopedBot(let scoped):
+                let bot = scoped.bot
+                self = .bot(id: bot.id, accountId: scoped.accountId, head: bot.head, working: bot.isWorking, unread: bot.unread,
                             arc: BotList.showsArc(bot, ring: true), status: BotList.rowStatus(bot),
                             badge: BotList.rowBadge(bot), size: size)
             case .room(let room):
-                self = .room(id: room.id, image: room.image, faces: room.faces,
+                self = .room(id: room.id, accountId: nil, image: room.image, faces: room.faces,
+                             running: room.running, unread: room.unread, size: size)
+            case .scopedRoom(let scoped):
+                let room = scoped.room
+                self = .room(id: room.id, accountId: scoped.accountId, image: room.image, faces: room.faces,
                              running: room.running, unread: room.unread, size: size)
             }
         }
@@ -347,7 +389,10 @@ final class MacRailHead: UIControl {
         switch item {
         case .bot(let bot):
             view = AnyView(BotAvatar(bot: bot, size: size, tile: true, faceArc: true, presence: true))
-        case .room(let room):
+        case .scopedBot(let scoped):
+            view = AnyView(BotAvatar(bot: scoped.bot, size: size, accountId: scoped.accountId, tile: true, faceArc: true, presence: true))
+        case .room, .scopedRoom:
+            guard let room = item.room else { view = AnyView(EmptyView()); break }
             view = AnyView(GroupAvatar(image: room.image, faces: room.faces, size: size)
                 .modifier(BadgeCutout(spot: room.running ? BadgeSpot(side: BotAvatar.badgeSize(size), x: dp(2), y: 2)
                                           : room.unread ? BadgeSpot(side: BotAvatar.presenceSize(size), x: 1, y: 1) : nil))
@@ -384,9 +429,14 @@ final class MacRailHead: UIControl {
             switch item {
             // A bot that waits for you says so, ahead of "Working…": its turn is held on your answer, and the row showed
             // nothing of it (a tester, 2026-11-15: "a bot waiting for an action approval sometimes has no attention dot").
-            case .bot(let bot):
-                nextStatus = bot.needsInput?.statusText ?? (bot.isWorking ? (bot.step.flatMap { $0.isEmpty ? nil : $0 } ?? "Working…") : nil)
-            case .room(let room): nextStatus = room.running ? "Working…" : nil
+            case .bot, .scopedBot:
+                if let bot = item.bot {
+                    nextStatus = bot.needsInput?.statusText ?? (bot.isWorking ? (bot.step.flatMap { $0.isEmpty ? nil : $0 } ?? "Working…") : nil)
+                } else {
+                    nextStatus = nil
+                }
+            case .room, .scopedRoom:
+                nextStatus = item.room?.running == true ? "Working…" : nil
             }
             let working = nextStatus != nil
             let nextTip = working ? nextStatus : nil
@@ -416,9 +466,14 @@ final class MacRailHead: UIControl {
         }
         switch item {
         case .bot(let bot): accessibilityLabel = BotList.accessibilityLabel(bot, time: "")
+        case .scopedBot(let scoped):
+            accessibilityLabel = "\(scoped.gatewayTitle), " + BotList.accessibilityLabel(scoped.bot, time: "")
         case .room(let room):
             accessibilityLabel = GroupRowWords.accessibilityLabel(name: room.name, line: room.line, time: "", unread: room.unread,
                                                                   pinned: room.pinned, muted: room.muted)
+        case .scopedRoom(let scoped):
+            accessibilityLabel = "\(scoped.gatewayTitle), " + GroupRowWords.accessibilityLabel(name: scoped.room.name, line: scoped.room.line, time: "", unread: scoped.room.unread,
+                                                                                               pinned: scoped.room.pinned, muted: scoped.room.muted)
         }
     }
 
@@ -449,32 +504,35 @@ final class MacRailHead: UIControl {
     /// [rail-peek] The peek card's words: the face, the name, and what the row's second line says (the last message,
     /// or what the bot is doing / waiting on), as the Bots list writes it.
     var peekLine: (text: String, tone: BotList.Tone) {
-        switch item {
-        case .bot(let bot):
+        if let bot = item.bot {
             let line = BotList.secondLine(bot)
             if BotList.rowStatus(bot) == .idle, let prefix = bot.previewPrefix?.trimmingCharacters(in: .whitespaces), !prefix.isEmpty,
                bot.preview?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false, !line.text.hasPrefix(prefix) {
                 return (prefix + " " + line.text, line.tone)
             }
             return line
-        case .room(let room):
+        }
+        if let room = item.room {
             let line = room.line.trimmingCharacters(in: .whitespacesAndNewlines)
             return (line.isEmpty ? "No messages yet" : line, .secondary)
         }
+        return ("", .secondary)
     }
     /// [rail-peek] When the line was said ("11:42 AM", "Yesterday"), as the Bots row's time; none while it works or waits.
     var peekTime: String {
-        switch item {
-        case .bot(let bot): BotList.rowStatus(bot) == .idle ? ListTime.string(bot.lastActive) : ""
-        case .room(let room): room.running ? "" : ListTime.string(room.time)
-        }
+        if let bot = item.bot { return BotList.rowStatus(bot) == .idle ? ListTime.string(bot.lastActive) : "" }
+        if let room = item.room { return room.running ? "" : ListTime.string(room.time) }
+        return ""
     }
     var peekFace: AnyView {
         let size = MacRailPeek.faceSize
-        switch item {
-        case .bot(let bot): return AnyView(BotAvatar(bot: bot, size: size, tile: true, faceArc: false, presence: true))
-        case .room(let room): return AnyView(GroupAvatar(image: room.image, faces: room.faces, size: size))
+        if let bot = item.bot {
+            return AnyView(BotAvatar(bot: bot, size: size, accountId: item.accountId, tile: true, faceArc: false, presence: true))
         }
+        if let room = item.room {
+            return AnyView(GroupAvatar(image: room.image, faces: room.faces, size: size))
+        }
+        return AnyView(EmptyView())
     }
 
     override func willMove(toWindow newWindow: UIWindow?) {
@@ -510,7 +568,7 @@ final class MacRailHead: UIControl {
             // [bot-colour] A bot's row is chosen in the colour its chat paints your messages with (owner 2026-11-11:
             // the chosen row follows the colour): the trait `MacSelection.accent` resolves with.
             var colour: MessageColour?
-            if case .bot(let bot) = item { colour = BotChatColour.colour(profile: bot.id, head: bot.head) }
+            if let bot = item.bot { colour = BotChatColour.colour(profile: bot.id, head: bot.head) }
             _ = ChatColourTrait.set(colour, on: &traitOverrides)
             // The places' own mark (`MacSelection`): one kind of selection down the whole sidebar.
             backgroundColor = MacSelection.fill(selected: isMarked, pressed: isHighlighted, in: .sidebar) ?? (hovered ? MacSidebar.rowHover : .clear)
@@ -531,16 +589,14 @@ final class MacRailHead: UIControl {
     /// An unread chat's name is bold in the open sidebar, as Slack's and Mail's are. A bot's by the list's own rule
     /// (`BotList.showsUnread`): not while it works, when what moved its chat is the turn's own steps, not a reply.
     private var unread: Bool {
-        switch item {
-        case .bot(let bot): BotList.showsUnread(bot)
-        case .room(let room): room.unread
-        }
+        if let bot = item.bot { return BotList.showsUnread(bot) }
+        if let room = item.room { return room.unread }
+        return false
     }
 
     /// The bot waits for the person (an approval, a question): its line says so, in the attention colour.
     private var waits: Bool {
-        if case .bot(let bot) = item { return bot.needsInput != nil }
-        return false
+        item.bot?.needsInput != nil
     }
 }
 
@@ -703,6 +759,7 @@ final class MacSidebarHeading: UIControl {
         case .groups: "groups"
         case .groupSection(let id): "group-section:" + id
         case .everything: "everything"
+        case .gateway(let id): "gateway:" + id
         }
     }
 
@@ -711,13 +768,21 @@ final class MacSidebarHeading: UIControl {
     let key: String
     /// [mac] A user section's id: its heading has the list's section menu (Rename…, Move Up, Move Down, Delete Section).
     var sectionId: String?
+    /// [all-gateways] Gateway account id when this heading represents a collapsible gateway group.
+    var gatewayAccountId: String?
     private let label = UILabel()
     private let chevron = UIImageView()
+    private let statusDot = UIView()
+    private let statusWord = UILabel()
+    private var labelLeading: NSLayoutConstraint?
     private var addButton: UIButton?
     private var labelToChevron: NSLayoutConstraint?
     private var labelToAdd: NSLayoutConstraint?
     private var hovered = false
-    var isFolded: Bool { Self.folded.contains(key) }
+    var isFolded: Bool {
+        if let gatewayAccountId { return GatewayGroupPrefs.isCollapsed(gatewayAccountId) }
+        return Self.folded.contains(key)
+    }
 
     /// `below`: room added under the words (Tools' heading over the shorter place rows, `MacSidebar.addTools`).
     init(title: String, key: String, below: CGFloat = 0, toggled: @escaping () -> Void) {
@@ -733,17 +798,30 @@ final class MacSidebarHeading: UIControl {
         label.translatesAutoresizingMaskIntoConstraints = false
         chevron.translatesAutoresizingMaskIntoConstraints = false
         chevron.contentMode = .center
-        for view in [label, chevron] { view.isUserInteractionEnabled = false; addSubview(view) }
-        let toChevron = label.trailingAnchor.constraint(lessThanOrEqualTo: chevron.leadingAnchor, constant: -dp(6))
+        statusDot.translatesAutoresizingMaskIntoConstraints = false
+        statusDot.isUserInteractionEnabled = false
+        statusDot.layer.cornerRadius = 3.5
+        statusDot.isHidden = true
+        statusWord.translatesAutoresizingMaskIntoConstraints = false
+        statusWord.isUserInteractionEnabled = false
+        statusWord.isHidden = true
+        statusWord.setContentCompressionResistancePriority(.required, for: .horizontal)
+        for view in [statusDot, label, statusWord, chevron] { view.isUserInteractionEnabled = false; addSubview(view) }
+        let leading = label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: MacSidebar.contentLeading)
+        labelLeading = leading
+        let toChevron = label.trailingAnchor.constraint(lessThanOrEqualTo: statusWord.leadingAnchor, constant: -dp(6))
         labelToChevron = toChevron
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: MacSidebar.headingHeight + below),
-            // [sidebar-feel] On the faces' left edge: at 10 the name started 2 px in from the faces under it.
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: MacSidebar.contentLeading),
-            // 3 under it where it was 5: the name sat exactly midway between the group above and its own (9 px
-            // each way); it now leans to its own.
+            statusDot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: MacSidebar.contentLeading),
+            statusDot.centerYAnchor.constraint(equalTo: label.centerYAnchor),
+            statusDot.widthAnchor.constraint(equalToConstant: 7),
+            statusDot.heightAnchor.constraint(equalToConstant: 7),
+            leading,
             label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3 - below),
             toChevron,
+            statusWord.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -dp(4)),
+            statusWord.centerYAnchor.constraint(equalTo: label.centerYAnchor),
             chevron.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -MacSidebar.edgeInset),
             chevron.centerYAnchor.constraint(equalTo: label.centerYAnchor),
         ])
@@ -753,6 +831,11 @@ final class MacSidebarHeading: UIControl {
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover(_:))))
         addAction(UIAction { [weak self] _ in
             guard let self else { return }
+            if let gatewayAccountId = self.gatewayAccountId {
+                GatewayGroupPrefs.toggleCollapsed(gatewayAccountId)
+                toggled()
+                return
+            }
             var set = Self.folded
             if set.contains(self.key) { set.remove(self.key) } else { set.insert(self.key) }
             Self.folded = set
@@ -760,6 +843,38 @@ final class MacSidebarHeading: UIControl {
             toggled()
         }, for: .touchUpInside)
         recolor()
+    }
+
+    /// [all-gateways] Configures the 3-tone live status dot and optional trailing status/count word on a gateway header.
+    func setGatewayIndicator(tone: GatewayConnectionTone?, status: String?, count: Int?) {
+        guard let tone else {
+            statusDot.isHidden = true
+            statusWord.isHidden = true
+            labelLeading?.constant = MacSidebar.contentLeading
+            return
+        }
+        statusDot.isHidden = false
+        statusDot.backgroundColor = switch tone {
+        case .online: .systemGreen
+        case .pending: .systemOrange
+        case .offline: .systemGray2
+        }
+        labelLeading?.constant = MacSidebar.contentLeading + dp(12)
+        let note: String? = if let status, !status.isEmpty {
+            status
+        } else if isFolded, let count, count > 0 {
+            "\(count)"
+        } else {
+            nil
+        }
+        if let note {
+            statusWord.text = note
+            statusWord.font = MacSidebar.font(MacSidebar.scheme.heading)
+            statusWord.textColor = tone == .pending ? HQPalette.orange : MacSidebar.quietInk
+            statusWord.isHidden = false
+        } else {
+            statusWord.isHidden = true
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }

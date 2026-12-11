@@ -10,6 +10,9 @@ extension Notification.Name {
     /// Posted on the main thread after a gateway switch (or Add Gateway…) made the new account current and the tabs were
     /// rebuilt. `object` is the new `GatewayAccount`.
     static let hqGatewayDidSwitch = Notification.Name("hq.gatewayDidSwitch")
+    /// [all-gateways] Posted after focusing another pooled gateway without tearing down the unified Bots list.
+    /// `object` is the newly focused `GatewayAccount`.
+    static let hqGatewayDidFocus = Notification.Name("hq.gatewayDidFocus")
 }
 
 extension MainTabController {
@@ -33,6 +36,19 @@ extension MainTabController {
         connectionDidChange()
         updateBadges()
         NotificationCenter.default.post(name: .hqGatewayDidSwitch, object: services.account)
+    }
+
+    /// [all-gateways] Refreshes connection state, Sessions, and badges after promoting a pooled gateway without
+    /// rebuilding the unified Bots list. Non-Bots tabs listening to `.hqGatewayDidFocus` refresh for the focused gateway.
+    func gatewayDidFocus() {
+        refreshToolTabsForFocusedGateway()
+        sessionsViewController.setNeedsReload(animated: false)
+        connectionDidChange()
+        updateBadges()
+        #if targetEnvironment(macCatalyst)
+        if let split, split.isViewLoaded { split.macWorkspaceBar.sync() }
+        #endif
+        NotificationCenter.default.post(name: .hqGatewayDidFocus, object: services.account)
     }
 
     /// The chat on top of the selected tab, if one is open.

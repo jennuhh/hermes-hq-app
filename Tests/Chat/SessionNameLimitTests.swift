@@ -191,7 +191,7 @@ import Testing
     }
 
     /// A chat opened with a voice memo: named from the memo's words, never its `MEDIA:"<path>"` line (owner
-    /// 2026-11-18: memo-first chats were named `MEDIA:"/Users/studi…`).
+    /// 2026-11-18: memo-first chats were named `MEDIA:"/Users/me/…`).
     @Test func aVoiceMemoChatIsNamedFromItsTranscript() async {
         let f = MenusFixtureChat()
         let said = "Sessions also aren't getting names when you send a voice memo as the first message"

@@ -379,7 +379,7 @@ import Testing
         #expect(!NousGatewayProtocol.offersNous(status: ["auth_providers": ["basic"], "auth_flows": ["native_pkce"]]))
     }
 
-    /// [own-login] A gateway whose browser login is its own (self-hosted OIDC), not Nous (tester Papy 2026-11-12).
+    /// [own-login] A gateway whose browser login is its own (self-hosted OIDC), not Nous (tester 2026-11-12).
     @Test func ownLoginProvider() throws {
         let status: JSONValue = ["auth_providers": ["self-hosted"], "auth_flows": ["cookie", "native_pkce"]]
         #expect(!NousGatewayProtocol.offersNous(status: status) && NousGatewayProtocol.offersBrowserSignIn(status: status))

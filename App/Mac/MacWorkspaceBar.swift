@@ -9,13 +9,14 @@ final class MacWorkspaceBar: UIView {
 
     enum Destination: Hashable {
         case place(tag: Int)
-        case bot(id: String)
-        case session(profile: String, id: String)
+        case bot(id: String, accountId: String? = nil)
+        case session(profile: String, id: String, accountId: String? = nil)
     }
 
     struct TabItem: Equatable {
         var id: String
         var title: String
+        var gatewayTag: String? = nil
         var iconName: String?
         var customIcon: UIImage?
         var destination: Destination
@@ -23,8 +24,11 @@ final class MacWorkspaceBar: UIView {
         var isUnread: Bool = false
         var closable: Bool = true
         var isActive: Bool = false
-        var isPreview: Bool = false
-        var isPinned: Bool = false
+
+        var toolTipText: String {
+            guard let gatewayTag, !gatewayTag.isEmpty, !title.contains(gatewayTag) else { return title }
+            return "\(title) · \(gatewayTag)"
+        }
     }
 
     private weak var split: RootSplitController?
@@ -48,26 +52,15 @@ final class MacWorkspaceBar: UIView {
     /// Holds `scroll` and carries the edge fade: a mask on the scroll view itself would move with its content.
     private let scrollHost = UIView()
     private let scrollFade = CAGradientLayer()
-    private var lastScrollFadeState: (bounds: CGRect, left: Bool, right: Bool)?
+    private var lastScrollFadeState: (bounds: CGRect, right: Bool)?
     private var lastActiveTabId: String?
     private let strip = UIStackView()
     private var tabViews: [WorkspaceTabButton] = []
     /// The row's tabs as drawn, left to right (the place's own tab first while it shows): what the keys walk.
     private var shownItems: [TabItem] = []
 
-    // Snug + button and All-Tabs overflow menu right after the last tab
+    // Trailing + button
     private let addButton = BarIconButton(symbol: "plus", weight: .medium, label: "New Chat", tip: KeyCommands.tooltip("New Chat", for: KeyCommands.newChat))
-    private let overflowButton = UIButton(type: .system).hqPad()
-    private var lastOverflowHiddenCount: Int = -1
-    private var tabSeparators: [(view: UIView, leftIndex: Int, rightIndex: Int)] = []
-    private var groupDividerView: UIView?
-    private var previewTabId: String?
-
-    /// Calm working-set cap for unpinned kept tabs (pinned, active, working, unread, and the 1 Preview slot are never auto-evicted).
-    private static let maxUnpinnedTabs = 6
-    private var pinnedTabIds: Set<String> = []
-    private var tabUseOrder: [String: Int] = [:]
-    private var useClock: Int = 0
 
     // History state
     private var history: [Destination] = []
@@ -82,6 +75,8 @@ final class MacWorkspaceBar: UIView {
     private var closingTabId: String?
 
     private var themeToken: NSObjectProtocol?
+    private var allGatewaysToken: NSObjectProtocol?
+    private var poolToken: UUID?
 
     // Drag-to-reorder state
     private struct DragState {
@@ -134,33 +129,24 @@ final class MacWorkspaceBar: UIView {
 
         strip.axis = .horizontal
         strip.alignment = .center
-        strip.spacing = dp(2)
+        // [mac-polish-1209] dp(24), was dp(4): the chips' pads are equal now (12 each side, was 12 / 30 with room kept
+        // for a hidden ✕), so the gap between chips takes the room the trailing pad gave up. From one name's end to the
+        // next tab's mark is 48 design points (46 in 1547, the next step on the scale): the quiet chips' room to breathe.
+        strip.spacing = dp(24)
         strip.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(strip)
 
         NSLayoutConstraint.activate([
             strip.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
-            strip.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -dp(2)),
+            strip.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
             strip.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
             strip.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
             strip.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
         ])
 
-        for view in [searchButton, backButton, forwardButton, listToggleButton, scrollHost, addButton, overflowButton] as [UIView] {
+        for view in [searchButton, backButton, forwardButton, listToggleButton, scrollHost, addButton] as [UIView] {
             addSubview(view)
         }
-        var overCfg = UIButton.Configuration.plain()
-        overCfg.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: dp(11.5), weight: .semibold))
-        overCfg.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: dp(4), bottom: dp(4), trailing: dp(4))
-        overflowButton.configuration = overCfg
-        overflowButton.showsMenuAsPrimaryAction = true
-        overflowButton.accessibilityLabel = "All Tabs"
-        overflowButton.toolTip = "All open tabs"
-        overflowButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
-            done(self?.buildOverflowMenuElements() ?? [])
-        }])
-        MacTitleBarClick.markInteractive(overflowButton)
-
         searchButton.accessibilityIdentifier = "mac-sidebar.search"   // the same button, wherever it stands
         searchButton.addAction(UIAction { _ in
             UIApplication.shared.sendAction(KeyCommands.openQuickly, to: UIApplication.shared.delegate, from: nil, for: nil)
@@ -193,6 +179,14 @@ final class MacWorkspaceBar: UIView {
         themeToken = NotificationCenter.default.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.recolor() }
         }
+        allGatewaysToken = NotificationCenter.default.addObserver(forName: AllGatewaysMode.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reloadForModeChange() }
+        }
+        if let appModel = tabs.services as? AppModel {
+            poolToken = appModel.gatewayPool.observe { [weak self] in
+                self?.sync()
+            }
+        }
 
         // [mac-crisp] Buttons and tabs follow the window buttons' middle once the NSWindow is found.
         NotificationCenter.default.addObserver(self, selector: #selector(chromeWindowAttached), name: MacGlassShell.didAttachWindow, object: nil)
@@ -209,182 +203,10 @@ final class MacWorkspaceBar: UIView {
         autoScrollLink?.invalidate()
         autoScrollLink = nil
         if let themeToken { NotificationCenter.default.removeObserver(themeToken) }
-    }
-
-    /// Promotes the active italic Preview tab to a permanent kept tab (called on message send, double-click, drag, or Keep Tab).
-    func promoteActivePreviewTab() {
-        guard let dest = currentDestination(), let id = tabId(for: dest), previewTabId == id else { return }
-        promotePreviewTab(id: id)
-    }
-
-    private func promotePreviewTab(id: String) {
-        guard previewTabId == id else { return }
-        previewTabId = nil
-        touchTab(id)
-        if let tabs { _ = pruneIdleTabsIfNeeded(lookup: buildTabLookup(tabs: tabs)) }
-        persistTabs()
-        rebuildTabStrip()
-        recolor()
-    }
-
-    private func pinnedStorageKey(for gatewayId: String?) -> String {
-        let suffix = (gatewayId?.isEmpty == false) ? gatewayId! : "default"
-        return "HQMacWorkspacePinnedTabs.\(suffix)"
-    }
-
-    private func loadPinnedTabs() {
-        guard !isDemoMode else {
-            pinnedTabIds = []
-            return
+        if let allGatewaysToken { NotificationCenter.default.removeObserver(allGatewaysToken) }
+        if let poolToken, let appModel = tabs?.services as? AppModel {
+            appModel.gatewayPool.stopObserving(poolToken)
         }
-        let saved = UserDefaults.standard.stringArray(forKey: pinnedStorageKey(for: currentGatewayId)) ?? []
-        let validIds = Set(tabList.tabs.map(\.tabId))
-        pinnedTabIds = Set(saved).intersection(validIds)
-    }
-
-    private func persistPinnedTabs() {
-        guard !isDemoMode else { return }
-        UserDefaults.standard.set(Array(pinnedTabIds).sorted(), forKey: pinnedStorageKey(for: currentGatewayId))
-    }
-
-    private func togglePin(tabId id: String) {
-        if pinnedTabIds.contains(id) {
-            pinnedTabIds.remove(id)
-        } else {
-            pinnedTabIds.insert(id)
-            if previewTabId == id { previewTabId = nil }
-        }
-        touchTab(id)
-        persistPinnedTabs()
-        rebuildTabStrip()
-        recolor()
-    }
-
-    private func touchTab(_ id: String) {
-        useClock += 1
-        tabUseOrder[id] = useClock
-    }
-
-    /// Keeps the bar a calm working set of at most `maxUnpinnedTabs` unpinned tabs (including the 1 italic Preview
-    /// slot). Active, preview, pinned, and currently working tabs are never auto-evicted; read idle tabs are evicted
-    /// before unread idle tabs (oldest-used first).
-    @discardableResult
-    private func pruneIdleTabsIfNeeded(lookup: TabLookup) -> Bool {
-        let activeId = currentDestination().flatMap(tabId(for:))
-        let unpinned = tabList.tabs.filter { !pinnedTabIds.contains($0.tabId) }
-        guard unpinned.count > Self.maxUnpinnedTabs else { return false }
-
-        let excess = unpinned.count - Self.maxUnpinnedTabs
-        let evictable = unpinned.filter { rec in
-            if rec.tabId == activeId || rec.tabId == previewTabId { return false }
-            switch rec.kind {
-            case .session:
-                if let s = lookup.sessionsById[rec.id], s.isRunning || s.status == .working { return false }
-            case .bot:
-                if let b = lookup.botsById[rec.id], b.isWorking { return false }
-            }
-            return true
-        }
-        guard !evictable.isEmpty else { return false }
-        let isUnread: (WorkspaceTabRecord) -> Bool = { rec in
-            switch rec.kind {
-            case .session: return lookup.sessionsById[rec.id]?.unread == true
-            case .bot: return lookup.botsById[rec.id]?.unread == true
-            }
-        }
-        let orderedForEviction = evictable.sorted { a, b in
-            let au = isUnread(a), bu = isUnread(b)
-            if au != bu { return !au } // evict read idle tabs before unread idle tabs
-            return (tabUseOrder[a.tabId] ?? 0) < (tabUseOrder[b.tabId] ?? 0)
-        }
-        var changed = false
-        for rec in orderedForEviction.prefix(excess) {
-            let res = tabList.close(tabId: rec.tabId, activeTabId: nil)
-            if res.removed {
-                tabUseOrder.removeValue(forKey: rec.tabId)
-                changed = true
-            }
-        }
-        return changed
-    }
-
-    private func closeInactiveTabs() {
-        cancelDragIfNeeded()
-        guard let tabs else { return }
-        let lookup = buildTabLookup(tabs: tabs)
-        let activeId = currentDestination().flatMap(tabId(for:))
-        var changed = false
-        for rec in tabList.tabs {
-            if rec.tabId == activeId || pinnedTabIds.contains(rec.tabId) { continue }
-            let busy: Bool = {
-                switch rec.kind {
-                case .session:
-                    guard let s = lookup.sessionsById[rec.id] else { return false }
-                    return s.isRunning || s.status == .working
-                case .bot:
-                    return lookup.botsById[rec.id]?.isWorking == true
-                }
-            }()
-            if busy { continue }
-            if tabList.close(tabId: rec.tabId, activeTabId: nil).removed {
-                if previewTabId == rec.tabId { previewTabId = nil }
-                tabUseOrder.removeValue(forKey: rec.tabId)
-                changed = true
-            }
-        }
-        guard changed else { return }
-        persistTabs()
-        rebuildTabStrip()
-        recolor()
-    }
-
-    private func buildOverflowMenuElements() -> [UIMenuElement] {
-        guard let tabs else { return [] }
-        let current = currentDestination()
-        let bots = tabList.tabs.filter { $0.kind == .bot }
-        let sessions = tabList.tabs.filter { $0.kind == .session }
-        var sections: [UIMenuElement] = []
-        if !bots.isEmpty {
-            let items = bots.map { rec -> UIAction in
-                let dest = destination(for: rec)
-                let bot = tabs.services.bots.first { $0.id == rec.id }
-                let isPrev = rec.tabId == previewTabId
-                let isPinned = pinnedTabIds.contains(rec.tabId)
-                let title = (bot?.name ?? rec.title) + (isPrev ? " (Preview)" : "")
-                let sym = (bot?.isWorking == true) ? "circle.dotted" : (isPinned ? "pin.fill" : (bot?.unread == true ? "circle.fill" : "cpu"))
-                return UIAction(title: title, image: UIImage(systemName: sym), state: current == dest ? .on : .off) { [weak self] _ in
-                    self?.activate(dest)
-                }
-            }
-            sections.append(UIMenu(title: "Bots", options: .displayInline, children: items))
-        }
-        if !sessions.isEmpty {
-            let items = sessions.map { rec -> UIAction in
-                let dest = destination(for: rec)
-                let s = tabs.services.sessions.first { $0.id == rec.id }
-                let isPrev = rec.tabId == previewTabId
-                let isPinned = pinnedTabIds.contains(rec.tabId)
-                let title = (s.map(SessionRowView.title) ?? rec.title) + (isPrev ? " (Preview)" : "")
-                let sym = (s?.isRunning == true || s?.status == .working) ? "circle.dotted" : (isPinned ? "pin.fill" : (s?.unread == true ? "circle.fill" : "bubble.left"))
-                return UIAction(title: title, image: UIImage(systemName: sym), state: current == dest ? .on : .off) { [weak self] _ in
-                    self?.activate(dest)
-                }
-            }
-            sections.append(UIMenu(title: "Open Sessions", options: .displayInline, children: items))
-        }
-        if !tabList.tabs.isEmpty {
-            var actions: [UIAction] = []
-            if tabList.tabs.count > 1 {
-                actions.append(UIAction(title: "Close Inactive Tabs", image: UIImage(systemName: "sparkles")) { [weak self] _ in
-                    self?.closeInactiveTabs()
-                })
-            }
-            actions.append(UIAction(title: "Close All Tabs", image: UIImage(systemName: "xmark.circle"), attributes: .destructive) { [weak self] _ in
-                self?.closeAllTabs()
-            })
-            sections.append(UIMenu(title: "", options: .displayInline, children: actions))
-        }
-        return sections
     }
 
     override func willMove(toWindow newWindow: UIWindow?) {
@@ -428,189 +250,184 @@ final class MacWorkspaceBar: UIView {
         }
 
         let trailingPad: CGFloat = MacSpacing.md
-        let buttonTop = (midY - btnSize / 2).rounded()
+        let addFrame = CGRect(x: bounds.width - trailingPad - btnSize, y: (midY - btnSize / 2).rounded(), width: btnSize, height: btnSize)
+        addButton.frame = addFrame
 
         var stripHeight = min(h - dp(4), max(dp(36), (34 * chrome).rounded() + dp(4)))
-        let pixelPair = 2 / MacIdiom.backing
+        // [mac-polish-1209] The strip shares the buttons' middle exactly: its height differs from theirs by an even
+        // number of screen pixels (29 against 26 left the tabs' glyphs half a pixel to two pixels under the arrows' at 1x),
+        // and it stands centred on the buttons' own rounded box rather than rounding its own.
+        // [mac-polish-1209] The screen's pixels (`MacIdiom.backing`), not UIKit's displayScale, which says 2 at 1x too.
+        let pixelPair = 2 / MacIdiom.backing   // two screen pixels: half of it is one pixel
         stripHeight = btnSize + ((stripHeight - btnSize) / pixelPair).rounded(.down) * pixelPair
-
-        let rightLimit = bounds.width - trailingPad
-        let hasTabs = !shownItems.isEmpty
-        overflowButton.isHidden = !hasTabs
-
-        // Reserve room for the snug + button and All-Tabs overflow button.
-        let baseOverflowW: CGFloat = hasTabs ? max(dp(26), overflowButton.intrinsicContentSize.width) : 0
-        let actionsW = btnSize + (hasTabs ? baseOverflowW + dp(2) : 0) + dp(8)
-        let maxScrollW = max(0, rightLimit - x - actionsW)
-
-        // Adaptive tab compression: short bot names stay compact (>= 84 pt) while long titles never squish below 120 pt.
-        if !tabViews.isEmpty, maxScrollW > 0 {
-            let defaultMax = (158 * chrome).rounded()
-            let minReadableMax = (120 * chrome).rounded()
-            let sepOverhead = CGFloat(tabSeparators.count) * (HQShape.pixel(traitCollection.displayScale) + dp(4))
-                + (groupDividerView != nil ? dp(14) + dp(4) : 0)
-            let budget = max(0, maxScrollW - sepOverhead - dp(4))
-            let adaptiveMax = min(defaultMax, max(minReadableMax, floor(budget / CGFloat(tabViews.count))))
-            for btn in tabViews { btn.setMaxWidth(adaptiveMax) }
-        }
-
-        let naturalW = strip.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
-        let scrollW = hasTabs ? min(maxScrollW, naturalW > 0 ? naturalW + dp(4) : maxScrollW) : 0
-        scrollHost.frame = CGRect(x: x, y: buttonTop + (btnSize - stripHeight) / 2, width: scrollW, height: stripHeight)
+        let buttonTop = (midY - btnSize / 2).rounded()
+        let scrollWidth = max(0, addFrame.minX - MacSpacing.md - x)
+        scrollHost.frame = CGRect(x: x, y: buttonTop + (btnSize - stripHeight) / 2, width: scrollWidth, height: stripHeight)
         scroll.frame = scrollHost.bounds
-        scroll.contentInset = .zero
-        scroll.layoutIfNeeded()
-        strip.layoutIfNeeded()
-
-        updateOverflowBadge(triggerLayout: false)
-        let overflowW = hasTabs ? max(dp(26), overflowButton.intrinsicContentSize.width.rounded(.up)) : 0
-        let finalActionsW = btnSize + (hasTabs ? overflowW + dp(2) : 0) + dp(6)
-        let maxAllowedScrollW = max(0, rightLimit - x - finalActionsW)
-        if scrollHost.frame.width > maxAllowedScrollW {
-            scrollHost.frame.size.width = maxAllowedScrollW
-            scroll.frame = scrollHost.bounds
-            scroll.layoutIfNeeded()
+        scroll.layoutIfNeeded()   // the strip's width (the content size) before the fade reads it
+        updateTabStopInset()
+        // [mac-polish-1209] The first layout (and a rebuilt strip) rests on a whole tab too, unless a scroll is
+        // under way: it is snapped when it ends.
+        if snapWork == nil, !isSnapScrolling, !scroll.isTracking, !scroll.isDragging, !scroll.isDecelerating {
+            snapToWholeTab(animated: false)
         }
-
-        // Clamp contentOffset cleanly within [0, plainMax] so closing tabs or widening the window never leaves dead air,
-        // while always allowing full scrolling all the way to the rightmost tab.
-        if dragState == nil && !settlingDrag {
-            let plainMax = max(0, scroll.contentSize.width - scroll.bounds.width)
-            if scroll.contentOffset.x > plainMax {
-                scroll.contentOffset.x = plainMax
-            } else if scroll.contentOffset.x < 0 {
-                scroll.contentOffset.x = 0
-            }
-        }
-
-        let addX = hasTabs ? min(rightLimit - finalActionsW + dp(4), scrollHost.frame.maxX + dp(6)) : x
-        addButton.frame = CGRect(x: addX, y: buttonTop, width: btnSize, height: btnSize)
-        overflowButton.frame = hasTabs
-            ? CGRect(x: addButton.frame.maxX + dp(2), y: (midY - dp(13)).rounded(), width: overflowW, height: dp(26))
-            : .zero
-
         updateScrollFade()
     }
 
-    // MARK: - Smooth Scrolling & Overflow Visibility
+    // MARK: [mac-polish-1209] Whole tabs at the strip's leading edge
 
-    /// Updates the `⌄` button to show `+N` whenever tabs extend beyond the visible strip width.
-    private func updateOverflowBadge(triggerLayout: Bool = true) {
-        guard !tabViews.isEmpty, scroll.bounds.width > 0 else {
-            if lastOverflowHiddenCount != 0 {
-                lastOverflowHiddenCount = 0
-                applyOverflowButtonStyle(hiddenCount: 0)
-                if triggerLayout { setNeedsLayout() }
-            }
-            return
-        }
-        let overflowing = scroll.contentSize.width - scroll.bounds.width > 2
-        let hiddenCount: Int
-        if overflowing {
-            let visibleMin = scroll.contentOffset.x + dp(4)
-            let visibleMax = scroll.contentOffset.x + scroll.bounds.width - dp(4)
-            hiddenCount = tabViews.reduce(into: 0) { count, tab in
-                let f = contentFrame(of: tab)
-                if f.minX < visibleMin - dp(12) || f.maxX > visibleMax + dp(12) {
-                    count += 1
-                }
-            }
-        } else {
-            hiddenCount = 0
-        }
-        if hiddenCount != lastOverflowHiddenCount {
-            lastOverflowHiddenCount = hiddenCount
-            applyOverflowButtonStyle(hiddenCount: hiddenCount)
-            if triggerLayout { setNeedsLayout() }
-        }
+    // The strip's leading fade went on 2026-12-08, but its offset was never snapped, so a tab scrolled half out of
+    // view stood cut mid-word beside the forward arrow ("eek"), in every window. The strip now always rests with a
+    // whole tab at its leading edge: after a scroll the app makes, when a drag or a fling ends, after a mouse wheel
+    // stops, and at layout. Its trailing end may run under the fade, as before.
+
+    /// A scroll the strip started itself (`setContentOffset(_:animated: true)`); nothing snaps until it lands.
+    private var isSnapScrolling = false
+    /// A snap waiting for a mouse wheel's (or another non-drag) scroll to stop.
+    private var snapWork: DispatchWorkItem?
+
+    private func onPixel(_ value: CGFloat) -> CGFloat {
+        let scale = MacIdiom.backing   // [mac-polish-1209] the screen's pixels, not UIKit's displayScale (2 at 1x too)
+        return (value * scale).rounded() / scale
     }
 
-    private func applyOverflowButtonStyle(hiddenCount: Int) {
-        let dark = traitCollection.userInterfaceStyle == .dark
-        let fg = HQPalette.label.withAlphaComponent(dark ? 0.68 : 0.58)
-        var cfg = overflowButton.configuration ?? .plain()
-        cfg.baseForegroundColor = fg
-        cfg.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: dp(10.5), weight: .semibold))
-        cfg.imagePlacement = .trailing
-        cfg.imagePadding = hiddenCount > 0 ? dp(3) : 0
-        cfg.contentInsets = NSDirectionalEdgeInsets(top: dp(4), leading: hiddenCount > 0 ? dp(6) : dp(4), bottom: dp(4), trailing: hiddenCount > 0 ? dp(6) : dp(4))
-        if hiddenCount > 0 {
-            var title = AttributedString("+\(hiddenCount)")
-            title.font = MacSidebar.font(13, weight: .medium)
-            cfg.attributedTitle = title
-            overflowButton.accessibilityLabel = "All Tabs, \(hiddenCount) more"
-        } else {
-            cfg.attributedTitle = nil
-            overflowButton.accessibilityLabel = "All Tabs"
+    /// Where a tab starts, in the strip's content: the offsets the strip may rest on, first to last.
+    private func tabStarts() -> [CGFloat] {
+        var starts: [CGFloat] = [0]
+        for view in tabViews where view.superview === strip && !view.isHidden {
+            let start = onPixel(strip.frame.minX + view.center.x - view.bounds.width / 2)
+            if start > 0.5 { starts.append(start) }
         }
-        overflowButton.configuration = cfg
+        return starts.sorted()
     }
 
+    /// [mac-polish-1209] A tab's frame in the strip's content.
     private func contentFrame(of tab: UIView) -> CGRect {
         tab.convert(tab.bounds, to: strip).offsetBy(dx: strip.frame.minX, dy: 0)
     }
 
-    /// Scrolls the minimum amount needed so `tab` sits completely inside the visible strip, clamped cleanly to
-    /// `[0, maxOffset]` so the rightmost tab is always 100% reachable.
-    private func revealTab(_ tab: UIView, animated: Bool) {
-        guard scroll.bounds.width > 0 else { return }
-        strip.layoutIfNeeded()
-        scroll.layoutIfNeeded()
+    private var activeTab: WorkspaceTabButton? {
+        tabViews.first(where: { $0.item.isActive && $0.superview === strip && !$0.isHidden })
+    }
+
+    /// [mac-polish-1209] The whole-tab offset that shows `tab` whole and the most of the strip with it: the smallest
+    /// tab start at which it fits (0 when everything up to it fits), so the strip never hides a tab on the left that
+    /// it has room for. A tab wider than the strip starts at the leading edge.
+    private func bestStop(for tab: UIView, _ starts: [CGFloat]) -> CGFloat {
         let frame = contentFrame(of: tab)
-        let width = scroll.bounds.width
-        let plainMax = max(0, scroll.contentSize.width - width)
-        guard plainMax > 0.5 else {
-            if abs(scroll.contentOffset.x) > 0.25 {
-                scroll.setContentOffset(.zero, animated: false)
-                updateScrollFade()
-                updateOverflowBadge()
-            }
-            return
-        }
-        let pad: CGFloat = dp(4)
-        let current = scroll.contentOffset.x
-        var target = current
-        if frame.minX - pad < current {
-            target = max(0, frame.minX - pad)
-        } else if frame.maxX + pad > current + width {
-            target = min(plainMax, frame.maxX + pad - width)
-        }
-        target = min(plainMax, max(0, target))
-        guard abs(target - current) > 0.5 else { return }
-        let animate = animated && !HQMotion.reduced && window != nil
-        scroll.setContentOffset(CGPoint(x: target, y: scroll.contentOffset.y), animated: animate)
-        if !animate {
-            updateScrollFade()
-            updateOverflowBadge()
+        let needed = frame.maxX - scroll.bounds.width
+        if let fit = starts.first(where: { $0 >= needed - 0.5 && $0 <= frame.minX + 0.5 }) { return fit }
+        return starts.last(where: { $0 <= frame.minX + 0.5 }) ?? 0
+    }
+
+    /// The farthest the strip scrolls. [mac-polish-1209] The last tab start at or before the plain end, so no empty
+    /// room shows after the last tab while one is hidden on the left (it used to run on to the first start past the
+    /// end, leaving up to a tab's width blank). Only when the chosen tab can stand whole no other way (it is the last
+    /// one) does it reach the first start past the end, with that little room after it, as a browser's tab row has.
+    private func lastTabStop(_ starts: [CGFloat]) -> CGFloat {
+        let plainMax = max(0, scroll.contentSize.width - scroll.bounds.width)
+        guard plainMax > 0.5 else { return 0 }
+        let within = starts.last(where: { $0 <= plainMax + 0.5 }) ?? 0
+        if let active = activeTab { return max(within, bestStop(for: active, starts)) }
+        return within
+    }
+
+    /// The room after the content that lets the strip reach `lastTabStop`.
+    private func updateTabStopInset() {
+        let plainMax = max(0, scroll.contentSize.width - scroll.bounds.width)
+        let extra = max(0, lastTabStop(tabStarts()) - plainMax)
+        if abs(scroll.contentInset.right - extra) > 0.25 {
+            scroll.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: extra)
         }
     }
 
-    /// Soft edge fade only on whichever side actually has tabs scrolled off-screen; disappears completely at either end.
+    /// The whole-tab offset nearest `x`.
+    private func nearestTabStop(to x: CGFloat) -> CGFloat {
+        let starts = tabStarts()
+        let last = lastTabStop(starts)
+        let stops = starts.filter { $0 <= last + 0.5 }
+        return stops.min(by: { abs($0 - x) < abs($1 - x) }) ?? 0
+    }
+
+    private func moveStrip(to x: CGFloat, animated: Bool) {
+        guard abs(scroll.contentOffset.x - x) > 0.25 else { return }
+        let animate = animated && !HQMotion.reduced && window != nil
+        if animate { isSnapScrolling = true }
+        scroll.setContentOffset(CGPoint(x: x, y: scroll.contentOffset.y), animated: animate)
+        if !animate {
+            isSnapScrolling = false   // a jump ends any slide still under way
+            updateScrollFade()
+        }
+    }
+
+    /// Rests the strip on the whole tab nearest where it stands now.
+    private func snapToWholeTab(animated: Bool) {
+        snapWork?.cancel()
+        snapWork = nil
+        guard dragState == nil, !settlingDrag, scroll.bounds.width > 0 else { return }
+        var target = nearestTabStop(to: scroll.contentOffset.x)
+        // [mac-polish-1209] A stop that leaves room after the last tab (the strip grew, or a tab closed) gives way to
+        // the chosen tab's best stop: the most shown, nothing hidden on the left that fits.
+        let plainMax = max(0, scroll.contentSize.width - scroll.bounds.width)
+        if target > plainMax + 0.5 || plainMax <= 0.5 {
+            let starts = tabStarts()
+            target = activeTab.map { bestStop(for: $0, starts) } ?? 0
+            if plainMax <= 0.5 { target = 0 }
+        }
+        moveStrip(to: target, animated: animated)
+    }
+
+    /// Shows `tab` whole, with a whole tab at the leading edge. Was `scrollRectToVisible`, which stopped wherever the
+    /// tab's edge (plus a 12 pt margin) fell, often mid-way through its neighbour.
+    private func revealTab(_ tab: UIView, animated: Bool) {
+        guard scroll.bounds.width > 0 else { return }
+        updateTabStopInset()
+        let frame = contentFrame(of: tab)
+        let offset = scroll.contentOffset.x
+        let width = scroll.bounds.width
+        var target = nearestTabStop(to: offset)
+        // [mac-polish-1209] Out of view either way: the stop that shows it whole and the most with it (`bestStop`).
+        if frame.minX < offset + 0.5 || frame.maxX > offset + width - 0.5 {
+            target = bestStop(for: tab, tabStarts())
+        }
+        moveStrip(to: target, animated: animated)
+    }
+
+    /// A scroll that isn't a drag (a mouse wheel's steps) is snapped once it has been still a moment.
+    private func scheduleWholeTabSnap() {
+        snapWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.snapWork = nil
+            guard !self.scroll.isTracking, !self.scroll.isDragging, !self.scroll.isDecelerating else { return }
+            self.snapToWholeTab(animated: true)
+        }
+        snapWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+    }
+
+    /// Tabs that run past the trailing edge fade out there instead of being cut mid-word by the + button.
+    /// [refine 2026-12-08] Only there. The leading edge faded too, so a tab scrolled half out left two ghost letters
+    /// ("ct") beside the forward arrow; the strip ends cleanly at that edge now, as a tab row does.
     private func updateScrollFade() {
         let bounds = scrollHost.bounds
         let width = bounds.width
         guard width > 0 else { return }
-        let hiddenLeft = scroll.contentOffset.x > 1.0
-        let hiddenRight = scroll.contentSize.width - scroll.contentOffset.x - width > 1.0
-        if let last = lastScrollFadeState, last.bounds == bounds, last.left == hiddenLeft, last.right == hiddenRight {
+        let hiddenRight = scroll.contentSize.width - scroll.contentOffset.x - width > 0.5
+        if let last = lastScrollFadeState, last.bounds == bounds, last.right == hiddenRight {
             return
         }
-        lastScrollFadeState = (bounds, hiddenLeft, hiddenRight)
-        guard hiddenLeft || hiddenRight else {
+        lastScrollFadeState = (bounds, hiddenRight)
+        guard hiddenRight else {
             if scrollHost.layer.mask != nil { scrollHost.layer.mask = nil }
             return
         }
-        let fade = min(dp(20), width / 4) / width
+        let fade = min(dp(28), width / 3) / width
         let clear = UIColor.clear.cgColor, solid = UIColor.black.cgColor
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         scrollFade.frame = bounds
-        scrollFade.colors = [
-            hiddenLeft ? clear : solid,
-            solid,
-            solid,
-            hiddenRight ? clear : solid,
-        ]
+        scrollFade.colors = [solid, solid, solid, clear]
         scrollFade.locations = [0, NSNumber(value: Double(fade)), NSNumber(value: Double(1 - fade)), 1]
         if scrollHost.layer.mask !== scrollFade { scrollHost.layer.mask = scrollFade }
         CATransaction.commit()
@@ -627,27 +444,44 @@ final class MacWorkspaceBar: UIView {
     }
 
     private var currentGatewayId: String? { tabs?.services.account?.id }
+    private var appModel: AppModel? { tabs?.services as? AppModel }
+    private var isUnifiedWorkspaceTabs: Bool { appModel?.isAllGatewaysActive == true }
 
-    /// Called when the user switches gateways (`RootSplitController.tabsRebuilt()`).
-    func reloadForGateway() {
+    private func gatewayTitle(for accountId: String?) -> String? {
+        guard let accountId, !accountId.isEmpty, let appModel else { return nil }
+        if let row = appModel.settingsHub.accounts.first(where: { $0.id == accountId }) {
+            return row.title
+        }
+        if let acc = appModel.signIn.store.accounts.first(where: { $0.id == accountId }) {
+            return GatewayNaming.title(url: acc.baseURL, label: acc.label)
+        }
+        return nil
+    }
+
+    /// Called when the user toggles All Gateways Together on or off.
+    private func reloadForModeChange() {
         cancelDragIfNeeded()
-        history.removeAll()
-        historyIndex = -1
         loadedGatewayId = nil
-        seededForDemo = false
         closingTabId = nil
-        previewTabId = nil
-        pinnedTabIds = []
-        tabUseOrder = [:]
         tabList = WorkspaceTabList()
         sync()
     }
 
-    /// Keeps `tabList.tabs` in exact visual group order: Pinned Bots (`.bot`) first, then Sessions (`.session`).
-    @discardableResult
-    private func normalizeTabOrder() -> Bool {
-        let grouped = (tabList.tabs.filter { $0.kind == .bot } + tabList.tabs.filter { $0.kind == .session }).map(\.tabId)
-        return tabList.reorder(tabIds: grouped)
+    /// Called when the user switches gateways (`RootSplitController.tabsRebuilt()`).
+    func reloadForGateway() {
+        cancelDragIfNeeded()
+        closingTabId = nil
+        if isUnifiedWorkspaceTabs {
+            // [all-gateways] Keep the shared cross-gateway tab strip & back/forward history intact.
+            sync()
+            return
+        }
+        history.removeAll()
+        historyIndex = -1
+        loadedGatewayId = nil
+        seededForDemo = false
+        tabList = WorkspaceTabList()
+        sync()
     }
 
     func sync() {
@@ -657,7 +491,6 @@ final class MacWorkspaceBar: UIView {
         seedDemoTabsIfNeeded()
         let lookup = buildTabLookup(tabs: tabs)
         recordCurrentDestinationIfNeeded(lookup: lookup)
-        if pruneIdleTabsIfNeeded(lookup: lookup) { persistTabs() }
         let rebuilt = rebuildTabStrip(lookup: lookup)
         let activeId = shownItems.first(where: \.isActive)?.id
         if activeId != lastActiveTabId {
@@ -671,18 +504,26 @@ final class MacWorkspaceBar: UIView {
     private struct TabLookup {
         let sessionsById: [String: SessionSummary]
         let botsById: [String: Bot]
+        let botsByScopedKey: [ScopedBotKey: Bot]
         let hasBotTabs: Bool
     }
 
     private func buildTabLookup(tabs: MainTabController) -> TabLookup {
         let openTabs = tabList.tabs
-        guard !openTabs.isEmpty else { return TabLookup(sessionsById: [:], botsById: [:], hasBotTabs: false) }
+        guard !openTabs.isEmpty else {
+            return TabLookup(sessionsById: [:], botsById: [:], botsByScopedKey: [:], hasBotTabs: false)
+        }
         var needSessionIds: Set<String> = []
         var needBotIds: Set<String> = []
+        var needSecondaryAccountIds: Set<String> = []
         for t in openTabs {
             switch t.kind {
             case .session: needSessionIds.insert(t.id)
-            case .bot: needBotIds.insert(t.id)
+            case .bot:
+                needBotIds.insert(t.id)
+                if let accountId = t.accountId, accountId != currentGatewayId {
+                    needSecondaryAccountIds.insert(accountId)
+                }
             }
         }
         var sessionsById: [String: SessionSummary] = [:]
@@ -694,34 +535,54 @@ final class MacWorkspaceBar: UIView {
             }
         }
         var botsById: [String: Bot] = [:]
+        var botsByScopedKey: [ScopedBotKey: Bot] = [:]
         if !needBotIds.isEmpty {
             botsById.reserveCapacity(needBotIds.count)
-            for b in tabs.services.bots where needBotIds.contains(b.id) && botsById[b.id] == nil {
-                botsById[b.id] = b
-                if botsById.count == needBotIds.count { break }
+            let primaryId = currentGatewayId
+            for b in tabs.services.bots where needBotIds.contains(b.id) {
+                if botsById[b.id] == nil { botsById[b.id] = b }
+                if let primaryId {
+                    botsByScopedKey[ScopedBotKey(accountId: primaryId, profile: b.id)] = b
+                }
+            }
+            if let appModel, !needSecondaryAccountIds.isEmpty {
+                for accountId in needSecondaryAccountIds {
+                    guard let ctx = appModel.gatewayPool.context(for: accountId) else { continue }
+                    for b in ctx.bots where needBotIds.contains(b.id) {
+                        botsByScopedKey[ScopedBotKey(accountId: accountId, profile: b.id)] = b
+                    }
+                }
             }
         }
-        return TabLookup(sessionsById: sessionsById, botsById: botsById, hasBotTabs: !needBotIds.isEmpty)
+        return TabLookup(sessionsById: sessionsById, botsById: botsById, botsByScopedKey: botsByScopedKey, hasBotTabs: !needBotIds.isEmpty)
     }
 
     private func loadPersistedTabsIfNeeded() {
-        let key = WorkspaceTabList.storageKey(for: currentGatewayId)
+        let unified = isUnifiedWorkspaceTabs
+        let key = unified ? WorkspaceTabList.unifiedStorageKey : WorkspaceTabList.storageKey(for: currentGatewayId)
         guard loadedGatewayId != key else { return }
         loadedGatewayId = key
         if isDemoMode {
             tabList = WorkspaceTabList()
+        } else if unified {
+            var loaded = WorkspaceTabList.loadUnified()
+            if let appModel {
+                let validIds = Set(appModel.signIn.store.accounts.map(\.id))
+                if loaded.prune(keepingAccounts: validIds) { loaded.saveUnified() }
+            }
+            tabList = loaded
         } else {
             tabList = WorkspaceTabList.load(gatewayId: currentGatewayId)
-            _ = normalizeTabOrder()
         }
-        loadPinnedTabs()
-        tabUseOrder = [:]
-        for rec in tabList.tabs { touchTab(rec.tabId) }
     }
 
     private func persistTabs() {
         guard !isDemoMode else { return }
-        tabList.save(gatewayId: currentGatewayId)
+        if isUnifiedWorkspaceTabs {
+            tabList.saveUnified()
+        } else {
+            tabList.save(gatewayId: currentGatewayId)
+        }
     }
 
     private func syncListToggle() {
@@ -754,54 +615,54 @@ final class MacWorkspaceBar: UIView {
             return (a.lastActive ?? .distantPast) > (b.lastActive ?? .distantPast)
         }
         for session in sorted.prefix(4) {
-            let rec = WorkspaceTabRecord(kind: .session, profile: session.profile, id: session.id, title: SessionRowView.title(session))
-            tabList.open(rec)
-            touchTab(rec.tabId)
+            tabList.open(WorkspaceTabRecord(kind: .session, profile: session.profile, id: session.id, title: SessionRowView.title(session)))
         }
-        _ = normalizeTabOrder()
     }
 
     private func destination(for record: WorkspaceTabRecord) -> Destination {
         switch record.kind {
-        case .session: .session(profile: record.profile, id: record.id)
-        case .bot: .bot(id: record.id)
+        case .session: .session(profile: record.profile, id: record.id, accountId: record.accountId)
+        case .bot: .bot(id: record.id, accountId: record.accountId)
         }
     }
 
     private func tabId(for dest: Destination) -> String? {
         switch dest {
-        case .session(let profile, let id): "session:\(profile):\(id)"
-        case .bot(let id): "bot:\(id)"
+        case .session(let profile, let id, let accountId):
+            WorkspaceTabRecord(kind: .session, profile: profile, id: id, title: "", accountId: accountId).tabId
+        case .bot(let id, let accountId):
+            WorkspaceTabRecord(kind: .bot, profile: id, id: id, title: "", accountId: accountId).tabId
         case .place: nil
         }
     }
 
     private func currentDestination() -> Destination? {
         guard let split, let tabs else { return nil }
+        let scopedAccountId = isUnifiedWorkspaceTabs ? currentGatewayId : nil
         if !split.detailIsEmpty, let first = split.detail.viewControllers.first {
             if let chat = first as? ChatViewController {
                 if chat.isUntouchedStartPage { return nil }   // [start-page] no tab until it is a chat (its first message)
                 if let live = chat.session as? LiveChatSession {
-                    if live.menus.isBotChat { return .bot(id: live.profile) }
+                    if live.menus.isBotChat { return .bot(id: live.profile, accountId: scopedAccountId) }
                     if let sid = live.storedSessionId ?? live.resolvedStoredId, !sid.isEmpty {
-                        return .session(profile: live.profile, id: sid)
+                        return .session(profile: live.profile, id: sid, accountId: scopedAccountId)
                     }
-                    return .bot(id: live.profile)
+                    return .bot(id: live.profile, accountId: scopedAccountId)
                 }
                 let title = chat.session.title
                 if let s = tabs.services.sessions.first(where: { SessionRowView.title($0) == title || $0.title == title }) {
-                    return .session(profile: s.profile, id: s.id)
+                    return .session(profile: s.profile, id: s.id, accountId: scopedAccountId)
                 }
                 if let b = tabs.services.bots.first(where: { $0.name == title }) {
-                    return .bot(id: b.id)
+                    return .bot(id: b.id, accountId: scopedAccountId)
                 }
             }
             if let title = first.title, !title.isEmpty {
                 if let s = tabs.services.sessions.first(where: { SessionRowView.title($0) == title || $0.title == title }) {
-                    return .session(profile: s.profile, id: s.id)
+                    return .session(profile: s.profile, id: s.id, accountId: scopedAccountId)
                 }
                 if let b = tabs.services.bots.first(where: { $0.name == title }) {
-                    return .bot(id: b.id)
+                    return .bot(id: b.id, accountId: scopedAccountId)
                 }
             }
         }
@@ -816,53 +677,43 @@ final class MacWorkspaceBar: UIView {
         let lookup = lookup ?? buildTabLookup(tabs: tabs)
         var changed = false
 
-        // Opening any not-yet-open bot or session from the sidebar reuses one italic Preview slot until kept, pinned,
-        // dragged, or sent to — keeping the top bar a calm working set instead of accumulating browsed items.
+        // Ensure an opened bot/session stays in the strip (appended on the right, no eviction cap).
         let currentTabId = tabId(for: dest)
         if currentTabId != closingTabId {
             closingTabId = nil
-            var candidate: WorkspaceTabRecord?
             switch dest {
-            case .session(let profile, let id):
+            case .session(let profile, let id, let accountId):
                 let summary = tabs.services.sessions.first { $0.id == id }
                 let chatTitle = (split?.detail.viewControllers.first as? ChatViewController)?.navigationItem.title
                 let title = summary.map(SessionRowView.title) ?? chatTitle ?? "Chat"
-                candidate = WorkspaceTabRecord(kind: .session, profile: profile, id: id, title: title)
-            case .bot(let id):
+                let record = WorkspaceTabRecord(kind: .session, profile: profile, id: id, title: title, accountId: accountId)
+                if tabList.open(record) { changed = true }
+            case .bot(let id, let accountId):
                 if let bot = tabs.services.bots.first(where: { $0.id == id }) {
-                    candidate = WorkspaceTabRecord(kind: .bot, profile: id, id: id, title: bot.name)
+                    let record = WorkspaceTabRecord(kind: .bot, profile: id, id: id, title: bot.name, accountId: accountId)
+                    if tabList.open(record) { changed = true }
                 }
             case .place:
                 break
             }
-            if let record = candidate {
-                let alreadyOpen = tabList.tabs.contains { $0.tabId == record.tabId }
-                if !alreadyOpen {
-                    if let oldPreview = previewTabId, oldPreview != record.tabId {
-                        _ = tabList.close(tabId: oldPreview, activeTabId: nil)
-                        tabUseOrder.removeValue(forKey: oldPreview)
-                    }
-                    previewTabId = record.tabId
-                    if tabList.open(record) { changed = true }
-                } else {
-                    if tabList.open(record) { changed = true }
-                }
-                touchTab(record.tabId)
-            }
-            if pruneIdleTabsIfNeeded(lookup: lookup) { changed = true }
-            if normalizeTabOrder() { changed = true }
         }
 
         // Refresh titles for already-open tabs when live session/bot names arrive or are renamed.
         let openTabs = tabList.tabs
         if !openTabs.isEmpty {
             for record in openTabs {
+                let isPrimaryRecord = record.accountId == nil || record.accountId == currentGatewayId
                 switch record.kind {
                 case .session:
-                    if let s = lookup.sessionsById[record.id],
+                    if isPrimaryRecord, let s = lookup.sessionsById[record.id],
                        tabList.updateTitle(tabId: record.tabId, title: SessionRowView.title(s)) { changed = true }
                 case .bot:
-                    if let b = lookup.botsById[record.id],
+                    let resolvedBot: Bot? = if let accountId = record.accountId {
+                        lookup.botsByScopedKey[ScopedBotKey(accountId: accountId, profile: record.id)]
+                    } else {
+                        lookup.botsById[record.id]
+                    }
+                    if let b = resolvedBot,
                        tabList.updateTitle(tabId: record.tabId, title: b.name) { changed = true }
                 }
             }
@@ -890,21 +741,34 @@ final class MacWorkspaceBar: UIView {
         let lookup = lookup ?? buildTabLookup(tabs: tabs)
         let inSettings = split?.isShowingMacSettings == true
         let current = inSettings ? nil : currentDestination()
+
+        // Only open chats and sessions appear as tabs on the top bar; the sidebar owns switching sections.
+        let openTabs = tabList.tabs
         let sessionsById = lookup.sessionsById
         let botsById = lookup.botsById
-        let botIcon: UIImage? = TabIcons.bot(pointSize: (13.5 * MacSidebar.chrome).rounded(), line: 0.08)
-
-        // Ordered Global Workspace Bar: Pinned Bots on the left | crisp group divider | Open Sessions + 1 italic Preview slot.
-        let bots = tabList.tabs.filter { $0.kind == .bot }
-        let sessions = tabList.tabs.filter { $0.kind == .session }
-        let openTabs = bots + sessions
-        let groupSplitAfterIndex: Int? = (!bots.isEmpty && !sessions.isEmpty) ? (bots.count - 1) : nil
-
+        let botsByScopedKey = lookup.botsByScopedKey
+        let unified = isUnifiedWorkspaceTabs
         var displayItems: [TabItem] = []
         displayItems.reserveCapacity(openTabs.count)
+        let botIcon: UIImage? = lookup.hasBotTabs ? TabIcons.bot(pointSize: (13.5 * MacSidebar.chrome).rounded(), line: 0.08) : nil
+
+        // Resolve base titles first so we only append a gateway tag when two tabs from different gateways collide.
+        struct ResolvedTab {
+            let record: WorkspaceTabRecord
+            let dest: Destination
+            let baseTitle: String
+            let gatewayTitle: String?
+            let iconName: String?
+            let customIcon: UIImage?
+            let working: Bool
+            let unread: Bool
+        }
+        var resolved: [ResolvedTab] = []
+        resolved.reserveCapacity(openTabs.count)
 
         for record in openTabs {
             let dest = destination(for: record)
+            let isPrimaryRecord = record.accountId == nil || record.accountId == currentGatewayId
             var title = record.title
             var working = false
             var unread = false
@@ -912,14 +776,19 @@ final class MacWorkspaceBar: UIView {
             var customIcon: UIImage?
             switch record.kind {
             case .session:
-                if let s = sessionsById[record.id] ?? tabs.services.sessions.first(where: { $0.id == record.id }) {
+                if isPrimaryRecord, let s = sessionsById[record.id] ?? tabs.services.sessions.first(where: { $0.id == record.id }) {
                     title = SessionRowView.title(s)
                     working = s.isRunning || s.status == .working
                     unread = s.unread
                 }
                 iconName = working ? nil : "bubble.left"
             case .bot:
-                if let b = botsById[record.id] ?? tabs.services.bots.first(where: { $0.id == record.id }) {
+                let bot: Bot? = if let accountId = record.accountId {
+                    botsByScopedKey[ScopedBotKey(accountId: accountId, profile: record.id)]
+                } else {
+                    botsById[record.id] ?? tabs.services.bots.first(where: { $0.id == record.id })
+                }
+                if let b = bot {
                     title = b.name
                     working = b.isWorking
                     unread = b.unread
@@ -927,31 +796,60 @@ final class MacWorkspaceBar: UIView {
                 iconName = nil
                 customIcon = botIcon
             }
-            displayItems.append(TabItem(
-                id: record.tabId,
-                title: title,
+            resolved.append(ResolvedTab(
+                record: record,
+                dest: dest,
+                baseTitle: title,
+                gatewayTitle: unified ? gatewayTitle(for: record.accountId) : nil,
                 iconName: iconName,
                 customIcon: customIcon,
-                destination: dest,
-                isWorking: working,
-                isUnread: unread,
+                working: working,
+                unread: unread
+            ))
+        }
+
+        var collidingTitles: Set<String> = []
+        if unified {
+            var gatewaysByTitle: [String: Set<String>] = [:]
+            for r in resolved {
+                let key = r.baseTitle.lowercased()
+                if let accountId = r.record.accountId {
+                    gatewaysByTitle[key, default: []].insert(accountId)
+                }
+            }
+            collidingTitles = Set(gatewaysByTitle.compactMap { $0.value.count > 1 ? $0.key : nil })
+        }
+
+        for r in resolved {
+            let displayTitle: String
+            if collidingTitles.contains(r.baseTitle.lowercased()), let gw = r.gatewayTitle, !gw.isEmpty {
+                displayTitle = "\(r.baseTitle) · \(gw)"
+            } else {
+                displayTitle = r.baseTitle
+            }
+            displayItems.append(TabItem(
+                id: r.record.tabId,
+                title: displayTitle,
+                gatewayTag: r.gatewayTitle,
+                iconName: r.iconName,
+                customIcon: r.customIcon,
+                destination: r.dest,
+                isWorking: r.working,
+                isUnread: r.unread,
                 closable: true,
-                isActive: current == dest,
-                isPreview: record.tabId == previewTabId,
-                isPinned: pinnedTabIds.contains(record.tabId)
+                isActive: current == r.dest
             ))
         }
 
         if displayItems == shownItems { return false }
 
-        // Fast path: same tab IDs in the same order — update changed buttons in place.
+        // Fast path: same tab IDs in the same order — update changed buttons in place without tearing down the strip.
         if displayItems.count == tabViews.count,
            zip(displayItems, tabViews).allSatisfy({ $0.id == $1.item.id }) {
             shownItems = displayItems
             for (btn, item) in zip(tabViews, displayItems) where btn.item != item {
                 btn.update(item)
             }
-            updateStripSeparators()
             return false
         }
 
@@ -960,66 +858,21 @@ final class MacWorkspaceBar: UIView {
         // Rebuild arranged subviews cleanly.
         strip.arrangedSubviews.forEach { $0.removeFromSuperview() }
         tabViews.removeAll(keepingCapacity: true)
-        tabSeparators.removeAll(keepingCapacity: true)
-        groupDividerView = nil
 
         let count = displayItems.count
         for (idx, item) in displayItems.enumerated() {
             let btn = WorkspaceTabButton(item: item)
             btn.onSelect = { [weak self] in self?.activate(item.destination) }
             btn.onClose = item.closable ? { [weak self] in self?.closeTab(id: item.id) } : nil
-            btn.onPromotePreview = { [weak self] in self?.promotePreviewTab(id: item.id) }
-            btn.onHoverChanged = { [weak self] in self?.updateStripSeparators() }
             btn.onMoveLeft = item.closable ? { [weak self] in self?.moveTab(id: item.id, by: -1) } : nil
             btn.onMoveRight = item.closable ? { [weak self] in self?.moveTab(id: item.id, by: 1) } : nil
-            let canMoveLeft = canMove(tabIndex: idx, by: -1, in: openTabs)
-            let canMoveRight = canMove(tabIndex: idx, by: 1, in: openTabs)
-            btn.updateReorderActions(canMoveLeft: canMoveLeft, canMoveRight: canMoveRight)
+            btn.updateReorderActions(canMoveLeft: item.closable && idx > 0, canMoveRight: item.closable && idx + 1 < count)
             btn.contextMenuProvider = item.closable ? { [weak self] in self?.contextMenu(forTabId: item.id) } : nil
             tabViews.append(btn)
             strip.addArrangedSubview(btn)
-
-            if idx + 1 < count {
-                if let splitIdx = groupSplitAfterIndex, idx == splitIdx {
-                    // Crisp vertical group divider between Pinned Bots and Open Sessions.
-                    let wrap = UIView()
-                    wrap.translatesAutoresizingMaskIntoConstraints = false
-                    wrap.isUserInteractionEnabled = false
-                    let line = UIView()
-                    line.translatesAutoresizingMaskIntoConstraints = false
-                    wrap.addSubview(line)
-                    NSLayoutConstraint.activate([
-                        wrap.widthAnchor.constraint(equalToConstant: dp(14)),
-                        wrap.heightAnchor.constraint(equalToConstant: dp(24)),
-                        line.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
-                        line.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
-                        line.widthAnchor.constraint(equalToConstant: HQShape.pixel(traitCollection.displayScale)),
-                        line.heightAnchor.constraint(equalToConstant: dp(18)),
-                    ])
-                    groupDividerView = line
-                    strip.addArrangedSubview(wrap)
-                } else {
-                    let sep = UIView()
-                    sep.translatesAutoresizingMaskIntoConstraints = false
-                    sep.isUserInteractionEnabled = false
-                    NSLayoutConstraint.activate([
-                        sep.widthAnchor.constraint(equalToConstant: HQShape.pixel(traitCollection.displayScale)),
-                        sep.heightAnchor.constraint(equalToConstant: dp(14)),
-                    ])
-                    tabSeparators.append((sep, idx, idx + 1))
-                    strip.addArrangedSubview(sep)
-                }
-            }
         }
-        updateStripSeparators()
         setNeedsLayout()
         return true
-    }
-
-    private func canMove(tabIndex idx: Int, by offset: Int, in tabs: [WorkspaceTabRecord]) -> Bool {
-        let target = idx + offset
-        guard idx >= 0, idx < tabs.count, target >= 0, target < tabs.count else { return false }
-        return tabs[idx].kind == tabs[target].kind
     }
 
     private func scrollActiveTabIntoView() {
@@ -1034,31 +887,19 @@ final class MacWorkspaceBar: UIView {
     private func contextMenu(forTabId id: String) -> UIMenu? {
         guard let idx = tabList.tabs.firstIndex(where: { $0.tabId == id }) else { return nil }
         let hasOthers = tabList.tabs.count > 1
-        let hasLeft = canMove(tabIndex: idx, by: -1, in: tabList.tabs)
-        let hasRightInGroup = canMove(tabIndex: idx, by: 1, in: tabList.tabs)
-        let hasAnyToRight = idx + 1 < tabList.tabs.count
-        var items: [UIMenuElement] = []
-        if id == previewTabId {
-            items.append(UIAction(title: "Keep Tab", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in
-                self?.promotePreviewTab(id: id)
-            })
-        }
-        let isPinned = pinnedTabIds.contains(id)
-        items.append(UIAction(
-            title: isPinned ? "Unpin Tab" : "Pin Tab",
-            image: UIImage(systemName: isPinned ? "pin.slash" : "pin")
-        ) { [weak self] _ in
-            self?.togglePin(tabId: id)
-        })
-        items.append(UIAction(title: "Close Tab", image: UIImage(systemName: "xmark")) { [weak self] _ in
-            self?.closeTab(id: id)
-        })
-        if hasLeft || hasRightInGroup {
+        let hasLeft = idx > 0
+        let hasRight = idx + 1 < tabList.tabs.count
+        var items: [UIMenuElement] = [
+            UIAction(title: "Close Tab", image: UIImage(systemName: "xmark")) { [weak self] _ in
+                self?.closeTab(id: id)
+            }
+        ]
+        if hasOthers {
             items.append(UIMenu(options: .displayInline, children: [
                 UIAction(title: "Move Tab Left", image: UIImage(systemName: "arrow.left"), attributes: hasLeft ? [] : .disabled) { [weak self] _ in
                     self?.moveTab(id: id, by: -1)
                 },
-                UIAction(title: "Move Tab Right", image: UIImage(systemName: "arrow.right"), attributes: hasRightInGroup ? [] : .disabled) { [weak self] _ in
+                UIAction(title: "Move Tab Right", image: UIImage(systemName: "arrow.right"), attributes: hasRight ? [] : .disabled) { [weak self] _ in
                     self?.moveTab(id: id, by: 1)
                 },
             ]))
@@ -1069,7 +910,7 @@ final class MacWorkspaceBar: UIView {
                 self?.closeOtherTabs(keeping: id)
             })
         }
-        if hasAnyToRight {
+        if hasRight {
             groupActions.append(UIAction(title: "Close Tabs to the Right") { [weak self] _ in
                 self?.closeTabsToRight(of: id)
             })
@@ -1088,15 +929,30 @@ final class MacWorkspaceBar: UIView {
     }
 
     private func activate(_ destination: Destination) {
-        guard let split, let tabs else { return }
+        guard let split else { return }
         if split.isShowingMacSettings { split.closeMacSettings(animated: false) }
+        let targetAccountId: String? = switch destination {
+        case .place: nil
+        case .bot(_, let accountId), .session(_, _, let accountId): accountId
+        }
+        if let targetAccountId, !targetAccountId.isEmpty, targetAccountId != currentGatewayId, let appModel {
+            appModel.focusGatewayForUnifiedOpen(accountId: targetAccountId, from: split) { [weak self] in
+                self?.activateFocused(destination)
+            }
+            return
+        }
+        activateFocused(destination)
+    }
+
+    private func activateFocused(_ destination: Destination) {
+        guard let split, let tabs else { return }
         switch destination {
         case .place(let tag):
             if let controller = tabs.placedTab(tagged: tag) {
                 split.switchPlace(to: controller) { tabs.pick(controller) }
                 if !split.detailIsEmpty { split.closeDetail(animated: true) }
             }
-        case .bot(let id):
+        case .bot(let id, _):
             // [tab-steady] The bot's own chat opens in the right pane beside whatever the left shows, as a chat's
             // tab does: the Bots list's open put Bots on show behind the sidebar's back (the Sessions list went, and
             // Sessions stayed marked beside the bot).
@@ -1106,9 +962,10 @@ final class MacWorkspaceBar: UIView {
             } else {
                 tabs.botsViewController.open(id)
             }
-        case .session(let profile, let id):
+        case .session(let profile, let id, let accountId):
+            let recordId = WorkspaceTabRecord(kind: .session, profile: profile, id: id, title: "", accountId: accountId).tabId
             let session = tabs.services.sessions.first(where: { $0.id == id }) ?? {
-                let savedTitle = tabList.tabs.first(where: { $0.tabId == "session:\(profile):\(id)" })?.title ?? "Chat"
+                let savedTitle = tabList.tabs.first(where: { $0.tabId == recordId })?.title ?? "Chat"
                 return SessionSummary(id: id, profile: profile, title: savedTitle, preview: nil, lastActive: nil,
                                       source: "desktop", unread: false, isRunning: false)
             }()
@@ -1166,9 +1023,6 @@ final class MacWorkspaceBar: UIView {
         let activeId = currentDestination().flatMap(tabId(for:))
         let result = tabList.close(tabId: id, activeTabId: activeId)
         guard result.removed else { return }
-        if previewTabId == id { previewTabId = nil }
-        if pinnedTabIds.remove(id) != nil { persistPinnedTabs() }
-        tabUseOrder.removeValue(forKey: id)
         persistTabs()
         if let guardId = Self.closingGuardId(removedIds: [id], activeId: activeId) {
             closingTabId = guardId
@@ -1187,9 +1041,6 @@ final class MacWorkspaceBar: UIView {
         let activeId = currentDestination().flatMap(tabId(for:))
         let beforeIds = Set(tabList.tabs.map(\.tabId))
         guard tabList.closeOthers(keeping: id) else { return }
-        if let p = previewTabId, p != id { previewTabId = nil }
-        let keptPinned = pinnedTabIds.intersection([id])
-        if keptPinned != pinnedTabIds { pinnedTabIds = keptPinned; persistPinnedTabs() }
         persistTabs()
         let removedIds = beforeIds.subtracting(tabList.tabs.map(\.tabId))
         if let guardId = Self.closingGuardId(removedIds: removedIds, activeId: activeId) {
@@ -1208,10 +1059,6 @@ final class MacWorkspaceBar: UIView {
         let activeId = currentDestination().flatMap(tabId(for:))
         let beforeIds = Set(tabList.tabs.map(\.tabId))
         guard tabList.closeToRight(of: id) else { return }
-        if let p = previewTabId, !tabList.tabs.contains(where: { $0.tabId == p }) { previewTabId = nil }
-        let remainingIds = Set(tabList.tabs.map(\.tabId))
-        let nextPinned = pinnedTabIds.intersection(remainingIds)
-        if nextPinned != pinnedTabIds { pinnedTabIds = nextPinned; persistPinnedTabs() }
         persistTabs()
         let removedIds = beforeIds.subtracting(tabList.tabs.map(\.tabId))
         if let guardId = Self.closingGuardId(removedIds: removedIds, activeId: activeId) {
@@ -1230,9 +1077,6 @@ final class MacWorkspaceBar: UIView {
         let activeId = currentDestination().flatMap(tabId(for:))
         let beforeIds = Set(tabList.tabs.map(\.tabId))
         guard tabList.closeAll() else { return }
-        previewTabId = nil
-        if !pinnedTabIds.isEmpty { pinnedTabIds.removeAll(); persistPinnedTabs() }
-        tabUseOrder.removeAll()
         persistTabs()
         if let guardId = Self.closingGuardId(removedIds: beforeIds, activeId: activeId) {
             closingTabId = guardId
@@ -1429,12 +1273,7 @@ final class MacWorkspaceBar: UIView {
         let didChange = commit && state.order != state.originalOrder
         let finalOrder = didChange ? state.order : state.originalOrder
         if didChange {
-            if state.draggedId == previewTabId {
-                previewTabId = nil
-            }
-            let reordered = tabList.reorder(tabIds: finalOrder)
-            let normalized = normalizeTabOrder()
-            if reordered || normalized {
+            if tabList.reorder(tabIds: finalOrder) {
                 persistTabs()
             }
             AppLog.note("mac", "workspace bar: reordered tab \(state.draggedId)")
@@ -1471,13 +1310,17 @@ final class MacWorkspaceBar: UIView {
                     view.transform = .identity
                     view.isDragging = false
                 }
-                if shouldRebuild || didChange {
+                if shouldRebuild {
                     let savedOffset = self.scroll.contentOffset
                     self.rebuildTabStrip()
                     self.recolor()
                     self.scroll.layoutIfNeeded()
                     let maxOffset = max(0, self.scroll.contentSize.width - self.scroll.bounds.width)
                     self.scroll.contentOffset.x = min(max(0, savedOffset.x), maxOffset)
+                    self.updateScrollFade()
+                } else if didChange {
+                    self.applyCommittedTabOrderInPlace(finalOrder)
+                    self.strip.layoutIfNeeded()
                     self.updateScrollFade()
                 }
             }
@@ -1517,18 +1360,50 @@ final class MacWorkspaceBar: UIView {
         }
     }
 
+    private func applyCommittedTabOrderInPlace(_ order: [String]) {
+        let byId = Dictionary(uniqueKeysWithValues: tabViews.map { ($0.item.id, $0) })
+        let itemsById = Dictionary(uniqueKeysWithValues: shownItems.map { ($0.id, $0) })
+        var nextViews: [WorkspaceTabButton] = []
+        var nextItems: [TabItem] = []
+        var seen = Set<String>()
+        for id in order where seen.insert(id).inserted {
+            if let v = byId[id] { nextViews.append(v) }
+            if let item = itemsById[id] { nextItems.append(item) }
+        }
+        for v in tabViews where !seen.contains(v.item.id) { nextViews.append(v) }
+        for item in shownItems where !seen.contains(item.id) { nextItems.append(item) }
+        tabViews = nextViews
+        shownItems = nextItems
+        let count = tabViews.count
+        for (idx, view) in tabViews.enumerated() {
+            strip.removeArrangedSubview(view)
+            strip.insertArrangedSubview(view, at: idx)
+            view.updateReorderActions(canMoveLeft: view.item.closable && idx > 0, canMoveRight: view.item.closable && idx + 1 < count)
+        }
+    }
+
     private func moveTab(id: String, by offset: Int) {
         cancelDragIfNeeded()
-        guard let idx = tabList.tabs.firstIndex(where: { $0.tabId == id }),
-              canMove(tabIndex: idx, by: offset, in: tabList.tabs),
-              tabList.move(tabId: id, by: offset) else { return }
-        if previewTabId == id { previewTabId = nil }
-        _ = normalizeTabOrder()
+        guard tabList.move(tabId: id, by: offset) else { return }
         persistTabs()
+        let newOrder = tabList.tabs.map(\.tabId)
         let movedTitle = tabList.tabs.first(where: { $0.tabId == id })?.title
-        rebuildTabStrip()
-        recolor()
-        scroll.layoutIfNeeded()
+        if tabViews.count == newOrder.count, Set(tabViews.map(\.item.id)) == Set(newOrder) {
+            let apply = {
+                self.applyCommittedTabOrderInPlace(newOrder)
+                self.strip.layoutIfNeeded()
+                self.updateScrollFade()
+            }
+            if HQMotion.reduced || window == nil {
+                apply()
+            } else {
+                UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseInOut, .allowUserInteraction], animations: apply)
+            }
+        } else {
+            rebuildTabStrip()
+            recolor()
+            scroll.layoutIfNeeded()
+        }
         if let movedView = tabView(for: id) {
             revealTab(movedView, animated: true)   // [mac-polish-1209] a whole tab at the leading edge
         }
@@ -1600,30 +1475,13 @@ final class MacWorkspaceBar: UIView {
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 
-    private func updateStripSeparators() {
-        let dark = traitCollection.userInterfaceStyle == .dark
-        let sepColor = HQPalette.label.withAlphaComponent(dark ? 0.16 : 0.14)
-        for entry in tabSeparators {
-            entry.view.backgroundColor = sepColor
-            let left = entry.leftIndex < tabViews.count ? tabViews[entry.leftIndex] : nil
-            let right = entry.rightIndex < tabViews.count ? tabViews[entry.rightIndex] : nil
-            let hide = (left?.isSelectedOrHovered == true) || (right?.isSelectedOrHovered == true)
-            entry.view.alpha = hide ? 0 : 1
-        }
-        groupDividerView?.backgroundColor = HQPalette.label.withAlphaComponent(dark ? 0.26 : 0.22)
-    }
-
     func recolor() {
-        let dark = traitCollection.userInterfaceStyle == .dark
         searchButton.recolor()
         backButton.recolor()
         forwardButton.recolor()
         listToggleButton.recolor()
         addButton.recolor()
-        overflowButton.tintColor = HQPalette.label.withAlphaComponent(dark ? 0.68 : 0.58)
-        applyOverflowButtonStyle(hiddenCount: max(0, lastOverflowHiddenCount))
         tabViews.forEach { $0.recolor() }
-        updateStripSeparators()
         setNeedsLayout()
     }
 }
@@ -1631,12 +1489,38 @@ final class MacWorkspaceBar: UIView {
 extension MacWorkspaceBar: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         updateScrollFade()
-        updateOverflowBadge()
+        // [mac-polish-1209] A scroll with no drag to end it (a mouse wheel's steps) snaps once it is still.
+        if !isSnapScrolling, dragState == nil, !settlingDrag,
+           !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating {
+            scheduleWholeTabSnap()
+        }
+    }
+
+    // [mac-polish-1209] A drag or a trackpad fling comes to rest on a whole tab at the leading edge.
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        guard dragState == nil, !settlingDrag else { return }
+        targetContentOffset.pointee.x = nearestTabStop(to: targetContentOffset.pointee.x)
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        // A drag takes over from a snap still sliding (its end callback may never come).
+        isSnapScrolling = false
+        snapWork?.cancel()
+        snapWork = nil
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { snapToWholeTab(animated: true) }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        snapToWholeTab(animated: true)
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        isSnapScrolling = false
         updateScrollFade()
-        updateOverflowBadge()
     }
 }
 
@@ -1787,17 +1671,14 @@ private final class WorkspaceTabButton: UIControl {
     private(set) var item: MacWorkspaceBar.TabItem
     var onSelect: (() -> Void)?
     var onClose: (() -> Void)?
-    var onPromotePreview: (() -> Void)?
-    var onHoverChanged: (() -> Void)?
     var onMoveLeft: (() -> Void)?
     var onMoveRight: (() -> Void)?
     var contextMenuProvider: (() -> UIMenu?)?
-    var isSelectedOrHovered: Bool { item.isActive || hovered }
     var isDragging = false {
         didSet {
             guard isDragging != oldValue else { return }
             layer.zPosition = isDragging ? 10 : 0
-            toolTip = isDragging ? nil : item.title
+            toolTip = isDragging ? nil : item.toolTipText
             recolor()
         }
     }
@@ -1809,22 +1690,25 @@ private final class WorkspaceTabButton: UIControl {
     private let iconView = TabIconView()
     private let titleLabel = UILabel()
     private let closeButton = UIButton(type: .system).hqPad()
-    private var maxWidthConstraint: NSLayoutConstraint?
     private var hovered = false
+    /// [mac-polish-1209] The room after the name, the same as before the icon. On hover the ✕ shows over the end of
+    /// the chip; the name keeps its width and its last letters fade out under the ✕ (`titleFade`) rather than
+    /// re-truncating to "…" each time the pointer passes, so nothing in the chip or beside it moves.
+    private let restPad: CGFloat = dp(12)
+    private let titleFade = CAGradientLayer()
 
     init(item: MacWorkspaceBar.TabItem) {
         self.item = item
         super.init(frame: .zero)
         isAccessibilityElement = true
         accessibilityTraits = item.isActive ? [.button, .selected] : .button
-        accessibilityLabel = item.title
-        toolTip = item.isPreview ? "\(item.title) (Preview — double-click to keep)" : item.title
-        clipsToBounds = false
+        accessibilityLabel = item.toolTipText
+        toolTip = item.toolTipText
         MacTitleBarClick.markInteractive(self)
         MacHover.drawsOwnHover(self)
 
         bg.isUserInteractionEnabled = false
-        bg.layer.cornerRadius = dp(8)
+        bg.layer.cornerRadius = dp(10)
         bg.layer.cornerCurve = .continuous
         bg.translatesAutoresizingMaskIntoConstraints = false
         addSubview(bg)
@@ -1888,14 +1772,17 @@ private final class WorkspaceTabButton: UIControl {
         MacTitleBarClick.markInteractive(closeButton)
         addSubview(closeButton)
 
-        let leadPad: CGFloat = dp(10)
-        let trailPad: CGFloat = dp(11)
-        let maxW: CGFloat = (158 * chrome).rounded()
-        let minW: CGFloat = (84 * chrome).rounded()
+        // [mac-polish-1209] The same pad after the name as before the icon (was dp(30) for a closable tab, kept for its
+        // hidden ✕: 10 px before the icon, 24 after the name). The ✕ shows over the end on hover (`updateCloseRoom`).
+        let trailing = stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -restPad)
+        titleFade.startPoint = CGPoint(x: 0, y: 0.5)
+        titleFade.endPoint = CGPoint(x: 1, y: 0.5)
+        titleFade.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor, UIColor.clear.cgColor]
+        // [breathing-room] 264 (was 224): a chat's name was cut short ("Fix the login redir…") beside free room.
+        let maxW: CGFloat = ((item.closable ? 264 : 164) * chrome).rounded()
+        let minW: CGFloat = (96 * chrome).rounded()
         let tabH: CGFloat = min(MacGlassShell.topBarHeight - dp(8), (34 * chrome).rounded())
-        let closeSide: CGFloat = dp(22)
-        let maxWC = widthAnchor.constraint(lessThanOrEqualToConstant: maxW)
-        maxWidthConstraint = maxWC
+        let closeSide = min(MacCanvas.accessoryTargetSize, tabH)
         PointerEffects.outline(closeButton) { [weak closeButton] in
             guard let closeButton else { return nil }
             let box = closeButton.bounds
@@ -1906,26 +1793,22 @@ private final class WorkspaceTabButton: UIControl {
         }
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: tabH),
-            maxWC,
+            widthAnchor.constraint(lessThanOrEqualToConstant: maxW),
             widthAnchor.constraint(greaterThanOrEqualToConstant: minW),
             bg.topAnchor.constraint(equalTo: topAnchor),
             bg.bottomAnchor.constraint(equalTo: bottomAnchor),
             bg.leadingAnchor.constraint(equalTo: leadingAnchor),
             bg.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: leadPad),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -trailPad),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(12)),
+            trailing,
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            // Leading icon <-> ✕ hover swap (OpenBot zero-reflow pattern).
-            closeButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: dp(8)),
+            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -dp(2)),
             closeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             closeButton.widthAnchor.constraint(equalToConstant: closeSide),
             closeButton.heightAnchor.constraint(equalToConstant: closeSide),
         ])
 
         addAction(UIAction { [weak self] _ in self?.onSelect?() }, for: .touchUpInside)
-        let dblTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap))
-        dblTap.numberOfTapsRequired = 2
-        addGestureRecognizer(dblTap)
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover(_:))))
         isContextMenuInteractionEnabled = item.closable
         recolor()
@@ -1939,15 +1822,40 @@ private final class WorkspaceTabButton: UIControl {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func setMaxWidth(_ width: CGFloat) {
-        guard let c = maxWidthConstraint, abs(c.constant - width) > 0.5 else { return }
-        c.constant = width
+    /// [mac-polish-1209] While the ✕ shows, the name's letters that would run under it fade out just before it (no
+    /// layout change, no "…"). A name that ends short of the ✕ is left whole. At rest there is no fade.
+    private func updateCloseRoom() {
+        let showsClose = item.closable && hovered && !isDragging
+        guard showsClose, titleLabel.bounds.width > 0 else {
+            if titleLabel.layer.mask != nil { titleLabel.layer.mask = nil }
+            return
+        }
+        stack.layoutIfNeeded()   // the name's frame inside the chip as this layout leaves it
+        let glyphWidth = closeButton.configuration?.image?.size.width ?? dp(10)
+        let glyphStart = closeButton.frame.midX - glyphWidth / 2
+        let label = titleLabel.convert(titleLabel.bounds, to: self)
+        let textEnd = label.minX + min(label.width, titleLabel.intrinsicContentSize.width)
+        let clearAt = glyphStart - dp(3)
+        guard textEnd > clearAt else {
+            if titleLabel.layer.mask != nil { titleLabel.layer.mask = nil }
+            return
+        }
+        let width = titleLabel.bounds.width
+        let end = max(0, min(1, (clearAt - label.minX) / width))
+        let start = max(0, end - dp(16) / width)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        titleFade.frame = titleLabel.bounds
+        titleFade.locations = [0, NSNumber(value: Double(start)), NSNumber(value: Double(end)), 1]
+        if titleLabel.layer.mask !== titleFade { titleLabel.layer.mask = titleFade }
+        CATransaction.commit()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        updateCloseRoom()
         if isDragging, !bg.bounds.isEmpty {
-            bg.layer.shadowPath = UIBezierPath(roundedRect: bg.bounds, cornerRadius: dp(8)).cgPath
+            bg.layer.shadowPath = UIBezierPath(roundedRect: bg.bounds, cornerRadius: dp(10)).cgPath
         }
     }
 
@@ -1982,12 +1890,10 @@ private final class WorkspaceTabButton: UIControl {
     func update(_ next: MacWorkspaceBar.TabItem) {
         let old = item
         item = next
-        if old.title != next.title || old.isPreview != next.isPreview {
+        if old.title != next.title || old.gatewayTag != next.gatewayTag {
             titleLabel.text = next.title
-            accessibilityLabel = next.title
-            if !isDragging {
-                toolTip = next.isPreview ? "\(next.title) (Preview — double-click to keep)" : next.title
-            }
+            accessibilityLabel = next.toolTipText
+            if !isDragging { toolTip = next.toolTipText }
             closeButton.accessibilityLabel = "Close \(next.title)"
         }
         if old.isActive != next.isActive {
@@ -2022,39 +1928,26 @@ private final class WorkspaceTabButton: UIControl {
         recolor()
     }
 
-    @objc private func handleDoubleTap() {
-        if item.isPreview { onPromotePreview?() }
-    }
-
     @objc private func hover(_ g: UIHoverGestureRecognizer) {
         let next = g.state == .began || g.state == .changed
         guard next != hovered else { return }
         hovered = next
         recolor()
-        onHoverChanged?()
     }
 
     func recolor() {
         let dark = traitCollection.userInterfaceStyle == .dark
         let active = item.isActive
         let elevated = active || isDragging
-        let baseFont = MacSidebar.font(15.5, weight: elevated ? .medium : .regular)
-        if item.isPreview, let italicDesc = baseFont.fontDescriptor.withSymbolicTraits(.traitItalic) {
-            titleLabel.font = UIFont(descriptor: italicDesc, size: baseFont.pointSize)
-        } else {
-            titleLabel.font = baseFont
-        }
+        titleLabel.font = MacSidebar.font(17, weight: elevated ? .medium : .regular)
         closeButton.configuration?.image = UIImage(systemName: "xmark", withConfiguration: MacGlyph.close())
         titleLabel.textColor = elevated ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.68 : 0.62)
         iconView.tintColor = elevated ? HQPalette.label : HQPalette.label.withAlphaComponent(dark ? 0.60 : 0.52)
         spinner.color = elevated ? HQPalette.tint : HQPalette.label2
         dot.backgroundColor = item.isWorking ? HQPalette.tint : (item.isUnread ? HQPalette.tint : .clear)
-        closeButton.tintColor = HQPalette.label
-        let showsClose = item.closable && hovered && !isDragging
-        closeButton.alpha = showsClose ? 1.0 : 0
-        iconView.alpha = showsClose ? 0 : 1
-        spinner.alpha = showsClose ? 0 : 1
-        dot.alpha = showsClose ? 0 : 1
+        closeButton.tintColor = HQPalette.label2
+        closeButton.alpha = (item.closable && hovered && !isDragging) ? 0.85 : 0
+        updateCloseRoom()
 
         let set = ThemeTable.set(generation: traitCollection[ThemeGenerationTrait.self])
         if set.isPortalDesktop {

@@ -370,7 +370,7 @@ import UIKit
     static func isOrderedBlock(_ id: BotListSectionID) -> Bool {
         switch id {
         case .pinned, .user, .unassigned, .hidden: true
-        case .tiles, .results, .groups, .groupSection, .everything: false
+        case .tiles, .results, .groups, .groupSection, .everything, .gateway: false
         }
     }
 

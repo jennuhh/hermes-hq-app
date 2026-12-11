@@ -237,6 +237,24 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         }
     }
 
+    /// [all-gateways] Rebuilds only the gateway-scoped tool tabs (`PagesTabs`: Jobs, Kanban/Artifacts, More)
+    /// for the newly focused Hermes gateway while keeping `botsViewController`, `sessionsViewController`, the
+    /// open chat, and `MacWorkspaceBar` completely intact.
+    func refreshToolTabsForFocusedGateway() {
+        guard !builtTabs.isEmpty else { return }
+        let selectedTag = selectedViewController?.tabBarItem.tag
+        let lists = builtTabs.filter { $0.tabBarItem.tag == HQTab.bots.rawValue || $0.tabBarItem.tag == HQTab.sessions.rawValue }
+        guard !lists.isEmpty else { return }
+        pages = PagesTabs(services: services, makeChat: makeChat, host: self)
+        pages?.skipRestore()
+        setViewControllers(lists + (pages?.tabs ?? []), animated: false)
+        if let selectedTag, let match = placedTab(tagged: selectedTag) {
+            show(match)
+        } else if let botsTab = controller(for: .bots) ?? controller(for: .sessions) {
+            show(botsTab)
+        }
+    }
+
     // MARK: The Mac's places ([mac-sidebar])
 
     #if targetEnvironment(macCatalyst)
@@ -275,7 +293,7 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
         set {
             let changed = newValue !== super.selectedViewController
             if let newValue { slotIndex(for: newValue) }
-            if let newValue, changed { split?.tabWillShow(newValue) }   // [mac] kwojt's freeze
+            if let newValue, changed { split?.tabWillShow(newValue) }   // [mac] a tester's freeze
             super.selectedViewController = newValue
             if changed { reportShownTab() }
         }
@@ -477,7 +495,7 @@ final class MainTabController: UITabBarController, UITabBarControllerDelegate {
     override var selectedIndex: Int {
         willSet {
             #if targetEnvironment(macCatalyst)
-            // [mac] Tester 2026-11-14 (kwojt): a chat left over the incoming tab's list comes off it before the switch
+            // [mac] Tester 2026-11-14 (a tester): a chat left over the incoming tab's list comes off it before the switch
             // puts that list in the window (`RootSplitController.tabWillShow`).
             if newValue != selectedIndex, let tabs = viewControllers, tabs.indices.contains(newValue) { split?.tabWillShow(tabs[newValue]) }
             #endif

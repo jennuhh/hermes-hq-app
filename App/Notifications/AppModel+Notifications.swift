@@ -17,6 +17,7 @@ extension AppModel {
                                        username: stored?.username ?? account.username ?? ""))
         let hub = NotificationHub.shared
         hub.face = { [weak self] profile in self?.peekFace(profile) }
+        hub.scopedFace = { [weak self] accountId, profile in self?.peekFace(profile, accountId: accountId) }
         hub.isRoomMemberSession = { [weak self] stored in self?.groupsHub.isMemberSession(stored) ?? false }
         // [photoheads] A bot's photo arrived, changed or went: the face kept for pushed alerts is drawn again.
         BotFaces.shared.onFacesChanged = { [weak self] in
@@ -27,6 +28,13 @@ extension AppModel {
         hub.openChat = { [weak self] stored, profile in
             ShareInbox.personAsked()                  // [share] a chat the person asked for wins over a share's own
             self?.openNotifiedChat(stored: stored, profile: profile)
+        }
+        hub.openScopedChat = { [weak self] accountId, stored, profile in
+            ShareInbox.personAsked()
+            self?.openScopedNotifiedChat(accountId: accountId, stored: stored, profile: profile)
+        }
+        gatewayPool.onSecondaryTurnEnd = { [weak self] secondaryAccount, event, profile, bot in
+            self?.notificationsSecondaryTurnEnded(account: secondaryAccount, event: event, profile: profile, bot: bot)
         }
         // UX study #262: an alert pushed by a gateway this phone left names it, rather than opening a chat it can't show.
         hub.otherGateway = { [weak self] account, chat in self?.alertFromOtherGateway(account, chat: chat) }
@@ -136,7 +144,7 @@ extension AppModel {
         Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.gateways.switchTo(account.id)
+                try await self.settingsHub.switchTo(account.id, preserveLists: self.isAllGatewaysActive)
                 if let chat { NotificationHub.shared.open(chat.stored, profile: chat.profile) }
             } catch GatewaySwitchError.needsSignIn(let account) {
                 AddGatewayFlow.present(from: MainTabController.current, services: self, prefill: account)
@@ -302,7 +310,15 @@ extension AppModel {
     // head otherwise. A photo that cannot be drawn yet (just fetched, its file still being written) comes as the head,
     // and says so, so the peek cuts it round as it does every head.
     /// [presence] internal: the "is using its browser" notice shows the same face.
-    func peekFace(_ profile: String) -> BotFaces.Face? {
+    func peekFace(_ profile: String, accountId: String? = nil) -> BotFaces.Face? {
+        if let accountId, !accountId.isEmpty, accountId != account?.id {
+            guard let ctx = gatewayPool.context(for: accountId),
+                  let bot = ctx.bots.first(where: { $0.id == profile }) else { return nil }
+            let dark = MainTabController.current?.traitCollection.userInterfaceStyle == .dark
+            let faces = BotFaces.shared
+            return faces.readyFace(profile: bot.id, raw: bot.head, side: 40, scale: 3, dark: dark, shape: .appIcon, accountId: accountId)
+                ?? BotFaces.Face(image: faces.headImage(profile: bot.id, raw: bot.head, side: 40, scale: 3, dark: dark), isPhoto: false)
+        }
         let speaker = groupsHub.alertSpeaker(profile) ?? profile   // [groups] a room's alert wears the face of the member who spoke
         guard let bot = botStore?.bot(named: speaker) else { return nil }
         let dark = MainTabController.current?.traitCollection.userInterfaceStyle == .dark
@@ -313,14 +329,66 @@ extension AppModel {
 
     // MARK: Badge and Back
 
-    /// The icon's badge = the Bots tab's unread bots + the Sessions tab's unread chats; Back inside a chat says the same count.
+    /// The icon's badge = the Bots tab's unread bots + the Sessions tab's unread chats (plus pooled secondary gateways
+    /// when All Gateways Together is on); Back inside a chat says the same count.
     func refreshBadge() {
-        let ids = BadgeMath.ids(bots: bots, sessions: sessions, visible: SessionList.isVisible)
+        var ids = BadgeMath.ids(bots: bots, sessions: sessions, visible: SessionList.isVisible)
+        if isAllGatewaysActive {
+            let secondary = gatewayPool.contexts.map { (accountId: $0.key, bots: $0.value.bots, rooms: $0.value.rooms) }
+            ids += BadgeMath.secondaryIds(secondary)
+        }
         NotificationHub.shared.setUnread(ids)
         MainTabController.current?.setBackCount(ids.count)
     }
 
     // MARK: Socket events
+
+    /// [all-gateways] A finished or failed reply on a pooled secondary gateway raises a local alert / peek tagged with its gateway.
+    func notificationsSecondaryTurnEnded(account secondaryAccount: GatewayAccount, event: GatewayEvent, profile: String, bot: Bot?) {
+        guard isAllGatewaysActive, secondaryAccount.id != account?.id else { return }
+        let failed = event.type == "error" || event.payload["status"]?.string == "error"
+        let text: String
+        if failed {
+            let surface = event.payload["error_surface"]
+            text = NotificationText.errorReason(event.payload["error"]?.string ?? event.payload["message"]?.string ?? event.payload["text"]?.string ?? "",
+                                                code: surface?["code"]?.string, provider: surface?["provider_label"]?.string ?? surface?["provider"]?.string)
+        } else {
+            text = String((event.payload["text"]?.string ?? event.payload["rendered"]?.string ?? "").prefix(4000))
+        }
+        let gatewayTitle = settingsHub.accounts.first(where: { $0.id == secondaryAccount.id })?.title
+            ?? GatewayNaming.title(url: secondaryAccount.baseURL, label: secondaryAccount.label)
+        let sender = bot?.name ?? profile
+        let stored = event.payload["stored_session_id"]?.nonEmptyString
+            ?? bot?.canonicalSessionId
+            ?? (NotificationRules.valid(event.sessionId) ? event.sessionId : "bot:\(profile)")
+        let who = NotificationWho(sender: sender, chat: gatewayTitle, group: "", bot: false)
+        let entry = NotificationHub.Entry(
+            who: who,
+            stored: stored,
+            profile: profile,
+            badge: "gw:\(secondaryAccount.id):\(stored)",
+            accountId: secondaryAccount.id
+        )
+        NotificationHub.shared.observeSecondaryTurnEnd(
+            accountId: secondaryAccount.id,
+            runtime: event.sessionId,
+            seq: event.seq,
+            failed: failed,
+            text: text,
+            entry: entry
+        )
+    }
+
+    /// [all-gateways] Focuses the secondary gateway named by a tapped local alert / peek, then opens the chat on it.
+    func openScopedNotifiedChat(accountId: String, stored: String, profile: String?) {
+        if accountId == account?.id {
+            openNotifiedChat(stored: stored, profile: profile)
+            return
+        }
+        focusGatewayForUnifiedOpen(accountId: accountId, from: MainTabController.current) { [weak self] in
+            self?.openNotifiedChat(stored: stored, profile: profile)
+        }
+    }
 
     /// A turn ended in a chat this run opened (its screen may be gone): another chat's alert, or the peek.
     func notificationsTurnEnded(_ event: GatewayEvent, profile: String, storedId: String?) {
@@ -691,6 +759,25 @@ enum BadgeMath {
         }
         for session in sessions where session.unread && visible(session) {
             if seen.insert(session.id).inserted { ids.append(session.id) }
+        }
+        return ids
+    }
+
+    /// [all-gateways] Scoped unread ids from pooled secondary gateways so cross-gateway unreads count on the badge
+    /// without colliding with primary ids or each other.
+    static func secondaryIds(_ contexts: [(accountId: String, bots: [Bot], rooms: [GroupRowModel])]) -> [String] {
+        var ids: [String] = []
+        var seen = Set<String>()
+        for ctx in contexts {
+            for bot in ctx.bots where bot.unread && !bot.hidden {
+                let raw = bot.canonicalSessionId ?? "bot:" + bot.id
+                let scoped = "gw:\(ctx.accountId):\(raw)"
+                if seen.insert(scoped).inserted { ids.append(scoped) }
+            }
+            for room in ctx.rooms where room.unread && !room.hidden {
+                let scoped = "gw:\(ctx.accountId):room:\(room.id)"
+                if seen.insert(scoped).inserted { ids.append(scoped) }
+            }
         }
         return ids
     }

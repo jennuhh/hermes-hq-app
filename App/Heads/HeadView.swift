@@ -42,6 +42,8 @@ final class HeadView: UIView {
     /// [moods] The bot whose doings this face acts out (its row, its tile, its chip, its chat's header), told by
     /// `BotMoods`; nil acts out nothing but `working`.
     private(set) var moodProfile: String?
+    /// [all-gateways] Optional gateway account id scoping `moodProfile` when drawing bots from multiple gateways.
+    private(set) var moodAccountId: String?
     /// The act playing now: its mood, the pictures it's drawn for and whether it keeps still ("" none).
     private var actKey = ""
     /// A dot-matrix head with every LED at full light, shown through the masks an act moves, so its LEDs flare.
@@ -243,9 +245,11 @@ final class HeadView: UIView {
         var lids: Lids?
     }
     private var tracks = ActiveTracks()
-    // [photoheads] The bot this face belongs to when it came through `configure(raw:profile:working:)`: only then may
-    // a photo the bot wears be drawn over the head (docs/spec/3x-photoheads.md §4.5).
+    // [photoheads] The bot this face belongs to when it came through `configure(raw:profile:accountId:working:)`: only
+    // then may a photo the bot wears be drawn over the head (docs/spec/3x-photoheads.md §4.5).
     private(set) var faceProfile: String?
+    /// [all-gateways] Optional gateway account id scoping `faceProfile` when showing bots from multiple gateways.
+    private(set) var faceAccountId: String?
     private var photoView: UIImageView?
     /// Whether the bot's photo is what shows (the head under it is hidden and still).
     var showsPhoto: Bool { photoView?.isHidden == false }
@@ -316,13 +320,14 @@ final class HeadView: UIView {
 
     /// Shows a bot's face: the photo it wears, else its saved Shapes head (raw `ui_meta["dispatch-head"]`) or the
     /// default for its profile. [moods] `follows`: the face acts out what the bot is doing (`follow`).
-    func configure(raw: JSONValue?, profile: String, working: Bool = false, follows: Bool = false) {
-        let followed = setFollowed(follows ? profile : nil)
+    func configure(raw: JSONValue?, profile: String, accountId: String? = nil, working: Bool = false, follows: Bool = false) {
+        let followed = setFollowed(follows ? profile : nil, accountId: follows ? accountId : nil)
         apply(head: Head.resolve(raw, profile: profile), working: working, phase: Self.phase(for: profile))
         if followed { refresh() }
         // [photoheads] this entry point is the one that may show a photo
-        if faceProfile != profile {
+        if faceProfile != profile || faceAccountId != accountId {
             faceProfile = profile
+            faceAccountId = accountId
             BotFaces.shared.register(self)
         }
         syncPhoto()
@@ -330,12 +335,13 @@ final class HeadView: UIView {
 
     /// Shows this head and never a photo (Edit Head's preview, New Bot: the head being made; SwiftUI's `HeadImage`
     /// draws a photo itself). [moods] `follows`: the bot whose doings the face acts out.
-    func configure(head: Head, working: Bool = false, phase: Double = 0, follows profile: String? = nil) {
-        let followed = setFollowed(profile)
+    func configure(head: Head, working: Bool = false, phase: Double = 0, follows profile: String? = nil, accountId: String? = nil) {
+        let followed = setFollowed(profile, accountId: accountId)
         apply(head: head, working: working, phase: phase)
         if followed { refresh() }
-        if faceProfile != nil {       // [photoheads]
+        if faceProfile != nil || faceAccountId != nil {       // [photoheads]
             faceProfile = nil
+            faceAccountId = nil
             syncPhoto()
         }
     }
@@ -350,16 +356,17 @@ final class HeadView: UIView {
     }
 
     /// [moods] Has this face act out what `profile`'s bot is doing (nil: no more).
-    func follow(_ profile: String?) {
-        if setFollowed(profile) { refresh() }
+    func follow(_ profile: String?, accountId: String? = nil) {
+        if setFollowed(profile, accountId: accountId) { refresh() }
     }
 
     /// Whether the bot followed changed.
-    private func setFollowed(_ profile: String?) -> Bool {
-        guard profile != moodProfile else { return false }
-        if let moodProfile { BotMoods.shared.unregister(self, profile: moodProfile) }
+    private func setFollowed(_ profile: String?, accountId: String?) -> Bool {
+        guard profile != moodProfile || accountId != moodAccountId else { return false }
+        if let moodProfile { BotMoods.shared.unregister(self, profile: moodProfile, accountId: moodAccountId) }
         moodProfile = profile
-        if let profile { BotMoods.shared.register(self, profile: profile) }
+        moodAccountId = profile == nil ? nil : accountId
+        if let profile { BotMoods.shared.register(self, profile: profile, accountId: moodAccountId) }
         return true
     }
 
@@ -367,7 +374,7 @@ final class HeadView: UIView {
     func moodChanged() { refresh() }
 
     /// [moods] What the bot is up to, as far as this face hears.
-    private var heardMood: BotMood? { posedMood ?? moodProfile.flatMap { BotMoods.shared.mood(for: $0) } }
+    private var heardMood: BotMood? { posedMood ?? moodProfile.flatMap { BotMoods.shared.mood(for: $0, accountId: moodAccountId) } }
 
     /// [model-panel] A mood this face acts out whatever its bot is doing (the model panel's face thinks as hard as you
     /// set it to); nil: its bot's own.
@@ -424,7 +431,7 @@ final class HeadView: UIView {
     /// Shows the bot's photo, or takes it away and brings the head back (told by `BotFaces` when the face changes).
     /// A photo is an app-icon tile, never a circle; it does not blink, glance or bob.
     func syncPhoto() {
-        let image = faceProfile.flatMap { BotFaces.shared.photo(for: $0) }
+        let image = faceProfile.flatMap { BotFaces.shared.photo(for: $0, accountId: faceAccountId) }
         let was = showsPhoto
         if let image {
             let view = photoView ?? makePhotoView()
@@ -700,7 +707,7 @@ final class HeadView: UIView {
     /// reuse cached spring/silhouette tables instead of recomputing from scratch on every tool transition.
     private func actClock() -> (begin: CFTimeInterval, seed: Int) {
         if posedMood != nil { return (posedSince, head.seed) }
-        guard let profile = moodProfile, let since = BotMoods.shared.since(profile) else {
+        guard let profile = moodProfile, let since = BotMoods.shared.since(profile, accountId: moodAccountId) else {
             return (CACurrentMediaTime() - phase, head.seed)
         }
         var seed = 5381
@@ -2571,6 +2578,8 @@ struct HeadImage: View {
     /// one, is drawn instead of the head (docs/spec/3x-photoheads.md §4.5). A caller that passes a `Head` alone never
     /// gets a photo (Edit Bot's staged removal).
     private var profile: String?
+    /// [all-gateways] Optional gateway account id scoping `profile` across multiple gateways.
+    private var accountId: String?
     /// [moods] The face acts out what the bot is doing (a bot's row, tile or chip): `HeadView.follow`.
     private var moods = false
     @Environment(\.colorScheme) private var colorScheme
@@ -2580,17 +2589,19 @@ struct HeadImage: View {
         self.head = head; self.size = size; self.working = working; self.phase = phase
     }
 
-    init(raw: JSONValue?, profile: String, size: CGFloat, working: Bool = false, moods: Bool = false) {
+    init(raw: JSONValue?, profile: String, accountId: String? = nil, size: CGFloat, working: Bool = false, moods: Bool = false) {
         self.init(head: Head.resolve(raw, profile: profile), size: size, working: working, phase: HeadView.phase(for: profile))
         self.profile = profile
+        self.accountId = accountId
         self.moods = moods
     }
 
     /// A head the caller already resolved (the Sessions chips resolve theirs once), still showing the bot's photo when
     /// it wears one: the chips drew the head over a tester's picture without it.
-    init(head: Head, profile: String, size: CGFloat, working: Bool = false, phase: Double = 0, moods: Bool = false) {
+    init(head: Head, profile: String, accountId: String? = nil, size: CGFloat, working: Bool = false, phase: Double = 0, moods: Bool = false) {
         self.init(head: head, size: size, working: working, phase: phase)
         self.profile = profile
+        self.accountId = accountId
         self.moods = moods
     }
 
@@ -2598,7 +2609,7 @@ struct HeadImage: View {
     private var photo: UIImage? {
         guard let profile else { return nil }
         _ = BotFaces.shared.version
-        return BotFaces.shared.photo(for: profile)
+        return BotFaces.shared.photo(for: profile, accountId: accountId)
     }
 
     var body: some View {
@@ -2613,7 +2624,7 @@ struct HeadImage: View {
                     .clipShape(RoundedRectangle(cornerRadius: size * BotFaces.cornerShare, style: .continuous))
                     .accessibilityIgnoresInvertColors()
             } else if working || moods {
-                HeadViewRepresentable(head: head, working: working, phase: phase, follows: moods ? profile : nil)
+                HeadViewRepresentable(head: head, working: working, phase: phase, follows: moods ? profile : nil, accountId: accountId)
             } else {
                 SmallHeadPicture(head: head.plain, size: size)
             }
@@ -2665,6 +2676,9 @@ private struct HeadViewRepresentable: UIViewRepresentable {
     var working: Bool
     var phase: Double
     var follows: String?
+    var accountId: String? = nil
     func makeUIView(context: Context) -> HeadView { HeadView(frame: .zero) }
-    func updateUIView(_ view: HeadView, context: Context) { view.configure(head: head, working: working, phase: phase, follows: follows) }
+    func updateUIView(_ view: HeadView, context: Context) {
+        view.configure(head: head, working: working, phase: phase, follows: follows, accountId: accountId)
+    }
 }

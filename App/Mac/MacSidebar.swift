@@ -466,6 +466,10 @@ final class MacSidebar: UIView {
     private var footerBarRuleHeight: NSLayoutConstraint!
     static let connectionChanged = Notification.Name("HQMacSidebarConnectionChanged")
     private var connectionToken: NSObjectProtocol?
+    private var allGatewaysToken: NSObjectProtocol?
+    private var gatewayGroupsToken: NSObjectProtocol?
+    /// [all-gateways] Latest multi-gateway roster snapshot rendered in the sidebar (nil when All Gateways mode is off).
+    private var unifiedRoster: UnifiedGatewayRoster?
     private var settingsSize: [NSLayoutConstraint] = []
     private var settingsBesideAdd: [NSLayoutConstraint] = []
     private var settingsAboveToggle: [NSLayoutConstraint] = []
@@ -693,6 +697,15 @@ final class MacSidebar: UIView {
                 SidebarUsageStore.shared.refresh(reason: .initial)   // signed in, or another gateway: its own plans
             }
         }
+        allGatewaysToken = NotificationCenter.default.addObserver(forName: AllGatewaysMode.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.showGateway()
+                self?.botsChanged()
+            }
+        }
+        gatewayGroupsToken = NotificationCenter.default.addObserver(forName: GatewayGroupPrefs.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.botsChanged() }
+        }
         railGrip.accessibilityIdentifier = "mac-sidebar.rail-edge"
         railGrip.addGestureRecognizer(MacGripPan(target: self, action: #selector(railDragged(_:))))
         railGrip.addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(railHovered(_:))))
@@ -849,6 +862,8 @@ final class MacSidebar: UIView {
     isolated deinit {
         if let themeToken { NotificationCenter.default.removeObserver(themeToken) }
         if let connectionToken { NotificationCenter.default.removeObserver(connectionToken) }
+        if let allGatewaysToken { NotificationCenter.default.removeObserver(allGatewaysToken) }
+        if let gatewayGroupsToken { NotificationCenter.default.removeObserver(gatewayGroupsToken) }
         chatsToken.forEach { NotificationCenter.default.removeObserver($0) }
         sceneTokens.forEach { NotificationCenter.default.removeObserver($0) }
         if let gatewayWatch { gatewayWatch.gateways.stopObserving(gatewayWatch.token) }
@@ -1133,10 +1148,18 @@ final class MacSidebar: UIView {
         // place above it and the Tool under it than every bots' heading sits to its rows (their names measured 46
         // and 32 apart where the bots' are 49 and 35). Half the difference over the heading and half under it, so
         // every heading's words keep one distance to the names round them; the rows under it stay on the grid.
+        let toolsTitle: String
+        if let appModel = tabs?.services as? AppModel, appModel.isAllGatewaysActive,
+           let activeTitle = tabs?.botsViewController.gatewaySwitcher?.gateways.accounts.first(where: \.isCurrent)?.title,
+           !activeTitle.isEmpty {
+            toolsTitle = "Tools · \(activeTitle)"
+        } else {
+            toolsTitle = "Tools"
+        }
         let lift = ((MacBotsRail.sidebarRowHeight - Self.openRowHeight) / 2).rounded(.down)
         let even = max(0, Self.half(MacBotsRail.sidebarRowHeight - Self.openRowHeight) - lift)
         if let last = stack.arrangedSubviews.last { stack.setCustomSpacing(Self.aboveHeading + lift, after: last) }   // as over the bots' headings
-        let heading = MacSidebarHeading(title: "Tools", key: "tools", below: even) { [weak self] in self?.foldTools() }
+        let heading = MacSidebarHeading(title: toolsTitle, key: "tools", below: even) { [weak self] in self?.foldTools() }
         toolsHeading = heading
         moreToolsButton = nil
         stack.addArrangedSubview(heading)
@@ -1253,14 +1276,51 @@ final class MacSidebar: UIView {
         guard let tabs, showsBots else { return }
         let open = !Self.isCollapsed
         let bots = tabs.botsViewController
-        // [mac] Show Hidden Bots (the right click): a Hidden group last, open sidebar or rail.
-        // [pinned-only] Pinned Bots Only: the pins, and any other bot only while it wants the person or is on show.
-        let sections = Self.pinnedOnly ? BotList.pinnedOnly(bots.railSections(), open: openOwners) : bots.railSections()
-        let groups = MacBotsRail.titledGroups(sections, showHidden: bots.railShowsHidden)
-            .filter { open || !$0.items.isEmpty }   // the rail draws no empty section (no heading to carry it)
+        let appModel = tabs.services as? AppModel
+        let groups: [(title: String, block: BotListSectionID, items: [(block: BotListSectionID, item: MacBotsRail.Item)])]
+        if let appModel, appModel.isAllGatewaysActive {
+            let roster = appModel.unifiedRoster()
+            unifiedRoster = roster
+            var built: [(title: String, block: BotListSectionID, items: [(block: BotListSectionID, item: MacBotsRail.Item)])] = []
+            if !roster.pinnedBots.isEmpty || !roster.pinnedRooms.isEmpty {
+                let pinItems: [(block: BotListSectionID, item: MacBotsRail.Item)] =
+                    roster.pinnedBots.map { (.pinned, .scopedBot($0)) } + roster.pinnedRooms.map { (.pinned, .scopedRoom($0)) }
+                built.append((BotList.pinnedSectionName, .pinned, pinItems))
+            }
+            for gw in roster.gateways {
+                let block = BotListSectionID.gateway(gw.meta.accountId)
+                let rowItems: [(block: BotListSectionID, item: MacBotsRail.Item)] = gw.mergedRows().compactMap { row in
+                    switch row {
+                    case .bot(let wireKey): roster.botsByWireKey[wireKey].map { (block, .scopedBot($0)) }
+                    case .room(let wireKey): roster.roomsByWireKey[wireKey].map { (block, .scopedRoom($0)) }
+                    }
+                }
+                if open || !rowItems.isEmpty {
+                    built.append((gw.meta.title, block, rowItems))
+                }
+            }
+            if bots.railShowsHidden, !roster.hiddenBots.isEmpty || !roster.hiddenRooms.isEmpty {
+                let hiddenItems: [(block: BotListSectionID, item: MacBotsRail.Item)] =
+                    roster.hiddenBots.map { (.hidden, .scopedBot($0)) } + roster.hiddenRooms.map { (.hidden, .scopedRoom($0)) }
+                built.append(("Hidden", .hidden, hiddenItems))
+            }
+            groups = built
+        } else {
+            unifiedRoster = nil
+            // [mac] Show Hidden Bots (the right click): a Hidden group last, open sidebar or rail.
+            // [pinned-only] Pinned Bots Only: the pins, and any other bot only while it wants the person or is on show.
+            let sections = Self.pinnedOnly ? BotList.pinnedOnly(bots.railSections(), open: openOwners) : bots.railSections()
+            groups = MacBotsRail.titledGroups(sections, showHidden: bots.railShowsHidden)
+                .filter { open || !$0.items.isEmpty }   // the rail draws no empty section (no heading to carry it)
+        }
         // [chats-under] Open, each bot's chats under its row, as Filter › Chats Under Bots lists them in the Bots list
-        // (the rail's heads have no room for them).
-        let chats = open ? bots.railChats(for: groups.flatMap { $0.items.compactMap { $0.item.bot?.id } }) : [:]
+        // (the rail's heads have no room for them). In All Gateways mode, attach chats under the active gateway's bots.
+        let primaryAccountId = tabs.services.account?.id
+        let primaryBotIds = groups.flatMap { $0.items.compactMap { entry -> String? in
+            if let accId = entry.item.accountId, accId != primaryAccountId { return nil }
+            return entry.item.bot?.id
+        } }
+        let chats = open ? bots.railChats(for: primaryBotIds) : [:]
         let style = BotChatsStyle.saved
         var nextChats: [String: MacSidebarChat] = [:]
         var nextHeadings: [String: MacSidebarHeading] = [:]
@@ -1288,11 +1348,23 @@ final class MacSidebar: UIView {
                         // [mac] A section's heading has the list's section menu on its right click (Rename…, Move, Delete).
                         heading.sectionId = id
                         heading.addInteraction(UIContextMenuInteraction(delegate: self))
+                    } else if case .gateway(let accountId) = group.block {
+                        // [all-gateways] Gateway heading: live 3-tone status dot, collapsed count, and right-click gateway menu.
+                        heading.gatewayAccountId = accountId
+                        heading.addInteraction(UIContextMenuInteraction(delegate: self))
                     }
+                }
+                if case .gateway(let accountId) = group.block, let meta = unifiedRoster?.metaByAccountId[accountId] {
+                    heading.setGatewayIndicator(tone: meta.tone, status: meta.statusLabel, count: meta.itemCount)
+                } else {
+                    heading.setGatewayIndicator(tone: nil, status: nil, count: nil)
                 }
                 if nextHeadings[key] == nil { nextHeadings[key] = heading }
                 arranged.append(heading)
-                signature.append("#\(heading.key)\(group.title)\(heading.isFolded ? "-" : "+")")
+                let gwSig: String = if case .gateway(let accountId) = group.block, let meta = unifiedRoster?.metaByAccountId[accountId] {
+                    "|\(meta.tone)|\(meta.statusLabel ?? "")|\(meta.itemCount)"
+                } else { "" }
+                signature.append("#\(heading.key)\(group.title)\(heading.isFolded ? "-" : "+")\(gwSig)")
                 if heading.isFolded { continue }
                 if group.items.isEmpty, case .user(let id) = group.block {
                     // [mac] An empty section stays, with the list's hint, and takes a dragged bot (`railLanding`).
@@ -1311,7 +1383,9 @@ final class MacSidebar: UIView {
                 next[item.key] = head
                 arranged.append(head)
                 signature.append(item.key)
-                guard let bot = item.bot, let picked = chats[bot.id] else { continue }
+                guard let bot = item.bot,
+                      (item.accountId == nil || item.accountId == primaryAccountId),
+                      let picked = chats[bot.id] else { continue }
                 var looks: [(key: String, look: MacSidebarChat.Look)] = picked.shown.enumerated().map { index, session in
                     (bot.id + "\u{1F}" + session.id,
                      MacSidebarChat.Look(kind: .chat(session), botName: bot.name, tint: bot.chatsTint,
@@ -1460,6 +1534,8 @@ final class MacSidebar: UIView {
             switch head.item {
             case .bot(let bot): self.openBotChat(bot.id)
             case .room(let room): self.openRoom(room.id)
+            case .scopedBot(let scoped): self.openScopedBotChat(scoped)
+            case .scopedRoom(let scoped): self.openScopedRoom(scoped)
             }
         }, for: .touchUpInside)
         head.addInteraction(UIContextMenuInteraction(delegate: self))
@@ -1523,6 +1599,28 @@ final class MacSidebar: UIView {
         tabs.botsViewController.openRoom(key)
     }
 
+    /// [all-gateways] Opens a bot belonging to any saved gateway, focusing that gateway smoothly if needed.
+    private func openScopedBotChat(_ scoped: ScopedBotItem) {
+        guard let tabs, let appModel = tabs.services as? AppModel else { return }
+        let markKey = scoped.wireKey
+        appModel.focusGatewayForUnifiedOpen(accountId: scoped.accountId, from: tabs.botsViewController) { [weak self, weak tabs] in
+            guard let self, let tabs else { return }
+            self.showBots(marking: markKey)
+            tabs.botsViewController.open(scoped.bot.id)
+        }
+    }
+
+    /// [all-gateways] Opens a group chat belonging to any saved gateway, focusing that gateway smoothly if needed.
+    private func openScopedRoom(_ scoped: ScopedRoomItem) {
+        guard let tabs, let appModel = tabs.services as? AppModel else { return }
+        let markKey = scoped.wireKey
+        appModel.focusGatewayForUnifiedOpen(accountId: scoped.accountId, from: tabs.botsViewController) { [weak self, weak tabs] in
+            guard let self, let tabs else { return }
+            self.showBots(marking: markKey)
+            tabs.botsViewController.openRoom(scoped.room.id)
+        }
+    }
+
     private func showBots(marking key: String) {
         guard let tabs, let bots = tabs.controller(for: .bots) else { return }
         if tabs.selectedViewController !== bots {
@@ -1538,7 +1636,15 @@ final class MacSidebar: UIView {
     /// The bot (or group chat, by room key) whose own chat is on show beside the list (nil: none, or another screen).
     /// [chats-under] `chat`: a bot's other chat on show (bot id + U+001F + session id), marked under its bot if listed there.
     func markOpen(bot: String?, room: String? = nil, chat: String? = nil) {
-        setOpenHead(bot ?? room.map(MacBotsRail.Item.roomKey) ?? chat)
+        let key: String?
+        if let activeAccountId = tabs?.services.account?.id, unifiedRoster != nil {
+            if let bot { key = ScopedBotKey(accountId: activeAccountId, profile: bot).wireKey }
+            else if let room { key = ScopedRoomKey(accountId: activeAccountId, roomId: room).wireKey }
+            else { key = chat }
+        } else {
+            key = bot ?? room.map(MacBotsRail.Item.roomKey) ?? chat
+        }
+        setOpenHead(key)
         markHeads()
         syncUsageProfile()
     }
@@ -1726,8 +1832,10 @@ final class MacSidebar: UIView {
         let current = rows.first(where: \.isCurrent)?.title ?? tabs.services.account?.label ?? tabs.services.account?.baseURL.host() ?? ""
         let switcher = switcherActive
         let switching = switcher ? gateways?.switchingTo.flatMap { id in rows.first { $0.id == id }?.title } : nil
+        let allMode = switcher && AllGatewaysMode.effective(accounts: rows.map(\.account), activeAccount: tabs.services.account)
+        let allLabel = rows.contains(where: { $0.account.isOpenClaw }) ? "All Hermes Gateways" : "All Gateways"
         let news = switcher && switching == nil && (gateways?.otherNews ?? 0) > 0
-        let title = switching.map { "Switching to \($0)…" } ?? current
+        let title = switching.map { "Switching to \($0)…" } ?? (allMode ? allLabel : current)
         let state = tabs.services.connection
         let shapes = HQAccessibility.differentiateWithoutColour
         let (dotColour, ring, square): (UIColor, Bool, Bool) = switch state {
@@ -2538,8 +2646,19 @@ extension MacSidebar: UIContextMenuInteractionDelegate, UIDragInteractionDelegat
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                 configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
         // [bots-rail] A head's menu is its row's in the Bots list. [rail-more] A group chat's too (Group Info, Pin…).
-        if let heading = interaction.view as? MacSidebarHeading, let id = heading.sectionId {
-            return tabs?.botsViewController.organizer?.sectionContextMenu(id)
+        if let heading = interaction.view as? MacSidebarHeading {
+            if let id = heading.sectionId {
+                return tabs?.botsViewController.organizer?.sectionContextMenu(id)
+            }
+            if let accountId = heading.gatewayAccountId,
+               let meta = unifiedRoster?.metaByAccountId[accountId],
+               let appModel = tabs?.services as? AppModel {
+                let ordered = unifiedRoster?.orderedAccountIds ?? []
+                let host = tabs?.botsViewController
+                return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak appModel, weak host] _ in
+                    appModel?.gatewayHeaderMenu(for: meta, orderedIds: ordered, from: host)
+                }
+            }
         }
         // [Mac UI check 2026-11-13] A chat under its bot: that chat's own actions (Pin, Rename…, Move to Project,
         // Archive, Delete…), the same menu its row in Sessions has. "N more" keeps the sidebar's menu.
@@ -2553,12 +2672,36 @@ extension MacSidebar: UIContextMenuInteractionDelegate, UIDragInteractionDelegat
         if let head = interaction.view as? MacRailHead {
             switch head.item {
             case .bot(let bot): return tabs?.botsViewController.organizer?.contextMenu(for: bot)
+            case .scopedBot(let scoped):
+                if scoped.accountId == tabs?.services.account?.id {
+                    return tabs?.botsViewController.organizer?.contextMenu(for: scoped.bot)
+                }
+                return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+                    let open = UIAction(title: "Open Chat", image: UIImage(systemName: "bubble.left")) { [weak self] _ in
+                        self?.openScopedBotChat(scoped)
+                    }
+                    return UIMenu(title: "\(scoped.bot.name) · \(scoped.gatewayTitle)", children: [open])
+                }
             case .room(let room):
                 guard let host = tabs?.botsViewController, let groups = tabs?.services as? GroupServices else { return nil }
                 return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak host, weak head] _ in
                     guard let host else { return nil }
                     // Mac polish #31: the list's own room menu, with its Move to Section.
                     return BotMenuNode.uiMenu(host.roomMenuNodes(room, services: groups, source: { head }), title: room.name).menu
+                }
+            case .scopedRoom(let scoped):
+                if scoped.accountId == tabs?.services.account?.id,
+                   let host = tabs?.botsViewController, let groups = tabs?.services as? GroupServices {
+                    return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak host, weak head] _ in
+                        guard let host else { return nil }
+                        return BotMenuNode.uiMenu(host.roomMenuNodes(scoped.room, services: groups, source: { head }), title: scoped.room.name).menu
+                    }
+                }
+                return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+                    let open = UIAction(title: "Open Group Chat", image: UIImage(systemName: "bubble.left.and.bubble.right")) { [weak self] _ in
+                        self?.openScopedRoom(scoped)
+                    }
+                    return UIMenu(title: "\(scoped.room.name) · \(scoped.gatewayTitle)", children: [open])
                 }
             }
         }

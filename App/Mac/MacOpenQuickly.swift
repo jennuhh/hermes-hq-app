@@ -493,6 +493,12 @@ import UIKit
     #if DEBUG
     /// MacShots' nav tour: the panel on show opens its marked row, as Return would.
     static func debugOpenMarked() { shown?.openMarked() }
+    /// [all-gateways] Demo capture helper: fills the search field and refreshes results.
+    static func debugSetQuery(_ text: String) {
+        guard let shown else { return }
+        shown.field.text = text
+        shown.typed()
+    }
     #endif
 
     /// [mac-feel] Fading out after Esc or a click outside (`hqHidePanel`).
@@ -620,9 +626,17 @@ extension MacOpenQuickly {
             root.sessionsViewController.openChat(session)
             return true
         case .bots:
-            guard let tab = root.controller(for: .bots), root.services.bots.contains(where: { $0.id == item.id }) else { return false }
+            let profile = item.profile ?? ScopedBotKey(wireKey: item.id)?.profile ?? item.id
+            if let accountId = item.accountId, let appModel = root.services as? AppModel, accountId != appModel.account?.id {
+                appModel.focusGatewayForUnifiedOpen(accountId: accountId, from: root) {
+                    if let tab = root.controller(for: .bots) { pick(tab) }
+                    root.botsViewController.open(profile)
+                }
+                return true
+            }
+            guard let tab = root.controller(for: .bots), root.services.bots.contains(where: { $0.id == profile }) else { return false }
             pick(tab)
-            root.botsViewController.open(item.id)
+            root.botsViewController.open(profile)
             return true
         case .goTo:
             if item.id.hasPrefix("tab-"), let index = Int(item.id.dropFirst(4)), root.placedTabs.indices.contains(index) {

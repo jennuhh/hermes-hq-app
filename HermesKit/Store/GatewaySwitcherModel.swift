@@ -26,6 +26,10 @@ final class GatewaySwitcherModel {
     @ObservationIgnored let directory: URL
     /// The account in use (its own Bots list shows its dots).
     @ObservationIgnored var currentId: () -> String? = { nil }
+    /// [all-gateways] Secondary accounts kept live in `MultiGatewayPool`: skip redundant REST probes for them.
+    @ObservationIgnored var skipAccounts: () -> Set<String> = { [] }
+    /// [all-gateways] Live unread count for a pooled secondary account (nil: use the REST-polled `counts`).
+    @ObservationIgnored var liveUnreadCount: ((String) -> Int?)?
     /// Makes the REST-only client for a parked account (tests replace it).
     @ObservationIgnored var makeProbe: (StoredAccount) -> any ParkedAccountReading = { AccountProbe(stored: $0) }
     /// Called after counts or the saved accounts change.
@@ -63,7 +67,10 @@ final class GatewaySwitcherModel {
 
     var otherNews: Int {
         let current = currentId()
-        return store.accounts.filter { $0.id != current }.reduce(0) { $0 + (counts[$1.id] ?? 0) }
+        return store.accounts.filter { $0.id != current }.reduce(0) { total, account in
+            let news = liveUnreadCount?(account.id) ?? counts[account.id] ?? 0
+            return total + news
+        }
     }
 
     // MARK: Schedule (`installGatewaySwitcher`)
@@ -177,7 +184,8 @@ final class GatewaySwitcherModel {
 
     private func performCheck(force: Bool) async {
         let current = currentId()
-        for account in store.accounts where account.id != current {
+        let skipped = skipAccounts()
+        for account in store.accounts where account.id != current && !skipped.contains(account.id) {
             if Task.isCancelled { return }
             guard let stored = store.stored(account) else { continue }
             let accountGen = generation
