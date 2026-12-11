@@ -108,7 +108,7 @@ public sealed partial class ChatPage : Page
                 Session = session, Page = this, Shelf = Shelf, ComposerLeading = ComposerLeading,
                 ComposerTrailing = ComposerTrailing, Dock = Dock, MoreMenu = MoreMenu, HeaderTrailing = HeaderTrailing, Inspector = Inspector,
                 ShowInspector = ShowInspector, IsInspectorShown = () => InspectorShown, IsBotChat = args.BotChat, Composer = Composer,
-                TranscriptFooter = TranscriptFooter, TranscriptOverlay = TranscriptOverlay, Transcript = Messages, TranscriptEmpty = TranscriptEmpty,
+                TranscriptFooter = TranscriptFooter, TranscriptOverlay = TranscriptOverlay, TopBanner = TopBanner, Transcript = Messages, TranscriptEmpty = TranscriptEmpty,
                 RowCount = () => vm.Items.Count, HasHiddenRows = () => session.HasOlder,
                 SetStatus = s => { if (_vm == vm) { _statusOverride = s; UpdateComposer(); } },
             };

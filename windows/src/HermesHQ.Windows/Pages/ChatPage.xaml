@@ -68,6 +68,7 @@
 
                 <!-- [mac-session-tabs] In-chat session strip under the header for bot/session chats. -->
                 <controls:SessionStrip x:Name="SessionTabs" Visibility="Collapsed" />
+                <StackPanel x:Name="TopBanner" Spacing="4" Padding="12,4,12,0" MaxWidth="900" HorizontalAlignment="Stretch" />
             </StackPanel>
 
             <ListView x:Name="Messages" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="False"

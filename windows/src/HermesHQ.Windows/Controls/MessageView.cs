@@ -1486,6 +1486,21 @@ public sealed partial class MessageView : ContentControl
             menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(react);
         }
+        if (owner != null && !m.IsStreaming && !m.IsPending && m.Error == null)
+        {
+            var tidyItem = new MenuFlyoutItem
+            {
+                Text = "Tidy From Here",
+                Icon = new FontIcon { Glyph = "\uE7B8" },
+            };
+            tidyItem.Click += (_, _) =>
+            {
+                var ts = m.LatestTimestamp ?? m.Timestamp;
+                var cutoff = ts?.ToLocalTime().ToString("MMM d") ?? DateTimeOffset.Now.ToString("MMM d");
+                Hermes.Core.Briefs.MainChatDeclutter.SetTidyMark(owner.ScopeKey, m.Id, cutoff, m.RowId, ts?.ToUniversalTime());
+            };
+            menu.Items.Add(tidyItem);
+        }
         return menu;
     }
 

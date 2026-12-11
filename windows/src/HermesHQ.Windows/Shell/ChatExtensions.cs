@@ -40,6 +40,8 @@ public sealed class ChatContext
     public required StackPanel TranscriptFooter { get; init; }
     /// Floats over the transcript's bottom edge, just above the message box (the Mac's jump button: Approval needed).
     public required Grid TranscriptOverlay { get; init; }
+    /// Compact banner strip right below the header/session tabs (e.g. "Since you were here").
+    public StackPanel? TopBanner { get; init; }
     /// The transcript list itself (its scroll position; bring a footer row into view).
     public required ListView Transcript { get; init; }
     /// Words the header shows in place of "Replying…" (the Mac's "Waiting for your approval", in orange); null gives
