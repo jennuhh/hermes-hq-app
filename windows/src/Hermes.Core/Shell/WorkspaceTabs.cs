@@ -101,6 +101,18 @@ public sealed class WorkspaceTabList
         return true;
     }
 
+    /// Replaces a session tab's stored id in place when compaction rotates the id (dedupes if target is already open).
+    public bool ReplaceSessionId(string profile, string fromId, string toId)
+    {
+        if (string.IsNullOrEmpty(toId) || fromId == toId) return false;
+        var idx = _tabs.FindIndex(t => t.Kind == WorkspaceTabKind.Session && t.Profile == profile && t.Id == fromId);
+        if (idx < 0) return false;
+        var existing = _tabs.FindIndex(t => t.Kind == WorkspaceTabKind.Session && t.Profile == profile && t.Id == toId);
+        if (existing >= 0) _tabs.RemoveAt(idx);
+        else _tabs[idx] = _tabs[idx] with { Id = toId };
+        return true;
+    }
+
     /// Closes the tab with `tabId`. When closing the active tab, returns the adjacent tab to activate next
     /// (the tab that shifts into the same slot on the right, or the tab to its left if it was rightmost, or null if empty).
     public (bool Removed, WorkspaceTabRecord? NextActive) Close(string tabId, string? activeTabId)

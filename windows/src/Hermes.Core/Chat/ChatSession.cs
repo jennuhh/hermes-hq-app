@@ -190,6 +190,25 @@ public sealed partial class ChatSession : IAsyncDisposable
         if (Interlocked.Exchange(ref _reportedRunning, now) != now) RunningChanged?.Invoke(now == 1);
     }
 
+    /// Follows a gateway-resolved or compacted stored session id, migrating local draft scope and notifying listeners.
+    public bool AdoptCompactedId(string? resolved)
+    {
+        var next = resolved?.Trim();
+        if (string.IsNullOrEmpty(next)) return false;
+        string from;
+        string draftScopeBefore;
+        lock (_lock)
+        {
+            if (next == StoredId) return false;
+            from = StoredId;
+            draftScopeBefore = DraftScope;
+            StoredId = next;
+        }
+        MigrateDraftScope(draftScopeBefore);
+        StoredIdResolved?.Invoke(from, next);   // [WIN-OWN-TURN-ROWS]
+        return true;
+    }
+
     public ChatSession(HermesClient client, string profile, string storedId, string title)
     {
         _client = client;
@@ -263,6 +282,7 @@ public sealed partial class ChatSession : IAsyncDisposable
         }
         var history = RefreshAsync(ct);
         var bind = ResumeAsync(ct);
+        _ = bind.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
         try { await history; }
         catch (GatewayException) { OpenFailed = true; throw; }   // [WIN-PROBLEM-CARD-REST] the Mac's `openError`
         try { await bind; } catch (GatewayException) { /* the first send resumes again */ }
@@ -296,6 +316,7 @@ public sealed partial class ChatSession : IAsyncDisposable
         CancelOlderHistory();
         var page = await _client.HistoryAsync(Profile, StoredId, 24, 0, ct);
         CancelOlderHistory();
+        AdoptCompactedId(page.SessionId);
         lock (_lock)
         {
             _nextOffset = page.NextOffset;
@@ -391,14 +412,7 @@ public sealed partial class ChatSession : IAsyncDisposable
             catch (GatewayException e) { NoteResumeFailed(e); throw; }   // [WIN-COMPOSER-CARD-IDS] "Couldn’t reopen this chat"
             NoteResumed();   // [WIN-COMPOSER-CARD-IDS] the chat came back
             _runtimeId = res.Text("session_id") ?? throw new GatewayException("rpc", "The gateway didn't open the chat.");
-            if ((res.Text("session_key") ?? res.Text("resumed")) is { } resolved && resolved != StoredId)
-            {
-                var draftScopeBefore = DraftScope;
-                var from = StoredId;
-                StoredId = resolved;
-                MigrateDraftScope(draftScopeBefore);
-                StoredIdResolved?.Invoke(from, resolved);   // [WIN-OWN-TURN-ROWS]
-            }
+            AdoptCompactedId(res.Text("session_key") ?? res.Text("resumed"));
             // [WIN-INFLIGHT-GRAFT] running, the inflight and queued prompts, a lost send that arrived after all
             if (GraftInflight(res, resuming: res.Str("status") == "resuming")) _ = RefreshQuietly();
             ApplyQueueHeld(res);
@@ -716,6 +730,7 @@ public sealed partial class ChatSession : IAsyncDisposable
         if (e.Type == "session.resume_progress" && e.Payload.Str("status") == "failed") { _runtimeId = null; StopTerminalReached(); return; }
         if (e.Type == "session.info" && e.Payload is JsonObject info)
         {
+            AdoptCompactedId(info.Text("stored_session_id") ?? info.Text("session_key"));
             Cwd = info.Str("cwd") ?? Cwd;
             CacheWarmUntil = Hermes.Core.Composer.PromptCacheClock.MergeWarmUntil(CacheWarmUntil, info);
             InfoChanged?.Invoke(info);

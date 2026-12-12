@@ -174,9 +174,12 @@ public sealed partial class ChatPage : Page
 
     public int MessageCount => _vm?.Items.Count ?? 0;
     public bool IsBusy => _vm?.Busy == true;
+    internal bool HasActiveTurn => _vm?.Busy == true || _context?.Session.ExternalWorking == true;
     /// The open chat's stored id and title (the screenshot walks check `/new` put a new chat in this one's place).
     public string? StoredId { get; private set; }
     public string? ChatTitle { get; private set; }
+    internal static event Action<string, string, string>? SessionIdRotated;
+    internal void FollowCompactedId(string resolvedId) => _context?.Session.AdoptCompactedId(resolvedId);
     /// The chat's folder as its resume info and `session.info` give it (the Mac's `LiveChatSession.workingDirectory`);
     /// null until known. New Chat Here starts in the project holding it (Hermes.Core.Shell.NewChatHere).
     public string? LiveCwd => _context?.Session.Cwd;
@@ -263,12 +266,13 @@ public sealed partial class ChatPage : Page
                 SyncPendingScopeFromCwd(session);
                 UpdateProjectSubtitle();
             });
-            void OnStoredIdResolved(string _, string resolved) => DispatcherQueue.TryEnqueue(() =>
+            void OnStoredIdResolved(string from, string resolved) => DispatcherQueue.TryEnqueue(() =>
             {
                 if (AppShutdown.Stopping || !Owns(opening)) return;
                 StoredId = resolved;
                 SessionTabs.Configure(args.Profile, resolved, args.BotChat, isTaskChat: SessionStripRules.IsTaskChatTitle(ChatTitle), isGroupRoom: false);
                 UpdateProjectSubtitle();
+                SessionIdRotated?.Invoke(args.Profile, from, resolved);
             });
             void OnTranscriptChanged()
             {

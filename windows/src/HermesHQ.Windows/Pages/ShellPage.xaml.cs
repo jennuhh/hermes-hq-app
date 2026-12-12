@@ -294,6 +294,7 @@ public sealed partial class ShellPage : Page
         _client.Rpc.StateChanged += OnConnection;
         _client.Session.Ended += OnEnded;
         _hub.Changed += Rebuild;
+        ChatPage.SessionIdRotated += OnSessionIdRotated;
         Places.BadgesChanged += Rebuild;
         WorkingRing.Changed += OnWorkingRing;
         DensitySizes.Changed += OnDensity;
@@ -337,6 +338,7 @@ public sealed partial class ShellPage : Page
         _notice = null;
         Navigator.Requested -= Show;
         if (_hub != null) _hub.Changed -= Rebuild;
+        ChatPage.SessionIdRotated -= OnSessionIdRotated;
         Places.BadgesChanged -= Rebuild;
         WorkingRing.Changed -= OnWorkingRing;
         DensitySizes.Changed -= OnDensity;
@@ -669,6 +671,12 @@ public sealed partial class ShellPage : Page
     private void Rebuild()
     {
         if (_hub == null || _detached || AppShutdown.Stopping) return;
+        if (_openChat is { } open && !_openIsBotChat
+            && _hub.Sessions.ResolveRow(open.Profile, open.StoredId) is { } moved && moved.Id != open.StoredId)
+        {
+            OnSessionIdRotated(open.Profile, open.StoredId, moved.Id);
+            (ContentFrame.Content as ChatPage)?.FollowCompactedId(moved.Id);
+        }
         var rail = Rail;
         var items = Items();
         var mode = ModeSignature(rail);
@@ -1783,6 +1791,22 @@ public sealed partial class ShellPage : Page
         SyncWorkspaceBar();
     }
 
+    private void OnSessionIdRotated(string profile, string fromId, string toId)
+    {
+        if (_detached || AppShutdown.Stopping || string.IsNullOrEmpty(toId) || fromId == toId) return;
+        if (_tabList.ReplaceSessionId(profile, fromId, toId)) PersistWorkspaceTabs();
+        if (_openChat is { } open && !_openIsBotChat && open.Profile == profile
+            && (open.StoredId == fromId || open.StoredId == toId))
+        {
+            _openChat = open with { StoredId = toId };
+            _openKey = "chat:" + profile + "/" + toId;
+            if (_hub?.Sessions.Selected is { } sel && sel.Profile == profile && sel.Id == fromId)
+                _hub.Sessions.Selected = (profile, toId);
+            Mark(_openKey);
+        }
+        SyncWorkspaceBar();
+    }
+
     private void SyncWorkspaceBar()
     {
         if (_detached || AppShutdown.Stopping) return;
@@ -1797,6 +1821,8 @@ public sealed partial class ShellPage : Page
             var working = false;
             var unread = false;
             string? glyph = null;
+            var tabId = record.TabId;
+            var tabSessionId = record.Id;
             if (record.Kind == WorkspaceTabKind.Place)
             {
                 var place = Places.All.FirstOrDefault(p => p.Id == record.Id);
@@ -1809,14 +1835,21 @@ public sealed partial class ShellPage : Page
             }
             else if (record.Kind == WorkspaceTabKind.Session)
             {
-                var summary = sessions?.FirstOrDefault(s => s.Id == record.Id && s.Profile == record.Profile)
-                    ?? sessions?.FirstOrDefault(s => s.Id == record.Id);
+                var summary = sessions?.FirstOrDefault(s => s.Profile == record.Profile && s.MatchesSessionId(record.Id))
+                    ?? sessions?.FirstOrDefault(s => s.MatchesSessionId(record.Id));
                 if (summary != null)
                 {
+                    if (summary.Id != record.Id && _tabList.ReplaceSessionId(record.Profile, record.Id, summary.Id))
+                    {
+                        tabsChanged = true;
+                        tabSessionId = summary.Id;
+                        tabId = $"session:{record.Profile}:{summary.Id}";
+                        activeId = ActiveWorkspaceTabId();
+                    }
                     if (!string.IsNullOrWhiteSpace(summary.Title))
                     {
                         title = summary.Title;
-                        if (_tabList.UpdateTitle(record.TabId, title)) tabsChanged = true;
+                        if (_tabList.UpdateTitle(tabId, title)) tabsChanged = true;
                     }
                     working = summary.IsRunning || summary.Status == SessionStatus.Working;
                     unread = summary.Unread;
@@ -1834,12 +1867,12 @@ public sealed partial class ShellPage : Page
             }
 
             items.Add(new WorkspaceBarTab(
-                record.TabId,
+                tabId,
                 record.Kind,
                 record.Profile,
-                record.Id,
+                tabSessionId,
                 string.IsNullOrWhiteSpace(title) ? "Chat" : title,
-                IsActive: string.Equals(activeId, record.TabId, StringComparison.Ordinal),
+                IsActive: string.Equals(activeId, tabId, StringComparison.Ordinal),
                 IsWorking: working,
                 IsUnread: unread,
                 Glyph: glyph));

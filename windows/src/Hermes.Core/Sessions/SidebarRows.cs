@@ -38,6 +38,9 @@ public sealed record SidebarSessionRow
     public string? ParentSessionId { get; init; }
     /// [v1.0.0] Explicit project id returned on `StoredSessionRow` / `ProjectTreeSession` (`project_id`).
     public string? ProjectId { get; init; }
+    /// Compaction lineage root (`_lineage_root_id`) and full lineage segment list (`_lineage_ids`).
+    public string? LineageRootId { get; init; }
+    public IReadOnlyList<string>? LineageIds { get; init; }
 
     public static SidebarSessionRow? From(JsonNode? json)
     {
@@ -71,7 +74,26 @@ public sealed record SidebarSessionRow
             UserId = RosterText.Trimmed(o["user_id"]),
             ParentSessionId = RosterText.Trimmed(o["parent_session_id"]),
             ProjectId = RosterText.Trimmed(o["project_id"]),
+            LineageRootId = RosterText.Trimmed(o["_lineage_root_id"]),
+            LineageIds = o["_lineage_ids"] is JsonArray lineageArr
+                && lineageArr.Select(RosterText.Trimmed).OfType<string>().Distinct(StringComparer.Ordinal).ToList() is { Count: > 0 } lineageList
+                ? lineageList
+                : null,
         };
+    }
+
+    public string DurableId => LineageRootId ?? Id;
+    public bool MatchesSessionId(string sessionId) =>
+        Id == sessionId || LineageRootId == sessionId || (LineageIds?.Contains(sessionId) == true);
+    public string? LiveId(Func<string, bool> matches)
+    {
+        if (matches(Id)) return Id;
+        if (LineageIds is { } ids)
+        {
+            foreach (var candidate in ids)
+                if (matches(candidate)) return candidate;
+        }
+        return LineageRootId is { } root && matches(root) ? root : null;
     }
 
     public long TotalTokens => (InputTokens ?? 0) + (OutputTokens ?? 0);

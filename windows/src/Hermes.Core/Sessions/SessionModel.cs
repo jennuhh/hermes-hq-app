@@ -107,7 +107,13 @@ public sealed record SessionSummary
     public Coding.SessionPRStatus? PullRequest { get; init; }
     /// [v1.0.0] Explicit project id when set on the stored session row (`project_id`).
     public string? ProjectId { get; init; }
+    /// Compaction lineage root (`_lineage_root_id`) and full lineage segment list (`_lineage_ids`).
+    public string? LineageRootId { get; init; }
+    public IReadOnlyList<string>? LineageIds { get; init; }
 
+    public string DurableId => LineageRootId ?? Id;
+    public bool MatchesSessionId(string sessionId) =>
+        Id == sessionId || LineageRootId == sessionId || (LineageIds?.Contains(sessionId) == true);
     public string Key => SessionListPipeline.Key(this);
 }
 

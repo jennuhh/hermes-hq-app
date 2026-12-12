@@ -120,8 +120,23 @@ public sealed class SessionStore
         if (latest == null || Transcripts.TimelineNotes.IsTaskSnapshot(latest.Text) || row.Recency > latest.At) return null;
         return latest.Text;
     }
-    /// The chat on screen (its dot stays off).
-    public (string Profile, string Id)? Selected { get; set; }
+    private (string Profile, string Id)? _selected;
+    private string? _selectedLineage;
+    /// The chat on screen (its dot stays off); tracks compaction lineage across `Apply`.
+    public (string Profile, string Id)? Selected
+    {
+        get { lock (_gate) return _selected; }
+        set
+        {
+            lock (_gate)
+            {
+                _selected = value;
+                _selectedLineage = value is { } sel
+                    ? FindRowLocked(sel.Profile, sel.Id, null)?.DurableId ?? sel.Id
+                    : null;
+            }
+        }
+    }
     /// Display names by profile (from the Bots list), for owners and Group By Bot.
     public IReadOnlyDictionary<string, string> BotNames { get; set; } = new Dictionary<string, string>();
     /// Bot order for the chips (the Bots list's).
@@ -214,6 +229,7 @@ public sealed class SessionStore
             if (payload.Recents is { } rows) { _recents = rows; Failure = null; }
             else Failure = "Your gateway couldn’t list sessions.";
             if (payload.Messaging is { } m) _messaging = m;
+            AbsorbSelectedLocked();
             Device.Unread.Observe(_recents.Concat(_messaging).ToList());
             Loaded = true;
             Reads++;
@@ -376,9 +392,46 @@ public sealed class SessionStore
         lock (_gate) return _recents.ToList();
     }
 
-    public SidebarSessionRow? Row(string profile, string id)
+    public SidebarSessionRow? ResolveRow(string profile, string id, string? lineageRoot = null)
     {
-        lock (_gate) return _recents.Concat(_archived).Concat(_messaging).FirstOrDefault(r => r.Id == id && r.Profile == profile);
+        lock (_gate) return FindRowLocked(profile, id, lineageRoot);
+    }
+
+    public SidebarSessionRow? Row(string profile, string id) => ResolveRow(profile, id);
+
+    private SidebarSessionRow? FindRowLocked(string profile, string id, string? lineageRoot)
+    {
+        SidebarSessionRow? fallback = null;
+        foreach (var r in _recents.Concat(_archived).Concat(_messaging))
+        {
+            if (r.Profile != profile) continue;
+            if (r.Id == id) return r;
+            if (fallback == null && (r.MatchesSessionId(id)
+                || (lineageRoot != null && (r.DurableId == lineageRoot || r.MatchesSessionId(lineageRoot)))))
+            {
+                fallback = r;
+            }
+        }
+        return fallback;
+    }
+
+    private void AbsorbSelectedLocked()
+    {
+        if (_selected is not { } sel) return;
+        foreach (var exact in _recents.Concat(_archived).Concat(_messaging))
+        {
+            if (exact.Profile == sel.Profile && exact.Id == sel.Id)
+            {
+                _selectedLineage = exact.DurableId;
+                return;
+            }
+        }
+        if (FindRowLocked(sel.Profile, sel.Id, _selectedLineage) is { } moved)
+        {
+            _selected = (moved.Profile, moved.Id);
+            _selectedLineage = moved.DurableId;
+            Device.Unread.Opened(moved, moved.Unread == true && ReadOnly);
+        }
     }
 
     /// [WIN-LOST-SEND-MARKER] The row's pending line (a send that may not have arrived, else words waiting in the
@@ -393,11 +446,19 @@ public sealed class SessionStore
 
     private SessionSummary Summary(SidebarSessionRow row, bool archived = false)
     {
-        var selected = Selected is { } s && s.Profile == row.Profile && s.Id == row.Id;
-        bool local; string? step;
-        lock (_gate) { local = _running.Contains(row.Id); step = _steps.GetValueOrDefault(row.Id); }
-        var running = Live.Working.Contains(row.Id) || local;
-        var waiting = Live.Waiting.Contains(row.Id);
+        bool selected;
+        string? runningId;
+        string? step;
+        var waiting = row.LiveId(id => Live.Waiting.Contains(id)) != null;
+        lock (_gate)
+        {
+            selected = _selected is { } s && s.Profile == row.Profile
+                && (row.MatchesSessionId(s.Id) || (_selectedLineage != null && row.DurableId == _selectedLineage));
+            runningId = row.LiveId(id => Live.Working.Contains(id) || _running.Contains(id));
+            var stepId = runningId ?? row.LiveId(id => _steps.ContainsKey(id));
+            step = stepId != null ? _steps.GetValueOrDefault(stepId) : null;
+        }
+        var running = runningId != null;
         var unread = Device.Unread.IsUnread(row, ChatSource.IsMessaging(row.Source), selected, running, selected);
         var pinned = Device.Pins.TryGetValue(row.WriteKey, out var kept) ? kept : row.Pinned == true;
         static DateTimeOffset? At(double? s) => s is > 0 ? DateTimeOffset.FromUnixTimeMilliseconds((long)(s.Value * 1000)) : null;
@@ -410,7 +471,7 @@ public sealed class SessionStore
             Outside = ChatSource.IsMessaging(row.Source), Tokens = row.TotalTokens, Cost = row.CostUsd,
             Metadata = SessionRules.Metadata(row.GitBranch, row.Model, row.MessageCount, row.ToolCallCount),
             Branch = row.GitBranch, Cwd = row.Cwd, Model = row.Model, MessageCount = row.MessageCount, Owner = row.UserId,
-            ProjectId = row.ProjectId,
+            ProjectId = row.ProjectId, LineageRootId = row.LineageRootId, LineageIds = row.LineageIds,
             Pending = pending,
             Status = waiting ? SessionStatus.NeedsInput : running ? SessionStatus.Working : unread ? SessionStatus.Unread
                 : pending is { Failed: false } ? SessionStatus.Draft : SessionStatus.Idle,

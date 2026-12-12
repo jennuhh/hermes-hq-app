@@ -11,7 +11,8 @@ namespace Hermes.Core;
 /// turn carries its first row's time, so the messages alone understate them).
 /// [v1.0.0] NextCursor (`pagination.next_cursor`) & ForkAfterRowId (`fork_after_row_id`).
 public sealed record HistoryPage(IReadOnlyList<ChatMessage> Messages, long NextOffset, bool PossiblyTruncated,
-    DateTimeOffset? NewestStoredAt = null, long? NewestRowId = null, string? NextCursor = null, long? ForkAfterRowId = null);
+    DateTimeOffset? NewestStoredAt = null, long? NewestRowId = null, string? NextCursor = null, long? ForkAfterRowId = null,
+    string? SessionId = null);
 
 /// [v1.0.0] Decoded RPC `session.history` answer (`SessionHistoryResult`), including `fork_after_row_id`.
 public sealed record SessionHistorySnapshot(int Count, IReadOnlyList<JsonNode> Messages, long? ForkAfterRowId)
@@ -153,6 +154,7 @@ public sealed class HermesClient : IAsyncDisposable, IDisposable
         var next = j.Int("next_offset") ?? p.Int("next_offset") ?? off + rows.Count;
         var nextCursor = p.Text("next_cursor") ?? j.Text("next_cursor");
         var forkAfter = j.Int("fork_after_row_id") is { } f and > 0 ? f : (long?)null;
+        var sessionId = j.Text("session_id");
         DateTimeOffset? newest = null;
         long? newestRow = null;
         foreach (var row in rows)
@@ -160,7 +162,7 @@ public sealed class HermesClient : IAsyncDisposable, IDisposable
             if (row.UnixTime("timestamp") is { } at && (newest is not { } n || at > n)) newest = at;
             if ((row.Int("row_id") ?? row.Int("id")) is { } id && (newestRow is not { } r || id > r)) newestRow = id;
         }
-        return new HistoryPage(HistoryFold.Fold(rows, Interlocked.Increment(ref _pageSeq)), next, truncated, newest, newestRow, nextCursor, forkAfter);
+        return new HistoryPage(HistoryFold.Fold(rows, Interlocked.Increment(ref _pageSeq)), next, truncated, newest, newestRow, nextCursor, forkAfter, sessionId);
     }
 
     /// [v1.0.0] Fetches one display-visible message row with full, untruncated content

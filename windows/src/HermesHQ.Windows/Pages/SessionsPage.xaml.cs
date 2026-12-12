@@ -32,6 +32,9 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
     private SessionActions? _actions;
     private CodingStore? _codingStore;
     private string? _openId;
+    private string? _openProfile;
+    private string? _openSessionId;
+    private string? _openLineageRoot;
     private string _query = "";
     private List<string> _lastSectionSignatures = [];
     private string? _lastModeSignature;
@@ -139,6 +142,7 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
         _codingStore = CodingFeature.GetStore();
         _codingStore.Changed += OnCodingChanged;
         _hub.Changed += Rebuild;
+        ChatPage.SessionIdRotated += OnSessionIdRotated;
         WorkingRing.Changed += OnWorkingRing;
         DensitySizes.Changed += OnDensity;
         ThemeService.Changed += OnThemeChanged;
@@ -165,6 +169,7 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
         }
         if (_hub == null) return;
         _hub.Changed -= Rebuild;
+        ChatPage.SessionIdRotated -= OnSessionIdRotated;
         WorkingRing.Changed -= OnWorkingRing;
         DensitySizes.Changed -= OnDensity;
         ThemeService.Changed -= OnThemeChanged;
@@ -180,7 +185,25 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
         ChatFrame.Content = null;
         ChatFrame.BackStack.Clear();
         _openId = null;
+        _openProfile = null;
+        _openSessionId = null;
+        _openLineageRoot = null;
         ChatPlaceholder.Visibility = Visibility.Visible;
+    }
+
+    private void OnSessionIdRotated(string profile, string fromId, string toId)
+    {
+        if (_openProfile != profile || (_openSessionId != fromId && _openSessionId != toId)) return;
+        var nextKey = profile + "/" + toId;
+        var changed = _openSessionId != toId || _openId != nextKey;
+        _openSessionId = toId;
+        _openId = nextKey;
+        if (Store is { } store)
+        {
+            var nextSel = (profile, toId);
+            if (store.Selected != nextSel) store.Selected = nextSel;
+        }
+        if (changed) Rebuild();
     }
 
     private void OnThemeChanged()
@@ -263,6 +286,29 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
             PageLine.Text = string.Join(" · ", parts.Where(p => p.Length > 0));
         }
 
+        var liveSummaries = store.LiveSummaries();
+        var archivedSummaries = store.Prefs.ShowArchived ? store.ArchivedSummaries() : null;
+        SessionSummary? openMatch = null;
+        if (_openProfile is { } openProfile && _openSessionId is { } openSessionId)
+        {
+            bool MatchesOpen(SessionSummary s) =>
+                s.Profile == openProfile && (s.Id == openSessionId || s.MatchesSessionId(openSessionId)
+                    || (_openLineageRoot != null && (s.DurableId == _openLineageRoot || s.MatchesSessionId(_openLineageRoot))));
+            openMatch = liveSummaries.FirstOrDefault(s => (!s.Archived || store.Prefs.ShowArchived) && MatchesOpen(s))
+                ?? (store.Prefs.ShowArchived ? archivedSummaries?.FirstOrDefault(MatchesOpen) : null);
+            if (openMatch != null)
+            {
+                _openLineageRoot ??= openMatch.DurableId;
+                if (openMatch.Id != _openSessionId)
+                {
+                    _openSessionId = openMatch.Id;
+                    _openId = openMatch.Profile + "/" + openMatch.Id;
+                    store.Selected = (openMatch.Profile, openMatch.Id);
+                    (ChatFrame.Content as ChatPage)?.FollowCompactedId(openMatch.Id);
+                }
+            }
+        }
+
         var sections = new List<List<Row>>();
         var recentRows = prefs.RecentRows;
         var searching = _query.Length > 0;
@@ -282,8 +328,9 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
             if (groupRows.Count > 0) sections.Add(groupRows);
         }
 
-        if (_openId != null && !hasOpenRow && store.Loaded && _query.Length == 0
-            && !store.LiveSummaries().Any(s => s.Profile + "/" + s.Id == _openId && (!s.Archived || store.Prefs.ShowArchived)))
+        var filtersNarrow = SessionFilterWords.FilterCount(filter) > 0 || store.StatusChip != null || store.BotFilter != null;
+        if (_openId != null && !hasOpenRow && openMatch == null && store.Loaded && store.Failure == null
+            && _query.Length == 0 && !filtersNarrow && (ChatFrame.Content as ChatPage)?.HasActiveTurn != true)
         {
             CloseEmbeddedChat();
         }
@@ -914,6 +961,9 @@ public sealed partial class SessionsPage : Page, IKeyRefreshing
         if (Store is not { } store) return;
         var key = s.Profile + "/" + s.Id;
         if (key == _openId) return;
+        _openProfile = s.Profile;
+        _openSessionId = s.Id;
+        _openLineageRoot = s.DurableId;
         _openId = key;
         store.Selected = (s.Profile, s.Id);
         store.KeepNew.Add(SessionListPipeline.Key(s));
