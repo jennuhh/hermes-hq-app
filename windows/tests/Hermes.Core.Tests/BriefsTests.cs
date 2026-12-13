@@ -219,4 +219,127 @@ public class BriefsTests
             PresenceMode.Store = prev;
         }
     }
+
+    [Fact]
+    public void BriefsPageIsRegisteredAndBindable()
+    {
+        var root = AppContext.BaseDirectory;
+        for (var dir = new DirectoryInfo(root); dir != null; dir = dir.Parent)
+            if (File.Exists(Path.Combine(dir.FullName, "windows", "HermesHQ.sln"))) { root = dir.FullName; break; }
+
+        var app = Path.Combine(root, "windows", "src", "HermesHQ.Windows");
+        var registry = File.ReadAllText(Path.Combine(app, "Shell", "FeatureRegistry.cs"));
+        var line = "Features.Briefs.BriefsFeature.Register();";
+        Assert.True(registry.IndexOf(line, StringComparison.Ordinal) is var at && at > 0 && at < registry.IndexOf("ProofWalks.Register()", StringComparison.Ordinal));
+
+        var feature = File.ReadAllText(Path.Combine(app, "Features", "Briefs", "BriefsFeature.cs"));
+        Assert.Contains("Places.Register(\"briefs\", typeof(BriefsPage));", feature);
+
+        var page = File.ReadAllText(Path.Combine(app, "Features", "Briefs", "BriefsPage.cs"));
+        Assert.Contains("[Microsoft.UI.Xaml.Data.Bindable]\npublic sealed partial class BriefsPage : Page", page.Replace("\r\n", "\n"));
+    }
+
+    [Fact]
+    public void TranscriptFilterPairsAssistantBriefWithShortCronTrigger()
+    {
+        var t0 = new DateTimeOffset(2026, 12, 10, 12, 0, 0, TimeSpan.Zero);
+        var longBrief = "Here is the midday digest:\n- PR #42 merged cleanly\n- Two follow-ups pending review";
+        var messages = new List<ChatMessage>
+        {
+            UserMsg("u1", "Morning!", t0),
+            AssistantMsg("a1", "Good morning!", t0.AddSeconds(2)),
+            UserMsg("c1", "[Cronjob \"Midday Digest\" output — scheduled job, not the user.]\nCheck-in", t0.AddMinutes(5), rowId: 10),
+            AssistantMsg("a2", longBrief, t0.AddMinutes(5).AddSeconds(3), rowId: 11),
+            UserMsg("u2", "Thanks!", t0.AddMinutes(6)),
+        };
+
+        var proj = TranscriptFilter.Project(messages, "otto|s1", presenceMode: false, revealSystemTurns: false);
+
+        var routed = Assert.Single(proj.RoutedBriefs);
+        Assert.Equal("Midday Digest", routed.Brief.JobName);
+        Assert.Equal(longBrief, routed.Brief.Body);
+        Assert.DoesNotContain(proj.VisibleMessages, m => m.Id == "c1");
+        Assert.Contains(proj.VisibleMessages, m => m.Id == "a2");
+    }
+
+    [Fact]
+    public void BriefParserSupportsCronDeliveryAndResponseWrappers()
+    {
+        var delivery = BriefParser.TryParse("[Cron delivery: Daily Digest]\nDaily Digest: 3 items ready for review.");
+        Assert.NotNull(delivery);
+        Assert.Equal("Daily Digest", delivery!.JobName);
+        Assert.Equal("3 items ready for review.", delivery.Body);
+
+        var response = BriefParser.TryParse("Cronjob Response: Daily Digest\nAll checks passed.");
+        Assert.NotNull(response);
+        Assert.Equal("Daily Digest", response!.JobName);
+        Assert.Equal("All checks passed.", response.Body);
+    }
+
+    [Fact]
+    public void ExtractResponseFromRunDocumentPrefersResponseSection()
+    {
+        var doc = """
+            # Daily Digest
+
+            ## Prompt
+            Check overnight updates and summarize.
+
+            ## Response
+            Three pull requests landed overnight.
+            Zero errors in background workers.
+
+            ## Metadata
+            exit_code=0
+            """;
+
+        var extracted = BriefParser.ExtractResponseFromRunDocument(doc);
+        Assert.Equal("Three pull requests landed overnight.\nZero errors in background workers.", extracted);
+
+        var errorDoc = """
+            # Daily Digest
+
+            ## Prompt
+            Check overnight updates.
+
+            ## Error
+            Timeout connecting to feed.
+            """;
+
+        Assert.Equal("Timeout connecting to feed.", BriefParser.ExtractResponseFromRunDocument(errorDoc));
+    }
+
+    [Fact]
+    public void StoreUpsertGatewayEntriesUpgradesPreviewAndRespectsBackfillReadState()
+    {
+        var t0 = new DateTimeOffset(2026, 12, 10, 8, 0, 0, TimeSpan.Zero);
+        var store = new BriefsStore();
+
+        var preview = new BriefEntry(
+            Id: "run|otto|j1|r1",
+            JobName: "Daily Digest",
+            Body: "Short preview…",
+            Timestamp: t0,
+            Profile: "otto",
+            SessionId: "s1",
+            JobId: "j1",
+            IsFullBody: false);
+
+        Assert.Equal(1, store.UpsertGatewayEntries([preview], markAsReadIfNew: true));
+        Assert.Equal(0, store.TotalUnreadCount);
+
+        var full = preview with { Body = "Full multi-line brief content from the gateway.", IsFullBody = true };
+        Assert.Equal(0, store.UpsertGatewayEntries([full], markAsReadIfNew: false));
+        Assert.Equal("Full multi-line brief content from the gateway.", store.SnapshotEntries().Single().Body);
+        Assert.True(store.SnapshotEntries().Single().IsFullBody);
+
+        // A later preview sync never overwrites a loaded full body.
+        Assert.Equal(0, store.UpsertGatewayEntries([preview], markAsReadIfNew: false));
+        Assert.Equal("Full multi-line brief content from the gateway.", store.SnapshotEntries().Single().Body);
+
+        // New entry after initial backfill increments unread count when markAsReadIfNew is false.
+        var newer = preview with { Id = "run|otto|j1|r2", Timestamp = t0.AddHours(1), Body = "Fresh update", IsFullBody = true };
+        Assert.Equal(1, store.UpsertGatewayEntries([newer], markAsReadIfNew: false));
+        Assert.Equal(1, store.TotalUnreadCount);
+    }
 }

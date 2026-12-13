@@ -11,7 +11,10 @@ public sealed record BriefEntry(
     string Profile,
     string SessionId,
     long? RowId = null,
-    long Sequence = 0);
+    long Sequence = 0,
+    string? JobId = null,
+    string? DocumentPath = null,
+    bool IsFullBody = true);
 
 /// Display row inside a job group in the Briefs pane.
 public abstract record BriefRow;

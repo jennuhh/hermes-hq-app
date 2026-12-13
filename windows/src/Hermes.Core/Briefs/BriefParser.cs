@@ -29,7 +29,17 @@ public static class BriefParser
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
         var trimmed = text.TrimStart();
-        if (!trimmed.StartsWith(MarkerPrefix, StringComparison.Ordinal)) return null;
+        if (!trimmed.StartsWith(MarkerPrefix, StringComparison.Ordinal))
+        {
+            if (CronDeliveries.Parse(trimmed) is { } delivery)
+            {
+                var job = delivery.Job.Trim();
+                if (job.Length == 0 || job.Contains('\n') || job.Contains('\r')) return null;
+                var cleaned = CronDeliveries.WithoutJobLead(delivery.Body, job);
+                return new ParsedBrief(job, cleaned);
+            }
+            return null;
+        }
 
         var nameStart = MarkerPrefix.Length;
         var nameEnd = trimmed.IndexOf('"', nameStart);
@@ -59,6 +69,64 @@ public static class BriefParser
         body = CronDeliveries.WithoutJobLead(body, jobName);
 
         return new ParsedBrief(jobName, body);
+    }
+
+    /// Extracts the response body from a cron run markdown document (`## Response`, falling back to `## Error` or
+    /// `## Script Error`, or `JobWords.RunDocumentFirst`).
+    public static string ExtractResponseFromRunDocument(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return "";
+
+        var response = ExtractMarkdownSection(text, "Response");
+        if (!string.IsNullOrWhiteSpace(response)) return response;
+
+        var error = ExtractMarkdownSection(text, "Error");
+        if (!string.IsNullOrWhiteSpace(error)) return error;
+
+        var scriptError = ExtractMarkdownSection(text, "Script Error");
+        if (!string.IsNullOrWhiteSpace(scriptError)) return scriptError;
+
+        return Hermes.Core.Jobs.JobWords.RunDocumentFirst(text).Trim();
+    }
+
+    /// Finds the last non-empty, non-silent assistant message in a session transcript.
+    public static string ExtractAssistantBrief(IReadOnlyList<ChatMessage> messages)
+    {
+        for (var i = messages.Count - 1; i >= 0; i--)
+        {
+            if (messages[i].Role != Role.Assistant) continue;
+            var trimmed = messages[i].Text.Trim();
+            if (trimmed.Length > 0 && !TimelineNotes.IsSilentWords(trimmed))
+                return trimmed;
+        }
+        return "";
+    }
+
+    private static string? ExtractMarkdownSection(string text, string headingTitle)
+    {
+        var lines = text.Replace("\r\n", "\n").Split('\n');
+        var target = "## " + headingTitle;
+        var start = -1;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (string.Equals(lines[i].Trim(), target, StringComparison.OrdinalIgnoreCase))
+            {
+                start = i + 1;
+                break;
+            }
+        }
+        if (start < 0) return null;
+
+        var end = lines.Length;
+        for (var i = start; i < lines.Length; i++)
+        {
+            if (lines[i].StartsWith("## ", StringComparison.Ordinal))
+            {
+                end = i;
+                break;
+            }
+        }
+        return string.Join('\n', lines[start..end]).Trim();
     }
 }
 

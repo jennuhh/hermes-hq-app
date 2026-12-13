@@ -25,6 +25,8 @@ public sealed class BriefsStore
     private readonly List<string> _seenOrder = [];
     private long _nextSeq;
 
+    public DateTimeOffset? LastSyncedAtUtc { get; private set; }
+
     public event Action? Changed;
 
     public BriefsStore(string? cachePath = null)
@@ -50,6 +52,72 @@ public sealed class BriefsStore
 
     /// Total stored brief entries.
     public int Count { get { lock (_gate) return _entries.Count; } }
+
+    /// Thread-safe snapshot of all stored brief entries.
+    public IReadOnlyList<BriefEntry> SnapshotEntries()
+    {
+        lock (_gate) return [.. _entries.Values];
+    }
+
+    /// Upserts gateway-synced brief entries (cron runs / inbox deliveries) without downgrading full bodies.
+    public int UpsertGatewayEntries(IEnumerable<BriefEntry> entries, bool markAsReadIfNew = false)
+    {
+        var added = 0;
+        var changed = false;
+
+        lock (_gate)
+        {
+            foreach (var e in entries)
+            {
+                if (string.IsNullOrWhiteSpace(e.Id) || string.IsNullOrWhiteSpace(e.JobName)) continue;
+                if (_entries.TryGetValue(e.Id, out var existing))
+                {
+                    if (existing.IsFullBody && !string.IsNullOrWhiteSpace(existing.Body) && !e.IsFullBody)
+                        continue;
+
+                    var shouldUpdate = (e.IsFullBody && !existing.IsFullBody)
+                        || existing.Body != e.Body
+                        || existing.JobName != e.JobName
+                        || existing.DocumentPath != e.DocumentPath
+                        || existing.SessionId != e.SessionId;
+                    if (shouldUpdate)
+                    {
+                        _entries[e.Id] = e with
+                        {
+                            RowId = existing.RowId ?? e.RowId,
+                            Sequence = existing.Sequence,
+                        };
+                        changed = true;
+                    }
+                    continue;
+                }
+
+                _entries[e.Id] = e with { Sequence = ++_nextSeq };
+                if (markAsReadIfNew) AddSeenLocked(e.Id);
+                added++;
+                changed = true;
+            }
+
+            if (changed)
+            {
+                TrimLocked();
+                SaveToDiskLocked();
+            }
+        }
+
+        if (changed) Changed?.Invoke();
+        return added;
+    }
+
+    /// Records the latest successful gateway sync timestamp and persists it.
+    public void MarkSynced(DateTimeOffset atUtc)
+    {
+        lock (_gate)
+        {
+            LastSyncedAtUtc = atUtc;
+            SaveToDiskLocked();
+        }
+    }
 
     /// Ingests parsed cron messages from a chat session. Returns the number of newly added entries.
     public int Ingest(
@@ -279,6 +347,7 @@ public sealed class BriefsStore
         public List<BriefEntry> Entries { get; set; } = [];
         public List<string> SeenIds { get; set; } = [];
         public long NextSeq { get; set; }
+        public DateTimeOffset? LastSyncedAtUtc { get; set; }
     }
 
     private void LoadFromDisk()
@@ -292,17 +361,24 @@ public sealed class BriefsStore
             lock (_gate)
             {
                 _nextSeq = payload.NextSeq;
-                foreach (var e in payload.Entries)
+                LastSyncedAtUtc = payload.LastSyncedAtUtc;
+                if (payload.Entries != null)
                 {
-                    if (!string.IsNullOrWhiteSpace(e.Id) && !string.IsNullOrWhiteSpace(e.JobName))
+                    foreach (var e in payload.Entries)
                     {
-                        _entries[e.Id] = e;
-                        if (e.Sequence > _nextSeq) _nextSeq = e.Sequence;
+                        if (e != null && !string.IsNullOrWhiteSpace(e.Id) && !string.IsNullOrWhiteSpace(e.JobName))
+                        {
+                            _entries[e.Id] = e;
+                            if (e.Sequence > _nextSeq) _nextSeq = e.Sequence;
+                        }
                     }
                 }
-                foreach (var id in payload.SeenIds)
+                if (payload.SeenIds != null)
                 {
-                    if (!string.IsNullOrWhiteSpace(id)) AddSeenLocked(id);
+                    foreach (var id in payload.SeenIds)
+                    {
+                        if (!string.IsNullOrWhiteSpace(id)) AddSeenLocked(id);
+                    }
                 }
             }
         }
@@ -324,6 +400,7 @@ public sealed class BriefsStore
                 Entries = [.. _entries.Values],
                 SeenIds = [.. _seenOrder],
                 NextSeq = _nextSeq,
+                LastSyncedAtUtc = LastSyncedAtUtc,
             };
             var tmp = _cachePath + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(payload));
