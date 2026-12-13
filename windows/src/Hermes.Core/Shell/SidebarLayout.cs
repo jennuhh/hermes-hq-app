@@ -26,6 +26,9 @@ public sealed class SidebarLayout
     public List<string>? Order { get; set; }
     /// The bots in the sidebar (true) or a Bots row whose list opens beside it ([bots-place]); only the former is built.
     public bool BotsInSidebar { get; set; } = true;
+    /// Whether unchecked tools also render as inline collapsible category groups below `All Tools` (off by default
+    /// so toggling items off in Settings actually removes them from the sidebar).
+    public bool ShowToolGroups { get; set; }
 
     public static double ClampOpen(double width, double windowWidth = 0, double paneMin = 360)
     {

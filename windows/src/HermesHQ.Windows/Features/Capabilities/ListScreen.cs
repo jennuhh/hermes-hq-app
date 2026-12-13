@@ -1,5 +1,6 @@
 using Hermes.Core.Capabilities;
 using Hermes.Core.Gateways;
+using Hermes.Core.Notifications;
 using DensitySizes = Hermes.Core.Settings.DensitySizes;
 using ThemeService = HermesHQ.Features.Settings.ThemeService;
 using Microsoft.UI.Xaml;
@@ -13,13 +14,19 @@ namespace HermesHQ.Features.Capabilities;
 /// the *Sections files). The Bot row, "Couldn’t refresh", then the list's sections.
 internal sealed class ListScreen : Screen
 {
+    private enum PluginFilter { All, Updates, Installed, Enabled, BuiltIn }
+
     public CapabilitiesModel Model { get; }
     private readonly bool _locked;
+    private PluginFilter _pluginFilter;
+    private bool _builtInExpanded;
+    private readonly HashSet<string> _updatingPlugins = new(StringComparer.Ordinal);
 
-    public ListScreen(CapabilitiesTab tab, string? profile, bool locked, string? focus = null)
+    public ListScreen(CapabilitiesTab tab, string? profile, bool locked, string? focus = null, bool startOnUpdates = false)
     {
         Model = new CapabilitiesModel(tab, profile) { Focus = focus };
         _locked = locked;
+        _pluginFilter = startOnUpdates ? PluginFilter.Updates : PluginFilter.All;
         Model.Changed += Render;
     }
 
@@ -30,10 +37,19 @@ internal sealed class ListScreen : Screen
     {
         Model.RootSource = () => Root;
         Model.Query = Query;
+        if (Model.Tab == CapabilitiesTab.Plugins)
+        {
+            PluginUpdateReminder.Changed -= Render;
+            PluginUpdateReminder.Changed += Render;
+        }
         Model.Appear();
     }
 
-    public override void Hidden() => Model.Disappear();
+    public override void Hidden()
+    {
+        PluginUpdateReminder.Changed -= Render;
+        Model.Disappear();
+    }
     public override Task RefreshAsync() => Model.Refresh();
 
     public override IEnumerable<MenuFlyoutItemBase> Menu()
@@ -404,6 +420,15 @@ internal sealed class ListScreen : Screen
         {
             var shown = m.ShownPlugins;
             var q = m.Trimmed;
+            var botUpdatable = plugins.Where(p => PluginUpdateReminder.ShowsUpdate(m.Profile, p)).ToList();
+
+            if (q.Length == 0)
+            {
+                BuildPluginUpdatesSection(page, m, botUpdatable);
+                if (plugins.Count > 0)
+                    page.Children.Add(BuildPluginFilterBar(plugins, botUpdatable.Count));
+            }
+
             UIElement Install() => Kit.Row("Install from Git…", leading: Kit.Glyph(Kit.Add, 14, Kit.Accent), click: () => Push(new PluginInstallScreen(m)));
             if (plugins.Count == 0 && m.PluginNotice == null)
             {
@@ -418,18 +443,88 @@ internal sealed class ListScreen : Screen
             else if (shown.Count == 0 && m.PluginNotice == null && q.Length > 0) FindPlugins(page);
             else
             {
-                var rows = new List<UIElement>();
                 if (m.PluginNotice is { } notice)
-                    rows.Add(Kit.Notice(notice, Kit.Info, Kit.Accent, m.PluginNeedsKeys ? "Open Keys" : null,
-                        m.PluginNeedsKeys ? () => HermesHQ.Shell.Navigator.Open("settings", "keys") : null,
-                        () => { m.PluginNotice = null; m.PluginNeedsKeys = false; Render(); }));
-                if (plugins.Count == 0) rows.Add(Kit.Plain($"No plugins for {m.BotName}."));
-                else if (shown.Count == 0) rows.Add(Kit.Plain($"No Results for “{q}”"));
-                foreach (var p in shown) rows.Add(PluginRow(p));
-                if (!m.ReadOnly) rows.Add(Install());
-                page.Children.Add(Kit.Section($"Plugins for {m.BotName}", rows,
-                    plugins.Count == 0 && !m.ReadOnly ? "Find one below, or install one from Git." : "Plugin changes take effect after your gateway restarts."));
-                FindPlugins(page);
+                {
+                    page.Children.Add(Kit.Section(null,
+                    [
+                        Kit.Notice(notice, Kit.Info, Kit.Accent, m.PluginNeedsKeys ? "Open Keys" : null,
+                            m.PluginNeedsKeys ? () => HermesHQ.Shell.Navigator.Open("settings", "keys") : null,
+                            () => { m.PluginNotice = null; m.PluginNeedsKeys = false; Render(); }),
+                    ]));
+                }
+
+                if (q.Length == 0 && _pluginFilter == PluginFilter.All)
+                {
+                    var installed = shown.Where(p => !IsBundled(p)).ToList();
+                    var builtIn = shown.Where(IsBundled).ToList();
+
+                    var installedRows = new List<UIElement>();
+                    if (installed.Count == 0)
+                        installedRows.Add(Kit.Plain($"No user-installed plugins on {m.BotName}. Pick one from the Marketplace or install from Git."));
+                    foreach (var p in installed)
+                        installedRows.Add(PluginRow(p, showBuiltInBadge: false));
+                    if (!m.ReadOnly) installedRows.Add(Install());
+                    page.Children.Add(Kit.Section(
+                        installed.Count > 0 ? $"Installed on {m.BotName} ({installed.Count})" : $"Plugins for {m.BotName}",
+                        installedRows,
+                        "Plugin changes take effect after your gateway restarts."));
+
+                    if (builtIn.Count > 0)
+                    {
+                        var expand = _builtInExpanded || installed.Count == 0;
+                        var builtInRows = new List<UIElement>
+                        {
+                            Kit.Row(
+                                $"Built-in Plugins ({builtIn.Count})",
+                                expand ? "Bundled platform and provider adapters" : "Show bundled platform and provider adapters",
+                                leading: Kit.Glyph(expand ? "\uE70D" : "\uE76C", 12, Kit.Secondary),
+                                click: () => { _builtInExpanded = !expand; Render(); }),
+                        };
+                        if (expand)
+                        {
+                            foreach (var p in builtIn)
+                                builtInRows.Add(PluginRow(p, showBuiltInBadge: true));
+                        }
+                        page.Children.Add(Kit.Section(null, builtInRows));
+                    }
+                }
+                else
+                {
+                    var filtered = q.Length > 0
+                        ? shown
+                        : [.. shown.Where(p => _pluginFilter switch
+                        {
+                            PluginFilter.Updates => PluginUpdateReminder.ShowsUpdate(m.Profile, p),
+                            PluginFilter.Installed => !IsBundled(p),
+                            PluginFilter.Enabled => p.Enabled,
+                            PluginFilter.BuiltIn => IsBundled(p),
+                            _ => true,
+                        })];
+
+                    var rows = new List<UIElement>();
+                    if (filtered.Count == 0)
+                    {
+                        var emptyMsg = q.Length > 0
+                            ? $"No Results for “{q}”"
+                            : _pluginFilter == PluginFilter.Updates
+                                ? $"All plugins on {m.BotName} are up to date."
+                                : $"No matching plugins on {m.BotName}.";
+                        rows.Add(Kit.Plain(emptyMsg));
+                    }
+                    else
+                    {
+                        foreach (var p in filtered)
+                            rows.Add(PluginRow(p, showBuiltInBadge: _pluginFilter != PluginFilter.BuiltIn));
+                    }
+                    if (!m.ReadOnly && q.Length == 0 && _pluginFilter == PluginFilter.Installed) rows.Add(Install());
+                    var header = q.Length > 0
+                        ? $"Matches for {m.BotName} ({filtered.Count})"
+                        : $"{PluginFilterLabel(_pluginFilter)} for {m.BotName} ({filtered.Count})";
+                    page.Children.Add(Kit.Section(header, rows, "Plugin changes take effect after your gateway restarts."));
+                }
+
+                if (q.Length > 0 || _pluginFilter is PluginFilter.All or PluginFilter.Installed)
+                    FindPlugins(page);
             }
         }
         else if (m.PluginsUnavailable) page.Children.Add(Kit.Section(null, [Kit.Plain(CapabilitiesWords.PluginsTooOld, secondary: false)]));
@@ -437,45 +532,219 @@ internal sealed class ListScreen : Screen
         else if (!Waiting(page)) page.Children.Add(Kit.Skeletons());
     }
 
-    private UIElement PluginRow(PluginInfo p)
+    private static bool IsBundled(PluginInfo p) => string.Equals(p.Source, "bundled", StringComparison.OrdinalIgnoreCase);
+
+    private static string PluginFilterLabel(PluginFilter f) => f switch
+    {
+        PluginFilter.Updates => "Updates",
+        PluginFilter.Installed => "Installed Plugins",
+        PluginFilter.Enabled => "Enabled Plugins",
+        PluginFilter.BuiltIn => "Built-in Plugins",
+        _ => "Plugins",
+    };
+
+    private void BuildPluginUpdatesSection(StackPanel page, CapabilitiesModel m, List<PluginInfo> botUpdatable)
+    {
+        var bots = CapabilitiesServices.Bots();
+        var otherBotsWithUpdates = new List<(string Profile, string DisplayName, IReadOnlyList<PluginUpdateReminder.Item> Items)>();
+        foreach (var b in bots)
+        {
+            if (string.Equals(b.Name, m.Profile, StringComparison.Ordinal)) continue;
+            var items = PluginUpdateReminder.ItemsFor(b.Name);
+            if (items.Count > 0) otherBotsWithUpdates.Add((b.Name, b.DisplayName, items));
+        }
+
+        if (botUpdatable.Count == 0 && otherBotsWithUpdates.Count == 0 && PluginUpdateReminder.AvailableCount == 0)
+            return;
+
+        var rows = new List<UIElement>();
+        if (!m.ReadOnly && !m.PluginsUnavailable)
+        {
+            var total = Math.Max(botUpdatable.Count + otherBotsWithUpdates.Sum(o => o.Items.Count), PluginUpdateReminder.AvailableCount);
+            var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            bar.Children.Add(Kit.Button("Update All", () => _ = PluginUpdateFlow.CheckAndUpdateAllAsync(Root, m), accent: true));
+            bar.Children.Add(Kit.Button("Check Again", () => _ = m.ReloadPlugins()));
+            rows.Add(Kit.Row(
+                total == 1 ? "1 update ready across your bots" : $"{total} updates ready across your bots",
+                botUpdatable.Count > 0 ? $"Updates below apply to {m.BotName}." : "Updates belong to other bots listed below, or tap Check Again to refresh.",
+                trailing: bar));
+        }
+
+        foreach (var p in botUpdatable)
+        {
+            var nextVer = PluginUpdateFlow.DisplayUpdateVersion(p);
+            var versionLine = nextVer != null && p.Version.Length > 0 ? $"{p.Version} → {nextVer}"
+                : nextVer != null ? $"Update to {nextVer}"
+                : "New version available";
+            UIElement trailing = _updatingPlugins.Contains(p.Name)
+                ? Kit.Spinner()
+                : m.ReadOnly
+                    ? Kit.Badge("Update", ConnectorTone.Good)
+                    : Kit.Button("Update", () => _ = UpdateSinglePluginAsync(m, p), accent: true, name: $"Update {p.Title}");
+            rows.Add(Kit.Row(p.Title, versionLine, leading: Kit.Glyph("\uE896", 14, Kit.Accent), trailing: trailing,
+                click: () => Push(new PluginScreen(m, p)), boldTitle: true));
+        }
+
+        foreach (var (profile, displayName, items) in otherBotsWithUpdates)
+        {
+            var names = string.Join(", ", items.Select(i => AddOnChanges.DisplayTitle(i.Name)));
+            rows.Add(Kit.Row(
+                $"{displayName} · {items.Count} {(items.Count == 1 ? "update" : "updates")}",
+                names,
+                trailing: Kit.Button($"Switch to {displayName}", () => m.SetProfile(profile))));
+        }
+
+        page.Children.Add(Kit.Section("Updates Available", rows));
+    }
+
+    private async Task UpdateSinglePluginAsync(CapabilitiesModel m, PluginInfo plugin)
+    {
+        if (!_updatingPlugins.Add(plugin.Name)) return;
+        Render();
+        try
+        {
+            await PluginUpdateFlow.UpdateSingleAsync(Root, m, plugin, m.Profile);
+        }
+        finally
+        {
+            _updatingPlugins.Remove(plugin.Name);
+            Render();
+        }
+    }
+
+    private UIElement BuildPluginFilterBar(IReadOnlyList<PluginInfo> plugins, int updateCount)
+    {
+        var installedCount = plugins.Count(p => !IsBundled(p));
+        var enabledCount = plugins.Count(p => p.Enabled);
+        var builtInCount = plugins.Count(IsBundled);
+
+        var wrap = new FlowWrapPanel
+        {
+            HorizontalSpacing = 6,
+            VerticalSpacing = 6,
+            Margin = new Thickness(2, 0, 2, 16),
+        };
+
+        void Pill(PluginFilter filter, string label, bool highlight = false)
+        {
+            var on = _pluginFilter == filter;
+            var btn = new Button
+            {
+                Content = label,
+                Padding = new Thickness(12, 5, 12, 5),
+                CornerRadius = new CornerRadius(14),
+                BorderThickness = new Thickness(1),
+                Background = on
+                    ? Kit.Res<Microsoft.UI.Xaml.Media.Brush>("AccentFillColorDefaultBrush")
+                    : Kit.Brush("HQSoftCardBrush"),
+                Foreground = on
+                    ? Kit.Brush("TextOnAccentFillColorPrimaryBrush")
+                    : highlight ? Kit.Accent : Kit.Primary,
+                BorderBrush = on
+                    ? Kit.Res<Microsoft.UI.Xaml.Media.Brush>("AccentFillColorDefaultBrush")
+                    : Kit.Brush("HQSoftCardStrokeBrush"),
+            };
+            AutomationProperties.SetName(btn, label);
+            btn.Click += (_, _) => { _pluginFilter = filter; Render(); };
+            wrap.Children.Add(btn);
+        }
+
+        Pill(PluginFilter.All, $"All ({plugins.Count})");
+        if (updateCount > 0 || _pluginFilter == PluginFilter.Updates)
+            Pill(PluginFilter.Updates, $"Updates ({updateCount})", highlight: true);
+        Pill(PluginFilter.Installed, $"Installed ({installedCount})");
+        Pill(PluginFilter.Enabled, $"Enabled ({enabledCount})");
+        Pill(PluginFilter.BuiltIn, $"Built-in ({builtInCount})");
+        return wrap;
+    }
+
+    private UIElement PluginRow(PluginInfo p, bool showBuiltInBadge = false)
     {
         var m = Model;
-        var words = new StackPanel { Spacing = 2 };
-        var title = new TextBlock { FontSize = 14, TextWrapping = TextWrapping.Wrap };
-        title.Inlines.Add(new Run { Text = p.Title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        if (p.Version.Length > 0) title.Inlines.Add(new Run { Text = "  " + p.Version, FontSize = 12, Foreground = Kit.Secondary });
-        words.Children.Add(title);
-        if (p.Description.Length > 0) words.Children.Add(Kit.Text(p.Description, 12, secondary: true).Also(t => t.MaxLines = DensitySizes.DescriptionLines(ThemeService.State.Compact)));
+        var hasUpdate = PluginUpdateReminder.ShowsUpdate(m.Profile, p);
+        var words = new StackPanel { Spacing = 3 };
+
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        titleRow.Children.Add(new TextBlock
+        {
+            Text = p.Title,
+            FontSize = 14,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        if (p.Version.Length > 0)
+        {
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = p.Version,
+                FontSize = 12,
+                Foreground = Kit.Secondary,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+        if (showBuiltInBadge && IsBundled(p))
+            titleRow.Children.Add(Kit.Badge("Built-in", ConnectorTone.Quiet));
+        if (hasUpdate)
+            titleRow.Children.Add(Kit.Badge("Update", ConnectorTone.Good));
+        words.Children.Add(titleRow);
+
+        if (p.Description.Length > 0)
+            words.Children.Add(Kit.Text(p.Description, 12, secondary: true).Also(t => t.MaxLines = DensitySizes.DescriptionLines(ThemeService.State.Compact)));
         foreach (var w in p.Servers.Select(s => s.Words).OfType<string>()) words.Children.Add(Kit.Text(w, 12, color: Kit.Caution));
         foreach (var w in m.PluginWarnings.GetValueOrDefault(p.Name) ?? []) words.Children.Add(Kit.Text(McpEntryMask.Phone.Text(w), 12, color: Kit.Caution));
-        if (PluginUpdateReminder.ShowsUpdate(m.Profile, p)) words.Children.Add(Kit.Text("Update available", 12, color: Kit.Accent));
+        if (hasUpdate && PluginUpdateFlow.DisplayUpdateVersion(p) is { } newVer)
+            words.Children.Add(Kit.Text($"New version {newVer} available", 12, color: Kit.Accent));
         if (p.Key == null) words.Children.Add(Kit.Text($"Update Hermes on {HostWord.UpdateTarget} to turn this plugin on or off here.", 12, secondary: true));
+
         var grid = new Grid { ColumnSpacing = 12 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.Children.Add(words);
         var chevron = Kit.Glyph(Kit.Chevron, 12, Kit.Tertiary);
         chevron.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(chevron, 1);
         grid.Children.Add(chevron);
+
         var open = new Button
         {
-            Content = grid, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(14, 9, 8, 9),
+            Content = grid,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(0),
+            Padding = new Thickness(14, 10, 8, 10),
         };
         AutomationProperties.SetName(open, p.Title);
         open.Click += (_, _) => Push(new PluginScreen(m, p));
+
         var outer = new Grid();
         outer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         outer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        outer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         outer.Children.Add(open);
+
+        if (hasUpdate && !m.ReadOnly)
+        {
+            UIElement upd = _updatingPlugins.Contains(p.Name)
+                ? new Border { Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, Child = Kit.Spinner() }
+                : Kit.Button("Update", () => _ = UpdateSinglePluginAsync(m, p), accent: true, name: $"Update {p.Title}")
+                    .Also(b =>
+                    {
+                        b.Padding = new Thickness(10, 4, 10, 4);
+                        b.Margin = new Thickness(4, 0, 6, 0);
+                        b.VerticalAlignment = VerticalAlignment.Center;
+                    });
+            Grid.SetColumn((FrameworkElement)upd, 1);
+            outer.Children.Add(upd);
+        }
+
         if (p.Key != null && !m.ReadOnly)
         {
             var sw = Kit.Switch(p.Enabled, p.Title, on => m.SetPlugin(p, on), !m.PluginBusy.Contains(p.Name));
             sw.VerticalAlignment = VerticalAlignment.Center;
-            sw.Margin = new Thickness(0, 0, 4, 0);
-            Grid.SetColumn(sw, 1);
+            sw.Margin = new Thickness(0, 0, 6, 0);
+            Grid.SetColumn(sw, 2);
             outer.Children.Add(sw);
         }
         return outer;

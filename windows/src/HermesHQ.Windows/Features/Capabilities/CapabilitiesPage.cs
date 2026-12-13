@@ -77,27 +77,62 @@ internal sealed class HubScreen(string? profile, bool botLocked) : Screen
         _ => Kit.Puzzle,
     };
 
-    public void Open(CapabilitiesTab tab, string? focus = null)
+    public void Open(CapabilitiesTab tab, string? focus = null, bool startOnUpdates = false)
     {
         var issues = CapabilitiesServices.Issues;
         // Connectors with an issue opens on the newest issue's bot, scrolled to it; otherwise this page's bot.
         if (tab == CapabilitiesTab.Connectors && !botLocked && focus == null && issues.Issues.FirstOrDefault() is { } newest)
-            Push(new ListScreen(tab, newest.Profile, botLocked, newest.Name));
-        else Push(new ListScreen(tab, profile, botLocked, focus));
+            Push(new ListScreen(tab, newest.Profile, botLocked, newest.Name, startOnUpdates));
+        else Push(new ListScreen(tab, profile, botLocked, focus, startOnUpdates));
     }
 
     public override void Build(StackPanel page)
     {
+        if (PluginUpdateReminder.AvailableCount > 0)
+        {
+            var title = PluginUpdateReminder.Title ?? "Plugin Updates Available";
+            var detail = PluginUpdateReminder.Footer ?? "Review and install available plugin updates.";
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 6, 0, 0) };
+            actions.Children.Add(Kit.Button("Review Updates", () => Open(CapabilitiesTab.Plugins, startOnUpdates: true), accent: true));
+            actions.Children.Add(Kit.Button("Update All", () =>
+            {
+                var m = new CapabilitiesModel(CapabilitiesTab.Plugins, profile) { RootSource = () => Root };
+                _ = PluginUpdateFlow.CheckAndUpdateAllAsync(Root, m);
+            }));
+
+            var body = new StackPanel { Spacing = 3 };
+            body.Children.Add(Kit.Text(title, 14, bold: true, color: Kit.Accent));
+            body.Children.Add(Kit.Text(detail, 12.5, secondary: true));
+            body.Children.Add(actions);
+
+            var row = new Grid { ColumnSpacing = 12 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var icon = Kit.Tile("\uE896", 28);
+            if (icon is FrameworkElement fe) fe.VerticalAlignment = VerticalAlignment.Top;
+            row.Children.Add(icon);
+            Grid.SetColumn(body, 1);
+            row.Children.Add(body);
+            page.Children.Add(Kit.Section("Updates Ready", [Kit.Pad(row, 11)]));
+        }
+
         var issues = CapabilitiesServices.Issues;
         var rows = CapabilitiesTabs.All.Select(tab =>
         {
+            var subtitle = tab switch
+            {
+                CapabilitiesTab.Skills => "Reusable instructions and workflows",
+                CapabilitiesTab.Tools => "Built-in capabilities your bots can call",
+                CapabilitiesTab.Connectors => "External apps and MCP servers",
+                _ => "Extensions, adapters, and dashboard pages",
+            };
             UIElement? value = null;
             if (tab == CapabilitiesTab.Connectors && issues.RowText is { } text)
                 value = Kit.Text(text, 14, color: Kit.Critical, wrap: false);
             else if (tab == CapabilitiesTab.Plugins && PluginUpdateReminder.BadgeLabel is { } updates)
                 value = Kit.Text(updates, 14, color: Kit.Accent, wrap: false);
 
-            var row = Kit.Row(tab.Title(), leading: Kit.Tile(GlyphOf(tab), 28), trailing: value, click: () => Open(tab), chevron: true);
+            var row = Kit.Row(tab.Title(), subtitle, leading: Kit.Tile(GlyphOf(tab), 28), trailing: value, click: () => Open(tab), chevron: true);
             if (tab == CapabilitiesTab.Connectors && issues.Summary is { } spoken)
                 AutomationProperties.SetHelpText(row, spoken);
             else if (tab == CapabilitiesTab.Plugins && PluginUpdateReminder.Spoken is { } updateSpoken)

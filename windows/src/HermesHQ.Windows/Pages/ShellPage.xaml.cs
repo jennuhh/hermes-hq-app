@@ -497,7 +497,7 @@ public sealed partial class ShellPage : Page
         foreach (var id in _layout.Shown(infos)) items.Add(new SidebarPlace(Places.Get(id), false));
         var tools = AvailableTools(infos);
         if (tools.Count > 0) items.Add(new SidebarAction("All Tools", "\uE80A", ShowAllTools));
-        if (!rail)
+        if (!rail && _layout.ShowToolGroups)
         {
             foreach (var group in SidebarToolGroups.Partition(tools))
             {
@@ -643,7 +643,7 @@ public sealed partial class ShellPage : Page
     }
 
     private string ModeSignature(bool rail) =>
-        $"{(rail ? 'R' : 'O')}|{(_layout.RailNamed ? 'N' : 'C')}|{(HermesHQ.Features.Settings.ThemeService.State.Compact ? '1' : '0')}|{(WorkingRing.IsOn ? '1' : '0')}";
+        $"{(rail ? 'R' : 'O')}|{(_layout.RailNamed ? 'N' : 'C')}|{(HermesHQ.Features.Settings.ThemeService.State.Compact ? '1' : '0')}|{(WorkingRing.IsOn ? '1' : '0')}|{(_layout.ShowToolGroups ? 'G' : 'H')}";
 
     private static string RowSignature(SidebarItem item, bool rail) => item switch
     {

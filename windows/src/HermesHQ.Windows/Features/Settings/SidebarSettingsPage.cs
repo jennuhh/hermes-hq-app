@@ -47,9 +47,12 @@ internal static class SidebarSettingsPage
         root.Children.Add(ShownSection(layout, infos, shown));
         // Jobs Badge (JobsSidebarBadge), between them as the Mac's jobsBadgeSection.
         foreach (var make in SettingsHooks.Sidebar) if (make() is { } part) root.Children.Add(part);
+        root.Children.Add(Kit.Section(null, SidebarPage.ShowToolGroupsFooter(layout.ShowToolGroups),
+            Kit.Toggle("\uE80A", SidebarPage.ShowToolGroupsTitle, null, layout.ShowToolGroups,
+                on => { layout.ShowToolGroups = on; Save(layout); }, SidebarPage.ShowToolGroupsId)));
         var add = layout.AddRows(infos);
         if (add.Count > 0)
-            root.Children.Add(Kit.Section(SidebarPage.AddHeader, SidebarPage.AddFooter,
+            root.Children.Add(Kit.Section(SidebarPage.AddHeaderFor(layout.ShowToolGroups), SidebarPage.AddFooterFor(layout.ShowToolGroups),
                 [.. add.Select(p => (UIElement?)PlaceRow(p.Id, on: false, enabled: true, on => { if (on) { layout.Add(p.Id, infos); Save(layout); } }))]));
         if (!layout.IsDefault(infos))
         {

@@ -163,4 +163,19 @@ public class SidebarGroupingTests
         loaded.Remove("files", all);
         Assert.Equal(["tasks", "files"], Panel(loaded).Groups.SelectMany(g => g.PlaceIds));
     }
+
+    [Fact]
+    public void ShowToolGroupsDefaultsOffAndPersistsRoundTrip()
+    {
+        var disk = new MemoryDeviceStore();
+        var layout = new SidebarLayout();
+        Assert.False(layout.ShowToolGroups);
+        Assert.Equal("Add to Sidebar", SidebarPage.AddHeaderFor(false));
+        Assert.Equal("Pin Above Tools", SidebarPage.AddHeaderFor(true));
+
+        layout.ShowToolGroups = true;
+        layout.Save(disk);
+        var loaded = SidebarLayout.Load(disk);
+        Assert.True(loaded.ShowToolGroups);
+    }
 }

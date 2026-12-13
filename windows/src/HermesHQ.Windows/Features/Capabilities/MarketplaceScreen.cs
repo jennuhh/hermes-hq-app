@@ -46,6 +46,8 @@ internal sealed class MarketplaceScreen : Screen
     private readonly CapabilitiesModel _m;
     private readonly MarketplaceState _state;
     private int _layoutBucket = -1;
+    private bool _installedOnly;
+    private bool _showAllSkillCategories;
 
     public MarketplaceScreen(CapabilitiesModel model, MarketplaceKind kind, string query = "")
     {
@@ -115,8 +117,9 @@ internal sealed class MarketplaceScreen : Screen
 
     private bool SkillInstalled(MarketSkill s) => _m.HubInstalled.Contains(s.InstallIdentifier) || (_m.Skills ?? []).Any(k => k.Name == s.Name);
 
-    private void Choose(MarketplaceKind kind, string? category = null)
+    private void Choose(MarketplaceKind kind, string? category = null, bool installedOnly = false)
     {
+        _installedOnly = installedOnly;
         _state.Choose(kind);
         if (category != null) _state.Categories.Add(category);
         Render();
@@ -165,7 +168,7 @@ internal sealed class MarketplaceScreen : Screen
             page.Children.Add(CompactBar());
             page.Children.Add(main);
         }
-        if (_state.Browsing)
+        if (_state.Browsing && !_installedOnly)
         {
             main.Children.Add(GBrainSetupScreen.CatalogSection(_m));
             Discover(main, wide, contentWidth);
@@ -250,9 +253,59 @@ internal sealed class MarketplaceScreen : Screen
             return b;
         }
         UIElement Head(string text) => Kit.Text(text, 12, bold: true, color: Kit.Secondary).Also(t => t.Margin = new Thickness(8, 12, 0, 4));
-        side.Children.Add(Row("Discover", "", null, _state.Browsing, () => { _state.Choose(MarketplaceKind.All); _state.Tiers.Clear(); _state.Sort = MarketplaceSort.Stars; Query = ""; Host.Render(this); ClearSearch(); }));
+        var isDiscover = _state.Browsing && !_installedOnly;
+        var isTrusted = !_installedOnly && _state.Kind == MarketplaceKind.Plugins && _state.Categories.Count == 0
+            && _state.Tiers.Contains(MarketplaceTier.Official) && _state.Tiers.Contains(MarketplaceTier.Verified) && _state.Tiers.Count == 2;
+        side.Children.Add(Row("Discover", "", null, isDiscover, () =>
+        {
+            _installedOnly = false;
+            _state.Choose(MarketplaceKind.All);
+            _state.Tiers.Clear();
+            _state.Sort = MarketplaceSort.Stars;
+            Query = "";
+            Host.Render(this);
+            ClearSearch();
+        }));
+        side.Children.Add(Row("Official & Certified", Kit.Check, null, isTrusted, () =>
+        {
+            _installedOnly = false;
+            _state.Choose(MarketplaceKind.Plugins);
+            _state.Tiers.Clear();
+            _state.Tiers.Add(MarketplaceTier.Official);
+            _state.Tiers.Add(MarketplaceTier.Verified);
+            _state.Limit = MarketplaceState.PageSize;
+            Render();
+        }));
+        side.Children.Add(Row("Installed", Kit.Folder, null, _installedOnly, () =>
+        {
+            _installedOnly = true;
+            _state.Choose(MarketplaceKind.All);
+            _state.Tiers.Clear();
+            _state.Limit = MarketplaceState.PageSize;
+            Render();
+        }));
+
+        var bots = CapabilitiesServices.Bots();
+        if (bots.Count > 1)
+        {
+            side.Children.Add(Kit.Text("Install To", 12, secondary: true).Also(t => t.Margin = new Thickness(8, 12, 0, 4)));
+            var box = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(8, 0, 0, 4) };
+            var names = bots.Select(b => b.Name).ToList();
+            if (!names.Contains(_m.Profile)) { names.Insert(0, _m.Profile); box.Items.Add(_m.BotName); }
+            foreach (var b in bots) box.Items.Add(b.DisplayName);
+            box.SelectedIndex = names.IndexOf(_m.Profile);
+            AutomationProperties.SetName(box, "Install To");
+            box.SelectionChanged += (_, _) =>
+            {
+                if (box.SelectedIndex < 0 || names[box.SelectedIndex] == _m.Profile) return;
+                _m.SetProfile(names[box.SelectedIndex]);
+                _ = _m.ReloadSkills();
+            };
+            side.Children.Add(box);
+        }
+
         side.Children.Add(Head("Plugins"));
-        side.Children.Add(Row("All Plugins", Kit.Puzzle, CapabilitiesServices.PluginCatalog.Entries?.Count, _state.Kind == MarketplaceKind.Plugins && _state.Categories.Count == 0, () => Choose(MarketplaceKind.Plugins)));
+        side.Children.Add(Row("All Plugins", Kit.Puzzle, CapabilitiesServices.PluginCatalog.Entries?.Count, !_installedOnly && !isTrusted && _state.Kind == MarketplaceKind.Plugins && _state.Categories.Count == 0, () => Choose(MarketplaceKind.Plugins)));
         foreach (var c in PluginCatalogCategories.All)
         {
             var n = Plugins.Count(p => p.Category == c);
@@ -260,24 +313,28 @@ internal sealed class MarketplaceScreen : Screen
             side.Children.Add(Row(c.Title(), "", n, _state.Kind == MarketplaceKind.Plugins && _state.Categories.Contains(c.Raw()), () => Choose(MarketplaceKind.Plugins, c.Raw())));
         }
         side.Children.Add(Head("Skills"));
-        side.Children.Add(Row("All Skills", Kit.Sparkles, CapabilitiesServices.SkillCatalog.Entries?.Count, _state.Kind == MarketplaceKind.Skills && _state.Categories.Count == 0, () => Choose(MarketplaceKind.Skills)));
-        foreach (var g in Skills.GroupBy(s => s.Category).OrderBy(g => g.Key == "other" ? 1 : 0).ThenBy(g => g.First().CategoryLabel, StringComparer.CurrentCultureIgnoreCase))
+        side.Children.Add(Row("All Skills", Kit.Sparkles, CapabilitiesServices.SkillCatalog.Entries?.Count, !_installedOnly && _state.Kind == MarketplaceKind.Skills && _state.Categories.Count == 0, () => Choose(MarketplaceKind.Skills)));
+        var skillGroups = Skills.GroupBy(s => s.Category)
+            .OrderByDescending(g => _state.Kind == MarketplaceKind.Skills && _state.Categories.Contains(g.Key))
+            .ThenByDescending(g => g.Count())
+            .ThenBy(g => g.First().CategoryLabel, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+        const int defaultSkillLimit = 6;
+        var visibleSkillGroups = _showAllSkillCategories || skillGroups.Count <= defaultSkillLimit
+            ? skillGroups
+            : skillGroups.Take(defaultSkillLimit).ToList();
+        foreach (var g in visibleSkillGroups)
             side.Children.Add(Row(g.First().CategoryLabel, "", g.Count(), _state.Kind == MarketplaceKind.Skills && _state.Categories.Contains(g.Key), () => Choose(MarketplaceKind.Skills, g.Key)));
-        side.Children.Add(Kit.Text("Install To", 12, secondary: true).Also(t => t.Margin = new Thickness(8, 16, 0, 4)));
-        var bots = CapabilitiesServices.Bots();
-        var box = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(8, 0, 0, 0) };
-        var names = bots.Select(b => b.Name).ToList();
-        if (!names.Contains(_m.Profile)) { names.Insert(0, _m.Profile); box.Items.Add(_m.BotName); }
-        foreach (var b in bots) box.Items.Add(b.DisplayName);
-        box.SelectedIndex = names.IndexOf(_m.Profile);
-        AutomationProperties.SetName(box, "Install To");
-        box.SelectionChanged += (_, _) =>
+        if (skillGroups.Count > defaultSkillLimit)
         {
-            if (box.SelectedIndex < 0 || names[box.SelectedIndex] == _m.Profile) return;
-            _m.SetProfile(names[box.SelectedIndex]);
-            _ = _m.ReloadSkills();
-        };
-        side.Children.Add(box);
+            var hiddenCount = skillGroups.Count - defaultSkillLimit;
+            side.Children.Add(Row(
+                _showAllSkillCategories ? "Fewer Categories" : $"More Categories ({hiddenCount})",
+                _showAllSkillCategories ? "\uE70E" : "\uE70D",
+                null,
+                false,
+                () => { _showAllSkillCategories = !_showAllSkillCategories; Render(); }));
+        }
         return side;
     }
 
@@ -620,13 +677,21 @@ internal sealed class MarketplaceScreen : Screen
     private UIElement Card(string title, string by, string summary, string? badge, UIElement action, Action open)
     {
         var s = new StackPanel { Spacing = 4 };
-        var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var top = new Grid { ColumnSpacing = 6 };
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         top.Children.Add(Kit.Text(title, 14, bold: true, wrap: false));
-        if (badge != null) top.Children.Add(Kit.Badge(badge, ConnectorTone.Quiet));
+        if (badge != null)
+        {
+            var bdg = Kit.Badge(badge, ConnectorTone.Quiet);
+            Grid.SetColumn((FrameworkElement)bdg, 1);
+            top.Children.Add(bdg);
+        }
         s.Children.Add(top);
         if (by.Length > 0) s.Children.Add(Kit.Text(by, 12, secondary: true, wrap: false));
-        s.Children.Add(Kit.Text(summary, 12, secondary: true).Also(t => t.MaxLines = DensitySizes.DescriptionLines(ThemeService.State.Compact)));
-        var g = new Grid { RowSpacing = 6 };
+        s.Children.Add(Kit.Text(summary, 12, secondary: true).Also(t => t.MaxLines = DensitySizes.DescriptionLines(ThemeService.State.Compact))
+            .Also(t => t.TextTrimming = TextTrimming.CharacterEllipsis));
+        var g = new Grid { RowSpacing = 8 };
         g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         g.Children.Add(s);
@@ -634,11 +699,11 @@ internal sealed class MarketplaceScreen : Screen
         g.Children.Add(action);
         var b = new Button
         {
-            Content = g, Width = 240, Height = 112, Padding = new Thickness(12, 10, 12, 10), HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Content = g, Width = 252, Height = 128, Padding = new Thickness(12, 10, 12, 10), HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch,
-            BorderBrush = Kit.Brush("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
+            BorderBrush = Kit.Brush("HQSoftCardStrokeBrush"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
         };
-        AttachHover(b, Kit.Brush("CardBackgroundFillColorDefaultBrush"), Kit.Brush("CardBackgroundFillColorSecondaryBrush"));
+        AttachHover(b, Kit.Brush("HQSoftCardBrush"), Kit.Brush("CardBackgroundFillColorSecondaryBrush"));
         AutomationProperties.SetName(b, title);
         b.Click += (_, _) => open();
         return b;
@@ -646,17 +711,19 @@ internal sealed class MarketplaceScreen : Screen
 
     private UIElement PluginCard(PluginCatalogEntry e)
     {
-        UIElement action = _m.InstalledPlugin(e) != null ? Kit.Text("✓ Installed", 12, bold: true, color: Kit.Success)
-            : Kit.Link("Install", () => AskPlugin(e)).Also(l => AutomationProperties.SetName(l, $"Install {e.Title}"));
+        UIElement action = _m.InstalledPlugin(e) != null
+            ? Kit.Badge("✓ Installed", ConnectorTone.Good)
+            : Kit.RowAction("Install", () => AskPlugin(e), $"Install {e.Title}");
         var by = string.Join(" · ", new[] { e.Maintainer, e.Stars is { } n ? $"★ {Toolset.Compact(n)}" : "" }.Where(x => x.Length > 0));
         return Card(e.Title, by, e.Summary, e.TierWord, action, () => Push(new PluginCatalogEntryScreen(_m, e)));
     }
 
     private UIElement SkillCard(MarketSkill s)
     {
-        UIElement action = SkillInstalled(s) ? Kit.Text("✓ Installed", 12, bold: true, color: Kit.Success)
+        UIElement action = SkillInstalled(s)
+            ? Kit.Badge("✓ Installed", ConnectorTone.Good)
             : _m.Running.Contains(s.InstallIdentifier) ? Kit.Spinner()
-            : Kit.Link("Install", () => _m.Install(s)).Also(l => AutomationProperties.SetName(l, $"Install {s.Name}"));
+            : Kit.RowAction("Install", () => _m.Install(s), $"Install {s.Name}");
         return Card(s.Name, s.SourceWord, s.Description, s.Badge, action, () => { if (s.PageUrl is { } u) Kit.Open(u.ToString()); });
     }
 
@@ -678,6 +745,7 @@ internal sealed class MarketplaceScreen : Screen
         var category = _state.Categories.Count == 1 ? _state.Categories.First() : null;
         var plugin = category != null ? PluginCatalogCategories.Parse(category) : null;
         var title = _state.Trimmed.Length > 0 ? $"Results for “{_state.Trimmed}”"
+            : _installedOnly ? $"Installed on {_m.BotName}"
             : plugin is { } pc && _state.Kind == MarketplaceKind.Plugins ? pc.Title()
             : category != null ? Skills.FirstOrDefault(s => s.Category == category)?.CategoryLabel ?? category
             : _state.Kind == MarketplaceKind.Plugins ? "All Plugins" : _state.Kind == MarketplaceKind.Skills ? "All Skills" : "Plugins and Skills";
@@ -737,9 +805,9 @@ internal sealed class MarketplaceScreen : Screen
             main.Children.Add(head);
         }
 
-        // Official · Certified · Community wrapping chips.
+        // Official · Certified · Community + Installed wrapping chips.
         var tiers = _state.TierRows(items);
-        if (tiers.Count > 0)
+        if (tiers.Count > 0 || _installedOnly || _state.Categories.Count > 0)
         {
             var chips = new FlowWrapPanel { HorizontalSpacing = 6, VerticalSpacing = 6, Margin = new Thickness(0, 0, 0, 10) };
             foreach (var (tier, count) in tiers)
@@ -757,16 +825,30 @@ internal sealed class MarketplaceScreen : Screen
                 chip.Click += (_, _) => { if (!_state.Tiers.Remove(captured)) _state.Tiers.Add(captured); _state.Limit = MarketplaceState.PageSize; Render(); };
                 chips.Children.Add(chip);
             }
+            var installedChip = new ToggleButton
+            {
+                Content = $"Installed on {_m.BotName}",
+                IsChecked = _installedOnly,
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(10, 3, 10, 4),
+            };
+            AutomationProperties.SetName(installedChip, $"Installed on {_m.BotName}");
+            installedChip.Click += (_, _) => { _installedOnly = !_installedOnly; _state.Limit = MarketplaceState.PageSize; Render(); };
+            chips.Children.Add(installedChip);
             main.Children.Add(chips);
         }
 
-        var showGBrain = GBrainHome.ShowIn(_state);
+        var showGBrain = !_installedOnly && GBrainHome.ShowIn(_state);
         if (showGBrain) main.Children.Add(GBrainSetupScreen.CatalogSection(_m));
         var plugins = CapabilitiesServices.PluginCatalog;
         var skills = CapabilitiesServices.SkillCatalog;
         if (_state.Kind != MarketplaceKind.Skills && plugins.Entries == null) Loading(main, "plugins", plugins.Error, () => plugins.LoadAsync(force: true));
         if (_state.Kind != MarketplaceKind.Plugins && skills.Entries == null) Loading(main, "skills", skills.Error, () => skills.LoadAsync(force: true));
         var results = _state.Ordered(_state.Filter(items));
+        if (_installedOnly)
+        {
+            results = [.. results.Where(i => i.Plugin is { } p ? _m.InstalledPlugin(p) != null : i.Skill is { } s && SkillInstalled(s))];
+        }
         if (results.Count == 0 && (plugins.Entries != null || skills.Entries != null))
         {
             if (showGBrain) return;
