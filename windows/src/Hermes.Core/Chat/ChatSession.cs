@@ -145,6 +145,43 @@ public sealed partial class ChatSession : IAsyncDisposable
     public event Action<JsonNode>? InfoChanged;
     /// [v0.23.6] Epoch seconds until this session's prompt cache stays warm (`cache_warm_until` / `prompt_cache_warm_until`).
     public double? CacheWarmUntil { get; private set; }
+    /// Live context window fill, prompt-cache hit rate, and cache TTL snapshot for this chat.
+    public Hermes.Core.Shell.SessionUsageSnapshot? Usage { get; private set; }
+    public event Action<Hermes.Core.Shell.SessionUsageSnapshot>? UsageChanged;
+
+    private void ApplyUsagePayload(JsonNode? payload)
+    {
+        if (payload == null) return;
+        CacheWarmUntil = Hermes.Core.Composer.PromptCacheClock.MergeWarmUntil(CacheWarmUntil, payload);
+        var next = Hermes.Core.Shell.SessionUsageSnapshot.Merge(Usage, payload);
+        if (next != null && next != Usage)
+        {
+            Usage = next;
+            if (next.CacheWarmUntil is { } w) CacheWarmUntil = w;
+            UsageChanged?.Invoke(next);
+        }
+        else if (Usage != null && CacheWarmUntil != Usage.CacheWarmUntil)
+        {
+            Usage = Usage with { CacheWarmUntil = CacheWarmUntil };
+            UsageChanged?.Invoke(Usage);
+        }
+    }
+
+    /// Queries `session.usage` for the bound runtime id to populate context usage, cache hit rate, and cache TTL.
+    public async Task RefreshUsageAsync(CancellationToken ct = default)
+    {
+        var r = _runtimeId;
+        if (_closed || string.IsNullOrEmpty(r) || _client.Rpc.State != ConnectionState.Open) return;
+        try
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _viewLifetime.Token);
+            var answer = await _client.Rpc.RequestAsync("session.usage",
+                new JsonObject { ["session_id"] = r, ["profile"] = Profile }, TimeSpan.FromSeconds(15), linked.Token);
+            ApplyUsagePayload(answer);
+        }
+        catch (GatewayException) { }
+        catch (OperationCanceledException) { }
+    }
     /// [v1.0.0] True once a snapshot advertises `queue_held` (proving `session.interrupt hold_queue` + `prompt.resume_queue`).
     public bool QueueHoldSupported { get; private set; }
     /// [v1.0.0] True when the server holds queued prompts after a Stop until resumed or a new message arrives.
@@ -476,10 +513,11 @@ public sealed partial class ChatSession : IAsyncDisposable
             if (res.Obj("info") is { } info)
             {
                 Cwd = info.Str("cwd") ?? Cwd;
-                CacheWarmUntil = Hermes.Core.Composer.PromptCacheClock.MergeWarmUntil(CacheWarmUntil, info);
+                ApplyUsagePayload(info);
                 InfoChanged?.Invoke(info);
             }
-            CacheWarmUntil = Hermes.Core.Composer.PromptCacheClock.MergeWarmUntil(CacheWarmUntil, res);
+            ApplyUsagePayload(res);
+            if (Usage?.ContextMax == null) _ = RefreshUsageAsync();
             return _runtimeId;
             } finally { _resumeStarted = null; }
         }
@@ -818,12 +856,12 @@ public sealed partial class ChatSession : IAsyncDisposable
         {
             ApplyQueueSnapshot(info);
             Cwd = info.Str("cwd") ?? Cwd;
-            CacheWarmUntil = Hermes.Core.Composer.PromptCacheClock.MergeWarmUntil(CacheWarmUntil, info);
+            ApplyUsagePayload(info);
             InfoChanged?.Invoke(info);
         }
         if (e.Type is "session.usage" or "message.complete" && e.Payload != null)
         {
-            CacheWarmUntil = Hermes.Core.Composer.PromptCacheClock.MergeWarmUntil(CacheWarmUntil, e.Payload);
+            ApplyUsagePayload(e.Payload);
         }
         Transcript.Outcome outcome;
         lock (_lock)
@@ -858,6 +896,7 @@ public sealed partial class ChatSession : IAsyncDisposable
             StopTerminalReached();
             TurnEnded?.Invoke(e.Type == "session.info");
             _ = RefreshQuietly();
+            _ = RefreshUsageAsync();
         }
     }
 

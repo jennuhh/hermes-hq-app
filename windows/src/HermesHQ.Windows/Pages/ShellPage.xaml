@@ -8,6 +8,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
             <ColumnDefinition x:Name="SidebarColumn" Width="Auto" />
@@ -100,7 +101,7 @@
         <Grid x:Name="WorkspaceBarHost" Grid.Column="1" Grid.Row="0" Margin="10,0,10,0" />
 
         <!-- Floating inset rounded content canvas card (Shell/GlassShell.cs, App/Mac/MacGlassShell.swift). -->
-        <Border x:Name="CanvasBorder" Grid.Column="1" Grid.Row="1" Margin="10,0,10,10" CornerRadius="15"
+        <Border x:Name="CanvasBorder" Grid.Column="1" Grid.Row="1" Margin="10,0,10,6" CornerRadius="15"
                 Background="{ThemeResource LayerFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
             <Grid x:Name="PaneGrid">
@@ -118,5 +119,8 @@
                 <Grid x:Name="PillHost" VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Margin="10,0,10,2" />
             </Grid>
         </Border>
+
+        <ContentControl x:Name="StatusBarHost" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2"
+                        HorizontalContentAlignment="Stretch" IsTabStop="False" />
     </Grid>
 </Page>
