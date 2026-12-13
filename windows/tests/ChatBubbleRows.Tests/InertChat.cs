@@ -90,6 +90,7 @@ namespace HermesHQ.Controls
         private static FrameworkElement Caption(string text) => new() { Id = "caption" };
         private static FrameworkElement StoppedEarly(MessageItem m, StoppedEarlyRow r) => new() { Id = "stopped" };
         private static FrameworkElement FilesChanged(MessageItem m, IReadOnlyList<ChangedFile> files) => new() { Id = "files" };
+        private static FrameworkElement SelfImprovementChip(MessageItem m, Hermes.Core.SelfImprovement.SelfImprovementTurnSummary s) => new() { Id = "self-improvement" };
         private static FrameworkElement ReplyActions(MessageItem m, ChatViewModel o) => new() { Id = "actions" };
     }
 }
