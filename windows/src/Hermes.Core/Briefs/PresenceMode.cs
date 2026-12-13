@@ -77,11 +77,18 @@ public static class TranscriptFilter
         {
             var m = rawMessages[i];
             bool isNonHuman;
+            // 1. Check cron output marker first.
             if (BriefParser.TryParse(m.Text) is { } parsed)
             {
                 lastTriggerWasNonHuman = true;
                 if (!BriefWhitelist.IsWhitelisted(parsed.JobName, whitelist))
                 {
+                    var assistantReply = FindFollowingAssistantBrief(rawMessages, i);
+                    if (assistantReply.Length > 0
+                        && (string.IsNullOrWhiteSpace(parsed.Body) || assistantReply.Length > parsed.Body.Length))
+                    {
+                        parsed = parsed with { Body = assistantReply };
+                    }
                     routedBriefs.Add((m, parsed));
                     continue;
                 }
@@ -299,5 +306,25 @@ public static class TranscriptFilter
             || trimmed.StartsWith("[Task update", StringComparison.OrdinalIgnoreCase)
             || trimmed.StartsWith("Task opened:", StringComparison.OrdinalIgnoreCase)
             || trimmed.StartsWith("Task notification:", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string FindFollowingAssistantBrief(IReadOnlyList<ChatMessage> messages, int triggerIndex)
+    {
+        List<string>? parts = null;
+        for (var j = triggerIndex + 1; j < messages.Count; j++)
+        {
+            var next = messages[j];
+            if (next.Role == Role.User || BriefParser.TryParse(next.Text) != null) break;
+            if (next.Role == Role.Assistant)
+            {
+                var trimmed = next.Text.Trim();
+                if (trimmed.Length > 0 && !TimelineNotes.IsSilentWords(trimmed))
+                {
+                    parts ??= [];
+                    parts.Add(trimmed);
+                }
+            }
+        }
+        return parts is { Count: > 0 } ? string.Join("\n\n", parts) : "";
     }
 }

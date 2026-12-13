@@ -480,9 +480,17 @@ public static class BriefsFeature
 public static class BriefsHub
 {
     private static readonly object Gate = new();
+    private static readonly TimeSpan RefreshCooldown = TimeSpan.FromSeconds(30);
     private static HermesClient? _client;
     private static BriefsStore? _store;
+    private static BriefsGatewaySync? _sync;
+    private static Task? _inFlightSync;
+    private static DateTimeOffset _lastRefreshStarted;
     private static DispatcherQueue? _ui;
+
+    public static bool IsSyncing { get; private set; }
+    public static string? LastSyncError { get; private set; }
+    public static event Action? SyncStateChanged;
 
     private static MainChatDeclutter? _declutter;
 
@@ -514,6 +522,7 @@ public static class BriefsHub
             _client = client;
             _store = new BriefsStore(CachePath(client.AccountId));
             _store.Changed += OnStoreChanged;
+            _sync = new BriefsGatewaySync(client);
             _declutter = new MainChatDeclutter(FilePreferences.Shared, client.AccountId);
             return _store;
         }
@@ -535,6 +544,83 @@ public static class BriefsHub
         }
     }
 
+    public static Task RefreshAsync(bool force = false)
+    {
+        if (AppShutdown.Stopping) return Task.CompletedTask;
+        BriefsStore? store;
+        BriefsGatewaySync? sync;
+        Task task;
+        lock (Gate)
+        {
+            if (_client == null || _store == null || _sync == null)
+            {
+                if (AppState.Client is not { } active) return Task.CompletedTask;
+                For(active);
+            }
+            store = _store;
+            sync = _sync;
+            if (store == null || sync == null) return Task.CompletedTask;
+            if (_inFlightSync is { IsCompleted: false } running) return running;
+            var now = DateTimeOffset.UtcNow;
+            if (!force && now - _lastRefreshStarted < RefreshCooldown) return Task.CompletedTask;
+            _lastRefreshStarted = now;
+            IsSyncing = true;
+            LastSyncError = null;
+            NotifySyncStateChanged();
+            task = RunSyncAsync(sync, store);
+            _inFlightSync = task;
+        }
+        return task;
+    }
+
+    public static async Task<bool> LoadFullBodyAsync(BriefEntry entry)
+    {
+        if (AppShutdown.Stopping) return false;
+        BriefsStore? store;
+        BriefsGatewaySync? sync;
+        lock (Gate)
+        {
+            if (_client == null || _store == null || _sync == null)
+            {
+                if (AppState.Client is not { } active) return false;
+                For(active);
+            }
+            store = _store;
+            sync = _sync;
+        }
+        if (store == null || sync == null) return false;
+        try
+        {
+            return await Task.Run(() => sync.LoadFullBodyAsync(store, entry)).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            AppLog.Error("briefs", ex);
+            return false;
+        }
+    }
+
+    private static async Task RunSyncAsync(BriefsGatewaySync sync, BriefsStore store)
+    {
+        try
+        {
+            await Task.Run(() => sync.SyncAsync(store)).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            AppLog.Error("briefs", ex);
+            lock (Gate) LastSyncError = ex.Message;
+        }
+        finally
+        {
+            lock (Gate)
+            {
+                if (ReferenceEquals(_store, store)) IsSyncing = false;
+            }
+            NotifySyncStateChanged();
+        }
+    }
+
     private static void DropLocked()
     {
         if (_store != null) _store.Changed -= OnStoreChanged;
@@ -542,6 +628,11 @@ public static class BriefsHub
         _declutter = null;
         _store = null;
         _client = null;
+        _sync = null;
+        _inFlightSync = null;
+        _lastRefreshStarted = default;
+        IsSyncing = false;
+        LastSyncError = null;
     }
 
     private static void OnStoreChanged()
@@ -550,5 +641,13 @@ public static class BriefsHub
         var ui = _ui ?? DispatcherQueue.GetForCurrentThread();
         if (ui == null || ui.HasThreadAccess) Places.InvalidateBadges();
         else ui.TryEnqueue(() => { if (!AppShutdown.Stopping) Places.InvalidateBadges(); });
+    }
+
+    private static void NotifySyncStateChanged()
+    {
+        if (AppShutdown.Stopping) return;
+        var ui = _ui ?? DispatcherQueue.GetForCurrentThread();
+        if (ui == null || ui.HasThreadAccess) SyncStateChanged?.Invoke();
+        else ui.TryEnqueue(() => { if (!AppShutdown.Stopping) SyncStateChanged?.Invoke(); });
     }
 }

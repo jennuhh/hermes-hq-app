@@ -15,16 +15,25 @@ namespace HermesHQ.Features.Briefs;
 
 /// Briefs pane: scheduled cron output grouped by job name (newest first), collapsible per job,
 /// with consecutive quiet deliveries collapsed into expandable digest rows and per-job unread badges.
+[Microsoft.UI.Xaml.Data.Bindable]
 public sealed partial class BriefsPage : Page
 {
     private readonly Grid _header;
+    private readonly ProgressRing _syncRing;
     private readonly Button _markAllButton;
+    private readonly Button _refreshButton;
     private readonly ScrollViewer _scroller;
     private readonly StackPanel _groupsPanel;
     private readonly StackPanel _emptyState;
+    private readonly ProgressRing _emptyRing;
+    private readonly FontIcon _emptyIcon;
+    private readonly TextBlock _emptyTitle;
+    private readonly TextBlock _emptySubtitle;
 
     private readonly HashSet<string> _collapsedJobs = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _expandedDigests = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _expandedEntries = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _loadingEntries = new(StringComparer.Ordinal);
     private BriefsStore? _store;
     private bool _open;
     private bool Owns(BriefsStore? store) => _open && !AppShutdown.Stopping && store != null &&
@@ -43,21 +52,48 @@ public sealed partial class BriefsPage : Page
         _header = new Grid { Padding = PageBar.Padding(14, 10) };
         _header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var title = new TextBlock { Text = "Briefs", VerticalAlignment = VerticalAlignment.Center };
         PageBar.Title(title, "briefs");
         _header.Children.Add(title);
+
+        _syncRing = new ProgressRing
+        {
+            Width = 14,
+            Height = 14,
+            IsActive = false,
+            Visibility = Visibility.Collapsed,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+        Grid.SetColumn(_syncRing, 1);
+        _header.Children.Add(_syncRing);
 
         _markAllButton = new Button
         {
             Style = Application.Current.Resources["QuietButtonStyle"] as Style,
             Content = new TextBlock { Text = "Mark all read", FontSize = 12.5 },
             Visibility = Visibility.Collapsed,
+            Margin = new Thickness(0, 0, 4, 0),
         };
         AutomationProperties.SetAutomationId(_markAllButton, "briefs.mark-all-read");
         _markAllButton.Click += (_, _) => { if (Owns(_store)) _store?.MarkAllRead(); };
-        Grid.SetColumn(_markAllButton, 1);
+        Grid.SetColumn(_markAllButton, 2);
         _header.Children.Add(_markAllButton);
+
+        _refreshButton = new Button
+        {
+            Style = Application.Current.Resources["QuietButtonStyle"] as Style,
+            Content = new FontIcon { Glyph = "\uE72C", FontSize = 14 },
+        };
+        AutomationProperties.SetAutomationId(_refreshButton, "briefs.refresh");
+        AutomationProperties.SetName(_refreshButton, "Refresh briefs");
+        ToolTipService.SetToolTip(_refreshButton, "Refresh briefs");
+        _refreshButton.Click += (_, _) => _ = BriefsHub.RefreshAsync(force: true);
+        Grid.SetColumn(_refreshButton, 3);
+        _header.Children.Add(_refreshButton);
         root.Children.Add(_header);
 
         _groupsPanel = new StackPanel
@@ -68,6 +104,38 @@ public sealed partial class BriefsPage : Page
             Padding = new Thickness(20, 8, 20, 28),
         };
 
+        _emptyRing = new ProgressRing
+        {
+            Width = 24,
+            Height = 24,
+            IsActive = false,
+            Visibility = Visibility.Collapsed,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        _emptyIcon = new FontIcon
+        {
+            Glyph = "\uE8A1",
+            FontSize = 32,
+            Foreground = ThemeBrushes.Get("HQLabel3Brush"),
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        _emptyTitle = new TextBlock
+        {
+            Text = "No briefs yet",
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        _emptySubtitle = new TextBlock
+        {
+            Text = "Scheduled cron job outputs and routed bot briefs appear here, grouped by job.",
+            FontSize = 13,
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center,
+            MaxWidth = 380,
+            Foreground = ThemeBrushes.Get("HQLabel2Brush"),
+        };
+
         _emptyState = new StackPanel
         {
             Spacing = 8,
@@ -75,32 +143,7 @@ public sealed partial class BriefsPage : Page
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(32, 80, 32, 32),
             Visibility = Visibility.Collapsed,
-            Children =
-            {
-                new FontIcon
-                {
-                    Glyph = "\uE8A1",
-                    FontSize = 32,
-                    Foreground = ThemeBrushes.Get("HQLabel3Brush"),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                },
-                new TextBlock
-                {
-                    Text = "No briefs yet",
-                    FontSize = 16,
-                    FontWeight = FontWeights.SemiBold,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                },
-                new TextBlock
-                {
-                    Text = "Scheduled cron job deliveries routed out of Bot Chat will appear here, grouped by job.",
-                    FontSize = 13,
-                    TextWrapping = TextWrapping.Wrap,
-                    TextAlignment = TextAlignment.Center,
-                    MaxWidth = 380,
-                    Foreground = ThemeBrushes.Get("HQLabel2Brush"),
-                },
-            },
+            Children = { _emptyRing, _emptyIcon, _emptyTitle, _emptySubtitle },
         };
 
         var bodyHost = new Grid();
@@ -142,8 +185,19 @@ public sealed partial class BriefsPage : Page
 
     private void OnLookChanged()
     {
-        ApplyBackdrop();
-        Render();
+        if (AppShutdown.Stopping) return;
+        if (DispatcherQueue.HasThreadAccess)
+        {
+            ApplyBackdrop();
+            Render();
+            return;
+        }
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (AppShutdown.Stopping) return;
+            ApplyBackdrop();
+            Render();
+        });
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -152,8 +206,11 @@ public sealed partial class BriefsPage : Page
         _open = true;
         AppState.ClientChanged -= OnClientChanged;
         AppState.ClientChanged += OnClientChanged;
+        BriefsHub.SyncStateChanged -= OnSyncStateChanged;
+        BriefsHub.SyncStateChanged += OnSyncStateChanged;
         AttachStore(BriefsHub.Current);
         Render();
+        _ = BriefsHub.RefreshAsync(force: false);
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -161,6 +218,7 @@ public sealed partial class BriefsPage : Page
         base.OnNavigatedFrom(e);
         _open = false;
         AppState.ClientChanged -= OnClientChanged;
+        BriefsHub.SyncStateChanged -= OnSyncStateChanged;
         // Detach before marking read so the leaving page does not queue an extra Render().
         var leaving = _store;
         AttachStore(null);
@@ -177,6 +235,21 @@ public sealed partial class BriefsPage : Page
             if (!_open || AppShutdown.Stopping || !ReferenceEquals(client, AppState.Client)) return;
             AttachStore(BriefsHub.Current);
             Render();
+            _ = BriefsHub.RefreshAsync(force: false);
+        });
+    }
+
+    private void OnSyncStateChanged()
+    {
+        if (AppShutdown.Stopping) return;
+        if (DispatcherQueue.HasThreadAccess)
+        {
+            Render();
+            return;
+        }
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!AppShutdown.Stopping) Render();
         });
     }
 
@@ -201,6 +274,11 @@ public sealed partial class BriefsPage : Page
 
     private void Render()
     {
+        var syncing = BriefsHub.IsSyncing;
+        _syncRing.IsActive = syncing;
+        _syncRing.Visibility = syncing ? Visibility.Visible : Visibility.Collapsed;
+        _refreshButton.IsEnabled = !syncing;
+
         _groupsPanel.Children.Clear();
         var active = Owns(_store) ? _store : null;
         var groups = active?.Groups() ?? [];
@@ -209,9 +287,17 @@ public sealed partial class BriefsPage : Page
 
         if (groups.Count == 0)
         {
+            _emptyRing.IsActive = syncing;
+            _emptyRing.Visibility = syncing ? Visibility.Visible : Visibility.Collapsed;
+            _emptyIcon.Visibility = syncing ? Visibility.Collapsed : Visibility.Visible;
+            _emptyTitle.Text = syncing ? "Loading briefs…" : "No briefs yet";
+            _emptySubtitle.Text = syncing
+                ? "Fetching recent scheduled job runs from your gateway."
+                : "Scheduled cron job outputs and routed bot briefs appear here, grouped by job.";
             _emptyState.Visibility = Visibility.Visible;
             return;
         }
+        _emptyRing.IsActive = false;
         _emptyState.Visibility = Visibility.Collapsed;
 
         foreach (var group in groups)
@@ -409,7 +495,7 @@ public sealed partial class BriefsPage : Page
         return container;
     }
 
-    private static Grid BuildEntryRow(BriefEntry entry, bool indented)
+    private Grid BuildEntryRow(BriefEntry entry, bool indented)
     {
         var grid = new Grid
         {
@@ -419,24 +505,154 @@ public sealed partial class BriefsPage : Page
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
+        var header = new Grid { ColumnSpacing = 8 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
         var time = new TextBlock
         {
             Text = ListTime.Format(entry.Timestamp),
             FontSize = 11.5,
             Foreground = ThemeBrushes.Get("HQLabel3Brush"),
+            VerticalAlignment = VerticalAlignment.Center,
         };
-        grid.Children.Add(time);
+        header.Children.Add(time);
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        if (!entry.IsFullBody && (!string.IsNullOrWhiteSpace(entry.DocumentPath) || !string.IsNullOrWhiteSpace(entry.SessionId)))
+        {
+            var loading = _loadingEntries.Contains(entry.Id);
+            var loadBtn = new Button
+            {
+                Style = Application.Current.Resources["QuietButtonStyle"] as Style,
+                Padding = new Thickness(6, 2, 6, 2),
+                IsEnabled = !loading,
+                Content = new TextBlock
+                {
+                    Text = loading ? "Loading…" : "Load full brief",
+                    FontSize = 11.5,
+                    Foreground = ThemeBrushes.Get(loading ? "HQLabel3Brush" : "AccentFillColorDefaultBrush"),
+                },
+            };
+            loadBtn.Click += async (_, _) =>
+            {
+                if (!_loadingEntries.Add(entry.Id)) return;
+                Render();
+                try
+                {
+                    var ok = await BriefsHub.LoadFullBodyAsync(entry);
+                    if (ok) _expandedEntries.Add(entry.Id);
+                }
+                finally
+                {
+                    _loadingEntries.Remove(entry.Id);
+                    if (!AppShutdown.Stopping) Render();
+                }
+            };
+            actions.Children.Add(loadBtn);
+        }
+
+        if (!string.IsNullOrWhiteSpace(entry.SessionId) && string.IsNullOrWhiteSpace(entry.DocumentPath))
+        {
+            var openChatBtn = new Button
+            {
+                Style = Application.Current.Resources["QuietButtonStyle"] as Style,
+                Padding = new Thickness(6, 2, 6, 2),
+                Content = new TextBlock
+                {
+                    Text = "Open chat ›",
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ThemeBrushes.Get("AccentFillColorDefaultBrush"),
+                },
+            };
+            openChatBtn.Click += (_, _) =>
+                Navigator.Go(new ChatDestination(entry.Profile, entry.SessionId, entry.JobName));
+            actions.Children.Add(openChatBtn);
+        }
+
+        if (actions.Children.Count > 0)
+        {
+            Grid.SetColumn(actions, 1);
+            header.Children.Add(actions);
+        }
+        grid.Children.Add(header);
+
+        var hasBody = !string.IsNullOrWhiteSpace(entry.Body);
+        var fullBody = hasBody ? entry.Body.Trim() : "(no output)";
+        var isLong = hasBody && IsLongBody(fullBody);
+        var isExpanded = _expandedEntries.Contains(entry.Id);
+        var displayBody = isLong && !isExpanded ? TruncatePreview(fullBody, maxChars: 600, maxLines: 8) : fullBody;
 
         var body = new TextBlock
         {
-            Text = string.IsNullOrWhiteSpace(entry.Body) ? "(no output)" : entry.Body,
+            Text = displayBody,
             FontSize = 13.5,
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = true,
-            Foreground = ThemeBrushes.Get(string.IsNullOrWhiteSpace(entry.Body) ? "HQLabel3Brush" : "HQLabelBrush"),
+            Foreground = ThemeBrushes.Get(hasBody ? "HQLabelBrush" : "HQLabel3Brush"),
         };
         Grid.SetRow(body, 1);
         grid.Children.Add(body);
+
+        if (isLong)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var toggleBtn = new Button
+            {
+                Style = Application.Current.Resources["QuietButtonStyle"] as Style,
+                Padding = new Thickness(0, 2, 0, 2),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Content = new TextBlock
+                {
+                    Text = isExpanded ? "Show less" : "Show full brief",
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ThemeBrushes.Get("AccentFillColorDefaultBrush"),
+                },
+            };
+            toggleBtn.Click += (_, _) =>
+            {
+                if (!_expandedEntries.Add(entry.Id)) _expandedEntries.Remove(entry.Id);
+                Render();
+            };
+            Grid.SetRow(toggleBtn, 2);
+            grid.Children.Add(toggleBtn);
+        }
+
         return grid;
+    }
+
+    private static bool IsLongBody(string text)
+    {
+        if (text.Length > 600) return true;
+        var lines = 1;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\n' && ++lines > 8) return true;
+        }
+        return false;
+    }
+
+    private static string TruncatePreview(string text, int maxChars, int maxLines)
+    {
+        var cut = Math.Min(text.Length, maxChars);
+        var lines = 1;
+        for (var i = 0; i < cut; i++)
+        {
+            if (text[i] == '\n' && ++lines > maxLines)
+            {
+                cut = i;
+                break;
+            }
+        }
+        var slice = text[..cut].TrimEnd();
+        return slice.Length < text.Length ? slice + "…" : slice;
     }
 }
